@@ -1,0 +1,8 @@
+{
+    // Build-time scripts run by Bun (sync-app-icons.ts): Bun types, outside the shipped sources.
+    "extends": "../../tsconfig.base.json",
+    "compilerOptions": {
+        "types": ["bun"]
+    },
+    "include": ["**/*.ts"]
+}
