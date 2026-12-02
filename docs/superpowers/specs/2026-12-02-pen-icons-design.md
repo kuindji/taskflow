@@ -274,3 +274,19 @@ Plan review round 3 (2026-12-02):
 - **Tests don't name reused Pen ids.** Any reused drawing may be replaced at
   the owner gate, so export and `PenIcon` tests pick their icon by what it
   contains (line-only, masked), not by id.
+
+Regular pen only (owner, 2026-12-02, Section 1 gate; supersedes "The light
+pen", the light-pen bullets of "Picking", "Weight per call site", and
+`weight` in the component contract and the round 3 spinner amendment):
+
+- **No light pen.** The owner compared three light pens with the regular
+  pen at 8–14 px and kept the regular pen (`ICON_PEN`) for every icon at
+  every size. There is no `LIGHT_PEN`, no `icons/light/` export and no list
+  of light ids. Section 1's `Pen.name`, `lineScale` and skip guards stay in
+  `render.ts`, tested and unused by exports.
+- **No weight in Taskflow.** The sources module holds one markup per icon;
+  `PenIcon` and the logo components take no `weight`; `Button`'s spinner
+  has no per-size logic.
+- **Sizes unchanged.** The 8–10 px sites keep their current classes.
+- **Ids.** Every reused drawing and id stays as is; Lucide `Zap` uses BST's
+  top-level `event`, so there is no `taskflow/zap`.
