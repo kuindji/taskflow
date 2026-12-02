@@ -6,7 +6,7 @@ Plan: `../2026-12-02-pen-icons.md`. Spec: `docs/superpowers/specs/2026-12-02-pen
 
 ## Next step
 
-**Owner gate (Section 4 Task 1).** Pick one app + menu bar candidate (A · Speed check, B · Inked check, C · Flow into check) or ask for changes. Preview: `http://127.0.0.1:8765/taskflow-app-icon-preview.html` (Taskflow browser tab "Taskflow app icon candidates"). Record the pick under "Owner picks", then restart the chain with Next step = Implement Section 4 Task 2.
+Implement Section 4 Task 2 (`04-app-icons.md`): outputs for the owner's pick, candidate **C · Flow into check** (`id: "c"`), into BearingKind `assets/taskflow/` and Taskflow `electron/build/`. Stop the :8765 preview server when done.
 
 ## Status
 
@@ -30,6 +30,7 @@ Plan: `../2026-12-02-pen-icons.md`. Spec: `docs/superpowers/specs/2026-12-02-pen
 - 2026-12-02: `zap-a` is BST's `event` bolt, so Lucide `Zap` maps to top-level `event`; no `taskflow/zap`.
 - 2026-12-02: every reused id is kept as is (check, close, chevron, arrow, plus, minus, edit, more, settings (gear), restart, undo, info, help, warning, date-time, notes, journal/journal, journal/play, journal/pause, journal/delete). No redraws, no id changes.
 - 2026-12-02: the 8–10 px sites keep their current sizes (no `size-*` changes).
+- 2026-12-02, Section 4 gate: app + menu bar icon = **C · Flow into check** (no speed lines; one stroke waves in and ends in the check).
 
 ## Facts for the next step
 
