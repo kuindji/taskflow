@@ -6,14 +6,7 @@ Plan: `../2026-12-02-pen-icons.md`. Spec: `docs/superpowers/specs/2026-12-02-pen
 
 ## Next step
 
-**Owner gate (Section 1 done, chain stopped).** The owner picks on the candidates page; then record the answers under "Owner picks" and restart the chain at "Implement Section 2".
-
-The owner decides:
-1. ~~Light pen~~: answered, regular pen at every size (see Owner picks).
-2. One variant per candidate row (`<id>-a/-b/-c`), or a redraw. Rows: 48 UI ids + 6 logos (page section 2).
-3. Keep or redraw each reused id (page section 3). Note: `settings` reuses BST's gear, but Taskflow's `Settings2` is a sliders icon.
-4. `zap`: `zap-a` is BST's `event` bolt (would export as top-level `event`, no `taskflow/zap`), `zap-b` the same bolt outlined.
-5. The 8–10 px sites (every `icon-2xs` site in the plan index list, plus the radio dot at 8 px): keep their size or move up to a `size-*` class (e.g. `size-3`).
+Plan amendment (regular pen only): fold the owner's 2026-12-02 picks below into the plan before any Section 2 code. Edit `02-export.md` (no `LIGHT_PEN`, no `light/` export, no `TASKFLOW_LIGHT_IDS`; `TASKFLOW_GROUPS` from the picks; zap → top-level `event`), `03-taskflow-swap.md` (no `weight` on `PenIcon` or the logo components, one markup per icon in the sources module, no weight-per-size rule, no Button spinner weight; 8–10 px sites keep their sizes), the plan index (Global Constraints icon-size rule, Cross-section interfaces, Review Focus 2 and 3, Pen ids table `Zap` → `event`), and the spec (new Amendments entry). Keep it a removal: no new design. Commit, then the next step is "Implement Section 2".
 
 ## Status
 
@@ -32,7 +25,10 @@ The owner decides:
 
 - 2026-12-02, round cap after review round 3: no round 4; proceed to Implement Section 1.
 - 2026-12-02, Section 1 gate, light pen: **none. Every icon uses the regular pen (`ICON_PEN`) at every size**; the owner finds it reads fine at 8–14 px and prefers it to all three light pens. Consequences for the plan, to fold in before Section 2 (a plan-amendment step): no `LIGHT_PEN`, no `light/` export and no `TASKFLOW_LIGHT_IDS` (Section 2); `PenIcon` and the logo components drop `weight`, the sources module holds one markup per icon, and the effective-size weight rule and the Button spinner weight go (Section 3); spec gets an Amendments entry. Section 1's `Pen.name`/`lineScale`/skip guards and `LIGHT_PEN_VARIANTS` stay (tested, unused by exports). The candidates page now shows only the regular pen in its rows (BK 2d8bc0709).
-- 2026-12-02, other picks (variants, reuse, zap, 8–10 px sizes): pending.
+- 2026-12-02, Section 1 gate, picks (final ids drop the `-a/-b/-c` suffix): archive-b, unarchive-a, arrow-down-to-line-b, arrow-up-from-line-b, bell-a, case-sensitive-a, dot-b, columns-a, copy-a, diff-a, download-b, external-link-b, eye-b, file-code-b, file-plus-b, file-text-b, filter-a, folder-open-a, folder-plus-a, folder-tree-a, git-branch-a, git-commit-a, git-fork-a, pull-request-b, globe-a, history-b, palette-a, panel-right-a, repeat-a, reset-c, search-a, server-a, server-off-b, wifi-off-a, skip-b, stop-b, terminal-b, workflow-a, zap-a, pin-off-a, pin-on-b, spinner-a, maximize-a, monitor-a, regex-a, whole-word-a, replace-a, replace-all-a, agent-claude-b, agent-codex-a, agent-opencode-a, agent-antigravity-a, agent-kimi-b, agent-pi-b.
+- 2026-12-02: `zap-a` is BST's `event` bolt, so Lucide `Zap` maps to top-level `event`; no `taskflow/zap`.
+- 2026-12-02: every reused id is kept as is (check, close, chevron, arrow, plus, minus, edit, more, settings (gear), restart, undo, info, help, warning, date-time, notes, journal/journal, journal/play, journal/pause, journal/delete). No redraws, no id changes.
+- 2026-12-02: the 8–10 px sites keep their current sizes (no `size-*` changes).
 
 ## Facts for the next step
 
