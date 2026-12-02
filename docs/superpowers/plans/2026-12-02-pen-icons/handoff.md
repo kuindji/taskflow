@@ -13,7 +13,7 @@ Implement Section 2 (`02-export.md`, amended for regular pen only). No redraws p
 | # | Step | Status | Commits |
 |---|---|---|---|
 | – | Plan reviews | round 1 done (4 blockers, 6 majors folded); round 2 done (2 blockers, 4 majors, 3 minors folded); round 3 done (1 major, 6 minors folded, 1 rejected); owner approved going to implementation | |
-| – | Plan amendment (regular pen only) | done: 02, 03, plan index, spec Amendments | see git log |
+| – | Plan amendment (regular pen only) | done: 02, 03, plan index, spec Amendments | b8bb4da5 |
 | 1 | Light pen + candidates (BearingKind) | done, pushed; owner gate | BK 471ce1ab4, d03482088, d4ee56d54, 730e86aee, 2d8bc0709 (base 2c73a9b5b) |
 | 2 | Picks, export, README (BearingKind) | pending | |
 | 3 | PenIcon + swap (Taskflow) | pending | |
