@@ -11,7 +11,7 @@ preload = ["./packages/backend/tests/preload.ts", "./packages/ui/tests/preload.t
 printWidth = 100
 tabWidth = 4
 bracketSameLine = true
-ignorePatterns = ["*.md"]
+ignorePatterns = ["*.md", "packages/ui/src/components/pen-icons/sources.generated.ts"]
 
 # Same scope as the former prettier-plugin-tailwindcss setup: class attributes only,
 # not class strings passed to cn/cva/clsx.
