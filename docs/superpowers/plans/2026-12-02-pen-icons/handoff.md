@@ -6,7 +6,7 @@ Plan: `../2026-12-02-pen-icons.md`. Spec: `docs/superpowers/specs/2026-12-02-pen
 
 ## Next step
 
-Implement Section 4 Task 1 (`04-app-icons.md`): app + menu bar icon candidates in BearingKind; this Opus session draws them itself. Ends at an owner gate (stop and notify; keep the preview server up for the owner).
+**Owner gate (Section 4 Task 1).** Pick one app + menu bar candidate (A · Speed check, B · Inked check, C · Flow into check) or ask for changes. Preview: `http://127.0.0.1:8765/taskflow-app-icon-preview.html` (Taskflow browser tab "Taskflow app icon candidates"). Record the pick under "Owner picks", then restart the chain with Next step = Implement Section 4 Task 2.
 
 ## Status
 
@@ -17,7 +17,7 @@ Implement Section 4 Task 1 (`04-app-icons.md`): app + menu bar icon candidates i
 | 1 | Light pen + candidates (BearingKind) | done, pushed; owner gate | BK 471ce1ab4, d03482088, d4ee56d54, 730e86aee, 2d8bc0709 (base 2c73a9b5b) |
 | 2 | Picks, export, README (BearingKind) | done, pushed; review: 3 minors, all fixed (`reviews/impl-2-triage.md`) | BK 84d5b1648, e51470363, 9e9a2db0b, 390f099b3 (base 2d8bc0709) |
 | 3 | PenIcon + swap (Taskflow) | done (gpt-6.1-sol implemented, verified + visual check here); review: 1 P2 confirmed + fixed (`reviews/impl-3-triage.md`) | 85da920a, 69dd8286, e27f21ce, dde12833 (base 553fdd9c) |
-| 4 | App + menu bar icons | pending | |
+| 4 | App + menu bar icons | Task 1 done, pushed; owner gate | BK 25201cb27 (base c1a5b10bb) |
 | – | Final review | pending | |
 
 ## Owner picks
@@ -32,6 +32,10 @@ Implement Section 4 Task 1 (`04-app-icons.md`): app + menu bar icon candidates i
 - 2026-12-02: the 8–10 px sites keep their current sizes (no `size-*` changes).
 
 ## Facts for the next step
+
+- Section 4 Task 1: `S/taskflow-app-icon.ts` (`S` = `assets/baby-sleep-tracker/icons/source`) holds `CANDIDATES` (ids `a`, `b`, `c`); each has `app` art (+ optional `fade`: speed lines drawn at opacities 0.7/0.5/0.32) and `menu` art. App: 120-unit square, macOS-grid plate (824/1024, radius 185.4/1024), `BACKGROUND #141414`, `BORDER #333333`, `INK #F4F1EA`, mark box 66 units, `APP_PEN` = `SPLASH_PEN` with `lineScale 0.8`. Menu bar: 24-unit art in a 36-px SVG, black, `MENU_PEN` = `ICON_PEN` without hatching or second pass. `appSvg(c)` / `menubarSvg(c)` produce the files Task 2 writes; today only `--preview` writes anything. Task 2 adds the output writing for the picked id and can drop the rest.
+- Preview server for the owner: pid 53165, `python3 -m http.server 8765 --bind 127.0.0.1 --directory ~/Projects/BearingKind/main/assets/baby-sleep-tracker/icons/source`, registered with `taskflow-cli devserver add` ("Pen previews :8765"). Regenerate the page with `bun S/taskflow-app-icon.ts --preview` (gitignored). Stop + `devserver remove --pid 53165` in Task 2 when done.
+- Preview rasterizes in the browser (Chromium, not rsvg/sips/sharp); Task 2 Step 3 still checks the three real rasterizers. Tray dot clearance checked at ×4 for all three: no ink under the dot.
 
 - Section 3 base for the final review: `553fdd9c`. Taskflow re-sync: `bun scripts/sync-pen-icons.ts` (`--check` in CI-like runs); manifest `scripts/pen-icons/manifest.ts` (74 ids).
 - Section 3 visual check (2026-12-02, browser run on a sandbox backend, DPR 2): sidebar, task header (Push = `arrow-up-from-line`, Commit = `git-commit`), Run/agent menus with `.claude` logos, task/context menus (pin-on hatched vs pin-off outlined: distinct but subtle at 14 px), file context menu, search panel, command palette (action = `event` bolt, script = `terminal`), flow panel transport at 8–10 px (running/paused-loop/completed), gruvbox-dark. Hidden instances: with the first `edit` (clip) and the first `date-time` (mask + clips) hidden, the second still draws. Not seen: the Create PR branch (needs a GitHub remote; mapping checked in the diff), remote-machine offline indicator (`wifi-off`/`server-off`, needs a remote backend), dropdown radio `dot` (no app usage; covered by `filled-states.test.tsx`).
