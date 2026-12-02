@@ -9,7 +9,7 @@ Plan: `../2026-12-02-pen-icons.md`. Spec: `docs/superpowers/specs/2026-12-02-pen
 **Owner gate (Section 1 done, chain stopped).** The owner picks on the candidates page; then record the answers under "Owner picks" and restart the chain at "Implement Section 2".
 
 The owner decides:
-1. Light pen: `light-a` (faint second pass, sparse hatching), `light-b` (sparse hatching, no second pass) or `light-c` (single clean outline).
+1. ~~Light pen~~: answered, regular pen at every size (see Owner picks).
 2. One variant per candidate row (`<id>-a/-b/-c`), or a redraw. Rows: 48 UI ids + 6 logos (page section 2).
 3. Keep or redraw each reused id (page section 3). Note: `settings` reuses BST's gear, but Taskflow's `Settings2` is a sliders icon.
 4. `zap`: `zap-a` is BST's `event` bolt (would export as top-level `event`, no `taskflow/zap`), `zap-b` the same bolt outlined.
@@ -20,7 +20,7 @@ The owner decides:
 | # | Step | Status | Commits |
 |---|---|---|---|
 | – | Plan reviews | round 1 done (4 blockers, 6 majors folded); round 2 done (2 blockers, 4 majors, 3 minors folded); round 3 done (1 major, 6 minors folded, 1 rejected); owner approved going to implementation | |
-| 1 | Light pen + candidates (BearingKind) | done, pushed; owner gate | BK 471ce1ab4, d03482088, d4ee56d54, 730e86aee (base 2c73a9b5b) |
+| 1 | Light pen + candidates (BearingKind) | done, pushed; owner gate | BK 471ce1ab4, d03482088, d4ee56d54, 730e86aee, 2d8bc0709 (base 2c73a9b5b) |
 | 2 | Picks, export, README (BearingKind) | pending | |
 | 3 | PenIcon + swap (Taskflow) | pending | |
 | 4 | App + menu bar icons | pending | |
@@ -31,6 +31,8 @@ The owner decides:
 (Filled at the Section 1 and Section 4 gates.)
 
 - 2026-12-02, round cap after review round 3: no round 4; proceed to Implement Section 1.
+- 2026-12-02, Section 1 gate, light pen: **none. Every icon uses the regular pen (`ICON_PEN`) at every size**; the owner finds it reads fine at 8–14 px and prefers it to all three light pens. Consequences for the plan, to fold in before Section 2 (a plan-amendment step): no `LIGHT_PEN`, no `light/` export and no `TASKFLOW_LIGHT_IDS` (Section 2); `PenIcon` and the logo components drop `weight`, the sources module holds one markup per icon, and the effective-size weight rule and the Button spinner weight go (Section 3); spec gets an Amendments entry. Section 1's `Pen.name`/`lineScale`/skip guards and `LIGHT_PEN_VARIANTS` stay (tested, unused by exports). The candidates page now shows only the regular pen in its rows (BK 2d8bc0709).
+- 2026-12-02, other picks (variants, reuse, zap, 8–10 px sizes): pending.
 
 ## Facts for the next step
 
