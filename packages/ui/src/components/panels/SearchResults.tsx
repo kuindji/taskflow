@@ -1,4 +1,4 @@
-import { useCallback } from "react";
+import { useCallback, useState } from "react";
 import type { SearchFileResult, SearchMatch } from "@taskflow/shared";
 import { useSearchStore } from "@/stores/search-store";
 import { PenIcon } from "@/components/pen-icons/PenIcon";
@@ -36,6 +36,17 @@ function HighlightedLine({
     );
 }
 
+/**
+ * Pen icons carry kilobytes of hand-drawn markup each, and a broad search can render thousands of
+ * rows. A row's hidden hover actions keep their buttons (still keyboard-reachable) but draw their
+ * icons only once the row is hovered or something in it takes focus.
+ */
+function useRevealOnHover() {
+    const [revealed, setRevealed] = useState(false);
+    const reveal = useCallback(() => setRevealed(true), []);
+    return { revealed, revealProps: { onMouseEnter: reveal, onFocus: reveal } };
+}
+
 function MatchLine({
     match,
     filePath,
@@ -64,10 +75,13 @@ function MatchLine({
         [removeMatch, filePath, match],
     );
 
+    const { revealed, revealProps } = useRevealOnHover();
+
     return (
         <div
             className="group hover:bg-muted/50 relative flex cursor-pointer items-center gap-1 py-0.5 pr-1 pl-4"
-            onClick={() => onFileClick(filePath, match.line)}>
+            onClick={() => onFileClick(filePath, match.line)}
+            {...revealProps}>
             <span className="text-muted-foreground w-8 shrink-0 text-right text-xs tabular-nums">
                 {match.line}
             </span>
@@ -86,7 +100,7 @@ function MatchLine({
                     aria-label="Replace this match"
                     tooltip="Replace"
                     tooltipSide="bottom">
-                    <PenIcon name="replace" className="h-3 w-3" />
+                    {revealed && <PenIcon name="replace" className="h-3 w-3" />}
                 </Button>
                 <Button
                     variant="ghost"
@@ -95,7 +109,7 @@ function MatchLine({
                     aria-label="Dismiss this match"
                     tooltip="Dismiss"
                     tooltipSide="bottom">
-                    <PenIcon name="close" className="h-3 w-3" />
+                    {revealed && <PenIcon name="close" className="h-3 w-3" />}
                 </Button>
             </div>
         </div>
@@ -146,11 +160,14 @@ function FileGroup({
         [removeFile, file.path],
     );
 
+    const { revealed, revealProps } = useRevealOnHover();
+
     return (
         <div>
             <div
                 className="group hover:bg-muted/50 relative flex cursor-pointer items-center gap-1 px-1 py-0.5"
-                onClick={handleToggle}>
+                onClick={handleToggle}
+                {...revealProps}>
                 {expanded ? (
                     <PenIcon name="chevron" turn="down" className="h-3 w-3 shrink-0" />
                 ) : (
@@ -174,7 +191,7 @@ function FileGroup({
                         aria-label="Replace all in file"
                         tooltip="Replace all in file"
                         tooltipSide="bottom">
-                        <PenIcon name="replace-all" className="h-3 w-3" />
+                        {revealed && <PenIcon name="replace-all" className="h-3 w-3" />}
                     </Button>
                     <Button
                         variant="ghost"
@@ -183,7 +200,7 @@ function FileGroup({
                         aria-label="Dismiss file"
                         tooltip="Dismiss file"
                         tooltipSide="bottom">
-                        <PenIcon name="close" className="h-3 w-3" />
+                        {revealed && <PenIcon name="close" className="h-3 w-3" />}
                     </Button>
                 </div>
             </div>
