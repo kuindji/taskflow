@@ -6,13 +6,13 @@ Plan: `../2026-12-02-pen-icons.md`. Spec: `docs/superpowers/specs/2026-12-02-pen
 
 ## Next step
 
-**Chain stopped (round cap).** Round 3 had one confirmed major (shared `Button` spinner weight per size variant), now folded into Section 3 and the spec; every other round 3 finding was minor or rejected and is folded too (`reviews/round-3-triage.md`). Owner decides: restart the chain at "Implement Section 1" (recommended: the fix is a two-line plan rule, no design change), or allow a round 4 review.
+Implement Section 1 (stops at the owner gate after Task 3).
 
 ## Status
 
 | # | Step | Status | Commits |
 |---|---|---|---|
-| – | Plan reviews | round 1 done (4 blockers, 6 majors folded); round 2 done (2 blockers, 4 majors, 3 minors folded); round 3 done (1 major, 6 minors folded, 1 rejected); stopped at round cap | |
+| – | Plan reviews | round 1 done (4 blockers, 6 majors folded); round 2 done (2 blockers, 4 majors, 3 minors folded); round 3 done (1 major, 6 minors folded, 1 rejected); owner approved going to implementation | |
 | 1 | Light pen + candidates (BearingKind) | pending | |
 | 2 | Picks, export, README (BearingKind) | pending | |
 | 3 | PenIcon + swap (Taskflow) | pending | |
@@ -22,6 +22,8 @@ Plan: `../2026-12-02-pen-icons.md`. Spec: `docs/superpowers/specs/2026-12-02-pen
 ## Owner picks
 
 (Filled at the Section 1 and Section 4 gates.)
+
+- 2026-12-02, round cap after review round 3: no round 4; proceed to Implement Section 1.
 
 ## Facts for the next step
 
