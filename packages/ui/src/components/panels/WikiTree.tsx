@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { ChevronDown, ChevronRight, FileText } from "lucide-react";
+import { PenIcon } from "@/components/pen-icons/PenIcon";
 import type { WikiTreeNode } from "@taskflow/shared";
 import { cn } from "@/lib/utils";
 
@@ -32,7 +32,10 @@ function WikiTree({ nodes, activePageId, onOpen, depth = 0 }: WikiTreeProps) {
                             node.id === activePageId && "bg-island-base text-foreground",
                         )}
                         style={{ paddingLeft: 6 + depth * 12 }}>
-                        <FileText className="text-muted-foreground h-3.5 w-3.5 shrink-0" />
+                        <PenIcon
+                            name="file-text"
+                            className="text-muted-foreground h-3.5 w-3.5 shrink-0"
+                        />
                         <span className="truncate">{node.name}</span>
                     </button>
                 ),
@@ -66,9 +69,9 @@ function WikiFolder({ node, activePageId, onOpen, depth }: WikiFolderProps) {
                     onClick={() => setOpen((value) => !value)}
                     aria-label={open ? `Collapse ${node.name}` : `Expand ${node.name}`}>
                     {open ? (
-                        <ChevronDown className="h-3.5 w-3.5 shrink-0" />
+                        <PenIcon name="chevron" turn="down" className="h-3.5 w-3.5 shrink-0" />
                     ) : (
-                        <ChevronRight className="h-3.5 w-3.5 shrink-0" />
+                        <PenIcon name="chevron" className="h-3.5 w-3.5 shrink-0" />
                     )}
                 </button>
                 <button

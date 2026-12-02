@@ -15,7 +15,7 @@ import {
     type AntigravityMode,
 } from "@taskflow/shared";
 import { Button } from "@/components/ui/button";
-import { Play, RotateCcw } from "lucide-react";
+import { PenIcon } from "@/components/pen-icons/PenIcon";
 import { useBackendStore } from "@/stores/backend-store";
 import { loadCodexDiscovery } from "@/lib/agent-discovery";
 import { useProjectStore } from "@/stores/project-store";
@@ -463,14 +463,14 @@ function AgentOptionsPanel({
                     size="sm"
                     className="text-muted-foreground w-full text-xs"
                     onClick={onReset}>
-                    <RotateCcw className="mr-1 h-3 w-3" />
+                    <PenIcon name="reset" className="mr-1 h-3 w-3" />
                     Reset to defaults
                 </Button>
             )}
 
             {onRun && (
                 <Button size="sm" className="w-full" onClick={handleRun}>
-                    <Play className="mr-1 h-3 w-3" />
+                    <PenIcon name="play" className="mr-1 h-3 w-3" />
                     Run
                 </Button>
             )}

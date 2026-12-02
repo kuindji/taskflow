@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Plus, Trash2 } from "lucide-react";
+import { PenIcon } from "@/components/pen-icons/PenIcon";
 import type { Attribute, AttributeLayer, AttributeOwner } from "@taskflow/shared";
 import { hasNameConflict, normalizeAttributeName, resolveAttributes } from "@taskflow/shared";
 import { Input } from "@/components/ui/input";
@@ -288,7 +288,7 @@ function AttributesSection({
                         aria-label="Add attribute"
                         tooltip="Add attribute"
                         tooltipSide="bottom">
-                        <Plus className="h-3 w-3" />
+                        <PenIcon name="plus" className="h-3 w-3" />
                     </Button>
                 )}
             </div>
@@ -341,7 +341,7 @@ function AttributesSection({
                             aria-label={`Delete attribute ${attribute.name}`}
                             tooltip="Delete attribute"
                             tooltipSide="bottom">
-                            <Trash2 className="h-3 w-3" />
+                            <PenIcon name="delete" className="h-3 w-3" />
                         </Button>
                     </div>
                 ))}

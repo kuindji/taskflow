@@ -10,7 +10,7 @@ import {
     AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { buttonVariants } from "@/components/ui/button";
-import { Loader2 } from "lucide-react";
+import { PenIcon } from "@/components/pen-icons/PenIcon";
 import { useDialogStore } from "@/stores/dialog-store";
 import { cn } from "@/lib/utils";
 
@@ -89,7 +89,7 @@ export function DialogHost() {
                         className={cn(
                             variant === "destructive" && buttonVariants({ variant: "destructive" }),
                         )}>
-                        {loading && <Loader2 className="h-4 w-4 animate-spin" />}
+                        {loading && <PenIcon name="spinner" className="h-4 w-4 animate-spin" />}
                         {confirmLabel}
                     </AlertDialogAction>
                 </AlertDialogFooter>

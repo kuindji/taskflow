@@ -6,17 +6,7 @@ import {
     ContextMenuItem,
     ContextMenuSeparator,
 } from "@/components/ui/context-menu";
-import {
-    Pencil,
-    Trash2,
-    Copy,
-    FileText,
-    FolderOpen,
-    ExternalLink,
-    FilePlus,
-    FolderPlus,
-    Terminal,
-} from "lucide-react";
+import { PenIcon } from "@/components/pen-icons/PenIcon";
 import { MSG } from "@taskflow/shared";
 import type { ShellListResponse } from "@taskflow/shared";
 import { useFileStore } from "@/stores/file-store";
@@ -239,37 +229,37 @@ function FileContextMenu({ children, filePath, isDirectory, rootPath }: FileCont
                         {isDirectory && (
                             <>
                                 <ContextMenuItem onSelect={() => setCreateFileOpen(true)}>
-                                    <FilePlus />
+                                    <PenIcon name="file-plus" />
                                     New File
                                 </ContextMenuItem>
                                 <ContextMenuItem onSelect={() => setCreateFolderOpen(true)}>
-                                    <FolderPlus />
+                                    <PenIcon name="folder-plus" />
                                     New Folder
                                 </ContextMenuItem>
                                 <ContextMenuSeparator />
                             </>
                         )}
                         <ContextMenuItem onSelect={() => setRenameOpen(true)}>
-                            <Pencil />
+                            <PenIcon name="edit" />
                             Rename
                         </ContextMenuItem>
                         <ContextMenuItem variant="destructive" onSelect={() => setDeleteOpen(true)}>
-                            <Trash2 />
+                            <PenIcon name="delete" />
                             Delete
                         </ContextMenuItem>
                         <ContextMenuSeparator />
                         <ContextMenuItem onSelect={handleCopyPath}>
-                            <Copy />
+                            <PenIcon name="copy" />
                             Copy Path
                         </ContextMenuItem>
                         <ContextMenuItem onSelect={handleCopyRelativePath}>
-                            <FileText />
+                            <PenIcon name="file-text" />
                             Copy Relative Path
                         </ContextMenuItem>
                         <ContextMenuSeparator />
                         {isMarkdown && (
                             <ContextMenuItem onSelect={handleOpenInEditor}>
-                                <Pencil />
+                                <PenIcon name="edit" />
                                 Open in Editor
                             </ContextMenuItem>
                         )}
@@ -278,7 +268,7 @@ function FileContextMenu({ children, filePath, isDirectory, rootPath }: FileCont
                                 disabled={localOnlyHint !== null}
                                 title={localOnlyHint ?? undefined}
                                 onSelect={handleOpenExternal}>
-                                <ExternalLink />
+                                <PenIcon name="external-link" />
                                 Open in External Editor{localOnlyLabel}
                             </ContextMenuItem>
                         )}
@@ -286,11 +276,11 @@ function FileContextMenu({ children, filePath, isDirectory, rootPath }: FileCont
                             disabled={localOnlyHint !== null}
                             title={localOnlyHint ?? undefined}
                             onSelect={handleReveal}>
-                            <FolderOpen />
+                            <PenIcon name="folder-open" />
                             Reveal in Finder{localOnlyLabel}
                         </ContextMenuItem>
                         <ContextMenuItem onSelect={handleOpenInTerminal}>
-                            <Terminal />
+                            <PenIcon name="terminal" />
                             Open in Terminal
                         </ContextMenuItem>
                     </ContextMenuContent>

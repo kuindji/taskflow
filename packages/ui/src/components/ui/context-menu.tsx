@@ -1,6 +1,6 @@
 import { useOverlayRef } from "@/lib/overlay-registry";
 import * as React from "react";
-import { ChevronRightIcon } from "lucide-react";
+import { PenIcon } from "@/components/pen-icons/PenIcon";
 import { ContextMenu as ContextMenuPrimitive } from "radix-ui";
 import { cn } from "@/lib/utils";
 
@@ -110,7 +110,7 @@ function ContextMenuSubTrigger({
             )}
             {...props}>
             {children}
-            <ChevronRightIcon className="ml-auto size-4" />
+            <PenIcon name="chevron" className="ml-auto size-4" />
         </ContextMenuPrimitive.SubTrigger>
     );
 }

@@ -1,7 +1,7 @@
 import { useCallback } from "react";
 import type { SearchFileResult, SearchMatch } from "@taskflow/shared";
 import { useSearchStore } from "@/stores/search-store";
-import { ChevronDown, ChevronRight, Replace, ReplaceAll, X } from "lucide-react";
+import { PenIcon } from "@/components/pen-icons/PenIcon";
 import { Button } from "@/components/ui/button";
 import { FileIcon } from "./FileIcon";
 
@@ -86,7 +86,7 @@ function MatchLine({
                     aria-label="Replace this match"
                     tooltip="Replace"
                     tooltipSide="bottom">
-                    <Replace className="h-3 w-3" />
+                    <PenIcon name="replace" className="h-3 w-3" />
                 </Button>
                 <Button
                     variant="ghost"
@@ -95,7 +95,7 @@ function MatchLine({
                     aria-label="Dismiss this match"
                     tooltip="Dismiss"
                     tooltipSide="bottom">
-                    <X className="h-3 w-3" />
+                    <PenIcon name="close" className="h-3 w-3" />
                 </Button>
             </div>
         </div>
@@ -152,9 +152,9 @@ function FileGroup({
                 className="group hover:bg-muted/50 relative flex cursor-pointer items-center gap-1 px-1 py-0.5"
                 onClick={handleToggle}>
                 {expanded ? (
-                    <ChevronDown className="h-3 w-3 shrink-0" />
+                    <PenIcon name="chevron" turn="down" className="h-3 w-3 shrink-0" />
                 ) : (
-                    <ChevronRight className="h-3 w-3 shrink-0" />
+                    <PenIcon name="chevron" className="h-3 w-3 shrink-0" />
                 )}
                 <FileIcon name={fileName} isDirectory={false} className="h-4 w-4 shrink-0" />
                 <span className="min-w-0 truncate text-xs font-medium">{fileName}</span>
@@ -174,7 +174,7 @@ function FileGroup({
                         aria-label="Replace all in file"
                         tooltip="Replace all in file"
                         tooltipSide="bottom">
-                        <ReplaceAll className="h-3 w-3" />
+                        <PenIcon name="replace-all" className="h-3 w-3" />
                     </Button>
                     <Button
                         variant="ghost"
@@ -183,7 +183,7 @@ function FileGroup({
                         aria-label="Dismiss file"
                         tooltip="Dismiss file"
                         tooltipSide="bottom">
-                        <X className="h-3 w-3" />
+                        <PenIcon name="close" className="h-3 w-3" />
                     </Button>
                 </div>
             </div>

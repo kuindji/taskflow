@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import type { AttributeLayer, TaskLogEntryType } from "@taskflow/shared";
-import { X } from "lucide-react";
+import { PenIcon } from "@/components/pen-icons/PenIcon";
 import { useProjectStore } from "@/stores/project-store";
 import { useTaskStore } from "@/stores/task-store";
 import { useUIStore } from "@/stores/ui-store";
@@ -369,7 +369,7 @@ function TaskInfoPanel() {
                         aria-label="Hide project info"
                         tooltip="Hide project info"
                         tooltipSide="bottom">
-                        <X className="h-3 w-3" />
+                        <PenIcon name="close" className="h-3 w-3" />
                     </Button>
                 </Toolbar>
                 <div className="flex-1 overflow-y-auto p-3">
@@ -487,7 +487,7 @@ function TaskInfoPanel() {
                     aria-label="Hide task info"
                     tooltip="Hide task info"
                     tooltipSide="bottom">
-                    <X className="h-3 w-3" />
+                    <PenIcon name="close" className="h-3 w-3" />
                 </Button>
             </Toolbar>
 

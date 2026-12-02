@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ActionDefinition } from "@taskflow/shared";
-import { SquareTerminal, Zap } from "lucide-react";
+import { PenIcon } from "@/components/pen-icons/PenIcon";
+import type { PenIconName } from "@/components/pen-icons/sources.generated";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { fuzzyMatch } from "@/lib/fuzzy-match";
 import { isDialogOpen } from "@/lib/global-shortcuts";
@@ -210,7 +211,8 @@ function CommandPaletteDialog() {
                                 {group.rows.map((row) => {
                                     rowIndex += 1;
                                     const index = rowIndex;
-                                    const Icon = row.entry.kind === "action" ? Zap : SquareTerminal;
+                                    const icon: PenIconName =
+                                        row.entry.kind === "action" ? "event" : "terminal";
                                     return (
                                         <div
                                             key={entryKey(row.entry)}
@@ -223,7 +225,7 @@ function CommandPaletteDialog() {
                                                     "bg-accent text-accent-foreground",
                                                 row.disabled && "cursor-default opacity-50",
                                             )}>
-                                            <Icon className="h-4 w-4 shrink-0" />
+                                            <PenIcon name={icon} className="h-4 w-4 shrink-0" />
                                             <span className="truncate">
                                                 <HighlightedLabel
                                                     text={row.label}

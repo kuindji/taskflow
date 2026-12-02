@@ -16,7 +16,7 @@ import {
     showNativeMenuAndRun,
     supportsNativeMenus,
 } from "@/lib/native-menu";
-import { ChevronUp, ChevronDown, X, Plus } from "lucide-react";
+import { PenIcon } from "@/components/pen-icons/PenIcon";
 import { InlineActionEditor } from "./InlineActionEditor";
 
 interface FlowActionListProps {
@@ -102,13 +102,14 @@ function FlowActionList({
                                         getElementMenuPosition(e.currentTarget, "end"),
                                     )
                                 }>
-                                <Plus className="mr-1 h-3 w-3" /> From Library
+                                <PenIcon name="plus" className="mr-1 h-3 w-3" /> From Library
                             </Button>
                         ) : (
                             <DropdownMenu>
                                 <DropdownMenuTrigger asChild>
                                     <Button variant="outline" size="sm">
-                                        <Plus className="mr-1 h-3 w-3" /> From Library
+                                        <PenIcon name="plus" className="mr-1 h-3 w-3" /> From
+                                        Library
                                     </Button>
                                 </DropdownMenuTrigger>
                                 <DropdownMenuContent align="end">
@@ -123,7 +124,7 @@ function FlowActionList({
                             </DropdownMenu>
                         ))}
                     <Button variant="outline" size="sm" onClick={onAddInline}>
-                        <Plus className="mr-1 h-3 w-3" /> Inline Action
+                        <PenIcon name="plus" className="mr-1 h-3 w-3" /> Inline Action
                     </Button>
                 </div>
             </div>
@@ -140,7 +141,7 @@ function FlowActionList({
                                     className="h-5 w-5"
                                     onClick={() => onMove(i, -1)}
                                     disabled={i === 0}>
-                                    <ChevronUp className="h-3 w-3" />
+                                    <PenIcon name="chevron" turn="up" className="h-3 w-3" />
                                 </Button>
                                 <Button
                                     variant="ghost"
@@ -148,7 +149,7 @@ function FlowActionList({
                                     className="h-5 w-5"
                                     onClick={() => onMove(i, 1)}
                                     disabled={i === actions.length - 1}>
-                                    <ChevronDown className="h-3 w-3" />
+                                    <PenIcon name="chevron" turn="down" className="h-3 w-3" />
                                 </Button>
                             </div>
                             <span className="text-muted-foreground mr-1 text-xs font-medium tabular-nums">
@@ -165,7 +166,7 @@ function FlowActionList({
                                 size="icon"
                                 className="h-6 w-6"
                                 onClick={() => onRemove(i)}>
-                                <X className="h-3 w-3" />
+                                <PenIcon name="close" className="h-3 w-3" />
                             </Button>
                         </div>
 

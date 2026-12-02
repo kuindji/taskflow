@@ -1,6 +1,6 @@
 import type { DesktopUpdateState } from "@taskflow/shared";
 import { Button } from "@/components/ui/button";
-import { ArrowDownToLine, Loader2 } from "lucide-react";
+import { PenIcon } from "@/components/pen-icons/PenIcon";
 import {
     AlertDialog,
     AlertDialogAction,
@@ -45,7 +45,7 @@ function UpdateStatusButtons({
                 tooltip={tooltip}
                 tooltipSide="right"
                 className="[-webkit-app-region:no-drag]">
-                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                <PenIcon name="spinner" className="h-3.5 w-3.5 animate-spin" />
             </Button>
         );
     }
@@ -66,7 +66,7 @@ function UpdateStatusButtons({
                 }
                 tooltipSide="right"
                 className="text-accent [-webkit-app-region:no-drag]">
-                <ArrowDownToLine className="h-3.5 w-3.5" />
+                <PenIcon name="arrow-down-to-line" className="h-3.5 w-3.5" />
             </Button>
         );
     }

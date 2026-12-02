@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ChevronDownIcon } from "lucide-react";
+import { PenIcon } from "@/components/pen-icons/PenIcon";
 import { INHERIT_AGENT_ACCOUNT } from "@taskflow/shared";
 import type { CodexModelInfo } from "@taskflow/shared";
 import { Button } from "@/components/ui/button";
@@ -156,7 +156,11 @@ function CodexModelSelectContext({
                         size="sm"
                         className="w-full min-w-0 justify-between overflow-hidden text-[13px] font-normal">
                         <span className="min-w-0 flex-1 truncate text-left">{displayLabel}</span>
-                        <ChevronDownIcon className="ml-2 size-4 shrink-0 opacity-50" />
+                        <PenIcon
+                            name="chevron"
+                            turn="down"
+                            className="ml-2 size-4 shrink-0 opacity-50"
+                        />
                     </Button>
                 </PopoverTrigger>
                 <PopoverContent

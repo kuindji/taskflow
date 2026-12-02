@@ -20,7 +20,7 @@ import {
     AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
-import { FolderOpen } from "lucide-react";
+import { PenIcon } from "@/components/pen-icons/PenIcon";
 import { useProjectStore } from "@/stores/project-store";
 import { useLocalOnlyHint } from "@/hooks/useIsLocalBackend";
 
@@ -87,7 +87,7 @@ export function MissingLocationDialog({ project, open, onOpenChange }: MissingLo
                                 onClick={() => void handleChangeLocation()}
                                 disabled={localOnlyHint !== null}
                                 className="bg-accent text-accent-foreground hover:bg-accent/90 gap-2">
-                                <FolderOpen className="h-4 w-4" />
+                                <PenIcon name="folder-open" className="h-4 w-4" />
                                 Change Location
                             </Button>
                         </span>

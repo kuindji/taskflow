@@ -6,7 +6,7 @@ import { useSessionStore } from "@/stores/session-store";
 import { Button } from "@/components/ui/button";
 import { StatusDot } from "@/components/ui/status-dot";
 import { Tooltip, TooltipTrigger, TooltipContent } from "@/components/ui/tooltip";
-import { X } from "lucide-react";
+import { PenIcon } from "@/components/pen-icons/PenIcon";
 import { cn } from "@/lib/utils";
 import { tabVariants } from "./tab-constants";
 import { KeyBadge } from "@/components/ui/key-badge";
@@ -51,7 +51,7 @@ function TabItemOverlay({ tab, isActive }: { tab: Tab; isActive: boolean }) {
             {tab.agentConnected && <AgentMarker />}
             <span>{tab.label}</span>
             <div className="ml-0.5 flex h-[18px] w-[18px] items-center justify-center">
-                <X className="size-3 opacity-50" />
+                <PenIcon name="close" className="size-3 opacity-50" />
             </div>
         </div>
     );
@@ -174,7 +174,7 @@ function TabItem({
                             e.stopPropagation();
                             onTabClose(tab.id);
                         }}>
-                        <X className="size-3" />
+                        <PenIcon name="close" className="size-3" />
                     </Button>
                 )}
             </div>

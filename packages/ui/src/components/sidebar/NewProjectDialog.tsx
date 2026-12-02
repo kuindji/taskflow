@@ -9,7 +9,7 @@ import {
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
-import { FolderOpen } from "lucide-react";
+import { PenIcon } from "@/components/pen-icons/PenIcon";
 import { usePrimaryBackend } from "@/hooks/usePrimaryBackend";
 import { useLocalOnlyHint } from "@/hooks/useIsLocalBackend";
 
@@ -80,7 +80,7 @@ export function NewProjectDialog({ open, onOpenChange, onSubmit, error }: NewPro
                                     onClick={handleBrowse}
                                     disabled={localOnlyHint !== null}
                                     className="justify-start gap-2 font-normal">
-                                    <FolderOpen className="h-4 w-4 shrink-0" />
+                                    <PenIcon name="folder-open" className="h-4 w-4 shrink-0" />
                                     <span className="truncate text-left">
                                         {path || "Select a directory..."}
                                     </span>

@@ -16,18 +16,7 @@ import {
     AlertDialogHeader,
     AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
-import {
-    Check,
-    X,
-    SkipForward,
-    Pause,
-    Play,
-    Square,
-    Loader2,
-    RotateCcw,
-    Download,
-    Repeat,
-} from "lucide-react";
+import { PenIcon } from "@/components/pen-icons/PenIcon";
 import { TruncatedText } from "@/components/ui/truncated-text";
 import { getTaskWorkspaceKey, getProjectWorkspaceKey } from "@/hooks/useActiveWorkspace";
 
@@ -139,13 +128,13 @@ function FlowPanel({ ownerId, backendId, onClose }: FlowPanelProps) {
     const statusIcon = (status: FlowActionState["status"]) => {
         switch (status) {
             case "completed":
-                return <Check className="h-3 w-3 text-green-400" />;
+                return <PenIcon name="check" className="h-3 w-3 text-green-400" />;
             case "running":
-                return <Loader2 className="h-3 w-3 animate-spin text-blue-400" />;
+                return <PenIcon name="spinner" className="h-3 w-3 animate-spin text-blue-400" />;
             case "failed":
-                return <X className="h-3 w-3 text-red-400" />;
+                return <PenIcon name="close" className="h-3 w-3 text-red-400" />;
             case "skipped":
-                return <SkipForward className="text-muted-foreground h-3 w-3" />;
+                return <PenIcon name="skip" className="text-muted-foreground h-3 w-3" />;
             default:
                 return null;
         }
@@ -169,7 +158,7 @@ function FlowPanel({ ownerId, backendId, onClose }: FlowPanelProps) {
                         that reads as the panel glitching rather than looping. */}
                     {run.loop && (
                         <span className="text-muted-foreground flex shrink-0 items-center gap-1 text-[10px]">
-                            <Repeat className="h-2.5 w-2.5" />
+                            <PenIcon name="repeat" className="h-2.5 w-2.5" />
                             Iteration {run.iteration ?? 1}
                         </span>
                     )}
@@ -182,7 +171,7 @@ function FlowPanel({ ownerId, backendId, onClose }: FlowPanelProps) {
                             onClick={handlePause}
                             tooltip="Pause"
                             tooltipSide="bottom">
-                            <Pause className="h-2 w-2" />
+                            <PenIcon name="pause" className="h-2 w-2" />
                         </Button>
                     )}
                     {run.status === "paused" && (
@@ -197,7 +186,7 @@ function FlowPanel({ ownerId, backendId, onClose }: FlowPanelProps) {
                                     : "Resume"
                             }
                             tooltipSide="bottom">
-                            <Play className="h-2 w-2" />
+                            <PenIcon name="play" className="h-2 w-2" />
                         </Button>
                     )}
                     {(run.status === "running" || run.status === "paused") && (
@@ -208,9 +197,10 @@ function FlowPanel({ ownerId, backendId, onClose }: FlowPanelProps) {
                             // (the runner ends it as completed) — so no red.
                             className={run.loop ? undefined : "text-destructive"}
                             onClick={handleStop}
+                            aria-label={run.loop ? "Finish loop" : "Stop"}
                             tooltip={run.loop ? "Finish loop" : "Stop"}
                             tooltipSide="bottom">
-                            <Square className="h-2 w-2" />
+                            <PenIcon name="stop" className="h-2 w-2" />
                         </Button>
                     )}
                     <Button
@@ -220,7 +210,7 @@ function FlowPanel({ ownerId, backendId, onClose }: FlowPanelProps) {
                         disabled={run.status === "running" || run.status === "paused"}
                         tooltip="Close"
                         tooltipSide="bottom">
-                        <X className="h-3 w-3" />
+                        <PenIcon name="close" className="h-3 w-3" />
                     </Button>
                 </div>
             </Toolbar>
@@ -272,7 +262,7 @@ function FlowPanel({ ownerId, backendId, onClose }: FlowPanelProps) {
                                 onClick={handleSkip}
                                 tooltip="Skip"
                                 tooltipSide="left">
-                                <SkipForward className="h-2 w-2" />
+                                <PenIcon name="skip" className="h-2 w-2" />
                             </Button>
                         )}
                         {isFlowDone &&
@@ -281,9 +271,10 @@ function FlowPanel({ ownerId, backendId, onClose }: FlowPanelProps) {
                                     variant="ghost"
                                     size="icon-2xs"
                                     onClick={(e) => handleRerun(e, i)}
+                                    aria-label="Re-run"
                                     tooltip="Re-run"
                                     tooltipSide="left">
-                                    <RotateCcw className="h-2 w-2" />
+                                    <PenIcon name="reset" className="h-2 w-2" />
                                 </Button>
                             )}
                     </div>
@@ -331,7 +322,7 @@ function FlowPanel({ ownerId, backendId, onClose }: FlowPanelProps) {
                                             defaultName: a.path.split("/").pop() || a.type,
                                         });
                                     }}>
-                                    <Download className="h-2.5 w-2.5" />
+                                    <PenIcon name="download" className="h-2.5 w-2.5" />
                                 </Button>
                             )}
                         </div>

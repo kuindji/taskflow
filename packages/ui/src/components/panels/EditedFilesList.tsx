@@ -1,5 +1,5 @@
 import { useMemo } from "react";
-import { FileCode } from "lucide-react";
+import { PenIcon } from "@/components/pen-icons/PenIcon";
 import { isAbsolutePath } from "@taskflow/shared";
 import type { Task, TaskLogEntry } from "@taskflow/shared";
 import { openFileInApp } from "@/lib/open-file";
@@ -43,7 +43,10 @@ function EditedFilesList({ files, workingDir, workspaceKey, task }: EditedFilesL
                                     taskId: task.id,
                                 })
                             }>
-                            <FileCode className="text-muted-foreground h-3 w-3 shrink-0" />
+                            <PenIcon
+                                name="file-code"
+                                className="text-muted-foreground h-3 w-3 shrink-0"
+                            />
                             <span className="text-secondary-foreground truncate text-xs font-medium">
                                 {filename}
                             </span>

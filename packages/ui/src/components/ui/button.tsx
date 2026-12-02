@@ -3,7 +3,7 @@ import * as React from "react";
 import { useState, useRef, useEffect, useCallback } from "react";
 import { cva, type VariantProps } from "class-variance-authority";
 import { Slot } from "radix-ui";
-import { Loader2 } from "lucide-react";
+import { PenIcon } from "@/components/pen-icons/PenIcon";
 import { useFloating, offset, flip, shift, arrow, type Placement } from "@floating-ui/react";
 import { createPortal } from "react-dom";
 
@@ -297,7 +297,7 @@ function Button({
                 }}
                 onMouseLeave={() => setTooltipOpen(false)}>
                 <button {...sharedProps} {...restProps} disabled>
-                    {loading && <Loader2 className="h-4 w-4 animate-spin" />}
+                    {loading && <PenIcon name="spinner" className="h-4 w-4 animate-spin" />}
                     {children}
                 </button>
                 {tooltipPortal}
@@ -307,7 +307,7 @@ function Button({
 
     return (
         <button {...sharedProps} {...restProps} disabled={disabled || loading}>
-            {loading && <Loader2 className="h-4 w-4 animate-spin" />}
+            {loading && <PenIcon name="spinner" className="h-4 w-4 animate-spin" />}
             {children}
             {tooltipPortal}
         </button>

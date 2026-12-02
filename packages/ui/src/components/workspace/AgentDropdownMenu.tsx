@@ -33,7 +33,7 @@ import {
 import { AgentOptionsDialog } from "./AgentOptionsDialog";
 import { RunMenuItems } from "@/components/shared/RunMenuItems";
 import type { MenuComponents } from "@/components/shared/RunMenuItems";
-import { Play, Terminal, Globe, ChevronDown } from "lucide-react";
+import { PenIcon } from "@/components/pen-icons/PenIcon";
 import { useSettingsStore } from "@/stores/settings-store";
 import { useConnectivity } from "@/hooks/useConnectivity";
 import {
@@ -247,7 +247,7 @@ function AgentDropdownMenu({
                         tooltip="Run"
                         tooltipSide="bottom"
                         onClick={(e) => void openNativeRunMenu(e.currentTarget)}>
-                        <Play className="h-3.5 w-3.5" />
+                        <PenIcon name="play" className="h-3.5 w-3.5" />
                     </Button>
                 ) : (
                     <DropdownMenu>
@@ -258,7 +258,7 @@ function AgentDropdownMenu({
                                 aria-label="Run"
                                 tooltip="Run"
                                 tooltipSide="bottom">
-                                <Play className="h-3.5 w-3.5" />
+                                <PenIcon name="play" className="h-3.5 w-3.5" />
                             </Button>
                         </DropdownMenuTrigger>
                         <DropdownMenuContent align="start">
@@ -325,7 +325,7 @@ function AgentDropdownMenu({
                         onClick={() => {
                             if (defaultShellPath) onNewTab("shell", defaultShellPath);
                         }}>
-                        <Terminal className="h-3.5 w-3.5" />
+                        <PenIcon name="terminal" className="h-3.5 w-3.5" />
                     </Button>
                 </>
             )}
@@ -336,7 +336,7 @@ function AgentDropdownMenu({
                 aria-label="New browser tab"
                 tooltip="New browser tab"
                 tooltipSide="bottom">
-                <Globe className="h-3.5 w-3.5" />
+                <PenIcon name="globe" className="h-3.5 w-3.5" />
             </Button>
             {((hasAvailableNonFavorites && allowSessionTabs) || shells.length > 1) &&
                 (nativeMenus ? (
@@ -347,7 +347,7 @@ function AgentDropdownMenu({
                         tooltip="More options"
                         tooltipSide="bottom"
                         onClick={(e) => void openNativeMoreMenu(e.currentTarget)}>
-                        <ChevronDown className="h-3.5 w-3.5" />
+                        <PenIcon name="chevron" turn="down" className="h-3.5 w-3.5" />
                     </Button>
                 ) : (
                     <DropdownMenu>
@@ -358,7 +358,7 @@ function AgentDropdownMenu({
                                 aria-label="More options"
                                 tooltip="More options"
                                 tooltipSide="bottom">
-                                <ChevronDown className="h-3.5 w-3.5" />
+                                <PenIcon name="chevron" turn="down" className="h-3.5 w-3.5" />
                             </Button>
                         </DropdownMenuTrigger>
                         <DropdownMenuContent align="start">
@@ -401,7 +401,7 @@ function AgentDropdownMenu({
                                                 onNewTab("shell", defaultShellPath);
                                             }
                                         }}>
-                                        <Terminal className="mr-2 h-4 w-4" />
+                                        <PenIcon name="terminal" className="mr-2 h-4 w-4" />
                                         Default Terminal
                                         <span className="text-muted-foreground ml-auto text-xs">
                                             {configuredShell === DEFAULT_TERMINAL_SHELL
@@ -416,7 +416,7 @@ function AgentDropdownMenu({
                                         <DropdownMenuItem
                                             key={shell.path}
                                             onClick={() => onNewTab("shell", shell.path)}>
-                                            <Terminal className="mr-2 h-4 w-4" />
+                                            <PenIcon name="terminal" className="mr-2 h-4 w-4" />
                                             {getShellDisplayName(shell)}
                                         </DropdownMenuItem>
                                     ))}

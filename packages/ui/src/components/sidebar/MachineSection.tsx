@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import type { Project } from "@taskflow/shared";
-import { ChevronRight, Loader2 } from "lucide-react";
+import { PenIcon } from "@/components/pen-icons/PenIcon";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Collapsible, CollapsibleContent } from "@/components/ui/collapsible";
@@ -54,13 +54,17 @@ function MachineSection({
                         onClick={() => onOpenChange(!open)}
                         aria-label={open ? "Collapse machine" : "Expand machine"}
                         className="text-muted-foreground flex shrink-0 items-center">
-                        <ChevronRight
+                        <PenIcon
+                            name="chevron"
                             className={cn("h-3.5 w-3.5 duration-200", open && "rotate-90")}
                         />
                     </button>
                 )}
                 {machine.state === "attaching" || machine.state === "reconnecting" ? (
-                    <Loader2 className="text-muted-foreground h-3 w-3 shrink-0 animate-spin" />
+                    <PenIcon
+                        name="spinner"
+                        className="text-muted-foreground h-3 w-3 shrink-0 animate-spin"
+                    />
                 ) : (
                     <span
                         className={cn(

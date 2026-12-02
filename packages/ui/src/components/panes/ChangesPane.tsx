@@ -11,7 +11,7 @@ import { confirm } from "@/stores/dialog-store";
 import { useChangeStatsUpdates } from "@/stores/diff-store";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Undo2, Plus, Minus, ChevronDown, ChevronRight } from "lucide-react";
+import { PenIcon } from "@/components/pen-icons/PenIcon";
 import { cn } from "@/lib/utils";
 import { getLanguage } from "@/lib/editor-language";
 import { DiffPreview } from "./DiffPreview";
@@ -113,7 +113,7 @@ function FileStatusRow({
                             e.stopPropagation();
                             onRevert(file);
                         }}>
-                        <Undo2 className="h-3 w-3" />
+                        <PenIcon name="undo" className="h-3 w-3" />
                     </Button>
                 )}
                 {onStageToggle && (
@@ -127,7 +127,11 @@ function FileStatusRow({
                             e.stopPropagation();
                             onStageToggle(file);
                         }}>
-                        {staged ? <Minus className="h-3 w-3" /> : <Plus className="h-3 w-3" />}
+                        {staged ? (
+                            <PenIcon name="minus" className="h-3 w-3" />
+                        ) : (
+                            <PenIcon name="plus" className="h-3 w-3" />
+                        )}
                     </Button>
                 )}
             </span>
@@ -150,9 +154,9 @@ function SectionHeader({ label, count, collapsed, onToggle, action }: SectionHea
                 onClick={onToggle}
                 className="text-muted-foreground hover:text-foreground flex items-center gap-1 text-xs font-medium transition-colors">
                 {collapsed ? (
-                    <ChevronRight className="h-3 w-3" />
+                    <PenIcon name="chevron" className="h-3 w-3" />
                 ) : (
-                    <ChevronDown className="h-3 w-3" />
+                    <PenIcon name="chevron" turn="down" className="h-3 w-3" />
                 )}
                 {label} ({count})
             </button>

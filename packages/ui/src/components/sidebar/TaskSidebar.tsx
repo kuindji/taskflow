@@ -30,7 +30,7 @@ import { UpdateDialog } from "./UpdateDialog";
 import { OfflineIndicator } from "./OfflineIndicator";
 import { SidebarToolbar } from "./SidebarToolbar";
 import { MachinesMenu } from "./MachinesMenu";
-import { Bell, FolderPlus, Plus } from "lucide-react";
+import { PenIcon } from "@/components/pen-icons/PenIcon";
 import { Button } from "@/components/ui/button";
 import { Toolbar } from "@/components/ui/toolbar";
 
@@ -452,10 +452,10 @@ export function TaskSidebar() {
                                 tooltipSide="bottom"
                                 className="[-webkit-app-region:no-drag]">
                                 {useIconOnlyActionButtons ? (
-                                    <FolderPlus className="h-4 w-4" />
+                                    <PenIcon name="folder-plus" className="h-4 w-4" />
                                 ) : (
                                     <>
-                                        <Plus className="h-4 w-4" />
+                                        <PenIcon name="plus" className="h-4 w-4" />
                                         Project
                                     </>
                                 )}
@@ -515,7 +515,7 @@ export function TaskSidebar() {
                                 tooltip="Notifications"
                                 tooltipSide="right"
                                 className="relative [-webkit-app-region:no-drag]">
-                                <Bell className="h-3.5 w-3.5" />
+                                <PenIcon name="bell" className="h-3.5 w-3.5" />
                                 {unreadCount > 0 && (
                                     <span className="bg-accent text-accent-foreground absolute -top-0.5 -right-0.5 flex h-3 min-w-3 items-center justify-center rounded-full px-0.5 text-[8px] font-medium">
                                         {unreadCount}

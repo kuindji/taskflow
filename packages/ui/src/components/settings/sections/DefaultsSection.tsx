@@ -1,4 +1,4 @@
-import { Info } from "lucide-react";
+import { PenIcon } from "@/components/pen-icons/PenIcon";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import {
@@ -147,7 +147,10 @@ function DefaultsSection({
                     </div>
                     <Tooltip>
                         <TooltipTrigger>
-                            <Info className="text-muted-foreground h-3 w-3 shrink-0" />
+                            <PenIcon
+                                name="info"
+                                className="text-muted-foreground h-3 w-3 shrink-0"
+                            />
                         </TooltipTrigger>
                         <TooltipContent side="top">
                             Favorited agents appear as buttons in the workspace toolbar

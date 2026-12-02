@@ -1,4 +1,4 @@
-import { Info } from "lucide-react";
+import { PenIcon } from "@/components/pen-icons/PenIcon";
 import { DISCOVERY_MAX_DISPLAY_NAME } from "@taskflow/shared";
 import { Button } from "@/components/ui/button";
 import { SettingInput } from "@/components/settings/SettingInput";
@@ -59,7 +59,10 @@ function GeneralSection({
                     </div>
                     <Tooltip>
                         <TooltipTrigger>
-                            <Info className="text-muted-foreground h-3 w-3 shrink-0" />
+                            <PenIcon
+                                name="info"
+                                className="text-muted-foreground h-3 w-3 shrink-0"
+                            />
                         </TooltipTrigger>
                         <TooltipContent side="top">
                             Location where projects, tasks, and session data are stored

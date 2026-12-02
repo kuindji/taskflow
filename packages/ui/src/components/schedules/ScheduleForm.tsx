@@ -21,7 +21,7 @@ import {
     SelectTrigger,
     SelectValue,
 } from "@/components/ui/select";
-import { Trash2 } from "lucide-react";
+import { PenIcon } from "@/components/pen-icons/PenIcon";
 import { AgentOptionsPanel } from "@/components/workspace/AgentOptionsPanel";
 import { launchDefaultLabel } from "@/components/shared/launch-defaults";
 import { useSettingsStore } from "@/stores/settings-store";
@@ -252,7 +252,7 @@ function ScheduleForm({
                                 className="text-destructive hover:text-destructive h-7 w-7"
                                 onClick={() => setConfirmDelete(true)}
                                 title="Delete schedule">
-                                <Trash2 className="h-3.5 w-3.5" />
+                                <PenIcon name="delete" className="h-3.5 w-3.5" />
                             </Button>
                             <ConfirmDeleteDialog
                                 open={confirmDelete}

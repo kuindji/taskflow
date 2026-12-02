@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { X, CaseSensitive, WholeWord, Regex, Filter, ReplaceAll } from "lucide-react";
+import { PenIcon } from "@/components/pen-icons/PenIcon";
 import { useSearchStore } from "@/stores/search-store";
 import { useUIStore } from "@/stores/ui-store";
 import { useActiveWorkspace } from "@/hooks/useActiveWorkspace";
@@ -143,7 +143,7 @@ function SearchPanel() {
                     tooltip="Hide search panel"
                     tooltipSide="bottom"
                     className="[-webkit-app-region:no-drag]">
-                    <X className="h-3 w-3" />
+                    <PenIcon name="close" className="h-3 w-3" />
                 </Button>
             </Toolbar>
 
@@ -166,7 +166,7 @@ function SearchPanel() {
                         aria-label="Match case"
                         tooltip="Match case"
                         tooltipSide="bottom">
-                        <CaseSensitive className="h-3.5 w-3.5" />
+                        <PenIcon name="case-sensitive" className="h-3.5 w-3.5" />
                     </Button>
                     <Button
                         variant={wholeWord ? "secondary" : "ghost"}
@@ -175,7 +175,7 @@ function SearchPanel() {
                         aria-label="Match whole word"
                         tooltip="Match whole word"
                         tooltipSide="bottom">
-                        <WholeWord className="h-3.5 w-3.5" />
+                        <PenIcon name="whole-word" className="h-3.5 w-3.5" />
                     </Button>
                     <Button
                         variant={useRegex ? "secondary" : "ghost"}
@@ -184,7 +184,7 @@ function SearchPanel() {
                         aria-label="Use regular expression"
                         tooltip="Use regular expression"
                         tooltipSide="bottom">
-                        <Regex className="h-3.5 w-3.5" />
+                        <PenIcon name="regex" className="h-3.5 w-3.5" />
                     </Button>
                 </div>
 
@@ -206,7 +206,7 @@ function SearchPanel() {
                         aria-label="Replace all"
                         tooltip="Replace all"
                         tooltipSide="bottom">
-                        <ReplaceAll className="h-3.5 w-3.5" />
+                        <PenIcon name="replace-all" className="h-3.5 w-3.5" />
                     </Button>
                     <Button
                         variant={showFilters ? "secondary" : "ghost"}
@@ -215,7 +215,7 @@ function SearchPanel() {
                         aria-label="Toggle file filters"
                         tooltip="Toggle file filters"
                         tooltipSide="bottom">
-                        <Filter className="h-3.5 w-3.5" />
+                        <PenIcon name="filter" className="h-3.5 w-3.5" />
                     </Button>
                 </div>
 

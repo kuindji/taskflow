@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { Toolbar } from "@/components/ui/toolbar";
-import { ArrowLeft, ExternalLink, RotateCw } from "lucide-react";
+import { PenIcon } from "@/components/pen-icons/PenIcon";
 import useIsElectron from "@/hooks/useIsElectron";
 import { toChromeUserAgent } from "@taskflow/shared";
 import { useBrowserTabStore, backendHostsBrowser } from "@/stores/browser-tab-store";
@@ -198,7 +198,7 @@ function LegacyBrowserPane({
                     aria-label="Go back"
                     tooltip="Go back"
                     tooltipSide="bottom">
-                    <ArrowLeft className="h-4 w-4" />
+                    <PenIcon name="arrow" turn="left" className="h-4 w-4" />
                 </Button>
                 <Button
                     variant="ghost"
@@ -207,7 +207,7 @@ function LegacyBrowserPane({
                     aria-label="Reload"
                     tooltip="Reload"
                     tooltipSide="bottom">
-                    <RotateCw className="h-4 w-4" />
+                    <PenIcon name="restart" className="h-4 w-4" />
                 </Button>
                 <Button
                     variant="ghost"
@@ -217,7 +217,7 @@ function LegacyBrowserPane({
                     aria-label="Open in external browser"
                     tooltip="Open in external browser"
                     tooltipSide="bottom">
-                    <ExternalLink className="h-4 w-4" />
+                    <PenIcon name="external-link" className="h-4 w-4" />
                 </Button>
                 <Input
                     value={inputUrl}

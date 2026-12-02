@@ -33,7 +33,7 @@ import {
     AlertDialogHeader,
     AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
-import { Loader2 } from "lucide-react";
+import { PenIcon } from "@/components/pen-icons/PenIcon";
 
 import { useSessionSync } from "./hooks/useSessionSync";
 import { useWorkspaceKeyboardShortcuts } from "./hooks/useWorkspaceKeyboardShortcuts";
@@ -423,7 +423,7 @@ export function Workspace() {
             />
             {worktreePending ? (
                 <div className="text-muted-foreground flex flex-1 flex-col items-center justify-center gap-2 text-sm">
-                    <Loader2 className="h-5 w-5 animate-spin" />
+                    <PenIcon name="spinner" className="h-5 w-5 animate-spin" />
                     Setting up worktree...
                 </div>
             ) : (

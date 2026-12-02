@@ -3,7 +3,7 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { SettingInput } from "@/components/settings/SettingInput";
-import { ChevronDownIcon } from "lucide-react";
+import { PenIcon } from "@/components/pen-icons/PenIcon";
 
 interface FontFamilySelectProps {
     value: string;
@@ -88,7 +88,11 @@ function FontFamilySelect({ value, onChange }: FontFamilySelectProps) {
                         <span className="min-w-0 flex-1 truncate text-left">
                             {value || "Select font..."}
                         </span>
-                        <ChevronDownIcon className="ml-2 size-4 shrink-0 opacity-50" />
+                        <PenIcon
+                            name="chevron"
+                            turn="down"
+                            className="ml-2 size-4 shrink-0 opacity-50"
+                        />
                     </Button>
                 </PopoverTrigger>
                 <PopoverContent

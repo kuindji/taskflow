@@ -34,26 +34,8 @@ import {
     type NativeMenuActionMap,
     type NativeMenuItem,
 } from "@/lib/native-menu";
-import {
-    Archive,
-    ArchiveRestore,
-    ArrowDownToLine,
-    ArrowUpFromLine,
-    Columns2,
-    Diff,
-    Ellipsis,
-    FolderTree,
-    GitCommitHorizontal,
-    GitFork,
-    GitPullRequestCreateArrow,
-    History,
-    NotebookText,
-    Pin,
-    Plus,
-    Search,
-    BookText,
-    Trash2,
-} from "lucide-react";
+import { PenIcon } from "@/components/pen-icons/PenIcon";
+import type { PenIconName } from "@/components/pen-icons/sources.generated";
 import useIsElectron from "@/hooks/useIsElectron";
 import { Toolbar } from "@/components/ui/toolbar";
 
@@ -172,11 +154,11 @@ export function TaskHeader({ task, project, onDiff, onHistory }: TaskHeaderProps
     const showPush = !hasChanges && !commitDisabled;
     const showCreatePr = commitDisabled && isWorktreeTask && !!task?.worktree.branch && !currentPr;
     const commitLabel = showCreatePr ? labels.create : showPush ? "Push" : "Commit";
-    const CommitIcon = showCreatePr
-        ? GitPullRequestCreateArrow
+    const commitIcon: PenIconName = showCreatePr
+        ? "pull-request"
         : showPush
-          ? ArrowUpFromLine
-          : GitCommitHorizontal;
+          ? "arrow-up-from-line"
+          : "git-commit";
 
     const showGitButtons = !!project && (!task || isWorktreeTask);
     const showDiffButton = !!onDiff && showGitButtons;
@@ -329,7 +311,7 @@ export function TaskHeader({ task, project, onDiff, onHistory }: TaskHeaderProps
                             tooltip={fileExplorerOpen ? "Hide file explorer" : "Show file explorer"}
                             tooltipSide="bottom"
                             className="[-webkit-app-region:no-drag]">
-                            <FolderTree className="h-4 w-4" />
+                            <PenIcon name="folder-tree" className="h-4 w-4" />
                         </Button>
                         <Button
                             variant={searchPanelOpen ? "secondary" : "ghost"}
@@ -340,7 +322,7 @@ export function TaskHeader({ task, project, onDiff, onHistory }: TaskHeaderProps
                             tooltip={searchPanelOpen ? "Hide search" : "Show search"}
                             tooltipSide="bottom"
                             className="[-webkit-app-region:no-drag]">
-                            <Search className="h-4 w-4" />
+                            <PenIcon name="search" className="h-4 w-4" />
                         </Button>
                         <Button
                             variant={wikiPanelOpen ? "secondary" : "ghost"}
@@ -351,7 +333,7 @@ export function TaskHeader({ task, project, onDiff, onHistory }: TaskHeaderProps
                             tooltip={wikiPanelOpen ? "Hide wiki" : "Show wiki"}
                             tooltipSide="bottom"
                             className="[-webkit-app-region:no-drag]">
-                            <BookText className="h-4 w-4" />
+                            <PenIcon name="journal" className="h-4 w-4" />
                         </Button>
                     </div>
                     <div className="flex min-w-0 shrink items-center gap-1.5 overflow-hidden">
@@ -419,7 +401,7 @@ export function TaskHeader({ task, project, onDiff, onHistory }: TaskHeaderProps
                             loading={pulling}
                             aria-label="Pull"
                             className="[-webkit-app-region:no-drag]">
-                            <ArrowDownToLine className="h-3 w-3" />
+                            <PenIcon name="arrow-down-to-line" className="h-3 w-3" />
                             <span className="text-xs">Pull</span>
                         </Button>
                     )}
@@ -434,7 +416,7 @@ export function TaskHeader({ task, project, onDiff, onHistory }: TaskHeaderProps
                             }
                             aria-label={commitLabel}
                             className="[-webkit-app-region:no-drag]">
-                            <CommitIcon className="h-3 w-3" />
+                            <PenIcon name={commitIcon} className="h-3 w-3" />
                             <span className="text-xs">{commitLabel}</span>
                         </Button>
                     )}
@@ -464,7 +446,7 @@ export function TaskHeader({ task, project, onDiff, onHistory }: TaskHeaderProps
                             disabled={diffDisabled}
                             aria-label="Show diff"
                             className="[-webkit-app-region:no-drag]">
-                            <Diff className="h-3 w-3" />
+                            <PenIcon name="diff" className="h-3 w-3" />
                             <span className="text-xs">Diff</span>
                             {(behind > 0 ||
                                 (diffStats &&
@@ -493,7 +475,7 @@ export function TaskHeader({ task, project, onDiff, onHistory }: TaskHeaderProps
                             onClick={onHistory}
                             aria-label="Show history"
                             className="[-webkit-app-region:no-drag]">
-                            <History className="h-3 w-3" />
+                            <PenIcon name="history" className="h-3 w-3" />
                             <span className="text-xs">History</span>
                         </Button>
                     )}
@@ -507,7 +489,7 @@ export function TaskHeader({ task, project, onDiff, onHistory }: TaskHeaderProps
                                 tooltipSide="bottom"
                                 onClick={(e) => void openTaskActions(e.currentTarget)}
                                 className="[-webkit-app-region:no-drag]">
-                                <Ellipsis className="h-4 w-4" />
+                                <PenIcon name="more" className="h-4 w-4" />
                             </Button>
                         ) : (
                             <DropdownMenu>
@@ -519,23 +501,20 @@ export function TaskHeader({ task, project, onDiff, onHistory }: TaskHeaderProps
                                         tooltip="Task actions"
                                         tooltipSide="bottom"
                                         className="[-webkit-app-region:no-drag]">
-                                        <Ellipsis className="h-4 w-4" />
+                                        <PenIcon name="more" className="h-4 w-4" />
                                     </Button>
                                 </DropdownMenuTrigger>
                                 <DropdownMenuContent align="end">
                                     {canShowTaskExtras && (
                                         <>
                                             <DropdownMenuItem onSelect={handleAddSubtask}>
-                                                <Plus className="h-4 w-4" />
+                                                <PenIcon name="plus" className="h-4 w-4" />
                                                 Add subtask
                                             </DropdownMenuItem>
                                             <DropdownMenuItem onSelect={handleTogglePin}>
-                                                <Pin
-                                                    className={
-                                                        task.pinned
-                                                            ? "h-4 w-4 fill-current"
-                                                            : "h-4 w-4"
-                                                    }
+                                                <PenIcon
+                                                    name={task.pinned ? "pin-on" : "pin-off"}
+                                                    className="h-4 w-4"
                                                 />
                                                 {task.pinned ? "Unpin task" : "Pin task"}
                                             </DropdownMenuItem>
@@ -544,17 +523,17 @@ export function TaskHeader({ task, project, onDiff, onHistory }: TaskHeaderProps
                                     )}
                                     {isArchivedTask ? (
                                         <DropdownMenuItem onSelect={handleUnarchive}>
-                                            <ArchiveRestore className="h-4 w-4" />
+                                            <PenIcon name="unarchive" className="h-4 w-4" />
                                             Unarchive task
                                         </DropdownMenuItem>
                                     ) : (
                                         <DropdownMenuItem onSelect={handleArchive}>
-                                            <Archive className="h-4 w-4" />
+                                            <PenIcon name="archive" className="h-4 w-4" />
                                             Archive task
                                         </DropdownMenuItem>
                                     )}
                                     <DropdownMenuItem variant="destructive" onSelect={handleDelete}>
-                                        <Trash2 className="h-4 w-4" />
+                                        <PenIcon name="delete" className="h-4 w-4" />
                                         Delete task
                                     </DropdownMenuItem>
                                 </DropdownMenuContent>
@@ -570,7 +549,7 @@ export function TaskHeader({ task, project, onDiff, onHistory }: TaskHeaderProps
                                 tooltipSide="bottom"
                                 onClick={(e) => void openProjectActions(e.currentTarget)}
                                 className="[-webkit-app-region:no-drag]">
-                                <Ellipsis className="h-4 w-4" />
+                                <PenIcon name="more" className="h-4 w-4" />
                             </Button>
                         ) : (
                             <DropdownMenu>
@@ -582,29 +561,29 @@ export function TaskHeader({ task, project, onDiff, onHistory }: TaskHeaderProps
                                         tooltip="Project actions"
                                         tooltipSide="bottom"
                                         className="[-webkit-app-region:no-drag]">
-                                        <Ellipsis className="h-4 w-4" />
+                                        <PenIcon name="more" className="h-4 w-4" />
                                     </Button>
                                 </DropdownMenuTrigger>
                                 <DropdownMenuContent align="end">
                                     <DropdownMenuItem onSelect={handleCreateProjectTask}>
-                                        <Plus className="h-4 w-4" />
+                                        <PenIcon name="plus" className="h-4 w-4" />
                                         Create task
                                     </DropdownMenuItem>
                                     <DropdownMenuItem onSelect={() => setForkOpen(true)}>
-                                        <GitFork className="h-4 w-4" />
+                                        <PenIcon name="git-fork" className="h-4 w-4" />
                                         Fork project
                                     </DropdownMenuItem>
                                     <DropdownMenuSeparator />
                                     <DropdownMenuItem onSelect={handleToggleProjectArchive}>
                                         {project.hidden ? (
-                                            <ArchiveRestore className="h-4 w-4" />
+                                            <PenIcon name="unarchive" className="h-4 w-4" />
                                         ) : (
-                                            <Archive className="h-4 w-4" />
+                                            <PenIcon name="archive" className="h-4 w-4" />
                                         )}
                                         {project.hidden ? "Unarchive project" : "Archive project"}
                                     </DropdownMenuItem>
                                     <DropdownMenuItem variant="destructive" onSelect={handleDelete}>
-                                        <Trash2 className="h-4 w-4" />
+                                        <PenIcon name="delete" className="h-4 w-4" />
                                         Delete project
                                     </DropdownMenuItem>
                                 </DropdownMenuContent>
@@ -620,7 +599,7 @@ export function TaskHeader({ task, project, onDiff, onHistory }: TaskHeaderProps
                         tooltip={splitOpen ? "Close split view" : "Split view"}
                         tooltipSide="bottom"
                         className="[-webkit-app-region:no-drag]">
-                        <Columns2 className="h-4 w-4" />
+                        <PenIcon name="columns" className="h-4 w-4" />
                     </Button>
                     <Button
                         variant={taskInfoOpen ? "secondary" : "ghost"}
@@ -633,7 +612,7 @@ export function TaskHeader({ task, project, onDiff, onHistory }: TaskHeaderProps
                         tooltip={taskInfoOpen ? `Hide ${infoLabel} info` : `Show ${infoLabel} info`}
                         tooltipSide="bottom"
                         className="[-webkit-app-region:no-drag]">
-                        <NotebookText className="h-4 w-4" />
+                        <PenIcon name="notes" className="h-4 w-4" />
                     </Button>
                 </div>
             )}

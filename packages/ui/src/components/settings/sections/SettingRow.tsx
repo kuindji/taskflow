@@ -1,4 +1,4 @@
-import { Info } from "lucide-react";
+import { PenIcon } from "@/components/pen-icons/PenIcon";
 import { Tooltip, TooltipTrigger, TooltipContent } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 
@@ -21,7 +21,10 @@ function SettingRow({ label, hint, children, className }: SettingRowProps) {
                 {hint && (
                     <Tooltip>
                         <TooltipTrigger>
-                            <Info className="text-muted-foreground h-3 w-3 shrink-0" />
+                            <PenIcon
+                                name="info"
+                                className="text-muted-foreground h-3 w-3 shrink-0"
+                            />
                         </TooltipTrigger>
                         <TooltipContent side="top">{hint}</TooltipContent>
                     </Tooltip>

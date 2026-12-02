@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Plus, Trash2 } from "lucide-react";
+import { PenIcon } from "@/components/pen-icons/PenIcon";
 import {
     DEFAULT_AGENT_ACCOUNT_ID,
     type CodexAccountStatus,
@@ -311,7 +311,7 @@ function AgentAccountsSection({
                             title={isDefault ? "Choose another default account first" : undefined}
                             aria-label={`Delete account ${account.name}`}
                             onClick={() => setPendingDelete(account)}>
-                            <Trash2 className="h-3.5 w-3.5" />
+                            <PenIcon name="delete" className="h-3.5 w-3.5" />
                         </Button>
                     </div>
                 );
@@ -319,7 +319,7 @@ function AgentAccountsSection({
             {error && <p className="text-destructive text-xs">{error}</p>}
             <div>
                 <Button variant="outline" size="sm" onClick={handleAdd}>
-                    <Plus className="h-3.5 w-3.5" />
+                    <PenIcon name="plus" className="h-3.5 w-3.5" />
                     Add account
                 </Button>
             </div>

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Ellipsis, ExternalLink, FilePlus, FolderOpen, X } from "lucide-react";
+import { PenIcon } from "@/components/pen-icons/PenIcon";
 import type { ObsidianState, WikiTreeNode } from "@taskflow/shared";
 import { Toolbar } from "@/components/ui/toolbar";
 import { Button } from "@/components/ui/button";
@@ -107,7 +107,7 @@ function WikiPanel() {
                                     size="icon-xs"
                                     aria-label="Wiki actions"
                                     className="[-webkit-app-region:no-drag]">
-                                    <Ellipsis className="h-4 w-4" />
+                                    <PenIcon name="more" className="h-4 w-4" />
                                 </Button>
                             </DropdownMenuTrigger>
                             <DropdownMenuContent align="end">
@@ -120,7 +120,7 @@ function WikiPanel() {
                                                 : NOT_A_VAULT_HINT
                                         }
                                         onSelect={() => openInObsidian(root)}>
-                                        <ExternalLink className="h-4 w-4" />
+                                        <PenIcon name="external-link" className="h-4 w-4" />
                                         Open in Obsidian
                                     </DropdownMenuItem>
                                 )}
@@ -133,13 +133,13 @@ function WikiPanel() {
                                             .getState()
                                             .revealInFinder(backendId, root);
                                     }}>
-                                    <FolderOpen className="h-4 w-4" />
+                                    <PenIcon name="folder-open" className="h-4 w-4" />
                                     Reveal in Finder
                                     {localOnlyHint ? LOCAL_ONLY_SUFFIX : ""}
                                 </DropdownMenuItem>
                                 <DropdownMenuSeparator />
                                 <DropdownMenuItem onSelect={() => setNewPageOpen(true)}>
-                                    <FilePlus className="h-4 w-4" />
+                                    <PenIcon name="file-plus" className="h-4 w-4" />
                                     New page
                                 </DropdownMenuItem>
                             </DropdownMenuContent>
@@ -153,7 +153,7 @@ function WikiPanel() {
                         tooltip="Hide wiki panel"
                         tooltipSide="bottom"
                         className="[-webkit-app-region:no-drag]">
-                        <X className="h-3 w-3" />
+                        <PenIcon name="close" className="h-3 w-3" />
                     </Button>
                 </div>
             </Toolbar>

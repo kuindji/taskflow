@@ -9,7 +9,7 @@ import {
     SelectTrigger,
     SelectValue,
 } from "@/components/ui/select";
-import { Plus, Repeat } from "lucide-react";
+import { PenIcon } from "@/components/pen-icons/PenIcon";
 import { useUIStore } from "@/stores/ui-store";
 import { usePrimaryBackend } from "@/hooks/usePrimaryBackend";
 import { useFlowStore } from "@/stores/flow-store";
@@ -278,7 +278,8 @@ function FlowManagementDialog() {
                                         <div className="flex items-center gap-1.5">
                                             <span className="truncate font-medium">{f.name}</span>
                                             {f.loop && (
-                                                <Repeat
+                                                <PenIcon
+                                                    name="repeat"
                                                     aria-label="Loops"
                                                     className="text-muted-foreground h-3 w-3 shrink-0"
                                                 />
@@ -366,7 +367,7 @@ function FlowManagementDialog() {
                                     className="h-7 w-7"
                                     onClick={startCreating}
                                     title={tab === "flows" ? "New flow" : "New action"}>
-                                    <Plus className="h-4 w-4" />
+                                    <PenIcon name="plus" className="h-4 w-4" />
                                 </Button>
                             </div>
                         )}
@@ -447,7 +448,8 @@ function FlowManagementDialog() {
                                 ) : (
                                     <>
                                         Select an item or click{" "}
-                                        <Plus className="mx-1 inline h-4 w-4" /> to create
+                                        <PenIcon name="plus" className="mx-1 inline h-4 w-4" /> to
+                                        create
                                     </>
                                 )}
                             </div>

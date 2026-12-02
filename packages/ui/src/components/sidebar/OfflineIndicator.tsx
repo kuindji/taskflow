@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Loader2, ServerOff, WifiOff } from "lucide-react";
+import { PenIcon } from "@/components/pen-icons/PenIcon";
 import { recheckConnectivity, useConnectivity } from "@/hooks/useConnectivity";
 import { useWorkspaceBackend } from "@/hooks/useWorkspaceBackend";
 import { Button } from "@/components/ui/button";
@@ -36,9 +36,9 @@ function InternetOfflineIndicator() {
             tooltipSide="right"
             className="text-destructive [-webkit-app-region:no-drag]">
             {checking ? (
-                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                <PenIcon name="spinner" className="h-3.5 w-3.5 animate-spin" />
             ) : (
-                <WifiOff className="h-3.5 w-3.5" />
+                <PenIcon name="wifi-off" className="h-3.5 w-3.5" />
             )}
         </Button>
     );
@@ -72,7 +72,7 @@ function WorkspaceMachineIndicator() {
             tooltip={`${detail} — click to retry`}
             tooltipSide="right"
             className="text-destructive max-w-40 [-webkit-app-region:no-drag]">
-            <ServerOff className="h-3.5 w-3.5" />
+            <PenIcon name="server-off" className="h-3.5 w-3.5" />
             <span className="truncate">{label}</span>
         </Button>
     );

@@ -1,5 +1,5 @@
 import { useCallback, useMemo, useState } from "react";
-import { Server } from "lucide-react";
+import { PenIcon } from "@/components/pen-icons/PenIcon";
 import type { DevServer, Project, Task } from "@taskflow/shared";
 import type { Scoped } from "@/lib/backend-scope";
 import { formatRelativeTime } from "@/lib/relative-time";
@@ -181,7 +181,7 @@ function DevServerButton() {
                     tooltip="Dev servers"
                     tooltipSide="right"
                     className="relative [-webkit-app-region:no-drag]">
-                    <Server className="h-3.5 w-3.5" />
+                    <PenIcon name="server" className="h-3.5 w-3.5" />
                     {count > 0 && (
                         <span className="bg-success text-success-foreground absolute -top-0.5 -right-0.5 flex h-3 min-w-3 items-center justify-center rounded-full px-0.5 text-[8px] font-medium">
                             {count}

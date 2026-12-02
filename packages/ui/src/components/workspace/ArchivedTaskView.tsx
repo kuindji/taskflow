@@ -1,5 +1,5 @@
 import type { Task } from "@taskflow/shared";
-import { ArchiveRestore } from "lucide-react";
+import { PenIcon } from "@/components/pen-icons/PenIcon";
 import type { Scoped } from "@/lib/backend-scope";
 import { useInheritedAttributeLayers } from "@/hooks/useInheritedAttributeLayers";
 import useIsElectron from "@/hooks/useIsElectron";
@@ -43,7 +43,7 @@ function ArchivedTaskView({ task }: { task: Scoped<Task> }) {
                     size="xs"
                     onClick={() => void unarchiveTask(task)}
                     className="[-webkit-app-region:no-drag]">
-                    <ArchiveRestore className="h-4 w-4" />
+                    <PenIcon name="unarchive" className="h-4 w-4" />
                     Unarchive
                 </Button>
             </Toolbar>

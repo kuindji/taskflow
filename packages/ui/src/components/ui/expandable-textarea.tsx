@@ -1,6 +1,6 @@
 import * as React from "react";
 import { useState, useCallback } from "react";
-import { CircleHelp, Maximize2 } from "lucide-react";
+import { PenIcon } from "@/components/pen-icons/PenIcon";
 import { Textarea } from "@/components/ui/textarea";
 import { MonacoEditorDialog } from "@/components/ui/monaco-editor-dialog";
 import { useUIStore } from "@/stores/ui-store";
@@ -44,7 +44,7 @@ const ExpandableTextarea = React.forwardRef<HTMLTextAreaElement, ExpandableTexta
                             onClick={openAgentOperationsHelp}
                             tabIndex={-1}
                             aria-label="What agents can do">
-                            <CircleHelp className="size-3.5" />
+                            <PenIcon name="help" className="size-3.5" />
                         </button>
                     )}
                     <button
@@ -53,7 +53,7 @@ const ExpandableTextarea = React.forwardRef<HTMLTextAreaElement, ExpandableTexta
                         onClick={() => setEditorOpen(true)}
                         tabIndex={-1}
                         aria-label="Expand editor">
-                        <Maximize2 className="size-3.5" />
+                        <PenIcon name="maximize" className="size-3.5" />
                     </button>
                 </div>
                 <MonacoEditorDialog

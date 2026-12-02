@@ -3,7 +3,7 @@ import { cva } from "class-variance-authority";
 import type { FileNode } from "@taskflow/shared";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { TruncatedText } from "@/components/ui/truncated-text";
-import { ChevronDown, ChevronRight } from "lucide-react";
+import { PenIcon } from "@/components/pen-icons/PenIcon";
 import { FileIcon } from "./FileIcon";
 import { cn } from "@/lib/utils";
 import { useFileStore } from "@/stores/file-store";
@@ -198,9 +198,9 @@ function FileTree({
                     style={{ paddingLeft: rowPaddingLeft }}>
                     <span className="flex h-4 w-4 shrink-0 items-center justify-center">
                         {open ? (
-                            <ChevronDown className="h-4 w-4 shrink-0" />
+                            <PenIcon name="chevron" turn="down" className="h-4 w-4 shrink-0" />
                         ) : (
-                            <ChevronRight className="h-4 w-4 shrink-0" />
+                            <PenIcon name="chevron" className="h-4 w-4 shrink-0" />
                         )}
                     </span>
                     <FileIcon name={node.name} isDirectory isOpen={open} />

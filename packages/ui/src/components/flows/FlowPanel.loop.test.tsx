@@ -82,10 +82,10 @@ function unmountPrevious() {
     }
 }
 
-/** The stop button is the only one rendering a Square icon (lucide-square). */
+/** Stop and Finish loop share the same transport control. */
 function stopButton(): HTMLButtonElement {
     const el = [...container.querySelectorAll("button")].find((b) =>
-        b.querySelector(".lucide-square"),
+        ["Stop", "Finish loop"].includes(b.getAttribute("aria-label") ?? ""),
     );
     if (!el) throw new Error("no stop button rendered");
     return el;
@@ -185,8 +185,8 @@ test("after the definition is reordered, rows and Re-run keep the run's own acti
     const rows = container.textContent ?? "";
     expect(rows.indexOf("Plan")).toBeLessThan(rows.indexOf("Review"));
 
-    const rerun = [...container.querySelectorAll("button")].find((b) =>
-        b.querySelector(".lucide-rotate-ccw"),
+    const rerun = [...container.querySelectorAll("button")].find(
+        (b) => b.getAttribute("aria-label") === "Re-run",
     );
     if (!rerun) throw new Error("no re-run button rendered");
     act(() => {

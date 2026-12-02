@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { BrowserTab } from "@taskflow/shared";
-import { ArrowLeft, ExternalLink, RotateCw } from "lucide-react";
+import { PenIcon } from "@/components/pen-icons/PenIcon";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Toolbar } from "@/components/ui/toolbar";
@@ -102,7 +102,7 @@ export function HostedBrowserPane({ tab }: { tab: BrowserTab }) {
                     tooltipSide="bottom"
                     disabled={!canGoBack}
                     onClick={() => void bridge?.back(tab.id)}>
-                    <ArrowLeft className="h-4 w-4" />
+                    <PenIcon name="arrow" turn="left" className="h-4 w-4" />
                 </Button>
                 <Button
                     variant="ghost"
@@ -111,7 +111,7 @@ export function HostedBrowserPane({ tab }: { tab: BrowserTab }) {
                     tooltip="Reload"
                     tooltipSide="bottom"
                     onClick={() => void bridge?.reload(tab.id)}>
-                    <RotateCw className="h-4 w-4" />
+                    <PenIcon name="restart" className="h-4 w-4" />
                 </Button>
                 <Button
                     variant="ghost"
@@ -121,7 +121,7 @@ export function HostedBrowserPane({ tab }: { tab: BrowserTab }) {
                     tooltipSide="bottom"
                     disabled={!tab.url || tab.url === "about:blank"}
                     onClick={() => openExternalUrl(tab.url)}>
-                    <ExternalLink className="h-4 w-4" />
+                    <PenIcon name="external-link" className="h-4 w-4" />
                 </Button>
                 <Input
                     value={inputUrl}

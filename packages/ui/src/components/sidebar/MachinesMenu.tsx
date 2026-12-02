@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import type { MenuEntry, TunnelFailure } from "@taskflow/shared";
-import { Loader2, Monitor, Plus, Undo2 } from "lucide-react";
+import { PenIcon } from "@/components/pen-icons/PenIcon";
 import { Button } from "@/components/ui/button";
 import {
     DropdownMenu,
@@ -291,9 +291,9 @@ function MachinesMenu({ masterWorkspaceActive, onMasterWorkspace }: MachinesMenu
                 unhealthy ? "text-destructive" : masterWorkspaceActive ? "text-accent" : "",
             )}>
             {attaching ? (
-                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                <PenIcon name="spinner" className="h-3.5 w-3.5 animate-spin" />
             ) : (
-                <Monitor className="h-3.5 w-3.5" />
+                <PenIcon name="monitor" className="h-3.5 w-3.5" />
             )}
             {remoteAttached && (
                 <span className="bg-success absolute right-0.5 bottom-0.5 h-1.5 w-1.5 rounded-full" />
@@ -336,7 +336,7 @@ function MachinesMenu({ masterWorkspaceActive, onMasterWorkspace }: MachinesMenu
                         {rows.map((row) =>
                             row.checked === null ? (
                                 <DropdownMenuItem key={row.id} onSelect={() => toggle(row)}>
-                                    <Plus />
+                                    <PenIcon name="plus" />
                                     <span className="min-w-0 flex-1 truncate">Add {row.label}</span>
                                     <span className="text-muted-foreground text-xs">
                                         {row.status}
@@ -408,7 +408,7 @@ function MachinesMenu({ masterWorkspaceActive, onMasterWorkspace }: MachinesMenu
                     tooltip={`Working as ${labelOf(workingAs)} — return to local`}
                     tooltipSide="right"
                     className="text-accent max-w-40 [-webkit-app-region:no-drag]">
-                    <Undo2 className="h-3.5 w-3.5" />
+                    <PenIcon name="undo" className="h-3.5 w-3.5" />
                     <span className="truncate">{labelOf(workingAs)}</span>
                 </Button>
             )}

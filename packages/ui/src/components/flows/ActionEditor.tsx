@@ -1,7 +1,7 @@
 import { useState, useCallback, useMemo } from "react";
 import type { ActionDefinition, AgentLaunchOptions, SessionType } from "@taskflow/shared";
 import { isAgentType } from "@taskflow/shared";
-import { Info } from "lucide-react";
+import { PenIcon } from "@/components/pen-icons/PenIcon";
 import { Input } from "@/components/ui/input";
 import { ExpandableTextarea } from "@/components/ui/expandable-textarea";
 import { Button } from "@/components/ui/button";
@@ -199,7 +199,10 @@ function ActionEditor({
                         </Label>
                         <Tooltip>
                             <TooltipTrigger>
-                                <Info className="text-muted-foreground h-3 w-3 shrink-0" />
+                                <PenIcon
+                                    name="info"
+                                    className="text-muted-foreground h-3 w-3 shrink-0"
+                                />
                             </TooltipTrigger>
                             <TooltipContent side="top">Available in the Run menu</TooltipContent>
                         </Tooltip>

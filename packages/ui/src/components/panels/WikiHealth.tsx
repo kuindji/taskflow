@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from "react";
-import { ChevronDown, ChevronRight } from "lucide-react";
+import { PenIcon } from "@/components/pen-icons/PenIcon";
 import type { WikiIndexData } from "@taskflow/shared";
 
 interface WikiHealthProps {
@@ -23,9 +23,9 @@ function HealthGroup({ title, count, children }: HealthGroupProps) {
                 onClick={() => setOpen((value) => !value)}
                 className="text-muted-foreground hover:text-foreground flex items-center gap-1 py-0.5 text-left text-[12px]">
                 {open ? (
-                    <ChevronDown className="h-3.5 w-3.5" />
+                    <PenIcon name="chevron" turn="down" className="h-3.5 w-3.5" />
                 ) : (
-                    <ChevronRight className="h-3.5 w-3.5" />
+                    <PenIcon name="chevron" className="h-3.5 w-3.5" />
                 )}
                 {title} ({count})
             </button>

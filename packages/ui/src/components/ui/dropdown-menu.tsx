@@ -1,6 +1,6 @@
 import { useOverlayRef } from "@/lib/overlay-registry";
 import * as React from "react";
-import { CheckIcon, ChevronRightIcon, CircleIcon } from "lucide-react";
+import { PenIcon } from "@/components/pen-icons/PenIcon";
 import { DropdownMenu as DropdownMenuPrimitive } from "radix-ui";
 
 import { cn } from "@/lib/utils";
@@ -88,7 +88,7 @@ function DropdownMenuCheckboxItem({
             {...props}>
             <span className="pointer-events-none absolute left-2 flex size-3.5 items-center justify-center">
                 <DropdownMenuPrimitive.ItemIndicator>
-                    <CheckIcon className="size-4" />
+                    <PenIcon name="check" className="size-4" />
                 </DropdownMenuPrimitive.ItemIndicator>
             </span>
             {children}
@@ -117,7 +117,7 @@ function DropdownMenuRadioItem({
             {...props}>
             <span className="pointer-events-none absolute left-2 flex size-3.5 items-center justify-center">
                 <DropdownMenuPrimitive.ItemIndicator>
-                    <CircleIcon className="size-2 fill-current" />
+                    <PenIcon name="dot" className="size-2" />
                 </DropdownMenuPrimitive.ItemIndicator>
             </span>
             {children}
@@ -190,7 +190,7 @@ function DropdownMenuSubTrigger({
             )}
             {...props}>
             {children}
-            <ChevronRightIcon className="ml-auto size-4" />
+            <PenIcon name="chevron" className="ml-auto size-4" />
         </DropdownMenuPrimitive.SubTrigger>
     );
 }

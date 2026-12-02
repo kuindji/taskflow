@@ -1,5 +1,5 @@
 import { useMemo, type ComponentType, type ReactNode } from "react";
-import { SquareTerminal, Workflow, Zap } from "lucide-react";
+import { PenIcon } from "@/components/pen-icons/PenIcon";
 import { ClaudeIcon } from "@/components/icons/ClaudeIcon";
 import { isAgentAvailable } from "@/hooks/useAgentAvailability";
 import { canRunAction, offersFlows } from "@/lib/run-menu";
@@ -40,13 +40,13 @@ function RunMenuItems({ data, callbacks, components }: RunMenuItemsProps) {
             {scriptNames.length > 0 && (
                 <Sub>
                     <SubTrigger>
-                        <SquareTerminal className="mr-2 h-4 w-4" />
+                        <PenIcon name="terminal" className="mr-2 h-4 w-4" />
                         package.json
                     </SubTrigger>
                     <SubContent>
                         {scriptNames.map((name) => (
                             <Item key={name} onSelect={() => callbacks.onRunScript(name)}>
-                                <SquareTerminal className="mr-2 h-4 w-4" />
+                                <PenIcon name="terminal" className="mr-2 h-4 w-4" />
                                 {name}
                                 <span className="text-muted-foreground ml-auto text-xs">
                                     {data.defaultRuntime}
@@ -82,7 +82,7 @@ function RunMenuItems({ data, callbacks, components }: RunMenuItemsProps) {
                     {(scriptNames.length > 0 || data.agentCommands.length > 0) && <Separator />}
                     <Sub>
                         <SubTrigger disabled={!data.online}>
-                            <Workflow className="mr-2 h-4 w-4" />
+                            <PenIcon name="workflow" className="mr-2 h-4 w-4" />
                             Flows
                         </SubTrigger>
                         <SubContent>
@@ -104,7 +104,7 @@ function RunMenuItems({ data, callbacks, components }: RunMenuItemsProps) {
                             disabled={
                                 !data.standaloneActions.some((a) => canRunAction(a, data.online))
                             }>
-                            <Zap className="mr-2 h-4 w-4" />
+                            <PenIcon name="event" className="mr-2 h-4 w-4" />
                             Actions
                         </SubTrigger>
                         <SubContent>

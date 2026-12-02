@@ -1,5 +1,5 @@
 import { useCallback, useState } from "react";
-import { Check, Copy } from "lucide-react";
+import { PenIcon } from "@/components/pen-icons/PenIcon";
 import { SyntaxHighlighter } from "@/components/panes/markdown/prism-highlighter";
 import "@/styles/prism-one-dark.css";
 
@@ -26,7 +26,11 @@ function CodeBlock({ code, language, fontSize }: CodeBlockProps) {
                 onClick={handleCopy}
                 aria-label={copied ? "Copied" : "Copy code"}
                 className="border-border/60 bg-card text-muted-foreground hover:text-foreground absolute top-2 right-2 rounded-md border p-1 opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100">
-                {copied ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
+                {copied ? (
+                    <PenIcon name="check" className="h-3.5 w-3.5" />
+                ) : (
+                    <PenIcon name="copy" className="h-3.5 w-3.5" />
+                )}
             </button>
             {/* Class-based tokens styled by prism-one-dark.css. Inline styles
                 would rebuild a style object per token on every render. */}

@@ -1,6 +1,6 @@
 import { useOverlayRef } from "@/lib/overlay-registry";
 import * as React from "react";
-import { CheckIcon, ChevronDownIcon, ChevronUpIcon } from "lucide-react";
+import { PenIcon } from "@/components/pen-icons/PenIcon";
 import { Select as SelectPrimitive } from "radix-ui";
 import { cva, type VariantProps } from "class-variance-authority";
 
@@ -49,7 +49,7 @@ function SelectTrigger({
             {...props}>
             {children}
             <SelectPrimitive.Icon asChild>
-                <ChevronDownIcon className="size-4 opacity-50" />
+                <PenIcon name="chevron" turn="down" className="size-4 opacity-50" />
             </SelectPrimitive.Icon>
         </SelectPrimitive.Trigger>
     );
@@ -120,7 +120,7 @@ function SelectItem({
                 data-slot="select-item-indicator"
                 className="absolute right-2 flex size-3.5 items-center justify-center">
                 <SelectPrimitive.ItemIndicator>
-                    <CheckIcon className="size-4" />
+                    <PenIcon name="check" className="size-4" />
                 </SelectPrimitive.ItemIndicator>
             </span>
             <SelectPrimitive.ItemText>{children}</SelectPrimitive.ItemText>
@@ -150,7 +150,7 @@ function SelectScrollUpButton({
             data-slot="select-scroll-up-button"
             className={cn("flex cursor-default items-center justify-center py-1", className)}
             {...props}>
-            <ChevronUpIcon className="size-4" />
+            <PenIcon name="chevron" turn="up" className="size-4" />
         </SelectPrimitive.ScrollUpButton>
     );
 }
@@ -164,7 +164,7 @@ function SelectScrollDownButton({
             data-slot="select-scroll-down-button"
             className={cn("flex cursor-default items-center justify-center py-1", className)}
             {...props}>
-            <ChevronDownIcon className="size-4" />
+            <PenIcon name="chevron" turn="down" className="size-4" />
         </SelectPrimitive.ScrollDownButton>
     );
 }

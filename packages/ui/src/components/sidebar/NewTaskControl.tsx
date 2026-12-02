@@ -1,6 +1,6 @@
 import type { ComponentProps } from "react";
 import { useTaskCreationStore } from "@/stores/task-creation-store";
-import { FilePlus, Plus } from "lucide-react";
+import { PenIcon } from "@/components/pen-icons/PenIcon";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 
@@ -30,10 +30,10 @@ export function NewTaskControl({
             tooltipSide={tooltipSide}
             className={cn("[-webkit-app-region:no-drag]", className)}>
             {iconOnly ? (
-                <FilePlus className={cn("h-4 w-4", iconClassName)} />
+                <PenIcon name="file-plus" className={cn("h-4 w-4", iconClassName)} />
             ) : (
                 <>
-                    <Plus className={cn("h-4 w-4", iconClassName)} />
+                    <PenIcon name="plus" className={cn("h-4 w-4", iconClassName)} />
                     Task
                 </>
             )}

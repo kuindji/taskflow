@@ -10,7 +10,7 @@ import {
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Button } from "@/components/ui/button";
-import { FolderOpen } from "lucide-react";
+import { PenIcon } from "@/components/pen-icons/PenIcon";
 import { useLocalOnlyHint } from "@/hooks/useIsLocalBackend";
 
 interface FlowInputDialogProps {
@@ -86,7 +86,7 @@ function FlowInputDialog({
                                             size="icon-sm"
                                             onClick={() => void handleFilePick(input.id)}
                                             disabled={localOnlyHint !== null}>
-                                            <FolderOpen className="h-4 w-4" />
+                                            <PenIcon name="folder-open" className="h-4 w-4" />
                                         </Button>
                                     </span>
                                 )}

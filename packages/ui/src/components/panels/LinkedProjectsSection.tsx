@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { LinkedProject, Project } from "@taskflow/shared";
-import { Plus, X } from "lucide-react";
+import { PenIcon } from "@/components/pen-icons/PenIcon";
 import type { Scoped } from "@/lib/backend-scope";
 import { isStaleReply, restoreFailedBaseline, trackSave } from "@/lib/draft-baseline";
 import { useProjectStore } from "@/stores/project-store";
@@ -219,7 +219,7 @@ function LinkedProjectsSection({ project }: LinkedProjectsSectionProps) {
                             size="icon-xs"
                             disabled={availableProjects.length === 0}
                             aria-label="Link a project">
-                            <Plus className="h-3 w-3" />
+                            <PenIcon name="plus" className="h-3 w-3" />
                         </Button>
                     </PopoverTrigger>
                     <PopoverContent className="w-64 p-2" align="end">
@@ -252,7 +252,7 @@ function LinkedProjectsSection({ project }: LinkedProjectsSectionProps) {
                                     size="icon-xs"
                                     onClick={() => handleRemove(lp.projectId)}
                                     aria-label="Remove linked project">
-                                    <X className="h-3 w-3" />
+                                    <PenIcon name="close" className="h-3 w-3" />
                                 </Button>
                             </div>
                             <Input

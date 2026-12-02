@@ -4,7 +4,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { SettingInput } from "@/components/settings/SettingInput";
 import { ModelDefaultOption } from "@/components/settings/ModelDefaultOption";
-import { ChevronDownIcon } from "lucide-react";
+import { PenIcon } from "@/components/pen-icons/PenIcon";
 import { loadPiModels } from "@/lib/agent-discovery";
 import type { PiModelInfo, PiModelsResponse } from "@taskflow/shared";
 
@@ -140,7 +140,11 @@ function PiModelSelect({
                         <span className="min-w-0 flex-1 truncate text-left">
                             {displayLabel || inheritedLabel || "Select model..."}
                         </span>
-                        <ChevronDownIcon className="ml-2 size-4 shrink-0 opacity-50" />
+                        <PenIcon
+                            name="chevron"
+                            turn="down"
+                            className="ml-2 size-4 shrink-0 opacity-50"
+                        />
                     </Button>
                 </PopoverTrigger>
                 <PopoverContent

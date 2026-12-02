@@ -9,7 +9,7 @@ import {
     SelectTrigger,
     SelectValue,
 } from "@/components/ui/select";
-import { Plus } from "lucide-react";
+import { PenIcon } from "@/components/pen-icons/PenIcon";
 import { useUIStore } from "@/stores/ui-store";
 import { getPrimary } from "@/lib/connection-registry";
 import { definitionBackend, useFlowStore } from "@/stores/flow-store";
@@ -256,7 +256,7 @@ function FlowManagementDialog() {
                                 className="h-7 w-7"
                                 onClick={startCreating}
                                 title={tab === "flows" ? "New flow" : "New action"}>
-                                <Plus className="h-4 w-4" />
+                                <PenIcon name="plus" className="h-4 w-4" />
                             </Button>
                         </div>
                     </div>
@@ -325,8 +325,8 @@ function FlowManagementDialog() {
                         )}
                         {!creating && !selectedFlow && !selectedAction && (
                             <div className="text-muted-foreground flex h-full items-center justify-center text-sm">
-                                Select an item or click <Plus className="mx-1 inline h-4 w-4" /> to
-                                create
+                                Select an item or click{" "}
+                                <PenIcon name="plus" className="mx-1 inline h-4 w-4" /> to create
                             </div>
                         )}
                     </div>

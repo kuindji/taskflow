@@ -1,6 +1,6 @@
 import { useMemo, useState, useCallback, type MouseEvent } from "react";
 import { cva, type VariantProps } from "class-variance-authority";
-import { Archive, ArchiveRestore, GitBranch, Pin, Play, Plus, Trash2 } from "lucide-react";
+import { PenIcon } from "@/components/pen-icons/PenIcon";
 import type { Task, SessionRef } from "@taskflow/shared";
 import { useShallow } from "zustand/react/shallow";
 import { pullRequestLabels } from "@/lib/pull-request-labels";
@@ -327,7 +327,7 @@ export function TaskCard({
                                 <Badge
                                     variant="outline"
                                     className="border-border/60 bg-muted/50 min-h-4.5 gap-0.5 px-1 py-0 text-[10px] font-medium">
-                                    <GitBranch className="text-muted-foreground" />
+                                    <PenIcon name="git-branch" className="text-muted-foreground" />
                                     {currentPr && (
                                         <span className="text-accent">
                                             {labels.short} {labels.short === "MR" ? "!" : "#"}
@@ -378,12 +378,13 @@ export function TaskCard({
                         {!archived && !isSubtask && (
                             <>
                                 <ContextMenuItem onSelect={openAddSubtask}>
-                                    <Plus className="h-3.5 w-3.5" />
+                                    <PenIcon name="plus" className="h-3.5 w-3.5" />
                                     Add subtask
                                 </ContextMenuItem>
                                 <ContextMenuItem onSelect={togglePin}>
-                                    <Pin
-                                        className={cn("h-3.5 w-3.5", task.pinned && "fill-current")}
+                                    <PenIcon
+                                        name={task.pinned ? "pin-on" : "pin-off"}
+                                        className="h-3.5 w-3.5"
                                     />
                                     {task.pinned ? "Unpin task" : "Pin task"}
                                 </ContextMenuItem>
@@ -394,7 +395,7 @@ export function TaskCard({
                             <>
                                 <ContextMenuSub>
                                     <ContextMenuSubTrigger>
-                                        <Play className="h-3.5 w-3.5" />
+                                        <PenIcon name="play" className="h-3.5 w-3.5" />
                                         Run
                                     </ContextMenuSubTrigger>
                                     <ContextMenuSubContent>
@@ -410,17 +411,17 @@ export function TaskCard({
                         )}
                         {archived ? (
                             <ContextMenuItem onSelect={openUnarchive}>
-                                <ArchiveRestore className="h-3.5 w-3.5" />
+                                <PenIcon name="unarchive" className="h-3.5 w-3.5" />
                                 Unarchive task
                             </ContextMenuItem>
                         ) : (
                             <ContextMenuItem onSelect={openArchive}>
-                                <Archive className="h-3.5 w-3.5" />
+                                <PenIcon name="archive" className="h-3.5 w-3.5" />
                                 Archive task
                             </ContextMenuItem>
                         )}
                         <ContextMenuItem variant="destructive" onSelect={openDelete}>
-                            <Trash2 className="h-3.5 w-3.5" />
+                            <PenIcon name="delete" className="h-3.5 w-3.5" />
                             Delete task
                         </ContextMenuItem>
                     </ContextMenuContent>

@@ -11,16 +11,7 @@ import { TaskCard } from "./TaskCard";
 import { NoDragSpacer } from "./NoDragSpacer";
 import { MissingLocationDialog } from "./MissingLocationDialog";
 import { groupTasksByParent } from "./task-groups";
-import {
-    AlertTriangle,
-    Archive,
-    ArchiveRestore,
-    ChevronRight,
-    GitFork,
-    Play,
-    Plus,
-    Trash2,
-} from "lucide-react";
+import { PenIcon } from "@/components/pen-icons/PenIcon";
 import { KeyBadge } from "@/components/ui/key-badge";
 import type { Scoped } from "@/lib/backend-scope";
 import { cn } from "@/lib/utils";
@@ -269,7 +260,8 @@ export function ProjectGroup({
                     }}
                     aria-label={projectToggleLabel}
                     className="text-foreground flex shrink-0 items-center px-1">
-                    <ChevronRight
+                    <PenIcon
+                        name="chevron"
                         className={cn("h-3.5 w-3.5 duration-200", open ? "rotate-90" : "")}
                     />
                 </button>
@@ -285,7 +277,10 @@ export function ProjectGroup({
                     {locationInvalid && (
                         <Tooltip>
                             <TooltipTrigger asChild>
-                                <AlertTriangle className="text-warning h-3.5 w-3.5 shrink-0" />
+                                <PenIcon
+                                    name="warning"
+                                    className="text-warning h-3.5 w-3.5 shrink-0"
+                                />
                             </TooltipTrigger>
                             <TooltipContent side="right" sideOffset={4}>
                                 Project location not found
@@ -309,7 +304,8 @@ export function ProjectGroup({
                         {project.name}
                     </span>
                     {project.hidden && (
-                        <Archive
+                        <PenIcon
+                            name="archive"
                             aria-label="Archived project"
                             className="text-muted-foreground h-3.5 w-3.5 shrink-0"
                         />
@@ -381,11 +377,11 @@ export function ProjectGroup({
                         <ContextMenuTrigger asChild>{projectHeader}</ContextMenuTrigger>
                         <ContextMenuContent>
                             <ContextMenuItem onSelect={handleCreateTask}>
-                                <Plus className="h-4 w-4" />
+                                <PenIcon name="plus" className="h-4 w-4" />
                                 Create task
                             </ContextMenuItem>
                             <ContextMenuItem onSelect={() => setForkOpen(true)}>
-                                <GitFork className="h-4 w-4" />
+                                <PenIcon name="git-fork" className="h-4 w-4" />
                                 Fork project
                             </ContextMenuItem>
                             {runMenu.hasItems && (
@@ -393,7 +389,7 @@ export function ProjectGroup({
                                     <ContextMenuSeparator />
                                     <ContextMenuSub>
                                         <ContextMenuSubTrigger>
-                                            <Play className="h-4 w-4" />
+                                            <PenIcon name="play" className="h-4 w-4" />
                                             Run
                                         </ContextMenuSubTrigger>
                                         <ContextMenuSubContent>
@@ -409,16 +405,16 @@ export function ProjectGroup({
                             <ContextMenuSeparator />
                             <ContextMenuItem onSelect={handleToggleProjectArchive}>
                                 {project.hidden ? (
-                                    <ArchiveRestore className="h-4 w-4" />
+                                    <PenIcon name="unarchive" className="h-4 w-4" />
                                 ) : (
-                                    <Archive className="h-4 w-4" />
+                                    <PenIcon name="archive" className="h-4 w-4" />
                                 )}
                                 {project.hidden ? "Unarchive project" : "Archive project"}
                             </ContextMenuItem>
                             <ContextMenuItem
                                 variant="destructive"
                                 onSelect={() => setRemoveOpen(true)}>
-                                <Trash2 className="h-4 w-4" />
+                                <PenIcon name="delete" className="h-4 w-4" />
                                 Delete project
                             </ContextMenuItem>
                         </ContextMenuContent>

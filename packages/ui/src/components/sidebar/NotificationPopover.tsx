@@ -14,7 +14,7 @@ import {
     DialogTitle,
 } from "../ui/dialog";
 import { Button } from "../ui/button";
-import { ChevronRight, X } from "lucide-react";
+import { PenIcon } from "@/components/pen-icons/PenIcon";
 import { cn } from "@/lib/utils";
 import { formatRelativeTime } from "@/lib/relative-time";
 
@@ -147,7 +147,7 @@ function NotificationPopover({
                                             onClick={(e) => handleNavigate(e, notification)}
                                             aria-label="Go to session"
                                             className="text-muted-foreground [-webkit-app-region:no-drag]">
-                                            <ChevronRight className="h-3 w-3" />
+                                            <PenIcon name="chevron" className="h-3 w-3" />
                                         </Button>
                                         <Button
                                             variant="ghost"
@@ -155,7 +155,7 @@ function NotificationPopover({
                                             onClick={(e) => handleDelete(e, notification)}
                                             aria-label="Delete notification"
                                             className="text-muted-foreground [-webkit-app-region:no-drag]">
-                                            <X className="h-3 w-3" />
+                                            <PenIcon name="close" className="h-3 w-3" />
                                         </Button>
                                     </div>
                                 </button>

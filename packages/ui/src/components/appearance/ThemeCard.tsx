@@ -1,4 +1,4 @@
-import { Trash2 } from "lucide-react";
+import { PenIcon } from "@/components/pen-icons/PenIcon";
 import type { ThemeRecord } from "@taskflow/shared";
 import { cn } from "@/lib/utils";
 
@@ -32,7 +32,7 @@ function ThemeCard({ theme, isActive, onClick, onDelete }: ThemeCardProps) {
                     onClick={() => {
                         onDelete();
                     }}>
-                    <Trash2 className="h-3 w-3" />
+                    <PenIcon name="delete" className="h-3 w-3" />
                 </button>
             )}
             <button

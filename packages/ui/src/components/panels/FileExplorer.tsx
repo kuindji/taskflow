@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo } from "react";
 import type { FileNode } from "@taskflow/shared";
 import ignore from "ignore";
-import { X } from "lucide-react";
+import { PenIcon } from "@/components/pen-icons/PenIcon";
 import { useFileStore } from "@/stores/file-store";
 import { useUIStore } from "@/stores/ui-store";
 import { openFileInApp } from "@/lib/open-file";
@@ -174,7 +174,7 @@ function FileExplorer() {
                     tooltip="Hide file explorer"
                     tooltipSide="bottom"
                     className="[-webkit-app-region:no-drag]">
-                    <X className="h-3 w-3" />
+                    <PenIcon name="close" className="h-3 w-3" />
                 </Button>
             </Toolbar>
             <div

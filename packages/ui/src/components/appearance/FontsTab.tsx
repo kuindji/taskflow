@@ -1,5 +1,5 @@
 import { useCallback } from "react";
-import { RotateCcw } from "lucide-react";
+import { PenIcon } from "@/components/pen-icons/PenIcon";
 import { SettingInput } from "@/components/settings/SettingInput";
 import { Button } from "@/components/ui/button";
 import { useSettingsStore } from "@/stores/settings-store";
@@ -153,7 +153,7 @@ function FontsTab() {
                     size="sm"
                     onClick={handleResetAll}
                     className="text-muted-foreground hover:text-foreground h-7 gap-1.5 px-2 text-xs">
-                    <RotateCcw className="h-3 w-3" />
+                    <PenIcon name="reset" className="h-3 w-3" />
                     Reset to defaults
                 </Button>
             </div>

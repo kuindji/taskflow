@@ -17,7 +17,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { Switch } from "@/components/ui/switch";
 import { ConfirmDeleteDialog } from "@/components/ui/confirm-delete-dialog";
-import { Plus, Play, MoreHorizontal, CalendarClock, X } from "lucide-react";
+import { PenIcon } from "@/components/pen-icons/PenIcon";
 import { useUIStore } from "@/stores/ui-store";
 import { useScheduleStore } from "@/stores/schedule-store";
 import { useConnectivity } from "@/hooks/useConnectivity";
@@ -217,7 +217,7 @@ function ScheduleManagementDialog() {
                             className="shrink-0 hover:text-red-300"
                             title="Dismiss"
                             onClick={() => setTriggerError(null)}>
-                            <X className="h-3.5 w-3.5" />
+                            <PenIcon name="close" className="h-3.5 w-3.5" />
                         </button>
                     </div>
                 )}
@@ -330,7 +330,7 @@ function ScheduleManagementDialog() {
                                                             ),
                                                         )
                                                     }>
-                                                    <MoreHorizontal className="h-3.5 w-3.5" />
+                                                    <PenIcon name="more" className="h-3.5 w-3.5" />
                                                 </button>
                                             ) : (
                                                 <DropdownMenu>
@@ -338,7 +338,10 @@ function ScheduleManagementDialog() {
                                                         <button
                                                             className="text-muted-foreground hover:text-foreground rounded p-0.5"
                                                             title="Actions">
-                                                            <MoreHorizontal className="h-3.5 w-3.5" />
+                                                            <PenIcon
+                                                                name="more"
+                                                                className="h-3.5 w-3.5"
+                                                            />
                                                         </button>
                                                     </DropdownMenuTrigger>
                                                     <DropdownMenuContent align="start">
@@ -347,7 +350,10 @@ function ScheduleManagementDialog() {
                                                             onClick={() =>
                                                                 online && void handleTrigger(s.id)
                                                             }>
-                                                            <Play className="mr-2 h-3.5 w-3.5" />
+                                                            <PenIcon
+                                                                name="play"
+                                                                className="mr-2 h-3.5 w-3.5"
+                                                            />
                                                             {online
                                                                 ? "Run now"
                                                                 : "Run now (offline)"}
@@ -380,7 +386,7 @@ function ScheduleManagementDialog() {
                                 className="h-7 w-7"
                                 onClick={startCreating}
                                 title="New schedule">
-                                <Plus className="h-4 w-4" />
+                                <PenIcon name="plus" className="h-4 w-4" />
                             </Button>
                         </div>
                     </div>
@@ -408,10 +414,11 @@ function ScheduleManagementDialog() {
                             />
                         ) : (
                             <div className="text-muted-foreground flex h-full flex-col items-center justify-center gap-2 text-sm">
-                                <CalendarClock className="h-8 w-8 opacity-40" />
+                                <PenIcon name="date-time" className="h-8 w-8 opacity-40" />
                                 <span>
                                     Select a schedule or click{" "}
-                                    <Plus className="mx-0.5 inline h-4 w-4" /> to create
+                                    <PenIcon name="plus" className="mx-0.5 inline h-4 w-4" /> to
+                                    create
                                 </span>
                             </div>
                         )}

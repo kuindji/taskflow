@@ -1,5 +1,5 @@
 import { useCallback, useRef, useState } from "react";
-import { Copy, Check } from "lucide-react";
+import { PenIcon } from "@/components/pen-icons/PenIcon";
 import { Button } from "@/components/ui/button";
 import type { ComponentProps } from "react";
 
@@ -39,7 +39,11 @@ function CopyButton({
             tooltip={copied ? "Copied!" : tooltip}
             tooltipSide={tooltipSide}
             className={className}>
-            {copied ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
+            {copied ? (
+                <PenIcon name="check" className="h-3 w-3" />
+            ) : (
+                <PenIcon name="copy" className="h-3 w-3" />
+            )}
         </Button>
     );
 }

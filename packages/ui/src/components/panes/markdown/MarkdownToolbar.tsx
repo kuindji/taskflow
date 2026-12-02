@@ -1,4 +1,4 @@
-import { ArrowLeft, ArrowRight, ExternalLink, Eye, PanelRight, Pencil } from "lucide-react";
+import { PenIcon } from "@/components/pen-icons/PenIcon";
 import { Toolbar } from "@/components/ui/toolbar";
 import { Button } from "@/components/ui/button";
 
@@ -41,7 +41,7 @@ function MarkdownToolbar({
                 aria-label="Back"
                 tooltip="Back"
                 tooltipSide="bottom">
-                <ArrowLeft className="h-4 w-4" />
+                <PenIcon name="arrow" turn="left" className="h-4 w-4" />
             </Button>
             <Button
                 variant="ghost"
@@ -51,7 +51,7 @@ function MarkdownToolbar({
                 aria-label="Forward"
                 tooltip="Forward"
                 tooltipSide="bottom">
-                <ArrowRight className="h-4 w-4" />
+                <PenIcon name="arrow" className="h-4 w-4" />
             </Button>
             <div className="flex-1" />
             {canOpenInObsidian && (
@@ -62,7 +62,7 @@ function MarkdownToolbar({
                     aria-label="Open in Obsidian"
                     tooltip="Open in Obsidian"
                     tooltipSide="bottom">
-                    <ExternalLink className="h-4 w-4" />
+                    <PenIcon name="external-link" className="h-4 w-4" />
                 </Button>
             )}
             {showRailToggle && (
@@ -74,7 +74,7 @@ function MarkdownToolbar({
                     aria-label={railOpen ? "Hide page context" : "Show page context"}
                     tooltip={railOpen ? "Hide page context" : "Show page context"}
                     tooltipSide="bottom">
-                    <PanelRight className="h-4 w-4" />
+                    <PenIcon name="panel-right" className="h-4 w-4" />
                 </Button>
             )}
             <Button
@@ -84,7 +84,11 @@ function MarkdownToolbar({
                 aria-label={mode === "preview" ? "Edit" : "Preview"}
                 tooltip={mode === "preview" ? "Edit" : "Preview"}
                 tooltipSide="bottom">
-                {mode === "preview" ? <Pencil className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                {mode === "preview" ? (
+                    <PenIcon name="edit" className="h-4 w-4" />
+                ) : (
+                    <PenIcon name="eye" className="h-4 w-4" />
+                )}
             </Button>
         </Toolbar>
     );

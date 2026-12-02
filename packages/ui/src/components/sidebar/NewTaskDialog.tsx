@@ -23,7 +23,7 @@ import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
 import { Label } from "@/components/ui/label";
 import { Collapsible, CollapsibleTrigger, CollapsibleContent } from "@/components/ui/collapsible";
-import { ChevronRight, Info } from "lucide-react";
+import { PenIcon } from "@/components/pen-icons/PenIcon";
 import { Tooltip, TooltipTrigger, TooltipContent } from "@/components/ui/tooltip";
 import { AgentOptionsPanel } from "@/components/workspace/AgentOptionsPanel";
 import { useAgentAvailability, isAgentAvailable } from "@/hooks/useAgentAvailability";
@@ -324,7 +324,10 @@ export function NewTaskDialog({
                             <Label htmlFor="new-task-title">Title</Label>
                             <Tooltip>
                                 <TooltipTrigger>
-                                    <Info className="text-muted-foreground h-3 w-3 shrink-0" />
+                                    <PenIcon
+                                        name="info"
+                                        className="text-muted-foreground h-3 w-3 shrink-0"
+                                    />
                                 </TooltipTrigger>
                                 <TooltipContent side="top">
                                     Optional — auto-generated from description
@@ -361,7 +364,10 @@ export function NewTaskDialog({
                                 <Label htmlFor="new-task-init-command">Init command</Label>
                                 <Tooltip>
                                     <TooltipTrigger>
-                                        <Info className="text-muted-foreground h-3 w-3 shrink-0" />
+                                        <PenIcon
+                                            name="info"
+                                            className="text-muted-foreground h-3 w-3 shrink-0"
+                                        />
                                     </TooltipTrigger>
                                     <TooltipContent side="top">
                                         Optional — project default runs when empty
@@ -415,7 +421,10 @@ export function NewTaskDialog({
                                 <Label htmlFor="new-task-flow">Flow</Label>
                                 <Tooltip>
                                     <TooltipTrigger>
-                                        <Info className="text-muted-foreground h-3 w-3 shrink-0" />
+                                        <PenIcon
+                                            name="info"
+                                            className="text-muted-foreground h-3 w-3 shrink-0"
+                                        />
                                     </TooltipTrigger>
                                     <TooltipContent side="top">
                                         Starts immediately after task creation
@@ -440,7 +449,8 @@ export function NewTaskDialog({
                     {isAgentType(startWithChoice) && (
                         <Collapsible open={agentOptionsOpen} onOpenChange={setAgentOptionsOpen}>
                             <CollapsibleTrigger className="text-muted-foreground hover:text-foreground flex w-full items-center gap-1 text-sm transition-colors">
-                                <ChevronRight
+                                <PenIcon
+                                    name="chevron"
                                     className={`h-4 w-4 transition-transform ${agentOptionsOpen ? "rotate-90" : ""}`}
                                 />
                                 Agent Options

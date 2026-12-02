@@ -5,7 +5,7 @@ import { MONACO_THEME_NAME } from "@/lib/monaco-theme";
 import { useSettingsStore } from "@/stores/settings-store";
 import { useSessionStore } from "@/stores/session-store";
 import { useMarkdownInputStore, getEditor } from "@/stores/markdown-input-store";
-import { XIcon } from "lucide-react";
+import { PenIcon } from "@/components/pen-icons/PenIcon";
 import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipTrigger, TooltipContent } from "@/components/ui/tooltip";
 import type { Tab } from "@/stores/session-helpers";
@@ -286,7 +286,7 @@ function EditorPanel({ sessionId, containerRef, onSend, onInsert, onClose }: Edi
                 type="button"
                 onClick={onClose}
                 className="ring-offset-background focus:ring-ring absolute top-2 right-2 z-10 rounded-xs opacity-70 transition-opacity hover:opacity-100 focus:ring-2 focus:ring-offset-2 focus:outline-hidden [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4">
-                <XIcon />
+                <PenIcon name="close" />
                 <span className="sr-only">Close</span>
             </button>
 
@@ -407,30 +407,13 @@ function MarkdownInputHelper({ sessionId, sessionType }: MarkdownInputHelperProp
                             type="button"
                             onClick={handleToggle}
                             className="border-border bg-card text-muted-foreground hover:bg-accent hover:text-accent-foreground pointer-events-auto absolute right-3 bottom-3 flex h-8 w-8 items-center justify-center rounded-lg border shadow-md transition-colors">
-                            <PenIcon />
+                            <PenIcon name="edit" className="size-3.5" />
                         </button>
                     </TooltipTrigger>
                     <TooltipContent side="left">Input editor (⌘⇧E)</TooltipContent>
                 </Tooltip>
             )}
         </div>
-    );
-}
-
-function PenIcon() {
-    return (
-        <svg
-            width="14"
-            height="14"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="2"
-            strokeLinecap="round"
-            strokeLinejoin="round">
-            <path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z" />
-            <path d="m15 5 4 4" />
-        </svg>
     );
 }
 
