@@ -79,3 +79,11 @@ test.each<[PenTurn | undefined, string]>([
     act(() => root.render(<PenIcon name="chevron" turn={turn} />));
     expect(container.querySelector("svg")?.style.transform).toBe(transform);
 });
+
+test("re-rendering with the same props keeps the icon's DOM", () => {
+    act(() => root.render(<PenIcon name="date-time" className="size-4" />));
+    const first = container.querySelector("svg")?.firstElementChild;
+    expect(first).toBeDefined();
+    act(() => root.render(<PenIcon name="date-time" className="size-4" />));
+    expect(container.querySelector("svg")?.firstElementChild).toBe(first);
+});
