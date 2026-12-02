@@ -250,3 +250,18 @@ Plan review round 1 (2026-12-02), checked against the code:
 - **App icon rasters** are rendered by `electron/scripts/sync-app-icons.ts`
   (where `sharp` resolves), separate from the UI sync. The menu bar preview
   shows the tray's working and attention dots.
+
+Plan review round 2 (2026-12-02):
+
+- **Component contract.** `weight` is required on `PenIcon` and on the logo
+  components; `PenIcon` takes `name`, `weight`, `turn?`, `className?` and
+  `aria-label?` only (supersedes "optional weight" and "the usual SVG/ARIA
+  props" above).
+- **10 px sites.** Every `icon-2xs` button (flow transport, search toolbar
+  and results, notification actions, task header copy buttons) draws its
+  icon at 10 px; the owner's 8–10 px decision covers all of them.
+- **Lucide baseline.** The candidates page reads a committed baseline
+  fixture (Lucide drawings and today's logos) captured once from Taskflow,
+  so it still regenerates after Taskflow drops `lucide-react`.
+- **Menu bar rasterizers.** The new menu bar SVG must render correctly
+  through all three `build.ts` paths (rsvg-convert, sips, sharp).
