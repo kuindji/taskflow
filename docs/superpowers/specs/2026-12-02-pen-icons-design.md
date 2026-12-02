@@ -265,3 +265,12 @@ Plan review round 2 (2026-12-02):
   so it still regenerates after Taskflow drops `lucide-react`.
 - **Menu bar rasterizers.** The new menu bar SVG must render correctly
   through all three `build.ts` paths (rsvg-convert, sips, sharp).
+
+Plan review round 3 (2026-12-02):
+
+- **Shared loading spinner.** `Button`'s spinner takes its weight from the
+  button's size variant (`light` for `xs`, `icon-xs`, `icon-2xs`, else
+  `regular`), since those variants resize it to 12 or 10 px.
+- **Tests don't name reused Pen ids.** Any reused drawing may be replaced at
+  the owner gate, so export and `PenIcon` tests pick their icon by what it
+  contains (line-only, masked), not by id.
