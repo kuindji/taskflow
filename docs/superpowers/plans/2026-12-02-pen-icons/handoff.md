@@ -6,14 +6,21 @@ Plan: `../2026-12-02-pen-icons.md`. Spec: `docs/superpowers/specs/2026-12-02-pen
 
 ## Next step
 
-Implement Section 1 (stops at the owner gate after Task 3).
+**Owner gate (Section 1 done, chain stopped).** The owner picks on the candidates page; then record the answers under "Owner picks" and restart the chain at "Implement Section 2".
+
+The owner decides:
+1. Light pen: `light-a` (faint second pass, sparse hatching), `light-b` (sparse hatching, no second pass) or `light-c` (single clean outline).
+2. One variant per candidate row (`<id>-a/-b/-c`), or a redraw. Rows: 48 UI ids + 6 logos (page section 2).
+3. Keep or redraw each reused id (page section 3). Note: `settings` reuses BST's gear, but Taskflow's `Settings2` is a sliders icon.
+4. `zap`: `zap-a` is BST's `event` bolt (would export as top-level `event`, no `taskflow/zap`), `zap-b` the same bolt outlined.
+5. The 8–10 px sites (every `icon-2xs` site in the plan index list, plus the radio dot at 8 px): keep their size or move up to a `size-*` class (e.g. `size-3`).
 
 ## Status
 
 | # | Step | Status | Commits |
 |---|---|---|---|
 | – | Plan reviews | round 1 done (4 blockers, 6 majors folded); round 2 done (2 blockers, 4 majors, 3 minors folded); round 3 done (1 major, 6 minors folded, 1 rejected); owner approved going to implementation | |
-| 1 | Light pen + candidates (BearingKind) | pending | |
+| 1 | Light pen + candidates (BearingKind) | done, pushed; owner gate | BK 471ce1ab4, d03482088, d4ee56d54, 730e86aee (base 2c73a9b5b) |
 | 2 | Picks, export, README (BearingKind) | pending | |
 | 3 | PenIcon + swap (Taskflow) | pending | |
 | 4 | App + menu bar icons | pending | |
@@ -26,6 +33,12 @@ Implement Section 1 (stops at the owner gate after Task 3).
 - 2026-12-02, round cap after review round 3: no round 4; proceed to Implement Section 1.
 
 ## Facts for the next step
+
+- Candidates page: served by `python3 -m http.server 8765 --bind 127.0.0.1 --directory ~/Projects/BearingKind/main/assets/baby-sleep-tracker/icons/source`, pid 74064 (registered dev server "Pen previews :8765"); tab "Pen icons: Taskflow candidates" at `http://127.0.0.1:8765/taskflow-preview.html`. Regenerate: `bun assets/baby-sleep-tracker/icons/source/taskflow-preview.ts` (in BearingKind). Section 2 stops the server and runs `taskflow-cli devserver remove --pid 74064` once done with it.
+- `taskflow-baseline.json` is committed (lucide-react 0.577.0 + today's logos); `--capture-baseline [--taskflow <path>]` rewrites it.
+- BearingKind code added: `Pen.name`, `Pen.lineScale` (scales only lines that set their own width; `lineW` is the default for the rest), `second: 0` / `hatch.frac: 0` skip those passes; `light-pens.ts` exports `LIGHT_PEN_VARIANTS` (names `light-a/b/c`); `taskflow-art.ts` exports `TASKFLOW_CANDIDATES` (group `title` = final id, icon ids `<id>-a/b/c`), `TASKFLOW_GROUPS` and `TASKFLOW_LIGHT_IDS` (both empty). `art.ts` now exports `Draw`, `L`, `C`, `S`, `polar`, `head`, `restart`, `event`. Tests: `packages/pen-icons/src/render.test.ts`.
+- `zap-a`'s draw is `event` itself; if picked, Section 2 maps Lucide `Zap` to top-level `event` (plan index table).
+- Section 2 moves picks into `TASKFLOW_GROUPS` under the final ids; the preview's `LUCIDE` table in `taskflow-preview.ts` already keys every final id and renders `TASKFLOW_GROUPS` in a "Picked" section.
 
 - A round 4, if the owner asks for one: copy `reviews/round-3-prompt.md`, retitle, extend "Rounds 1 and 2 fixes" to round 3. Codex logs are git-ignored (`reviews/.gitignore`). Codex's read-only sandbox can't run `sips` or write temp dirs; rerun such checks yourself.
 
