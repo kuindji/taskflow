@@ -1,0 +1,199 @@
+diff --git a/assets/baby-sleep-tracker/icons/source/taskflow-app-icon.ts b/assets/baby-sleep-tracker/icons/source/taskflow-app-icon.ts
+index 83aa2d7a2..418905a89 100644
+--- a/assets/baby-sleep-tracker/icons/source/taskflow-app-icon.ts
++++ b/assets/baby-sleep-tracker/icons/source/taskflow-app-icon.ts
+@@ -1,17 +1,21 @@
+-// Taskflow's app icon and menu bar mark, drawn in the Pen hand: candidates for the owner to pick from.
++// Taskflow's app icon and menu bar mark, drawn in the Pen hand: the owner's pick, C · Flow into check (2026-12-02).
+ // The app icon is a dark rounded square in the 120-unit square with light ink, colours baked (an app icon cannot be
+ // tinted); the menu bar mark is black ink on transparency in a 36-px box (a macOS template image).
+-// Run: bun assets/baby-sleep-tracker/icons/source/taskflow-app-icon.ts --preview
+-// writes taskflow-app-icon-preview.html: every candidate beside today's icons, the app icon at 1024, 256, 128, 32 and
+-// 16 px on light and dark docks, the menu bar mark at 18 and 36 px on light and dark menu bars in Taskflow's three
+-// tray states (electron/src/tray-manager.ts: the dot is painted on the 36-px bitmap, ink inverted in dark mode).
+-import { writeFileSync } from "node:fs";
++// Run: bun assets/baby-sleep-tracker/icons/source/taskflow-app-icon.ts
++// writes assets/taskflow/{app-icon,menubar-icon}.svg; Taskflow's electron/scripts/sync-app-icons.ts copies them and
++// renders the rasters. With --preview it also writes taskflow-app-icon-preview.html: the icon beside today's, the app
++// icon at 1024, 256, 128, 32 and 16 px on light and dark docks, the menu bar mark at 18 and 36 px on light and dark
++// menu bars in Taskflow's three tray states (electron/src/tray-manager.ts: the dot is painted on the 36-px bitmap, ink
++// inverted in dark mode).
++import { mkdirSync, writeFileSync } from "node:fs";
+ import { join } from "node:path";
+-import { L, S } from "./art";
+-import { type Art, type Line, m, type P } from "./geom";
++import { L } from "./art";
++import { type Art, m, type P } from "./geom";
+ import { SPLASH_PEN } from "./mark";
+ import { ICON_PEN, iconBody, type Pen } from "./render";
+ 
++const OUT = join(import.meta.dir, "../../../taskflow");
++
+ /** Today's background and ink (Taskflow electron/build/icon.svg), kept: the icon stays a light mark on near-black. */
+ const BACKGROUND = "#141414";
+ const BORDER = "#333333";
+@@ -22,84 +26,13 @@ const APP_PEN: Pen = { ...SPLASH_PEN, lineScale: 0.8 };
+ /** The menu bar pen: the icon pen without hatching (finer than 1 px at 18 px) or a second pass. */
+ const MENU_PEN: Pen = { ...ICON_PEN, second: 0, hatch: { ...ICON_PEN.hatch, frac: 0 } };
+ 
+-/**
+- * A stroke as a band around its spine, `hw(t)` half-width at `t` along it (0..1): a brush stroke whose width can
+- * swell and taper, inked as a body (outlined twice, hatched) or a fill.
+- */
+-function ribbon(spine: P[], hw: (t: number) => number): P[] {
+-    const n = spine.length - 1;
+-    const side = (sgn: number): P[] =>
+-        spine.map(([x, y], i): P => {
+-            const [ax, ay] = spine[Math.max(0, i - 1)]!,
+-                [bx, by] = spine[Math.min(n, i + 1)]!,
+-                l = Math.hypot(bx - ax, by - ay),
+-                w = hw(i / n) * sgn;
+-            return [x - ((by - ay) / l) * w, y + ((bx - ax) / l) * w];
+-        });
+-    return [...side(1), ...side(-1).reverse()];
+-}
+-
+-/** Today's three speed lines, left of the check, in the 24-unit box. */
+-const speedLines = (w: number): Line[] => [
+-    S(2.8, 9.6, 7.4, 9.6, w),
+-    S(1.4, 13.4, 5.4, 13.4, w),
+-    S(2.8, 17.2, 6.6, 17.2, w),
+-];
+-
+-/** The check of today's icons: a short down-stroke into a long up-stroke. */
+-const checkSpine = (): P[] => m(9.4, 13.2).l(13.2, 17.4).q(16.8, 11.4, 22.4, 6.2).pts;
+-/** The check as one brush stroke with a rounded valley: it starts from a point, swells into the valley and tapers to the tip. */
+-const brushSpine = (): P[] =>
+-    m(8.6, 12.6).l(11.8, 16).q(13.3, 17.7, 14.8, 15.9, 6).q(18, 11.6, 22.6, 6, 14).pts;
+-const brushWidth =
+-    (hw: number) =>
+-    (t: number): number =>
+-        t < 0.3 ? hw * (0.2 + (t / 0.3) * 0.8) : hw * (1 - ((t - 0.3) / 0.7) * 0.75);
+ /** A wave that runs into the check: the work flows, then it is done. */
+ const flowSpine = (): P[] =>
+     m(1.6, 13.6).c(3.6, 9.2, 5.8, 9.6, 7, 12.4, 10).l(9.8, 17.2).q(14.6, 10.4, 22.4, 6, 14).pts;
+ 
+-interface Candidate {
+-    readonly id: string;
+-    readonly name: string;
+-    readonly note: string;
+-    /** The app icon's mark, and the art whose ink fades (drawn at the opacities in `fade`). */
+-    readonly app: Art;
+-    readonly fade?: { readonly art: Art; readonly opacity: readonly number[] };
+-    readonly menu: Art;
+-}
+-
+-const CANDIDATES: readonly Candidate[] = [
+-    {
+-        id: "a",
+-        name: "A · Speed check",
+-        note: "Today's icon redrawn: the same check and speed lines, one pen line each. The speed lines still fade on the app icon; on the menu bar they are full ink.",
+-        app: { lines: [L(checkSpine(), 2.6)] },
+-        fade: {
+-            art: { lines: speedLines(1.5) },
+-            opacity: [0.7, 0.5, 0.32],
+-        },
+-        menu: { lines: [L(checkSpine(), 2.5), ...speedLines(1.75)] },
+-    },
+-    {
+-        id: "b",
+-        name: "B · Inked check",
+-        note: "The check as a brush stroke inked like the Pen icons' bodies: outlined twice and hatched on its shaded side, tapering to the tip. The menu bar mark fills the stroke solid (hatching would be finer than 1 px at 18 px).",
+-        app: { bodies: [ribbon(brushSpine(), brushWidth(1.55))] },
+-        fade: { art: { lines: speedLines(1.3) }, opacity: [0.7, 0.5, 0.32] },
+-        menu: {
+-            fills: [ribbon(brushSpine(), brushWidth(1.45))],
+-            lines: speedLines(1.75),
+-        },
+-    },
+-    {
+-        id: "c",
+-        name: "C · Flow into check",
+-        note: "Another motif: no speed lines; one stroke waves in from the left and ends in the check (the task flows, then it is done).",
+-        app: { lines: [L(flowSpine(), 2.6)] },
+-        menu: { lines: [L(flowSpine(), 2.4)] },
+-    },
+-];
++/** The mark in the 24-unit box: the app icon's line, and the menu bar's, a little finer for 18 px. */
++const APP_ART: Art = { lines: [L(flowSpine(), 2.6)] };
++const MENU_ART: Art = { lines: [L(flowSpine(), 2.4)] };
+ 
+ /** Macos's icon grid: an 824-px rounded square, radius 185, centred in the 1024-px canvas; here in 120 units. */
+ const PLATE = (824 / 1024) * 120,
+@@ -109,24 +42,15 @@ const PLATE = (824 / 1024) * 120,
+ const MARK = 66;
+ const f = (n: number): string => (+n.toFixed(3)).toString();
+ 
+-function appSvg(c: Candidate): string {
++function appSvg(): string {
+     const plate = `<rect x="${f(INSET)}" y="${f(INSET)}" width="${f(PLATE)}" height="${f(PLATE)}" rx="${f(RADIUS)}" fill="${BACKGROUND}" stroke="${BORDER}" stroke-width="0.6"/>`;
+-    let ink = iconBody(c.app, `taskflow-app-${c.id}`, APP_PEN);
+-    if (c.fade !== undefined) {
+-        const lines = c.fade.art.lines ?? [];
+-        ink += lines
+-            .map(
+-                (l, i) =>
+-                    `<g opacity="${f(c.fade!.opacity[i] ?? 1)}">${iconBody({ lines: [l] }, `taskflow-app-${c.id}-fade${i.toString()}`, APP_PEN)}</g>`,
+-            )
+-            .join("");
+-    }
++    const ink = iconBody(APP_ART, "taskflow-app", APP_PEN);
+     const s = f(MARK / 24);
+     return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120">${plate}<g transform="translate(60 60) scale(${s}) translate(-12 -12)">${ink.replaceAll("currentColor", INK)}</g></svg>\n`;
+ }
+ 
+-function menubarSvg(c: Candidate): string {
+-    const ink = iconBody(c.menu, `taskflow-menubar-${c.id}`, MENU_PEN);
++function menubarSvg(): string {
++    const ink = iconBody(MENU_ART, "taskflow-menubar", MENU_PEN);
+     return `<svg xmlns="http://www.w3.org/2000/svg" width="36" height="36" viewBox="0 0 24 24">${ink.replaceAll("currentColor", "black")}</svg>\n`;
+ }
+ 
+@@ -137,7 +61,13 @@ const TODAY_MENUBAR = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 36 3
+ function previewHtml(): string {
+     const rows = [
+         { id: "today", name: "Today", note: "The icons Taskflow ships now.", app: TODAY_APP, menu: TODAY_MENUBAR },
+-        ...CANDIDATES.map((c) => ({ id: c.id, name: c.name, note: c.note, app: appSvg(c), menu: menubarSvg(c) })),
++        {
++            id: "c",
++            name: "C · Flow into check",
++            note: "The owner's pick: one stroke waves in from the left and ends in the check (the task flows, then it is done).",
++            app: appSvg(),
++            menu: menubarSvg(),
++        },
+     ];
+     // The page rasterizes in the browser at exact pixel sizes and shows each raster at its device-pixel size, so 16 px
+     // is what a 16-px icon looks like on this screen. Tray states repeat tray-manager.ts's bitmap work on the 36-px
+@@ -224,12 +154,17 @@ figcaption { font-size: 11px; max-width: 160px; text-align: center; }
+ canvas { display: block; }
+ </style></head><body><main>
+ <h1>Taskflow app and menu bar icons</h1>
+-<p class="lede">Candidates for TSK-7 Section 4. Each raster is drawn at its real pixel size and shown at that size on this screen; the ×4 copies are enlarged with hard pixels. Menu bar states repeat Taskflow's tray-manager.ts on the 36-px bitmap.</p>
++<p class="lede">TSK-7 Section 4: the picked icon beside today's. Each raster is drawn at its real pixel size and shown at that size on this screen; the ×4 copies are enlarged with hard pixels. Menu bar states repeat Taskflow's tray-manager.ts on the 36-px bitmap.</p>
+ <div id="rows"></div>
+ </main><script>${script}</script></body></html>
+ `;
+ }
+ 
++mkdirSync(OUT, { recursive: true });
++const files: Record<string, string> = { "app-icon.svg": appSvg(), "menubar-icon.svg": menubarSvg() };
++for (const [name, svg] of Object.entries(files)) writeFileSync(join(OUT, name), svg);
++console.log(`wrote ${Object.keys(files).join(", ")} to assets/taskflow`);
++
+ if (process.argv.includes("--preview")) {
+     writeFileSync(join(import.meta.dir, "taskflow-app-icon-preview.html"), previewHtml());
+     console.log("wrote taskflow-app-icon-preview.html");
+diff --git a/assets/taskflow/app-icon.svg b/assets/taskflow/app-icon.svg
+new file mode 100644
+index 000000000..73888e499
+--- /dev/null
++++ b/assets/taskflow/app-icon.svg
+@@ -0,0 +1 @@
++<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120"><rect x="11.719" y="11.719" width="96.563" height="96.563" rx="21.727" fill="#141414" stroke="#333333" stroke-width="0.6"/><g transform="translate(60 60) scale(2.75) translate(-12 -12)"><g fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="M1.56 13.61C1.61 13.52 1.75 13.26 1.84 13.06C1.94 12.86 2.02 12.6 2.12 12.42C2.21 12.24 2.31 12.15 2.42 11.99C2.52 11.83 2.63 11.62 2.73 11.49C2.83 11.35 2.91 11.27 3.02 11.17C3.12 11.07 3.19 11.02 3.35 10.9C3.5 10.78 3.75 10.55 3.95 10.45C4.16 10.35 4.37 10.32 4.57 10.31C4.78 10.29 4.99 10.32 5.19 10.37C5.38 10.41 5.57 10.47 5.75 10.59C5.92 10.7 6.11 10.89 6.26 11.07C6.4 11.25 6.55 11.49 6.63 11.65C6.72 11.8 6.71 11.9 6.78 12.03C6.84 12.15 6.94 12.26 7.03 12.41C7.12 12.56 7.22 12.76 7.32 12.91C7.43 13.07 7.55 13.19 7.65 13.34C7.75 13.49 7.84 13.63 7.93 13.79C8.02 13.96 8.11 14.15 8.2 14.33C8.28 14.5 8.34 14.68 8.42 14.85C8.5 15.02 8.61 15.16 8.69 15.32C8.77 15.49 8.83 15.68 8.91 15.85C9 16.01 9.13 16.16 9.22 16.32C9.32 16.48 9.4 16.65 9.49 16.81C9.57 16.97 9.62 17.31 9.73 17.3C9.84 17.29 10.01 16.92 10.14 16.75C10.27 16.59 10.4 16.47 10.52 16.32C10.64 16.17 10.75 16.02 10.88 15.87C11 15.72 11.15 15.59 11.28 15.43C11.41 15.27 11.54 15.08 11.68 14.92C11.81 14.76 11.95 14.6 12.08 14.45C12.21 14.31 12.33 14.2 12.46 14.05C12.59 13.9 12.73 13.69 12.86 13.54C12.99 13.39 13.1 13.28 13.23 13.15C13.36 13.02 13.5 12.88 13.64 12.74C13.79 12.59 13.96 12.44 14.09 12.29C14.23 12.14 14.32 12 14.47 11.85C14.61 11.7 14.79 11.55 14.94 11.42C15.1 11.28 15.23 11.18 15.38 11.05C15.54 10.93 15.72 10.79 15.89 10.66C16.05 10.53 16.19 10.43 16.35 10.29C16.5 10.16 16.65 9.99 16.81 9.86C16.96 9.72 17.13 9.59 17.28 9.46C17.43 9.34 17.55 9.23 17.71 9.1C17.86 8.97 18.03 8.8 18.2 8.68C18.38 8.56 18.58 8.48 18.74 8.38C18.91 8.28 19.04 8.18 19.2 8.07C19.36 7.96 19.51 7.84 19.69 7.73C19.86 7.61 20.05 7.51 20.23 7.4C20.42 7.3 20.6 7.2 20.79 7.09C20.97 6.99 21.16 6.9 21.35 6.78C21.53 6.66 21.72 6.51 21.9 6.38C22.08 6.25 22.36 6.06 22.45 6" stroke="#F4F1EA" stroke-width="2.08"/></g></g></svg>
+diff --git a/assets/taskflow/menubar-icon.svg b/assets/taskflow/menubar-icon.svg
+new file mode 100644
+index 000000000..a7f0a6f7f
+--- /dev/null
++++ b/assets/taskflow/menubar-icon.svg
+@@ -0,0 +1 @@
++<svg xmlns="http://www.w3.org/2000/svg" width="36" height="36" viewBox="0 0 24 24"><g fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="M1.5 13.67C1.54 13.58 1.67 13.35 1.75 13.15C1.84 12.94 1.9 12.64 2.01 12.44C2.12 12.24 2.29 12.12 2.41 11.95C2.53 11.78 2.65 11.56 2.75 11.42C2.84 11.28 2.88 11.2 2.97 11.11C3.05 11.02 3.11 10.99 3.26 10.89C3.41 10.79 3.65 10.59 3.84 10.49C4.02 10.4 4.19 10.33 4.37 10.31C4.54 10.3 4.69 10.35 4.87 10.4C5.05 10.45 5.24 10.49 5.44 10.6C5.64 10.72 5.9 10.89 6.06 11.08C6.22 11.26 6.34 11.55 6.42 11.73C6.5 11.9 6.48 11.99 6.54 12.12C6.6 12.25 6.69 12.37 6.79 12.52C6.89 12.66 7.04 12.83 7.15 12.99C7.27 13.15 7.36 13.34 7.48 13.49C7.61 13.65 7.78 13.78 7.88 13.93C7.98 14.08 8 14.21 8.06 14.37C8.12 14.52 8.16 14.7 8.25 14.86C8.34 15.03 8.51 15.18 8.61 15.36C8.71 15.53 8.78 15.74 8.86 15.9C8.94 16.06 9.01 16.16 9.1 16.32C9.19 16.49 9.27 16.69 9.37 16.87C9.47 17.06 9.58 17.42 9.68 17.42C9.78 17.42 9.87 17.05 9.99 16.86C10.11 16.68 10.27 16.5 10.42 16.33C10.57 16.15 10.73 15.99 10.89 15.83C11.04 15.67 11.2 15.54 11.33 15.38C11.46 15.22 11.55 15.05 11.68 14.88C11.81 14.7 11.98 14.52 12.11 14.35C12.24 14.19 12.33 14.03 12.46 13.88C12.6 13.74 12.78 13.63 12.93 13.48C13.09 13.32 13.26 13.1 13.39 12.94C13.51 12.79 13.56 12.66 13.69 12.55C13.82 12.43 14.04 12.38 14.18 12.25C14.31 12.12 14.39 11.94 14.51 11.78C14.62 11.62 14.75 11.43 14.88 11.3C15.01 11.16 15.14 11.09 15.27 10.97C15.41 10.84 15.52 10.65 15.68 10.53C15.84 10.41 16.06 10.34 16.24 10.24C16.41 10.14 16.59 10.07 16.75 9.95C16.92 9.83 17.06 9.65 17.24 9.51C17.41 9.36 17.61 9.23 17.8 9.1C17.99 8.97 18.2 8.86 18.37 8.74C18.54 8.61 18.69 8.48 18.83 8.35C18.97 8.21 19.06 8.05 19.21 7.91C19.36 7.77 19.57 7.61 19.73 7.5C19.89 7.4 20 7.37 20.16 7.28C20.32 7.2 20.52 7.08 20.69 6.99C20.86 6.9 21.02 6.83 21.19 6.74C21.35 6.65 21.49 6.57 21.68 6.45C21.87 6.33 22.21 6.09 22.31 6.02" stroke="black" stroke-width="2.4"/></g></svg>
