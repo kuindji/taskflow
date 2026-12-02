@@ -6,7 +6,7 @@ Plan: `../2026-12-02-pen-icons.md`. Spec: `docs/superpowers/specs/2026-12-02-pen
 
 ## Next step
 
-Final review: whole Taskflow range with gpt-6.2-sol, Mode A, `codex exec review --base 553fdd9c -m gpt-6.2-sol -c sandbox_mode=read-only` (base = Section 3 base). Then stop and notify the owner that TSK-7 is ready for review and push.
+**Chain finished (2026-12-02).** TSK-7 is ready for the owner's review and push. Nothing is pushed in Taskflow. Owner: review the range `553fdd9c..HEAD`, push, and after installing the new build run `killall Dock` if the dock keeps the old icon.
 
 ## Status
 
@@ -18,7 +18,7 @@ Final review: whole Taskflow range with gpt-6.2-sol, Mode A, `codex exec review 
 | 2 | Picks, export, README (BearingKind) | done, pushed; review: 3 minors, all fixed (`reviews/impl-2-triage.md`) | BK 84d5b1648, e51470363, 9e9a2db0b, 390f099b3 (base 2d8bc0709) |
 | 3 | PenIcon + swap (Taskflow) | done (gpt-6.1-sol implemented, verified + visual check here); review: 1 P2 confirmed + fixed (`reviews/impl-3-triage.md`) | 85da920a, 69dd8286, e27f21ce, dde12833 (base 553fdd9c) |
 | 4 | App + menu bar icons | done; Task 2 review: Taskflow clean, BK 1 major (already fixed) + 1 minor fixed (`reviews/impl-4-triage.md`) | BK 25201cb27, 6637c8922, 6105bbb48, 68a9c6737 (pushed; base c1a5b10bb); Taskflow 39c098b6, b6bcce11 (base cdd35e8e) |
-| – | Final review | pending | |
+| – | Final review | done; 1 P2 confirmed + fixed (search rows draw Pen action icons only when revealed), `reviews/final-triage.md` | 7dff4356 |
 
 ## Owner picks
 
@@ -45,6 +45,8 @@ Final review: whole Taskflow range with gpt-6.2-sol, Mode A, `codex exec review 
 - Earlier facts (BearingKind exports, picks) are in git history of this file and Section 2's triage.
 
 ## Deviations from the spec
+
+- Final review: search result rows draw their hover-action Pen icons only once hovered or focused (Pen markup is ~1–33 KB per icon; a broad search mounts thousands of rows). Other many-row lists use only small icons (`chevron` ~1.3 KB) or non-Pen `FileIcon`.
 
 - Section 3 (from `reviews/impl-3-report.md`): `scripts/tsconfig.json` added so type-aware oxlint resolves Bun types in `scripts/`; `sources.generated.ts` excluded from `bun fmt` (bunfig `ignorePatterns`) because fmt rewrote it; filled-state test covers the dropdown radio `dot` only (rendering `TaskCard` starts backend flow requests), pin states checked visually. Review fix: `PenIcon` memoises the `{ __html }` object.
 
