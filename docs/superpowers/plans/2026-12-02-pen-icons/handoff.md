@@ -6,13 +6,13 @@ Plan: `../2026-12-02-pen-icons.md`. Spec: `docs/superpowers/specs/2026-12-02-pen
 
 ## Next step
 
-Plan review round 1.
+Plan review round 2.
 
 ## Status
 
 | # | Step | Status | Commits |
 |---|---|---|---|
-| – | Plan reviews | pending | |
+| – | Plan reviews | round 1 done (4 blockers, 6 majors confirmed and folded); round 2 next | |
 | 1 | Light pen + candidates (BearingKind) | pending | |
 | 2 | Picks, export, README (BearingKind) | pending | |
 | 3 | PenIcon + swap (Taskflow) | pending | |
@@ -24,6 +24,8 @@ Plan review round 1.
 (Filled at the Section 1 and Section 4 gates.)
 
 ## Facts for the next step
+
+- Round 2 prompt: copy `reviews/round-1-prompt.md` to `round-2-prompt.md`, retitle, and add: "Round 1's findings and their fixes are in `reviews/round-1.md` and `reviews/round-1-triage.md`; check each confirmed fix holds in the spec (Amendments) and section files, and that the fixes introduced no new contradiction." Codex logs are git-ignored (`reviews/.gitignore`).
 
 - Plan-time inventory (2026-12-02): 69 files in `packages/ui/src` import `lucide-react`, 77 names (aliases included); props used are only `className` and `aria-label`; `fill-current` on `Pin` (TaskCard, TaskHeader) and `CircleIcon` (dropdown-menu); 9 `animate-spin` sites.
 - BearingKind `packages/pen-icons/src/export.test.ts` asserts `writeIconExport(root)` returns `83` today; Section 2 changes that.

@@ -13,26 +13,30 @@ Ends at an owner gate: the chain stops after Task 3 and notifies the owner to pi
 - Test: `packages/pen-icons/src/render.test.ts`
 
 **Interfaces:**
-- Produces: `Pen.name?: string`; `iconBody` uid rule (plan index); `LIGHT_PEN_VARIANTS: readonly Pen[]` in `S/light-pens.ts`, three entries named `light-a`, `light-b`, `light-c`.
+- Produces: `Pen.name?: string`; `Pen.lineScale?: number` (multiplies every line width, explicit `Line.w` included; unset = 1); `iconBody` uid rule (plan index); `LIGHT_PEN_VARIANTS: readonly Pen[]` in `S/light-pens.ts`, three entries named `light-a`, `light-b`, `light-c`.
+
+Why `lineScale`: `inkArt` draws a line at `l.w ?? pen.lineW` (`render.ts:150`), and most drawings pass explicit widths (`chevron` 1.9, 54 `S(…, w)` calls), so a lighter `lineW` alone leaves them at regular weight.
 
 - [ ] **Step 1: Write the failing tests** in `packages/pen-icons/src/render.test.ts`:
   - `iconBody(art, "x")` contains `id="bst-x-` and no `bst-x-light`, for an `art` with one body (so it has a clip path).
   - `iconBody(art, "x", { ...ICON_PEN, name: "light" })` contains `id="bst-x-light-` and every `url(#` in it points at `bst-x-light-`.
+  - `iconBody(chevron art, "x", { ...ICON_PEN, name: "light", lineScale: 0.7 })`: every line `stroke-width` is 0.7 × the regular render's (compare the two renders' `stroke-width` lists for `chevron`, whose line passes `w: 1.9`).
+  - with `second: 0` the output has no `stroke-opacity="0.45"` path; with `hatch.frac: 0` it has no `<clipPath` and no `stroke-opacity="0.7"` hatch path (use a one-body `art`).
   - `checkIconExport()` still returns `[]` (existing SVGs unchanged).
-- [ ] **Step 2: Run** `bun test packages/pen-icons/src/render.test.ts`. Expected: the named-pen test FAILS.
-- [ ] **Step 3: Implement** the `name` field and uid rule in `render.ts`. Write `LIGHT_PEN_VARIANTS` in `S/light-pens.ts`: all three with `outline` ≤ 1.2, `lineW` ≤ 1.35; `light-a` keeps a faint second pass (`second` 0.45) and sparse hatching (`sp` ≥ 2.2); `light-b` drops the second pass (`second: 0`) and keeps sparse hatching; `light-c` drops both (`second: 0`, `hatch.frac: 0`). If `second: 0` or `frac: 0` still emits empty paths, make `inkArt` skip them for that pen only (unnamed `ICON_PEN` output must stay byte-identical).
-- [ ] **Step 4: Run** the test file and `bun assets/baby-sleep-tracker/icons/source/export.ts --check`. Expected: PASS, and "Pen icon SVGs match source/art.ts."
+- [ ] **Step 2: Run** `bun run test -- --workspace packages/pen-icons`. Expected: the new tests FAIL.
+- [ ] **Step 3: Implement** the `name` and `lineScale` fields and the uid rule in `render.ts`; `inkArt` skips the second-pass paths when `pen.second === 0` and calls `hatchFor` only when `pen.hatch.frac > 0`. These guards must not change `ICON_PEN` output (its values are non-zero, so the random stream is consumed exactly as today). Write `LIGHT_PEN_VARIANTS` in `S/light-pens.ts`: all three with `outline` ≤ 1.2, `lineW` ≤ 1.35, `lineScale` ≈ `lineW / ICON_PEN.lineW`; `light-a` keeps a faint second pass (`second` 0.45) and sparse hatching (`sp` ≥ 2.2); `light-b` drops the second pass (`second: 0`) and keeps sparse hatching; `light-c` drops both (`second: 0`, `hatch.frac: 0`).
+- [ ] **Step 4: Run** `bun run test -- --workspace packages/pen-icons` and `bun assets/baby-sleep-tracker/icons/source/export.ts --check`. Expected: PASS, and "Pen icon SVGs match source/art.ts."
 - [ ] **Step 5: Commit** `feat(pen-icons): named pens and light-pen variants for small icons`.
 
 ### Task 2: Taskflow drawings and logos as candidates
 
 **Files:**
 - Create: `S/taskflow-art.ts`
-- Modify: `S/geom.ts` only if a new shape helper is needed by more than one drawing.
+- Modify: `S/geom.ts` only if a new shape helper is needed by more than one drawing; `S/tsconfig.json` `files` gains `taskflow-art.ts` (otherwise `typecheck:assets` never sees it until Task 3).
 
 **Interfaces:**
 - Consumes: `Group`, `IconDef`, `Draw` types and helpers from `art.ts`/`geom.ts` (export what you need from `art.ts`, e.g. `S`, `type Draw`, and any existing draw reused as a candidate such as `event`).
-- Produces: `TASKFLOW_CANDIDATES: Group[]`: one `Group` per Pen id in the plan index's new-id column plus the six logos, `title` = the final id, `icons` = 2–3 variants with ids `<final-id>-a`, `-b`, `-c`, `current` = the Lucide name(s), `use` = where Taskflow shows it (file names from the plan index table). For `zap`, one variant is BST's `event` drawing. `TASKFLOW_GROUPS` and `TASKFLOW_LIGHT_IDS` exported empty for now.
+- Produces: `TASKFLOW_CANDIDATES: Group[]`: one `Group` per Pen id in the plan index's new-id column plus the six logos, `title` = the final id, `icons` = 2–3 variants with ids `<final-id>-a`, `-b`, `-c`, `name` = a short human label (required by `IconDef`), `current` = `lucide:<Name>` (all Lucide names that map to it), `use` = the Taskflow files that import those names (`grep -rl` in `~/Projects/taskflow/packages/ui/src`; the plan index table has no file names). For `zap`, one variant is BST's `event` drawing. `TASKFLOW_GROUPS` and `TASKFLOW_LIGHT_IDS` exported empty for now.
 
 - [ ] **Step 1: Draw** every candidate in `taskflow-art.ts`, following the README's rules (24-unit box, bodies outlined and hatched, lines for strokes). Logos: recognisable silhouette of each agent's mark (look at `packages/ui/src/components/icons/*Icon.tsx` in Taskflow for the shapes), single ink.
 - [ ] **Step 2: Run** `bun run typecheck:assets` and `bun assets/baby-sleep-tracker/icons/source/export.ts --check`. Expected: PASS (candidates are not exported).
@@ -43,17 +47,17 @@ Ends at an owner gate: the chain stops after Task 3 and notifies the owner to pi
 **Files:**
 - Create: `S/taskflow-preview.ts` (writes `S/taskflow-preview.html`)
 - Modify: `.gitignore` (or the existing ignore rule for `preview.html`) to ignore `taskflow-preview.html`
-- Modify: `S/tsconfig.json` `files` to include `taskflow-preview.ts`
+- Modify: `S/tsconfig.json` `files` to include `taskflow-preview.ts` and `light-pens.ts`
 
 **Interfaces:**
-- Consumes: `TASKFLOW_CANDIDATES`, `LIGHT_PEN_VARIANTS`, `ICON_PEN`, `iconBody`, `GROUPS`/`JOURNAL_GROUPS` (for the reused ids).
+- Consumes: `TASKFLOW_CANDIDATES`, `TASKFLOW_GROUPS` (empty now; Section 2 moves the picks there, so the page must already render both), `LIGHT_PEN_VARIANTS`, `ICON_PEN`, `iconBody`, `GROUPS`/`JOURNAL_GROUPS` (for the reused ids).
 
-- [ ] **Step 1: Implement** `taskflow-preview.ts`. The page has, in Taskflow's colours (dark: `--background #1e1e2e`, `--foreground #cdd6f4`, `--muted-foreground #585b70`, `--accent #89b4fa`, `--warning #ffb703`; light: the colours of Taskflow's bundled light theme from `~/Projects/taskflow/packages/shared` `bundledThemes`, if one exists):
+- [ ] **Step 1: Implement** `taskflow-preview.ts`. Ids: follow `preview.ts`: one `<symbol id="i-<id>-<pen>">` per (drawing, pen) holding `iconBody(draw, id, pen)`, and every sample is `<svg><use href="#i-<id>-<pen>"/></svg>`; never inline the same drawing+pen twice (its clip ids would repeat). Colours: Taskflow's default dark theme (`--background #1e1e2e`, `--foreground #cdd6f4`, `--muted-foreground #585b70`, `--accent #89b4fa`, `--warning #ffb703`). All 14 bundled themes are dark, so there is no light canvas; add a second dark canvas from `gruvbox-dark` (`~/Projects/taskflow/packages/shared/src/themes/bundled/`) instead. The page has:
   1. **Light pen pick:** ten mixed ids (`chevron`, `close`, `more`, `edit`, plus six candidates) at 12 and 14 px in each of `light-a/b/c`, and in `ICON_PEN` for comparison.
-  2. **Candidates:** per `TASKFLOW_CANDIDATES` group, each variant at 12 and 14 px in all three light variants and at 16 and 20 px in `ICON_PEN`, on dark and light, and, for `play`, `pause`, `stop`, `skip`, `repeat`, `reset`, `download`, `dot`, also at 8 and 10 px. Beside each row, the Lucide icon it replaces at the same sizes, taken from `node_modules/lucide-react-native/dist/esm/icons/<kebab-name>.mjs`: extract the node array literal passed to `createLucideIcon` and evaluate it with `new Function("return " + literal)()`, then emit `<path>`/`<circle>`/… elements in a `stroke="currentColor" stroke-width="2" fill="none"` 24-box svg.
+  2. **Candidates:** per `TASKFLOW_CANDIDATES` group, each variant at 12 and 14 px in all three light variants and at 16 and 20 px in `ICON_PEN`, on both canvases, and, for `stop`, `skip`, `repeat`, `reset`, `download`, `dot` (and the reused `play`, `pause`, `restart` in item 3), also at 8 and 10 px. Beside each row, the Lucide icon it replaces at the same sizes, from Taskflow's installed `lucide-react` 0.577.0 (the exact drawings being replaced; BearingKind's `lucide-react-native` renames several, e.g. `Filter` → `funnel`, `Loader2` → `loader-circle`): locate it with `Bun.resolveSync("lucide-react/package.json", "<taskflow>/packages/ui")`, map each Lucide name to its icon file by parsing the `export { default as <Name>, … } from './icons/<file>.js'` lines of `dist/esm/lucide-react.js`, then read that file's `__iconNode` array literal and evaluate it with `new Function("return " + literal)()`; emit `<path>`/`<circle>`/… elements in a `stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"` 24-box svg. The script throws, listing them, if any name is unresolved, before writing the page. Logo rows show today's logo instead: the `<svg>` markup of `packages/ui/src/components/icons/<Agent>Icon.tsx`, copied in as a static string per agent.
   3. **Reused drawings:** each reused id from the plan index (top level and `journal/`) at the same sizes, with its Lucide counterpart, labelled "reuse — keep or redraw?".
   4. A sidebar-like strip (a task row: `chevron`, `pin-*`, `more`, an agent logo at 14 px) so the owner sees icons in context.
 - [ ] **Step 2: Run** `bun assets/baby-sleep-tracker/icons/source/taskflow-preview.ts` and `bun run typecheck:assets`. Expected: the HTML file written, typecheck PASS.
-- [ ] **Step 3: Render-check.** Open the page in a Taskflow browser tab, screenshot it, and look at every row yourself at 12 px light and 16 px regular. Redraw (in `taskflow-art.ts`, amending Task 2's commit with a new `fix(pen-icons):` commit) any variant that mushes or doesn't read as its Lucide counterpart, before the owner sees it.
+- [ ] **Step 3: Render-check.** Open the page in a Taskflow browser tab over loopback (plan index, Global Constraints), screenshot it, and look at every row yourself at 12 px light and 16 px regular. Redraw (in `taskflow-art.ts`, amending Task 2's commit with a new `fix(pen-icons):` commit) any variant that mushes or doesn't read as its Lucide counterpart, before the owner sees it.
 - [ ] **Step 4: Commit** `feat(pen-icons): Taskflow candidates page`, then `git pull --rebase && git push`.
-- [ ] **Step 5: Owner gate.** Open the page in a Taskflow browser tab (`taskflow-cli browser open "file://…/taskflow-preview.html" --label "Pen icons: Taskflow candidates"`). Record in `handoff.md` what the owner must decide: light pen variant; one variant per row (or redraw); keep/redraw per reused id; `zap` vs `event`; whether 8–10 px sites move to `h-3 w-3`. Stop the chain and notify.
+- [ ] **Step 5: Owner gate.** Leave the loopback server running (registered as a dev server) and the tab open (`taskflow-cli browser open "http://127.0.0.1:8765/taskflow-preview.html" --label "Pen icons: Taskflow candidates"`); record the server's pid and the regenerate-and-serve commands in `handoff.md`. Record in `handoff.md` what the owner must decide: light pen variant; one variant per row (or redraw); keep/redraw per reused id; `zap` vs `event`; whether 8–10 px sites move to `size-3`. Stop the chain and notify.

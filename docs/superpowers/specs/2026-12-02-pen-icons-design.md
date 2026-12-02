@@ -229,3 +229,24 @@ One Taskflow session each, chained:
   where the uses allow.
 - How each Lucide size class maps to a weight at sites that set size some
   other way.
+
+## Amendments
+
+Plan review round 1 (2026-12-02), checked against the code:
+
+- **Light pen weight.** `Pen` gains `lineScale` (scales explicit line widths,
+  which most drawings set) and the light pens can drop the second pass and
+  hatching; the regular pen's output is unchanged.
+- **Taskflow components.** One `PenIcon` component over one generated
+  sources module, not one generated component per icon. The logo components
+  keep their names; their props narrow to `className` and `weight`.
+- **Weight per call site** follows the size the icon actually draws at,
+  parent CSS included (shadcn buttons, menus and badges size their svgs).
+- **`BookText`** reuses `journal/journal` (offered on the candidates page as
+  "keep or redraw"), so it leaves the new-drawings list.
+- **Candidates page colours.** All 14 bundled Taskflow themes are dark, so
+  the page shows the default dark theme and `gruvbox-dark`; no light canvas.
+  Previews open over loopback (Taskflow's browser refuses `file://`).
+- **App icon rasters** are rendered by `electron/scripts/sync-app-icons.ts`
+  (where `sharp` resolves), separate from the UI sync. The menu bar preview
+  shows the tray's working and attention dots.

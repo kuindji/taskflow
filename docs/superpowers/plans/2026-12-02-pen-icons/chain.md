@@ -57,7 +57,7 @@ Then:
 
 After implementing (any section):
 1. Record the base commit(s) before starting (`git rev-parse HEAD` in each repo).
-2. Section review by gpt-6.2-sol in a fresh Codex context. Taskflow diff: Mode A, `codex exec review --base <base> -m gpt-6.2-sol -c sandbox_mode=read-only > reviews/impl-K-review.md 2> reviews/impl-K-review.log`. BearingKind diff: its `main` carries other agents' commits, so don't use `--base` there. Write `git -C ~/Projects/BearingKind/main diff <base>..HEAD -- assets/baby-sleep-tracker/icons packages/pen-icons .gitignore > reviews/impl-K-bk.diff` and run Mode B (`codex exec -m gpt-6.2-sol -s read-only -C ~/Projects/BearingKind/main -o reviews/impl-K-review.md - < reviews/impl-K-review-prompt.md`), the prompt pointing at that diff file and the section file.
+2. Section review by gpt-6.2-sol in a fresh Codex context. Taskflow diff: Mode A, `codex exec review --base <base> -m gpt-6.2-sol -c sandbox_mode=read-only > reviews/impl-K-review.md 2> reviews/impl-K-review.log`. BearingKind diff: its `main` carries other agents' commits, so don't use `--base` there. Write `git -C ~/Projects/BearingKind/main diff <base>..HEAD -- assets/baby-sleep-tracker/icons assets/taskflow packages/pen-icons .gitignore > reviews/impl-K-bk.diff` and run Mode B (`codex exec -m gpt-6.2-sol -s read-only -C ~/Projects/BearingKind/main -o reviews/impl-K-review.md - < reviews/impl-K-review-prompt.md`), the prompt pointing at that diff file and the section file.
 3. Verify each finding yourself; record `confirmed` / `rejected` in `reviews/impl-K-triage.md`; fix confirmed ones test-first. One round per section unless a confirmed blocker's fix is large.
 4. Record deviations and commits in `handoff.md`.
 
