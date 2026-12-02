@@ -1,0 +1,5 @@
+Implement docs/superpowers/plans/2026-12-02-pen-icons/03-taskflow-swap.md exactly as written. Read first: the plan index (docs/superpowers/plans/2026-12-02-pen-icons.md: Global Constraints, Cross-section interfaces, Review Focus) and docs/superpowers/plans/2026-12-02-pen-icons/handoff.md. Make no design decisions; if a step is wrong against the real code, make the smallest fix that keeps its intent and list it under Deviations. TDD order. Commit at each Commit step with the plan's message, no trailers, never push, no branches. Format only changed files with `bun fmt <files>`. Stop before Task 3 Step 5 (visual check); I do that.
+
+Also follow the repo's CLAUDE.md (bun only, no `as any`, no unused exports, no disabled oxlint rules). Run UI component tests one file at a time. BearingKind (~/Projects/BearingKind/main, already pulled, HEAD 390f099b3) is read-only for you: never edit or commit there.
+
+When done, your final message is a report: commits (hash + message), every Deviation with why, the checks you ran and their results, anything left unfinished.

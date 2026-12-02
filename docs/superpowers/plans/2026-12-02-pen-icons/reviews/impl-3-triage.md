@@ -1,0 +1,3 @@
+# Section 3 review triage (gpt-6.2-sol, Mode A, base 553fdd9c)
+
+- [P2] PenIcon passes a fresh `dangerouslySetInnerHTML` object, so every re-render rewrites the svg's innerHTML (search results re-render on each Replace keystroke): **confirmed**. React 19 `updateProperties` calls `setProp` when the prop object differs by identity, and `setProp` assigns `innerHTML` unconditionally. Repro: new test "re-rendering with the same props keeps the icon's DOM" in `PenIcon.test.tsx` failed (first child replaced). Fix: memoise the `{ __html }` object on (name, uid); test passes. Commit `fix(ui): PenIcon keeps its DOM across re-renders`.

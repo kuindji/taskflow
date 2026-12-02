@@ -6,7 +6,7 @@ Plan: `../2026-12-02-pen-icons.md`. Spec: `docs/superpowers/specs/2026-12-02-pen
 
 ## Next step
 
-Implement Section 3 (`03-taskflow-swap.md`): gpt-6.1-sol implements from `reviews/impl-3-brief.md` (chain.md, "Implementation steps"); this session verifies and does Task 3 Step 5 itself. Record the Taskflow base (`git rev-parse HEAD`) first.
+Implement Section 4 Task 1 (`04-app-icons.md`): app + menu bar icon candidates in BearingKind; this Opus session draws them itself. Ends at an owner gate (stop and notify; keep the preview server up for the owner).
 
 ## Status
 
@@ -16,7 +16,7 @@ Implement Section 3 (`03-taskflow-swap.md`): gpt-6.1-sol implements from `review
 | – | Plan amendment (regular pen only) | done: 02, 03, plan index, spec Amendments | b8bb4da5 |
 | 1 | Light pen + candidates (BearingKind) | done, pushed; owner gate | BK 471ce1ab4, d03482088, d4ee56d54, 730e86aee, 2d8bc0709 (base 2c73a9b5b) |
 | 2 | Picks, export, README (BearingKind) | done, pushed; review: 3 minors, all fixed (`reviews/impl-2-triage.md`) | BK 84d5b1648, e51470363, 9e9a2db0b, 390f099b3 (base 2d8bc0709) |
-| 3 | PenIcon + swap (Taskflow) | pending | |
+| 3 | PenIcon + swap (Taskflow) | done (gpt-6.1-sol implemented, verified + visual check here); review: 1 P2 confirmed + fixed (`reviews/impl-3-triage.md`) | 85da920a, 69dd8286, e27f21ce, dde12833 (base 553fdd9c) |
 | 4 | App + menu bar icons | pending | |
 | – | Final review | pending | |
 
@@ -33,14 +33,14 @@ Implement Section 3 (`03-taskflow-swap.md`): gpt-6.1-sol implements from `review
 
 ## Facts for the next step
 
-- BearingKind pushed state for the sync: `origin/main` at 390f099b3 has `assets/baby-sleep-tracker/icons/taskflow/*.svg`, 53 files: the 47 UI ids of the plan index table's `taskflow/` column (`zap` excluded: Lucide `Zap` → top-level `event.svg`) and the six `agent-*` logos. Every export uses `bst-<id>-` id prefixes (`ICON_PEN`, unnamed).
-- Reused files Taskflow also syncs: top level `check close chevron arrow plus minus edit more settings restart undo info help warning date-time notes event`; `journal/` `journal play pause delete`.
-- `pin-on` is a hatched pin, `pin-off` outlined; `dot` a small solid dot (`fills`); `spinner` an open ring (for `animate-spin`).
-- Preview server stopped and removed (pid 74064); tab closed. To look again: `bun assets/baby-sleep-tracker/icons/source/taskflow-preview.ts` in BearingKind and serve `source/` as in the plan's Global Constraints.
-- `packages/pen-icons` (BearingKind) now generates modules for `taskflow/` too (`scripts/options.ts`); README has a "Taskflow" section.
-- Plan-time inventory (2026-12-02): 69 files in `packages/ui/src` import `lucide-react`, 77 names (aliases included); props used are only `className` and `aria-label`; `fill-current` on `Pin` (TaskCard, TaskHeader) and `CircleIcon` (dropdown-menu); 9 `animate-spin` sites.
-- Codex logs are git-ignored (`reviews/.gitignore`). Codex's read-only sandbox can't write temp dirs; rerun such checks yourself.
+- Section 3 base for the final review: `553fdd9c`. Taskflow re-sync: `bun scripts/sync-pen-icons.ts` (`--check` in CI-like runs); manifest `scripts/pen-icons/manifest.ts` (74 ids).
+- Section 3 visual check (2026-12-02, browser run on a sandbox backend, DPR 2): sidebar, task header (Push = `arrow-up-from-line`, Commit = `git-commit`), Run/agent menus with `.claude` logos, task/context menus (pin-on hatched vs pin-off outlined: distinct but subtle at 14 px), file context menu, search panel, command palette (action = `event` bolt, script = `terminal`), flow panel transport at 8–10 px (running/paused-loop/completed), gruvbox-dark. Hidden instances: with the first `edit` (clip) and the first `date-time` (mask + clips) hidden, the second still draws. Not seen: the Create PR branch (needs a GitHub remote; mapping checked in the diff), remote-machine offline indicator (`wifi-off`/`server-off`, needs a remote backend), dropdown radio `dot` (no app usage; covered by `filled-states.test.tsx`).
+- Sandbox recipe that worked: backend `TASKFLOW_CONFIG_DIR=<scratch> TASKFLOW_DEV=1 TASKFLOW_DEV_PORT=18799 TASKFLOW_UI_ORIGINS=http://localhost:5173 bun src/index.ts`; seed over REST with `Authorization: Bearer $(cat <scratch>/api-token-dev-main)` (`POST /api/projects {path,name}`, `POST /api/projects/:id/tasks {title,description}`, `PATCH /api/tasks/:id {pinned}`); Playwright via `taskflow-cli browser open` endpoint (no `newCDPSession`: Taskflow refuses `Target.attachToBrowserTarget`); store state injectable with `await import("/src/stores/flow-store.ts")` in `page.evaluate`.
+- Follow-up for the owner (not in plan scope): `packages/ui/components.json` still says `"iconLibrary": "lucide"` (shadcn generator config); `no-lucide.test.ts` catches any generated Lucide import.
+- Earlier facts (BearingKind exports, picks) are in git history of this file and Section 2's triage.
 
 ## Deviations from the spec
+
+- Section 3 (from `reviews/impl-3-report.md`): `scripts/tsconfig.json` added so type-aware oxlint resolves Bun types in `scripts/`; `sources.generated.ts` excluded from `bun fmt` (bunfig `ignorePatterns`) because fmt rewrote it; filled-state test covers the dropdown radio `dot` only (rendering `TaskCard` starts backend flow requests), pin states checked visually. Review fix: `PenIcon` memoises the `{ __html }` object.
 
 - Section 2: `art.ts`'s `restart` and `event` lost the `export` Section 1 gave them (nothing imports them after the picks). Picked draw functions are renamed to the camelCased Pen id; `bell`/`palette` shape helpers became `bellShape`/`paletteShape`. `taskflow-preview.ts` now opens with the light pens, then "2. Taskflow drawings"; candidates appear only when `TASKFLOW_CANDIDATES` is non-empty.
