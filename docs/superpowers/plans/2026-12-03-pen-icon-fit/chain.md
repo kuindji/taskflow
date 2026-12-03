@@ -1,6 +1,8 @@
 # Chain protocol: Pen icon fit
 
-Same protocol as [`../2026-12-02-pen-icons/chain.md`](../2026-12-02-pen-icons/chain.md) (every-session steps, plan review steps, review commands, triage files, round cap 3), with these differences:
+Same protocol as [`../2026-12-02-pen-icons/chain.md`](../2026-12-02-pen-icons/chain.md) (every-session steps, plan review steps, review commands, triage files), with these differences:
+
+- Round rule (owner, 2026-12-03, replaces the inherited cap of 3): no cap. A round with a confirmed blocker → next step is the next round. A round with no confirmed blocker → fold its majors/minors, next step "Implement Section 1".
 
 - Paths: this folder, plan index `../2026-12-03-pen-icon-fit.md`, reviews in `reviews/`.
 - Labels and notify texts say "Pen fit" instead of "TSK-7". No TaskTray task: skip `task-tray log` calls.
