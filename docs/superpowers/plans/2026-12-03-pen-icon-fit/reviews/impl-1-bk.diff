@@ -1,0 +1,2923 @@
+diff --git a/.gitignore b/.gitignore
+index 002e06f8f..1fcd36f23 100644
+--- a/.gitignore
++++ b/.gitignore
+@@ -74,3 +74,4 @@ coverage/
+ /assets/baby-sleep-tracker/icons/source/preview.html
+ /assets/baby-sleep-tracker/icons/source/taskflow-preview.html
+ /assets/baby-sleep-tracker/icons/source/taskflow-app-icon-preview.html
++/assets/baby-sleep-tracker/icons/source/fit-preview.html
+diff --git a/apps/ui-showcase/src/components/icon-set/pen-sources.ts b/apps/ui-showcase/src/components/icon-set/pen-sources.ts
+index 550b588d2..b979654b4 100644
+--- a/apps/ui-showcase/src/components/icon-set/pen-sources.ts
++++ b/apps/ui-showcase/src/components/icon-set/pen-sources.ts
+@@ -2,7 +2,7 @@
+ export const PEN_SHOWCASE_SOURCES = {
+     chevron:
+         '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><g fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="M9.03 4.97C9.11 5.04 9.34 5.27 9.49 5.4C9.64 5.54 9.82 5.67 9.94 5.78C10.06 5.89 10.11 5.94 10.22 6.07C10.32 6.19 10.47 6.41 10.58 6.53C10.69 6.66 10.75 6.7 10.86 6.82C10.96 6.95 11.09 7.1 11.2 7.26C11.31 7.41 11.37 7.6 11.51 7.74C11.65 7.88 11.87 7.99 12.03 8.11C12.18 8.24 12.3 8.4 12.42 8.52C12.55 8.64 12.64 8.73 12.77 8.85C12.9 8.96 13.06 9.08 13.2 9.22C13.33 9.37 13.44 9.55 13.57 9.71C13.7 9.87 13.83 10.02 13.98 10.17C14.12 10.33 14.29 10.5 14.44 10.65C14.59 10.8 14.75 10.96 14.88 11.08C15.01 11.21 15.08 11.31 15.2 11.41C15.31 11.5 15.45 11.55 15.59 11.66C15.72 11.77 16.01 11.94 16 12.08C15.99 12.22 15.66 12.36 15.51 12.5C15.36 12.65 15.22 12.83 15.1 12.95C14.97 13.07 14.9 13.1 14.77 13.21C14.64 13.32 14.47 13.49 14.33 13.6C14.18 13.72 14.02 13.79 13.88 13.9C13.75 14.02 13.64 14.16 13.54 14.29C13.43 14.43 13.37 14.6 13.26 14.73C13.14 14.87 12.99 14.98 12.85 15.1C12.72 15.21 12.58 15.3 12.44 15.41C12.3 15.52 12.14 15.64 12 15.75C11.87 15.85 11.73 15.94 11.63 16.06C11.52 16.17 11.47 16.32 11.36 16.45C11.25 16.58 11.1 16.72 10.99 16.84C10.87 16.97 10.8 17.08 10.69 17.21C10.59 17.34 10.48 17.51 10.36 17.65C10.24 17.78 10.13 17.86 9.99 18C9.84 18.13 9.64 18.33 9.49 18.48C9.34 18.63 9.16 18.82 9.1 18.89" stroke="currentColor" stroke-width="1.9"/></g></svg>\n',
+-    check: '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><g fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="M4.53 12.79C4.6 12.87 4.8 13.12 4.92 13.25C5.05 13.39 5.16 13.47 5.28 13.6C5.39 13.72 5.5 13.9 5.62 14.03C5.75 14.17 5.88 14.29 6.02 14.41C6.16 14.52 6.31 14.6 6.44 14.71C6.58 14.82 6.66 14.96 6.81 15.09C6.95 15.22 7.16 15.37 7.3 15.51C7.44 15.65 7.52 15.82 7.64 15.95C7.76 16.07 7.88 16.14 8.02 16.25C8.16 16.36 8.33 16.45 8.46 16.59C8.59 16.74 8.68 16.96 8.8 17.11C8.92 17.26 9.04 17.51 9.17 17.48C9.3 17.44 9.43 17.07 9.55 16.89C9.67 16.7 9.78 16.54 9.9 16.37C10.03 16.2 10.17 16.05 10.29 15.88C10.41 15.71 10.52 15.52 10.64 15.34C10.76 15.17 10.89 15 11.01 14.83C11.13 14.67 11.24 14.5 11.37 14.34C11.49 14.17 11.62 13.99 11.77 13.83C11.92 13.66 12.09 13.51 12.25 13.35C12.4 13.18 12.58 13.01 12.72 12.86C12.85 12.71 12.96 12.59 13.04 12.47C13.13 12.35 13.12 12.25 13.22 12.13C13.32 12.01 13.53 11.86 13.63 11.75C13.74 11.65 13.77 11.59 13.85 11.49C13.92 11.39 13.99 11.29 14.1 11.16C14.21 11.03 14.39 10.87 14.52 10.72C14.65 10.58 14.79 10.43 14.9 10.32C15 10.21 15.04 10.18 15.14 10.08C15.24 9.98 15.38 9.82 15.5 9.71C15.62 9.61 15.74 9.54 15.85 9.43C15.96 9.32 16.05 9.19 16.17 9.06C16.3 8.94 16.47 8.81 16.61 8.68C16.75 8.56 16.89 8.45 17.02 8.33C17.14 8.2 17.26 8.07 17.37 7.94C17.48 7.81 17.55 7.64 17.68 7.53C17.8 7.42 17.98 7.38 18.12 7.27C18.26 7.16 18.37 7 18.51 6.86C18.65 6.72 18.8 6.54 18.95 6.43C19.1 6.32 19.29 6.29 19.41 6.18C19.53 6.08 19.62 5.85 19.66 5.78" stroke="currentColor" stroke-width="1.9"/></g></svg>\n',
++    check: '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><g fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="M4.09 12.86C4.15 12.93 4.35 13.18 4.47 13.31C4.59 13.44 4.7 13.52 4.82 13.64C4.93 13.77 5.03 13.94 5.15 14.07C5.27 14.21 5.41 14.33 5.54 14.44C5.68 14.55 5.83 14.62 5.95 14.73C6.08 14.84 6.17 14.97 6.31 15.1C6.45 15.23 6.65 15.37 6.79 15.51C6.93 15.65 7 15.82 7.12 15.94C7.24 16.06 7.36 16.13 7.49 16.24C7.62 16.34 7.8 16.43 7.92 16.57C8.05 16.71 8.14 16.93 8.25 17.08C8.37 17.22 8.48 17.32 8.61 17.43C8.75 17.55 8.94 17.76 9.06 17.75C9.19 17.73 9.25 17.47 9.35 17.34C9.45 17.21 9.57 17.09 9.67 16.95C9.76 16.81 9.83 16.65 9.92 16.51C10.01 16.37 10.1 16.24 10.19 16.11C10.29 15.97 10.38 15.85 10.48 15.71C10.58 15.58 10.67 15.44 10.78 15.3C10.89 15.17 11.03 15.05 11.16 14.92C11.28 14.79 11.41 14.67 11.52 14.53C11.64 14.4 11.76 14.25 11.85 14.12C11.93 13.99 11.93 13.88 12.02 13.75C12.12 13.62 12.33 13.46 12.43 13.35C12.53 13.23 12.56 13.16 12.64 13.05C12.72 12.95 12.78 12.84 12.89 12.7C13.01 12.56 13.18 12.39 13.31 12.24C13.44 12.09 13.58 11.92 13.68 11.81C13.79 11.69 13.82 11.65 13.92 11.54C14.02 11.43 14.16 11.27 14.28 11.15C14.4 11.03 14.52 10.96 14.63 10.84C14.75 10.72 14.83 10.58 14.96 10.45C15.08 10.31 15.25 10.17 15.39 10.04C15.53 9.91 15.67 9.79 15.8 9.66C15.92 9.53 16.04 9.39 16.15 9.25C16.26 9.1 16.33 8.93 16.46 8.81C16.58 8.69 16.76 8.65 16.9 8.53C17.04 8.41 17.15 8.24 17.29 8.09C17.43 7.94 17.58 7.75 17.73 7.63C17.88 7.51 18.08 7.48 18.2 7.36C18.31 7.25 18.34 7.07 18.44 6.93C18.55 6.8 18.68 6.68 18.82 6.56C18.96 6.44 19.15 6.33 19.29 6.21C19.43 6.09 19.53 5.98 19.68 5.86C19.82 5.73 20.08 5.53 20.16 5.46" stroke="currentColor" stroke-width="1.9"/></g></svg>\n',
+     close: '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><g fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="M5.97 5.9C6.05 5.98 6.3 6.26 6.46 6.41C6.62 6.56 6.78 6.68 6.92 6.79C7.07 6.91 7.2 6.98 7.33 7.09C7.46 7.2 7.58 7.3 7.7 7.44C7.83 7.58 7.97 7.78 8.09 7.91C8.21 8.04 8.28 8.09 8.41 8.21C8.54 8.32 8.74 8.47 8.87 8.61C9 8.75 9.07 8.89 9.2 9.04C9.32 9.19 9.5 9.38 9.61 9.51C9.73 9.65 9.75 9.72 9.88 9.84C10 9.96 10.21 10.09 10.34 10.21C10.48 10.32 10.6 10.42 10.7 10.54C10.81 10.66 10.89 10.79 10.98 10.91C11.08 11.03 11.15 11.14 11.28 11.27C11.41 11.4 11.6 11.57 11.74 11.7C11.88 11.82 12.01 11.91 12.13 12.04C12.25 12.17 12.34 12.34 12.45 12.46C12.56 12.58 12.66 12.64 12.78 12.76C12.91 12.89 13.08 13.08 13.21 13.22C13.34 13.36 13.43 13.49 13.56 13.61C13.69 13.73 13.84 13.84 13.98 13.95C14.13 14.06 14.29 14.15 14.43 14.27C14.58 14.39 14.73 14.55 14.86 14.67C14.99 14.8 15.07 14.89 15.2 15.01C15.33 15.13 15.53 15.27 15.67 15.4C15.8 15.54 15.9 15.69 16.03 15.82C16.15 15.94 16.28 16 16.4 16.14C16.53 16.29 16.66 16.51 16.77 16.69C16.89 16.86 16.96 17.02 17.08 17.19C17.21 17.35 17.37 17.54 17.5 17.67C17.63 17.8 17.79 17.92 17.85 17.97" stroke="currentColor" stroke-width="1.9"/><path d="M18.1 5.94C18.03 6.01 17.84 6.21 17.69 6.35C17.54 6.5 17.36 6.66 17.21 6.81C17.07 6.95 16.94 7.11 16.82 7.22C16.7 7.34 16.59 7.39 16.48 7.5C16.37 7.62 16.26 7.8 16.15 7.92C16.04 8.05 15.93 8.13 15.82 8.24C15.7 8.35 15.61 8.45 15.48 8.59C15.36 8.74 15.18 8.94 15.05 9.1C14.91 9.27 14.82 9.45 14.68 9.57C14.53 9.7 14.31 9.74 14.17 9.85C14.03 9.95 13.98 10.09 13.86 10.2C13.73 10.32 13.54 10.41 13.41 10.53C13.27 10.65 13.2 10.78 13.06 10.93C12.92 11.08 12.72 11.27 12.58 11.42C12.44 11.56 12.38 11.68 12.24 11.8C12.1 11.91 11.9 11.99 11.74 12.1C11.59 12.22 11.48 12.37 11.33 12.52C11.19 12.66 11.02 12.82 10.87 12.96C10.72 13.11 10.58 13.28 10.45 13.41C10.32 13.54 10.19 13.63 10.08 13.74C9.97 13.84 9.93 13.95 9.81 14.06C9.69 14.17 9.5 14.29 9.37 14.39C9.23 14.5 9.1 14.57 8.99 14.7C8.88 14.83 8.79 15.01 8.68 15.17C8.57 15.32 8.45 15.5 8.34 15.62C8.23 15.75 8.13 15.81 8.02 15.92C7.91 16.02 7.8 16.13 7.68 16.24C7.56 16.35 7.41 16.43 7.28 16.58C7.14 16.72 7.01 16.94 6.87 17.1C6.74 17.25 6.62 17.38 6.47 17.51C6.32 17.64 6.06 17.83 5.97 17.9" stroke="currentColor" stroke-width="1.9"/></g></svg>\n',
+     undo: '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><g fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="M19.38 18.23C19.42 18.15 19.54 17.89 19.63 17.75C19.71 17.61 19.81 17.51 19.91 17.37C20.01 17.24 20.16 17.08 20.24 16.92C20.32 16.76 20.32 16.6 20.39 16.42C20.46 16.24 20.59 16.03 20.66 15.85C20.73 15.67 20.74 15.52 20.79 15.34C20.83 15.15 20.88 14.92 20.91 14.73C20.93 14.53 20.91 14.35 20.93 14.17C20.95 13.99 21.02 13.83 21.03 13.66C21.03 13.49 21 13.31 20.96 13.14C20.93 12.96 20.83 12.77 20.81 12.6C20.78 12.42 20.82 12.26 20.81 12.09C20.8 11.92 20.78 11.76 20.75 11.58C20.72 11.39 20.67 11.18 20.62 11.01C20.57 10.83 20.53 10.69 20.46 10.53C20.39 10.36 20.28 10.18 20.2 10.01C20.11 9.83 20.04 9.67 19.94 9.48C19.85 9.3 19.73 9.07 19.61 8.88C19.49 8.7 19.33 8.5 19.21 8.36C19.1 8.21 19.01 8.12 18.91 8.01C18.8 7.9 18.72 7.83 18.6 7.71C18.49 7.59 18.34 7.45 18.22 7.31C18.09 7.17 18 7.02 17.87 6.88C17.75 6.74 17.62 6.6 17.47 6.49C17.33 6.37 17.15 6.31 17 6.21C16.85 6.1 16.74 5.95 16.56 5.84C16.39 5.74 16.15 5.66 15.97 5.58C15.79 5.5 15.64 5.43 15.47 5.35C15.3 5.28 15.13 5.21 14.94 5.14C14.75 5.08 14.51 5.02 14.32 4.98C14.14 4.94 14.01 4.95 13.83 4.92C13.66 4.88 13.46 4.79 13.28 4.77C13.1 4.75 12.93 4.79 12.75 4.8C12.57 4.81 12.39 4.81 12.2 4.85C12.01 4.89 11.79 5 11.61 5.04C11.42 5.08 11.26 5.05 11.09 5.08C10.91 5.11 10.73 5.19 10.57 5.23C10.41 5.27 10.29 5.24 10.13 5.3C9.96 5.36 9.73 5.52 9.56 5.6C9.38 5.68 9.22 5.69 9.07 5.78C8.92 5.87 8.82 6.04 8.66 6.14C8.51 6.24 8.3 6.28 8.15 6.37C8 6.46 7.91 6.58 7.79 6.68C7.67 6.78 7.55 6.88 7.42 6.99C7.3 7.1 7.2 7.24 7.05 7.36C6.91 7.47 6.72 7.55 6.56 7.69C6.41 7.83 6.23 8.02 6.11 8.18C5.99 8.34 5.96 8.48 5.86 8.64C5.76 8.8 5.59 8.98 5.49 9.13C5.39 9.29 5.32 9.41 5.26 9.58C5.19 9.74 5.17 9.95 5.09 10.12C5.01 10.29 4.88 10.41 4.78 10.57C4.69 10.74 4.58 10.93 4.52 11.1C4.46 11.27 4.48 11.44 4.44 11.6C4.41 11.76 4.36 11.89 4.31 12.05C4.27 12.21 4.21 12.46 4.19 12.54" stroke="currentColor" stroke-width="1.85"/><path d="M3.61 8.48C3.64 8.58 3.75 8.91 3.78 9.1C3.81 9.3 3.78 9.48 3.79 9.66C3.81 9.83 3.86 9.99 3.88 10.15C3.9 10.31 3.88 10.45 3.91 10.61C3.94 10.76 4.03 10.91 4.08 11.08C4.14 11.25 4.22 11.44 4.24 11.63C4.27 11.81 4.22 12 4.22 12.18C4.23 12.36 4.17 12.69 4.26 12.72C4.35 12.75 4.61 12.44 4.77 12.34C4.92 12.24 5.05 12.22 5.18 12.13C5.31 12.03 5.41 11.87 5.56 11.75C5.7 11.63 5.91 11.5 6.05 11.4C6.2 11.31 6.3 11.28 6.45 11.18C6.59 11.09 6.76 10.95 6.92 10.84C7.07 10.74 7.22 10.63 7.38 10.54C7.54 10.46 7.8 10.36 7.89 10.32" stroke="currentColor" stroke-width="1.85"/></g></svg>\n',
+ } as const;
+diff --git a/assets/README.md b/assets/README.md
+index 2e6f9711c..590d0ef9f 100644
+--- a/assets/README.md
++++ b/assets/README.md
+@@ -15,7 +15,7 @@ into the app's own assets.
+ | [`rookshade/splash/`](rookshade/splash/README.md) | Rookshade's splash mark, the app icon's drawing at 1.0× |
+ | [`journal/app-icon/`](journal/app-icon/README.md) | BearingKind Journal's drawn app icon: two journals over Baby Sleep Tracker's cradle, with its Icon Composer document |
+ | [`journal/splash/`](journal/splash/README.md) | Journal's splash mark, the app icon's drawing at 1.0× |
+-| [`baby-sleep-tracker/icons/`](baby-sleep-tracker/icons/README.md) | Hand-drawn Pen icon set, 53 icons that replace the system icons and the event type emoji, Rookshade's game marks in `rookshade/` and Journal's 28 drawings in `journal/`; shared code imports them from `packages/pen-icons` |
++| [`baby-sleep-tracker/icons/`](baby-sleep-tracker/icons/README.md) | Hand-drawn Pen icon set, 53 icons that replace the system icons and the event type emoji, Rookshade's game marks in `rookshade/` and Journal's 28 drawings in `journal/`; shared code imports them from `packages/pen-icons`. Each drawing is sized to the icon it replaces (its README, Size rule) |
+ | [`baby-sleep-tracker/splash/`](baby-sleep-tracker/splash/README.md) | The splash mark, moon over a cradle, drawn in the Pen hand |
+ | [`baby-sleep-tracker/app-store/`](baby-sleep-tracker/app-store/README.md) | The App Store product page header (iOS 27): the crib beside a drawn phone showing Trends |
+ 
+diff --git a/assets/baby-sleep-tracker/icons/README.md b/assets/baby-sleep-tracker/icons/README.md
+index d91c3a4a3..61fae6a2d 100644
+--- a/assets/baby-sleep-tracker/icons/README.md
++++ b/assets/baby-sleep-tracker/icons/README.md
+@@ -12,15 +12,8 @@ One `<id>.svg` per icon, 53 in all, Rookshade's game marks in
+ [`journal/`](#journal), and Taskflow's 53 in [`taskflow/`](#taskflow).
+ 
+ - **Size.** A 24 × 24 view box, drawn to be read at 16 to 32 pt. A drawing
+-  that stands in for another icon (its `current`) must fill at least 95% of
+-  that icon's extent (the larger side of its ink box). Several drawings missed
+-  this (`edit`, `journal/play`, `journal/pause` and a few Taskflow ones are
+-  20–30% smaller than the Lucide icons they replaced), and every app that
+-  switched to them looked smaller. A fit step in `source/` that measures and
+-  enforces this is being added (plan in Taskflow:
+-  `docs/superpowers/plans/2026-12-03-pen-icon-fit.md`). Until it lands, any new
+-  set (TaskTray is next) measures each drawing against its reference before
+-  export.
++  that stands in for another icon is at least as large as that icon: see
++  [Size rule](#size-rule).
+ - **Colour.** All ink is `currentColor`. A plain image or a rasterised file
+   renders black on transparency, so it can be tinted. With react-native-svg
+   the ink follows the `color` prop.
+@@ -118,7 +111,8 @@ the top-level icons too, where one fits: `plus` (compose), `undo` (back 15 s),
+ `restart` (forward 15 s, rotate), `sun` (exposure), `check`, `close`,
+ `chevron` (turned down), `calendar`, `time`, `more`, `settings`, `arrow`
+ (turned up for send) and `edit`. The same drawing rules apply, in Journal's
+-ink and primary on its light and dark canvas.
++ink and primary on its light and dark canvas, and each drawing is sized to the
++icon in its Replaces column ([Size rule](#size-rule)).
+ 
+ | File | Where Journal shows it | Replaces |
+ |---|---|---|
+@@ -169,7 +163,9 @@ up), `arrow` (turned left), `plus`, `minus`, `edit`, `more`, `settings`,
+ `event` (for `lucide:Zap`) from the top level, and `journal`, `play`, `pause`
+ and `delete` from `journal/`.
+ 
+-Every Taskflow icon uses the regular pen (`ICON_PEN`) at every size Taskflow
++Every Taskflow drawing, and every drawing Taskflow reuses, is sized to the
++Lucide icon or logo it replaces ([Size rule](#size-rule)). Every Taskflow icon
++uses the regular pen (`ICON_PEN`) at every size Taskflow
+ draws, 8 px included. Finer pens were tried for the small sizes
+ (`source/light-pens.ts`); the owner kept the regular pen (2026-12-02). The
+ logos are single colour, so Kimi's blue goes.
+@@ -248,13 +244,58 @@ files into the app's assets. That clone also
+ works out how each surface takes them, in particular whether the native tab
+ bar (`NativeTabs.Trigger.Icon`) needs PNG or template images rather than SVG.
+ 
++## Size rule
++
++Every drawing that replaces an icon is sized to it, in every app that draws
++it. When Taskflow switched to the Pen set (2026-12-02) every icon looked
++smaller: the drawings filled on average 94% of the Lucide icon they replaced,
++some far less (`journal/play` 72%, `edit` 73%). `source/fit.ts` measures and fixes this; the guard in
++`packages/pen-icons` fails on any drawing that slips.
++
++- **References.** A drawing's references come from its `current`: each
++  `lucide:` name, each `sf:`/`mdi:` value through `STAND_INS` (the closest
++  Lucide icon; an unknown value makes the writer throw), and Taskflow's agent
++  logos (the logo the `agent-*` drawing replaces). A note in parentheses with
++  `filled` or `fill-current` measures the filled icon. Drawings Taskflow reuses
++  from the top level and `journal/` also get the Lucide names from Taskflow's
++  reuse map (`source/taskflow-uses.ts`). `emoji:`, `text:` and `none` give
++  nothing. With several references the largest counts.
++- **Exemptions.** A drawing with no reference needs a `FIT_EXEMPT` entry in
++  `fit.ts`, with the reason. Every drawing is in exactly one of the fit table
++  and `FIT_EXEMPT`.
++- **Measure.** The drawing as `export.ts` writes it and each reference
++  (Lucide with its stroke of 2) are rendered at 336 px on a canvas padded 2
++  units each side; the extent is the larger side of the ink box.
++- **Fit.** Under 95% of the reference, the geometry is scaled about the ink
++  centre and moved back inside [0.75, 23.25] when it overflows; line widths
++  and the pen don't change. The scale is the first that reaches 100% and fits
++  the box; where nothing does (full-bleed logos), the largest that fits,
++  marked `boundsLimited`. A drawing at 95% or more is left alone.
++- **Table.** `source/fit.generated.json` stores each referenced drawing's
++  transform; `export.ts` replays it without measuring. Never edit it by hand.
++
++**A new set (TaskTray is next) gives every drawing a `current` that names the
++icon it replaces (or a `FIT_EXEMPT` reason) and runs `fit.ts --write` before
++`export.ts`:**
++
++```sh
++bun assets/baby-sleep-tracker/icons/source/fit-references.ts
++bun assets/baby-sleep-tracker/icons/source/fit.ts --write
++bun assets/baby-sleep-tracker/icons/source/export.ts
++bun run --cwd packages/pen-icons generate
++```
++
++Each has `--check` (`generate:check` for the last); `export.ts --check` also
++fails when the table is stale or misses a drawing. Geometry scales, pen weight
++doesn't: a stroke weight change is a separate decision.
++
+ ## Source
+ 
+ `source/` is the sketch code that draws the set. It sits outside any
+-workspace and lint. The root `typecheck:assets` checks `export.ts`,
+-`preview.ts`, `taskflow-art.ts`, `taskflow-preview.ts` and `light-pens.ts`
+-strictly, and with them `art.ts`, `geom.ts` and `render.ts`
+-(`source/tsconfig.json`); the other sketches stay outside it.
++workspace and lint. The root `typecheck:assets` checks the files listed in
++`source/tsconfig.json` strictly (`export.ts`, the fit scripts, the previews,
++`taskflow-art.ts`, `taskflow-uses.ts` and `light-pens.ts`), and with them the
++modules they import; the other sketches stay outside it.
+ 
+ - `geom.ts`: the shapes, in the 24-unit box.
+ - `art.ts`: every icon, plus the tables above as data (`GROUPS`,
+@@ -265,12 +306,29 @@ strictly, and with them `art.ts`, `geom.ts` and `render.ts`
+ - `render.ts`: the pen. A seeded, slight wobble, a fainter second pass of
+   each outline, and hatching on the shaded side. The output is deterministic.
+   The icons use `ICON_PEN`; `iconBody` takes another pen for other sizes.
++- `folders.ts`: the output folders and their groups, one registry for
++  `export.ts` and `fit.ts`.
++- `taskflow-uses.ts`: what Taskflow draws: the Lucide icons each Pen id
++  replaces, the agent logos and the reused drawings. No side effects.
++- `fit-references.ts`: writes `source/fit-references.json`, the markup of
++  every reference ([Size rule](#size-rule)), from
++  `source/taskflow-baseline.json` first, else the installed
++  `lucide-react-native`. `--check` exits non-zero when it is stale.
++- `fit.ts`: `--write` measures every drawing against its references and
++  writes `source/fit.generated.json`; `--check` recomputes it and exits
++  non-zero on any difference, or when sharp/libvips differ from the versions
++  the table records. `STAND_INS` and `FIT_EXEMPT` live here.
+ - `export.ts`: `bun assets/baby-sleep-tracker/icons/source/export.ts`
+   rewrites all 136 files: the 53 icons, the two game marks in `rookshade/`,
+-  the 28 drawings in `journal/` and the 53 in `taskflow/`, and removes an SVG whose drawing is
+-  gone. With `--check` it writes nothing and exits non-zero on any missing,
+-  changed or extra SVG; `packages/pen-icons`'s test runs the same check.
+-  Never edit the SVGs by hand.
++  the 28 drawings in `journal/` and the 53 in `taskflow/`, each with its fit
++  from `fit.generated.json`, and removes an SVG whose drawing is gone. With
++  `--check` it writes nothing and exits non-zero on any missing, changed or
++  extra SVG, or a stale fit table; `packages/pen-icons`'s test runs the SVG
++  check, and its `fit.test.ts` guards the table. Never edit the SVGs by hand.
++- `fit-preview.ts`: `bun assets/baby-sleep-tracker/icons/source/fit-preview.ts [--base <rev>]`
++  writes `source/fit-preview.html`, which git ignores: every scaled drawing as
++  reference, before (at `--base`, default `origin/main`) and after, at 16, 24
++  and 48 px on light and dark.
+ - `preview.ts`: `bun assets/baby-sleep-tracker/icons/source/preview.ts`
+   writes `source/preview.html`, which git ignores. It shows every icon at 16,
+   20, 24 and 32 pt in the app's colours, with the Today tab in all three states
+diff --git a/assets/baby-sleep-tracker/icons/source/export.ts b/assets/baby-sleep-tracker/icons/source/export.ts
+index 6357367ff..91718ff53 100644
+--- a/assets/baby-sleep-tracker/icons/source/export.ts
++++ b/assets/baby-sleep-tracker/icons/source/export.ts
+@@ -1,34 +1,35 @@
+ // Writes every icon as a standalone SVG into ../<id>.svg, Rookshade's game marks into ../rookshade/<id>.svg,
+ // Journal's drawings into ../journal/<id>.svg and Taskflow's into ../taskflow/<id>.svg, and removes an SVG whose
+-// drawing is gone.
++// drawing is gone. A drawing the fit table scales (fit.ts) is written with its stored transform.
+ // Run: bun assets/baby-sleep-tracker/icons/source/export.ts
+-// With --check it writes nothing, lists every file that differs from the drawings, and exits 1 if any does.
++// With --check it writes nothing, lists every file that differs from the drawings, and exits 1 if any does; it also
++// fails when fit.generated.json is stale or misses a drawing.
+ import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+ import { join } from "node:path";
+-import { GROUPS, type Group, JOURNAL_GROUPS, ROOKSHADE_GROUPS } from "./art";
++import { applyFit, checkFitTable, coverageGaps, readFitTable } from "./fit";
++import { drawingKey, FOLDERS } from "./folders";
+ import { iconFile } from "./render";
+-import { TASKFLOW_GROUPS } from "./taskflow-art";
+ 
+ /** The icons folder: the parent of `source/`. */
+ export const ICONS_ROOT = join(import.meta.dir, "..");
+ 
+-/** Each output folder, relative to the icons folder, with the groups exported into it. */
+-const FOLDERS: readonly (readonly [string, readonly Group[]])[] = [
+-    ["", GROUPS],
+-    ["rookshade", ROOKSHADE_GROUPS],
+-    ["journal", JOURNAL_GROUPS],
+-    ["taskflow", TASKFLOW_GROUPS],
+-];
+-
+-/** Every file the drawings produce: folder → (file name → SVG text). */
++/**
++ * Every file the drawings produce: folder → (file name → SVG text). A drawing with a fit-table entry that scales it
++ * is written with that entry's transform (fit.ts); the rest as drawn.
++ */
+ function rendered(): Map<string, Map<string, string>> {
++    const table = readFitTable();
+     return new Map(
+         FOLDERS.map(([dir, groups]) => [
+             dir,
+             new Map(
+                 groups
+                     .flatMap((g) => g.icons)
+-                    .map((icon) => [`${icon.id}.svg`, iconFile(icon.draw(), icon.id)]),
++                    .map((icon) => {
++                        const fit = table?.entries[drawingKey(dir, icon.id)];
++                        const art = fit === undefined ? icon.draw() : applyFit(icon.draw(), fit);
++                        return [`${icon.id}.svg`, iconFile(art, icon.id)];
++                    }),
+             ),
+         ]),
+     );
+@@ -81,6 +82,17 @@ export function writeIconExport(root: string = ICONS_ROOT): number {
+ 
+ if (import.meta.main) {
+     if (process.argv.includes("--check")) {
++        const table = readFitTable();
++        const fitDrift =
++            table === undefined
++                ? ["fit.generated.json is missing"]
++                : [...coverageGaps(table), ...(await checkFitTable())];
++        if (fitDrift.length > 0) {
++            console.error(
++                `The fit table is stale; run bun assets/baby-sleep-tracker/icons/source/fit.ts --write, then this script:\n${fitDrift.join("\n")}`,
++            );
++            process.exit(1);
++        }
+         const drift = checkIconExport();
+         if (drift.length > 0) {
+             console.error(
+@@ -88,7 +100,7 @@ if (import.meta.main) {
+             );
+             process.exit(1);
+         }
+-        console.log("Pen icon SVGs match source/art.ts.");
++        console.log("Pen icon SVGs match source/art.ts and fit.generated.json.");
+     } else {
+         console.log(`wrote ${writeIconExport().toString()} files`);
+     }
+diff --git a/assets/baby-sleep-tracker/icons/source/fit-preview.ts b/assets/baby-sleep-tracker/icons/source/fit-preview.ts
+new file mode 100644
+index 000000000..ce2281260
+--- /dev/null
++++ b/assets/baby-sleep-tracker/icons/source/fit-preview.ts
+@@ -0,0 +1,95 @@
++// Writes fit-preview.html next to this file: every drawing the fit table scales (fit.ts), largest scale first, as
++// reference / before / after at 16, 24 and 48 px on a light and a dark ground. "Before" is the SVG at --base (default
++// origin/main), "after" the SVG on disk. Every cell is its own <img> so clip and mask ids can't collide, with the
++// ground's ink written in.
++// Run: bun assets/baby-sleep-tracker/icons/source/fit-preview.ts [--base <rev>]
++import { readFileSync, writeFileSync } from "node:fs";
++import { join } from "node:path";
++import { FIT_EXEMPT, readFitTable, referenceNames, referenceSvg, type ReferenceUse } from "./fit";
++import { drawings } from "./folders";
++
++const ICONS = join(import.meta.dir, "..");
++const at = process.argv.indexOf("--base");
++const base = at >= 0 ? process.argv[at + 1]! : "origin/main";
++
++const THEMES = [
++    { name: "light", ink: "#1c1c1e", ground: "#ffffff" },
++    { name: "dark", ink: "#f2f2f7", ground: "#1c1c1e" },
++] as const;
++const SIZES = [16, 24, 48];
++
++const img = (svg: string, n: number): string =>
++    `<img width="${n}" height="${n}" alt="" src="data:image/svg+xml,${encodeURIComponent(svg)}">`;
++const sized = (svg: string, n: number): string =>
++    svg.replace(/width="24" height="24"/, `width="${n}" height="${n}"`);
++const pen = (file: string, ink: string): string => file.replaceAll("currentColor", ink);
++const reference = (use: ReferenceUse, ink: string, n: number): string =>
++    `<svg xmlns="http://www.w3.org/2000/svg" width="${n}" height="${n}" viewBox="0 0 24 24">${referenceSvg(use, ink)}</svg>`;
++const useLabel = (u: ReferenceUse): string =>
++    "logo" in u ? u.logo : `${u.name}${u.filled ? " (filled)" : ""}`;
++const esc = (s: string): string => s.replaceAll("&", "&amp;").replaceAll("<", "&lt;");
++
++function before(key: string): string {
++    const r = Bun.spawnSync(["git", "show", `${base}:assets/baby-sleep-tracker/icons/${key}.svg`], {
++        cwd: ICONS,
++    });
++    if (r.exitCode !== 0) throw new Error(`git show ${base}:…/${key}.svg failed`);
++    return r.stdout.toString();
++}
++
++const table = readFitTable();
++if (table === undefined) throw new Error("no fit.generated.json: run fit.ts --write");
++const changed = drawings()
++    .filter((d) => (table.entries[d.key]?.scale ?? 1) !== 1)
++    .sort((a, b) => table.entries[b.key]!.scale - table.entries[a.key]!.scale);
++
++const rows = changed
++    .map((d) => {
++        const e = table.entries[d.key]!;
++        const uses = referenceNames(d.icon, d.folder);
++        const was = before(d.key),
++            now = readFileSync(join(ICONS, `${d.key}.svg`), "utf8");
++        const panels = THEMES.map(
++            (t) =>
++                `<div class="panel ${t.name}" style="background:${t.ground};color:${t.ink}">${uses
++                    .map(
++                        (u) =>
++                            `<span class="cell"><small>${esc(useLabel(u))}</small><span class="s">${SIZES.map((n) => img(reference(u, t.ink, n), n)).join("")}</span></span>`,
++                    )
++                    .join(
++                        "",
++                    )}<span class="cell"><small>before</small><span class="s">${SIZES.map((n) => img(sized(pen(was, t.ink), n), n)).join("")}</span></span><span class="cell"><small>after</small><span class="s">${SIZES.map((n) => img(sized(pen(now, t.ink), n), n)).join("")}</span></span></div>`,
++        ).join("");
++        return `<div class="row"><h3>${esc(d.key)} <small>× ${e.scale.toString()} · ${e.ratioBefore.toString()} → ${e.ratioAfter.toString()}${e.boundsLimited === true ? " · bounds-limited" : ""}</small></h3><p>${esc(d.icon.current)} · ${esc(d.icon.use)}</p><div class="panels">${panels}</div></div>`;
++    })
++    .join("");
++
++const bounded = changed
++    .filter((d) => table.entries[d.key]!.boundsLimited === true)
++    .map((d) => d.key);
++const html = `<!doctype html>
++<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
++<title>Pen Icon Fit</title>
++<style>
++* { box-sizing: border-box; }
++html, body { margin: 0; background: #f4f4f6; color: #1c1c1e; font: 400 13px/1.45 system-ui, -apple-system, sans-serif; }
++main { max-width: 1400px; margin: 0 auto; padding: 32px 16px 96px; display: flex; flex-direction: column; gap: 16px; }
++h1 { font-size: 24px; margin: 0; font-weight: 600; } h3 { font-size: 14px; margin: 0; font-weight: 600; }
++p { margin: 0; color: #55555c; max-width: 100ch; }
++small { font: 11px/1.3 ui-monospace, SFMono-Regular, Menlo, monospace; opacity: 0.7; }
++.row { display: flex; flex-direction: column; gap: 6px; padding-top: 12px; border-top: 1px solid #d8d8de; }
++.panels { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
++.panel { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px 20px; padding: 10px 12px; border-radius: 8px; }
++.cell { display: flex; flex-direction: column; gap: 4px; }
++.s { display: inline-flex; align-items: flex-end; gap: 10px; }
++.s img:last-child { outline: 1px dashed color-mix(in srgb, currentColor 30%, transparent); }
++@media (max-width: 900px) { .panels { grid-template-columns: 1fr; } }
++</style></head>
++<body><main>
++<h1>Pen icon fit</h1>
++<p>${changed.length.toString()} drawings scaled to the icon they replace, largest scale first: each reference, the drawing at <code>${esc(base)}</code> (before) and the fitted one (after), at ${SIZES.join(", ")} px. The dashed square is the 24-unit box. Bounds-limited (no larger scale fits the box): ${esc(bounded.join(", ") || "none")}. Exempt: ${esc(Object.keys(FIT_EXEMPT).join(", "))}.</p>
++${rows}
++</main></body></html>
++`;
++writeFileSync(join(import.meta.dir, "fit-preview.html"), html);
++console.log(`wrote fit-preview.html (${changed.length.toString()} drawings)`);
+diff --git a/assets/baby-sleep-tracker/icons/source/fit-references.json b/assets/baby-sleep-tracker/icons/source/fit-references.json
+new file mode 100644
+index 000000000..b017d8f0f
+--- /dev/null
++++ b/assets/baby-sleep-tracker/icons/source/fit-references.json
+@@ -0,0 +1,131 @@
++{
++    "source": "taskflow-baseline.json (lucide-react 0.577.0 and Taskflow's agent logos), else lucide-react-native 1.27.0 (ISC)",
++    "lucide": {
++        "AlertTriangle": "<path d=\"m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3\"/><path d=\"M12 9v4\"/><path d=\"M12 17h.01\"/>",
++        "Archive": "<rect width=\"20\" height=\"5\" x=\"2\" y=\"3\" rx=\"1\"/><path d=\"M4 8v11a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8\"/><path d=\"M10 12h4\"/>",
++        "ArchiveRestore": "<rect width=\"20\" height=\"5\" x=\"2\" y=\"3\" rx=\"1\"/><path d=\"M4 8v11a2 2 0 0 0 2 2h2\"/><path d=\"M20 8v11a2 2 0 0 1-2 2h-2\"/><path d=\"m9 15 3-3 3 3\"/><path d=\"M12 12v9\"/>",
++        "ArrowDownToLine": "<path d=\"M12 17V3\"/><path d=\"m6 11 6 6 6-6\"/><path d=\"M19 21H5\"/>",
++        "ArrowLeft": "<path d=\"m12 19-7-7 7-7\"/><path d=\"M19 12H5\"/>",
++        "ArrowRight": "<path d=\"M5 12h14\"/><path d=\"m12 5 7 7-7 7\"/>",
++        "ArrowUpFromLine": "<path d=\"m18 9-6-6-6 6\"/><path d=\"M12 3v14\"/><path d=\"M5 21h14\"/>",
++        "AudioLines": "<path d=\"M2 10v3\"/><path d=\"M6 6v11\"/><path d=\"M10 3v18\"/><path d=\"M14 8v7\"/><path d=\"M18 5v13\"/><path d=\"M22 10v3\"/>",
++        "BedDouble": "<path d=\"M2 20v-8a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v8\"/><path d=\"M4 10V6a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v4\"/><path d=\"M12 4v6\"/><path d=\"M2 18h20\"/>",
++        "Bell": "<path d=\"M10.268 21a2 2 0 0 0 3.464 0\"/><path d=\"M3.262 15.326A1 1 0 0 0 4 17h16a1 1 0 0 0 .74-1.673C19.41 13.956 18 12.499 18 8A6 6 0 0 0 6 8c0 4.499-1.411 5.956-2.738 7.326\"/>",
++        "Book": "<path d=\"M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H19a1 1 0 0 1 1 1v18a1 1 0 0 1-1 1H6.5a1 1 0 0 1 0-5H20\"/>",
++        "BookOpen": "<path d=\"M12 5v16\"/><path d=\"M20.001 19A2 2 0 0022 17V5a2 2 0 00-1.999-2L16 3.002A5 5 0 0012 5a5 5 0 00-4-2H4a2 2 0 00-2 2v12a2 2 0 001.999 2H8a5 5 0 014 2 5 5 0 014-2z\"/>",
++        "BookText": "<path d=\"M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H19a1 1 0 0 1 1 1v18a1 1 0 0 1-1 1H6.5a1 1 0 0 1 0-5H20\"/><path d=\"M8 11h8\"/><path d=\"M8 7h6\"/>",
++        "CalendarClock": "<path d=\"M16 14v2.2l1.6 1\"/><path d=\"M16 2v4\"/><path d=\"M21 7.5V6a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h3.5\"/><path d=\"M3 10h5\"/><path d=\"M8 2v4\"/><circle cx=\"16\" cy=\"16\" r=\"6\"/>",
++        "CalendarDays": "<path d=\"M8 2v4\"/><path d=\"M16 2v4\"/><rect width=\"18\" height=\"18\" x=\"3\" y=\"4\" rx=\"2\"/><path d=\"M3 10h18\"/><path d=\"M8 14h.01\"/><path d=\"M12 14h.01\"/><path d=\"M16 14h.01\"/><path d=\"M8 18h.01\"/><path d=\"M12 18h.01\"/><path d=\"M16 18h.01\"/>",
++        "CaseSensitive": "<path d=\"m2 16 4.039-9.69a.5.5 0 0 1 .923 0L11 16\"/><path d=\"M22 9v7\"/><path d=\"M3.304 13h6.392\"/><circle cx=\"18.5\" cy=\"12.5\" r=\"3.5\"/>",
++        "ChartLine": "<path d=\"M3 3v16a2 2 0 0 0 2 2h16\"/><path d=\"m19 9-5 5-4-4-3 3\"/>",
++        "Check": "<path d=\"M20 6 9 17l-5-5\"/>",
++        "ChevronDown": "<path d=\"m6 9 6 6 6-6\"/>",
++        "ChevronRight": "<path d=\"m9 18 6-6-6-6\"/>",
++        "ChevronUp": "<path d=\"m18 15-6-6-6 6\"/>",
++        "ChevronsRight": "<path d=\"m6 17 5-5-5-5\"/><path d=\"m13 17 5-5-5-5\"/>",
++        "Circle": "<circle cx=\"12\" cy=\"12\" r=\"10\"/>",
++        "CircleCheck": "<circle cx=\"12\" cy=\"12\" r=\"10\"/><path d=\"m9 12 2 2 4-4\"/>",
++        "CircleEllipsis": "<circle cx=\"12\" cy=\"12\" r=\"10\"/><path d=\"M17 12h.01\"/><path d=\"M12 12h.01\"/><path d=\"M7 12h.01\"/>",
++        "CircleHelp": "<circle cx=\"12\" cy=\"12\" r=\"10\"/><path d=\"M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3\"/><path d=\"M12 17h.01\"/>",
++        "CircleX": "<circle cx=\"12\" cy=\"12\" r=\"10\"/><path d=\"m15 9-6 6\"/><path d=\"m9 9 6 6\"/>",
++        "Clock3": "<circle cx=\"12\" cy=\"12\" r=\"10\"/><path d=\"M12 6v6h4\"/>",
++        "Columns2": "<rect width=\"18\" height=\"18\" x=\"3\" y=\"3\" rx=\"2\"/><path d=\"M12 3v18\"/>",
++        "Contrast": "<circle cx=\"12\" cy=\"12\" r=\"10\"/><path d=\"M12 18a6 6 0 0 0 0-12v12z\"/>",
++        "Copy": "<rect width=\"14\" height=\"14\" x=\"8\" y=\"8\" rx=\"2\" ry=\"2\"/><path d=\"M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2\"/>",
++        "Diff": "<path d=\"M12 3v14\"/><path d=\"M5 10h14\"/><path d=\"M5 21h14\"/>",
++        "DoorOpen": "<path d=\"M11 20H2\"/><path d=\"M11 4.562v16.157a1 1 0 0 0 1.242.97L19 20V5.562a2 2 0 0 0-1.515-1.94l-4-1A2 2 0 0 0 11 4.561z\"/><path d=\"M11 4H8a2 2 0 0 0-2 2v14\"/><path d=\"M14 12h.01\"/><path d=\"M22 20h-3\"/>",
++        "Download": "<path d=\"M12 15V3\"/><path d=\"M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4\"/><path d=\"m7 10 5 5 5-5\"/>",
++        "Droplet": "<path d=\"M12 22a7 7 0 0 0 7-7c0-2-1-3.9-3-5.5s-3.5-4-4-6.5c-.5 2.5-2 4.9-4 6.5C6 11.1 5 13 5 15a7 7 0 0 0 7 7z\"/>",
++        "Ellipsis": "<circle cx=\"12\" cy=\"12\" r=\"1\"/><circle cx=\"19\" cy=\"12\" r=\"1\"/><circle cx=\"5\" cy=\"12\" r=\"1\"/>",
++        "ExternalLink": "<path d=\"M15 3h6v6\"/><path d=\"M10 14 21 3\"/><path d=\"M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6\"/>",
++        "Eye": "<path d=\"M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0\"/><circle cx=\"12\" cy=\"12\" r=\"3\"/>",
++        "FileCode": "<path d=\"M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2z\"/><path d=\"M14 2v5a1 1 0 0 0 1 1h5\"/><path d=\"M10 12.5 8 15l2 2.5\"/><path d=\"m14 12.5 2 2.5-2 2.5\"/>",
++        "FilePlus": "<path d=\"M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2z\"/><path d=\"M14 2v5a1 1 0 0 0 1 1h5\"/><path d=\"M9 15h6\"/><path d=\"M12 18v-6\"/>",
++        "FileSpreadsheet": "<path d=\"M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2z\"/><path d=\"M14 2v5a1 1 0 0 0 1 1h5\"/><path d=\"M8 13h2\"/><path d=\"M14 13h2\"/><path d=\"M8 17h2\"/><path d=\"M14 17h2\"/>",
++        "FileText": "<path d=\"M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2z\"/><path d=\"M14 2v5a1 1 0 0 0 1 1h5\"/><path d=\"M10 9H8\"/><path d=\"M16 13H8\"/><path d=\"M16 17H8\"/>",
++        "Filter": "<path d=\"M10 20a1 1 0 0 0 .553.895l2 1A1 1 0 0 0 14 21v-7a2 2 0 0 1 .517-1.341L21.74 4.67A1 1 0 0 0 21 3H3a1 1 0 0 0-.742 1.67l7.225 7.989A2 2 0 0 1 10 14z\"/>",
++        "Flag": "<path d=\"M4 22V4a1 1 0 0 1 .4-.8A6 6 0 0 1 8 2c3 0 5 2 7.333 2q2 0 3.067-.8A1 1 0 0 1 20 4v10a1 1 0 0 1-.4.8A6 6 0 0 1 16 16c-3 0-5-2-8-2a6 6 0 0 0-4 1.528\"/>",
++        "FlipHorizontal2": "<path d=\"m3 7 5 5-5 5V7\"/><path d=\"m21 7-5 5 5 5V7\"/><path d=\"M12 20v2\"/><path d=\"M12 14v2\"/><path d=\"M12 8v2\"/><path d=\"M12 2v2\"/>",
++        "FolderOpen": "<path d=\"m6 14 1.5-2.9A2 2 0 0 1 9.24 10H20a2 2 0 0 1 1.94 2.5l-1.54 6a2 2 0 0 1-1.95 1.5H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h3.9a2 2 0 0 1 1.69.9l.81 1.2a2 2 0 0 0 1.67.9H18a2 2 0 0 1 2 2v2\"/>",
++        "FolderPlus": "<path d=\"M12 10v6\"/><path d=\"M9 13h6\"/><path d=\"M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z\"/>",
++        "FolderTree": "<path d=\"M20 10a1 1 0 0 0 1-1V6a1 1 0 0 0-1-1h-2.5a1 1 0 0 1-.8-.4l-.9-1.2A1 1 0 0 0 15 3h-2a1 1 0 0 0-1 1v5a1 1 0 0 0 1 1Z\"/><path d=\"M20 21a1 1 0 0 0 1-1v-3a1 1 0 0 0-1-1h-2.9a1 1 0 0 1-.88-.55l-.42-.85a1 1 0 0 0-.92-.6H13a1 1 0 0 0-1 1v5a1 1 0 0 0 1 1Z\"/><path d=\"M3 5a2 2 0 0 0 2 2h3\"/><path d=\"M3 3v13a2 2 0 0 0 2 2h3\"/>",
++        "GitBranch": "<path d=\"M15 6a9 9 0 0 0-9 9V3\"/><circle cx=\"18\" cy=\"6\" r=\"3\"/><circle cx=\"6\" cy=\"18\" r=\"3\"/>",
++        "GitCommitHorizontal": "<circle cx=\"12\" cy=\"12\" r=\"3\"/><line x1=\"3\" x2=\"9\" y1=\"12\" y2=\"12\"/><line x1=\"15\" x2=\"21\" y1=\"12\" y2=\"12\"/>",
++        "GitFork": "<circle cx=\"12\" cy=\"18\" r=\"3\"/><circle cx=\"6\" cy=\"6\" r=\"3\"/><circle cx=\"18\" cy=\"6\" r=\"3\"/><path d=\"M18 9v2c0 .6-.4 1-1 1H7c-.6 0-1-.4-1-1V9\"/><path d=\"M12 12v3\"/>",
++        "GitPullRequestCreateArrow": "<circle cx=\"5\" cy=\"6\" r=\"3\"/><path d=\"M5 9v12\"/><path d=\"m15 9-3-3 3-3\"/><path d=\"M12 6h5a2 2 0 0 1 2 2v3\"/><path d=\"M19 15v6\"/><path d=\"M22 18h-6\"/>",
++        "Globe": "<circle cx=\"12\" cy=\"12\" r=\"10\"/><path d=\"M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20\"/><path d=\"M2 12h20\"/>",
++        "GripVertical": "<circle cx=\"9\" cy=\"12\" r=\"1\"/><circle cx=\"9\" cy=\"5\" r=\"1\"/><circle cx=\"9\" cy=\"19\" r=\"1\"/><circle cx=\"15\" cy=\"12\" r=\"1\"/><circle cx=\"15\" cy=\"5\" r=\"1\"/><circle cx=\"15\" cy=\"19\" r=\"1\"/>",
++        "History": "<path d=\"M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8\"/><path d=\"M3 3v5h5\"/><path d=\"M12 7v5l4 2\"/>",
++        "Hourglass": "<path d=\"M5 22h14\"/><path d=\"M5 2h14\"/><path d=\"M17 22v-4.172a2 2 0 0 0-.586-1.414L12 12l-4.414 4.414A2 2 0 0 0 7 17.828V22\"/><path d=\"M7 2v4.172a2 2 0 0 0 .586 1.414L12 12l4.414-4.414A2 2 0 0 0 17 6.172V2\"/>",
++        "ImageOff": "<line x1=\"2\" x2=\"22\" y1=\"2\" y2=\"22\"/><path d=\"M10.41 10.41a2 2 0 1 1-2.83-2.83\"/><line x1=\"13.5\" x2=\"6\" y1=\"13.5\" y2=\"21\"/><line x1=\"18\" x2=\"21\" y1=\"12\" y2=\"15\"/><path d=\"M3.59 3.59A1.99 1.99 0 0 0 3 5v14a2 2 0 0 0 2 2h14c.55 0 1.052-.22 1.41-.59\"/><path d=\"M21 15V5a2 2 0 0 0-2-2H9\"/>",
++        "ImagePlus": "<path d=\"M16 5h6\"/><path d=\"M19 2v6\"/><path d=\"M21 11.5V19a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h7.5\"/><path d=\"m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21\"/><circle cx=\"9\" cy=\"9\" r=\"2\"/>",
++        "Images": "<path d=\"m22 11-1.296-1.296a2.4 2.4 0 0 0-3.408 0L11 16\"/><path d=\"M4 8a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2\"/><circle cx=\"13\" cy=\"7\" r=\"1\" fill=\"currentColor\"/><rect x=\"8\" y=\"2\" width=\"14\" height=\"14\" rx=\"2\"/>",
++        "Info": "<circle cx=\"12\" cy=\"12\" r=\"10\"/><path d=\"M12 16v-4\"/><path d=\"M12 8h.01\"/>",
++        "Loader2": "<path d=\"M21 12a9 9 0 1 1-6.219-8.56\"/>",
++        "LocateFixed": "<line x1=\"2\" x2=\"5\" y1=\"12\" y2=\"12\"/><line x1=\"19\" x2=\"22\" y1=\"12\" y2=\"12\"/><line x1=\"12\" x2=\"12\" y1=\"2\" y2=\"5\"/><line x1=\"12\" x2=\"12\" y1=\"19\" y2=\"22\"/><circle cx=\"12\" cy=\"12\" r=\"7\"/><circle cx=\"12\" cy=\"12\" r=\"3\"/>",
++        "LogOut": "<path d=\"m16 17 5-5-5-5\"/><path d=\"M21 12H9\"/><path d=\"M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4\"/>",
++        "MapPin": "<path d=\"M20 10c0 4.993-5.539 10.193-7.399 11.799a1 1 0 0 1-1.202 0C9.539 20.193 4 14.993 4 10a8 8 0 0 1 16 0\"/><circle cx=\"12\" cy=\"10\" r=\"3\"/>",
++        "Maximize2": "<path d=\"M15 3h6v6\"/><path d=\"m21 3-7 7\"/><path d=\"m3 21 7-7\"/><path d=\"M9 21H3v-6\"/>",
++        "MessageSquareText": "<path d=\"M22 17a2 2 0 0 1-2 2H6.828a2 2 0 0 0-1.414.586l-2.202 2.202A.71.71 0 0 1 2 21.286V5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2z\"/><path d=\"M7 11h10\"/><path d=\"M7 15h6\"/><path d=\"M7 7h8\"/>",
++        "Mic": "<path d=\"M12 19v3\"/><path d=\"M19 10v2a7 7 0 0 1-14 0v-2\"/><rect x=\"9\" y=\"2\" width=\"6\" height=\"13\" rx=\"3\"/>",
++        "Minus": "<path d=\"M5 12h14\"/>",
++        "Monitor": "<rect width=\"20\" height=\"14\" x=\"2\" y=\"3\" rx=\"2\"/><line x1=\"8\" x2=\"16\" y1=\"21\" y2=\"21\"/><line x1=\"12\" x2=\"12\" y1=\"17\" y2=\"21\"/>",
++        "Moon": "<path d=\"M20.985 12.486a9 9 0 1 1-9.473-9.472c.405-.022.617.46.402.803a6 6 0 0 0 8.268 8.268c.344-.215.825-.004.803.401\"/>",
++        "MoreHorizontal": "<circle cx=\"12\" cy=\"12\" r=\"1\"/><circle cx=\"19\" cy=\"12\" r=\"1\"/><circle cx=\"5\" cy=\"12\" r=\"1\"/>",
++        "MoveHorizontal": "<path d=\"m18 8 4 4-4 4\"/><path d=\"M2 12h20\"/><path d=\"m6 8-4 4 4 4\"/>",
++        "Notebook": "<path d=\"M2 6h4\"/><path d=\"M2 10h4\"/><path d=\"M2 14h4\"/><path d=\"M2 18h4\"/><rect width=\"16\" height=\"20\" x=\"4\" y=\"2\" rx=\"2\"/><path d=\"M16 2v20\"/>",
++        "NotebookText": "<path d=\"M2 6h4\"/><path d=\"M2 10h4\"/><path d=\"M2 14h4\"/><path d=\"M2 18h4\"/><rect width=\"16\" height=\"20\" x=\"4\" y=\"2\" rx=\"2\"/><path d=\"M9.5 8h5\"/><path d=\"M9.5 12H16\"/><path d=\"M9.5 16H14\"/>",
++        "Palette": "<path d=\"M12 22a1 1 0 0 1 0-20 10 9 0 0 1 10 9 5 5 0 0 1-5 5h-2.25a1.75 1.75 0 0 0-1.4 2.8l.3.4a1.75 1.75 0 0 1-1.4 2.8z\"/><circle cx=\"13.5\" cy=\"6.5\" r=\".5\" fill=\"currentColor\"/><circle cx=\"17.5\" cy=\"10.5\" r=\".5\" fill=\"currentColor\"/><circle cx=\"6.5\" cy=\"12.5\" r=\".5\" fill=\"currentColor\"/><circle cx=\"8.5\" cy=\"7.5\" r=\".5\" fill=\"currentColor\"/>",
++        "PanelRight": "<rect width=\"18\" height=\"18\" x=\"3\" y=\"3\" rx=\"2\"/><path d=\"M15 3v18\"/>",
++        "Pause": "<rect x=\"14\" y=\"3\" width=\"5\" height=\"18\" rx=\"1\"/><rect x=\"5\" y=\"3\" width=\"5\" height=\"18\" rx=\"1\"/>",
++        "Pencil": "<path d=\"M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z\"/><path d=\"m15 5 4 4\"/>",
++        "Pin": "<path d=\"M12 17v5\"/><path d=\"M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z\"/>",
++        "Play": "<path d=\"M5 5a2 2 0 0 1 3.008-1.728l11.997 6.998a2 2 0 0 1 .003 3.458l-12 7A2 2 0 0 1 5 19z\"/>",
++        "Plus": "<path d=\"M5 12h14\"/><path d=\"M12 5v14\"/>",
++        "Quote": "<path d=\"M16 3a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2 1 1 0 0 1 1 1v1a2 2 0 0 1-2 2 1 1 0 0 0-1 1v2a1 1 0 0 0 1 1 6 6 0 0 0 6-6V5a2 2 0 0 0-2-2z\"/><path d=\"M5 3a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2 1 1 0 0 1 1 1v1a2 2 0 0 1-2 2 1 1 0 0 0-1 1v2a1 1 0 0 0 1 1 6 6 0 0 0 6-6V5a2 2 0 0 0-2-2z\"/>",
++        "Regex": "<path d=\"M17 3v10\"/><path d=\"m12.67 5.5 8.66 5\"/><path d=\"m12.67 10.5 8.66-5\"/><path d=\"M9 17a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v2a2 2 0 0 0 2 2h2a2 2 0 0 0 2-2v-2z\"/>",
++        "Repeat": "<path d=\"m17 2 4 4-4 4\"/><path d=\"M3 11v-1a4 4 0 0 1 4-4h14\"/><path d=\"m7 22-4-4 4-4\"/><path d=\"M21 13v1a4 4 0 0 1-4 4H3\"/>",
++        "Replace": "<path d=\"M14 4a1 1 0 0 1 1-1\"/><path d=\"M15 10a1 1 0 0 1-1-1\"/><path d=\"M21 4a1 1 0 0 0-1-1\"/><path d=\"M21 9a1 1 0 0 1-1 1\"/><path d=\"m3 7 3 3 3-3\"/><path d=\"M6 10V5a2 2 0 0 1 2-2h2\"/><rect x=\"3\" y=\"14\" width=\"7\" height=\"7\" rx=\"1\"/>",
++        "ReplaceAll": "<path d=\"M14 14a1 1 0 0 1 1 1v5a1 1 0 0 1-1 1\"/><path d=\"M14 4a1 1 0 0 1 1-1\"/><path d=\"M15 10a1 1 0 0 1-1-1\"/><path d=\"M19 14a1 1 0 0 1 1 1v5a1 1 0 0 1-1 1\"/><path d=\"M21 4a1 1 0 0 0-1-1\"/><path d=\"M21 9a1 1 0 0 1-1 1\"/><path d=\"m3 7 3 3 3-3\"/><path d=\"M6 10V5a2 2 0 0 1 2-2h2\"/><rect x=\"3\" y=\"14\" width=\"7\" height=\"7\" rx=\"1\"/>",
++        "RotateCcw": "<path d=\"M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8\"/><path d=\"M3 3v5h5\"/>",
++        "RotateCw": "<path d=\"M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8\"/><path d=\"M21 3v5h-5\"/>",
++        "Save": "<path d=\"M15.2 3a2 2 0 0 1 1.4.6l3.8 3.8a2 2 0 0 1 .6 1.4V19a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z\"/><path d=\"M17 21v-7a1 1 0 0 0-1-1H8a1 1 0 0 0-1 1v7\"/><path d=\"M7 3v4a1 1 0 0 0 1 1h7\"/>",
++        "Search": "<path d=\"m21 21-4.34-4.34\"/><circle cx=\"11\" cy=\"11\" r=\"8\"/>",
++        "Server": "<rect width=\"20\" height=\"8\" x=\"2\" y=\"2\" rx=\"2\" ry=\"2\"/><rect width=\"20\" height=\"8\" x=\"2\" y=\"14\" rx=\"2\" ry=\"2\"/><line x1=\"6\" x2=\"6.01\" y1=\"6\" y2=\"6\"/><line x1=\"6\" x2=\"6.01\" y1=\"18\" y2=\"18\"/>",
++        "ServerOff": "<path d=\"M7 2h13a2 2 0 0 1 2 2v4a2 2 0 0 1-2 2h-5\"/><path d=\"M10 10 2.5 2.5C2 2 2 2.5 2 5v3a2 2 0 0 0 2 2h6z\"/><path d=\"M22 17v-1a2 2 0 0 0-2-2h-1\"/><path d=\"M4 14a2 2 0 0 0-2 2v4a2 2 0 0 0 2 2h16.5l1-.5.5.5-8-8H4z\"/><path d=\"M6 18h.01\"/><path d=\"m2 2 20 20\"/>",
++        "Settings": "<path d=\"M9.671 4.136a2.34 2.34 0 0 1 4.659 0 2.34 2.34 0 0 0 3.319 1.915 2.34 2.34 0 0 1 2.33 4.033 2.34 2.34 0 0 0 0 3.831 2.34 2.34 0 0 1-2.33 4.033 2.34 2.34 0 0 0-3.319 1.915 2.34 2.34 0 0 1-4.659 0 2.34 2.34 0 0 0-3.32-1.915 2.34 2.34 0 0 1-2.33-4.033 2.34 2.34 0 0 0 0-3.831A2.34 2.34 0 0 1 6.35 6.051a2.34 2.34 0 0 0 3.319-1.915\"/><circle cx=\"12\" cy=\"12\" r=\"3\"/>",
++        "Settings2": "<path d=\"M14 17H5\"/><path d=\"M19 7h-9\"/><circle cx=\"17\" cy=\"17\" r=\"3\"/><circle cx=\"7\" cy=\"7\" r=\"3\"/>",
++        "Share": "<path d=\"M12 2v13\"/><path d=\"m16 6-4-4-4 4\"/><path d=\"M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8\"/>",
++        "Share2": "<circle cx=\"18\" cy=\"5\" r=\"3\"/><circle cx=\"6\" cy=\"12\" r=\"3\"/><circle cx=\"18\" cy=\"19\" r=\"3\"/><line x1=\"8.59\" x2=\"15.42\" y1=\"13.51\" y2=\"17.49\"/><line x1=\"15.41\" x2=\"8.59\" y1=\"6.51\" y2=\"10.49\"/>",
++        "SkipForward": "<path d=\"M21 4v16\"/><path d=\"M6.029 4.285A2 2 0 0 0 3 6v12a2 2 0 0 0 3.029 1.715l9.997-5.998a2 2 0 0 0 .003-3.432z\"/>",
++        "Sparkles": "<path d=\"M11.017 2.814a1 1 0 0 1 1.966 0l1.051 5.558a2 2 0 0 0 1.594 1.594l5.558 1.051a1 1 0 0 1 0 1.966l-5.558 1.051a2 2 0 0 0-1.594 1.594l-1.051 5.558a1 1 0 0 1-1.966 0l-1.051-5.558a2 2 0 0 0-1.594-1.594l-5.558-1.051a1 1 0 0 1 0-1.966l5.558-1.051a2 2 0 0 0 1.594-1.594z\"/><path d=\"M20 2v4\"/><path d=\"M22 4h-4\"/><circle cx=\"4\" cy=\"20\" r=\"2\"/>",
++        "Square": "<rect width=\"18\" height=\"18\" x=\"3\" y=\"3\" rx=\"2\"/>",
++        "SquareTerminal": "<path d=\"m7 11 2-2-2-2\"/><path d=\"M11 13h4\"/><rect width=\"18\" height=\"18\" x=\"3\" y=\"3\" rx=\"2\" ry=\"2\"/>",
++        "Star": "<path d=\"M11.525 2.295a.53.53 0 0 1 .95 0l2.31 4.679a2.123 2.123 0 0 0 1.595 1.16l5.166.756a.53.53 0 0 1 .294.904l-3.736 3.638a2.123 2.123 0 0 0-.611 1.878l.882 5.14a.53.53 0 0 1-.771.56l-4.618-2.428a2.122 2.122 0 0 0-1.973 0L6.396 21.01a.53.53 0 0 1-.77-.56l.881-5.139a2.122 2.122 0 0 0-.611-1.879L2.16 9.795a.53.53 0 0 1 .294-.906l5.165-.755a2.122 2.122 0 0 0 1.597-1.16z\"/>",
++        "Sun": "<circle cx=\"12\" cy=\"12\" r=\"4\"/><path d=\"M12 2v2\"/><path d=\"M12 20v2\"/><path d=\"m4.93 4.93 1.41 1.41\"/><path d=\"m17.66 17.66 1.41 1.41\"/><path d=\"M2 12h2\"/><path d=\"M20 12h2\"/><path d=\"m6.34 17.66-1.41 1.41\"/><path d=\"m19.07 4.93-1.41 1.41\"/>",
++        "SunMedium": "<circle cx=\"12\" cy=\"12\" r=\"4\"/><path d=\"M12 3v1\"/><path d=\"M12 20v1\"/><path d=\"M3 12h1\"/><path d=\"M20 12h1\"/><path d=\"m18.364 5.636-.707.707\"/><path d=\"m6.343 17.657-.707.707\"/><path d=\"m5.636 5.636.707.707\"/><path d=\"m17.657 17.657.707.707\"/>",
++        "Tag": "<path d=\"M12.586 2.586A2 2 0 0 0 11.172 2H4a2 2 0 0 0-2 2v7.172a2 2 0 0 0 .586 1.414l8.704 8.704a2.426 2.426 0 0 0 3.42 0l6.58-6.58a2.426 2.426 0 0 0 0-3.42z\"/><circle cx=\"7.5\" cy=\"7.5\" r=\".5\" fill=\"currentColor\"/>",
++        "Terminal": "<path d=\"M12 19h8\"/><path d=\"m4 17 6-6-6-6\"/>",
++        "Thermometer": "<path d=\"M14 4v10.54a4 4 0 1 1-4 0V4a2 2 0 0 1 4 0Z\"/>",
++        "Trash2": "<path d=\"M10 11v6\"/><path d=\"M14 11v6\"/><path d=\"M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6\"/><path d=\"M3 6h18\"/><path d=\"M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2\"/>",
++        "TriangleAlert": "<path d=\"m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3\"/><path d=\"M12 9v4\"/><path d=\"M12 17h.01\"/>",
++        "Undo2": "<path d=\"M9 14 4 9l5-5\"/><path d=\"M4 9h10.5a5.5 5.5 0 0 1 5.5 5.5a5.5 5.5 0 0 1-5.5 5.5H11\"/>",
++        "User": "<path d=\"M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2\"/><circle cx=\"12\" cy=\"7\" r=\"4\"/>",
++        "UserPlus": "<path d=\"M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2\"/><circle cx=\"9\" cy=\"7\" r=\"4\"/><line x1=\"19\" x2=\"19\" y1=\"8\" y2=\"14\"/><line x1=\"22\" x2=\"16\" y1=\"11\" y2=\"11\"/>",
++        "Volume2": "<path d=\"M11 4.702a.705.705 0 0 0-1.203-.498L6.413 7.587A1.4 1.4 0 0 1 5.416 8H3a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2.416a1.4 1.4 0 0 1 .997.413l3.383 3.384A.705.705 0 0 0 11 19.298z\"/><path d=\"M16 9a5 5 0 0 1 0 6\"/><path d=\"M19.364 18.364a9 9 0 0 0 0-12.728\"/>",
++        "VolumeX": "<path d=\"M11 4.702a.705.705 0 0 0-1.203-.498L6.413 7.587A1.4 1.4 0 0 1 5.416 8H3a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2.416a1.4 1.4 0 0 1 .997.413l3.383 3.384A.705.705 0 0 0 11 19.298z\"/><line x1=\"22\" x2=\"16\" y1=\"9\" y2=\"15\"/><line x1=\"16\" x2=\"22\" y1=\"9\" y2=\"15\"/>",
++        "WholeWord": "<circle cx=\"7\" cy=\"12\" r=\"3\"/><path d=\"M10 9v6\"/><circle cx=\"17\" cy=\"12\" r=\"3\"/><path d=\"M14 7v8\"/><path d=\"M22 17v1c0 .5-.5 1-1 1H3c-.5 0-1-.5-1-1v-1\"/>",
++        "WifiOff": "<path d=\"M12 20h.01\"/><path d=\"M8.5 16.429a5 5 0 0 1 7 0\"/><path d=\"M5 12.859a10 10 0 0 1 5.17-2.69\"/><path d=\"M19 12.859a10 10 0 0 0-2.007-1.523\"/><path d=\"M2 8.82a15 15 0 0 1 4.177-2.643\"/><path d=\"M22 8.82a15 15 0 0 0-11.288-3.764\"/><path d=\"m2 2 20 20\"/>",
++        "Workflow": "<rect width=\"8\" height=\"8\" x=\"3\" y=\"3\" rx=\"2\"/><path d=\"M7 11v4a2 2 0 0 0 2 2h4\"/><rect width=\"8\" height=\"8\" x=\"13\" y=\"13\" rx=\"2\"/>",
++        "X": "<path d=\"M18 6 6 18\"/><path d=\"m6 6 12 12\"/>",
++        "Zap": "<path d=\"M4 14a1 1 0 0 1-.78-1.63l9.9-10.2a.5.5 0 0 1 .86.46l-1.92 6.02A1 1 0 0 0 13 10h7a1 1 0 0 1 .78 1.63l-9.9 10.2a.5.5 0 0 1-.86-.46l1.92-6.02A1 1 0 0 0 11 14z\"/>"
++    },
++    "logos": {
++        "agent-antigravity": "<svg viewBox=\"0 0 24 24\" fill=\"none\" xmlns=\"http://www.w3.org/2000/svg\"><path d=\"M12 2.5C9.4 2.5 7.4 6.2 4.4 14.3C2.9 18.4 3.4 21 5.6 21C7.4 21 8.8 18.8 10.3 16.9C11.1 15.9 12.9 15.9 13.7 16.9C15.2 18.8 16.6 21 18.4 21C20.6 21 21.1 18.4 19.6 14.3C16.6 6.2 14.6 2.5 12 2.5ZM12 7.2C13.2 7.2 14.3 9.7 15.6 13.5C14.5 12.7 13.3 12.2 12 12.2C10.7 12.2 9.5 12.7 8.4 13.5C9.7 9.7 10.8 7.2 12 7.2Z\" fill=\"currentColor\"/></svg>",
++        "agent-claude": "<svg viewBox=\"0 0 24 24\" fill=\"currentColor\" fill-rule=\"evenodd\" clip-rule=\"evenodd\" xmlns=\"http://www.w3.org/2000/svg\"><path d=\"M20.998 10.949H24v3.102h-3v3.028h-1.487V20H18v-2.921h-1.487V20H15v-2.921H9V20H7.488v-2.921H6V20H4.487v-2.921H3V14.05H0V10.95h3V5h17.998v5.949zM6 10.949h1.488V8.102H6v2.847zm10.51 0H18V8.102h-1.49v2.847z\"/></svg>",
++        "agent-codex": "<svg viewBox=\"0 0 24 24\" fill=\"currentColor\" xmlns=\"http://www.w3.org/2000/svg\"><path d=\"M22.282 9.821a5.985 5.985 0 0 0-.516-4.91 6.046 6.046 0 0 0-6.51-2.9A6.065 6.065 0 0 0 4.981 4.18a5.985 5.985 0 0 0-3.998 2.9 6.046 6.046 0 0 0 .743 7.097 5.98 5.98 0 0 0 .51 4.911 6.051 6.051 0 0 0 6.515 2.9A5.985 5.985 0 0 0 13.26 24a6.056 6.056 0 0 0 5.772-4.206 5.99 5.99 0 0 0 3.997-2.9 6.056 6.056 0 0 0-.747-7.073zM13.26 22.43a4.476 4.476 0 0 1-2.876-1.04l.141-.081 4.779-2.758a.795.795 0 0 0 .392-.681v-6.737l2.02 1.168a.071.071 0 0 1 .038.052v5.583a4.504 4.504 0 0 1-4.494 4.494zM3.6 18.304a4.47 4.47 0 0 1-.535-3.014l.142.085 4.783 2.759a.771.771 0 0 0 .78 0l5.843-3.369v2.332a.08.08 0 0 1-.033.062L9.74 19.95a4.5 4.5 0 0 1-6.14-1.646zM2.34 7.896a4.485 4.485 0 0 1 2.366-1.973V11.6a.766.766 0 0 0 .388.676l5.815 3.355-2.02 1.168a.076.076 0 0 1-.071 0l-4.83-2.786A4.504 4.504 0 0 1 2.34 7.872zm16.597 3.855-5.833-3.387L15.119 7.2a.076.076 0 0 1 .071 0l4.83 2.791a4.494 4.494 0 0 1-.676 8.105v-5.678a.79.79 0 0 0-.407-.667zm2.01-3.023-.141-.085-4.774-2.782a.776.776 0 0 0-.785 0L9.409 9.23V6.897a.066.066 0 0 1 .028-.061l4.83-2.787a4.5 4.5 0 0 1 6.68 4.66zm-12.64 4.135-2.02-1.164a.08.08 0 0 1-.038-.057V6.075a4.5 4.5 0 0 1 7.375-3.453l-.142.08L8.704 5.46a.795.795 0 0 0-.393.681zm1.097-2.365 2.602-1.5 2.607 1.5v3.005l-2.602 1.5-2.607-1.5z\"/></svg>",
++        "agent-kimi": "<svg viewBox=\"0 0 24 25\" fill=\"none\" xmlns=\"http://www.w3.org/2000/svg\"><path d=\"M21.7202 0.939941C22.9502 0.939941 23.9502 1.93994 23.9502 3.16994C23.9502 4.39994 22.9502 5.39994 21.7202 5.39994H19.7502C19.6002 5.39994 19.4902 5.27994 19.4902 5.13994V3.16994C19.4902 1.93994 20.4902 0.939941 21.7202 0.939941Z\" fill=\"#1783FF\"/><path d=\"M9.39 13.9501L17.82 5.59012C17.98 5.43012 17.89 5.12012 17.68 5.12012H13.14C13.14 5.12012 13.04 5.14012 13 5.18012L3.92 14.1901C3.78 14.3301 3.57 14.2101 3.57 13.9801V5.39012C3.57 5.24012 3.47 5.12012 3.35 5.12012H0.219999C0.0999993 5.12012 0 5.24012 0 5.39012V23.9201C0 24.0701 0.0999993 24.1901 0.219999 24.1901H3.35C3.47 24.1901 3.57 24.0701 3.57 23.9201V20.1401C3.57 20.0601 3.6 19.9801 3.65 19.9301L6.47 17.1401C6.54 17.0701 6.63 17.0601 6.71 17.1101L14.24 22.6501C15.47 23.4801 16.85 23.9901 18.25 24.1401C18.37 24.1501 18.48 24.0301 18.48 23.8701V20.3101C18.48 20.1701 18.4 20.0601 18.29 20.0501C17.47 19.9201 16.66 19.6001 15.94 19.1101L9.42 14.3901C9.28 14.3001 9.27 14.0701 9.39 13.9501Z\" fill=\"currentColor\"/></svg>",
++        "agent-opencode": "<svg viewBox=\"0 0 240 300\" fill=\"none\" xmlns=\"http://www.w3.org/2000/svg\"><path d=\"M180 60H60V240H180V60ZM240 300H0V0H240V300Z\" fill=\"currentColor\"/></svg>",
++        "agent-pi": "<svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" xmlns=\"http://www.w3.org/2000/svg\"><path d=\"M4 7h16\"/><path d=\"M9 7v11a1 1 0 0 1-1 1H7\"/><path d=\"M16 7v9a2 2 0 0 0 2 2h1\"/></svg>"
++    }
++}
+diff --git a/assets/baby-sleep-tracker/icons/source/fit-references.ts b/assets/baby-sleep-tracker/icons/source/fit-references.ts
+new file mode 100644
+index 000000000..7cde0bc36
+--- /dev/null
++++ b/assets/baby-sleep-tracker/icons/source/fit-references.ts
+@@ -0,0 +1,104 @@
++// Writes fit-references.json: the markup of every icon a Pen drawing stands in for (fit.ts, `referenceNames`).
++// Lucide icons come from taskflow-baseline.json (lucide-react 0.577.0, what Taskflow drew) first, else from the
++// installed lucide-react-native; agent logos from the baseline's logos.
++// Run: bun assets/baby-sleep-tracker/icons/source/fit-references.ts
++// With --check it writes nothing and exits 1 if the file differs.
++import { readFileSync, writeFileSync } from "node:fs";
++import { dirname, join } from "node:path";
++import { type FitReferences, FIT_EXEMPT, REFERENCES_PATH, referenceNames } from "./fit";
++import { drawings } from "./folders";
++import { nodesMarkup } from "./lucide-nodes";
++
++/** Baseline keys under another name than the one `lucideName` gives. */
++const BASELINE_ALIASES: Readonly<Record<string, string>> = { Circle: "CircleIcon" };
++
++interface Baseline {
++    lucide: Record<string, string>;
++    logos: Record<string, string>;
++}
++
++/** lucide-react-native: export name → its module, and a node-array reader. */
++function nativeLucide(): { version: string; markup: (name: string) => string | undefined } {
++    const pkgJson = Bun.resolveSync("lucide-react-native/package.json", import.meta.dir);
++    const { version } = JSON.parse(readFileSync(pkgJson, "utf8")) as { version: string };
++    const esm = join(dirname(pkgJson), "dist/esm");
++    const files = new Map<string, string>();
++    for (const m of readFileSync(join(esm, "lucide-react-native.mjs"), "utf8").matchAll(
++        /export \{([^}]*)\} from '\.\/icons\/([^']+)';/g,
++    ))
++        for (const part of m[1]!.split(","))
++            files.set(part.trim().replace(/^default as /, ""), m[2]!);
++    return {
++        version,
++        markup: (name) => {
++            const file = files.get(name);
++            if (file === undefined) return undefined;
++            const src = readFileSync(join(esm, "icons", file), "utf8");
++            const literal = /createLucideIcon\("[^"]*", (\[[\s\S]*?\])\);\n/.exec(src)?.[1];
++            if (literal === undefined)
++                throw new Error(`no icon node in lucide-react-native ${file}`);
++            return nodesMarkup(
++                new Function(`return ${literal}`)() as [string, Record<string, unknown>][],
++            );
++        },
++    };
++}
++
++export function buildReferences(): FitReferences {
++    const baseline = JSON.parse(
++        readFileSync(join(import.meta.dir, "taskflow-baseline.json"), "utf8"),
++    ) as Baseline;
++    const native = nativeLucide();
++    const names = new Set<string>(),
++        logos = new Set<string>();
++    for (const d of drawings()) {
++        if (d.key in FIT_EXEMPT) continue;
++        for (const u of referenceNames(d.icon, d.folder))
++            if ("logo" in u) logos.add(u.logo);
++            else names.add(u.name);
++    }
++    const lucide: Record<string, string> = {};
++    for (const name of [...names].sort()) {
++        const alias = BASELINE_ALIASES[name];
++        const markup =
++            baseline.lucide[name] ??
++            (alias === undefined ? undefined : baseline.lucide[alias]) ??
++            native.markup(name);
++        if (markup === undefined)
++            throw new Error(`no Lucide icon named ${name} in the baseline or lucide-react-native`);
++        lucide[name] = markup;
++    }
++    const logoMarkup: Record<string, string> = {};
++    for (const id of [...logos].sort()) {
++        const svg = baseline.logos[id];
++        if (svg === undefined) throw new Error(`taskflow-baseline.json has no logo ${id}`);
++        logoMarkup[id] = svg;
++    }
++    return {
++        source: `taskflow-baseline.json (lucide-react 0.577.0 and Taskflow's agent logos), else lucide-react-native ${native.version} (ISC)`,
++        lucide,
++        logos: logoMarkup,
++    };
++}
++
++if (import.meta.main) {
++    const text = `${JSON.stringify(buildReferences(), null, 4)}\n`;
++    if (process.argv.includes("--check")) {
++        let have = "";
++        try {
++            have = readFileSync(REFERENCES_PATH, "utf8");
++        } catch {
++            // missing: stale
++        }
++        if (have !== text) {
++            console.error(
++                "fit-references.json is stale; run bun assets/baby-sleep-tracker/icons/source/fit-references.ts",
++            );
++            process.exit(1);
++        }
++        console.log("fit-references.json is current.");
++    } else {
++        writeFileSync(REFERENCES_PATH, text);
++        console.log("wrote fit-references.json");
++    }
++}
+diff --git a/assets/baby-sleep-tracker/icons/source/fit.generated.json b/assets/baby-sleep-tracker/icons/source/fit.generated.json
+new file mode 100644
+index 000000000..0ee8782f2
+--- /dev/null
++++ b/assets/baby-sleep-tracker/icons/source/fit.generated.json
+@@ -0,0 +1,871 @@
++{
++    "sharp": "0.35.3",
++    "libvips": "8.18.3",
++    "entries": {
++        "arrow": {
++            "ref": 16,
++            "ratioBefore": 1.089,
++            "scale": 1,
++            "ratioAfter": 1.089
++        },
++        "calendar": {
++            "ref": 22,
++            "ratioBefore": 0.913,
++            "scale": 1.112,
++            "origin": [12.13, 11.87],
++            "translate": [0, 0],
++            "ratioAfter": 1.004
++        },
++        "check": {
++            "ref": 18,
++            "ratioBefore": 0.949,
++            "scale": 1.058,
++            "origin": [12.12, 11.62],
++            "translate": [0, 0],
++            "ratioAfter": 1.005
++        },
++        "chevron": {
++            "ref": 14,
++            "ratioBefore": 1.131,
++            "scale": 1,
++            "ratioAfter": 1.131
++        },
++        "chevron-double": {
++            "ref": 14,
++            "ratioBefore": 1.012,
++            "scale": 1,
++            "ratioAfter": 1.012
++        },
++        "close": {
++            "ref": 14,
++            "ratioBefore": 1.006,
++            "scale": 1,
++            "ratioAfter": 1.006
++        },
++        "date-time": {
++            "ref": 22,
++            "ratioBefore": 1,
++            "scale": 1,
++            "ratioAfter": 1
++        },
++        "day-sleep": {
++            "ref": 22,
++            "ratioBefore": 0.996,
++            "scale": 1,
++            "ratioAfter": 0.996
++        },
++        "edit": {
++            "ref": 22,
++            "ratioBefore": 0.727,
++            "scale": 1.433,
++            "origin": [12.5, 11.5],
++            "translate": [-0.34, 0],
++            "ratioAfter": 1.004
++        },
++        "error": {
++            "ref": 22,
++            "ratioBefore": 0.928,
++            "scale": 1.081,
++            "origin": [12.04, 12.04],
++            "translate": [0, 0],
++            "ratioAfter": 1
++        },
++        "event": {
++            "ref": 22,
++            "ratioBefore": 0.981,
++            "scale": 1,
++            "ratioAfter": 0.981
++        },
++        "export": {
++            "ref": 22,
++            "ratioBefore": 0.955,
++            "scale": 1,
++            "ratioAfter": 0.955
++        },
++        "help": {
++            "ref": 22,
++            "ratioBefore": 0.947,
++            "scale": 1.061,
++            "origin": [12.04, 12],
++            "translate": [0, 0],
++            "ratioAfter": 1
++        },
++        "info": {
++            "ref": 22,
++            "ratioBefore": 0.936,
++            "scale": 1.071,
++            "origin": [12.04, 12.04],
++            "translate": [0, 0],
++            "ratioAfter": 1
++        },
++        "invite": {
++            "ref": 22,
++            "ratioBefore": 0.97,
++            "scale": 1,
++            "ratioAfter": 0.97
++        },
++        "journal/audio": {
++            "ref": 22,
++            "ratioBefore": 0.833,
++            "scale": 1.2,
++            "origin": [12.04, 11.92],
++            "translate": [0, 0],
++            "ratioAfter": 1.008
++        },
++        "journal/caption": {
++            "ref": 22,
++            "ratioBefore": 0.913,
++            "scale": 1.11,
++            "origin": [12.04, 12.04],
++            "translate": [0, 0],
++            "ratioAfter": 1
++        },
++        "journal/contrast": {
++            "ref": 22,
++            "ratioBefore": 0.902,
++            "scale": 1.12,
++            "origin": [12.04, 12],
++            "translate": [0, 0],
++            "ratioAfter": 1
++        },
++        "journal/delete": {
++            "ref": 22,
++            "ratioBefore": 0.909,
++            "scale": 1.112,
++            "origin": [12.04, 12],
++            "translate": [0, 0],
++            "ratioAfter": 1
++        },
++        "journal/flip": {
++            "ref": 22,
++            "ratioBefore": 0.92,
++            "scale": 1.091,
++            "origin": [11.88, 10.92],
++            "translate": [0, 0],
++            "ratioAfter": 1
++        },
++        "journal/grip": {
++            "ref": 18,
++            "ratioBefore": 0.843,
++            "scale": 1.187,
++            "origin": [11.96, 11.92],
++            "translate": [0, 0],
++            "ratioAfter": 1
++        },
++        "journal/highlights": {
++            "ref": 20,
++            "ratioBefore": 0.925,
++            "scale": 1.091,
++            "origin": [12, 12.08],
++            "translate": [0, 0],
++            "ratioAfter": 1
++        },
++        "journal/journal": {
++            "ref": 22,
++            "ratioBefore": 0.924,
++            "scale": 1.085,
++            "origin": [12.38, 12],
++            "translate": [0, 0],
++            "ratioAfter": 1
++        },
++        "journal/locate": {
++            "ref": 22,
++            "ratioBefore": 0.83,
++            "scale": 1.232,
++            "origin": [12.21, 12.04],
++            "translate": [0, 0],
++            "ratioAfter": 1.004
++        },
++        "journal/mic": {
++            "ref": 22,
++            "ratioBefore": 0.913,
++            "scale": 1.098,
++            "origin": [12.08, 11.71],
++            "translate": [0, 0],
++            "ratioAfter": 1
++        },
++        "journal/more-circle": {
++            "ref": 22,
++            "ratioBefore": 0.936,
++            "scale": 1.074,
++            "origin": [12.04, 11.96],
++            "translate": [0, 0],
++            "ratioAfter": 1
++        },
++        "journal/pause": {
++            "ref": 20,
++            "ratioBefore": 0.754,
++            "scale": 1.338,
++            "origin": [12, 11.96],
++            "translate": [0, 0],
++            "ratioAfter": 1
++        },
++        "journal/photo-add": {
++            "ref": 21,
++            "ratioBefore": 1.028,
++            "scale": 1,
++            "ratioAfter": 1.028
++        },
++        "journal/photo-missing": {
++            "ref": 22,
++            "ratioBefore": 0.913,
++            "scale": 1.105,
++            "origin": [12.04, 12],
++            "translate": [0, 0],
++            "ratioAfter": 1
++        },
++        "journal/photos": {
++            "ref": 22,
++            "ratioBefore": 0.898,
++            "scale": 1.132,
++            "origin": [11.71, 12.17],
++            "translate": [0, 0],
++            "ratioAfter": 1
++        },
++        "journal/place": {
++            "ref": 22,
++            "ratioBefore": 0.958,
++            "scale": 1,
++            "ratioAfter": 0.958
++        },
++        "journal/play": {
++            "ref": 20,
++            "ratioBefore": 0.717,
++            "scale": 1.395,
++            "origin": [12.92, 12],
++            "translate": [0, 0],
++            "ratioAfter": 1
++        },
++        "journal/processing": {
++            "ref": 22,
++            "ratioBefore": 0.886,
++            "scale": 1.158,
++            "origin": [12, 12.08],
++            "translate": [0, 0],
++            "ratioAfter": 1
++        },
++        "journal/quote": {
++            "ref": 20,
++            "ratioBefore": 0.804,
++            "scale": 1.273,
++            "origin": [11.62, 11.21],
++            "translate": [0, 0],
++            "ratioAfter": 1
++        },
++        "journal/record": {
++            "ref": 22,
++            "ratioBefore": 0.928,
++            "scale": 1.086,
++            "origin": [11.96, 12.04],
++            "translate": [0, 0],
++            "ratioAfter": 1
++        },
++        "journal/saturation": {
++            "ref": 21,
++            "ratioBefore": 0.968,
++            "scale": 1,
++            "ratioAfter": 0.968
++        },
++        "journal/save-draft": {
++            "ref": 20,
++            "ratioBefore": 0.992,
++            "scale": 1,
++            "ratioAfter": 0.992
++        },
++        "journal/shadows": {
++            "ref": 20,
++            "ratioBefore": 0.967,
++            "scale": 1,
++            "ratioAfter": 0.967
++        },
++        "journal/sound-off": {
++            "ref": 22,
++            "ratioBefore": 0.902,
++            "scale": 1.117,
++            "origin": [12, 11.87],
++            "translate": [0, 0],
++            "ratioAfter": 1
++        },
++        "journal/sound-on": {
++            "ref": 22,
++            "ratioBefore": 0.837,
++            "scale": 1.198,
++            "origin": [11.29, 12.04],
++            "translate": [0.5, 0],
++            "ratioAfter": 1
++        },
++        "journal/sparkles": {
++            "ref": 22,
++            "ratioBefore": 0.909,
++            "scale": 1.1,
++            "origin": [12.42, 11.88],
++            "translate": [-0.17, 0],
++            "ratioAfter": 1
++        },
++        "journal/tag": {
++            "ref": 22,
++            "ratioBefore": 0.83,
++            "scale": 1.233,
++            "origin": [13.54, 13.5],
++            "translate": [-1.17, -1.34],
++            "ratioAfter": 1
++        },
++        "journal/warmth": {
++            "ref": 22,
++            "ratioBefore": 0.928,
++            "scale": 1.085,
++            "origin": [12.25, 11.71],
++            "translate": [0, 0.09],
++            "ratioAfter": 1
++        },
++        "logout": {
++            "ref": 20,
++            "ratioBefore": 0.971,
++            "scale": 1,
++            "ratioAfter": 0.971
++        },
++        "member": {
++            "ref": 20,
++            "ratioBefore": 1.054,
++            "scale": 1,
++            "ratioAfter": 1.054
++        },
++        "minus": {
++            "ref": 16,
++            "ratioBefore": 0.979,
++            "scale": 1,
++            "ratioAfter": 0.979
++        },
++        "more": {
++            "ref": 18,
++            "ratioBefore": 0.907,
++            "scale": 1.102,
++            "origin": [12, 12],
++            "translate": [0, 0],
++            "ratioAfter": 1
++        },
++        "night-sleep": {
++            "ref": 20,
++            "ratioBefore": 1.108,
++            "scale": 1,
++            "ratioAfter": 1.108
++        },
++        "notes": {
++            "ref": 22,
++            "ratioBefore": 0.92,
++            "scale": 1.088,
++            "origin": [11.58, 12.04],
++            "translate": [0, 0],
++            "ratioAfter": 1
++        },
++        "owner": {
++            "ref": 20,
++            "ratioBefore": 1.092,
++            "scale": 1,
++            "ratioAfter": 1.092
++        },
++        "plus": {
++            "ref": 16,
++            "ratioBefore": 1.005,
++            "scale": 1,
++            "ratioAfter": 1.005
++        },
++        "reader": {
++            "ref": 20,
++            "ratioBefore": 1.121,
++            "scale": 1,
++            "ratioAfter": 1.121
++        },
++        "restart": {
++            "ref": 20,
++            "ratioBefore": 1,
++            "scale": 1,
++            "ratioAfter": 1
++        },
++        "rookshade/exit": {
++            "ref": 22,
++            "ratioBefore": 0.875,
++            "scale": 1.154,
++            "origin": [12.21, 11.96],
++            "translate": [0, 0],
++            "ratioAfter": 1
++        },
++        "rookshade/goal": {
++            "ref": 22,
++            "ratioBefore": 0.924,
++            "scale": 1.09,
++            "origin": [12.67, 12.08],
++            "translate": [0, 0],
++            "ratioAfter": 1
++        },
++        "settings": {
++            "ref": 22,
++            "ratioBefore": 0.985,
++            "scale": 1,
++            "ratioAfter": 0.985
++        },
++        "share-android": {
++            "ref": 22,
++            "ratioBefore": 0.943,
++            "scale": 1.062,
++            "origin": [12, 11.96],
++            "translate": [0, 0],
++            "ratioAfter": 1
++        },
++        "share-ios": {
++            "ref": 22,
++            "ratioBefore": 0.898,
++            "scale": 1.129,
++            "origin": [11.92, 11.79],
++            "translate": [0, 0],
++            "ratioAfter": 1
++        },
++        "star-off": {
++            "ref": 22,
++            "ratioBefore": 0.958,
++            "scale": 1,
++            "ratioAfter": 0.958
++        },
++        "star-on": {
++            "ref": 22,
++            "ratioBefore": 0.924,
++            "scale": 1.082,
++            "origin": [11.92, 11.54],
++            "translate": [0, 0],
++            "ratioAfter": 1.008
++        },
++        "success": {
++            "ref": 22,
++            "ratioBefore": 0.932,
++            "scale": 1.083,
++            "origin": [12.08, 11.92],
++            "translate": [0, 0],
++            "ratioAfter": 1
++        },
++        "sun": {
++            "ref": 22,
++            "ratioBefore": 1.008,
++            "scale": 1,
++            "ratioAfter": 1.008
++        },
++        "swipe": {
++            "ref": 22,
++            "ratioBefore": 0.996,
++            "scale": 1,
++            "ratioAfter": 0.996
++        },
++        "taskflow/agent-antigravity": {
++            "ref": 18.5,
++            "ratioBefore": 1.09,
++            "scale": 1,
++            "ratioAfter": 1.09
++        },
++        "taskflow/agent-claude": {
++            "ref": 24,
++            "ratioBefore": 1.017,
++            "scale": 1,
++            "ratioAfter": 1.017
++        },
++        "taskflow/agent-codex": {
++            "ref": 24,
++            "ratioBefore": 0.84,
++            "scale": 1.128,
++            "origin": [12.08, 12.04],
++            "translate": [-0.09, 0],
++            "ratioAfter": 0.938,
++            "boundsLimited": true
++        },
++        "taskflow/agent-kimi": {
++            "ref": 23,
++            "ratioBefore": 0.913,
++            "scale": 1.085,
++            "origin": [13.13, 11.5],
++            "translate": [-0.34, 0.59],
++            "ratioAfter": 0.978,
++            "boundsLimited": true
++        },
++        "taskflow/agent-opencode": {
++            "ref": 24,
++            "ratioBefore": 0.878,
++            "scale": 1.072,
++            "origin": [12.04, 11.96],
++            "translate": [0, 0],
++            "ratioAfter": 0.938,
++            "boundsLimited": true
++        },
++        "taskflow/agent-pi": {
++            "ref": 18,
++            "ratioBefore": 1.056,
++            "scale": 1,
++            "ratioAfter": 1.056
++        },
++        "taskflow/archive": {
++            "ref": 22,
++            "ratioBefore": 0.89,
++            "scale": 1.129,
++            "origin": [12.04, 12.25],
++            "translate": [0, 0],
++            "ratioAfter": 1
++        },
++        "taskflow/arrow-down-to-line": {
++            "ref": 20,
++            "ratioBefore": 0.946,
++            "scale": 1.071,
++            "origin": [12.04, 11.46],
++            "translate": [0, 0],
++            "ratioAfter": 1.004
++        },
++        "taskflow/arrow-up-from-line": {
++            "ref": 20,
++            "ratioBefore": 0.933,
++            "scale": 1.098,
++            "origin": [11.96, 11.67],
++            "translate": [0, 0],
++            "ratioAfter": 1.004
++        },
++        "taskflow/bell": {
++            "ref": 22,
++            "ratioBefore": 0.936,
++            "scale": 1.076,
++            "origin": [12.13, 11.46],
++            "translate": [0, 0.5],
++            "ratioAfter": 1
++        },
++        "taskflow/case-sensitive": {
++            "ref": 22,
++            "ratioBefore": 0.883,
++            "scale": 1.145,
++            "origin": [11.38, 12],
++            "translate": [0.42, 0],
++            "ratioAfter": 1
++        },
++        "taskflow/columns": {
++            "ref": 20,
++            "ratioBefore": 1.004,
++            "scale": 1,
++            "ratioAfter": 1.004
++        },
++        "taskflow/copy": {
++            "ref": 22,
++            "ratioBefore": 0.864,
++            "scale": 1.18,
++            "origin": [12, 12.08],
++            "translate": [0, 0],
++            "ratioAfter": 1
++        },
++        "taskflow/diff": {
++            "ref": 20,
++            "ratioBefore": 0.908,
++            "scale": 1.12,
++            "origin": [11.96, 11.67],
++            "translate": [0, 0],
++            "ratioAfter": 1.008
++        },
++        "taskflow/dot": {
++            "ref": 22,
++            "ratioBefore": 0.402,
++            "scale": 2.491,
++            "origin": [12.04, 12],
++            "translate": [0, 0],
++            "ratioAfter": 1
++        },
++        "taskflow/download": {
++            "ref": 20,
++            "ratioBefore": 0.971,
++            "scale": 1,
++            "ratioAfter": 0.971
++        },
++        "taskflow/external-link": {
++            "ref": 20,
++            "ratioBefore": 0.933,
++            "scale": 1.079,
++            "origin": [12.33, 11.83],
++            "translate": [0, 0],
++            "ratioAfter": 1
++        },
++        "taskflow/eye": {
++            "ref": 22,
++            "ratioBefore": 0.985,
++            "scale": 1,
++            "ratioAfter": 0.985
++        },
++        "taskflow/file-code": {
++            "ref": 22,
++            "ratioBefore": 0.943,
++            "scale": 1.062,
++            "origin": [12.08, 12.04],
++            "translate": [0, 0],
++            "ratioAfter": 1
++        },
++        "taskflow/file-plus": {
++            "ref": 22,
++            "ratioBefore": 0.966,
++            "scale": 1,
++            "ratioAfter": 0.966
++        },
++        "taskflow/file-text": {
++            "ref": 22,
++            "ratioBefore": 0.947,
++            "scale": 1.059,
++            "origin": [11.96, 12.08],
++            "translate": [0, 0],
++            "ratioAfter": 1
++        },
++        "taskflow/filter": {
++            "ref": 22,
++            "ratioBefore": 0.86,
++            "scale": 1.187,
++            "origin": [12.04, 12.37],
++            "translate": [0, 0],
++            "ratioAfter": 1.004
++        },
++        "taskflow/folder-open": {
++            "ref": 22,
++            "ratioBefore": 0.917,
++            "scale": 1.104,
++            "origin": [12.08, 12.08],
++            "translate": [0, 0],
++            "ratioAfter": 1
++        },
++        "taskflow/folder-plus": {
++            "ref": 22,
++            "ratioBefore": 0.932,
++            "scale": 1.088,
++            "origin": [12, 12.21],
++            "translate": [0, 0],
++            "ratioAfter": 1
++        },
++        "taskflow/folder-tree": {
++            "ref": 20,
++            "ratioBefore": 1.004,
++            "scale": 1,
++            "ratioAfter": 1.004
++        },
++        "taskflow/git-branch": {
++            "ref": 20,
++            "ratioBefore": 1.004,
++            "scale": 1,
++            "ratioAfter": 1.004
++        },
++        "taskflow/git-commit": {
++            "ref": 20,
++            "ratioBefore": 1.042,
++            "scale": 1,
++            "ratioAfter": 1.042
++        },
++        "taskflow/git-fork": {
++            "ref": 20,
++            "ratioBefore": 1.058,
++            "scale": 1,
++            "ratioAfter": 1.058
++        },
++        "taskflow/globe": {
++            "ref": 22,
++            "ratioBefore": 0.92,
++            "scale": 1.098,
++            "origin": [12, 11.96],
++            "translate": [0, 0],
++            "ratioAfter": 1
++        },
++        "taskflow/history": {
++            "ref": 20,
++            "ratioBefore": 0.958,
++            "scale": 1,
++            "ratioAfter": 0.958
++        },
++        "taskflow/maximize": {
++            "ref": 20,
++            "ratioBefore": 0.971,
++            "scale": 1,
++            "ratioAfter": 0.971
++        },
++        "taskflow/monitor": {
++            "ref": 22,
++            "ratioBefore": 0.955,
++            "scale": 1,
++            "ratioAfter": 0.955
++        },
++        "taskflow/palette": {
++            "ref": 22,
++            "ratioBefore": 0.92,
++            "scale": 1.1,
++            "origin": [12.04, 11.88],
++            "translate": [0, 0],
++            "ratioAfter": 1
++        },
++        "taskflow/panel-right": {
++            "ref": 20,
++            "ratioBefore": 1,
++            "scale": 1,
++            "ratioAfter": 1
++        },
++        "taskflow/pin-off": {
++            "ref": 22,
++            "ratioBefore": 0.939,
++            "scale": 1.076,
++            "origin": [12.13, 12.17],
++            "translate": [0, 0],
++            "ratioAfter": 1.008
++        },
++        "taskflow/pin-on": {
++            "ref": 22,
++            "ratioBefore": 0.932,
++            "scale": 1.078,
++            "origin": [12.08, 12.08],
++            "translate": [0, 0],
++            "ratioAfter": 1.004
++        },
++        "taskflow/pull-request": {
++            "ref": 22,
++            "ratioBefore": 0.898,
++            "scale": 1.122,
++            "origin": [11.96, 12.04],
++            "translate": [0, 0],
++            "ratioAfter": 1.004
++        },
++        "taskflow/regex": {
++            "ref": 20.333,
++            "ratioBefore": 0.902,
++            "scale": 1.115,
++            "origin": [12.54, 11.5],
++            "translate": [0, 0],
++            "ratioAfter": 1
++        },
++        "taskflow/repeat": {
++            "ref": 22,
++            "ratioBefore": 0.848,
++            "scale": 1.179,
++            "origin": [12, 12.17],
++            "translate": [0, 0],
++            "ratioAfter": 1
++        },
++        "taskflow/replace": {
++            "ref": 20,
++            "ratioBefore": 0.996,
++            "scale": 1,
++            "ratioAfter": 0.996
++        },
++        "taskflow/replace-all": {
++            "ref": 20,
++            "ratioBefore": 1.025,
++            "scale": 1,
++            "ratioAfter": 1.025
++        },
++        "taskflow/reset": {
++            "ref": 20,
++            "ratioBefore": 0.95,
++            "scale": 1,
++            "ratioAfter": 0.95
++        },
++        "taskflow/search": {
++            "ref": 20,
++            "ratioBefore": 0.938,
++            "scale": 1.067,
++            "origin": [12.25, 12.21],
++            "translate": [0, 0],
++            "ratioAfter": 1
++        },
++        "taskflow/server": {
++            "ref": 22,
++            "ratioBefore": 0.864,
++            "scale": 1.178,
++            "origin": [11.92, 12],
++            "translate": [0, 0],
++            "ratioAfter": 1
++        },
++        "taskflow/server-off": {
++            "ref": 22,
++            "ratioBefore": 0.905,
++            "scale": 1.12,
++            "origin": [11.96, 12.04],
++            "translate": [0, 0],
++            "ratioAfter": 1.004
++        },
++        "taskflow/skip": {
++            "ref": 20,
++            "ratioBefore": 0.829,
++            "scale": 1.239,
++            "origin": [11.88, 12.04],
++            "translate": [0, 0],
++            "ratioAfter": 1
++        },
++        "taskflow/spinner": {
++            "ref": 20,
++            "ratioBefore": 0.954,
++            "scale": 1,
++            "ratioAfter": 0.954
++        },
++        "taskflow/stop": {
++            "ref": 20,
++            "ratioBefore": 0.846,
++            "scale": 1.202,
++            "origin": [12, 12.04],
++            "translate": [0, 0],
++            "ratioAfter": 1
++        },
++        "taskflow/terminal": {
++            "ref": 20,
++            "ratioBefore": 1.012,
++            "scale": 1,
++            "ratioAfter": 1.012
++        },
++        "taskflow/unarchive": {
++            "ref": 22,
++            "ratioBefore": 0.909,
++            "scale": 1.111,
++            "origin": [11.92, 12.21],
++            "translate": [0, 0],
++            "ratioAfter": 1.004
++        },
++        "taskflow/whole-word": {
++            "ref": 22,
++            "ratioBefore": 0.939,
++            "scale": 1.069,
++            "origin": [11.92, 12.83],
++            "translate": [0, 0],
++            "ratioAfter": 1
++        },
++        "taskflow/wifi-off": {
++            "ref": 22,
++            "ratioBefore": 0.905,
++            "scale": 1.105,
++            "origin": [11.96, 12.08],
++            "translate": [0, 0],
++            "ratioAfter": 1
++        },
++        "taskflow/workflow": {
++            "ref": 20,
++            "ratioBefore": 0.996,
++            "scale": 1,
++            "ratioAfter": 0.996
++        },
++        "time": {
++            "ref": 22,
++            "ratioBefore": 0.936,
++            "scale": 1.08,
++            "origin": [12, 11.96],
++            "translate": [0, 0],
++            "ratioAfter": 1.004
++        },
++        "trends": {
++            "ref": 20,
++            "ratioBefore": 0.933,
++            "scale": 1.079,
++            "origin": [11.96, 12.08],
++            "translate": [0, 0],
++            "ratioAfter": 1
++        },
++        "undo": {
++            "ref": 18,
++            "ratioBefore": 1.074,
++            "scale": 1,
++            "ratioAfter": 1.074
++        },
++        "warning": {
++            "ref": 22,
++            "ratioBefore": 0.958,
++            "scale": 1,
++            "ratioAfter": 0.958
++        }
++    }
++}
+diff --git a/assets/baby-sleep-tracker/icons/source/fit.ts b/assets/baby-sleep-tracker/icons/source/fit.ts
+new file mode 100644
+index 000000000..cd00a15e5
+--- /dev/null
++++ b/assets/baby-sleep-tracker/icons/source/fit.ts
+@@ -0,0 +1,469 @@
++// Sizes each Pen drawing to the icon it replaces (README, "Size"). A drawing's references come from its `current`
++// (`lucide:` names, `sf:`/`mdi:` through STAND_INS, Taskflow's agent logos) and, for drawings Taskflow reuses, from
++// Taskflow's reuse map. When the Pen ink is under 95% of the largest reference's extent, the geometry is scaled (line
++// widths stay) and shifted back inside the box; the transform is stored in fit.generated.json, which export.ts replays.
++// Run: bun assets/baby-sleep-tracker/icons/source/fit.ts --write
++// With --check it writes nothing, recomputes the table and exits 1 if it differs.
++import { readFileSync, writeFileSync } from "node:fs";
++import { join } from "node:path";
++import sharp from "sharp";
++import type { IconDef } from "./art";
++import { type Drawing, drawingKey, drawings, type Folder } from "./folders";
++import { type Art, mapArt, type P } from "./geom";
++import { iconBody } from "./render";
++import { LOGOS, LUCIDE, REUSED } from "./taskflow-uses";
++
++// ---------- references ----------
++
++/** One icon a drawing stands in for: a Lucide icon (filled or outline) or a Taskflow agent logo. */
++export type ReferenceUse = { name: string; filled: boolean } | { logo: string };
++
++/** `sf:` and `mdi:` icons have no markup here; each is measured as the Lucide icon closest to it. */
++export const STAND_INS: Readonly<Record<string, { name: string; filled?: true }>> = {
++    "sf:sun.max": { name: "Sun" },
++    "sf:chart.line.uptrend.xyaxis": { name: "ChartLine" },
++    "sf:gearshape": { name: "Settings" },
++    "sf:book": { name: "Book" },
++    "sf:photo.on.rectangle": { name: "Images" },
++    "sf:ellipsis.circle": { name: "CircleEllipsis" },
++    "mdi:sleep": { name: "BedDouble" },
++    "mdi:weather-night": { name: "Moon" },
++    "mdi:notebook-outline": { name: "Notebook" },
++    "mdi:chevron-double-right": { name: "ChevronsRight" },
++    "mdi:arrow-right": { name: "ArrowRight" },
++    "mdi:star": { name: "Star", filled: true },
++    "mdi:star-outline": { name: "Star" },
++    "mdi:gesture-swipe-horizontal": { name: "MoveHorizontal" },
++    "mdi:account-star": { name: "User" },
++    "mdi:account-edit": { name: "User" },
++    "mdi:account-eye": { name: "User" },
++};
++
++/**
++ * Drawings that are not sized to a reference, by key (`folder/id`), each with why. An exemption wins over `current`,
++ * which is then not read. Every drawing is in exactly one of this and the fit table.
++ */
++const EVENT_TYPE = "event type mark: replaces an emoji or nothing, no icon to match";
++export const FIT_EXEMPT: Readonly<Record<string, string>> = {
++    link: "Join screen: replaces no icon (current: none)",
++    qr: "Join screen: replaces no icon (current: none)",
++    "type-teething": EVENT_TYPE,
++    "type-sick": EVENT_TYPE,
++    "type-travel": EVENT_TYPE,
++    "type-daycare": EVENT_TYPE,
++    "type-vaccination": EVENT_TYPE,
++    "type-medicine": EVENT_TYPE,
++    "type-feeding": EVENT_TYPE,
++    "type-breastfeeding": EVENT_TYPE,
++    "type-bottle": EVENT_TYPE,
++    "type-solids": EVENT_TYPE,
++    "type-diaper": EVENT_TYPE,
++    "type-bath": EVENT_TYPE,
++    "type-tummy-time": EVENT_TYPE,
++    "type-woke-up": EVENT_TYPE,
++};
++
++/** A Lucide name as its PascalCase export: `calendar-days` → `CalendarDays`, `CircleIcon` → `Circle`. */
++export function lucideName(raw: string): string {
++    const name = /^[a-z0-9-]+$/.test(raw)
++        ? raw
++              .split("-")
++              .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
++              .join("")
++        : raw;
++    return name.length > 4 && name.endsWith("Icon") ? name.slice(0, -4) : name;
++}
++
++const useKey = (u: ReferenceUse): string =>
++    "logo" in u ? `logo:${u.logo}` : `${u.name}${u.filled ? " (filled)" : ""}`;
++
++/** The icons a drawing stands in for; none for an exempt drawing or one that replaces nothing. */
++export function referenceNames(icon: IconDef, folder: Folder): ReferenceUse[] {
++    const key = drawingKey(folder, icon.id);
++    if (key in FIT_EXEMPT) return [];
++    const note = /\(([^)]*)\)/.exec(icon.current)?.[1] ?? "";
++    const filled = /\b(fill-current|filled)\b/.test(note);
++    const uses: ReferenceUse[] = [];
++    for (const raw of icon.current.replace(/\([^)]*\)/g, "").split(",")) {
++        const token = raw.trim();
++        if (token === "none" || token.startsWith("emoji:") || token.startsWith("text:")) continue;
++        if (token.startsWith("lucide:"))
++            uses.push({ name: lucideName(token.slice("lucide:".length)), filled });
++        else if (token.startsWith("sf:") || token.startsWith("mdi:")) {
++            const stand = STAND_INS[token];
++            if (stand === undefined)
++                throw new Error(`${key}: no STAND_INS row for ${token}; add one (fit.ts)`);
++            uses.push({ name: stand.name, filled: filled || stand.filled === true });
++        } else if (folder === "taskflow" && LOGOS[icon.id] === token) uses.push({ logo: icon.id });
++        else throw new Error(`${key}: can't read "${token}" in current`);
++    }
++    if (REUSED.some(([f, id]) => f === folder && id === icon.id))
++        for (const u of LUCIDE[icon.id] ?? [])
++            for (const n of u.names) uses.push({ name: lucideName(n), filled });
++    return [...new Map(uses.map((u) => [useKey(u), u])).values()];
++}
++
++/** fit-references.json: the markup of every reference, written by fit-references.ts. */
++export interface FitReferences {
++    source: string;
++    /** Lucide PascalCase name → the inner markup of its 24-unit svg. */
++    lucide: Record<string, string>;
++    /** Agent logo Pen id → the logo as an svg with its own viewBox and paint. */
++    logos: Record<string, string>;
++}
++export const REFERENCES_PATH = join(import.meta.dir, "fit-references.json");
++let refs: FitReferences | undefined;
++const references = (): FitReferences =>
++    (refs ??= JSON.parse(readFileSync(REFERENCES_PATH, "utf8")) as FitReferences);
++
++/** A reference as markup for a 24-unit box, drawn in `ink`: the body measurement and the preview both use. */
++export function referenceSvg(use: ReferenceUse, ink: string): string {
++    if ("logo" in use) {
++        const svg = references().logos[use.logo];
++        if (svg === undefined)
++            throw new Error(`fit-references.json has no logo ${use.logo}; run fit-references.ts`);
++        return svg
++            .replace("<svg", `<svg x="0" y="0" width="24" height="24"`)
++            .replace(/(?<=\s)(fill|stroke)="(?!none")[^"]*"/g, `$1="${ink}"`);
++    }
++    const inner = references().lucide[use.name];
++    if (inner === undefined)
++        throw new Error(`fit-references.json has no ${use.name}; run fit-references.ts`);
++    return `<g fill="${use.filled ? ink : "none"}" stroke="${ink}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${inner.replaceAll("currentColor", ink)}</g>`;
++}
++
++// ---------- measuring ----------
++
++/** An ink box in icon units. */
++export interface Box {
++    x0: number;
++    y0: number;
++    x1: number;
++    y1: number;
++}
++const PAD = 2;
++const SPAN = 24 + 2 * PAD;
++const PX = 336;
++
++/**
++ * The ink box of a 24-unit body: rendered on a 336 px canvas padded 2 units each side (so ink past the box shows),
++ * ink = alpha > 64.
++ */
++export async function inkBox(body: string): Promise<Box> {
++    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${PX}" height="${PX}" viewBox="${-PAD} ${-PAD} ${SPAN} ${SPAN}">${body.replaceAll("currentColor", "#000")}</svg>`;
++    const { data, info } = await sharp(Buffer.from(svg), { density: 72 })
++        .ensureAlpha()
++        .raw()
++        .toBuffer({ resolveWithObject: true });
++    let x0 = Infinity,
++        y0 = Infinity,
++        x1 = -Infinity,
++        y1 = -Infinity;
++    for (let y = 0; y < info.height; y++)
++        for (let x = 0; x < info.width; x++)
++            if (data[(y * info.width + x) * info.channels + info.channels - 1]! > 64) {
++                if (x < x0) x0 = x;
++                if (x > x1) x1 = x;
++                if (y < y0) y0 = y;
++                if (y > y1) y1 = y;
++            }
++    if (x1 < 0) throw new Error("no ink");
++    const ux = SPAN / info.width,
++        uy = SPAN / info.height;
++    return {
++        x0: x0 * ux - PAD,
++        y0: y0 * uy - PAD,
++        x1: (x1 + 1) * ux - PAD,
++        y1: (y1 + 1) * uy - PAD,
++    };
++}
++
++/** The larger side of a box. */
++export const extent = (b: Box): number => Math.max(b.x1 - b.x0, b.y1 - b.y0);
++
++// ---------- fitting ----------
++
++/** Under this pen/reference ratio a drawing is scaled. */
++export const FIT_THRESHOLD = 0.95;
++/** Fitted ink stays inside [INNER_LO, INNER_HI] on both axes. */
++const INNER_LO = 0.75;
++const INNER_HI = 23.25;
++/** The largest scale the search looks at. */
++const SCALE_CAP = 8;
++
++export const needsFit = (ratio: number): boolean => ratio < FIT_THRESHOLD;
++const round2 = (n: number): number => Math.round(n * 100) / 100;
++const round3 = (n: number): number => Math.round(n * 1000) / 1000;
++/** Up to the next multiple of 0.01 (a value already on one stays). */
++const ceil2 = (n: number): number => Math.ceil(Math.round(n * 1e6) / 1e4) / 100;
++
++/** The transform a table entry stores: scale about `origin`, then translate. */
++export interface FitTransform {
++    scale: number;
++    origin?: P;
++    translate?: P;
++}
++/** The drawing with its fit applied: geometry scales and moves, every line width and the pen stay. */
++export function applyFit(art: Art, fit: FitTransform): Art {
++    const t = fit.translate ?? [0, 0];
++    if (fit.scale === 1 && t[0] === 0 && t[1] === 0) return art;
++    return mapArt(art, { s: fit.scale, o: fit.origin ?? [12, 12], t }, 1);
++}
++
++/**
++ * The shift that brings one axis of the ink inside [0.75, 23.25]: 0 when inside, the minimum rounded up to 0.01 when
++ * one side overflows, undefined when both do.
++ */
++export function shiftInto(lo: number, hi: number): number | undefined {
++    if (lo < INNER_LO && hi > INNER_HI) return undefined;
++    if (lo < INNER_LO) return ceil2(INNER_LO - lo);
++    if (hi > INNER_HI) return -ceil2(hi - INNER_HI);
++    return 0;
++}
++const inside = (b: Box): boolean =>
++    b.x0 >= INNER_LO && b.x1 <= INNER_HI && b.y0 >= INNER_LO && b.y1 <= INNER_HI;
++
++/** Measures the drawing at a scale and translate. */
++export type Measure = (scale: number, translate: P) => Promise<Box>;
++/** One scale the search tried: the translate it got, the ink it measured after it, and whether that fits. */
++export interface Candidate {
++    scale: number;
++    translate: P;
++    box: Box;
++    fits: boolean;
++}
++async function evaluate(measure: Measure, scale: number): Promise<Candidate> {
++    const first = await measure(scale, [0, 0]);
++    const tx = shiftInto(first.x0, first.x1),
++        ty = shiftInto(first.y0, first.y1);
++    if (tx === undefined || ty === undefined)
++        return { scale, translate: [0, 0], box: first, fits: false };
++    if (tx === 0 && ty === 0) return { scale, translate: [0, 0], box: first, fits: inside(first) };
++    const box = await measure(scale, [tx, ty]);
++    return { scale, translate: [tx, ty], box, fits: inside(box) };
++}
++
++/** What the search found, with every candidate it tried (keyed by scale × 1000) and the top of its range. */
++export interface FitSearch {
++    winner: Candidate;
++    boundsLimited: boolean;
++    /** The top of the scanned range, × 1000. */
++    hi: number;
++    tried: ReadonlyMap<number, Candidate>;
++}
++
++/**
++ * The one search `--write` and the guard share. Scales are multiples of 0.001; ink size is not monotonic in scale
++ * (render.ts resamples by segment length), so the scans are linear. Ascending from max(1.001, ref / pen) the first
++ * candidate that fits with ratio >= 1 wins; else descending from the top, the first that fits wins, bounds-limited.
++ */
++export async function searchFit(
++    label: string,
++    pen: number,
++    ref: number,
++    measure: Measure,
++): Promise<FitSearch> {
++    const tried = new Map<number, Candidate>();
++    const at = async (k: number): Promise<Candidate> => {
++        let c = tried.get(k);
++        if (c === undefined) {
++            c = await evaluate(measure, k / 1000);
++            tried.set(k, c);
++        }
++        return c;
++    };
++    let hi = Math.round(((1.1 * 22.5) / pen) * 1000);
++    while ((await at(hi)).fits) {
++        if (hi >= SCALE_CAP * 1000)
++            throw new Error(`${label}: still fits at scale ${SCALE_CAP.toString()}`);
++        hi = Math.min(SCALE_CAP * 1000, Math.round(hi * 1.5));
++    }
++    for (let k = Math.max(1001, Math.round((ref / pen) * 1000)); k <= hi; k++) {
++        const c = await at(k);
++        if (c.fits && extent(c.box) / ref >= 1)
++            return { winner: c, boundsLimited: false, hi, tried };
++    }
++    for (let k = hi; k >= 1001; k--) {
++        const c = await at(k);
++        if (c.fits) return { winner: c, boundsLimited: true, hi, tried };
++    }
++    throw new Error(`${label}: no scale in [1.001, ${(hi / 1000).toString()}] fits`);
++}
++
++/** One drawing's row in fit.generated.json. Ratios and `ref` are rounded to 0.001 for reading only. */
++export interface FitEntry extends FitTransform {
++    /** The largest reference extent, in icon units. */
++    ref: number;
++    ratioBefore: number;
++    ratioAfter: number;
++    /** No larger scale in range fits the box, so the ratio may stay under 1. */
++    boundsLimited?: true;
++}
++export interface FitTable {
++    sharp: string;
++    libvips: string;
++    entries: Record<string, FitEntry>;
++}
++export const TABLE_PATH = join(import.meta.dir, "fit.generated.json");
++export const RASTER_VERSIONS = { sharp: sharp.versions.sharp ?? "", libvips: sharp.versions.vips };
++
++/** The committed table, or undefined when there is none. */
++export function readFitTable(path: string = TABLE_PATH): FitTable | undefined {
++    try {
++        return JSON.parse(readFileSync(path, "utf8")) as FitTable;
++    } catch {
++        return undefined;
++    }
++}
++
++/** The Pen body export writes for a drawing with a fit applied. */
++const penBody = (icon: IconDef, fit: FitTransform): string =>
++    iconBody(applyFit(icon.draw(), fit), icon.id);
++
++/** A drawing's entry, and the search when it was scaled. */
++export interface Fitted {
++    entry: FitEntry;
++    search?: FitSearch;
++}
++/** Measures a drawing against its references and, when it is short, searches its fit. */
++export async function fitTransform(d: Drawing, uses: readonly ReferenceUse[]): Promise<Fitted> {
++    let ref = 0;
++    for (const u of uses) ref = Math.max(ref, extent(await refBox(u)));
++    const before = await inkBox(penBody(d.icon, { scale: 1 }));
++    const pen = extent(before);
++    const ratioBefore = pen / ref;
++    if (!needsFit(ratioBefore))
++        return {
++            entry: {
++                ref: round3(ref),
++                ratioBefore: round3(ratioBefore),
++                scale: 1,
++                ratioAfter: round3(ratioBefore),
++            },
++        };
++    const origin: P = [round2((before.x0 + before.x1) / 2), round2((before.y0 + before.y1) / 2)];
++    const search = await searchFit(d.key, pen, ref, (scale, translate) =>
++        inkBox(penBody(d.icon, { scale, origin, translate })),
++    );
++    const { winner } = search;
++    return {
++        entry: {
++            ref: round3(ref),
++            ratioBefore: round3(ratioBefore),
++            scale: winner.scale,
++            origin,
++            translate: winner.translate,
++            ratioAfter: round3(extent(winner.box) / ref),
++            ...(search.boundsLimited ? { boundsLimited: true as const } : {}),
++        },
++        search,
++    };
++}
++const refBoxes = new Map<string, Promise<Box>>();
++const refBox = (u: ReferenceUse): Promise<Box> => {
++    const key = useKey(u);
++    let box = refBoxes.get(key);
++    if (box === undefined) {
++        box = inkBox(referenceSvg(u, "#000"));
++        refBoxes.set(key, box);
++    }
++    return box;
++};
++
++/** Every drawing's entry, computed fresh; throws on a drawing with neither a reference nor an exemption. */
++export async function computeFitTable(): Promise<{
++    table: FitTable;
++    fitted: Map<string, Fitted>;
++}> {
++    const all = drawings();
++    for (const key of Object.keys(FIT_EXEMPT))
++        if (!all.some((d) => d.key === key))
++            throw new Error(`FIT_EXEMPT has ${key}, no such drawing`);
++    const todo = all.flatMap((d) => {
++        if (d.key in FIT_EXEMPT) return [];
++        const uses = referenceNames(d.icon, d.folder);
++        if (uses.length === 0)
++            throw new Error(`${d.key} replaces no icon: give it a current or a FIT_EXEMPT reason`);
++        return [{ d, uses }];
++    });
++    const fitted = new Map<string, Fitted>();
++    // a few drawings at a time: sharp renders on its own threads
++    let next = 0;
++    const worker = async (): Promise<void> => {
++        while (next < todo.length) {
++            const { d, uses } = todo[next++]!;
++            fitted.set(d.key, await fitTransform(d, uses));
++        }
++    };
++    await Promise.all(Array.from({ length: 8 }, worker));
++    const entries: Record<string, FitEntry> = {};
++    for (const key of [...fitted.keys()].sort()) entries[key] = fitted.get(key)!.entry;
++    return { table: { ...RASTER_VERSIONS, entries }, fitted };
++}
++
++/** The table as the file stores it: four-space JSON with each point on one line, as `bun fmt` writes it. */
++export const formatFitTable = (table: FitTable): string =>
++    `${JSON.stringify(table, null, 4).replace(/\[\s+(-?[\d.e-]+),\s+(-?[\d.e-]+)\s+\]/g, "[$1, $2]")}\n`;
++
++/** The keys whose entries differ between two tables, plus `+key`/`-key` for added and dropped ones. */
++export function tableDrift(want: FitTable, have: FitTable): string[] {
++    const out: string[] = [];
++    for (const key of Object.keys(want.entries))
++        if (!(key in have.entries)) out.push(`+${key}`);
++        else if (JSON.stringify(want.entries[key]) !== JSON.stringify(have.entries[key]))
++            out.push(key);
++    for (const key of Object.keys(have.entries)) if (!(key in want.entries)) out.push(`-${key}`);
++    return out;
++}
++
++/** Each drawing that has neither a table entry nor an exemption, or both; reads no pixels. */
++export function coverageGaps(table: FitTable): string[] {
++    const gaps: string[] = [];
++    const keys = new Set(drawings().map((d) => d.key));
++    for (const key of keys) {
++        const inTable = key in table.entries,
++            exempt = key in FIT_EXEMPT;
++        if (inTable === exempt)
++            gaps.push(
++                `${key} (${inTable ? "both table and FIT_EXEMPT" : "neither table nor FIT_EXEMPT"})`,
++            );
++    }
++    for (const key of Object.keys(table.entries))
++        if (!keys.has(key)) gaps.push(`${key} (no drawing)`);
++    return gaps.sort();
++}
++
++/** Why `--check` fails, or an empty list when the committed table is current. */
++export async function checkFitTable(): Promise<string[]> {
++    const have = readFitTable();
++    if (have === undefined) return ["fit.generated.json is missing"];
++    if (have.sharp !== RASTER_VERSIONS.sharp || have.libvips !== RASTER_VERSIONS.libvips)
++        return [
++            `the table was measured with sharp ${have.sharp} / libvips ${have.libvips}, this is sharp ${RASTER_VERSIONS.sharp} / libvips ${RASTER_VERSIONS.libvips}: rerun fit.ts --write and review the diff`,
++        ];
++    const { table } = await computeFitTable();
++    return tableDrift(table, have);
++}
++
++if (import.meta.main) {
++    if (process.argv.includes("--check")) {
++        const drift = await checkFitTable();
++        if (drift.length > 0) {
++            console.error(
++                `fit.generated.json is stale; run bun assets/baby-sleep-tracker/icons/source/fit.ts --write:\n${drift.join("\n")}`,
++            );
++            process.exit(1);
++        }
++        console.log("fit.generated.json matches the drawings.");
++    } else if (process.argv.includes("--write")) {
++        const { table } = await computeFitTable();
++        writeFileSync(TABLE_PATH, formatFitTable(table));
++        const scaled = Object.entries(table.entries).filter(([, e]) => e.scale !== 1);
++        console.log(
++            `wrote fit.generated.json: ${Object.keys(table.entries).length.toString()} entries, ${scaled.length.toString()} scaled`,
++        );
++    } else {
++        console.error("usage: fit.ts --write | --check");
++        process.exit(2);
++    }
++}
+diff --git a/assets/baby-sleep-tracker/icons/source/folders.ts b/assets/baby-sleep-tracker/icons/source/folders.ts
+new file mode 100644
+index 000000000..b23b520c7
+--- /dev/null
++++ b/assets/baby-sleep-tracker/icons/source/folders.ts
+@@ -0,0 +1,34 @@
++// The Pen icon folders: each output folder under the icons folder, with the groups exported into it. export.ts writes
++// them and fit.ts sizes them; both read this one registry.
++import { GROUPS, type Group, type IconDef, JOURNAL_GROUPS, ROOKSHADE_GROUPS } from "./art";
++import { TASKFLOW_GROUPS } from "./taskflow-art";
++
++/** An output folder, relative to the icons folder; "" is the top level. */
++export type Folder = "" | "rookshade" | "journal" | "taskflow";
++
++/** Each output folder with the groups exported into it. */
++export const FOLDERS: readonly (readonly [Folder, readonly Group[]])[] = [
++    ["", GROUPS],
++    ["rookshade", ROOKSHADE_GROUPS],
++    ["journal", JOURNAL_GROUPS],
++    ["taskflow", TASKFLOW_GROUPS],
++];
++
++/** A drawing's key in the fit table and `FIT_EXEMPT`: its SVG path under the icons folder, without `.svg`. */
++export const drawingKey = (folder: Folder, id: string): string =>
++    folder === "" ? id : `${folder}/${id}`;
++
++/** One drawing of the registry, with its folder and key. */
++export interface Drawing {
++    key: string;
++    folder: Folder;
++    icon: IconDef;
++}
++
++/** Every drawing of every folder, in registry order. */
++export const drawings = (): Drawing[] =>
++    FOLDERS.flatMap(([folder, groups]) =>
++        groups
++            .flatMap((g) => g.icons)
++            .map((icon) => ({ key: drawingKey(folder, icon.id), folder, icon })),
++    );
+diff --git a/assets/baby-sleep-tracker/icons/source/lucide-nodes.ts b/assets/baby-sleep-tracker/icons/source/lucide-nodes.ts
+new file mode 100644
+index 000000000..300c60e82
+--- /dev/null
++++ b/assets/baby-sleep-tracker/icons/source/lucide-nodes.ts
+@@ -0,0 +1,15 @@
++// Lucide's icon node arrays (`[tag, attrs][]`, as lucide-react and lucide-react-native ship them) as svg markup.
++
++/** A JS-camelCase attribute name in svg's kebab-case (`strokeWidth` → `stroke-width`); `viewBox` stays. */
++export const attrName = (k: string): string =>
++    k === "viewBox" ? k : k.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`);
++const attrs = (o: Record<string, unknown>): string =>
++    Object.entries(o)
++        .filter(([k]) => k !== "key")
++        .map(([k, v]) => ` ${attrName(k)}="${String(v)}"`)
++        .join("");
++
++/** The inner markup of a 24-unit Lucide svg from its node array. */
++export const nodesMarkup = (
++    nodes: readonly (readonly [string, Record<string, unknown>])[],
++): string => nodes.map(([tag, a]) => `<${tag}${attrs(a)}/>`).join("");
+diff --git a/assets/baby-sleep-tracker/icons/source/taskflow-preview.ts b/assets/baby-sleep-tracker/icons/source/taskflow-preview.ts
+index bb8061182..bda637f31 100644
+--- a/assets/baby-sleep-tracker/icons/source/taskflow-preview.ts
++++ b/assets/baby-sleep-tracker/icons/source/taskflow-preview.ts
+@@ -10,128 +10,11 @@ import { homedir } from "node:os";
+ import { dirname, join } from "node:path";
+ import { type Draw, type Group, GROUPS, type IconDef, JOURNAL_GROUPS } from "./art";
+ import { LIGHT_PEN_VARIANTS } from "./light-pens";
++import { attrName, nodesMarkup } from "./lucide-nodes";
+ import { ICON_PEN, iconBody, type Pen } from "./render";
+ import { TASKFLOW_CANDIDATES, TASKFLOW_GROUPS } from "./taskflow-art";
++import { LOGOS, LUCIDE, type LucideUse, REUSED, type Turn } from "./taskflow-uses";
+ 
+-type Turn = "up" | "down" | "left";
+-/** Lucide icons one Pen drawing replaces; the Pen sample beside them is drawn at `turn`. */
+-interface LucideUse {
+-    names: readonly string[];
+-    turn?: Turn;
+-}
+-const one = (...names: string[]): LucideUse[] => [{ names }];
+-
+-/** Every Pen id Taskflow draws, with the Lucide icons it replaces (plan index, "Pen ids"). */
+-const LUCIDE: Readonly<Record<string, readonly LucideUse[]>> = {
+-    // reused from the top level and journal/
+-    check: one("Check", "CheckIcon"),
+-    close: one("X", "XIcon"),
+-    chevron: [
+-        { names: ["ChevronRight", "ChevronRightIcon"] },
+-        { names: ["ChevronDown", "ChevronDownIcon"], turn: "down" },
+-        { names: ["ChevronUp", "ChevronUpIcon"], turn: "up" },
+-    ],
+-    arrow: [{ names: ["ArrowRight"] }, { names: ["ArrowLeft"], turn: "left" }],
+-    plus: one("Plus"),
+-    minus: one("Minus"),
+-    edit: one("Pencil"),
+-    more: one("Ellipsis", "MoreHorizontal"),
+-    settings: one("Settings2"),
+-    restart: one("RotateCw"),
+-    undo: one("Undo2"),
+-    info: one("Info"),
+-    help: one("CircleHelp"),
+-    warning: one("AlertTriangle"),
+-    "date-time": one("CalendarClock"),
+-    event: one("Zap"),
+-    notes: one("NotebookText"),
+-    journal: one("BookText"),
+-    play: one("Play"),
+-    pause: one("Pause"),
+-    delete: one("Trash2"),
+-    // new drawings in taskflow/
+-    archive: one("Archive"),
+-    unarchive: one("ArchiveRestore"),
+-    "arrow-down-to-line": one("ArrowDownToLine"),
+-    "arrow-up-from-line": one("ArrowUpFromLine"),
+-    bell: one("Bell"),
+-    "case-sensitive": one("CaseSensitive"),
+-    dot: one("CircleIcon"),
+-    columns: one("Columns2"),
+-    copy: one("Copy"),
+-    diff: one("Diff"),
+-    download: one("Download"),
+-    "external-link": one("ExternalLink"),
+-    eye: one("Eye"),
+-    "file-code": one("FileCode"),
+-    "file-plus": one("FilePlus"),
+-    "file-text": one("FileText"),
+-    filter: one("Filter"),
+-    "folder-open": one("FolderOpen"),
+-    "folder-plus": one("FolderPlus"),
+-    "folder-tree": one("FolderTree"),
+-    "git-branch": one("GitBranch"),
+-    "git-commit": one("GitCommitHorizontal"),
+-    "git-fork": one("GitFork"),
+-    "pull-request": one("GitPullRequestCreateArrow"),
+-    globe: one("Globe"),
+-    history: one("History"),
+-    palette: one("Palette"),
+-    "panel-right": one("PanelRight"),
+-    repeat: one("Repeat"),
+-    reset: one("RotateCcw"),
+-    search: one("Search"),
+-    server: one("Server"),
+-    "server-off": one("ServerOff"),
+-    "wifi-off": one("WifiOff"),
+-    skip: one("SkipForward"),
+-    stop: one("Square"),
+-    terminal: [{ names: ["Terminal"] }, { names: ["SquareTerminal"] }],
+-    workflow: one("Workflow"),
+-    "pin-off": one("Pin"),
+-    "pin-on": one("Pin"),
+-    spinner: one("Loader2"),
+-    maximize: one("Maximize2"),
+-    monitor: one("Monitor"),
+-    regex: one("Regex"),
+-    "whole-word": one("WholeWord"),
+-    replace: one("Replace"),
+-    "replace-all": one("ReplaceAll"),
+-};
+-/** Agent logo Pen ids and the Taskflow component each replaces. */
+-const LOGOS: Readonly<Record<string, string>> = {
+-    "agent-claude": "ClaudeIcon",
+-    "agent-codex": "CodexIcon",
+-    "agent-opencode": "OpenCodeIcon",
+-    "agent-antigravity": "AntigravityIcon",
+-    "agent-kimi": "KimiIcon",
+-    "agent-pi": "PiIcon",
+-};
+-/** Reused drawings, with the folder they come from. */
+-const REUSED: readonly (readonly [folder: "" | "journal", id: string])[] = [
+-    ...(
+-        [
+-            "check",
+-            "close",
+-            "chevron",
+-            "arrow",
+-            "plus",
+-            "minus",
+-            "edit",
+-            "more",
+-            "settings",
+-            "restart",
+-            "undo",
+-            "info",
+-            "help",
+-            "warning",
+-            "date-time",
+-            "notes",
+-            "event",
+-        ] as const
+-    ).map((id) => ["", id] as const),
+-    ...(["journal", "play", "pause", "delete"] as const).map((id) => ["journal", id] as const),
+-];
+ /** Ids Taskflow draws at 8–10 px today (every icon-2xs site, and the radio dot): shown at 8 and 10 px too. */
+ const TINY = new Set([
+     "stop",
+@@ -166,14 +49,6 @@ interface Baseline {
+ }
+ const BASELINE = join(import.meta.dir, "taskflow-baseline.json");
+ 
+-const attrName = (k: string): string =>
+-    k === "viewBox" ? k : k.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`);
+-const attrs = (o: Record<string, unknown>): string =>
+-    Object.entries(o)
+-        .filter(([k]) => k !== "key")
+-        .map(([k, v]) => ` ${attrName(k)}="${String(v)}"`)
+-        .join("");
+-
+ function captureBaseline(taskflow: string): Baseline {
+     const pkgJson = Bun.resolveSync("lucide-react/package.json", join(taskflow, "packages/ui"));
+     const pkg = JSON.parse(readFileSync(pkgJson, "utf8")) as { version: string; license: string };
+@@ -193,7 +68,7 @@ function captureBaseline(taskflow: string): Baseline {
+         const literal = /const __iconNode = (\[[\s\S]*?\]);\n/.exec(src)?.[1];
+         if (literal === undefined) throw new Error(`no __iconNode in ${files.get(name)!}`);
+         const nodes = new Function(`return ${literal}`)() as [string, Record<string, unknown>][];
+-        lucide[name] = nodes.map(([tag, a]) => `<${tag}${attrs(a)}/>`).join("");
++        lucide[name] = nodesMarkup(nodes);
+     }
+     const logos: Record<string, string> = {};
+     for (const [id, component] of Object.entries(LOGOS)) {
+diff --git a/assets/baby-sleep-tracker/icons/source/taskflow-uses.ts b/assets/baby-sleep-tracker/icons/source/taskflow-uses.ts
+new file mode 100644
+index 000000000..1289b22d7
+--- /dev/null
++++ b/assets/baby-sleep-tracker/icons/source/taskflow-uses.ts
+@@ -0,0 +1,123 @@
++// What Taskflow draws with the Pen set: the Lucide icons each Pen id replaces, the agent logos, and the drawings
++// Taskflow reuses from the top level and journal/. No side effects: taskflow-preview.ts lays these out, and fit.ts
++// reads them as references.
++
++export type Turn = "up" | "down" | "left";
++/** Lucide icons one Pen drawing replaces; the Pen sample beside them is drawn at `turn`. */
++export interface LucideUse {
++    names: readonly string[];
++    turn?: Turn;
++}
++const one = (...names: string[]): LucideUse[] => [{ names }];
++
++/** Every Pen id Taskflow draws, with the Lucide icons it replaces (plan index, "Pen ids"). */
++export const LUCIDE: Readonly<Record<string, readonly LucideUse[]>> = {
++    // reused from the top level and journal/
++    check: one("Check", "CheckIcon"),
++    close: one("X", "XIcon"),
++    chevron: [
++        { names: ["ChevronRight", "ChevronRightIcon"] },
++        { names: ["ChevronDown", "ChevronDownIcon"], turn: "down" },
++        { names: ["ChevronUp", "ChevronUpIcon"], turn: "up" },
++    ],
++    arrow: [{ names: ["ArrowRight"] }, { names: ["ArrowLeft"], turn: "left" }],
++    plus: one("Plus"),
++    minus: one("Minus"),
++    edit: one("Pencil"),
++    more: one("Ellipsis", "MoreHorizontal"),
++    settings: one("Settings2"),
++    restart: one("RotateCw"),
++    undo: one("Undo2"),
++    info: one("Info"),
++    help: one("CircleHelp"),
++    warning: one("AlertTriangle"),
++    "date-time": one("CalendarClock"),
++    event: one("Zap"),
++    notes: one("NotebookText"),
++    journal: one("BookText"),
++    play: one("Play"),
++    pause: one("Pause"),
++    delete: one("Trash2"),
++    // new drawings in taskflow/
++    archive: one("Archive"),
++    unarchive: one("ArchiveRestore"),
++    "arrow-down-to-line": one("ArrowDownToLine"),
++    "arrow-up-from-line": one("ArrowUpFromLine"),
++    bell: one("Bell"),
++    "case-sensitive": one("CaseSensitive"),
++    dot: one("CircleIcon"),
++    columns: one("Columns2"),
++    copy: one("Copy"),
++    diff: one("Diff"),
++    download: one("Download"),
++    "external-link": one("ExternalLink"),
++    eye: one("Eye"),
++    "file-code": one("FileCode"),
++    "file-plus": one("FilePlus"),
++    "file-text": one("FileText"),
++    filter: one("Filter"),
++    "folder-open": one("FolderOpen"),
++    "folder-plus": one("FolderPlus"),
++    "folder-tree": one("FolderTree"),
++    "git-branch": one("GitBranch"),
++    "git-commit": one("GitCommitHorizontal"),
++    "git-fork": one("GitFork"),
++    "pull-request": one("GitPullRequestCreateArrow"),
++    globe: one("Globe"),
++    history: one("History"),
++    palette: one("Palette"),
++    "panel-right": one("PanelRight"),
++    repeat: one("Repeat"),
++    reset: one("RotateCcw"),
++    search: one("Search"),
++    server: one("Server"),
++    "server-off": one("ServerOff"),
++    "wifi-off": one("WifiOff"),
++    skip: one("SkipForward"),
++    stop: one("Square"),
++    terminal: [{ names: ["Terminal"] }, { names: ["SquareTerminal"] }],
++    workflow: one("Workflow"),
++    "pin-off": one("Pin"),
++    "pin-on": one("Pin"),
++    spinner: one("Loader2"),
++    maximize: one("Maximize2"),
++    monitor: one("Monitor"),
++    regex: one("Regex"),
++    "whole-word": one("WholeWord"),
++    replace: one("Replace"),
++    "replace-all": one("ReplaceAll"),
++};
++/** Agent logo Pen ids and the Taskflow component each replaces. */
++export const LOGOS: Readonly<Record<string, string>> = {
++    "agent-claude": "ClaudeIcon",
++    "agent-codex": "CodexIcon",
++    "agent-opencode": "OpenCodeIcon",
++    "agent-antigravity": "AntigravityIcon",
++    "agent-kimi": "KimiIcon",
++    "agent-pi": "PiIcon",
++};
++/** Reused drawings, with the folder they come from. */
++export const REUSED: readonly (readonly [folder: "" | "journal", id: string])[] = [
++    ...(
++        [
++            "check",
++            "close",
++            "chevron",
++            "arrow",
++            "plus",
++            "minus",
++            "edit",
++            "more",
++            "settings",
++            "restart",
++            "undo",
++            "info",
++            "help",
++            "warning",
++            "date-time",
++            "notes",
++            "event",
++        ] as const
++    ).map((id) => ["", id] as const),
++    ...(["journal", "play", "pause", "delete"] as const).map((id) => ["journal", id] as const),
++];
+diff --git a/assets/baby-sleep-tracker/icons/source/tsconfig.json b/assets/baby-sleep-tracker/icons/source/tsconfig.json
+index b55fd55f3..ca4ea6305 100644
+--- a/assets/baby-sleep-tracker/icons/source/tsconfig.json
++++ b/assets/baby-sleep-tracker/icons/source/tsconfig.json
+@@ -1,9 +1,21 @@
+ {
+-    // The root typecheck:assets script checks the export and preview entry points, light-pens.ts and taskflow-app-icon.ts,
+-    // and art.ts, geom.ts, render.ts and mark.ts through them. The other sketches here (app-icon, splash) stay outside it.
++    // The root typecheck:assets script checks the export, fit and preview entry points, light-pens.ts and
++    // taskflow-app-icon.ts, and the modules they import (art, geom, render, mark, folders, taskflow-uses, lucide-nodes)
++    // through them. The other sketches here (app-icon, splash) stay outside it.
+     "extends": "../../../../tsconfig.base.json",
+     "compilerOptions": {
+         "types": ["bun"]
+     },
+-    "files": ["export.ts", "preview.ts", "light-pens.ts", "taskflow-art.ts", "taskflow-preview.ts", "taskflow-app-icon.ts"]
++    "files": [
++        "export.ts",
++        "fit.ts",
++        "fit-references.ts",
++        "fit-preview.ts",
++        "preview.ts",
++        "light-pens.ts",
++        "taskflow-art.ts",
++        "taskflow-uses.ts",
++        "taskflow-preview.ts",
++        "taskflow-app-icon.ts"
++    ]
+ }
+diff --git a/docs/design/pen-icon-fit-changes.md b/docs/design/pen-icon-fit-changes.md
+new file mode 100644
+index 000000000..2381c7f72
+--- /dev/null
++++ b/docs/design/pen-icon-fit-changes.md
+@@ -0,0 +1,234 @@
++# Pen icon fit: what changes where
++
++Section 1 of the Pen icon fit (plan in Taskflow: `docs/superpowers/plans/2026-12-03-pen-icon-fit.md`). The fit step (`assets/baby-sleep-tracker/icons/README.md`, "Size rule") scales 71 drawings so each is at least as large as the icon it replaces; this lists, per consumer, each changed drawing, where it shows, and its ratio to its reference before → after (extent of the Pen ink over the reference's). Base: `013d7014a`. Section 2 captures the places marked **capture**; Section 3 adopts with the recipe in `03-adopt.md`, copying each app copy from the master named here.
++
++Ids are master paths under `assets/baby-sleep-tracker/icons/` without `.svg`. Bounds-limited: no larger scale fits the 24-unit box, so the ratio stays under 1 (agent logos whose reference is full-bleed).
++
++## Every changed drawing
++
++| Id | Scale | Ratio | Where (its `use` in `source/`) |
++|---|---|---|---|
++| `taskflow/dot` | 2.491 | 0.402 → 1 | dropdown-menu |
++| `edit` | 1.433 | 0.727 → 1.004 | Edit a record |
++| `journal/play` | 1.395 | 0.717 → 1 | Media tiles, viewer, player, recorder |
++| `journal/pause` | 1.338 | 0.754 → 1 | Player, recorder |
++| `journal/quote` | 1.273 | 0.804 → 1 | Editor toolbar |
++| `taskflow/skip` | 1.239 | 0.829 → 1 | FlowPanel |
++| `journal/tag` | 1.233 | 0.83 → 1 | Editor toolbar, tag chips |
++| `journal/locate` | 1.232 | 0.83 → 1.004 | Place picker |
++| `taskflow/stop` | 1.202 | 0.846 → 1 | FlowPanel |
++| `journal/audio` | 1.2 | 0.833 → 1.008 | Editor toolbar, recordings tray, attachment sheet |
++| `journal/sound-on` | 1.198 | 0.837 → 1 | Feed video, media edit |
++| `journal/grip` | 1.187 | 0.843 → 1 | Gallery scrubber, recordings reorder |
++| `taskflow/filter` | 1.187 | 0.86 → 1.004 | SearchPanel |
++| `taskflow/copy` | 1.18 | 0.864 → 1 | CodeBlock, FileContextMenu, copy-button |
++| `taskflow/repeat` | 1.179 | 0.848 → 1 | FlowManagementDialog, FlowPanel |
++| `taskflow/server` | 1.178 | 0.864 → 1 | DevServerPopover |
++| `journal/processing` | 1.158 | 0.886 → 1 | Gallery tile while media imports |
++| `rookshade/exit` | 1.154 | 0.875 → 1 | Labyrinth exit ring |
++| `taskflow/case-sensitive` | 1.145 | 0.883 → 1 | SearchPanel |
++| `journal/photos` | 1.132 | 0.898 → 1 | Gallery tab, More popover, empty Gallery |
++| `share-ios` | 1.129 | 0.898 → 1 | Header share button on iOS |
++| `taskflow/archive` | 1.129 | 0.89 → 1 | ProjectGroup, TaskCard, TaskHeader |
++| `taskflow/agent-codex` | 1.128 | 0.84 → 0.938 (bounds-limited) | tab-constants (agent tabs and menus) |
++| `taskflow/pull-request` | 1.122 | 0.898 → 1.004 | TaskHeader |
++| `journal/contrast` | 1.12 | 0.902 → 1 | Adjust dial |
++| `taskflow/server-off` | 1.12 | 0.905 → 1.004 | OfflineIndicator |
++| `taskflow/diff` | 1.12 | 0.908 → 1.008 | TaskHeader |
++| `journal/sound-off` | 1.117 | 0.902 → 1 | Feed video, media edit, audio row |
++| `taskflow/regex` | 1.115 | 0.902 → 1 | SearchPanel |
++| `calendar` | 1.112 | 0.913 → 1.004 | Timeline tab; date picker |
++| `journal/delete` | 1.112 | 0.909 → 1 | Media edit |
++| `taskflow/unarchive` | 1.111 | 0.909 → 1.004 | ArchivedTaskView, ProjectGroup, TaskCard, TaskHeader |
++| `journal/caption` | 1.11 | 0.913 → 1 | Attachment strip caption mark |
++| `journal/photo-missing` | 1.105 | 0.913 → 1 | Tiles, viewer, profile header, cover |
++| `taskflow/wifi-off` | 1.105 | 0.905 → 1 | OfflineIndicator |
++| `taskflow/folder-open` | 1.104 | 0.917 → 1 | FileContextMenu, FlowInputDialog, MissingLocationDialog, NewProjectDialog, WikiPanel |
++| `more` | 1.102 | 0.907 → 1 | Table row actions |
++| `journal/sparkles` | 1.1 | 0.909 → 1 | Auto adjust pill, editor suggestion |
++| `taskflow/palette` | 1.1 | 0.92 → 1 | SidebarToolbar |
++| `journal/mic` | 1.098 | 0.913 → 1 | Editor toolbar |
++| `taskflow/arrow-up-from-line` | 1.098 | 0.933 → 1.004 | TaskHeader |
++| `taskflow/globe` | 1.098 | 0.92 → 1 | AgentDropdownMenu |
++| `journal/flip` | 1.091 | 0.92 → 1 | Media edit bar |
++| `journal/highlights` | 1.091 | 0.925 → 1 | Adjust dial |
++| `rookshade/goal` | 1.09 | 0.924 → 1 | Spy chess target ring |
++| `notes` | 1.088 | 0.92 → 1 | Notes tab; note rows and chart markers |
++| `taskflow/folder-plus` | 1.088 | 0.932 → 1 | FileContextMenu, TaskSidebar |
++| `journal/record` | 1.086 | 0.928 → 1 | Recorder |
++| `journal/journal` | 1.085 | 0.924 → 1 | Feed tab, More popover, empty Feed, share dialog |
++| `journal/warmth` | 1.085 | 0.928 → 1 | Adjust dial |
++| `taskflow/agent-kimi` | 1.085 | 0.913 → 0.978 (bounds-limited) | tab-constants (agent tabs and menus) |
++| `success` | 1.083 | 0.932 → 1 | Toast |
++| `star-on` | 1.082 | 0.924 → 1.008 | Trends card, starred |
++| `error` | 1.081 | 0.928 → 1 | Toast |
++| `time` | 1.08 | 0.936 → 1.004 | Time picker |
++| `trends` | 1.079 | 0.933 → 1 | Trends tab |
++| `taskflow/external-link` | 1.079 | 0.933 → 1 | BrowserPane, FileContextMenu, HostedBrowserPane, MarkdownToolbar, WikiPanel |
++| `taskflow/pin-on` | 1.078 | 0.932 → 1.004 | TaskCard, TaskHeader |
++| `taskflow/bell` | 1.076 | 0.936 → 1 | TaskSidebar |
++| `taskflow/pin-off` | 1.076 | 0.939 → 1.008 | TaskCard, TaskHeader |
++| `journal/more-circle` | 1.074 | 0.936 → 1 | More tab |
++| `taskflow/agent-opencode` | 1.072 | 0.878 → 0.938 (bounds-limited) | tab-constants (agent tabs and menus) |
++| `info` | 1.071 | 0.936 → 1 | Toast |
++| `taskflow/arrow-down-to-line` | 1.071 | 0.946 → 1.004 | TaskHeader, UpdateDialog |
++| `taskflow/whole-word` | 1.069 | 0.939 → 1 | SearchPanel |
++| `taskflow/search` | 1.067 | 0.938 → 1 | TaskHeader |
++| `share-android` | 1.062 | 0.943 → 1 | Header share button on Android |
++| `taskflow/file-code` | 1.062 | 0.943 → 1 | EditedFilesList |
++| `help` | 1.061 | 0.947 → 1 | Help buttons in headers and the Full reset row |
++| `taskflow/file-text` | 1.059 | 0.947 → 1 | FileContextMenu, WikiTree |
++| `check` | 1.058 | 0.949 → 1.005 | Sheet header Done; selected list row |
++
++Unchanged at 0.95 or more, so never touched even where the ink crosses the box: the other 49 referenced drawings (see `fit.generated.json`). Exempt (no reference): `link`, `qr` and the 14 `type-*` event marks.
++
++## `packages/pen-icons` users
++
++One module per drawing (`@mobile-apps/pen-icons/icons/<id>`); regenerated in this commit. Changed modules nothing in BearingKind imports: the `taskflow/` ones (Taskflow copies them, below) and `share-ios`, `share-android`, `success`, `error`, `info`, `star-on` (Baby Sleep Tracker draws its own copies; `success`, `error`, `info` also reach apps through `penUIIcons`).
++
++### Journal (`packages/journal-app`)
++
++iOS simulator, **capture** each place (Section 2, Task 3).
++
++| Id | Ratio | Files (under `packages/journal-app/src/`) |
++|---|---|---|
++| `calendar` | 0.913 → 1.004 | `screens/editor.tsx` |
++| `check` | 0.949 → 1.005 | `components/EditorHeaderActions.tsx`, `components/MoreMenuOverlay.tsx`, `components/SheetScaffold.tsx`, `gallery/GalleryTile.tsx` |
++| `edit` | 0.727 → 1.004 | `components/AttachmentStrip.tsx`, `screens/attachment-sheet.tsx`, `share-journal-dialog.tsx` |
++| `more` | 0.907 → 1 | `components/ViewHeaderMenu.tsx` |
++| `help` | 0.947 → 1 | `components/HelpButton.tsx` |
++| `time` | 0.936 → 1.004 | `screens/editor.tsx` |
++| `journal/journal` | 0.924 → 1 | `screens/home.tsx`, `share-journal-dialog.tsx`, `views/registry.ts` |
++| `journal/photos` | 0.898 → 1 | `gallery/GalleryGrid.tsx`, `share-journal-dialog.tsx`, `views/registry.ts` |
++| `journal/mic` | 0.913 → 1 | `components/EditorToolbar.tsx` |
++| `journal/audio` | 0.833 → 1.008 | `audio/EditorRecordings.tsx`, `components/EditorToolbar.tsx`, `screens/attachment-sheet.tsx` |
++| `journal/tag` | 0.83 → 1 | `components/EditorToolbar.tsx`, `screens/editor.tsx` |
++| `journal/quote` | 0.804 → 1 | `components/EditorToolbar.tsx` |
++| `journal/locate` | 0.83 → 1.004 | `screens/place-picker.tsx` |
++| `journal/caption` | 0.913 → 1 | `components/AttachmentStrip.tsx` |
++| `journal/sparkles` | 0.909 → 1 | `editing/adjust-panel.tsx`, `screens/editor.tsx` |
++| `journal/play` | 0.717 → 1 | `audio/RecorderSheet.tsx`, `audio/use-playback-control.tsx`, `components/MediaTile.tsx`, `components/MediaViewer.tsx`, `editing/edited-video.tsx` |
++| `journal/pause` | 0.754 → 1 | `audio/RecorderSheet.tsx`, `audio/use-playback-control.tsx`, `editing/edited-video.tsx` |
++| `journal/sound-on` | 0.837 → 1 | `feed/FeedMedia.tsx`, `screens/media-edit.tsx` |
++| `journal/sound-off` | 0.902 → 1 | `audio/AudioRow.tsx`, `feed/FeedMedia.tsx`, `screens/media-edit.tsx` |
++| `journal/photo-missing` | 0.913 → 1 | `components/MediaTile.tsx`, `feed/ProfileHeader.tsx`, `gallery/GalleryTile.tsx`, `screens/journal-settings.tsx` |
++| `journal/record` | 0.928 → 1 | `audio/RecorderSheet.tsx` |
++| `journal/processing` | 0.886 → 1 | `gallery/GalleryTile.tsx` |
++| `journal/grip` | 0.843 → 1 | `audio/EditorRecordings.tsx`, `gallery/GalleryScrubber.tsx` |
++| `journal/flip` | 0.92 → 1 | `screens/media-edit.tsx` |
++| `journal/delete` | 0.909 → 1 | `screens/media-edit.tsx` |
++| `journal/contrast` | 0.902 → 1 | `editing/adjust-panel.tsx` |
++| `journal/highlights` | 0.925 → 1 | `editing/adjust-panel.tsx` |
++| `journal/warmth` | 0.928 → 1 | `editing/adjust-panel.tsx` |
++
++`penUIIcons` (the `packages/ui` icon set, through `packages/journal-app/src/ui.tsx`): `calendar`, `check`, `more`, `success`, `error`, `info`, `time` changed; they show wherever a `packages/ui` component draws them (date and time fields, menus, toasts, alerts). **capture** the ones the Journal places above reach (editor date/time fields, toasts).
++
++Tab bar PNGs (`packages/journal-app/scripts/generate-tab-icons.ts`, 25 pt @1–3×): `journal/journal`, `journal/photos`, `journal/more-circle` change; `plus` does not. Regenerated in Section 3 in the `journal/` clone; **capture** the tab bar.
++
++### Website (`web/bearingkind`)
++
++| Slice | Changed ids | Capture |
++|---|---|---|
++| `baby-sleep-tracker` | `notes` (0.92 → 1), `calendar` (0.913 → 1.004), `trends` (0.933 → 1), `edit` (0.727 → 1.004) | **capture** |
++| `journal` | `more` (0.907 → 1) | **capture** |
++| `rookshade` | `help` (0.947 → 1) | **capture** |
++
++### ui-showcase (`apps/ui-showcase`)
++
++- `src/components/icon-set/pen-sources.ts` (hand copy of `chevron`, `check`, `close`, `undo`): `check` recopied in this commit, the rest unchanged. **capture** the icon-set screen.
++- `src/app/(tabs)/(components)/forms.tsx` draws `penUIIcons`: `calendar`, `check`, `more`, `success`, `error`, `info`, `time`. **capture** the forms screen (web; anything web can't render is named at gate 2).
++
++### `penUIIcons` users
++
++Changed: `calendar`, `check`, `more`, `success`, `error`, `info`, `time`. Users: `apps/baby-sleep-tracker/src/components/pen-ui-icons.tsx`, `apps/baby-sleep-tracker/src/ui.tsx`, `apps/ui-showcase/src/app/(tabs)/(components)/forms.tsx`, `packages/journal-app/src/components/EntryTrashMessage.tsx`, `packages/journal-app/src/screens/sync-consent.tsx`, `packages/journal-app/src/ui.tsx`. Covered by the per-app captures above and below.
++
++## Baby Sleep Tracker (`apps/baby-sleep-tracker/src/assets/icons`)
++
++Every copy matches a master at the base byte for byte (none unmatched). Changed copies, each copied from its master in Section 3:
++
++| Copy | Master | Ratio | Where |
++|---|---|---|---|
++| `calendar.svg` | `assets/baby-sleep-tracker/icons/calendar.svg` | 0.913 → 1.004 | Timeline tab; date picker |
++| `check.svg` | `assets/baby-sleep-tracker/icons/check.svg` | 0.949 → 1.005 | Sheet header Done; selected list row |
++| `edit.svg` | `assets/baby-sleep-tracker/icons/edit.svg` | 0.727 → 1.004 | Edit a record |
++| `error.svg` | `assets/baby-sleep-tracker/icons/error.svg` | 0.928 → 1 | Toast |
++| `help.svg` | `assets/baby-sleep-tracker/icons/help.svg` | 0.947 → 1 | Help buttons in headers and the Full reset row |
++| `info.svg` | `assets/baby-sleep-tracker/icons/info.svg` | 0.936 → 1 | Toast |
++| `more.svg` | `assets/baby-sleep-tracker/icons/more.svg` | 0.907 → 1 | Table row actions |
++| `notes.svg` | `assets/baby-sleep-tracker/icons/notes.svg` | 0.92 → 1 | Notes tab; note rows and chart markers |
++| `share-android.svg` | `assets/baby-sleep-tracker/icons/share-android.svg` | 0.943 → 1 | Header share button on Android |
++| `share-ios.svg` | `assets/baby-sleep-tracker/icons/share-ios.svg` | 0.898 → 1 | Header share button on iOS |
++| `star-on.svg` | `assets/baby-sleep-tracker/icons/star-on.svg` | 0.924 → 1.008 | Trends card, starred |
++| `success.svg` | `assets/baby-sleep-tracker/icons/success.svg` | 0.932 → 1 | Toast |
++| `time.svg` | `assets/baby-sleep-tracker/icons/time.svg` | 0.936 → 1.004 | Time picker |
++| `trends.svg` | `assets/baby-sleep-tracker/icons/trends.svg` | 0.933 → 1 | Trends tab |
++
++Tab bar PNGs (`scripts/generate-pen-icons.ts`, 25 pt @1–3×): `notes`, `calendar`, `trends` change; `sun`, `day-sleep`, `night-sleep`, `settings` do not. Watch PNGs (`type-*`, 20 pt @2–3×): none change (all exempt).
++
++Capture (Section 2, Task 2): the visual-review gallery scenarios that show a changed id (`en`, `ios-compact`; `share-android` is Android only, so `android-default` for the share sheet), the dev screen `src/app/dev/pen-icons.tsx`, and the tab bar.
++
++## Rookshade (`apps/rookshade/src/assets/icons`)
++
++| Copy | Master | Ratio | Where |
++|---|---|---|---|
++| `calendar.svg` | `assets/baby-sleep-tracker/icons/calendar.svg` | 0.913 → 1.004 | `packages/ui` date fields (through `src/components/pen-icon.tsx`) |
++| `check.svg` | `assets/baby-sleep-tracker/icons/check.svg` | 0.949 → 1.005 | solved marks: `app/labyrinth/index.tsx`, `app/puzzles/packs/[packId]/index.tsx`; `packages/ui` selected rows |
++| `error.svg` | `assets/baby-sleep-tracker/icons/error.svg` | 0.928 → 1 | `packages/ui` toasts |
++| `exit.svg` | `assets/baby-sleep-tracker/icons/rookshade/exit.svg` | 0.875 → 1 | Labyrinth exit ring (`components/GoalRing.tsx`) |
++| `goal.svg` | `assets/baby-sleep-tracker/icons/rookshade/goal.svg` | 0.924 → 1 | Spy chess target ring (`components/GoalRing.tsx`) |
++| `help.svg` | `assets/baby-sleep-tracker/icons/help.svg` | 0.947 → 1 | game header help button (`components/GameScreenFrame.tsx`) |
++| `info.svg` | `assets/baby-sleep-tracker/icons/info.svg` | 0.936 → 1 | `packages/ui` toasts |
++| `more.svg` | `assets/baby-sleep-tracker/icons/more.svg` | 0.907 → 1 | `packages/ui` row menus |
++| `success.svg` | `assets/baby-sleep-tracker/icons/success.svg` | 0.932 → 1 | `packages/ui` toasts |
++| `time.svg` | `assets/baby-sleep-tracker/icons/time.svg` | 0.936 → 1.004 | `packages/ui` time fields (through `src/components/pen-icon.tsx`) |
++
++Paths under `apps/rookshade/src/`. Every copy matches a master at the base; `apps/rookshade/scripts/generate-pen-icons.ts` turns the copies into `src/components/pen-icons/sources.generated.ts`, and `src/pen-icons.test.ts` compares the copies with the masters. **capture** the board rings, the solved marks, the game header and a toast.
++
++## Taskflow (`scripts/pen-icons/manifest.ts`, Taskflow repo)
++
++Taskflow copies the masters into `packages/ui/src/components/pen-icons/sources.generated.ts` (`bun scripts/sync-pen-icons.ts`). 42 of its 74 drawings change. Call sites are the `packages/ui` components that draw the id.
++
++| Id | Ratio | Call sites | Capture |
++|---|---|---|---|
++| `check` | 0.949 → 1.005 | FlowPanel, CodeBlock, UpdateDialog, copy-button, dropdown-menu, select | **capture** |
++| `edit` | 0.727 → 1.004 | FileContextMenu, MarkdownToolbar, MarkdownInputHelper | **capture** |
++| `help` | 0.947 → 1 | expandable-textarea | **capture** |
++| `info` | 0.936 → 1 | ActionEditor, DefaultsSection, GeneralSection, SettingRow, NewTaskDialog | **capture** |
++| `journal/delete` | 0.909 → 1 | ThemeCard, AttributesSection, FileContextMenu, ScheduleForm, ScheduleManagementDialog, AgentAccountsSection, ProjectGroup, TaskCard, TaskHeader | **capture** |
++| `journal/journal` | 0.924 → 1 | TaskHeader | **capture** |
++| `journal/pause` | 0.754 → 1 | FlowPanel | **capture** |
++| `journal/play` | 0.717 → 1 | FlowPanel, ScheduleManagementDialog, ProjectGroup, TaskCard, AgentDropdownMenu, AgentOptionsPanel | **capture** |
++| `more` | 0.907 → 1 | WikiPanel, ScheduleManagementDialog, TaskHeader | **capture** |
++| `notes` | 0.92 → 1 | TaskHeader | **capture** |
++| `taskflow/agent-codex` | 0.84 → 0.938 (bounds-limited) | CodexIcon | **capture** if the sandbox lists the agent |
++| `taskflow/agent-kimi` | 0.913 → 0.978 (bounds-limited) | KimiIcon | **capture** if the sandbox lists the agent |
++| `taskflow/agent-opencode` | 0.878 → 0.938 (bounds-limited) | OpenCodeIcon | **capture** if the sandbox lists the agent |
++| `taskflow/archive` | 0.89 → 1 | ProjectGroup, TaskCard, TaskHeader | **capture** |
++| `taskflow/arrow-down-to-line` | 0.946 → 1.004 | UpdateDialog, TaskHeader | **capture** |
++| `taskflow/arrow-up-from-line` | 0.933 → 1.004 | TaskHeader | **capture** |
++| `taskflow/bell` | 0.936 → 1 | TaskSidebar | **capture** |
++| `taskflow/case-sensitive` | 0.883 → 1 | SearchPanel | **capture** |
++| `taskflow/copy` | 0.864 → 1 | FileContextMenu, CodeBlock, copy-button | **capture** |
++| `taskflow/diff` | 0.908 → 1.008 | TaskHeader | **capture** |
++| `taskflow/dot` | 0.402 → 1 | dropdown-menu | no: the radio item of `dropdown-menu`; no menu in the app uses one (Taskflow TSK-7 handoff) |
++| `taskflow/external-link` | 0.933 → 1 | FileContextMenu, WikiPanel, BrowserPane, HostedBrowserPane, MarkdownToolbar | **capture** |
++| `taskflow/file-code` | 0.943 → 1 | EditedFilesList | **capture** |
++| `taskflow/file-text` | 0.947 → 1 | FileContextMenu, WikiTree | **capture** |
++| `taskflow/filter` | 0.86 → 1.004 | SearchPanel | **capture** |
++| `taskflow/folder-open` | 0.917 → 1 | FlowInputDialog, FileContextMenu, WikiPanel, MissingLocationDialog, NewProjectDialog | **capture** |
++| `taskflow/folder-plus` | 0.932 → 1 | FileContextMenu, TaskSidebar | **capture** |
++| `taskflow/globe` | 0.92 → 1 | AgentDropdownMenu | **capture** |
++| `taskflow/palette` | 0.92 → 1 | SidebarToolbar | **capture** |
++| `taskflow/pin-off` | 0.939 → 1.008 | TaskCard, TaskHeader | **capture** |
++| `taskflow/pin-on` | 0.932 → 1.004 | TaskCard, TaskHeader | **capture** |
++| `taskflow/pull-request` | 0.898 → 1.004 | TaskHeader | **capture** if the sandbox project has a GitHub remote; TSK-7 could not |
++| `taskflow/regex` | 0.902 → 1 | SearchPanel | **capture** |
++| `taskflow/repeat` | 0.848 → 1 | FlowManagementDialog, FlowPanel | **capture** |
++| `taskflow/search` | 0.938 → 1 | TaskHeader | **capture** |
++| `taskflow/server` | 0.864 → 1 | DevServerPopover | **capture** |
++| `taskflow/server-off` | 0.905 → 1.004 | OfflineIndicator | **capture** if a remote machine can be shown offline; TSK-7 could not |
++| `taskflow/skip` | 0.829 → 1 | FlowPanel | **capture** |
++| `taskflow/stop` | 0.846 → 1 | FlowPanel | **capture** |
++| `taskflow/unarchive` | 0.909 → 1.004 | ProjectGroup, TaskCard, ArchivedTaskView, TaskHeader | **capture** |
++| `taskflow/whole-word` | 0.939 → 1 | SearchPanel | **capture** |
++| `taskflow/wifi-off` | 0.905 → 1 | OfflineIndicator | **capture** if a remote machine can be shown offline; TSK-7 could not |
+diff --git a/packages/pen-icons/src/fit-rule.test.ts b/packages/pen-icons/src/fit-rule.test.ts
+new file mode 100644
+index 000000000..a133bd6f9
+--- /dev/null
++++ b/packages/pen-icons/src/fit-rule.test.ts
+@@ -0,0 +1,252 @@
++import { describe, expect, test } from "bun:test";
++import { readFileSync } from "node:fs";
++import { join } from "node:path";
++import type { IconDef } from "../../../assets/baby-sleep-tracker/icons/source/art";
++import {
++    applyFit,
++    type Box,
++    FIT_EXEMPT,
++    fitTransform,
++    inkBox,
++    lucideName,
++    type Measure,
++    needsFit,
++    readFitTable,
++    referenceNames,
++    referenceSvg,
++    searchFit,
++    shiftInto,
++} from "../../../assets/baby-sleep-tracker/icons/source/fit";
++import { drawings, type Folder } from "../../../assets/baby-sleep-tracker/icons/source/folders";
++import type { Art } from "../../../assets/baby-sleep-tracker/icons/source/geom";
++import { iconBody, iconFile } from "../../../assets/baby-sleep-tracker/icons/source/render";
++import { LUCIDE } from "../../../assets/baby-sleep-tracker/icons/source/taskflow-uses";
++
++const ICONS = join(import.meta.dir, "../../../assets/baby-sleep-tracker/icons");
++
++const fake = (id: string, current: string): IconDef => ({
++    id,
++    name: id,
++    use: "test",
++    current,
++    draw: () => ({}),
++});
++const drawing = (key: string) => {
++    const d = drawings().find((x) => x.key === key);
++    if (d === undefined) throw new Error(`no drawing ${key}`);
++    return d;
++};
++const refsOf = (key: string) => {
++    const d = drawing(key);
++    return referenceNames(d.icon, d.folder);
++};
++const names = (current: string, folder: Folder = "taskflow") =>
++    referenceNames(fake("not-reused", current), folder);
++
++describe("referenceNames", () => {
++    test("reads lucide names and the fill note", () => {
++        expect(names("lucide:Pin (pinned, fill-current)")).toEqual([{ name: "Pin", filled: true }]);
++        expect(names("lucide:Pin (not pinned)")).toEqual([{ name: "Pin", filled: false }]);
++        expect(names("lucide:Circle (filled)", "journal")).toEqual([
++            { name: "Circle", filled: true },
++        ]);
++        expect(names("lucide:CircleIcon (radio, fill-current)")).toEqual([
++            { name: "Circle", filled: true },
++        ]);
++        expect(names("lucide:Terminal, lucide:SquareTerminal")).toEqual([
++            { name: "Terminal", filled: false },
++            { name: "SquareTerminal", filled: false },
++        ]);
++    });
++
++    test("maps sf and mdi through the stand-ins; none, emoji and text give nothing", () => {
++        expect(names("sf:book, lucide:BookOpen", "journal")).toEqual([
++            { name: "Book", filled: false },
++            { name: "BookOpen", filled: false },
++        ]);
++        expect(names("mdi:star", "")).toEqual([{ name: "Star", filled: true }]);
++        expect(names("mdi:star-outline", "")).toEqual([{ name: "Star", filled: false }]);
++        expect(names("none", "")).toEqual([]);
++        expect(names("emoji:🍼", "")).toEqual([]);
++        expect(names("text:?", "")).toEqual([]);
++        expect(() => names("sf:unknown.symbol", "")).toThrow(/STAND_INS/);
++        expect(() => names("SomethingElse")).toThrow(/can't read/);
++    });
++
++    test("normalises Lucide names to their PascalCase export", () => {
++        expect(lucideName("calendar-days")).toBe("CalendarDays");
++        expect(lucideName("clock-3")).toBe("Clock3");
++        expect(lucideName("x")).toBe("X");
++        expect(lucideName("CircleIcon")).toBe("Circle");
++        expect(lucideName("MessageSquareText")).toBe("MessageSquareText");
++    });
++
++    test("agent logos, exemptions, and Taskflow's reuse map", () => {
++        expect(refsOf("taskflow/agent-claude")).toEqual([{ logo: "agent-claude" }]);
++        expect("link" in FIT_EXEMPT).toBeTrue();
++        expect(referenceNames(fake("link", "lucide:Link"), "")).toEqual([]);
++        expect(refsOf("edit")).toEqual([{ name: "Pencil", filled: false }]);
++        expect(refsOf("settings")).toEqual([
++            { name: "Settings", filled: false },
++            { name: "Settings2", filled: false },
++        ]);
++        expect(refsOf("help")).toEqual([{ name: "CircleHelp", filled: false }]);
++        expect(refsOf("journal/play")).toEqual([{ name: "Play", filled: false }]);
++    });
++
++    test("every Lucide name Taskflow's preview draws is in its baseline", () => {
++        const baseline = JSON.parse(
++            readFileSync(join(ICONS, "source/taskflow-baseline.json"), "utf8"),
++        ) as { lucide: Record<string, string> };
++        const missing = Object.values(LUCIDE)
++            .flatMap((uses) => uses.flatMap((u) => u.names))
++            .filter((n) => !(n in baseline.lucide));
++        expect(missing).toEqual([]);
++    });
++});
++
++describe("referenceSvg", () => {
++    test("draws Lucide in the ink, with Lucide's stroke", () => {
++        const plus = referenceSvg({ name: "Plus", filled: false }, "#123456");
++        expect(plus).toContain('stroke="#123456"');
++        expect(plus).toContain('stroke-width="2"');
++        expect(plus).toContain('fill="none"');
++        const filled = referenceSvg({ name: "Pin", filled: true }, "#123456");
++        expect(filled).toContain('fill="#123456"');
++        expect(filled).not.toBe(referenceSvg({ name: "Pin", filled: false }, "#123456"));
++        expect(referenceSvg({ name: "Circle", filled: true }, "#000")).toContain("<circle");
++    });
++
++    test("fits a logo's own viewBox into the 24-unit box", async () => {
++        const svg = referenceSvg({ logo: "agent-opencode" }, "#abcdef");
++        expect(svg).toContain('viewBox="0 0 240 300"');
++        expect(svg).not.toContain("currentColor");
++        const box = await inkBox(svg);
++        expect(box.x0).toBeGreaterThanOrEqual(0);
++        expect(box.y0).toBeGreaterThanOrEqual(0);
++        expect(box.x1).toBeLessThanOrEqual(24);
++        expect(box.y1).toBeLessThanOrEqual(24);
++    });
++});
++
++describe("fit rule", () => {
++    test("threshold: 0.949 is scaled, 0.95 is not", () => {
++        expect(needsFit(0.949)).toBeTrue();
++        expect(needsFit(0.95)).toBeFalse();
++    });
++
++    test("shift: the minimum into [0.75, 23.25], rounded up to 0.01", () => {
++        expect(shiftInto(1, 23)).toBe(0);
++        expect(shiftInto(0.75, 23.25)).toBe(0);
++        expect(shiftInto(0.5, 20)).toBe(0.25);
++        expect(shiftInto(0.744, 20)).toBe(0.01);
++        expect(shiftInto(4, 23.3)).toBe(-0.05);
++        expect(shiftInto(0.7, 23.3)).toBeUndefined();
++    });
++
++    test("applyFit scales geometry and dots, never a line width", () => {
++        const art: Art = {
++            lines: [
++                {
++                    pts: [
++                        [10, 12],
++                        [14, 12],
++                    ],
++                    w: 1.3,
++                },
++            ],
++            dots: [[12, 12, 1]],
++        };
++        const out = applyFit(art, { scale: 2, origin: [12, 12], translate: [1, 0] });
++        expect(out.lines![0]!.w).toBe(1.3);
++        expect(out.lines![0]!.pts).toEqual([
++            [9, 12],
++            [17, 12],
++        ]);
++        expect(out.dots).toEqual([[13, 12, 2]]);
++        expect(out.wk).toBe(1);
++        expect(applyFit(art, { scale: 1 })).toBe(art);
++    });
++});
++
++/** A stub drawing centred on 12 whose ink extent at each scale is `size(scale)`. */
++function stub(size: (scale: number) => number): { measure: Measure; seen: number[] } {
++    const seen: number[] = [];
++    return {
++        seen,
++        measure: (scale, [tx, ty]) => {
++            seen.push(scale);
++            const half = size(scale) / 2;
++            const box: Box = {
++                x0: 12 - half + tx,
++                x1: 12 + half + tx,
++                y0: 12 - half + ty,
++                y1: 12 + half + ty,
++            };
++            return Promise.resolve(box);
++        },
++    };
++}
++
++describe("searchFit", () => {
++    test("ascending: the first quantised scale that fits at ratio >= 1", async () => {
++        const { measure, seen } = stub((s) => 18 * s);
++        const r = await searchFit("t", 18, 20, measure);
++        expect(r.winner.scale).toBe(1.112);
++        expect(r.boundsLimited).toBeFalse();
++        expect(seen.every((s) => Math.round(s * 1000) / 1000 === s)).toBeTrue();
++    });
++
++    test("never shrinks", async () => {
++        const r = await searchFit("t", 12, 11, stub((s) => 12 * s).measure);
++        expect(r.winner.scale).toBe(1.001);
++    });
++
++    test("a full-bleed reference ends bounds-limited at the first fit down from the top", async () => {
++        // fits up to 1.25 (22.5 units), not above, except a window at 1.30–1.31: the larger one wins
++        const r = await searchFit(
++            "t",
++            18,
++            24,
++            stub((s) => (s >= 1.3 && s <= 1.31 ? 22.4 : 18 * s)).measure,
++        );
++        expect(r.boundsLimited).toBeTrue();
++        expect(r.winner.scale).toBe(1.31);
++        for (let k = 1311; k <= r.hi; k++) expect(r.tried.get(k)?.fits).toBeFalse();
++    });
++
++    test("the top of the range grows while it fits", async () => {
++        // line widths fixed: the extent grows far slower than the scale; ratio 1 only at 3.0
++        const r = await searchFit("t", 18, 22, stub((s) => 18 + (s - 1) * 2).measure);
++        expect(r.hi).toBeGreaterThan(Math.round(((1.1 * 22.5) / 18) * 1000));
++        expect(r.winner.scale).toBe(3);
++        expect(r.boundsLimited).toBeFalse();
++    });
++
++    test("fitting at the cap of 8 throws", async () => {
++        let error: unknown;
++        try {
++            await searchFit("t", 18, 22, stub(() => 18).measure);
++        } catch (e) {
++            error = e;
++        }
++        expect(String(error)).toMatch(/still fits at scale 8/);
++    });
++});
++
++describe("a real drawing", () => {
++    test("the stored entry replays to what the search measured and to the exported SVG", async () => {
++        const d = drawing("journal/play");
++        const { entry, search } = await fitTransform(d, referenceNames(d.icon, d.folder));
++        expect(entry.scale).toBeGreaterThan(1);
++        const stored = readFitTable()!.entries["journal/play"]!;
++        expect(stored).toEqual(entry);
++        const replayed = JSON.parse(JSON.stringify(stored)) as typeof stored;
++        expect(await inkBox(iconBody(applyFit(d.icon.draw(), replayed), d.icon.id))).toEqual(
++            search!.winner.box,
++        );
++        expect(iconFile(applyFit(d.icon.draw(), replayed), d.icon.id)).toBe(
++            readFileSync(join(ICONS, "journal/play.svg"), "utf8"),
++        );
++    });
++});
+diff --git a/packages/pen-icons/src/fit.test.ts b/packages/pen-icons/src/fit.test.ts
+new file mode 100644
+index 000000000..1c45ae23d
+--- /dev/null
++++ b/packages/pen-icons/src/fit.test.ts
+@@ -0,0 +1,85 @@
++// The size guard (assets/baby-sleep-tracker/icons/README.md, "Size"): every Pen drawing is sized to the icon it
++// replaces, or exempt with a reason, and fit.generated.json is what the drawings give today.
++import { describe, expect, test } from "bun:test";
++import {
++    coverageGaps,
++    computeFitTable,
++    FIT_THRESHOLD,
++    RASTER_VERSIONS,
++    readFitTable,
++    tableDrift,
++} from "../../../assets/baby-sleep-tracker/icons/source/fit";
++
++// One search pass per drawing serves every test below. It takes about 1.5 s on an M-series Mac (2026-12-03); the
++// timeout leaves well over three times that.
++const TIMEOUT = 30_000;
++let fresh: ReturnType<typeof computeFitTable> | undefined;
++const recompute = (): ReturnType<typeof computeFitTable> => (fresh ??= computeFitTable());
++const committed = () => {
++    const table = readFitTable();
++    if (table === undefined) throw new Error("fit.generated.json is missing: run fit.ts --write");
++    return table;
++};
++
++describe("Pen icon fit", () => {
++    test("every drawing is in exactly one of the fit table and FIT_EXEMPT", () => {
++        expect(coverageGaps(committed())).toEqual([]);
++    });
++
++    test(
++        "the table matches the drawings (fit.ts --write)",
++        async () => {
++            const have = committed();
++            expect({ sharp: have.sharp, libvips: have.libvips }).toEqual(RASTER_VERSIONS);
++            const { table } = await recompute();
++            expect(tableDrift(table, have)).toEqual([]);
++        },
++        TIMEOUT,
++    );
++
++    test(
++        "fitted ink stays inside [0.5, 23.5]",
++        async () => {
++            const { fitted } = await recompute();
++            const outside = [...fitted]
++                .filter(([, f]) => f.search !== undefined)
++                .filter(([, f]) => {
++                    const b = f.search!.winner.box;
++                    return b.x0 < 0.5 || b.y0 < 0.5 || b.x1 > 23.5 || b.y1 > 23.5;
++                })
++                .map(([key]) => key);
++            expect(outside).toEqual([]);
++        },
++        TIMEOUT,
++    );
++
++    test("every referenced drawing reaches 0.95 of its reference or is bounds-limited", () => {
++        const short = Object.entries(committed().entries)
++            .filter(([, e]) => e.ratioAfter < FIT_THRESHOLD && e.boundsLimited !== true)
++            .map(([key]) => key);
++        expect(short).toEqual([]);
++    });
++
++    test(
++        "every bounds-limited drawing fits, and no larger scale in its range does",
++        async () => {
++            const { fitted } = await recompute();
++            const unproved: string[] = [];
++            for (const [key, entry] of Object.entries(committed().entries)) {
++                if (entry.boundsLimited !== true) continue;
++                const search = fitted.get(key)?.search;
++                if (search === undefined || !search.boundsLimited || !search.winner.fits) {
++                    unproved.push(key);
++                    continue;
++                }
++                for (let k = Math.round(entry.scale * 1000) + 1; k <= search.hi; k++)
++                    if (search.tried.get(k)?.fits !== false) {
++                        unproved.push(`${key} at ${(k / 1000).toString()}`);
++                        break;
++                    }
++            }
++            expect(unproved).toEqual([]);
++        },
++        TIMEOUT,
++    );
++});
