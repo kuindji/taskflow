@@ -25,7 +25,7 @@ Plan: `../2026-12-03-pen-icon-fit.md`. Chain: `chain.md`. BearingKind clone: `~/
 
 ## Facts for the next step
 
-- BK `main/` has one local unpushed commit from planning: 013d7014a (interim README Size note); Section 1 Task 4 replaces it. Base for Section 1 = HEAD after `git pull --ff-only` (it includes 013d7014a).
+- BK `main/` has one local unpushed commit from planning: 013d7014a (interim README Size note); Section 1 Task 4 replaces it. Section 1 starts with `git fetch origin && git rebase origin/main` (a local commit makes `--ff-only` fail if origin moved); base = HEAD after that.
 
 - Measurement that started this (2026-12-03, rsvg-convert at 240 px, 10% fuzz trim): Pen/Lucide max-extent ratio over 27 Taskflow pairs, mean 0.937; lowest play 0.72, edit 0.73, pause 0.76, stop 0.85, server 0.86, copy 0.87, archive 0.89, folder-open/globe 0.92. Per-folder mean max-extent of all BK drawings: top 19.75, journal 19.16, taskflow 19.69, rookshade 19.80 (units of 24); Lucide mean over the same 27: 20.22.
 - Lucide reference markup: `S/taskflow-baseline.json` (lucide-react 0.577.0, Taskflow's names); `node_modules/lucide-react-native` 1.27.0 for the rest.
