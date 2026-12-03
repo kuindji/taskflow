@@ -6,22 +6,7 @@ Plan: `../2026-12-03-pen-icon-fit.md`. Chain: `chain.md`. BearingKind clone: `~/
 
 ## Next step
 
-**Stopped at owner gate 1** (end of Section 1). Waiting for the owner's answers below; record them under "Owner picks", then the next step is **Implement Section 2** (`02-captures.md`).
-
-Gate 1 package:
-- Preview: http://127.0.0.1:8765/fit-preview.html (python http.server pid 79802, `python3 -m http.server 8765 --bind 127.0.0.1 --directory ~/Projects/BearingKind/main/assets/baby-sleep-tracker/icons/source`, registered as devserver "Pen fit previews :8765"; regenerate with `bun assets/baby-sleep-tracker/icons/source/fit-preview.ts --base 013d7014a`). 71 drawings, reference / before / after at 16, 24, 48 px, light and dark.
-- Change list: BK `main/` `docs/design/pen-icon-fit-changes.md`.
-- Changed ids per consumer: 71 masters in all; Journal app 28 (+3 tab PNGs: journal, photos, more-circle); BST copies 14 (+3 tab PNGs: notes, calendar, trends; watch PNGs none); Rookshade copies 10 (incl. goal, exit); website slices 6 (BST: notes, calendar, trends, edit; Journal: more; Rookshade: help); ui-showcase 1 (`check`, recopied); `penUIIcons` 7 (calendar, check, more, success, error, info, time); Taskflow 42 of 74.
-- `FIT_EXEMPT` (16): `link`, `qr` (replace no icon), and 14 `type-*` event marks (replace an emoji or nothing).
-- Stand-ins (`STAND_INS`): sf:sun.max→Sun, sf:chart.line.uptrend.xyaxis→ChartLine, sf:gearshape→Settings, sf:book→Book, sf:photo.on.rectangle→Images, sf:ellipsis.circle→CircleEllipsis, mdi:sleep→BedDouble, mdi:weather-night→Moon, mdi:notebook-outline→Notebook, mdi:chevron-double-right→ChevronsRight, mdi:arrow-right→ArrowRight, mdi:star→Star (filled), mdi:star-outline→Star, mdi:gesture-swipe-horizontal→MoveHorizontal, mdi:account-star/-edit/-eye→User.
-- Bounds-limited: `taskflow/agent-codex` (0.84 → 0.938), `taskflow/agent-opencode` (0.878 → 0.938), `taskflow/agent-kimi` (0.913 → 0.978). `agent-claude` and `agent-pi` already pass.
-- Worth a look: `taskflow/dot` scales ×2.491 (0.40 → 1.0): it now matches Lucide's filled `CircleIcon`, a much bigger radio dot; `edit` ×1.432; `journal/play` ×1.395.
-
-Questions for the owner:
-1. Approve the fitted set?
-2. Strike any stand-ins or ids (each becomes a per-drawing `FIT_EXEMPT` entry)?
-3. Confirm the 16 exemptions?
-4. Allow Section 2 to write BST/Rookshade/Journal paths in throwaway scratch worktrees of `main/` under `~/.cache/pen-icon-fit/` (never committed) to simulate adoption for captures? If refused: capture only `main/`-owned consumers (website, ui-showcase, Taskflow, pen-icons dev screens); product apps get a route at gate 2.
+**Implement Section 2** (`02-captures.md`): before/after captures of every place the change list names, ends at owner gate 2. Gate 1 is answered (Owner picks, 2026-12-03): set approved, no strikes, exemptions stand, product-app captures in scratch worktrees allowed. The gate-1 preview server was stopped; regenerate with `bun assets/baby-sleep-tracker/icons/source/fit-preview.ts --base 013d7014a` if needed.
 
 ## Status
 
@@ -38,6 +23,7 @@ Questions for the owner:
 - 2026-12-03: after round 3 hit the cap, keep reviewing (round 4, 5, …) until a round has no confirmed blocker; then fold what it found and go to Section 1.
 - 2026-12-03: size to fit (per-icon, not a global viewBox change). Fix at the source in BearingKind so every app gets it; changed places in other apps are previewed with their capture tooling and listed per app before push.
 - 2026-12-03: the rule must be written down and enforced in scripts, because TaskTray is about to switch to Pen icons.
+- 2026-12-03, gate 1: "All icons are ok, approved. What I need to see is how they look in existing UI." Read as: fitted set approved; no stand-in or id struck; the 16 `FIT_EXEMPT` entries stand; Section 2 may write BST/Rookshade/Journal paths in throwaway scratch worktrees of `main/` under `~/.cache/pen-icon-fit/` (never committed), since that is the only way to show the product apps' existing UI before push. The owner's focus for gate 2: the icons in the real app screens.
 
 ## Facts for the next step
 
