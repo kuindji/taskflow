@@ -6,7 +6,7 @@ Plan: `../2026-12-03-pen-icon-fit.md`. Chain: `chain.md`. BearingKind clone: `~/
 
 ## Next step
 
-**Chain finished; owner notified.** Owner: review and push Taskflow (317b554f and the docs commits); delete `~/.cache/pen-icon-fit/` and sim `DA0DBE93…` when no longer needed.
+**Chain finished; owner notified.** Owner: review and push Taskflow (317b554f and the docs commits). `~/.cache/pen-icon-fit/` and sim `DA0DBE93…` deleted 2026-12-03 at the owner's request (captures no longer exist).
 
 ## Status
 
