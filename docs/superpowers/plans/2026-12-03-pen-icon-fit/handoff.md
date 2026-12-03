@@ -6,13 +6,13 @@ Plan: `../2026-12-03-pen-icon-fit.md`. Chain: `chain.md`. BearingKind clone: `~/
 
 ## Next step
 
-**Plan review round 2.** Round 1 found 3 blockers + 6 majors, all confirmed and folded (`reviews/round-1-triage.md`); Sections 2–3 were restructured for BearingKind clone ownership. Round 2 checks the fixes hold.
+**Plan review round 3** (last before the cap). Round 2 found 1 blocker + 6 majors, all confirmed and folded (`reviews/round-2-triage.md`): owner question at gate 1 for scratch writes to product paths, quantise-then-measure, fill per use, agent logos bounds-limited, BST gallery prerequisites, change-list-driven captures, red window put to the owner at gate 2, `reviews/gate2-outputs.json` hashes. Round 3 checks these hold. If it still has a confirmed blocker or major: stop and notify.
 
 ## Status
 
 | # | Step | Status | Commits |
 |---|---|---|---|
-| – | Plan reviews | round 1 done (3B 6M 3m, all folded) | |
+| – | Plan reviews | round 1 done (3B 6M 3m, all folded); round 2 done (1B 6M 3m, all folded) | |
 | 1 | Fit rule, table, guard, masters (gate 1) | | |
 | 2 | Captures (gate 2) | | |
 | 3 | Push main/, adopt in product clones | | |

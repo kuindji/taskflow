@@ -1,0 +1,15 @@
+# Round 2 triage (gpt-6.2-sol)
+
+Round 1 folds: hold in aggregate except the four Codex re-raised (B3, M1, M2, M6), triaged below.
+
+- B3 scratch worktree of main/ writes product paths: confirmed (`AGENTS.md:28`, a worktree derives its scope from its clone; candidate exists only in main/ unpushed, and a product-derived worktree would need main-owned `packages/pen-icons` writes anyway). Folded: explicit owner question at gate 1, with a fallback (capture only main/-owned consumers) if refused.
+- M1 accepts unrounded transform, exports rounded: confirmed (plan measured before rounding; geometry changes with rounding). Folded: quantise each candidate (scale 0.001, origin/translate 0.01), replay through `applyFit`, measure; decisions on unrounded measurements.
+- M2 fill keyed per name; `(filled)` missed: confirmed (`taskflow-art.ts:825,832` pin-off/pin-on share `Pin`; `art.ts:1598` `lucide:Circle (filled)`; `CircleIcon` naming at `taskflow-art.ts:702`). Folded: fill per use, `fill-current` or `filled`, `CircleIcon` → `Circle`, tests for all.
+- M3 logos silently exempt; strike breaks writer: confirmed (`taskflow-baseline.json` has `logos` for all six `agent-*`; their `current` is `ClaudeIcon` etc., no prefix; plan said "writer throws" on unknown sf:/mdi:). Folded: logos referenced, `boundsLimited` pass when ink reaches the fit bounds; strikes become per-drawing `FIT_EXEMPT`, rows kept; exactly one of table/exemption.
+- M4 BST capture may use the wrong bundle: confirmed (`visual-review/README.md` "Before it": Debug build, `EXPO_PUBLIC_VISUAL_REVIEW=1`; `driver.ts:136` checks only packager status; `--root` exists in `capture.ts:93`). Folded: prerequisites, Metro cwd check per revision, `VISUAL_REVIEW_METRO_PORT`, explicit `--root`s.
+- M5 captures miss surfaces: confirmed (ui-showcase `Gallery.tsx:663` draws `check`; Taskflow `SearchPanel.tsx:162` match-case; `dot` has no call site per TSK-7 handoff). Folded: the change list is the only capture list; ui-showcase via web; Taskflow places from call sites; exclusions named at gate 2.
+- M6 main/ push leaves origin red until adoption: confirmed (`apps/rookshade/src/pen-icons.test.ts:13` byte copy; `packages/journal-app/src/tab-icons.test.ts:6`). Folded: owner accepts the window at gate 2; push and adoptions in one session back to back.
+- M7 Section 3 can't prove it adopts what the owner saw: confirmed (worktrees removed first; only `--stat` compared; scratchpad doesn't survive sessions). Folded: `reviews/gate2-outputs.json` with revisions and sha256; byte comparison; stop on upstream input change.
+- m1 density unspecified: confirmed. Folded: wrapper SVG 288 px viewBox -2..26, density 72, raw alpha; `sharp.versions` recorded and compared first.
+- m2 scope diff includes sources/README: confirmed. Folded: `**/*.svg` pathspec.
+- m3 `BEARINGKIND_ROOT` overrides default; restore drops local edits: confirmed (`scripts/sync-pen-icons.ts:7`). Folded: explicit `--from` (and `BEARINGKIND_ROOT=` for the capture sync), restore from a saved copy.
