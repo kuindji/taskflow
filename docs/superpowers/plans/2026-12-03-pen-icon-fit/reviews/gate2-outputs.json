@@ -1,0 +1,109 @@
+{
+    "note": "Pen fit Section 2: inputs and outputs of the adoption recipe as captured for gate 2. Sections 3 and 4 compare against this.",
+    "capturedAt": "2026-12-03T06:22:27.663Z",
+    "bearingkind": {
+        "mainHead": "ac3fccec659f7bb65afd77648ef7c056a91f3be6",
+        "base": "013d7014a",
+        "worktree": "bk-after (scratch, recipe applied, never committed)"
+    },
+    "bst": {
+        "productCloneOriginMain": "690ec95da79c6a03db0ca44cc7a2a107b7ed691e",
+        "inputs": {
+            "apps/baby-sleep-tracker/scripts/generate-pen-icons.ts": "7260c0868c8581383e0905305648e24eb8da74f5",
+            "apps/baby-sleep-tracker/src/assets/icons": "7d509125077c056bec4cdf020c13bf2f463c410e",
+            "packages/pen-icons": "0b77a40f8873d21de5c122958cfb3265f61e3931",
+            "assets/baby-sleep-tracker/icons": "bfd068b70f1ff400f6ed48c65bbd07c5418d46e9",
+            "scripts/assets": "0a3d0e7ff66aceab2159e4eb488f6f0b033a8237",
+            "bun.lock": "dca83e75b330f5fc8a3b02015fea0c187c8a9694"
+        },
+        "outputs": {
+            "apps/baby-sleep-tracker/src/assets/icons/calendar.svg": "4b1e444787325292f7a1b8573ba7536b6ee5f733d036e3c4f1a1e7e8f7a4b3f0",
+            "apps/baby-sleep-tracker/src/assets/icons/check.svg": "ffa613ceff49b651fa79b1f77c5ce349d498796a5ffe702238f7427fb0df29de",
+            "apps/baby-sleep-tracker/src/assets/icons/edit.svg": "0c9b877003b80848b1b9cef9fa357d1d0e60aafe217547b8ddb8517957d679f4",
+            "apps/baby-sleep-tracker/src/assets/icons/error.svg": "b9050ed7a183708b6f35ae2c8c91e093e728b96d5e496cda13d17e7bdeb07964",
+            "apps/baby-sleep-tracker/src/assets/icons/help.svg": "0d02adbacad303211837f20fad74b262dce5932585a050a246b8c0603813e543",
+            "apps/baby-sleep-tracker/src/assets/icons/info.svg": "148195a54fa8cc82b8b53c91b25187986f09c17271757ee10ff4803bfa552423",
+            "apps/baby-sleep-tracker/src/assets/icons/more.svg": "1c0195feabd7fbbef7fd81fa7f4a2936f0e0401e232ccff0bd73d58379a308d0",
+            "apps/baby-sleep-tracker/src/assets/icons/notes.svg": "a6b783c22df5d1374699766be665725a6166231abd3e12251e310f123bf173e4",
+            "apps/baby-sleep-tracker/src/assets/icons/share-android.svg": "13398bcb15a46c29250c2e893aba2245123c1a775c7b6a3fac13b7e204b8db6c",
+            "apps/baby-sleep-tracker/src/assets/icons/share-ios.svg": "b568de23fa6d3ac1a336d1889f85d6b850e43ce4ecc9cb5d190553a5d4044139",
+            "apps/baby-sleep-tracker/src/assets/icons/star-on.svg": "77e09ac5585ac16031b551008b61f791511187676b60bacb0272d30bf40fe1e9",
+            "apps/baby-sleep-tracker/src/assets/icons/success.svg": "0778135df181c8ea7113417e370e7ed6593abc54f8c3ac67e5c646c8ef3096b5",
+            "apps/baby-sleep-tracker/src/assets/icons/tab/calendar.png": "fae0ebfe13ab01a0fb54c0673b1c1ee9f5fce8f0922396b855707bfc49b4e789",
+            "apps/baby-sleep-tracker/src/assets/icons/tab/calendar@2x.png": "fe8b30c8e31c36ee49213a0f26dac7b72473da754f7519d6bd64dd662e7c1cdd",
+            "apps/baby-sleep-tracker/src/assets/icons/tab/calendar@3x.png": "683027723250e47b443eb97131e36b70127c2ff5f0e8155bd9a286ed6dbc7271",
+            "apps/baby-sleep-tracker/src/assets/icons/tab/notes.png": "652608267c54807e3620239706813da460f1be7b417bfb3e2101233e8d498bb0",
+            "apps/baby-sleep-tracker/src/assets/icons/tab/notes@2x.png": "ce9b1574baed56adbaf19d599a06b43e400b5b0cb82e3626487657bd1cffccfe",
+            "apps/baby-sleep-tracker/src/assets/icons/tab/notes@3x.png": "ddac731cb1ce05e652650227d3817e194e91fb37afcd9bcaf51842861dcbd70c",
+            "apps/baby-sleep-tracker/src/assets/icons/tab/trends.png": "901ee9157c5fcb42c0312fa9a8879a90a33443002c0af3835de33d49e4515e84",
+            "apps/baby-sleep-tracker/src/assets/icons/tab/trends@2x.png": "180ad621ca99f4cef24ffb155a884e86b4f60bcdda1ca7b9bf1b364307f26c58",
+            "apps/baby-sleep-tracker/src/assets/icons/tab/trends@3x.png": "5f03daeef7f13696e60144de07322e1600c6093b485c43da672f612ceb4ef8ee",
+            "apps/baby-sleep-tracker/src/assets/icons/time.svg": "19c6aa838d4d3505151b5e494e98aa68b05a23d51a61b08efde7815704692a07",
+            "apps/baby-sleep-tracker/src/assets/icons/trends.svg": "98600703308538e30c7551b2c57280d7a9a6caf484471bf36ce97255950bc463",
+            "apps/baby-sleep-tracker/src/components/pen-icons/sources.generated.ts": "3e2b3cb32d9a65e0aa4df4e0e00654c1cd0f385d25ae6484c94c47ee23028201"
+        }
+    },
+    "rookshade": {
+        "productCloneOriginMain": "690ec95da79c6a03db0ca44cc7a2a107b7ed691e",
+        "inputs": {
+            "apps/rookshade/scripts/generate-pen-icons.ts": "240ec1803e236ca2a425728dc1ab646ff3cd7b1f",
+            "apps/rookshade/src/assets/icons": "ac89f7ad40fc5788c965e37f70d515e08796a2ca",
+            "packages/pen-icons": "0b77a40f8873d21de5c122958cfb3265f61e3931",
+            "assets/baby-sleep-tracker/icons": "bfd068b70f1ff400f6ed48c65bbd07c5418d46e9",
+            "scripts/assets": "0a3d0e7ff66aceab2159e4eb488f6f0b033a8237",
+            "bun.lock": "dca83e75b330f5fc8a3b02015fea0c187c8a9694"
+        },
+        "outputs": {
+            "apps/rookshade/src/assets/icons/calendar.svg": "4b1e444787325292f7a1b8573ba7536b6ee5f733d036e3c4f1a1e7e8f7a4b3f0",
+            "apps/rookshade/src/assets/icons/check.svg": "ffa613ceff49b651fa79b1f77c5ce349d498796a5ffe702238f7427fb0df29de",
+            "apps/rookshade/src/assets/icons/error.svg": "b9050ed7a183708b6f35ae2c8c91e093e728b96d5e496cda13d17e7bdeb07964",
+            "apps/rookshade/src/assets/icons/exit.svg": "03abe432b04810d9308c85d71ad53c4fff3392ea81c70171d16870373c18b8c7",
+            "apps/rookshade/src/assets/icons/goal.svg": "9e5d5c82915936f2adf7446d059c739a6e0ace101927ccd36b0927c38f4ad883",
+            "apps/rookshade/src/assets/icons/help.svg": "0d02adbacad303211837f20fad74b262dce5932585a050a246b8c0603813e543",
+            "apps/rookshade/src/assets/icons/info.svg": "148195a54fa8cc82b8b53c91b25187986f09c17271757ee10ff4803bfa552423",
+            "apps/rookshade/src/assets/icons/more.svg": "1c0195feabd7fbbef7fd81fa7f4a2936f0e0401e232ccff0bd73d58379a308d0",
+            "apps/rookshade/src/assets/icons/success.svg": "0778135df181c8ea7113417e370e7ed6593abc54f8c3ac67e5c646c8ef3096b5",
+            "apps/rookshade/src/assets/icons/time.svg": "19c6aa838d4d3505151b5e494e98aa68b05a23d51a61b08efde7815704692a07",
+            "apps/rookshade/src/components/pen-icons/sources.generated.ts": "5a4fa9993826608457b9b606a8c1228b4c4d27b323ac0f5c468e60250b78efed"
+        }
+    },
+    "journal": {
+        "productCloneOriginMain": "690ec95da79c6a03db0ca44cc7a2a107b7ed691e",
+        "inputs": {
+            "packages/journal-app/scripts/generate-tab-icons.ts": "a0ba5620bb074d58921084208352610dd8db77d2",
+            "packages/journal-app/assets/tab-icons": "23f39d6e97b8a913b363615e4e4cbff4118dcda2",
+            "packages/pen-icons": "0b77a40f8873d21de5c122958cfb3265f61e3931",
+            "assets/baby-sleep-tracker/icons": "bfd068b70f1ff400f6ed48c65bbd07c5418d46e9",
+            "scripts/assets": "0a3d0e7ff66aceab2159e4eb488f6f0b033a8237",
+            "bun.lock": "dca83e75b330f5fc8a3b02015fea0c187c8a9694"
+        },
+        "outputs": {
+            "packages/journal-app/assets/tab-icons/journal.png": "3325af7d82cd7f7da95aaa4110276feddff440d07919e88708b4c37825a947ae",
+            "packages/journal-app/assets/tab-icons/journal@2x.png": "6f3344cf83b3d2bf3d1f35487345ed3dd110c1f9540b2709d026ac783906e541",
+            "packages/journal-app/assets/tab-icons/journal@3x.png": "be1346adc28e7d6d58d2607a6d9ca7d302767b17b8829a46e67310d102e0cf35",
+            "packages/journal-app/assets/tab-icons/more-circle.png": "3b162297b6c650333c6c0c1bbdc85798c57c3e24fbe83118a426334df95d2156",
+            "packages/journal-app/assets/tab-icons/more-circle@2x.png": "c25bc0c0e2cd976c9e6351e76729f095eea67aed3c0926ff869f21e399dd7753",
+            "packages/journal-app/assets/tab-icons/more-circle@3x.png": "8bad06ee6f0b24829a37c8cf96b7a08cb3bd4a5cc5ace48495ce621810bd62de",
+            "packages/journal-app/assets/tab-icons/photos.png": "25b3d57901290ae2efc6d073eceac01c8c1715858d72e5363f76a20ef7955064",
+            "packages/journal-app/assets/tab-icons/photos@2x.png": "e42ab9c33d0f4c377268606b2148323a211ee2a2cc7f5415c63259977cdd3f2c",
+            "packages/journal-app/assets/tab-icons/photos@3x.png": "b9e0208ffcf83590eb79a85a95b06e252f55efe9f661c74a737779f191840eae"
+        }
+    },
+    "taskflow": {
+        "head": "def58dbdfd202b80d605ee0e984a67af1e470b58",
+        "inputs": {
+            "scripts/sync-pen-icons.ts": "d0d1a7151c32ac0b57825bf4ff61439bdaf246c3",
+            "scripts/pen-icons": "38c5cfa88c49437333b7d7344aa1792b6c065f01",
+            "bun.lock": "2b16d95640fd70fc76bb250ba15318de55de11db"
+        },
+        "bearingkindInputs": {
+            "packages/pen-icons": "0b77a40f8873d21de5c122958cfb3265f61e3931",
+            "assets/baby-sleep-tracker/icons": "bfd068b70f1ff400f6ed48c65bbd07c5418d46e9",
+            "scripts/assets": "0a3d0e7ff66aceab2159e4eb488f6f0b033a8237",
+            "bun.lock": "dca83e75b330f5fc8a3b02015fea0c187c8a9694"
+        },
+        "outputs": {
+            "packages/ui/src/components/pen-icons/sources.generated.ts": "6507350886ef87b9a22002087012eaffc45876cf378b109ed23ae755f18ce717"
+        }
+    }
+}
