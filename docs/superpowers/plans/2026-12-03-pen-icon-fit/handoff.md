@@ -6,13 +6,13 @@ Plan: `../2026-12-03-pen-icon-fit.md`. Chain: `chain.md`. BearingKind clone: `~/
 
 ## Next step
 
-**Plan review round 5.** No round cap (owner, see `chain.md` round rule). Round 4's folds (`reviews/round-4-triage.md`): fixed Adoption recipe in `03-adopt.md` used by Section 2, the pre-push replay and adoption; per-consumer route at gate 2, no push without one; deterministic linear scale scans over `[1.001, S_hi]` (ascending for ratio ≥ 1.0, else descending → `boundsLimited`), one translate rule, guard re-proves every `boundsLimited` entry via the shared `fitTransform`; Taskflow sync + `bun.lock` + `scripts/assets` in gate2 inputs and the pre-push replay; `worktree remove --force`; `referenceSvg(use, ink)` + themed preview; Sleep Test identity, own-device shutdown; scoped `bun fmt` in dirty clones. Round N checks these hold. A confirmed blocker: next step is round N+1. No blocker: fold any majors/minors, next step "Implement Section 1".
+**Implement Section 1** (`01-fit-rule.md`), ends at owner gate 1. Plan reviews are done: round 5 had no confirmed blocker; its majors/minors are folded (`reviews/round-5-triage.md`). Note round 5's folds were not re-reviewed (owner round rule): durable `W = ~/.cache/pen-icon-fit/`, `S_hi` expansion (×1.5 while it fits, cap 8), guard timeout + single search pass, showcase `pen-sources.ts` recopy. Section 1 review afterwards: Mode B with a diff file (`chain.md`).
 
 ## Status
 
 | # | Step | Status | Commits |
 |---|---|---|---|
-| – | Plan reviews | round 1 done (3B 6M 3m, all folded); round 2 done (1B 6M 3m, all folded); round 3 done (1B 3M 3m, all folded, cap reached); round 4 done (1B 2M 5m, all folded) | |
+| – | Plan reviews | round 1 done (3B 6M 3m, all folded); round 2 done (1B 6M 3m, all folded); round 3 done (1B 3M 3m, all folded, cap reached); round 4 done (1B 2M 5m, all folded); round 5 done (1B graded minor, 4M confirmed + 1 rejected, 2m; folded) — no blocker, reviews closed | |
 | 1 | Fit rule, table, guard, masters (gate 1) | | |
 | 2 | Captures (gate 2) | | |
 | 3 | Push main/, adopt in product clones | | |
