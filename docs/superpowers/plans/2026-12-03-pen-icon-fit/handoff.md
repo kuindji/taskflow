@@ -6,7 +6,7 @@ Plan: `../2026-12-03-pen-icon-fit.md`. Chain: `chain.md`. BearingKind clone: `~/
 
 ## Next step
 
-**Stopped: plan review round cap (3) reached with a confirmed blocker + 3 majors**, all folded (`reviews/round-3-triage.md`): gate-1 refusal now blocks product adoption until the owner picks a route at gate 2; canvas 336 px (was 288, wrong px/unit) and measurement on the exported body; shared `referenceSvg` (Lucide stroke attrs, per-use fill, logo viewBox normalisation, `Circle` → `CircleIcon` alias); bounds-limited = largest feasible quantised scale, guard checks it; `help` not exempt; drift check + adoption replay before the `main/` push. Owner decides: accept the folded plan and restart the chain at **Implement Section 1**, or ask for a round 4 review.
+**Plan review round 4.** The owner lifted the round cap: keep doing review rounds until one has no confirmed blocker. Round 3's folds (`reviews/round-3-triage.md`): gate-1 refusal blocks product adoption until an owner-picked route; 336 px canvas, measuring the exported body; shared `referenceSvg` (Lucide stroke attrs, per-use fill, logo viewBox normalisation, `Circle` → `CircleIcon`); bounds-limited = largest feasible quantised scale, checked by the guard; `help` not exempt; drift check + adoption replay before the `main/` push. Round N checks these hold. A confirmed blocker: next step is round N+1. No blocker: fold any majors/minors, next step "Implement Section 1".
 
 ## Status
 
@@ -20,6 +20,7 @@ Plan: `../2026-12-03-pen-icon-fit.md`. Chain: `chain.md`. BearingKind clone: `~/
 
 ## Owner picks
 
+- 2026-12-03: after round 3 hit the cap, keep reviewing (round 4, 5, …) until a round has no confirmed blocker; then fold what it found and go to Section 1.
 - 2026-12-03: size to fit (per-icon, not a global viewBox change). Fix at the source in BearingKind so every app gets it; changed places in other apps are previewed with their capture tooling and listed per app before push.
 - 2026-12-03: the rule must be written down and enforced in scripts, because TaskTray is about to switch to Pen icons.
 
