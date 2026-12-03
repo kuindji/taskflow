@@ -6,13 +6,13 @@ Plan: `../2026-12-03-pen-icon-fit.md`. Chain: `chain.md`. BearingKind clone: `~/
 
 ## Next step
 
-**Plan review round 3** (last before the cap). Round 2 found 1 blocker + 6 majors, all confirmed and folded (`reviews/round-2-triage.md`): owner question at gate 1 for scratch writes to product paths, quantise-then-measure, fill per use, agent logos bounds-limited, BST gallery prerequisites, change-list-driven captures, red window put to the owner at gate 2, `reviews/gate2-outputs.json` hashes. Round 3 checks these hold. If it still has a confirmed blocker or major: stop and notify.
+**Stopped: plan review round cap (3) reached with a confirmed blocker + 3 majors**, all folded (`reviews/round-3-triage.md`): gate-1 refusal now blocks product adoption until the owner picks a route at gate 2; canvas 336 px (was 288, wrong px/unit) and measurement on the exported body; shared `referenceSvg` (Lucide stroke attrs, per-use fill, logo viewBox normalisation, `Circle` → `CircleIcon` alias); bounds-limited = largest feasible quantised scale, guard checks it; `help` not exempt; drift check + adoption replay before the `main/` push. Owner decides: accept the folded plan and restart the chain at **Implement Section 1**, or ask for a round 4 review.
 
 ## Status
 
 | # | Step | Status | Commits |
 |---|---|---|---|
-| – | Plan reviews | round 1 done (3B 6M 3m, all folded); round 2 done (1B 6M 3m, all folded) | |
+| – | Plan reviews | round 1 done (3B 6M 3m, all folded); round 2 done (1B 6M 3m, all folded); round 3 done (1B 3M 3m, all folded, cap reached) | |
 | 1 | Fit rule, table, guard, masters (gate 1) | | |
 | 2 | Captures (gate 2) | | |
 | 3 | Push main/, adopt in product clones | | |

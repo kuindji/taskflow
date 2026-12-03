@@ -8,7 +8,7 @@ Ends with: one or more local commits (not pushed), preview served, change list w
 
 **Files:** `S/taskflow-uses.ts` (new: `LUCIDE` moved out of `taskflow-preview.ts`, which imports it; no side effects), `S/fit-references.ts` (writer), `S/fit-references.json`; both `.ts` into `S/tsconfig.json`.
 
-- [ ] `referenceNames(icon, folder)` per the Fit rule, returning uses `{ name | logo, filled }`. Tests: `"lucide:Pin (pinned, fill-current)"` → `Pin` filled; `"lucide:Pin (not pinned)"` → `Pin` outline; `"lucide:Circle (filled)"` (Journal `record`) → `Circle` filled; `"lucide:CircleIcon (radio, fill-current)"` → `Circle` filled; `"sf:book, lucide:BookOpen"` → `Book`, `BookOpen`; `"lucide:Terminal, lucide:SquareTerminal"`; `"none"` → none; `agent-claude` (`ClaudeIcon`) → logo `agent-claude`; a `FIT_EXEMPT` id → none whatever its `current`; `edit` gains Taskflow's `Pencil`.
+- [ ] `referenceNames(icon, folder)` per the Fit rule, returning uses `{ name | logo, filled }`. Tests: `"lucide:Pin (pinned, fill-current)"` → `Pin` filled; `"lucide:Pin (not pinned)"` → `Pin` outline; `"lucide:Circle (filled)"` (Journal `record`) → `Circle` filled; `"lucide:CircleIcon (radio, fill-current)"` → `Circle` filled; `"sf:book, lucide:BookOpen"` → `Book`, `BookOpen`; `"lucide:Terminal, lucide:SquareTerminal"`; `"none"` → none; `agent-claude` (`ClaudeIcon`) → logo `agent-claude`; a `FIT_EXEMPT` id → none whatever its `current`; `edit` gains Taskflow's `Pencil`; `help` gains `CircleHelp`. `referenceSvg`: `Plus` gives ink (stroke attrs present); `Pin` outline vs filled differ; `Circle` resolves to the baseline's `CircleIcon`; `agent-opencode` (240×300) lands inside the 24×24 viewport; `taskflow-preview.ts` still renders every `LUCIDE` name.
 - [ ] `STAND_INS` (owner may strike any at gate 1; a strike adds a `FIT_EXEMPT` entry for each drawing that used it; the row stays, so the writer never throws on a struck token):
 
 | `current` | Lucide stand-in |
@@ -29,21 +29,21 @@ Ends with: one or more local commits (not pushed), preview served, change list w
 | `mdi:account-star`, `mdi:account-edit`, `mdi:account-eye` | `User` |
 
   Any other `sf:`/`mdi:` value: the writer throws; add a row and record it under Deviations in `handoff.md`.
-- [ ] Writer per the index (baseline first, else `lucide-react-native` `.mjs` node arrays; baseline `logos` for the agent logos; throw on a missing name). `--check` exits 1 when stale.
+- [ ] Writer per the index (baseline by name, then `BASELINE_ALIASES`, else `lucide-react-native` `.mjs` node arrays; baseline `logos` for the agent logos; throw on a missing name). `--check` exits 1 when stale.
 
 ## Task 2: fit, table, guard
 
 **Files:** `S/fit.ts`, `S/fit.generated.json`, `packages/pen-icons/src/fit.test.ts` (guard; check how `export.test.ts` there imports from `S/` and do the same).
 
-- [ ] TDD the pure parts: threshold (0.949 fits, 0.95 doesn't), never shrink, translate clamps into `[0.75, 23.25]`, a candidate is quantised before it is measured (the stored entry replayed through `applyFit` measures what the loop accepted), a full-bleed reference ends `boundsLimited`, `applyFit` keeps every line `w` and the pen untouched (`mapArt(..., wk = 1)`; dots scale with geometry), replay of a stored entry gives byte-identical SVG.
-- [ ] `inkBox` per the Fit rule's pinned pipeline (wrapper SVG, density 72, raw alpha > 64). Record `sharp.versions` (sharp + libvips) in the table.
+- [ ] TDD the pure parts: threshold (0.949 fits, 0.95 doesn't), never shrink, translate clamps into `[0.75, 23.25]`, a candidate is quantised before it is measured (the stored entry replayed through `applyFit` measures what the loop accepted), a full-bleed reference ends `boundsLimited` at the largest feasible quantised scale (scale + 0.001 at its best translate overflows), measurement runs on `iconBody(applyFit(...), id)`, `applyFit` keeps every line `w` and the pen untouched (`mapArt(..., wk = 1)`; dots scale with geometry), replay of a stored entry gives byte-identical SVG.
+- [ ] `inkBox` per the Fit rule's pinned pipeline (336 px wrapper SVG, density 72, raw alpha > 64, units from `28 / info.width`). Record `sharp.versions` (sharp + libvips) in the table.
 - [ ] `fit.ts --write`: every drawing in `export.ts`'s folder registry (export it from `export.ts` or a shared module; one registry): referenced → measure, iterate, store entry; unreferenced → must be in `FIT_EXEMPT`, else throw. `--check`: recompute, exit 1 on any difference.
-- [ ] Guard test per the Fit rule (exactly one of table / exemption; bounds-limited entries pass only with ink at the fit bounds). Seed `FIT_EXEMPT` from the `--write` failures, one reason each; list them in `handoff.md` for the owner.
+- [ ] Guard test per the Fit rule (exactly one of table / exemption; a bounds-limited entry passes only when it fits and its next quantised scale doesn't). Seed `FIT_EXEMPT` from the `--write` failures, one reason each; list them in `handoff.md` for the owner.
 
 ## Task 3: masters + `packages/pen-icons`
 
 - [ ] `export.ts` replays entries with `scale != 1`; `export.ts --check` also fails (with a pointer to `fit.ts --write`) when the table is stale or a drawing has neither entry nor exemption.
-- [ ] `bun S/fit-references.ts && bun S/fit.ts --write && bun S/export.ts`. Proof of scope: `git diff --name-only <base> -- 'assets/baby-sleep-tracker/icons/**/*.svg'` = exactly the SVGs of `scale != 1` entries; `export.ts --check` clean; `fit-references.ts --check` and `fit.ts --check` clean.
+- [ ] `bun S/fit-references.ts && bun S/fit.ts --write && bun S/export.ts`. Proof of scope: `git diff --name-only <base> -- ':(glob)assets/baby-sleep-tracker/icons/**/*.svg'` = exactly the SVGs of `scale != 1` entries; `export.ts --check` clean; `fit-references.ts --check` and `fit.ts --check` clean.
 - [ ] `bun run --cwd packages/pen-icons generate`, then `generate:check`. ui-showcase `src/components/icon-set/pen-sources.ts`: find how it's produced; regenerate if it copies sources.
 - [ ] Do **not** touch `apps/baby-sleep-tracker`, `apps/rookshade`, `packages/journal-app` (Section 3).
 
@@ -53,8 +53,8 @@ Ends with: one or more local commits (not pushed), preview served, change list w
 
 ## Task 5: preview, change list, gate
 
-- [ ] `S/fit-preview.ts` → `S/fit-preview.html` per the index (before = SVG at `<base>` via `git show`; follow `taskflow-preview.html`'s ignore/commit convention).
+- [ ] `S/fit-preview.ts` → `S/fit-preview.html` per the index (reference column from `referenceSvg`; before = SVG at `<base>` via `git show`; follow `taskflow-preview.html`'s ignore/commit convention).
 - [ ] `docs/design/pen-icon-fit-changes.md` per the index: for each consumer, `grep` usages of each changed id; BST/Rookshade copies are compared by id (`apps/*/src/assets/icons/<id>.svg` present?), BST tab/watch PNG lists read from its generator. Mark which places Section 2 will capture and which it can't (with why).
 - [ ] Checks (Global Constraints), commit: `feat(icons): fit Pen drawings to the icons they replace` (sources, table, masters, pen-icons modules, guard) and `docs(icons): Pen icon size rule` (README, change list). Don't push.
 - [ ] Serve the preview, look at it yourself (no clipping, nothing pushed off-centre, fitted ones no longer read small).
-- [ ] **Owner gate 1**: stop; `handoff.md` gets the preview URL, change-list path, count of changed ids per consumer, the `FIT_EXEMPT` list, the stand-ins and the `boundsLimited` ids (agent logos at least). Questions: approve the fitted set; strike stand-ins/ids; confirm exemptions; **allow Section 2 to write BST/Rookshade/Journal paths in throwaway scratch worktrees of `main/` (never committed) to simulate adoption for captures** — `AGENTS.md` gives a worktree its clone's ownership, and the unpushed candidate exists only in `main/`, so without this the product captures can't happen before push (fallback if refused: capture only `main/`-owned consumers — website, ui-showcase, Taskflow, pen-icons dev screens — and list the product apps as not captured).
+- [ ] **Owner gate 1**: stop; `handoff.md` gets the preview URL, change-list path, count of changed ids per consumer, the `FIT_EXEMPT` list, the stand-ins and the `boundsLimited` ids (agent logos at least). Questions: approve the fitted set; strike stand-ins/ids; confirm exemptions; **allow Section 2 to write BST/Rookshade/Journal paths in throwaway scratch worktrees of `main/` (never committed) to simulate adoption for captures** — `AGENTS.md` gives a worktree its clone's ownership, and the unpushed candidate exists only in `main/`, so without this the product captures can't happen before push (fallback if refused: capture only `main/`-owned consumers — website, ui-showcase, Taskflow, pen-icons dev screens — and list the product apps as not captured; their adoption then waits for an owner-picked route at gate 2, see Section 2).
