@@ -6,7 +6,7 @@ Plan: `../2026-12-03-pen-icon-fit.md`. Chain: `chain.md`. BearingKind clone: `~/
 
 ## Next step
 
-**Implement Section 4** (`04-taskflow.md`): `main/` is pushed at `ac3fccec6`; sync with `--from ~/Projects/BearingKind/main`.
+**Chain finished; owner notified.** Owner: review and push Taskflow (317b554f and the docs commits); delete `~/.cache/pen-icon-fit/` and sim `DA0DBE93…` when no longer needed.
 
 ## Status
 
@@ -16,7 +16,7 @@ Plan: `../2026-12-03-pen-icon-fit.md`. Chain: `chain.md`. BearingKind clone: `~/
 | 1 | Fit rule, table, guard, masters (gate 1) | done, review 1 round (0B 2M 3m, all confirmed and fixed), at gate 1 | BK `main/` (pushed in Section 3): 4e5500cb3, 6d0135e56, ac3fccec6 |
 | 2 | Captures (gate 2) | done, at gate 2 (`gate2.md`, `reviews/gate2-outputs.json`) | Taskflow only (docs) |
 | 3 | Push main/, adopt in product clones | done: replay matched gate 2 (44 paths + Taskflow sha); every clone's outputs matched its record | BK pushed: `main/` 690ec95da..ac3fccec6; rookshade c090a4202, journal 4c7c2c1d5, baby-sleep 562e1a694 |
-| 4 | Taskflow re-sync | | |
+| 4 | Taskflow re-sync | done: 42 ids = change list, sha256 = gate-2 record, `--check` clean, 3 pen-icons test files + `packages/ui` typecheck/lint pass; review 1 round, no findings | Taskflow 317b554f (unpushed) |
 
 ## Owner picks
 

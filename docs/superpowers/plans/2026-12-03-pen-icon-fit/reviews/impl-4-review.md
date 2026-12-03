@@ -1,0 +1,1 @@
+The generated file matches the approved checksum and the BearingKind source, and all 42 changed icons rasterize within the planned bounds. The UI typecheck, lint, and all 11 focused icon tests passed.
