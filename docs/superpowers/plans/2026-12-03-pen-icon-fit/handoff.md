@@ -6,7 +6,7 @@ Plan: `../2026-12-03-pen-icon-fit.md`. Chain: `chain.md`. BearingKind clone: `~/
 
 ## Next step
 
-**Stopped at owner gate 2.** Questions and the per-consumer list: `gate2.md`. When the owner answers: record it under Owner picks, then "Implement Section 3" (or recapture per their routes, back to gate 2).
+**Implement Section 3** (`03-adopt.md`): gate 2 answered (Owner picks). Task 1 starts by removing the gate-2 worktrees and stopping the pages server (Facts).
 
 ## Status
 
@@ -24,6 +24,8 @@ Plan: `../2026-12-03-pen-icon-fit.md`. Chain: `chain.md`. BearingKind clone: `~/
 - 2026-12-03: size to fit (per-icon, not a global viewBox change). Fix at the source in BearingKind so every app gets it; changed places in other apps are previewed with their capture tooling and listed per app before push.
 - 2026-12-03: the rule must be written down and enforced in scripts, because TaskTray is about to switch to Pen icons.
 - 2026-12-03, gate 1: "All icons are ok, approved. What I need to see is how they look in existing UI." Read as: fitted set approved; no stand-in or id struck; the 16 `FIT_EXEMPT` entries stand; Section 2 may write BST/Rookshade/Journal paths in throwaway scratch worktrees of `main/` under `~/.cache/pen-icon-fit/` (never committed), since that is the only way to show the product apps' existing UI before push. The owner's focus for gate 2: the icons in the real app screens.
+
+- 2026-12-03, gate 2: "Everything looks better than before. :)" Read as: captured places approved for push. Follow-up answers the same day: every place not captured (ui-showcase `check`, BST share/toasts, Journal unreached states, Rookshade packages/ui places) → "adopt unpreviewed"; the red window between the `main/` push and the product adoptions is accepted. Every consumer still has recorded outputs in `reviews/gate2-outputs.json` (BST, Rookshade, Journal, Taskflow), so Section 3 compares against them as planned; ui-showcase has no recipe outputs (its copy is in `main/` already).
 
 ## Facts for the next step
 
