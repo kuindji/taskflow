@@ -157,22 +157,30 @@ function DefaultsSection({
                         </TooltipContent>
                     </Tooltip>
                 </div>
-                {ALL_AGENT_TYPES.filter((agent) => isAgentAvailable(agents, agent)).map((agent) => (
-                    <div key={agent} className="flex items-center justify-between py-0.5">
-                        <Label
-                            htmlFor={`toolbar-agent-${agent}`}
-                            className="text-secondary-foreground cursor-pointer text-[13px] font-normal normal-case">
-                            {AGENT_DISPLAY_NAMES[agent]}
-                        </Label>
-                        <Switch
-                            id={`toolbar-agent-${agent}`}
-                            checked={(settings.general.favoriteAgents ?? ALL_AGENT_TYPES).includes(
-                                agent,
-                            )}
-                            onCheckedChange={(checked) => onToggleFavoriteAgent(agent, checked)}
-                        />
-                    </div>
-                ))}
+                {ALL_AGENT_TYPES.map((agent) => {
+                    const available = isAgentAvailable(agents, agent);
+                    return (
+                        <div key={agent} className="flex items-center justify-between py-0.5">
+                            <Label
+                                htmlFor={`toolbar-agent-${agent}`}
+                                className="text-secondary-foreground cursor-pointer text-[13px] font-normal normal-case">
+                                {AGENT_DISPLAY_NAMES[agent]}
+                                {!available && (
+                                    <span className="text-muted-foreground text-xs">
+                                        {" (not installed)"}
+                                    </span>
+                                )}
+                            </Label>
+                            <Switch
+                                id={`toolbar-agent-${agent}`}
+                                checked={(
+                                    settings.general.favoriteAgents ?? ALL_AGENT_TYPES
+                                ).includes(agent)}
+                                onCheckedChange={(checked) => onToggleFavoriteAgent(agent, checked)}
+                            />
+                        </div>
+                    );
+                })}
             </div>
             <SettingRow label="Default Shell" hint="Default shell for new terminal tabs">
                 <Select
