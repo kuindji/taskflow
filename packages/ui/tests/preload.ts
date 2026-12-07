@@ -1,4 +1,6 @@
+import { fileURLToPath } from "node:url";
 import { GlobalRegistrator } from "@happy-dom/global-registrator";
+import { registerForBunTest } from "pen-icons/bun";
 
 // This preload runs for the *entire* test run (it's wired into the root
 // bunfig.toml, alongside the backend's own preload), not just the UI
@@ -61,3 +63,9 @@ GlobalRegistrator.register();
 for (const [key, descriptor] of saved) {
     Object.defineProperty(globalThis, key, { ...descriptor, configurable: true });
 }
+
+// bun test runs no Vite plugin: register every icon pen-icons.config.ts lists (pen-icons/react/...) before the tests
+// import them. The run starts at the workspace root, so the config's path is this file's.
+await registerForBunTest({
+    config: fileURLToPath(new URL("../pen-icons.config.ts", import.meta.url)),
+});

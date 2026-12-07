@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ActionDefinition } from "@taskflow/shared";
 import { PenIcon } from "@/components/pen-icons/PenIcon";
-import type { PenIconName } from "@/components/pen-icons/sources.generated";
+import type { PenIconName } from "@/components/pen-icons/types";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { fuzzyMatch } from "@/lib/fuzzy-match";
 import { isDialogOpen } from "@/lib/global-shortcuts";

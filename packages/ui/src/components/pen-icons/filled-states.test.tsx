@@ -8,7 +8,7 @@ import {
     DropdownMenuRadioItem,
     DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { PEN_ICON_SOURCES, type PenIconName } from "./sources.generated";
+import { PEN_ICON_SOURCES } from "./sources.generated";
 
 let container: HTMLDivElement;
 let root: Root;
@@ -25,7 +25,7 @@ afterEach(() => {
     container.remove();
 });
 
-function expectSource(svg: SVGSVGElement | null, name: PenIconName) {
+function expectSource(svg: SVGSVGElement | null, name: keyof typeof PEN_ICON_SOURCES) {
     expect(svg).not.toBeNull();
     if (!svg) throw new Error(`No svg rendered for ${name}`);
     const firstId = svg.querySelector("[id]")?.id;

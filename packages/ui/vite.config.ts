@@ -1,5 +1,6 @@
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
+import penIcons from "pen-icons/vite";
 import tailwindcss from "@tailwindcss/vite";
 import monacoEditorModule from "vite-plugin-monaco-editor";
 import path from "path";
@@ -12,6 +13,7 @@ const monacoEditor =
 
 export default defineConfig({
     plugins: [
+        penIcons(),
         react(),
         tailwindcss(),
         monacoEditor({

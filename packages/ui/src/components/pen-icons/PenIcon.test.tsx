@@ -1,9 +1,38 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
+import { fileURLToPath } from "node:url";
+import { drawIcon, drawRequestFor } from "pen-icons";
+import { loadConfig, openPack } from "pen-icons/node";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { PenIcon } from "./PenIcon";
+import { PLUGIN_COMPONENTS } from "./plugin-components";
+import { PLUGIN_ICONS } from "./plugin-icons";
 import { PEN_ICON_NAMES, PEN_ICON_SOURCES } from "./sources.generated";
 import type { PenTurn } from "./types";
+
+const uiRoot = fileURLToPath(new URL("../../..", import.meta.url));
+
+/** The markup pen-icons draws for a Lucide icon with the UI's pen-icons.config.ts. */
+async function lucideDrawing(icon: string): Promise<string> {
+    const { config, baseDir } = await loadConfig(uiRoot);
+    const pack = await openPack("lucide", { baseDir });
+    const [drawing] = drawIcon(
+        drawRequestFor(config, "lucide", icon, await pack.read(icon)),
+    ).drawings;
+    if (!drawing) throw new Error(`pen-icons drew nothing for lucide/${icon}`);
+    return drawing.body;
+}
+
+/** An svg's inner markup with its ids renamed in document order, so differently prefixed drawings compare equal. */
+function normalizedIds(svg: Element): string {
+    let markup = svg.innerHTML;
+    Array.from(svg.querySelectorAll("[id]"), (node) => node.id).forEach((id, index) => {
+        markup = markup
+            .replaceAll(`id="${id}"`, `id="id${index}"`)
+            .replaceAll(`url(#${id})`, `url(#id${index})`);
+    });
+    return markup;
+}
 
 let container: HTMLDivElement;
 let root: Root;
@@ -21,7 +50,7 @@ afterEach(() => {
 });
 
 test("renders an svg with its class, viewBox and decorative accessibility", () => {
-    act(() => root.render(<PenIcon name="check" className="size-4" />));
+    act(() => root.render(<PenIcon name="journal" className="size-4" />));
     const svg = container.querySelector("svg");
     expect(svg?.getAttribute("viewBox")).toBe("0 0 24 24");
     expect(svg?.getAttribute("class")).toBe("size-4");
@@ -38,13 +67,10 @@ test("labelled icons are accessible images", () => {
     expect(svg?.hasAttribute("aria-hidden")).toBe(false);
 });
 
-test("masked icons have instance-local ids and references with no unreplaced tokens", () => {
-    const masked = PEN_ICON_NAMES.find((name) => {
-        const source = PEN_ICON_SOURCES[name];
-        return source.includes("<mask") && source.includes("<clipPath");
-    });
+test("clipped icons have instance-local ids and references with no unreplaced tokens", () => {
+    const masked = PEN_ICON_NAMES.find((name) => PEN_ICON_SOURCES[name].includes("<clipPath"));
     expect(masked).toBeDefined();
-    if (!masked) throw new Error("No icon with both a mask and clips");
+    if (!masked) throw new Error("No icon with clips");
     act(() =>
         root.render(
             <>
@@ -58,7 +84,6 @@ test("masked icons have instance-local ids and references with no unreplaced tok
     const idSets = svgs.map((svg) => {
         const ids = new Set(Array.from(svg.querySelectorAll("[id]"), (node) => node.id));
         expect(ids.size).toBeGreaterThan(0);
-        expect(svg.querySelector("mask[id]")).not.toBeNull();
         expect(svg.querySelector("clipPath[id]")).not.toBeNull();
         for (const [, id] of svg.innerHTML.matchAll(/url\(#([^)]*)\)/g)) {
             expect(ids.has(id)).toBe(true);
@@ -81,9 +106,68 @@ test.each<[PenTurn | undefined, string]>([
 });
 
 test("re-rendering with the same props keeps the icon's DOM", () => {
-    act(() => root.render(<PenIcon name="date-time" className="size-4" />));
+    act(() => root.render(<PenIcon name="journal" className="size-4" />));
     const first = container.querySelector("svg")?.firstElementChild;
     expect(first).toBeDefined();
-    act(() => root.render(<PenIcon name="date-time" className="size-4" />));
+    act(() => root.render(<PenIcon name="journal" className="size-4" />));
     expect(container.querySelector("svg")?.firstElementChild).toBe(first);
+});
+
+test("an approved icon renders pen-icons' drawing of its Lucide source", async () => {
+    act(() => root.render(<PenIcon name="bell" className="size-4" />));
+    const svg = container.querySelector("svg");
+    if (!svg) throw new Error("No svg rendered");
+    const expected = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    expected.innerHTML = await lucideDrawing("bell");
+    expect(normalizedIds(svg)).toBe(normalizedIds(expected));
+    expect(svg.getAttribute("viewBox")).toBe("0 0 24 24");
+    expect(svg.getAttribute("class")).toBe("size-4");
+    expect(svg.getAttribute("aria-hidden")).toBe("true");
+    expect(svg.hasAttribute("role")).toBe(false);
+});
+
+test("an approved icon turns and takes a label", () => {
+    act(() => root.render(<PenIcon name="bell" turn="down" aria-label="Notifications" />));
+    const svg = container.querySelector("svg");
+    expect(svg?.style.transform).toBe("rotate(90deg)");
+    expect(svg?.getAttribute("role")).toBe("img");
+    expect(svg?.getAttribute("aria-label")).toBe("Notifications");
+    expect(svg?.hasAttribute("aria-hidden")).toBe(false);
+});
+
+test("a custom icon still renders its synced markup", () => {
+    act(() => root.render(<PenIcon name="agent-claude" />));
+    const svg = container.querySelector("svg");
+    if (!svg) throw new Error("No svg rendered");
+    const expected = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    expected.innerHTML = PEN_ICON_SOURCES["agent-claude"].replaceAll("__PEN__", "pen");
+    expect(normalizedIds(svg)).toBe(normalizedIds(expected));
+});
+
+test("two instances of an approved icon have disjoint ids", () => {
+    act(() =>
+        root.render(
+            <>
+                <PenIcon name="bell" />
+                <PenIcon name="bell" />
+            </>,
+        ),
+    );
+    const idSets = Array.from(container.querySelectorAll("svg"), (svg) => {
+        const ids = new Set(Array.from(svg.querySelectorAll("[id]"), (node) => node.id));
+        expect(ids.size).toBeGreaterThan(0);
+        for (const [, id] of svg.innerHTML.matchAll(/url\(#([^)]*)\)/g))
+            expect(ids.has(id)).toBe(true);
+        return ids;
+    });
+    expect(idSets).toHaveLength(2);
+    expect([...idSets[0]].filter((id) => idSets[1].has(id))).toEqual([]);
+});
+
+test("each approved icon is the component pen-icons serves for its pack and icon", async () => {
+    for (const name of Object.keys(PLUGIN_ICONS) as (keyof typeof PLUGIN_ICONS)[]) {
+        const [pack, icon] = PLUGIN_ICONS[name];
+        const served: unknown = await import(`pen-icons/react/${pack}/${icon}`);
+        expect(served).toHaveProperty("default", PLUGIN_COMPONENTS[name]);
+    }
 });

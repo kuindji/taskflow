@@ -35,7 +35,7 @@ import {
     type NativeMenuItem,
 } from "@/lib/native-menu";
 import { PenIcon } from "@/components/pen-icons/PenIcon";
-import type { PenIconName } from "@/components/pen-icons/sources.generated";
+import type { PenIconName } from "@/components/pen-icons/types";
 import useIsElectron from "@/hooks/useIsElectron";
 import { Toolbar } from "@/components/ui/toolbar";
 
