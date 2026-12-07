@@ -1532,7 +1532,7 @@
 
     "pe-library": ["pe-library@0.4.1", "", {}, "sha512-eRWB5LBz7PpDu4PUlwT0PhnQfTQJlDDdPa35urV4Osrm0t0AqQFGn+UIkU3klZvwJ8KPO3VbBFsXquA6p6kqZw=="],
 
-    "pen-icons": ["pen-icons@../../../@kuindji/pen-icons/dist-pack/pen-icons.tgz", { "dependencies": { "clipper-lib": "6.4.2", "fast-xml-parser": "5.12.1", "jiti": "2.7.0", "unplugin": "3.7.0" }, "peerDependencies": { "@rspack/core": ">=2.0.0", "esbuild": ">=0.28.0", "jest": ">=30.0.0", "metro": ">=0.87.0", "next": ">=16.0.0", "react": ">=18.0.0", "react-native-svg": ">=15.0.0", "rollup": ">=4.0.0", "vite": ">=6.0.0", "webpack": ">=5.0.0" }, "optionalPeers": ["@rspack/core", "esbuild", "jest", "metro", "next", "react", "react-native-svg", "rollup", "vite", "webpack"], "bin": { "pen-icons": "dist/cli/bin.js" } }, "sha512-8c6CRCoOkV2bortZBnBMVN87H7LcIJ/gUTI8WljPcJ+j1KRF780wIaNBdZqB5H6oP449LMevkX8P0+ESeYC+Aw=="],
+    "pen-icons": ["pen-icons@../../../@kuindji/pen-icons/dist-pack/pen-icons.tgz", { "dependencies": { "clipper-lib": "6.4.2", "fast-xml-parser": "5.12.1", "jiti": "2.7.0", "unplugin": "3.7.0" }, "peerDependencies": { "@rspack/core": ">=2.0.0", "esbuild": ">=0.28.0", "jest": ">=30.0.0", "metro": ">=0.87.0", "next": ">=16.0.0", "react": ">=18.0.0", "react-native-svg": ">=15.0.0", "rollup": ">=4.0.0", "vite": ">=6.0.0", "webpack": ">=5.0.0" }, "optionalPeers": ["@rspack/core", "esbuild", "jest", "metro", "next", "react", "react-native-svg", "rollup", "vite", "webpack"], "bin": { "pen-icons": "dist/cli/bin.js" } }, "sha512-UkGqexcSD+rG+wppGKBWz0sAm6XkKRzvEBHkODwVe8pk/ldRAi3/dDPHOKGjmxWUrUvK2UBN/hdf8bE722qQUw=="],
 
     "pend": ["pend@1.2.0", "", {}, "sha512-F3asv42UuXchdzt+xXqfW1OGlVBe+mxa2mqI0pg5yAHZPvFmY3Y6drSf/GQ1A86WgWEN9Kzh/WrgKa6iGcHXLg=="],
 
