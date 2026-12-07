@@ -12,14 +12,17 @@ import type { PenTurn } from "./types";
 
 const uiRoot = fileURLToPath(new URL("../../..", import.meta.url));
 
-/** The markup pen-icons draws for a Lucide icon with the UI's pen-icons.config.ts. */
-async function lucideDrawing(icon: string): Promise<string> {
+/** The markup pen-icons draws for an icon with the UI's pen-icons.config.ts. */
+async function penDrawing(packId: "lucide" | "custom", icon: string): Promise<string> {
     const { config, baseDir } = await loadConfig(uiRoot);
-    const pack = await openPack("lucide", { baseDir });
+    const pack = await openPack(
+        packId,
+        config.customDir === undefined ? { baseDir } : { baseDir, customDir: config.customDir },
+    );
     const [drawing] = drawIcon(
-        drawRequestFor(config, "lucide", icon, await pack.read(icon)),
+        drawRequestFor(config, packId, icon, await pack.read(icon)),
     ).drawings;
-    if (!drawing) throw new Error(`pen-icons drew nothing for lucide/${icon}`);
+    if (!drawing) throw new Error(`pen-icons drew nothing for ${packId}/${icon}`);
     return drawing.body;
 }
 
@@ -118,7 +121,7 @@ test("an approved icon renders pen-icons' drawing of its Lucide source", async (
     const svg = container.querySelector("svg");
     if (!svg) throw new Error("No svg rendered");
     const expected = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-    expected.innerHTML = await lucideDrawing("bell");
+    expected.innerHTML = await penDrawing("lucide", "bell");
     expect(normalizedIds(svg)).toBe(normalizedIds(expected));
     expect(svg.getAttribute("viewBox")).toBe("0 0 24 24");
     expect(svg.getAttribute("class")).toBe("size-4");
@@ -170,4 +173,27 @@ test("each approved icon is the component pen-icons serves for its pack and icon
         const served: unknown = await import(`pen-icons/react/${pack}/${icon}`);
         expect(served).toHaveProperty("default", PLUGIN_COMPONENTS[name]);
     }
+});
+
+test("the pin states are Lucide's pin, hatched when pinned and plain when not", async () => {
+    act(() =>
+        root.render(
+            <>
+                <PenIcon name="pin-on" />
+                <PenIcon name="pin-off" />
+            </>,
+        ),
+    );
+    const [pinned, unpinned] = Array.from(container.querySelectorAll("svg"));
+    if (!pinned || !unpinned) throw new Error("No pin svgs rendered");
+    const drawn = async (pack: "lucide" | "custom", icon: string) => {
+        const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+        svg.innerHTML = await penDrawing(pack, icon);
+        return normalizedIds(svg);
+    };
+    expect(normalizedIds(pinned)).toBe(await drawn("lucide", "pin"));
+    expect(normalizedIds(unpinned)).toBe(await drawn("custom", "pin-off"));
+    // hatching is drawn inside clip paths: the pinned pin has them, the unpinned one none
+    expect(pinned.querySelector("clipPath")).not.toBeNull();
+    expect(unpinned.querySelector("clipPath")).toBeNull();
 });

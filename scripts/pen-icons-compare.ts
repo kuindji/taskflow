@@ -31,8 +31,8 @@ for (let index = 0; index < args.length; index++) {
     }
 }
 
-/** The px sizes the UI renders Pen icons at (h-2 to h-5 classes). */
-const SIZES = [8, 10, 12, 14, 16, 20] as const;
+/** The px sizes the UI renders Pen icons at (h-2 to h-5 classes, and h-8 for the schedules empty state). */
+const SIZES = [8, 10, 12, 14, 16, 20, 32] as const;
 const BANDS = [
     { name: "light", background: "#eff1f5", ink: "#4c4f69" },
     { name: "dark", background: "#1e1e2e", ink: "#cdd6f4" },
