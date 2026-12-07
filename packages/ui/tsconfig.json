@@ -9,5 +9,5 @@
             "@/*": ["./src/*"]
         }
     },
-    "include": ["src", "tests"]
+    "include": ["src", "tests", "pen-icons.config.ts"]
 }
