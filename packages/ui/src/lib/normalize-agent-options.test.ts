@@ -65,6 +65,12 @@ describe("normalizeAgentOptions legacy data tolerance", () => {
         expect(normalizeAgentOptions("opencode", { type: "opencode", autoApprove: false })).toEqual(
             { type: "opencode", model: undefined, autoApprove: false },
         );
+        expect(
+            normalizeAgentOptions("antigravity", {
+                type: "antigravity",
+                remoteControl: false,
+            }),
+        ).toMatchObject({ remoteControl: false });
     });
 });
 

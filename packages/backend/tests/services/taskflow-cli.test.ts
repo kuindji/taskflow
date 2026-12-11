@@ -1115,6 +1115,27 @@ describe("taskflow-cli", () => {
             expect(result.status).toBe(1);
             expect(String(result.stdout)).toContain("Task not found: t9");
         });
+
+        it("passes --remote-control for antigravity sessions", async () => {
+            const { result, captureFile } = await runAgent([
+                "antigravity",
+                "--remote-control",
+                "--prompt",
+                "hi",
+            ]);
+
+            expect(result.status).toBe(0);
+            expect(JSON.parse((await readCapturedRequest(captureFile)).data)).toMatchObject({
+                projectId: "p1",
+                taskId: "t1",
+                type: "antigravity",
+                prompt: "hi",
+                agentOptions: {
+                    type: "antigravity",
+                    remoteControl: true,
+                },
+            });
+        });
     });
     describe("devserver", () => {
         const owner = {

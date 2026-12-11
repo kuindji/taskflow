@@ -95,6 +95,7 @@ function normalizeAgentOptions(
                         : undefined,
                 sandbox: agentOptions.sandbox,
                 dangerouslySkipPermissions: agentOptions.dangerouslySkipPermissions,
+                remoteControl: agentOptions.remoteControl,
             };
         default:
             return undefined;

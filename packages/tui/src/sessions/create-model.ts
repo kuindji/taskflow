@@ -140,6 +140,7 @@ function defaultAgentOptions(type: AgentType, settings: AppSettings): AgentLaunc
                 mode: settings.antigravity.mode,
                 sandbox: settings.antigravity.sandbox,
                 dangerouslySkipPermissions: settings.antigravity.dangerouslySkipPermissions,
+                remoteControl: settings.antigravity.remoteControl,
             };
     }
 }

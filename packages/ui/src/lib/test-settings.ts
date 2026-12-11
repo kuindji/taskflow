@@ -58,6 +58,7 @@ export function settingsWith(internalEditor: string): AppSettings {
             mode: "manual",
             sandbox: false,
             dangerouslySkipPermissions: false,
+            remoteControl: false,
         },
         appearance: { theme: "" },
         remoteAgent: { autoStart: false, appName: "", headless: false, permissionMode: "default" },

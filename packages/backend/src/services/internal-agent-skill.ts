@@ -371,6 +371,7 @@ export function buildAgentLaunchSpec(
             }
             if (agentOptions.dangerouslySkipPermissions)
                 optionArgs.push("--dangerously-skip-permissions");
+            if (agentOptions.remoteControl) optionArgs.push("--remote-control");
         }
         if (Object.keys(sessionSettings).length > 0) {
             optionArgs.push("--settings", JSON.stringify(sessionSettings));

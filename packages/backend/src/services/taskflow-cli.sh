@@ -1345,6 +1345,7 @@ case "$cmd" in
         agent_yolo=""
         # Antigravity-specific
         agent_mode=""
+        agent_remote_control=""
         while [ $# -gt 0 ]; do
           case "$1" in
             --prompt) agent_prompt="${2:-}"; shift 2 ;;
@@ -1374,6 +1375,7 @@ case "$cmd" in
             --auto-approve) agent_auto_approve="true"; shift ;;
             # Antigravity
             --mode) agent_mode="${2:-}"; shift 2 ;;
+            --remote-control) agent_remote_control="true"; shift ;;
             *) shift ;;
           esac
         done
@@ -1462,6 +1464,9 @@ case "$cmd" in
           fi
           if [ -n "$agent_skip_permissions" ]; then
             _append_opt '"dangerouslySkipPermissions":true'
+          fi
+          if [ -n "$agent_remote_control" ]; then
+            _append_opt '"remoteControl":true'
           fi
         fi
         # With no agent named, the account goes to the backend's default agent,

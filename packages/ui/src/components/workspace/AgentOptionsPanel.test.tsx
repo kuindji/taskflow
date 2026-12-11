@@ -21,6 +21,7 @@ interface MockAntigravitySettings {
     mode: string;
     sandbox: boolean;
     dangerouslySkipPermissions: boolean;
+    remoteControl: boolean;
 }
 
 interface MockSettings {
@@ -38,6 +39,7 @@ let settings: MockSettings = {
         mode: "manual",
         sandbox: false,
         dangerouslySkipPermissions: false,
+        remoteControl: false,
     },
 };
 
@@ -165,6 +167,7 @@ beforeEach(() => {
             mode: "manual",
             sandbox: false,
             dangerouslySkipPermissions: false,
+            remoteControl: false,
         },
     };
 });
@@ -316,6 +319,7 @@ test("session mode sends an explicit off so the machine default cannot override 
             mode: "manual",
             sandbox: false,
             dangerouslySkipPermissions: false,
+            remoteControl: false,
         },
     });
     expect(lastEmitted()).toMatchObject({
@@ -323,6 +327,7 @@ test("session mode sends an explicit off so the machine default cannot override 
         mode: "manual",
         sandbox: false,
         dangerouslySkipPermissions: false,
+        remoteControl: false,
     });
 });
 
@@ -330,6 +335,7 @@ test("headless antigravity keeps model and effort and drops interactive flags", 
     settings.antigravity.mode = "auto";
     settings.antigravity.sandbox = true;
     settings.antigravity.dangerouslySkipPermissions = true;
+    settings.antigravity.remoteControl = true;
     mountWith("antigravity", {
         headless: true,
         value: {
@@ -339,6 +345,7 @@ test("headless antigravity keeps model and effort and drops interactive flags", 
             mode: "auto",
             sandbox: true,
             dangerouslySkipPermissions: true,
+            remoteControl: true,
         },
     });
     const options = lastEmitted();
@@ -348,6 +355,7 @@ test("headless antigravity keeps model and effort and drops interactive flags", 
     expect(options.mode).toBeUndefined();
     expect(options.sandbox).toBeUndefined();
     expect(options.dangerouslySkipPermissions).toBeUndefined();
+    expect(options.remoteControl).toBeUndefined();
 });
 
 test("headless pi leaves thinking off unset", () => {

@@ -133,6 +133,7 @@ function fullSettings(panels: Partial<AppSettings["layout"]["panels"]> = {}): Ap
             mode: "manual",
             sandbox: false,
             dangerouslySkipPermissions: false,
+            remoteControl: false,
         },
         appearance: { theme: "default" },
         remoteAgent: {

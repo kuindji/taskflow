@@ -131,6 +131,7 @@ describe("OpenTuiApp", () => {
                 mode: "manual",
                 sandbox: false,
                 dangerouslySkipPermissions: false,
+                remoteControl: false,
             },
         });
         const store = new FakeStore();

@@ -477,6 +477,13 @@ function SettingsModal() {
         [updateSettings],
     );
 
+    const handleAntigravityRemoteControl = useCallback(
+        (remoteControl: boolean) => {
+            void updateSettings({ antigravity: { remoteControl } });
+        },
+        [updateSettings],
+    );
+
     // --- Remote section handler ---
 
     const handleRemoteUpdate = useCallback(
@@ -667,6 +674,7 @@ function SettingsModal() {
                                     dangerouslySkipPermissions={
                                         settings.antigravity.dangerouslySkipPermissions
                                     }
+                                    remoteControl={settings.antigravity.remoteControl}
                                     onModelChange={handleAntigravityModel}
                                     onEffortChange={handleAntigravityEffort}
                                     onModeChange={handleAntigravityMode}
@@ -674,6 +682,7 @@ function SettingsModal() {
                                     onDangerouslySkipPermissionsChange={
                                         handleAntigravitySkipPermissions
                                     }
+                                    onRemoteControlChange={handleAntigravityRemoteControl}
                                 />
                             </div>
                         )}

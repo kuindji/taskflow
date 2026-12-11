@@ -42,6 +42,7 @@ const settings = {
         mode: "manual",
         sandbox: false,
         dangerouslySkipPermissions: false,
+        remoteControl: false,
     },
 } as unknown as AppSettings;
 const project: Project = {

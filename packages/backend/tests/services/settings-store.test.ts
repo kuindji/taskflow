@@ -67,6 +67,7 @@ const DEFAULT_ANTIGRAVITY = {
     mode: "manual" as const,
     sandbox: false,
     dangerouslySkipPermissions: false,
+    remoteControl: false,
 };
 const DEFAULT_APPEARANCE = { theme: "catppuccin-mocha" };
 const DEFAULT_NETWORK = { discoverable: true, displayName: "" };

@@ -239,6 +239,13 @@ function settingsItems(
             booleanOptions,
             (value) => ({ antigravity: { dangerouslySkipPermissions: value === "true" } }),
         ),
+        item(
+            "antigravity-remote-control",
+            "Antigravity remote control",
+            String(settings.antigravity.remoteControl),
+            booleanOptions,
+            (value) => ({ antigravity: { remoteControl: value === "true" } }),
+        ),
         ...projects.map((project) =>
             item(
                 `collapse:${project.id}`,

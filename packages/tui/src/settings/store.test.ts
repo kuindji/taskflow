@@ -60,6 +60,7 @@ function settings(): AppSettings {
             mode: "manual",
             sandbox: false,
             dangerouslySkipPermissions: false,
+            remoteControl: false,
         },
         appearance: { theme: "default" },
         remoteAgent: { autoStart: false, appName: "", headless: false, permissionMode: "default" },

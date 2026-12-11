@@ -1330,6 +1330,7 @@ async function handleAgent(args: string[]): Promise<void> {
                 "auto-approve": "boolean",
                 // Antigravity
                 mode: "string",
+                "remote-control": "boolean",
             });
 
             // An explicit --task carries its own project (the backend resolves
@@ -1381,6 +1382,7 @@ async function handleAgent(args: string[]): Promise<void> {
                 if (flags.sandbox) agentOptions.sandbox = true;
                 if (flags["dangerously-skip-permissions"])
                     agentOptions.dangerouslySkipPermissions = true;
+                if (flags["remote-control"]) agentOptions.remoteControl = true;
             }
 
             // With no agent named, the account goes to the backend's default

@@ -341,6 +341,7 @@ describe("session handlers", () => {
         });
         expect(args).not.toContain("--mode");
         expect(args).not.toContain("--sandbox");
+        expect(args).not.toContain("--remote-control");
 
         const addDirIdx = args.indexOf("--add-dir");
         expect(addDirIdx).toBeGreaterThanOrEqual(0);
@@ -353,6 +354,29 @@ describe("session handlers", () => {
         } finally {
             await rm(promptDir, { recursive: true, force: true });
         }
+    });
+
+    it("passes --remote-control to Antigravity when enabled in settings and allows per-session override", async () => {
+        await settingsStore.update({ antigravity: { remoteControl: true } });
+        const task = await store.createTask({ projectId, title: "Agy RC", description: "" });
+        const sessionId = await sessionLifecycle.createSession({
+            owner: { taskId: task.id },
+            type: "antigravity",
+        });
+
+        const spawn = ptyManager.spawns.at(-1);
+        expect(spawn?.command).toBe("agy");
+        expect(spawn?.args ?? []).toContain("--remote-control");
+        const saved = (await store.getTask(task.id))?.sessions.find((s) => s.id === sessionId);
+        // Antigravity remoteControl is an agent option, not the dedicated Claude Remote Agent flag.
+        expect(saved?.remoteControl).toBeUndefined();
+
+        await sessionLifecycle.createSession({
+            owner: { taskId: task.id },
+            type: "antigravity",
+            agentOptions: { type: "antigravity", remoteControl: false },
+        });
+        expect(ptyManager.spawns.at(-1)?.args ?? []).not.toContain("--remote-control");
     });
 
     it("a new Pi session records the session file it was launched on, without discovery", async () => {

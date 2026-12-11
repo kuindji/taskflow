@@ -179,6 +179,8 @@ interface AntigravityLaunchOptions {
     sandbox?: boolean;
     /** Auto-approve all tool permission requests (`--dangerously-skip-permissions`). */
     dangerouslySkipPermissions?: boolean;
+    /** Create a remote connection for the CLI session on startup (`--remote-control`). */
+    remoteControl?: boolean;
 }
 
 interface AntigravityModelInfo {

@@ -9,11 +9,13 @@ interface AntigravitySectionProps {
     mode: AntigravityMode;
     sandbox: boolean;
     dangerouslySkipPermissions: boolean;
+    remoteControl: boolean;
     onModelChange: (value: string) => void;
     onEffortChange: (value: AntigravityEffortLevel | "default") => void;
     onModeChange: (value: AntigravityMode) => void;
     onSandboxChange: (value: boolean) => void;
     onDangerouslySkipPermissionsChange: (value: boolean) => void;
+    onRemoteControlChange: (value: boolean) => void;
 }
 
 function AntigravitySection({
@@ -22,11 +24,13 @@ function AntigravitySection({
     mode,
     sandbox,
     dangerouslySkipPermissions,
+    remoteControl,
     onModelChange,
     onEffortChange,
     onModeChange,
     onSandboxChange,
     onDangerouslySkipPermissionsChange,
+    onRemoteControlChange,
 }: AntigravitySectionProps) {
     // Settings are primary's, so its Antigravity CLI lists the models.
     const primaryId = useBackendStore((s) => s.primaryId);
@@ -39,11 +43,13 @@ function AntigravitySection({
             modeValue={mode}
             sandboxValue={sandbox}
             dangerouslySkipPermissionsValue={dangerouslySkipPermissions}
+            remoteControlValue={remoteControl}
             onModelChange={onModelChange}
             onEffortChange={onEffortChange}
             onModeChange={settingsSetter(onModeChange)}
             onSandboxChange={settingsSetter(onSandboxChange)}
             onDangerouslySkipPermissionsChange={settingsSetter(onDangerouslySkipPermissionsChange)}
+            onRemoteControlChange={settingsSetter(onRemoteControlChange)}
         />
     );
 }

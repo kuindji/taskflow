@@ -153,7 +153,15 @@ function validateAgentOptions(
         case "antigravity":
             exactKeys(
                 options,
-                ["type", "model", "effort", "mode", "sandbox", "dangerouslySkipPermissions"],
+                [
+                    "type",
+                    "model",
+                    "effort",
+                    "mode",
+                    "sandbox",
+                    "dangerouslySkipPermissions",
+                    "remoteControl",
+                ],
                 path,
             );
             optionalString(options.model, `${path}.model`);
@@ -165,6 +173,7 @@ function validateAgentOptions(
                 options.dangerouslySkipPermissions,
                 `${path}.dangerouslySkipPermissions`,
             );
+            optionalBoolean(options.remoteControl, `${path}.remoteControl`);
             break;
     }
     return options as unknown as AgentLaunchOptions;

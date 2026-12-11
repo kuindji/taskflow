@@ -597,6 +597,7 @@ describe("buildAgentLaunchSpec native resume", () => {
                 mode: "accept-edits",
                 sandbox: true,
                 dangerouslySkipPermissions: true,
+                remoteControl: true,
             },
             "Extra system note",
         );
@@ -612,6 +613,7 @@ describe("buildAgentLaunchSpec native resume", () => {
         expect(spec.args).toContain("accept-edits");
         expect(spec.args).toContain("--sandbox");
         expect(spec.args).toContain("--dangerously-skip-permissions");
+        expect(spec.args).toContain("--remote-control");
         expect(spec.args).toContain("--add-dir");
         expect(spec.args).toContain(dirname(spec.instructionFile!.path));
         expect(spec.args).toContain(dirname(SKILL));
@@ -627,6 +629,7 @@ describe("buildAgentLaunchSpec native resume", () => {
         expect(spec.args).not.toContain("--mode");
         expect(spec.args).not.toContain("--sandbox");
         expect(spec.args).not.toContain("--dangerously-skip-permissions");
+        expect(spec.args).not.toContain("--remote-control");
         const settingsFlags = spec.args.filter((arg) => arg === "--settings");
         expect(settingsFlags).toHaveLength(1);
         const settingsIdx = spec.args.indexOf("--settings");

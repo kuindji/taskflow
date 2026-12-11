@@ -178,6 +178,7 @@ describe("buildHeadlessCommand", () => {
                     mode: "auto",
                     sandbox: true,
                     dangerouslySkipPermissions: true,
+                    remoteControl: true,
                 },
                 "- Title for: x",
             ),

@@ -26,11 +26,13 @@ interface AntigravityOptionsProps {
     modeValue: Inheritable<AntigravityMode>;
     sandboxValue: Inheritable<boolean>;
     dangerouslySkipPermissionsValue: Inheritable<boolean>;
+    remoteControlValue: Inheritable<boolean>;
     onModelChange: (value: string) => void;
     onEffortChange: (value: Inheritable<AntigravityEffortLevel>) => void;
     onModeChange: (value: Inheritable<AntigravityMode>) => void;
     onSandboxChange: (value: Inheritable<boolean>) => void;
     onDangerouslySkipPermissionsChange: (value: Inheritable<boolean>) => void;
+    onRemoteControlChange: (value: Inheritable<boolean>) => void;
     /** "defaults" shows "Default Model" etc. "session" shows "Model" etc. */
     mode?: "defaults" | "session";
     /** One-shot headless run: hide fields that only matter to an interactive session. */
@@ -71,6 +73,9 @@ const LABELS = {
         skipPermissions: "Skip Permissions",
         skipPermissionsHint:
             "Auto-approve all tool permission requests by default (--dangerously-skip-permissions)",
+        remoteControl: "Remote Control",
+        remoteControlHint:
+            "Create a remote connection for Antigravity sessions on startup (--remote-control)",
     },
     session: {
         model: "Model",
@@ -84,6 +89,9 @@ const LABELS = {
         skipPermissions: "Skip Permissions",
         skipPermissionsHint:
             "Auto-approve all tool permission requests (--dangerously-skip-permissions)",
+        remoteControl: "Remote Control",
+        remoteControlHint:
+            "Create a remote connection for this session on startup (--remote-control)",
     },
 };
 
@@ -94,11 +102,13 @@ function AntigravityOptions({
     modeValue,
     sandboxValue,
     dangerouslySkipPermissionsValue,
+    remoteControlValue,
     onModelChange,
     onEffortChange,
     onModeChange,
     onSandboxChange,
     onDangerouslySkipPermissionsChange,
+    onRemoteControlChange,
     mode = "session",
     headless = false,
     settings,
@@ -106,6 +116,7 @@ function AntigravityOptions({
     const l = LABELS[mode];
     const sandboxId = useId();
     const skipPermissionsId = useId();
+    const remoteControlId = useId();
     const inheritsSettings = mode === "session" && !headless;
     const sessionDefault = (text: string | null | undefined) =>
         launchDefaultLabel("Antigravity", headless ? null : text);
@@ -124,6 +135,8 @@ function AntigravityOptions({
         dangerouslySkipPermissionsValue === "default"
             ? (settings?.dangerouslySkipPermissions ?? false)
             : dangerouslySkipPermissionsValue;
+    const effectiveRemoteControl =
+        remoteControlValue === "default" ? (settings?.remoteControl ?? false) : remoteControlValue;
 
     return (
         <>
@@ -260,6 +273,45 @@ function AntigravityOptions({
                                     htmlFor={skipPermissionsId}
                                     className="text-muted-foreground cursor-pointer text-[13px] font-normal normal-case">
                                     {booleanLabel(effectiveSkipPermissions)}
+                                </Label>
+                            </div>
+                        )}
+                    </SettingRow>
+                    <SettingRow label={l.remoteControl} hint={l.remoteControlHint} className="h-8">
+                        {inheritsSettings ? (
+                            <Select
+                                value={String(remoteControlValue)}
+                                onValueChange={(value) =>
+                                    onRemoteControlChange(
+                                        value === "default" ? "default" : value === "true",
+                                    )
+                                }>
+                                <SelectTrigger size="sm" className="w-[220px] text-[13px]">
+                                    <SelectValue />
+                                </SelectTrigger>
+                                <SelectContent>
+                                    <SelectItem value="default">
+                                        {sessionDefault(
+                                            settings
+                                                ? booleanLabel(settings.remoteControl)
+                                                : undefined,
+                                        )}
+                                    </SelectItem>
+                                    <SelectItem value="true">{booleanLabel(true)}</SelectItem>
+                                    <SelectItem value="false">{booleanLabel(false)}</SelectItem>
+                                </SelectContent>
+                            </Select>
+                        ) : (
+                            <div className="flex items-center gap-2.5">
+                                <Switch
+                                    id={remoteControlId}
+                                    checked={effectiveRemoteControl}
+                                    onCheckedChange={onRemoteControlChange}
+                                />
+                                <Label
+                                    htmlFor={remoteControlId}
+                                    className="text-muted-foreground cursor-pointer text-[13px] font-normal normal-case">
+                                    {booleanLabel(effectiveRemoteControl)}
                                 </Label>
                             </div>
                         )}

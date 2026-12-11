@@ -168,6 +168,7 @@ function settingsToAgentOptions(type: AgentType, settings: AppSettings): AgentLa
                 mode: s.mode,
                 sandbox: s.sandbox,
                 dangerouslySkipPermissions: s.dangerouslySkipPermissions || undefined,
+                remoteControl: s.remoteControl || undefined,
             };
         }
     }

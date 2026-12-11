@@ -122,6 +122,8 @@ function AgentOptionsPanel({
     const defaultAntigravitySandbox: Inheritable<boolean> = antigravityValue?.sandbox ?? "default";
     const defaultAntigravitySkipPermissions: Inheritable<boolean> =
         antigravityValue?.dangerouslySkipPermissions ?? "default";
+    const defaultAntigravityRemoteControl: Inheritable<boolean> =
+        antigravityValue?.remoteControl ?? "default";
     // Claude's model picker spells "unset" as "default", the others as "".
     const defaultModel = matchingValue?.model ?? (agentType === "claude" ? "default" : "");
 
@@ -155,6 +157,9 @@ function AgentOptionsPanel({
     const [antigravitySandbox, setAntigravitySandbox] = useState(defaultAntigravitySandbox);
     const [antigravitySkipPermissions, setAntigravitySkipPermissions] = useState(
         defaultAntigravitySkipPermissions,
+    );
+    const [antigravityRemoteControl, setAntigravityRemoteControl] = useState(
+        defaultAntigravityRemoteControl,
     );
     const [account, setAccount] = useState<string>(defaultAccount);
 
@@ -193,6 +198,7 @@ function AgentOptionsPanel({
             setAntigravityMode(defaultAntigravityMode);
             setAntigravitySandbox(defaultAntigravitySandbox);
             setAntigravitySkipPermissions(defaultAntigravitySkipPermissions);
+            setAntigravityRemoteControl(defaultAntigravityRemoteControl);
             setModel(defaultModel);
         }
     }, [
@@ -211,6 +217,7 @@ function AgentOptionsPanel({
         defaultAntigravityMode,
         defaultAntigravitySandbox,
         defaultAntigravitySkipPermissions,
+        defaultAntigravityRemoteControl,
         defaultModel,
         defaultAccount,
     ]);
@@ -298,6 +305,10 @@ function AgentOptionsPanel({
                 headless || antigravitySkipPermissions === "default"
                     ? undefined
                     : antigravitySkipPermissions,
+            remoteControl:
+                headless || antigravityRemoteControl === "default"
+                    ? undefined
+                    : antigravityRemoteControl,
         }),
         [
             model,
@@ -305,6 +316,7 @@ function AgentOptionsPanel({
             antigravityMode,
             antigravitySandbox,
             antigravitySkipPermissions,
+            antigravityRemoteControl,
             headless,
         ],
     );
@@ -449,11 +461,13 @@ function AgentOptionsPanel({
                     modeValue={antigravityMode}
                     sandboxValue={antigravitySandbox}
                     dangerouslySkipPermissionsValue={antigravitySkipPermissions}
+                    remoteControlValue={antigravityRemoteControl}
                     onModelChange={setModel}
                     onEffortChange={setAntigravityEffort}
                     onModeChange={setAntigravityMode}
                     onSandboxChange={setAntigravitySandbox}
                     onDangerouslySkipPermissionsChange={setAntigravitySkipPermissions}
+                    onRemoteControlChange={setAntigravityRemoteControl}
                 />
             ) : null}
 

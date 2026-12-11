@@ -109,6 +109,7 @@ const DEFAULTS: AppSettings = {
         mode: "manual",
         sandbox: false,
         dangerouslySkipPermissions: false,
+        remoteControl: false,
     },
     appearance: {
         theme: DEFAULT_THEME_ID,
@@ -342,6 +343,10 @@ function normalizeAntigravitySettings(
     }
     if (typeof settings.dangerouslySkipPermissions !== "boolean") {
         settings.dangerouslySkipPermissions = defaults.dangerouslySkipPermissions;
+        changed = true;
+    }
+    if (typeof settings.remoteControl !== "boolean") {
+        settings.remoteControl = defaults.remoteControl;
         changed = true;
     }
     return changed;

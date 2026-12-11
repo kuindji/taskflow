@@ -63,6 +63,7 @@ export interface AntigravitySettings {
     mode: AntigravityMode;
     sandbox: boolean;
     dangerouslySkipPermissions: boolean;
+    remoteControl: boolean;
 }
 
 export interface TerminalSettings {

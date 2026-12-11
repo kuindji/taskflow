@@ -109,6 +109,7 @@ function machineSettings(claudeAccounts: AppSettings["claude"]["accounts"]): App
             mode: "manual",
             sandbox: false,
             dangerouslySkipPermissions: false,
+            remoteControl: false,
         },
         appearance: { theme: "dark" },
         remoteAgent: { autoStart: false, appName: "", headless: false, permissionMode: "default" },
