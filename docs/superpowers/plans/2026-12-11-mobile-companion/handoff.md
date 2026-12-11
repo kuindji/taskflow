@@ -6,14 +6,14 @@ Plan index: `../2026-12-11-mobile-companion.md`. Spec: `docs/superpowers/specs/2
 
 ## Next step
 
-**Owner approval to start Section 1** (plan reviews passed Round 14 with 0 blockers, 0 majors, 0 minors). Next implementation step: **Implement Section 1** (`01-sdk-session-core.md`) on Neon per `chain.md`.
+**Implement Section 1** (`01-sdk-session-core.md`): Shared SDK types, flat `.sdk.jsonl` persistence, `SdkSessionManager`, scoped `sdk-agent` tokens, lock-safe owner teardown, init-timeout worktree failure, Windows-safe shutdown, and WS handlers.
 
 ## Status
 
 | # | Step | Status | Commits |
 |---|---|---|---|
 | – | Plan & spec authoring | done | eb6844a9 |
-| – | Plan reviews (`gpt-6.2-sol`) | done (14 rounds: R1 4B/10M/3m -> R14 0B/0M/0m, all folded) | eb6844a9 |
+| – | Plan reviews (`gpt-6.2-sol`) | done (14 rounds: R1 4B/10M/3m -> R14 0B/0M/0m, all folded) | eb6844a9, c4058d4b |
 | 1 | SDK session core, scoped agent tokens, flat persistence & lock-safe teardown | pending | |
 | 2 | Claude Agent SDK driver | pending | |
 | 3 | Shared stdio JSON-RPC & Codex app-server driver | pending | |
@@ -32,6 +32,7 @@ Plan index: `../2026-12-11-mobile-companion.md`. Spec: `docs/superpowers/specs/2
 - 2026-12-11 (owner chat): Keep running Codex plan review rounds until zero critical/blocking/major findings remain.
 - 2026-12-11 (owner chat): Show interactive mobile UI previews for owner approval before building `packages/mobile` (Section 8 Task 0 gate).
 - 2026-12-11 (owner chat): Chained implementation sessions must launch Antigravity on Neon (`gemini-4-neon-high`), not Claude.
+- 2026-12-11 (owner chat): Plan approved; start chaining implementation from Section 1.
 
 ## Facts for the next step
 
