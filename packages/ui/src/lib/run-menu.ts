@@ -1,14 +1,27 @@
-import type {
-    ActionDefinition,
-    AgentAvailability,
-    AgentCommand,
-    FlowDefinition,
-    FlowRun,
+import {
+    ALL_AGENT_TYPES,
+    type ActionDefinition,
+    type AgentAvailability,
+    type AgentCommand,
+    type AgentLaunchOptions,
+    type AgentType,
+    type FlowDefinition,
+    type FlowRun,
 } from "@taskflow/shared";
 import { isAgentAvailable } from "@/hooks/useAgentAvailability";
-import type { NativeMenuItem, NativeMenuActionMap } from "@/lib/native-menu";
+
+interface RunActionOverride {
+    agentType?: AgentType;
+    agentOptions?: AgentLaunchOptions;
+}
+
+type ResolvedActionLaunch =
+    | { kind: "shell"; command: string | undefined }
+    | { kind: "agent"; agentType: AgentType; agentOptions: AgentLaunchOptions | undefined };
 
 interface RunMenuData {
+    backendId?: string;
+    projectId?: string;
     scripts: Record<string, string>;
     defaultRuntime: string;
     agentCommands: AgentCommand[];
@@ -17,13 +30,14 @@ interface RunMenuData {
     activeFlowRun: FlowRun | null;
     agents: AgentAvailability[];
     online: boolean;
+    loading?: boolean;
 }
 
 interface RunMenuCallbacks {
     onRunScript: (name: string) => void;
     onRunAgentCommand: (cmd: AgentCommand) => void;
     onStartFlow: (flowId: string) => void;
-    onRunAction: (action: ActionDefinition) => void;
+    onRunAction: (action: ActionDefinition, override?: RunActionOverride) => void;
 }
 
 /**
@@ -36,8 +50,17 @@ function offersFlows(data: RunMenuData): boolean {
 }
 
 /** A shell action runs on the machine itself; only agents need the internet. */
-function canRunAction(action: ActionDefinition, online: boolean): boolean {
-    return online || action.sessionType === "shell";
+function canRunAction(
+    action: ActionDefinition,
+    online: boolean,
+    agents?: AgentAvailability[],
+): boolean {
+    if (action.sessionType === "shell") return true;
+    if (!online) return false;
+    if (agents && agents.length > 0) {
+        return ALL_AGENT_TYPES.some((type) => isAgentAvailable(agents, type));
+    }
+    return true;
 }
 
 function hasRunMenuItems(data: RunMenuData): boolean {
@@ -51,90 +74,33 @@ function hasRunMenuItems(data: RunMenuData): boolean {
     );
 }
 
-function buildNativeRunMenuItems(
-    data: RunMenuData,
-    callbacks: RunMenuCallbacks,
-): { items: NativeMenuItem[]; actions: NativeMenuActionMap } {
-    const items: NativeMenuItem[] = [];
-    const actions: NativeMenuActionMap = {};
-    const scriptNames = Object.keys(data.scripts);
-
-    if (scriptNames.length > 0) {
-        items.push({
-            type: "submenu",
-            label: "package.json",
-            submenu: scriptNames.map((name) => ({
-                id: `script:${name}`,
-                label: `${name} (${data.defaultRuntime})`,
-            })),
-        });
-        for (const name of scriptNames) {
-            actions[`script:${name}`] = () => callbacks.onRunScript(name);
-        }
+function resolveActionLaunch(
+    action: ActionDefinition,
+    override?: RunActionOverride,
+): ResolvedActionLaunch {
+    if (action.sessionType === "shell") {
+        return {
+            kind: "shell",
+            command: action.prompt ? `${action.prompt}\r` : undefined,
+        };
     }
 
-    if (data.agentCommands.length > 0 && isAgentAvailable(data.agents, "claude")) {
-        items.push({
-            type: "submenu",
-            label: ".claude",
-            enabled: data.online,
-            submenu: data.agentCommands.map((cmd) => ({
-                id: `agent-command:${cmd.source}:${cmd.name}`,
-                label: `${cmd.name} (${cmd.source})`,
-                enabled: data.online,
-            })),
-        });
-        if (data.online) {
-            for (const cmd of data.agentCommands) {
-                actions[`agent-command:${cmd.source}:${cmd.name}`] = () =>
-                    callbacks.onRunAgentCommand(cmd);
-            }
-        }
-    }
+    const agentType = override?.agentType ?? action.sessionType;
+    // Switching to another agent without explicit options drops the saved
+    // options from the action's original agent type so defaults come from Settings.
+    const agentOptions =
+        override?.agentOptions !== undefined
+            ? override.agentOptions
+            : override?.agentType && override.agentType !== action.sessionType
+              ? undefined
+              : action.agentOptions;
 
-    if (offersFlows(data)) {
-        if (items.length > 0) items.push({ type: "separator" });
-        items.push({
-            type: "submenu",
-            label: "Flows",
-            enabled: data.online,
-            submenu: data.flows.map((flow) => ({
-                id: `flow:${flow.id}`,
-                label: flow.name,
-                enabled: data.online,
-            })),
-        });
-        if (data.online) {
-            for (const flow of data.flows) {
-                actions[`flow:${flow.id}`] = () => callbacks.onStartFlow(flow.id);
-            }
-        }
-    }
-
-    if (data.standaloneActions.length > 0) {
-        if ((scriptNames.length > 0 || data.agentCommands.length > 0) && !offersFlows(data)) {
-            items.push({ type: "separator" });
-        }
-        const runnable = data.standaloneActions.filter((action) =>
-            canRunAction(action, data.online),
-        );
-        items.push({
-            type: "submenu",
-            label: "Actions",
-            enabled: runnable.length > 0,
-            submenu: data.standaloneActions.map((action) => ({
-                id: `action:${action.id}`,
-                label: `${action.name} (${action.sessionType})`,
-                enabled: canRunAction(action, data.online),
-            })),
-        });
-        for (const action of runnable) {
-            actions[`action:${action.id}`] = () => callbacks.onRunAction(action);
-        }
-    }
-
-    return { items, actions };
+    return {
+        kind: "agent",
+        agentType,
+        agentOptions,
+    };
 }
 
-export { buildNativeRunMenuItems, canRunAction, hasRunMenuItems, offersFlows };
-export type { RunMenuData, RunMenuCallbacks };
+export { canRunAction, hasRunMenuItems, offersFlows, resolveActionLaunch };
+export type { ResolvedActionLaunch, RunActionOverride, RunMenuCallbacks, RunMenuData };

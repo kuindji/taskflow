@@ -1,8 +1,7 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { act, useEffect } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { MSG } from "@taskflow/shared";
-import type { ShellListResponse } from "@taskflow/shared";
+import { MSG, type ActionDefinition, type ShellListResponse } from "@taskflow/shared";
 import { closeConnection, openConnection, setPrimary } from "@/lib/connection-registry";
 import { startTestServer, type TestServer } from "@/lib/test-ws-server";
 import { resetBackend } from "@/stores/store-reset";
@@ -18,10 +17,17 @@ const shells: ShellListResponse = {
     systemShellPath: "/bin/zsh",
 };
 
+let holdScripts: Promise<void> | null = null;
+let scriptsPayload: Record<string, string> = { dev: "b dev" };
+
 /** A machine holding project `p` at `/repos/p`, as both would for one checkout. */
 function startMachine(label: string): TestServer {
     return startTestServer(label, (type) => {
-        if (type === MSG.SCRIPTS_LIST) return { scripts: { dev: `${label} dev` } };
+        if (type === MSG.SCRIPTS_LIST) {
+            const payload =
+                label === "b" ? { scripts: scriptsPayload } : { scripts: { dev: `${label} dev` } };
+            return holdScripts ? holdScripts.then(() => payload) : payload;
+        }
         if (type === MSG.AGENT_COMMANDS_LIST) return { commands: [] };
         if (type === MSG.SHELLS_LIST) return shells;
         if (type === MSG.SESSION_CREATE) return { sessionId: `session-${label}` };
@@ -34,9 +40,9 @@ function startMachine(label: string): TestServer {
     });
 }
 
-async function until(predicate: () => boolean): Promise<void> {
+async function until(predicate: () => boolean | Promise<boolean>): Promise<void> {
     const deadline = Date.now() + 2000;
-    while (!predicate()) {
+    while (!(await predicate())) {
         if (Date.now() > deadline) throw new Error("timed out waiting for the request");
         await Bun.sleep(10);
     }
@@ -93,6 +99,8 @@ test("a run menu for another machine's project asks that machine, and only it", 
     await act(() => until(() => menu?.data.scripts.dev === "b dev"));
 
     expect(typesAt(a)).toEqual([]);
+    expect(menu?.data.backendId).toBe("b");
+    expect(menu?.data.projectId).toBe("p");
 });
 
 test("a script run from that menu starts its shell on the project's machine", async () => {
@@ -105,37 +113,113 @@ test("a script run from that menu starts its shell on the project's machine", as
 });
 
 test("a run from a project's menu shows that project, not the task left open", async () => {
+    const before = b.received.filter((m) => m.type === MSG.SESSION_CREATE).length;
     useTaskStore.getState().setActiveTask("t1");
     useUIStore.getState().setActiveProject("other");
 
     await act(async () => menu?.callbacks.onRunScript("dev"));
+    await act(() =>
+        until(() => b.received.filter((m) => m.type === MSG.SESSION_CREATE).length > before),
+    );
 
     expect(useTaskStore.getState().activeTaskId).toBeNull();
     expect(useUIStore.getState().activeProjectId).toBe("p");
 });
 
-test("a native menu's data carries the scripts on its first opening", async () => {
-    let native: ReturnType<typeof useRunMenu> | null = null;
-    function NativeProbe() {
+test("onRunAction forwards overridden agentType and resets incompatible saved options", async () => {
+    const beforeCount = b.received.filter((m) => m.type === MSG.SESSION_CREATE).length;
+    const action: ActionDefinition = {
+        id: "act-1",
+        name: "Code Review",
+        prompt: "Review diff",
+        sessionType: "claude",
+        agentOptions: { type: "claude", model: "opus" },
+        standalone: true,
+        createdAt: "",
+        updatedAt: "",
+    };
+
+    await act(async () => {
+        menu?.callbacks.onRunAction(action, { agentType: "codex" });
+    });
+    await act(() =>
+        until(() => b.received.filter((m) => m.type === MSG.SESSION_CREATE).length > beforeCount),
+    );
+
+    const created = b.received.filter((m) => m.type === MSG.SESSION_CREATE).at(-1);
+    const payload = created?.payload as {
+        type?: string;
+        agentOptions?: unknown;
+        prompt?: string;
+    };
+    expect(payload.type).toBe("codex");
+    expect(payload.prompt).toBe("Review diff");
+    expect(payload.agentOptions).toBeUndefined();
+});
+
+test("lazy first open and reopen gate stale scripts synchronously while fetching", async () => {
+    let releaseFirst = () => {};
+    holdScripts = new Promise<void>((resolve) => {
+        releaseFirst = resolve;
+    });
+    scriptsPayload = { dev: "first" };
+
+    const latest: { current: ReturnType<typeof useRunMenu> | null } = { current: null };
+    function LazyProbe({ enabled, openEpoch }: { enabled: boolean; openEpoch: number }) {
         const result = useRunMenu({
             backendId: "b",
             projectId: "p",
             projectPath: "/repos/p",
-            enabled: false,
+            enabled,
+            openEpoch,
         });
         useEffect(() => {
-            native = result;
+            latest.current = result;
         }, [result]);
         return null;
     }
-    const nativeRoot = createRoot(document.createElement("div"));
-    await act(async () => nativeRoot.render(<NativeProbe />));
-    if (!native) throw new Error("probe did not mount");
-    const probe: ReturnType<typeof useRunMenu> = native;
 
-    expect(probe.data.scripts).toEqual({});
-    const data = await act(() => probe.loadData());
-    expect(data.scripts).toEqual({ dev: "b dev" });
+    const lazyRoot = createRoot(document.createElement("div"));
+    await act(async () => lazyRoot.render(<LazyProbe enabled={false} openEpoch={0} />));
+    expect(latest.current?.data.loading).toBe(false);
+    expect(latest.current?.data.scripts).toEqual({});
 
-    await act(async () => nativeRoot.unmount());
+    // First opening: loading is synchronously true before the delayed reply lands.
+    await act(async () => lazyRoot.render(<LazyProbe enabled={true} openEpoch={1} />));
+    expect(latest.current?.data.loading).toBe(true);
+    expect(latest.current?.data.scripts).toEqual({});
+
+    releaseFirst();
+    await until(async () => {
+        await act(async () => {
+            await Bun.sleep(10);
+        });
+        return latest.current?.data.loading === false;
+    });
+    expect(latest.current?.data.scripts).toEqual({ dev: "first" });
+
+    // Reopen with a new openEpoch: stale scripts are hidden immediately until refresh completes.
+    let releaseSecond = () => {};
+    holdScripts = new Promise<void>((resolve) => {
+        releaseSecond = resolve;
+    });
+    scriptsPayload = { test: "second" };
+
+    await act(async () => lazyRoot.render(<LazyProbe enabled={false} openEpoch={1} />));
+    await act(async () => lazyRoot.render(<LazyProbe enabled={true} openEpoch={2} />));
+    expect(latest.current?.data.loading).toBe(true);
+    expect(latest.current?.data.scripts).toEqual({});
+
+    releaseSecond();
+    await until(async () => {
+        await act(async () => {
+            await Bun.sleep(10);
+        });
+        return latest.current?.data.loading === false;
+    });
+    expect(latest.current?.data.scripts).toEqual({ test: "second" });
+
+    holdScripts = null;
+    scriptsPayload = { dev: "b dev" };
+    await act(async () => lazyRoot.unmount());
 });

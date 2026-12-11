@@ -19,6 +19,7 @@ import { SplitContainer } from "./SplitContainer";
 import { FlowInputDialog } from "@/components/flows/FlowInputDialog";
 import { getShellSessionLabel } from "@/lib/terminal-shells";
 import { runInShell } from "@/lib/run-in-shell";
+import { resolveActionLaunch, type RunActionOverride } from "@/lib/run-menu";
 import { useFlowStore } from "@/stores/flow-store";
 import type { FlowStartParams } from "@/stores/flow-store";
 import { useSettingsStore } from "@/stores/settings-store";
@@ -253,7 +254,7 @@ export function Workspace() {
         );
     };
 
-    const handleRunAction = async (action: ActionDefinition) => {
+    const handleRunAction = async (action: ActionDefinition, override?: RunActionOverride) => {
         if (!workspace.workspaceKey) return;
         const owner =
             workspace.scope === "task"
@@ -262,24 +263,25 @@ export function Workspace() {
                   ? { projectId: workspace.project.id }
                   : { master: true as const };
         setFocusedPanel("workspace");
-        if (action.sessionType === "shell") {
+        const launch = resolveActionLaunch(action, override);
+        if (launch.kind === "shell") {
             if (!backendId) return;
             await runInShell({
                 backendId,
                 owner,
                 configuredShell,
                 label: action.name,
-                command: action.prompt ? `${action.prompt}\r` : undefined,
+                command: launch.command,
                 targetWorkspaceKey: focusedPaneKey(workspace.workspaceKey),
             });
         } else {
             await createSession(
                 owner,
-                action.sessionType,
+                launch.agentType,
                 action.name,
                 action.prompt,
                 undefined,
-                action.agentOptions,
+                launch.agentOptions,
                 undefined,
                 undefined,
                 focusedPaneKey(workspace.workspaceKey),

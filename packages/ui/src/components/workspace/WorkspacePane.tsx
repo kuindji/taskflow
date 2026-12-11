@@ -9,6 +9,7 @@ import type {
     AgentType,
 } from "@taskflow/shared";
 import { useSessionStore } from "@/stores/session-store";
+import type { RunActionOverride } from "@/lib/run-menu";
 import { TabBar } from "./TabBar";
 import { TabContent } from "./TabContent";
 import { requestCloseTab } from "./close-tab";
@@ -28,7 +29,7 @@ interface WorkspacePaneProps {
         agentOptions?: AgentLaunchOptions,
     ) => void;
     onRunScript: (scriptName: string) => void;
-    onRunAction: (action: ActionDefinition) => void;
+    onRunAction: (action: ActionDefinition, override?: RunActionOverride) => void;
     onRunAgentCommand: (command: AgentCommand) => void;
     onStartFlow: (flowId: string) => void;
     onManageFlows: () => void;

@@ -2,20 +2,6 @@
 
 import type { BackendRecord, DesktopUpdateState, MenuEntry, TunnelFailure } from "@taskflow/shared";
 
-interface NativeMenuItem {
-    id?: string;
-    label?: string;
-    enabled?: boolean;
-    checked?: boolean;
-    type?: "normal" | "separator" | "submenu" | "checkbox" | "label";
-    submenu?: NativeMenuItem[];
-}
-
-interface NativeMenuPosition {
-    x: number;
-    y: number;
-}
-
 interface TaskflowBrowserBridge {
     show(
         tabId: string,
@@ -89,7 +75,6 @@ interface TaskflowBridge {
         text?: string;
         defaultName?: string;
     }): Promise<{ success: boolean; error?: string }>;
-    showNativeMenu(items: NativeMenuItem[], position: NativeMenuPosition): Promise<string | null>;
     onNotificationClicked(
         callback: (payload: {
             id: string;

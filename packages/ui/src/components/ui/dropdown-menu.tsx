@@ -4,15 +4,53 @@ import { PenIcon } from "@/components/pen-icons/PenIcon";
 import { DropdownMenu as DropdownMenuPrimitive } from "radix-ui";
 
 import { cn } from "@/lib/utils";
+import {
+    MenuCloseContext,
+    MenuTypeaheadContext,
+    createClickableSubTriggerHandlers,
+    createInteractiveSubContentHandlers,
+    ensureModalityListeners,
+    guardExternalMenuPopoverOutside,
+    handleInteractivePanelKeyDown,
+    useInteractivePanelFocusGuard,
+    useMenuClose,
+    useMenuTypeahead,
+    useMenuTypeaheadTracker,
+} from "./menu-shared";
 
-function DropdownMenu({ ...props }: React.ComponentProps<typeof DropdownMenuPrimitive.Root>) {
-    return <DropdownMenuPrimitive.Root data-slot="dropdown-menu" {...props} />;
-}
-
-function DropdownMenuPortal({
+function DropdownMenu({
+    open,
+    defaultOpen,
+    onOpenChange,
     ...props
-}: React.ComponentProps<typeof DropdownMenuPrimitive.Portal>) {
-    return <DropdownMenuPrimitive.Portal data-slot="dropdown-menu-portal" {...props} />;
+}: React.ComponentProps<typeof DropdownMenuPrimitive.Root>) {
+    ensureModalityListeners();
+    const [uncontrolledOpen, setUncontrolledOpen] = React.useState(defaultOpen ?? false);
+    const isControlled = open !== undefined;
+    const resolvedOpen = isControlled ? open : uncontrolledOpen;
+
+    const handleOpenChange = React.useCallback(
+        (next: boolean) => {
+            if (!isControlled) setUncontrolledOpen(next);
+            onOpenChange?.(next);
+        },
+        [isControlled, onOpenChange],
+    );
+
+    const closeMenu = React.useCallback(() => {
+        handleOpenChange(false);
+    }, [handleOpenChange]);
+
+    return (
+        <MenuCloseContext.Provider value={closeMenu}>
+            <DropdownMenuPrimitive.Root
+                data-slot="dropdown-menu"
+                open={resolvedOpen}
+                onOpenChange={handleOpenChange}
+                {...props}
+            />
+        </MenuCloseContext.Provider>
+    );
 }
 
 function DropdownMenuTrigger({
@@ -24,22 +62,40 @@ function DropdownMenuTrigger({
 function DropdownMenuContent({
     className,
     sideOffset = 4,
+    collisionPadding = 8,
     ref,
+    onKeyDown,
+    onBlur,
+    onPointerDownOutside,
+    onInteractOutside,
     ...props
 }: React.ComponentProps<typeof DropdownMenuPrimitive.Content>) {
     const overlayRef = useOverlayRef(ref);
+    const typeahead = useMenuTypeaheadTracker();
+
     return (
         <DropdownMenuPrimitive.Portal>
-            <DropdownMenuPrimitive.Content
-                ref={overlayRef}
-                data-slot="dropdown-menu-content"
-                sideOffset={sideOffset}
-                className={cn(
-                    "bg-card text-popover-foreground data-[side=bottom]:slide-in-from-top-2 data-[side=left]:slide-in-from-right-2 data-[side=right]:slide-in-from-left-2 data-[side=top]:slide-in-from-bottom-2 data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:zoom-out-95 data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-95 border-border z-50 max-h-(--radix-dropdown-menu-content-available-height) min-w-[8rem] origin-(--radix-dropdown-menu-content-transform-origin) overflow-x-hidden overflow-y-auto rounded-md border p-1 shadow-md",
-                    className,
-                )}
-                {...props}
-            />
+            <MenuTypeaheadContext.Provider value={typeahead.value}>
+                <DropdownMenuPrimitive.Content
+                    ref={overlayRef}
+                    data-slot="dropdown-menu-content"
+                    sideOffset={sideOffset}
+                    collisionPadding={collisionPadding}
+                    onKeyDownCapture={typeahead.recordKeyDown}
+                    onKeyDown={onKeyDown}
+                    onBlur={(event) => {
+                        onBlur?.(event);
+                        typeahead.handleBlur(event);
+                    }}
+                    onPointerDownOutside={guardExternalMenuPopoverOutside(onPointerDownOutside)}
+                    onInteractOutside={guardExternalMenuPopoverOutside(onInteractOutside)}
+                    className={cn(
+                        "bg-card text-popover-foreground data-[side=bottom]:slide-in-from-top-2 data-[side=left]:slide-in-from-right-2 data-[side=right]:slide-in-from-left-2 data-[side=top]:slide-in-from-bottom-2 data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-95 border-border z-50 max-h-(--radix-dropdown-menu-content-available-height) min-w-[8rem] origin-(--radix-dropdown-menu-content-transform-origin) overflow-x-hidden overflow-y-auto rounded-md border p-1 shadow-md",
+                        className,
+                    )}
+                    {...props}
+                />
+            </MenuTypeaheadContext.Provider>
         </DropdownMenuPrimitive.Portal>
     );
 }
@@ -63,7 +119,7 @@ function DropdownMenuItem({
             data-inset={inset}
             data-variant={variant}
             className={cn(
-                "focus:bg-accent focus:text-accent-foreground data-[variant=destructive]:text-destructive data-[variant=destructive]:focus:bg-destructive/10 data-[variant=destructive]:focus:text-destructive dark:data-[variant=destructive]:focus:bg-destructive/20 [&_svg:not([class*='text-'])]:text-muted-foreground data-[variant=destructive]:*:[svg]:text-destructive! relative flex cursor-default items-center gap-2 rounded-sm px-2 py-1.5 text-sm outline-hidden select-none data-[disabled]:pointer-events-none data-[disabled]:opacity-50 data-[inset]:pl-8 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4",
+                "group focus:bg-accent focus:text-accent-foreground focus:[&_svg:not([class*='text-'])]:text-accent-foreground data-[variant=destructive]:text-destructive data-[variant=destructive]:focus:bg-destructive/10 data-[variant=destructive]:focus:text-destructive dark:data-[variant=destructive]:focus:bg-destructive/20 [&_svg:not([class*='text-'])]:text-muted-foreground data-[variant=destructive]:*:[svg]:text-destructive! relative flex cursor-default items-center gap-2 rounded-sm px-2 py-1.5 text-sm outline-hidden select-none data-[disabled]:pointer-events-none data-[disabled]:opacity-50 data-[inset]:pl-8 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4",
                 className,
             )}
             {...props}
@@ -81,7 +137,7 @@ function DropdownMenuCheckboxItem({
         <DropdownMenuPrimitive.CheckboxItem
             data-slot="dropdown-menu-checkbox-item"
             className={cn(
-                "focus:bg-accent focus:text-accent-foreground relative flex cursor-default items-center gap-2 rounded-sm py-1.5 pr-2 pl-8 text-sm outline-hidden select-none data-[disabled]:pointer-events-none data-[disabled]:opacity-50 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4",
+                "group focus:bg-accent focus:text-accent-foreground relative flex cursor-default items-center gap-2 rounded-sm py-1.5 pr-2 pl-8 text-sm outline-hidden select-none data-[disabled]:pointer-events-none data-[disabled]:opacity-50 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4",
                 className,
             )}
             checked={checked}
@@ -111,7 +167,7 @@ function DropdownMenuRadioItem({
         <DropdownMenuPrimitive.RadioItem
             data-slot="dropdown-menu-radio-item"
             className={cn(
-                "focus:bg-accent focus:text-accent-foreground relative flex cursor-default items-center gap-2 rounded-sm py-1.5 pr-2 pl-8 text-sm outline-hidden select-none data-[disabled]:pointer-events-none data-[disabled]:opacity-50 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4",
+                "group focus:bg-accent focus:text-accent-foreground relative flex cursor-default items-center gap-2 rounded-sm py-1.5 pr-2 pl-8 text-sm outline-hidden select-none data-[disabled]:pointer-events-none data-[disabled]:opacity-50 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4",
                 className,
             )}
             {...props}>
@@ -175,48 +231,126 @@ function DropdownMenuSub({ ...props }: React.ComponentProps<typeof DropdownMenuP
 function DropdownMenuSubTrigger({
     className,
     inset,
+    disabled,
+    onActivate,
+    onClick,
+    onKeyDown,
     children,
     ...props
 }: React.ComponentProps<typeof DropdownMenuPrimitive.SubTrigger> & {
     inset?: boolean;
+    onActivate?: () => void;
 }) {
+    const closeMenu = useMenuClose();
+    const { isTypingAhead } = useMenuTypeahead();
+    const handlers = createClickableSubTriggerHandlers({
+        disabled,
+        onActivate,
+        onClick,
+        onKeyDown,
+        closeMenu,
+        isTypingAhead,
+    });
+
     return (
         <DropdownMenuPrimitive.SubTrigger
             data-slot="dropdown-menu-sub-trigger"
             data-inset={inset}
+            disabled={disabled}
             className={cn(
-                "focus:bg-accent focus:text-accent-foreground data-[state=open]:bg-accent data-[state=open]:text-accent-foreground [&_svg:not([class*='text-'])]:text-muted-foreground flex cursor-default items-center gap-2 rounded-sm px-2 py-1.5 text-sm outline-hidden select-none data-[inset]:pl-8 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4",
+                "group focus:bg-accent focus:text-accent-foreground focus:[&_svg:not([class*='text-'])]:text-accent-foreground data-[state=open]:bg-accent/15 data-[state=open]:text-foreground focus:data-[state=open]:bg-accent focus:data-[state=open]:text-accent-foreground [&_svg:not([class*='text-'])]:text-muted-foreground flex items-center gap-2 rounded-sm px-2 py-1.5 text-sm outline-hidden select-none data-[disabled]:pointer-events-none data-[disabled]:opacity-50 data-[inset]:pl-8 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4",
+                onActivate && !disabled ? "cursor-pointer" : "cursor-default",
                 className,
             )}
-            {...props}>
+            {...props}
+            onClick={handlers.onClick}
+            onKeyDown={handlers.onKeyDown}>
             {children}
-            <PenIcon name="chevron" className="ml-auto size-4" />
+            {onActivate && !disabled ? (
+                <span
+                    data-slot="submenu-chevron"
+                    aria-label="Open submenu"
+                    className="hover:bg-foreground/10 -my-1 -mr-1 ml-auto inline-flex size-6 shrink-0 items-center justify-center rounded-sm">
+                    <PenIcon name="chevron" className="size-4" />
+                </span>
+            ) : (
+                <PenIcon name="chevron" className="ml-auto size-4" />
+            )}
         </DropdownMenuPrimitive.SubTrigger>
     );
 }
 
 function DropdownMenuSubContent({
     className,
+    collisionPadding = 8,
+    interactive = false,
     ref,
+    onFocus,
+    onFocusOutside,
+    onPointerDownOutside,
+    onInteractOutside,
+    onKeyDown,
+    onBlur,
+    children,
     ...props
-}: React.ComponentProps<typeof DropdownMenuPrimitive.SubContent>) {
+}: React.ComponentProps<typeof DropdownMenuPrimitive.SubContent> & {
+    interactive?: boolean;
+}) {
     const overlayRef = useOverlayRef(ref);
+    const setPanelEl = useInteractivePanelFocusGuard(interactive);
+    const composedRef = React.useCallback(
+        (el: HTMLDivElement | null) => {
+            setPanelEl(el);
+            return overlayRef(el);
+        },
+        [overlayRef, setPanelEl],
+    );
+    const typeahead = useMenuTypeaheadTracker();
+    const interactiveHandlers = createInteractiveSubContentHandlers({
+        interactive,
+        onFocus,
+        onFocusOutside,
+        onPointerDownOutside,
+        onInteractOutside,
+    });
+
     return (
-        <DropdownMenuPrimitive.SubContent
-            ref={overlayRef}
-            data-slot="dropdown-menu-sub-content"
-            className={cn(
-                "bg-card text-popover-foreground data-[side=bottom]:slide-in-from-top-2 data-[side=left]:slide-in-from-right-2 data-[side=right]:slide-in-from-left-2 data-[side=top]:slide-in-from-bottom-2 data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:zoom-out-95 data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-95 border-border z-50 max-h-[var(--radix-dropdown-menu-content-available-height,calc(100svh-1rem))] min-w-[8rem] origin-(--radix-dropdown-menu-content-transform-origin) overflow-x-hidden overflow-y-auto rounded-md border p-1 shadow-lg",
-                className,
-            )}
-            {...props}
-        />
+        <DropdownMenuPrimitive.Portal>
+            <MenuTypeaheadContext.Provider value={typeahead.value}>
+                <DropdownMenuPrimitive.SubContent
+                    ref={composedRef}
+                    data-slot="dropdown-menu-sub-content"
+                    collisionPadding={collisionPadding}
+                    onFocus={interactiveHandlers.onFocus}
+                    onFocusOutside={interactiveHandlers.onFocusOutside}
+                    onPointerDownOutside={interactiveHandlers.onPointerDownOutside}
+                    onInteractOutside={interactiveHandlers.onInteractOutside}
+                    onKeyDownCapture={interactive ? undefined : typeahead.recordKeyDown}
+                    onKeyDown={onKeyDown}
+                    onBlur={(event) => {
+                        onBlur?.(event);
+                        if (!interactive) typeahead.handleBlur(event);
+                    }}
+                    className={cn(
+                        "bg-card text-popover-foreground data-[side=bottom]:slide-in-from-top-2 data-[side=left]:slide-in-from-right-2 data-[side=right]:slide-in-from-left-2 data-[side=top]:slide-in-from-bottom-2 data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-95 border-border z-50 max-h-[var(--radix-dropdown-menu-content-available-height,calc(100svh-1rem))] min-w-[8rem] origin-(--radix-dropdown-menu-content-transform-origin) overflow-x-hidden overflow-y-auto rounded-md border p-1 shadow-lg",
+                        className,
+                    )}
+                    {...props}>
+                    {interactive ? (
+                        <div className="contents" onKeyDown={handleInteractivePanelKeyDown}>
+                            {children}
+                        </div>
+                    ) : (
+                        children
+                    )}
+                </DropdownMenuPrimitive.SubContent>
+            </MenuTypeaheadContext.Provider>
+        </DropdownMenuPrimitive.Portal>
     );
 }
 
 export {
     DropdownMenu,
-    DropdownMenuPortal,
     DropdownMenuTrigger,
     DropdownMenuContent,
     DropdownMenuGroup,

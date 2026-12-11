@@ -36,8 +36,6 @@ import {
 import type { Scoped } from "@/lib/backend-scope";
 import { cn } from "@/lib/utils";
 import { KeyBadge } from "@/components/ui/key-badge";
-import { getEventMenuPosition, showNativeMenuAndRun, supportsNativeMenus } from "@/lib/native-menu";
-import { buildNativeRunMenuItems } from "@/lib/run-menu";
 import { useRunMenu } from "@/hooks/useRunMenu";
 import { RunMenuItems } from "@/components/shared/RunMenuItems";
 import type { MenuComponents } from "@/components/shared/RunMenuItems";
@@ -113,6 +111,7 @@ export function TaskCard({
     const [deleteWorktree, setDeleteWorktree] = useState(false);
     const [archiveConfirmOpen, setArchiveConfirmOpen] = useState(false);
     const [contextMenuOpen, setContextMenuOpen] = useState(false);
+    const [menuOpenEpoch, setMenuOpenEpoch] = useState(0);
     const archiveTask = useTaskStore((s) => s.archiveTask);
     const unarchiveTask = useTaskStore((s) => s.unarchiveTask);
     const deleteTask = useTaskStore((s) => s.deleteTask);
@@ -132,16 +131,23 @@ export function TaskCard({
         [task.sessions, subtaskSessions, isExpanded, isSubtask],
     );
     const hasWorktree = task.worktree.enabled && !!task.worktree.path;
-    const nativeMenus = supportsNativeMenus();
+    const handleContextMenuOpenChange = useCallback((next: boolean) => {
+        setContextMenuOpen(next);
+        if (next) setMenuOpenEpoch((n) => n + 1);
+    }, []);
     const runMenu = useRunMenu({
         backendId: task.backendId,
         projectId,
         projectPath,
         taskId: task.id,
-        // A native menu reads its own data when it opens.
-        enabled: contextMenuOpen && !nativeMenus,
+        enabled: contextMenuOpen,
+        openEpoch: menuOpenEpoch,
     });
-    const loadRunMenuData = runMenu.loadData;
+    // Keep Run mounted for the duration of an open menu once it appeared on open
+    // (for example, while loading scripts that resolve empty) so keyboard focus
+    // inside the menu never drops to document.body.
+    const showRunSubmenu =
+        runMenu.hasItems || runMenu.data.loading || (contextMenuOpen && !!projectPath);
 
     const cardClasses = useMemo(
         () =>
@@ -193,74 +199,6 @@ export function TaskCard({
     const handleDeleteConfirm = useCallback(() => {
         void deleteTask(task, hasWorktree ? { deleteWorktree } : undefined);
     }, [deleteTask, task, hasWorktree, deleteWorktree]);
-
-    const handleNativeContextMenu = useCallback(
-        async (event: MouseEvent<HTMLDivElement>) => {
-            event.preventDefault();
-            setContextMenuOpen(true);
-
-            try {
-                const { items: runItems, actions: runActions } = buildNativeRunMenuItems(
-                    await loadRunMenuData(),
-                    runMenu.callbacks,
-                );
-
-                await showNativeMenuAndRun(
-                    [
-                        ...(!archived && !isSubtask
-                            ? [
-                                  { id: "add-subtask", label: "Add subtask" as const },
-                                  {
-                                      id: "toggle-pin",
-                                      label: task.pinned ? "Unpin task" : "Pin task",
-                                  },
-                                  { type: "separator" as const },
-                              ]
-                            : []),
-                        ...(runItems.length > 0
-                            ? [
-                                  {
-                                      type: "submenu" as const,
-                                      label: "Run",
-                                      submenu: runItems,
-                                  },
-                                  { type: "separator" as const },
-                              ]
-                            : []),
-                        {
-                            id: archived ? "unarchive" : "archive",
-                            label: archived ? "Unarchive task" : "Archive task",
-                        },
-                        { id: "delete", label: "Delete task" },
-                    ],
-                    {
-                        "add-subtask": openAddSubtask,
-                        "toggle-pin": togglePin,
-                        [archived ? "unarchive" : "archive"]: archived
-                            ? openUnarchive
-                            : openArchive,
-                        delete: openDelete,
-                        ...runActions,
-                    },
-                    getEventMenuPosition(event),
-                );
-            } finally {
-                setContextMenuOpen(false);
-            }
-        },
-        [
-            archived,
-            isSubtask,
-            openAddSubtask,
-            openArchive,
-            openDelete,
-            openUnarchive,
-            task.pinned,
-            togglePin,
-            loadRunMenuData,
-            runMenu.callbacks,
-        ],
-    );
 
     const isSessionDropTarget = useUIStore((s) => s.sessionDropTarget?.key === `task:${task.id}`);
 
@@ -367,66 +305,60 @@ export function TaskCard({
 
     return (
         <>
-            {nativeMenus ? (
-                <div style={{ display: "contents" }} onContextMenu={handleNativeContextMenu}>
-                    {cardBody}
-                </div>
-            ) : (
-                <ContextMenu onOpenChange={setContextMenuOpen}>
-                    <ContextMenuTrigger asChild>{cardBody}</ContextMenuTrigger>
-                    <ContextMenuContent>
-                        {!archived && !isSubtask && (
-                            <>
-                                <ContextMenuItem onSelect={openAddSubtask}>
-                                    <PenIcon name="plus" className="h-3.5 w-3.5" />
-                                    Add subtask
-                                </ContextMenuItem>
-                                <ContextMenuItem onSelect={togglePin}>
-                                    <PenIcon
-                                        name={task.pinned ? "pin-on" : "pin-off"}
-                                        className="h-3.5 w-3.5"
+            <ContextMenu onOpenChange={handleContextMenuOpenChange}>
+                <ContextMenuTrigger asChild>{cardBody}</ContextMenuTrigger>
+                <ContextMenuContent>
+                    {!archived && !isSubtask && (
+                        <>
+                            <ContextMenuItem onSelect={openAddSubtask}>
+                                <PenIcon name="plus" className="h-3.5 w-3.5" />
+                                Add subtask
+                            </ContextMenuItem>
+                            <ContextMenuItem onSelect={togglePin}>
+                                <PenIcon
+                                    name={task.pinned ? "pin-on" : "pin-off"}
+                                    className="h-3.5 w-3.5"
+                                />
+                                {task.pinned ? "Unpin task" : "Pin task"}
+                            </ContextMenuItem>
+                            <ContextMenuSeparator />
+                        </>
+                    )}
+                    {showRunSubmenu && (
+                        <>
+                            <ContextMenuSub>
+                                <ContextMenuSubTrigger>
+                                    <PenIcon name="play" className="h-3.5 w-3.5" />
+                                    Run
+                                </ContextMenuSubTrigger>
+                                <ContextMenuSubContent>
+                                    <RunMenuItems
+                                        data={runMenu.data}
+                                        callbacks={runMenu.callbacks}
+                                        components={contextMenuComponents}
                                     />
-                                    {task.pinned ? "Unpin task" : "Pin task"}
-                                </ContextMenuItem>
-                                <ContextMenuSeparator />
-                            </>
-                        )}
-                        {runMenu.hasItems && (
-                            <>
-                                <ContextMenuSub>
-                                    <ContextMenuSubTrigger>
-                                        <PenIcon name="play" className="h-3.5 w-3.5" />
-                                        Run
-                                    </ContextMenuSubTrigger>
-                                    <ContextMenuSubContent>
-                                        <RunMenuItems
-                                            data={runMenu.data}
-                                            callbacks={runMenu.callbacks}
-                                            components={contextMenuComponents}
-                                        />
-                                    </ContextMenuSubContent>
-                                </ContextMenuSub>
-                                <ContextMenuSeparator />
-                            </>
-                        )}
-                        {archived ? (
-                            <ContextMenuItem onSelect={openUnarchive}>
-                                <PenIcon name="unarchive" className="h-3.5 w-3.5" />
-                                Unarchive task
-                            </ContextMenuItem>
-                        ) : (
-                            <ContextMenuItem onSelect={openArchive}>
-                                <PenIcon name="archive" className="h-3.5 w-3.5" />
-                                Archive task
-                            </ContextMenuItem>
-                        )}
-                        <ContextMenuItem variant="destructive" onSelect={openDelete}>
-                            <PenIcon name="delete" className="h-3.5 w-3.5" />
-                            Delete task
+                                </ContextMenuSubContent>
+                            </ContextMenuSub>
+                            <ContextMenuSeparator />
+                        </>
+                    )}
+                    {archived ? (
+                        <ContextMenuItem onSelect={openUnarchive}>
+                            <PenIcon name="unarchive" className="h-3.5 w-3.5" />
+                            Unarchive task
                         </ContextMenuItem>
-                    </ContextMenuContent>
-                </ContextMenu>
-            )}
+                    ) : (
+                        <ContextMenuItem onSelect={openArchive}>
+                            <PenIcon name="archive" className="h-3.5 w-3.5" />
+                            Archive task
+                        </ContextMenuItem>
+                    )}
+                    <ContextMenuItem variant="destructive" onSelect={openDelete}>
+                        <PenIcon name="delete" className="h-3.5 w-3.5" />
+                        Delete task
+                    </ContextMenuItem>
+                </ContextMenuContent>
+            </ContextMenu>
             <AlertDialog open={deleteOpen} onOpenChange={setDeleteOpen}>
                 <AlertDialogContent onClick={(e: MouseEvent) => e.stopPropagation()}>
                     <AlertDialogHeader>

@@ -66,16 +66,20 @@ function KimiOptions({
     return (
         <>
             <SettingRow label={l.model} hint={l.modelHint}>
-                <KimiModelSelect
-                    backendId={backendId}
-                    value={modelValue}
-                    onChange={onModelChange}
-                    inheritedLabel={
-                        mode === "session" && !headless
-                            ? sessionDefault(settings ? settings.defaultModel || null : undefined)
-                            : undefined
-                    }
-                />
+                <div className="w-[220px]">
+                    <KimiModelSelect
+                        backendId={backendId}
+                        value={modelValue}
+                        onChange={onModelChange}
+                        inheritedLabel={
+                            mode === "session" && !headless
+                                ? sessionDefault(
+                                      settings ? settings.defaultModel || null : undefined,
+                                  )
+                                : undefined
+                        }
+                    />
+                </div>
             </SettingRow>
             {!headless && (
                 <SettingRow label={l.permission} hint={l.permissionHint}>
@@ -84,7 +88,7 @@ function KimiOptions({
                         onValueChange={(v) =>
                             onPermissionModeChange(v as Inheritable<KimiPermissionMode>)
                         }>
-                        <SelectTrigger size="sm" className="w-[180px] text-[13px]">
+                        <SelectTrigger size="sm" className="w-[220px] text-[13px]">
                             <SelectValue />
                         </SelectTrigger>
                         <SelectContent>

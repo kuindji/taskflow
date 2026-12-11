@@ -15,7 +15,8 @@ await mock.module("@/hooks/useWorkspaceBackend", () => ({
 
 await mock.module("@/hooks/useAgentAvailability", () => ({
     useAgentAvailability: () => [],
-    isAgentAvailable: () => false,
+    isAgentAvailable: (agents: { type: string; available: boolean }[], type: string) =>
+        agents.find((a) => a.type === type)?.available ?? true,
 }));
 
 await mock.module("@/hooks/useConnectivity", () => ({

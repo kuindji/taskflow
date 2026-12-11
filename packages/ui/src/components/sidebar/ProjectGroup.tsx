@@ -1,4 +1,4 @@
-import { Fragment, useMemo, useState, type MouseEvent } from "react";
+import { Fragment, useCallback, useMemo, useState } from "react";
 import { useSortable } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
 import type { Project, SessionStatus, Task } from "@taskflow/shared";
@@ -35,8 +35,6 @@ import { RemoveProjectDialog } from "@/components/workspace/RemoveProjectDialog"
 import { FlowInputDialog } from "@/components/flows/FlowInputDialog";
 import { RunMenuItems } from "@/components/shared/RunMenuItems";
 import type { MenuComponents } from "@/components/shared/RunMenuItems";
-import { getEventMenuPosition, showNativeMenuAndRun, supportsNativeMenus } from "@/lib/native-menu";
-import { buildNativeRunMenuItems } from "@/lib/run-menu";
 import { useRunMenu } from "@/hooks/useRunMenu";
 
 const contextMenuComponents: MenuComponents = {
@@ -88,18 +86,26 @@ export function ProjectGroup({
     const [forkOpen, setForkOpen] = useState(false);
     const [removeOpen, setRemoveOpen] = useState(false);
     const [contextMenuOpen, setContextMenuOpen] = useState(false);
+    const [menuOpenEpoch, setMenuOpenEpoch] = useState(0);
     const requestNewTask = useTaskCreationStore((s) => s.requestNewTask);
     const archiveProject = useProjectStore((s) => s.archiveProject);
     const unarchiveProject = useProjectStore((s) => s.unarchiveProject);
     const removeProject = useProjectStore((s) => s.removeProject);
-    const nativeMenus = supportsNativeMenus();
+    const handleContextMenuOpenChange = useCallback((next: boolean) => {
+        setContextMenuOpen(next);
+        if (next) setMenuOpenEpoch((n) => n + 1);
+    }, []);
     const runMenu = useRunMenu({
         backendId: project.backendId,
         projectId: project.id,
         projectPath: project.path,
-        // A native menu reads its own data when it opens.
-        enabled: contextMenuOpen && !nativeMenus,
+        enabled: contextMenuOpen,
+        openEpoch: menuOpenEpoch,
     });
+    // Keep Run mounted for the duration of an open menu once it appeared on open
+    // so keyboard focus never drops to document.body if async sources return empty.
+    const showRunSubmenu =
+        runMenu.hasItems || runMenu.data.loading || (contextMenuOpen && !!project.path);
 
     const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({
         id: project.id,
@@ -185,51 +191,6 @@ export function ProjectGroup({
 
     const handleToggleProjectArchive = () => {
         return project.hidden ? unarchiveProject(project) : archiveProject(project);
-    };
-
-    const handleNativeContextMenu = async (event: MouseEvent<HTMLDivElement>) => {
-        event.preventDefault();
-        setContextMenuOpen(true);
-
-        try {
-            const { items: runItems, actions: runActions } = buildNativeRunMenuItems(
-                await runMenu.loadData(),
-                runMenu.callbacks,
-            );
-
-            await showNativeMenuAndRun(
-                [
-                    { id: "create-task", label: "Create task" },
-                    { id: "fork-project", label: "Fork project" },
-                    ...(runItems.length > 0
-                        ? [
-                              { type: "separator" as const },
-                              {
-                                  type: "submenu" as const,
-                                  label: "Run",
-                                  submenu: runItems,
-                              },
-                          ]
-                        : []),
-                    { type: "separator" },
-                    {
-                        id: "toggle-project-archive",
-                        label: project.hidden ? "Unarchive project" : "Archive project",
-                    },
-                    { id: "delete-project", label: "Delete project" },
-                ],
-                {
-                    "create-task": handleCreateTask,
-                    "fork-project": () => setForkOpen(true),
-                    "toggle-project-archive": handleToggleProjectArchive,
-                    "delete-project": () => setRemoveOpen(true),
-                    ...runActions,
-                },
-                getEventMenuPosition(event),
-            );
-        } finally {
-            setContextMenuOpen(false);
-        }
     };
 
     const isSessionDropTarget = useUIStore(
@@ -368,58 +329,50 @@ export function ProjectGroup({
                     "min-w-0 rounded-lg border border-transparent",
                     // open && topLevelTasks.length > 0 ? "border border-white/50" : ""
                 )}>
-                {nativeMenus ? (
-                    <div style={{ display: "contents" }} onContextMenu={handleNativeContextMenu}>
-                        {projectHeader}
-                    </div>
-                ) : (
-                    <ContextMenu onOpenChange={setContextMenuOpen}>
-                        <ContextMenuTrigger asChild>{projectHeader}</ContextMenuTrigger>
-                        <ContextMenuContent>
-                            <ContextMenuItem onSelect={handleCreateTask}>
-                                <PenIcon name="plus" className="h-4 w-4" />
-                                Create task
-                            </ContextMenuItem>
-                            <ContextMenuItem onSelect={() => setForkOpen(true)}>
-                                <PenIcon name="git-fork" className="h-4 w-4" />
-                                Fork project
-                            </ContextMenuItem>
-                            {runMenu.hasItems && (
-                                <>
-                                    <ContextMenuSeparator />
-                                    <ContextMenuSub>
-                                        <ContextMenuSubTrigger>
-                                            <PenIcon name="play" className="h-4 w-4" />
-                                            Run
-                                        </ContextMenuSubTrigger>
-                                        <ContextMenuSubContent>
-                                            <RunMenuItems
-                                                data={runMenu.data}
-                                                callbacks={runMenu.callbacks}
-                                                components={contextMenuComponents}
-                                            />
-                                        </ContextMenuSubContent>
-                                    </ContextMenuSub>
-                                </>
+                <ContextMenu onOpenChange={handleContextMenuOpenChange}>
+                    <ContextMenuTrigger asChild>{projectHeader}</ContextMenuTrigger>
+                    <ContextMenuContent>
+                        <ContextMenuItem onSelect={handleCreateTask}>
+                            <PenIcon name="plus" className="h-4 w-4" />
+                            Create task
+                        </ContextMenuItem>
+                        <ContextMenuItem onSelect={() => setForkOpen(true)}>
+                            <PenIcon name="git-fork" className="h-4 w-4" />
+                            Fork project
+                        </ContextMenuItem>
+                        {showRunSubmenu && (
+                            <>
+                                <ContextMenuSeparator />
+                                <ContextMenuSub>
+                                    <ContextMenuSubTrigger>
+                                        <PenIcon name="play" className="h-4 w-4" />
+                                        Run
+                                    </ContextMenuSubTrigger>
+                                    <ContextMenuSubContent>
+                                        <RunMenuItems
+                                            data={runMenu.data}
+                                            callbacks={runMenu.callbacks}
+                                            components={contextMenuComponents}
+                                        />
+                                    </ContextMenuSubContent>
+                                </ContextMenuSub>
+                            </>
+                        )}
+                        <ContextMenuSeparator />
+                        <ContextMenuItem onSelect={handleToggleProjectArchive}>
+                            {project.hidden ? (
+                                <PenIcon name="unarchive" className="h-4 w-4" />
+                            ) : (
+                                <PenIcon name="archive" className="h-4 w-4" />
                             )}
-                            <ContextMenuSeparator />
-                            <ContextMenuItem onSelect={handleToggleProjectArchive}>
-                                {project.hidden ? (
-                                    <PenIcon name="unarchive" className="h-4 w-4" />
-                                ) : (
-                                    <PenIcon name="archive" className="h-4 w-4" />
-                                )}
-                                {project.hidden ? "Unarchive project" : "Archive project"}
-                            </ContextMenuItem>
-                            <ContextMenuItem
-                                variant="destructive"
-                                onSelect={() => setRemoveOpen(true)}>
-                                <PenIcon name="delete" className="h-4 w-4" />
-                                Delete project
-                            </ContextMenuItem>
-                        </ContextMenuContent>
-                    </ContextMenu>
-                )}
+                            {project.hidden ? "Unarchive project" : "Archive project"}
+                        </ContextMenuItem>
+                        <ContextMenuItem variant="destructive" onSelect={() => setRemoveOpen(true)}>
+                            <PenIcon name="delete" className="h-4 w-4" />
+                            Delete project
+                        </ContextMenuItem>
+                    </ContextMenuContent>
+                </ContextMenu>
                 {!locationInvalid && (
                     <CollapsibleContent
                         className={
