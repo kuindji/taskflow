@@ -40,6 +40,9 @@ Taskflow puts `taskflow-cli` on your PATH, pre-configured for this session.
 # All internal browser commands
 @taskflow-cli-browser-commands.md
 
+# All simulator commands
+@taskflow-cli-sim-commands.md
+
 # All dev server commands
 @taskflow-cli-devserver-commands.md
 
