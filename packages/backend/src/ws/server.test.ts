@@ -528,4 +528,52 @@ describe("authentication across route groups", () => {
         expect(clientCount()).toBe(0);
         ws.close();
     });
+
+    test("sim stream upgrade requires auth, reaches sim gateway on valid path, and rejects malformed /sim/ paths with 404", async () => {
+        const openedSimTabs: string[] = [];
+        const srv = createServer(
+            new Router(),
+            0,
+            new ApiRouter(),
+            undefined,
+            { token: T, allowedOrigins: new Set(["file://", "null"]) },
+            { instanceId: "main", backendUid: "uid123" },
+            {
+                open(ws) {
+                    openedSimTabs.push(ws.data.tabId);
+                },
+                message() {},
+                drain() {},
+                close() {},
+            },
+        );
+        const started = await srv.start();
+        try {
+            const { closed: unauth } = await rejectedSocket(
+                started.port,
+                undefined,
+                false,
+                "/sim/sim-1/stream",
+            );
+            expect(unauth.code).toBe(4401);
+            expect(openedSimTabs).toEqual([]);
+
+            const badPath = await fetch(`http://127.0.0.1:${started.port}/sim/bad-path`, {
+                headers: { Authorization: `Bearer ${T}` },
+            });
+            expect(badPath.status).toBe(404);
+
+            const ws = await connect(
+                started.port,
+                ["taskflow", `taskflow.auth.${T}`],
+                "127.0.0.1",
+                "/sim/sim-1/stream",
+            );
+            expect(openedSimTabs).toEqual(["sim-1"]);
+            expect(srv.clientCount()).toBe(0);
+            ws.close();
+        } finally {
+            started.stop();
+        }
+    });
 });

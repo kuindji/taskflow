@@ -350,6 +350,12 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
             await sendRequest(backendId, MSG.BROWSER_TAB_CLOSE, { id: tab.browserTabId });
             return;
         }
+        if (tab?.simTabId) {
+            const backendId = tab.simBackendId ?? workspaceBackendId(workspaceKey);
+            if (!backendId) throw new Error("Simulator tab backend is not attached");
+            await sendRequest(backendId, MSG.SIM_TAB_CLOSE, { id: tab.simTabId });
+            return;
+        }
         if (tab?.sessionId) {
             try {
                 await get().closeSession(tab.sessionId);
@@ -754,11 +760,11 @@ registerBackendReset("session-store", (backendId) => {
             continue;
         }
         for (const tab of tabs) if (tab.sessionId) sessions.add(tab.sessionId);
-        // Browser tabs follow their registry's machine, which can differ from the
-        // workspace's (the master workspace moves with primary). The browser-tab
-        // reset drops this machine's own.
-        const browserTabs = tabs.filter((tab) => tab.browserTabId);
-        if (browserTabs.length > 0) tabsByWorkspace[key] = browserTabs;
+        // Browser and simulator tabs follow their registry's machine, which can
+        // differ from the workspace's (the master workspace moves with primary).
+        // Each registry store's own backend reset drops this machine's tabs.
+        const registryTabs = tabs.filter((tab) => tab.browserTabId || tab.simTabId);
+        if (registryTabs.length > 0) tabsByWorkspace[key] = registryTabs;
     }
     for (const sessionId of sessions) forgetSession(sessionId);
 

@@ -1,4 +1,5 @@
 import type { BrowserTabService } from "../services/browser-tab-service";
+import type { SimTabService } from "../services/sim/sim-tab-service";
 import { MSG } from "@taskflow/shared";
 import type {
     TaskListPayload,
@@ -24,6 +25,7 @@ import { cleanupTaskWorktree } from "../services/task-worktree-cleanup";
 
 interface TaskHandlerDeps {
     browserTabService: Pick<BrowserTabService, "closeForOwner">;
+    simTabService?: Pick<SimTabService, "closeForOwner">;
     router: Router;
     store: TaskStore;
     gitService: GitService;
@@ -47,6 +49,7 @@ export function registerTaskHandlers(deps: TaskHandlerDeps): void {
         flowRunner,
         changeTracker,
         browserTabService,
+    simTabService,
     } = deps;
 
     async function failActiveFlows(taskId: string): Promise<void> {
@@ -150,6 +153,7 @@ export function registerTaskHandlers(deps: TaskHandlerDeps): void {
                     await stopTaskSessions(subtask, true);
                     await store.archiveTask(subtask.id);
                     await browserTabService.closeForOwner({ taskId: subtask.id });
+                    await simTabService?.closeForOwner({ taskId: subtask.id });
                 }
             }
 
@@ -158,6 +162,7 @@ export function registerTaskHandlers(deps: TaskHandlerDeps): void {
             const archived = await store.archiveTask(id);
             changeTracker?.untrack(id);
             await browserTabService.closeForOwner({ taskId: id });
+            await simTabService?.closeForOwner({ taskId: id });
             return filterTaskSessions(archived, config.instanceId);
         });
     });
@@ -202,10 +207,12 @@ export function registerTaskHandlers(deps: TaskHandlerDeps): void {
                     await stopTaskSessions(subtask, false);
                     await store.deleteTask(subtask.id);
                     await browserTabService.closeForOwner({ taskId: subtask.id });
+                    await simTabService?.closeForOwner({ taskId: subtask.id });
                 }
                 for (const subtask of archivedSubtasks) {
                     await store.deleteArchived(subtask.id);
                     await browserTabService.closeForOwner({ taskId: subtask.id });
+                    await simTabService?.closeForOwner({ taskId: subtask.id });
                 }
             }
 
@@ -218,6 +225,7 @@ export function registerTaskHandlers(deps: TaskHandlerDeps): void {
             }
             changeTracker?.untrack(id);
             await browserTabService.closeForOwner({ taskId: id });
+            await simTabService?.closeForOwner({ taskId: id });
 
             const cleanupError = await cleanupTaskWorktree(task, deleteWorktree === true, {
                 store,

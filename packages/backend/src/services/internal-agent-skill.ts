@@ -16,6 +16,7 @@ import scheduleCommandsMd from "./taskflow-cli-schedule-commands.md" with { type
 import sessionCommandsMd from "./taskflow-cli-session-commands.md" with { type: "text" };
 import devserverCommandsMd from "./taskflow-cli-devserver-commands.md" with { type: "text" };
 import browserCommandsMd from "./taskflow-cli-browser-commands.md" with { type: "text" };
+import simCommandsMd from "./taskflow-cli-sim-commands.md" with { type: "text" };
 import otherCommandsMd from "./taskflow-cli-other-commands.md" with { type: "text" };
 import type { AgentLaunchOptions, AgentType, LinkedProject } from "@taskflow/shared";
 import {
@@ -40,6 +41,7 @@ const COMMAND_FILES: Record<string, string> = {
     "taskflow-cli-session-commands.md": sessionCommandsMd,
     "taskflow-cli-devserver-commands.md": devserverCommandsMd,
     "taskflow-cli-browser-commands.md": browserCommandsMd,
+    "taskflow-cli-sim-commands.md": simCommandsMd,
     "taskflow-cli-other-commands.md": otherCommandsMd,
 };
 
@@ -63,7 +65,9 @@ Schedule is a recurring cli process running an agent.
 
 When you start a dev server or another long-running process the user is meant to open or use (dev or preview servers, Storybook, local API servers), register it as soon as it's running: \`taskflow-cli devserver add --pid <pid> --label "<what> :<port>"\`. If you stop a server you registered, run \`taskflow-cli devserver remove --pid <pid>\`.
 
-For any browser work (research, forms, testing a site), don't launch your own Chrome. Open a tab with \`taskflow-cli browser open "<url>" --label "<what>"\` and connect to the CDP endpoint it prints (Playwright: \`chromium.connectOverCDP(endpoint)\`). Run \`taskflow-cli browser list\` to find your tabs again.`;
+For any browser work (research, forms, testing a site), don't launch your own Chrome. Open a tab with \`taskflow-cli browser open "<url>" --label "<what>"\` and connect to the CDP endpoint it prints (Playwright: \`chromium.connectOverCDP(endpoint)\`). Run \`taskflow-cli browser list\` to find your tabs again.
+
+When you need an iOS Simulator or Android Emulator, open it inside Taskflow with \`taskflow-cli sim open --ios "<udid-or-name>"\` or \`taskflow-cli sim open --android "<avd>"\` (use \`taskflow-cli sim devices\` to list available targets). Target the printed \`tab.deviceId\` with \`xcrun simctl\` or \`adb\`, and run \`taskflow-cli sim close <tabId>\` when finished; closing the tab shuts the simulator down automatically.`;
 
 const PROMPT_TASK_SCOPE = `
 This session is scoped to a specific task.

@@ -207,6 +207,10 @@ export const MSG = {
     BROWSER_TAB_OPEN: "browser:tab:open",
     BROWSER_TAB_CLOSE: "browser:tab:close",
 
+    // Simulators
+    SIM_TABS_LIST: "sim:tabs:list",
+    SIM_TAB_CLOSE: "sim:tab:close",
+
     // Settings
     SETTINGS_GET: "settings:get",
     SETTINGS_UPDATE: "settings:update",

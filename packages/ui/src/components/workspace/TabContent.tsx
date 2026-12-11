@@ -6,6 +6,7 @@ import { EditorPane } from "@/components/panes/EditorPane";
 import { ChangesPane } from "@/components/panes/ChangesPane";
 import { HistoryPane } from "@/components/panes/HistoryPane";
 import { BrowserPane } from "@/components/panes/BrowserPane";
+import { SimPane } from "@/components/panes/SimPane";
 import { MarkdownPane } from "@/components/panes/MarkdownPane";
 import { useActiveWorkspace } from "@/hooks/useActiveWorkspace";
 import { changeTargetId } from "@/stores/diff-store";
@@ -32,6 +33,7 @@ function isAlwaysMounted(tab: Tab): boolean {
         tab.type === "antigravity" ||
         tab.type === "shell" ||
         tab.type === "browser" ||
+        tab.type === "sim" ||
         tab.type === "markdown"
     );
 }
@@ -177,6 +179,18 @@ function TabContent({ tabs, activeTabId, workspaceKey, paneFocused }: TabContent
                         );
                         break;
 
+                    case "sim":
+                        label = tab.label || "Simulator";
+                        pane = (
+                            <SimPane
+                                simTabId={tab.simTabId}
+                                backendId={tab.simBackendId}
+                                workspaceKey={workspaceKey}
+                                visible={isActive}
+                            />
+                        );
+                        break;
+
                     default:
                         return null;
                 }
@@ -195,7 +209,7 @@ function TabContent({ tabs, activeTabId, workspaceKey, paneFocused }: TabContent
                     // preserving webview DOM and page state across tab switches.
                     // Terminal tabs use off-screen positioning so xterm.js's
                     // IntersectionObserver correctly detects visibility.
-                    if (tab.type === "browser") {
+                    if (tab.type === "browser" || tab.type === "sim") {
                         return (
                             <ErrorBoundary key={tab.id} fallbackLabel={label}>
                                 <Activity mode={isActive ? "visible" : "hidden"}>

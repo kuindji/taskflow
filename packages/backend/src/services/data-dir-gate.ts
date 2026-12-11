@@ -97,7 +97,7 @@ const UNGATED_MESSAGES = new Set<string>([
     MSG.SETTINGS_GET_DATA_DIR,
     MSG.SETTINGS_UPDATE_DATA_DIR,
 ]);
-const UNGATED_API_PATHS = new Set<string>(["/api/settings"]);
+const UNGATED_API_PATHS = new Set<string>(["/api/settings", "/api/system/shutdown"]);
 
 function isUngatedMessage(type: string): boolean {
     return UNGATED_MESSAGES.has(type);
