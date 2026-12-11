@@ -6,7 +6,7 @@ Plan index: `../2026-12-11-mobile-companion.md`. Spec: `docs/superpowers/specs/2
 
 ## Next step
 
-**Implement Section 1** (`01-sdk-session-core.md`): Shared SDK types, flat `.sdk.jsonl` persistence, `SdkSessionManager`, scoped `sdk-agent` tokens, lock-safe owner teardown, init-timeout worktree failure, Windows-safe shutdown, and WS handlers.
+**Implement Section 2** (`02-driver-claude-sdk.md`): Claude Agent SDK driver (`ClaudeSdkDriver`), message/tool/approval/question/plan mapping, session resume, live config updates, and driver registration in `SdkSessionManager`.
 
 ## Status
 
@@ -14,7 +14,7 @@ Plan index: `../2026-12-11-mobile-companion.md`. Spec: `docs/superpowers/specs/2
 |---|---|---|---|
 | – | Plan & spec authoring | done | eb6844a9 |
 | – | Plan reviews (`gpt-6.2-sol`) | done (14 rounds: R1 4B/10M/3m -> R14 0B/0M/0m, all folded) | eb6844a9, c4058d4b |
-| 1 | SDK session core, scoped agent tokens, flat persistence & lock-safe teardown | pending | |
+| 1 | SDK session core, scoped agent tokens, flat persistence & lock-safe teardown | done | 42c3cd18 |
 | 2 | Claude Agent SDK driver | pending | |
 | 3 | Shared stdio JSON-RPC & Codex app-server driver | pending | |
 | 4 | ACP v1/v2 driver (OpenCode, Kimi, Antigravity) | pending | |
@@ -38,6 +38,9 @@ Plan index: `../2026-12-11-mobile-companion.md`. Spec: `docs/superpowers/specs/2
 
 - Local machine CLIs verified on 2026-12-11: `tailscale 1.106.4`, `claude 2.1.345`, `codex-cli 0.177.1` (`codex app-server`), `opencode v2.0.29` (`opencode acp`), `kimi 0.29.2` (`kimi acp`), `agy 1.5.29` (`agy acp`), `pi 0.74.2` (CLI-only in Stage 1).
 - Reference `t3code` commit pinned for MIT attributions: `33ee8713bd5d177395588e7016f64c027e4b4c8c`.
+- SDK driver contracts (`SdkSessionDriver`, `SdkDriverStartContext` including `signal?: AbortSignal`, `SdkDriverCallbacks`, `SdkDriverHandle`) live in `packages/backend/src/services/sdk/types.ts`. Register drivers on `sdkSessionManager` in `packages/backend/src/index.ts`.
+- `SdkSessionManager` gates client reads/controls via `requirePublish: true` + `markPublished()`, enforces serialized whole-frame byte budgets across items/requests/snapshots, restricts truncated approvals to `["deny"]`, and passes a generation-scoped `sdk-agent` token in `TASKFLOW_API_TOKEN` (browser/CDP denied; `buildSystemPrompt` uses `{ sdkMode: true }`).
+- Worktree `pen-icons` quirk: `packages/ui/package.json` references `file:../../../@kuindji/pen-icons/dist-pack/pen-icons.tgz`, which fails `bun install` inside `.worktrees/<name>/`. If installing `@anthropic-ai/claude-agent-sdk` or other packages touches `node_modules/.bun/`, preserve or restore `/Users/kuindji/Projects/taskflow/node_modules/.bun/pen-icons@..+..+..+@kuindji+pen-icons+dist-pack+pen-icons.tgz+6851c3e2d969e57e`.
 
 ## Deviations from the spec
 
