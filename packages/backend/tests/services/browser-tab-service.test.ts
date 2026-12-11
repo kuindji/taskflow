@@ -379,36 +379,107 @@ describe("BrowserTabService", () => {
         expect(host.closed).toEqual([{ controlUrl, tabId: "child" }]);
         expect(service.get("child")).toBeNull();
     });
-    it("close closes descendants first and fires tab-gone for each", async () => {
-        const ids = await family();
+    it("close closes only the target tab, promotes its child to a persisted root, and fires tab-gone once", async () => {
+        const [root, child, grandchild] = await family();
         const gone: string[] = [];
         const unsubscribe = service.subscribeTabGone((id) => gone.push(id));
         host.failClose = true;
         events.length = 0;
-        expect(await service.close(ids[0])).toBe(true);
-        expect(host.closed.map((call) => call.tabId)).toEqual([...ids].reverse());
-        expect(gone).toEqual([...ids].reverse());
-        expect(service.list().tabs).toEqual([]);
-        expect(await store.list()).toEqual([]);
+        expect(await service.close(root)).toBe(true);
+        expect(host.closed.map((call) => call.tabId)).toEqual([root]);
+        expect(gone).toEqual([root]);
+        expect(service.get(root)).toBeNull();
+        expect(service.get(child)).toMatchObject({ id: child, loaded: true });
+        expect(service.get(child)?.parentId).toBeUndefined();
+        expect(service.get(grandchild)?.parentId).toBe(child);
+        expect(service.familyOf(child)).toEqual(new Set([child, grandchild]));
+        expect((await store.list()).map((tab) => tab.id)).toEqual([child]);
         expect(events).toHaveLength(1);
-        expect(await service.close(ids[0])).toBe(false);
+        expect(await service.close(root)).toBe(false);
         unsubscribe();
         const another = await open();
         await service.close(another.id);
-        expect(gone).toHaveLength(3);
+        expect(gone).toHaveLength(1);
     });
-    it("close with a failing store write still drops every tab and fires tab-gone, then rejects", async () => {
-        const ids = await family();
-        for (const id of ids) store.failRemove.add(id);
+    it("close of a middle tab reparents its child to the grandparent without persisting it", async () => {
+        const [root, child, grandchild] = await family();
+        const gone: string[] = [];
+        service.subscribeTabGone((id) => gone.push(id));
+        expect(await service.close(child)).toBe(true);
+        expect(host.closed.map((call) => call.tabId)).toEqual([child]);
+        expect(gone).toEqual([child]);
+        expect(service.get(child)).toBeNull();
+        expect(service.get(grandchild)?.parentId).toBe(root);
+        expect(service.familyOf(root)).toEqual(new Set([root, grandchild]));
+        expect((await store.list()).map((tab) => tab.id)).toEqual([root]);
+    });
+    it("host closed event for a parent keeps its child alive and persists it as a root", async () => {
+        const [root, child, grandchild] = await family();
+        const gone: string[] = [];
+        service.subscribeTabGone((id) => gone.push(id));
+        await service.hostEvent({ type: "closed", tabId: root });
+        expect(host.closed).toEqual([]);
+        expect(gone).toEqual([root]);
+        expect(service.get(root)).toBeNull();
+        expect(service.get(child)?.parentId).toBeUndefined();
+        expect(service.get(grandchild)?.parentId).toBe(child);
+        expect((await store.list()).map((tab) => tab.id)).toEqual([child]);
+    });
+    it("promoted child survives a backend restart and heartbeat reconciliation", async () => {
+        const [root, child] = await family();
+        await service.close(root);
+        const restarted = createBrowserTabService({
+            store,
+            hostClient: host,
+            broadcast: () => {},
+            now: clock.now,
+            schedule: clock.schedule,
+            isOwnerActive: async () => true,
+        });
+        await restarted.init();
+        host.closed.length = 0;
+        restarted.hostHeartbeat({
+            controlUrl,
+            debugPort: 9222,
+            loaded: [
+                { tabId: child, targetId: `target:${child}`, url: "https://example.com/child" },
+            ],
+            appTargetIds: [],
+        });
+        expect(host.closed).toEqual([]);
+        expect(restarted.get(child)).toMatchObject({ id: child, loaded: true });
+        expect(restarted.get(child)?.parentId).toBeUndefined();
+    });
+    it("closing a promoted child while its parent close is in flight does not leave it in the store", async () => {
+        heartbeat();
+        const root = await open();
+        const child = await service.openChild(root.id, "https://example.com/child");
+        let release = () => {};
+        host.closeGate = new Promise((resolve) => {
+            release = resolve;
+        });
+        const closingRoot = service.close(root.id);
+        host.closeGate = null;
+        expect(await service.close(child.tab.id)).toBe(true);
+        release();
+        expect(await closingRoot).toBe(true);
+        expect(service.list().tabs).toEqual([]);
+        expect(await store.list()).toEqual([]);
+    });
+    it("close with a failing store write still drops the tab and fires tab-gone, then rejects", async () => {
+        const [root, child] = await family();
+        store.failRemove.add(root);
         const gone: string[] = [];
         service.subscribeTabGone((id) => gone.push(id));
         events.length = 0;
-        await expectRejects(service.close(ids[0]), "store write failed");
-        expect(service.list().tabs).toEqual([]);
-        expect(gone).toEqual([...ids].reverse());
-        expect(store.removed).toEqual([...ids].reverse());
+        await expectRejects(service.close(root), "store write failed");
+        expect(service.get(root)).toBeNull();
+        expect(service.get(child)?.parentId).toBeUndefined();
+        expect(gone).toEqual([root]);
+        expect(store.removed).toEqual([root]);
         expect(events).toHaveLength(1);
-        for (const id of ids) expect(service.tabIdForTarget(`target:${id}`)).toBeNull();
+        expect(service.tabIdForTarget(`target:${root}`)).toBeNull();
+        expect(service.tabIdForTarget(`target:${child}`)).toBe(child);
     });
     it("closed for an id the registry no longer holds removes it from the store and resolves", async () => {
         await store.put(saved("forgotten"));
@@ -484,18 +555,28 @@ describe("BrowserTabService", () => {
         heartbeat();
         expect(gone).toEqual(["root"]);
     });
-    it("ensureLoaded on an unloaded child closes it and throws not found", async () => {
-        const [root, child] = await family();
+    it("ensureLoaded on an unloaded child closes only that child and throws not found", async () => {
+        const [root, child, grandchild] = await family();
         // The first heartbeat after an ensure may predate the view, so it takes two.
-        heartbeat([{ tabId: root, targetId: "root-target", url: "https://example.com/path" }]);
-        heartbeat([{ tabId: root, targetId: "root-target", url: "https://example.com/path" }]);
+        const loaded = [
+            { tabId: root, targetId: "root-target", url: "https://example.com/path" },
+            {
+                tabId: grandchild,
+                parentId: child,
+                targetId: "grand-target",
+                url: "https://example.com/grandchild",
+            },
+        ];
+        heartbeat(loaded);
+        heartbeat(loaded);
         await rejectsAs(
             service.ensureLoaded(child),
             BrowserTabNotFoundError,
             "Browser tab not found",
         );
         expect(service.get(child)).toBeNull();
-        expect(service.familyOf(root)).toEqual(new Set([root]));
+        expect(service.get(grandchild)?.parentId).toBe(root);
+        expect(service.familyOf(root)).toEqual(new Set([root, grandchild]));
     });
     it("close during a pending ensure closes the late view and rejects the load", async () => {
         await seed(saved("root"));

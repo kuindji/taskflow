@@ -62,7 +62,9 @@ export class TabHost {
                     view.destroy();
                     throw new Error("Browser tab not found");
                 }
-                this.views.set(req.tabId, { view, parentId: req.parentId });
+                const parentId =
+                    req.parentId && this.views.has(req.parentId) ? req.parentId : undefined;
+                this.views.set(req.tabId, { view, parentId });
                 this.events.loadedChanged();
                 return { targetId: view.targetId };
             })
@@ -74,12 +76,10 @@ export class TabHost {
     }
 
     close(tabId: string): void {
-        for (const [id, entry] of this.views) {
-            if (entry.parentId === tabId) this.close(id);
-        }
         this.bump(tabId);
         this.pending.delete(tabId);
         const entry = this.views.get(tabId);
+        this.reparentChildren(tabId, entry?.parentId);
         this.forget(tabId);
         if (entry) {
             entry.view.destroy();
@@ -169,9 +169,7 @@ export class TabHost {
     reportClosed(tabId: string): void {
         const entry = this.views.get(tabId);
         if (!entry) return;
-        for (const [id, child] of this.views) {
-            if (child.parentId === tabId) this.close(id);
-        }
+        this.reparentChildren(tabId, entry.parentId);
         this.bump(tabId);
         this.forget(tabId);
         this.events.closed(tabId);
@@ -188,11 +186,22 @@ export class TabHost {
         let root = tabId;
         for (
             let parent = this.views.get(root)?.parentId;
-            parent;
+            parent && this.views.has(parent);
             parent = this.views.get(root)?.parentId
         )
             root = parent;
         return root;
+    }
+
+    private reparentChildren(tabId: string, newParentId: string | undefined): void {
+        for (const [id, entry] of this.views) {
+            if (id !== tabId && entry.parentId === tabId) entry.parentId = newParentId;
+        }
+        for (const [id, entry] of this.views) {
+            if (id !== tabId && entry.frameName && this.popupNames.get(entry.frameName) === tabId) {
+                this.popupNames.set(entry.frameName, this.familyRoot(id));
+            }
+        }
     }
 
     private forget(tabId: string): void {
