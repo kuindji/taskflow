@@ -82,7 +82,7 @@ function AgentOptionsSubItem({
                     </span>
                 )}
             </SubTrigger>
-            <SubContent interactive className="w-[380px] max-w-[calc(100vw-2rem)] p-3">
+            <SubContent interactive className="w-[400px] max-w-[calc(100vw-2rem)] p-3">
                 <div className="border-border mb-2.5 flex items-center gap-2 border-b pb-2">
                     <Icon className={`h-4 w-4 shrink-0 ${meta.colorClass}`} />
                     <span className="text-foreground text-[13px] font-semibold">

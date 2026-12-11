@@ -101,7 +101,7 @@ function ClaudeOptions({
         <>
             <SettingRow label={l.model} hint={l.modelHint}>
                 <Select value={modelValue} onValueChange={onModelChange}>
-                    <SelectTrigger size="sm" className="text-[13px]">
+                    <SelectTrigger size="sm" className="w-[220px] text-[13px]">
                         <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
@@ -115,7 +115,7 @@ function ClaudeOptions({
             </SettingRow>
             <SettingRow label={l.effort} hint={l.effortHint}>
                 <Select value={effortValue} onValueChange={onEffortChange}>
-                    <SelectTrigger size="sm" className="text-[13px]">
+                    <SelectTrigger size="sm" className="w-[220px] text-[13px]">
                         <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
@@ -138,7 +138,7 @@ function ClaudeOptions({
             {!headless && (
                 <SettingRow label={l.permissionMode} hint={l.permissionModeHint}>
                     <Select value={permissionMode} onValueChange={onPermissionModeChange}>
-                        <SelectTrigger size="sm" className="text-[13px]">
+                        <SelectTrigger size="sm" className="w-[220px] text-[13px]">
                             <SelectValue />
                         </SelectTrigger>
                         <SelectContent>

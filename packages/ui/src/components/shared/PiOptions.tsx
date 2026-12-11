@@ -103,18 +103,22 @@ function PiOptionsContent({
     return (
         <>
             <SettingRow label={l.model} hint={l.modelHint}>
-                <PiModelSelect
-                    backendId={backendId}
-                    value={modelValue}
-                    onChange={onModelChange}
-                    loadModels={loadModels}
-                    onModelsChange={setInventory}
-                    inheritedLabel={
-                        inheritsSettings
-                            ? sessionDefault(settings ? settings.defaultModel || null : undefined)
-                            : undefined
-                    }
-                />
+                <div className="w-[220px]">
+                    <PiModelSelect
+                        backendId={backendId}
+                        value={modelValue}
+                        onChange={onModelChange}
+                        loadModels={loadModels}
+                        onModelsChange={setInventory}
+                        inheritedLabel={
+                            inheritsSettings
+                                ? sessionDefault(
+                                      settings ? settings.defaultModel || null : undefined,
+                                  )
+                                : undefined
+                        }
+                    />
+                </div>
             </SettingRow>
             <SettingRow label={l.thinking} hint={l.thinkingHint}>
                 <Select
@@ -126,7 +130,7 @@ function PiOptionsContent({
                                 : normalizePiThinkingLevel(v as PiThinkingLevel, supportsXhigh),
                         )
                     }>
-                    <SelectTrigger size="sm" className="w-[180px] text-[13px]">
+                    <SelectTrigger size="sm" className="w-[220px] text-[13px]">
                         <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
@@ -149,7 +153,7 @@ function PiOptionsContent({
                 <SettingRow label={l.tools} hint={l.toolsHint}>
                     <Input
                         size="sm"
-                        className="text-[13px]"
+                        className="w-[220px] text-[13px]"
                         placeholder={
                             inheritsSettings ? toolsDefault : "read,bash,edit,write,grep,find,ls"
                         }
