@@ -3,20 +3,6 @@ import type { BackendRecord, DesktopUpdateState, MenuEntry, TunnelFailure } from
 import type { Bounds, HostedView } from "./browser-host/tab-host";
 import type { NotificationClickPayload } from "./notification-poller";
 
-interface NativeMenuItem {
-    id?: string;
-    label?: string;
-    enabled?: boolean;
-    checked?: boolean;
-    type?: "normal" | "separator" | "submenu" | "checkbox" | "label";
-    submenu?: NativeMenuItem[];
-}
-
-interface NativeMenuPosition {
-    x: number;
-    y: number;
-}
-
 contextBridge.exposeInMainWorld("taskflow", {
     browser: {
         show: (tabId: string, url: string, bounds: Bounds): Promise<void> =>
@@ -274,8 +260,6 @@ contextBridge.exposeInMainWorld("taskflow", {
             ipcRenderer.removeListener("notification-clicked", listener);
         };
     },
-    showNativeMenu: (items: NativeMenuItem[], position: NativeMenuPosition) =>
-        ipcRenderer.invoke("show-native-menu", items, position) as Promise<string | null>,
     listBackends: () => ipcRenderer.invoke("list-backends") as Promise<MenuEntry[]>,
     getAttached: () =>
         ipcRenderer.invoke("get-attached-backends") as Promise<

@@ -15,13 +15,17 @@ import { useSettingsStore } from "@/stores/settings-store";
 import { useTaskStore } from "@/stores/task-store";
 import { useUIStore } from "@/stores/ui-store";
 import { runInShell } from "@/lib/run-in-shell";
-import { hasRunMenuItems, type RunMenuData, type RunMenuCallbacks } from "@/lib/run-menu";
+import {
+    hasRunMenuItems,
+    resolveActionLaunch,
+    type RunActionOverride,
+    type RunMenuCallbacks,
+    type RunMenuData,
+} from "@/lib/run-menu";
 import { useConnectivity } from "@/hooks/useConnectivity";
 
 const emptyScripts: Record<string, string> = {};
 const emptyAgentCommands: AgentCommand[] = [];
-/** How long a native menu waits for scripts before opening without them. */
-const NATIVE_MENU_FETCH_TIMEOUT_MS = 3000;
 
 interface UseRunMenuOptions {
     /** The row's machine: its flows, defaults and runs are that machine's. */
@@ -30,6 +34,8 @@ interface UseRunMenuOptions {
     projectPath: string;
     taskId?: string;
     enabled: boolean;
+    /** Incremented by the caller each time a context menu opens to gate stale entries while refreshing. */
+    openEpoch?: number;
 }
 
 interface FlowInputState {
@@ -39,9 +45,14 @@ interface FlowInputState {
     owner: { taskId?: string; projectId?: string; flowId: string };
 }
 
+interface ResolvedSources {
+    key: string;
+    scripts: Record<string, string>;
+    agentCommands: AgentCommand[];
+}
+
 interface UseRunMenuResult {
     data: RunMenuData;
-    loadData: () => Promise<RunMenuData>;
     callbacks: RunMenuCallbacks;
     hasItems: boolean;
     flowInputState: FlowInputState | null;
@@ -55,9 +66,9 @@ function useRunMenu({
     projectPath,
     taskId,
     enabled,
+    openEpoch = 0,
 }: UseRunMenuOptions): UseRunMenuResult {
-    const [scripts, setScripts] = useState<Record<string, string>>(emptyScripts);
-    const [agentCommands, setAgentCommands] = useState<AgentCommand[]>(emptyAgentCommands);
+    const [resolved, setResolved] = useState<ResolvedSources | null>(null);
     const [flowInputState, setFlowInputState] = useState<FlowInputState | null>(null);
 
     const agents = useAgentAvailability(backendId);
@@ -83,50 +94,42 @@ function useRunMenu({
         [allActions, projectId, backendId],
     );
 
-    // The project's package scripts and agent commands, read from the row's
-    // machine: the path is only meaningful there. A failed read lists none.
-    const fetchMenuSources = useCallback(
-        async (timeoutMs?: number) => {
-            const [nextScripts, nextCommands] = await Promise.all([
-                sendRequest<ScriptsListResponse>(
-                    backendId,
-                    MSG.SCRIPTS_LIST,
-                    { path: projectPath },
-                    timeoutMs,
-                ).then(
-                    (res) => res.scripts,
-                    () => emptyScripts,
-                ),
-                sendRequest<AgentCommandsListResponse>(
-                    backendId,
-                    MSG.AGENT_COMMANDS_LIST,
-                    { path: projectPath },
-                    timeoutMs,
-                ).then(
-                    (res) => res.commands,
-                    () => emptyAgentCommands,
-                ),
-            ]);
-            return { scripts: nextScripts, agentCommands: nextCommands };
-        },
-        [backendId, projectPath],
-    );
+    const requestKey =
+        enabled && projectPath && backendId ? `${backendId}\0${projectPath}\0${openEpoch}` : null;
 
-    // Fetch scripts and agent commands lazily when context menu opens
+    // Fetch scripts and agent commands lazily when context menu opens.
+    // The project's package scripts and agent commands are read from the row's
+    // machine: the path is only meaningful there. A failed read lists none.
     useEffect(() => {
-        if (!enabled || !projectPath || !backendId) {
+        if (!requestKey) {
             return;
         }
         let cancelled = false;
-        void fetchMenuSources().then((sources) => {
+        void Promise.all([
+            sendRequest<ScriptsListResponse>(backendId, MSG.SCRIPTS_LIST, {
+                path: projectPath,
+            }).then(
+                (res) => res.scripts,
+                () => emptyScripts,
+            ),
+            sendRequest<AgentCommandsListResponse>(backendId, MSG.AGENT_COMMANDS_LIST, {
+                path: projectPath,
+            }).then(
+                (res) => res.commands,
+                () => emptyAgentCommands,
+            ),
+        ]).then(([nextScripts, nextCommands]) => {
             if (cancelled) return;
-            setScripts(sources.scripts);
-            setAgentCommands(sources.agentCommands);
+            setResolved({
+                key: requestKey,
+                scripts: nextScripts,
+                agentCommands: nextCommands,
+            });
         });
         return () => {
             cancelled = true;
         };
-    }, [enabled, projectPath, backendId, fetchMenuSources]);
+    }, [requestKey, backendId, projectPath]);
 
     // Ensure flow/action definitions are loaded
     useEffect(() => {
@@ -136,8 +139,15 @@ function useRunMenu({
         void store.fetchActions(backendId);
     }, [projectId, backendId]);
 
+    const isFresh = requestKey !== null && resolved?.key === requestKey;
+    const loading = requestKey !== null && !isFresh;
+    const scripts = isFresh ? resolved.scripts : emptyScripts;
+    const agentCommands = isFresh ? resolved.agentCommands : emptyAgentCommands;
+
     const data: RunMenuData = useMemo(
         () => ({
+            backendId,
+            projectId,
             scripts,
             defaultRuntime,
             agentCommands,
@@ -146,8 +156,11 @@ function useRunMenu({
             activeFlowRun,
             agents,
             online,
+            loading,
         }),
         [
+            backendId,
+            projectId,
             scripts,
             defaultRuntime,
             agentCommands,
@@ -156,15 +169,9 @@ function useRunMenu({
             activeFlowRun,
             agents,
             online,
+            loading,
         ],
     );
-
-    // A native menu is fixed once shown, so it is built from freshly read
-    // scripts and agent commands rather than whatever the last opening fetched.
-    const loadData = useCallback(async (): Promise<RunMenuData> => {
-        if (!projectPath || !backendId) return data;
-        return { ...data, ...(await fetchMenuSources(NATIVE_MENU_FETCH_TIMEOUT_MS)) };
-    }, [data, projectPath, backendId, fetchMenuSources]);
 
     const navigate = useCallback(
         (focusWorkspace: boolean) => {
@@ -210,26 +217,27 @@ function useRunMenu({
     );
 
     const onRunAction = useCallback(
-        (action: ActionDefinition) => {
+        (action: ActionDefinition, override?: RunActionOverride) => {
             navigate(true);
-            if (action.sessionType === "shell") {
+            const launch = resolveActionLaunch(action, override);
+            if (launch.kind === "shell") {
                 void runInShell({
                     backendId,
                     owner,
                     configuredShell,
                     label: action.name,
-                    command: action.prompt ? `${action.prompt}\r` : undefined,
+                    command: launch.command,
                 });
             } else {
                 void useSessionStore
                     .getState()
                     .createSession(
                         owner,
-                        action.sessionType,
+                        launch.agentType,
                         action.name,
                         action.prompt,
                         undefined,
-                        action.agentOptions,
+                        launch.agentOptions,
                     );
             }
         },
@@ -288,7 +296,6 @@ function useRunMenu({
 
     return {
         data,
-        loadData,
         callbacks,
         hasItems: hasRunMenuItems(data),
         flowInputState,

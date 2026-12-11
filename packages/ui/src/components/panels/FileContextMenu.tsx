@@ -1,4 +1,4 @@
-import { type ReactNode, useState, useCallback } from "react";
+import { type ReactNode, useState, useCallback, useEffect } from "react";
 import {
     ContextMenu,
     ContextMenuTrigger,
@@ -18,13 +18,6 @@ import { useWorkspaceBackend } from "@/hooks/useWorkspaceBackend";
 import { LOCAL_ONLY_SUFFIX, useLocalOnlyHint } from "@/hooks/useIsLocalBackend";
 import { DEFAULT_TERMINAL_SHELL } from "@taskflow/shared";
 import { getShellSessionLabel, resolveTerminalShellPath } from "@/lib/terminal-shells";
-import {
-    getEventMenuPosition,
-    showNativeMenuAndRun,
-    supportsNativeMenus,
-    type NativeMenuActionMap,
-    type NativeMenuItem,
-} from "@/lib/native-menu";
 import { isMarkdownPath } from "@/lib/open-file-plan";
 import { RenameFileDialog } from "./RenameFileDialog";
 import { DeleteFileDialog } from "./DeleteFileDialog";
@@ -63,8 +56,17 @@ function FileContextMenu({ children, filePath, isDirectory, rootPath }: FileCont
         },
         [setContextMenuPath, filePath],
     );
+
+    useEffect(() => {
+        return () => {
+            const store = useFileStore.getState();
+            if (store.contextMenuPath === filePath) {
+                store.setContextMenuPath(null);
+            }
+        };
+    }, [filePath]);
+
     const workspace = useActiveWorkspace();
-    const nativeMenus = supportsNativeMenus();
 
     const isMarkdown = !isDirectory && isMarkdownPath(filePath);
 
@@ -136,156 +138,70 @@ function FileContextMenu({ children, filePath, isDirectory, rootPath }: FileCont
         void revealInFinder(backendId, filePath);
     }, [backendId, filePath, localOnlyHint, revealInFinder]);
 
-    const handleNativeContextMenu = useCallback(
-        async (event: React.MouseEvent<HTMLDivElement>) => {
-            event.preventDefault();
-            setContextMenuPath(filePath);
-
-            const items: NativeMenuItem[] = [];
-            const actions: NativeMenuActionMap = {};
-
-            if (isDirectory) {
-                items.push(
-                    { id: "new-file", label: "New File" },
-                    { id: "new-folder", label: "New Folder" },
-                    { type: "separator" },
-                );
-                actions["new-file"] = () => setCreateFileOpen(true);
-                actions["new-folder"] = () => setCreateFolderOpen(true);
-            }
-
-            items.push(
-                { id: "rename", label: "Rename" },
-                { id: "delete", label: "Delete" },
-                { type: "separator" },
-                { id: "copy-path", label: "Copy Path" },
-                { id: "copy-relative-path", label: "Copy Relative Path" },
-                { type: "separator" },
-            );
-
-            actions.rename = () => setRenameOpen(true);
-            actions.delete = () => setDeleteOpen(true);
-            actions["copy-path"] = handleCopyPath;
-            actions["copy-relative-path"] = handleCopyRelativePath;
-
-            if (isMarkdown) {
-                items.push({ id: "open-in-editor", label: "Open in Editor" });
-                actions["open-in-editor"] = handleOpenInEditor;
-            }
-
-            if (!isDirectory) {
-                items.push({
-                    id: "open-external",
-                    label: `Open in External Editor${localOnlyLabel}`,
-                    enabled: !localOnlyHint,
-                });
-                actions["open-external"] = handleOpenExternal;
-            }
-
-            items.push(
-                {
-                    id: "reveal",
-                    label: `Reveal in Finder${localOnlyLabel}`,
-                    enabled: !localOnlyHint,
-                },
-                { id: "open-terminal", label: "Open in Terminal" },
-            );
-
-            actions.reveal = handleReveal;
-            actions["open-terminal"] = () => void handleOpenInTerminal();
-
-            try {
-                await showNativeMenuAndRun(items, actions, getEventMenuPosition(event));
-            } finally {
-                setContextMenuPath(null);
-            }
-        },
-        [
-            filePath,
-            handleCopyPath,
-            handleCopyRelativePath,
-            handleOpenExternal,
-            handleOpenInTerminal,
-            handleOpenInEditor,
-            handleReveal,
-            isDirectory,
-            isMarkdown,
-            localOnlyHint,
-            localOnlyLabel,
-            setContextMenuPath,
-        ],
-    );
-
     return (
         <>
-            {nativeMenus ? (
-                <div style={{ display: "contents" }} onContextMenu={handleNativeContextMenu}>
-                    {children}
-                </div>
-            ) : (
-                <ContextMenu onOpenChange={handleOpenChange}>
-                    <ContextMenuTrigger asChild>{children}</ContextMenuTrigger>
-                    <ContextMenuContent>
-                        {isDirectory && (
-                            <>
-                                <ContextMenuItem onSelect={() => setCreateFileOpen(true)}>
-                                    <PenIcon name="file-plus" />
-                                    New File
-                                </ContextMenuItem>
-                                <ContextMenuItem onSelect={() => setCreateFolderOpen(true)}>
-                                    <PenIcon name="folder-plus" />
-                                    New Folder
-                                </ContextMenuItem>
-                                <ContextMenuSeparator />
-                            </>
-                        )}
-                        <ContextMenuItem onSelect={() => setRenameOpen(true)}>
+            <ContextMenu onOpenChange={handleOpenChange}>
+                <ContextMenuTrigger asChild>{children}</ContextMenuTrigger>
+                <ContextMenuContent>
+                    {isDirectory && (
+                        <>
+                            <ContextMenuItem onSelect={() => setCreateFileOpen(true)}>
+                                <PenIcon name="file-plus" />
+                                New File
+                            </ContextMenuItem>
+                            <ContextMenuItem onSelect={() => setCreateFolderOpen(true)}>
+                                <PenIcon name="folder-plus" />
+                                New Folder
+                            </ContextMenuItem>
+                            <ContextMenuSeparator />
+                        </>
+                    )}
+                    <ContextMenuItem onSelect={() => setRenameOpen(true)}>
+                        <PenIcon name="edit" />
+                        Rename
+                    </ContextMenuItem>
+                    <ContextMenuItem variant="destructive" onSelect={() => setDeleteOpen(true)}>
+                        <PenIcon name="delete" />
+                        Delete
+                    </ContextMenuItem>
+                    <ContextMenuSeparator />
+                    <ContextMenuItem onSelect={handleCopyPath}>
+                        <PenIcon name="copy" />
+                        Copy Path
+                    </ContextMenuItem>
+                    <ContextMenuItem onSelect={handleCopyRelativePath}>
+                        <PenIcon name="file-text" />
+                        Copy Relative Path
+                    </ContextMenuItem>
+                    <ContextMenuSeparator />
+                    {isMarkdown && (
+                        <ContextMenuItem onSelect={handleOpenInEditor}>
                             <PenIcon name="edit" />
-                            Rename
+                            Open in Editor
                         </ContextMenuItem>
-                        <ContextMenuItem variant="destructive" onSelect={() => setDeleteOpen(true)}>
-                            <PenIcon name="delete" />
-                            Delete
-                        </ContextMenuItem>
-                        <ContextMenuSeparator />
-                        <ContextMenuItem onSelect={handleCopyPath}>
-                            <PenIcon name="copy" />
-                            Copy Path
-                        </ContextMenuItem>
-                        <ContextMenuItem onSelect={handleCopyRelativePath}>
-                            <PenIcon name="file-text" />
-                            Copy Relative Path
-                        </ContextMenuItem>
-                        <ContextMenuSeparator />
-                        {isMarkdown && (
-                            <ContextMenuItem onSelect={handleOpenInEditor}>
-                                <PenIcon name="edit" />
-                                Open in Editor
-                            </ContextMenuItem>
-                        )}
-                        {!isDirectory && (
-                            <ContextMenuItem
-                                disabled={localOnlyHint !== null}
-                                title={localOnlyHint ?? undefined}
-                                onSelect={handleOpenExternal}>
-                                <PenIcon name="external-link" />
-                                Open in External Editor{localOnlyLabel}
-                            </ContextMenuItem>
-                        )}
+                    )}
+                    {!isDirectory && (
                         <ContextMenuItem
                             disabled={localOnlyHint !== null}
                             title={localOnlyHint ?? undefined}
-                            onSelect={handleReveal}>
-                            <PenIcon name="folder-open" />
-                            Reveal in Finder{localOnlyLabel}
+                            onSelect={handleOpenExternal}>
+                            <PenIcon name="external-link" />
+                            Open in External Editor{localOnlyLabel}
                         </ContextMenuItem>
-                        <ContextMenuItem onSelect={handleOpenInTerminal}>
-                            <PenIcon name="terminal" />
-                            Open in Terminal
-                        </ContextMenuItem>
-                    </ContextMenuContent>
-                </ContextMenu>
-            )}
+                    )}
+                    <ContextMenuItem
+                        disabled={localOnlyHint !== null}
+                        title={localOnlyHint ?? undefined}
+                        onSelect={handleReveal}>
+                        <PenIcon name="folder-open" />
+                        Reveal in Finder{localOnlyLabel}
+                    </ContextMenuItem>
+                    <ContextMenuItem onSelect={handleOpenInTerminal}>
+                        <PenIcon name="terminal" />
+                        Open in Terminal
+                    </ContextMenuItem>
+                </ContextMenuContent>
+            </ContextMenu>
             <RenameFileDialog
                 open={renameOpen}
                 onOpenChange={setRenameOpen}

@@ -14,12 +14,6 @@ import {
     DropdownMenuSubTrigger,
     DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import {
-    getElementMenuPosition,
-    showNativeMenuAndRun,
-    supportsNativeMenus,
-} from "@/lib/native-menu";
-import type { NativeMenuActionMap, NativeMenuItem } from "@/lib/native-menu";
 import { cn } from "@/lib/utils";
 import { LOCAL_BACKEND_ID, useBackendStore } from "@/stores/backend-store";
 import { alert } from "@/stores/dialog-store";
@@ -35,7 +29,7 @@ interface MachinesMenuProps {
     onMasterWorkspace: () => void;
 }
 
-/** One machine line, built once for both the native and the Radix menu. */
+/** One machine line in the dropdown menu. */
 interface MachineRow {
     id: string;
     label: string;
@@ -171,7 +165,6 @@ function MachinesMenu({ masterWorkspaceActive, onMasterWorkspace }: MachinesMenu
         setNotice(null);
         const store = useBackendStore.getState();
         // A detach disposes the machine's editor models, unsaved edits included.
-        // A dialog, as for a switch: a native menu has closed and shows no notice.
         const unsaved = row.checked ? dirtyFilePathsOn(row.id) : [];
         if (unsaved.length > 0) {
             void alert({
@@ -193,7 +186,7 @@ function MachinesMenu({ masterWorkspaceActive, onMasterWorkspace }: MachinesMenu
 
     /**
      * A dialog rather than the menu's notice line: the item that started the
-     * switch has closed its menu, and a native menu cannot show a notice at all.
+     * switch has closed its menu.
      */
     async function switchTo(id: string, label: string): Promise<void> {
         let reason: string;
@@ -209,61 +202,6 @@ function MachinesMenu({ masterWorkspaceActive, onMasterWorkspace }: MachinesMenu
 
     const rows = buildRows(machines, entries, primaryId);
     const workAsTargets = machines.filter((machine) => machine.id !== primaryId);
-
-    async function openNativeMenu(target: HTMLElement): Promise<void> {
-        const listed = await reload();
-        const store = useBackendStore.getState();
-        const items: NativeMenuItem[] = [];
-        const actions: NativeMenuActionMap = {};
-
-        items.push({
-            id: "master",
-            label: "Master Workspace",
-            type: "checkbox",
-            checked: masterWorkspaceActive,
-        });
-        actions.master = onMasterWorkspace;
-        items.push({ type: "separator" });
-        if (notice) items.push({ type: "label", label: notice });
-        for (const row of buildRows(store.machines, listed ?? entries, store.primaryId)) {
-            // Native items have no trailing column: the status joins the label.
-            const label = row.status ? `${row.label} — ${row.status}` : row.label;
-            const id = `machine:${row.id}`;
-            if (row.checked === null) {
-                items.push({ id, label: `Add ${label}` });
-            } else {
-                items.push({
-                    id,
-                    label,
-                    type: "checkbox",
-                    checked: row.checked,
-                    enabled: row.enabled,
-                });
-            }
-            if (row.enabled) actions[id] = () => toggle(row);
-        }
-        items.push({ type: "separator" });
-        const targets = store.machines.filter((machine) => machine.id !== store.primaryId);
-        items.push({
-            label: "Work as…",
-            type: "submenu",
-            submenu:
-                targets.length === 0
-                    ? [{ label: "No other machines", enabled: false }]
-                    : targets.map((machine) => {
-                          const id = `work-as:${machine.id}`;
-                          const label = labelOf(machine);
-                          actions[id] = () => switchTo(machine.id, label);
-                          return { id, label, enabled: !store.switching };
-                      }),
-        });
-        items.push({ id: "connect", label: "Connect to backend…" });
-        actions.connect = () => setConnectOpen(true);
-        items.push({ id: "manage", label: "Manage backends…" });
-        actions.manage = () => setManageOpen(true);
-
-        await showNativeMenuAndRun(items, actions, getElementMenuPosition(target, "start"));
-    }
 
     const attaching = machines.some(
         (m) => m.keepAttached && (m.state === "attaching" || m.state === "reconnecting"),
@@ -281,11 +219,6 @@ function MachinesMenu({ masterWorkspaceActive, onMasterWorkspace }: MachinesMenu
             aria-label="Machines"
             tooltip="Machines"
             tooltipSide="right"
-            onClick={
-                supportsNativeMenus()
-                    ? (event) => void openNativeMenu(event.currentTarget)
-                    : undefined
-            }
             className={cn(
                 "relative [-webkit-app-region:no-drag]",
                 unhealthy ? "text-destructive" : masterWorkspaceActive ? "text-accent" : "",
@@ -311,91 +244,81 @@ function MachinesMenu({ masterWorkspaceActive, onMasterWorkspace }: MachinesMenu
 
     return (
         <>
-            {supportsNativeMenus() ? (
-                trigger
-            ) : (
-                <DropdownMenu
-                    open={open}
-                    onOpenChange={(next) => {
-                        setOpen(next);
-                        if (next) void reload();
-                    }}>
-                    <DropdownMenuTrigger asChild>{trigger}</DropdownMenuTrigger>
-                    <DropdownMenuContent side="top" align="start" className="min-w-64">
-                        <DropdownMenuCheckboxItem
-                            checked={masterWorkspaceActive}
-                            onSelect={onMasterWorkspace}>
-                            Master Workspace
-                        </DropdownMenuCheckboxItem>
-                        <DropdownMenuSeparator />
-                        {notice && (
-                            <DropdownMenuLabel className="text-destructive">
-                                {notice}
-                            </DropdownMenuLabel>
-                        )}
-                        {rows.map((row) =>
-                            row.checked === null ? (
-                                <DropdownMenuItem key={row.id} onSelect={() => toggle(row)}>
-                                    <PenIcon name="plus" />
-                                    <span className="min-w-0 flex-1 truncate">Add {row.label}</span>
-                                    <span className="text-muted-foreground text-xs">
+            <DropdownMenu
+                open={open}
+                onOpenChange={(next) => {
+                    setOpen(next);
+                    if (next) void reload();
+                }}>
+                <DropdownMenuTrigger asChild>{trigger}</DropdownMenuTrigger>
+                <DropdownMenuContent side="top" align="start" className="min-w-64">
+                    <DropdownMenuCheckboxItem
+                        checked={masterWorkspaceActive}
+                        onSelect={onMasterWorkspace}>
+                        Master Workspace
+                    </DropdownMenuCheckboxItem>
+                    <DropdownMenuSeparator />
+                    {notice && (
+                        <DropdownMenuLabel className="text-destructive">{notice}</DropdownMenuLabel>
+                    )}
+                    {rows.map((row) =>
+                        row.checked === null ? (
+                            <DropdownMenuItem key={row.id} onSelect={() => toggle(row)}>
+                                <PenIcon name="plus" />
+                                <span className="min-w-0 flex-1 truncate">Add {row.label}</span>
+                                <span className="text-muted-foreground group-focus:text-accent-foreground/75 text-xs">
+                                    {row.status}
+                                </span>
+                            </DropdownMenuItem>
+                        ) : (
+                            <DropdownMenuCheckboxItem
+                                key={row.id}
+                                checked={row.checked}
+                                disabled={!row.enabled}
+                                onSelect={(event) => {
+                                    // Stay open: ticking several machines is one gesture.
+                                    event.preventDefault();
+                                    toggle(row);
+                                }}>
+                                <span className="min-w-0 flex-1 truncate">{row.label}</span>
+                                {row.status && (
+                                    <span
+                                        className="text-muted-foreground group-focus:text-accent-foreground/75 max-w-40 truncate text-xs"
+                                        title={row.status}>
                                         {row.status}
                                     </span>
-                                </DropdownMenuItem>
-                            ) : (
-                                <DropdownMenuCheckboxItem
-                                    key={row.id}
-                                    checked={row.checked}
-                                    disabled={!row.enabled}
-                                    onSelect={(event) => {
-                                        // Stay open: ticking several machines is one gesture.
-                                        event.preventDefault();
-                                        toggle(row);
-                                    }}>
-                                    <span className="min-w-0 flex-1 truncate">{row.label}</span>
-                                    {row.status && (
-                                        <span
-                                            className="text-muted-foreground max-w-40 truncate text-xs"
-                                            title={row.status}>
-                                            {row.status}
-                                        </span>
-                                    )}
-                                </DropdownMenuCheckboxItem>
-                            ),
-                        )}
-                        <DropdownMenuSeparator />
-                        <DropdownMenuSub>
-                            <DropdownMenuSubTrigger>Work as…</DropdownMenuSubTrigger>
-                            <DropdownMenuSubContent>
-                                {workAsTargets.length === 0 ? (
-                                    <DropdownMenuItem disabled>No other machines</DropdownMenuItem>
-                                ) : (
-                                    workAsTargets.map((machine) => (
-                                        <DropdownMenuItem
-                                            key={machine.id}
-                                            disabled={switching}
-                                            onSelect={() =>
-                                                void switchTo(machine.id, labelOf(machine))
-                                            }>
-                                            {labelOf(machine)}
-                                        </DropdownMenuItem>
-                                    ))
                                 )}
-                            </DropdownMenuSubContent>
-                        </DropdownMenuSub>
-                        <DropdownMenuItem
-                            disabled={!hasBridge}
-                            onSelect={() => setConnectOpen(true)}>
-                            Connect to backend…
-                        </DropdownMenuItem>
-                        <DropdownMenuItem
-                            disabled={!hasBridge}
-                            onSelect={() => setManageOpen(true)}>
-                            Manage backends…
-                        </DropdownMenuItem>
-                    </DropdownMenuContent>
-                </DropdownMenu>
-            )}
+                            </DropdownMenuCheckboxItem>
+                        ),
+                    )}
+                    <DropdownMenuSeparator />
+                    <DropdownMenuSub>
+                        <DropdownMenuSubTrigger>Work as…</DropdownMenuSubTrigger>
+                        <DropdownMenuSubContent>
+                            {workAsTargets.length === 0 ? (
+                                <DropdownMenuItem disabled>No other machines</DropdownMenuItem>
+                            ) : (
+                                workAsTargets.map((machine) => (
+                                    <DropdownMenuItem
+                                        key={machine.id}
+                                        disabled={switching}
+                                        onSelect={() =>
+                                            void switchTo(machine.id, labelOf(machine))
+                                        }>
+                                        {labelOf(machine)}
+                                    </DropdownMenuItem>
+                                ))
+                            )}
+                        </DropdownMenuSubContent>
+                    </DropdownMenuSub>
+                    <DropdownMenuItem disabled={!hasBridge} onSelect={() => setConnectOpen(true)}>
+                        Connect to backend…
+                    </DropdownMenuItem>
+                    <DropdownMenuItem disabled={!hasBridge} onSelect={() => setManageOpen(true)}>
+                        Manage backends…
+                    </DropdownMenuItem>
+                </DropdownMenuContent>
+            </DropdownMenu>
             {workingAs && (
                 <Button
                     variant="ghost"
