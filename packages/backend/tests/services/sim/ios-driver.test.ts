@@ -87,6 +87,15 @@ describe("createIosDriver ownership & lifecycle", () => {
         });
     }
 
+    async function expectReject(promise: Promise<unknown>): Promise<unknown> {
+        try {
+            await promise;
+        } catch (error) {
+            return error;
+        }
+        throw new Error("Expected promise to reject");
+    }
+
     test("rejects already-booted simulator without shutting it down", async () => {
         const calls: string[][] = [];
         let released = false;
@@ -107,7 +116,7 @@ describe("createIosDriver ownership & lifecycle", () => {
             },
         });
 
-        await expect(driver.start()).rejects.toBeInstanceOf(SimTabConflictError);
+        expect(await expectReject(driver.start())).toBeInstanceOf(SimTabConflictError);
         expect(released).toBe(true);
         expect(calls.some((c) => c.includes("shutdown"))).toBe(false);
     });
@@ -137,7 +146,7 @@ describe("createIosDriver ownership & lifecycle", () => {
             },
         });
 
-        await expect(driver.start()).rejects.toBeInstanceOf(SimTabConflictError);
+        expect(await expectReject(driver.start())).toBeInstanceOf(SimTabConflictError);
         expect(calls.some((c) => c.includes("shutdown"))).toBe(false);
     });
 
@@ -207,7 +216,7 @@ describe("createIosDriver ownership & lifecycle", () => {
 
         await driver.sendInput({ type: "key", action: "down", code: "KeyA", key: "a" });
         await driver.sendInput({ type: "button", button: "home" });
-        expect(writtenLines.map((l) => JSON.parse(l))).toEqual([
+        expect(writtenLines.map((l) => JSON.parse(l) as Record<string, unknown>)).toEqual([
             { type: "key", action: "down", usage: 0x04 },
             { type: "button", button: "home" },
         ]);
@@ -215,5 +224,65 @@ describe("createIosDriver ownership & lifecycle", () => {
         await Promise.all([driver.shutdown(), driver.shutdown()]);
         expect(calls.filter((c) => c.includes("shutdown"))).toHaveLength(1);
         expect(lockReleased).toBe(true);
+    });
+
+    test("closing while simctl boot is in flight waits for boot, shuts down owned boot, and releases lock only after shutdown", async () => {
+        const events: string[] = [];
+        let releaseBoot!: () => void;
+        const bootGate = new Promise<void>((resolve) => {
+            releaseBoot = resolve;
+        });
+
+        const driver = createIosDriver({
+            udid: "UDID-A",
+            instanceId: "main",
+            tabId: "t-mid-boot",
+            platform: "darwin",
+            resolveHelper: () => "/fake/taskflow-sim-ios",
+            acquireLock: async () => ({
+                release: async () => {
+                    events.push("lock-released");
+                },
+            }),
+            run: async (cmd) => {
+                if (cmd.includes("list")) {
+                    return { exitCode: 0, stdout: makeSimList("Shutdown"), stderr: "" };
+                }
+                if (cmd.includes("boot")) {
+                    events.push("boot-started");
+                    await bootGate;
+                    events.push("boot-finished");
+                    return { exitCode: 0, stdout: "", stderr: "" };
+                }
+                if (cmd.includes("shutdown")) {
+                    events.push("simctl-shutdown");
+                    return { exitCode: 0, stdout: "", stderr: "" };
+                }
+                return { exitCode: 0, stdout: "", stderr: "" };
+            },
+        });
+
+        const startPromise = driver.start();
+        await Bun.sleep(10);
+        expect(events).toEqual(["boot-started"]);
+
+        // Request shutdown while simctl boot is still pending
+        const shutdownPromise = driver.shutdown();
+        await Bun.sleep(10);
+        // Lock MUST still be held while boot is pending
+        expect(events).toEqual(["boot-started"]);
+
+        releaseBoot();
+        const cancelErr = await expectReject(startPromise);
+        expect(cancelErr).toBeInstanceOf(Error);
+        expect((cancelErr as Error).message).toContain("cancelled");
+        await shutdownPromise;
+
+        expect(events).toEqual([
+            "boot-started",
+            "boot-finished",
+            "simctl-shutdown",
+            "lock-released",
+        ]);
     });
 });

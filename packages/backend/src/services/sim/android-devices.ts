@@ -190,13 +190,20 @@ export function allocateEphemeralPort(): Promise<number> {
 
 export class AndroidPortPool {
     private readonly reserved = new Set<number>();
+    private allocChain: Promise<unknown> = Promise.resolve();
 
     constructor(
         private readonly isPortFree: PortProbe = defaultIsPortFree,
         private readonly pickGrpcPort: () => Promise<number> = allocateEphemeralPort,
     ) {}
 
-    async allocate(busySerials: ReadonlySet<string> = new Set()): Promise<PortReservation> {
+    allocate(busySerials: ReadonlySet<string> = new Set()): Promise<PortReservation> {
+        const next = this.allocChain.then(() => this.allocateExclusive(busySerials));
+        this.allocChain = next.catch(() => {});
+        return next;
+    }
+
+    private async allocateExclusive(busySerials: ReadonlySet<string>): Promise<PortReservation> {
         let consolePort = -1;
         for (let p = 5554; p <= 5584; p += 2) {
             if (this.reserved.has(p) || this.reserved.has(p + 1)) continue;

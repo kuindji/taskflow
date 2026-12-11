@@ -8,7 +8,7 @@ export interface InputQueue {
 interface PendingEntry {
     msg: SimInputMessage;
     resolve: () => void;
-    reject: (err: unknown) => void;
+    reject: (err: Error) => void;
 }
 
 /**
@@ -33,7 +33,7 @@ export function createInputQueue(dispatch: (msg: SimInputMessage) => Promise<voi
                     await dispatch(next.msg);
                     next.resolve();
                 } catch (err) {
-                    next.reject(err);
+                    next.reject(err instanceof Error ? err : new Error(String(err)));
                 }
             }
         } finally {

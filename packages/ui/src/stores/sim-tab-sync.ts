@@ -1,6 +1,5 @@
 import type { SimTab, SimTabScope } from "@taskflow/shared";
 import { MASTER_WORKSPACE_KEY } from "@/hooks/useActiveWorkspace";
-import type { Tab } from "./session-helpers";
 import {
     syncRegistryTabs,
     type RegistryTabSyncAdapter,

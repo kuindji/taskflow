@@ -237,14 +237,22 @@ async function startBackend(opts: StartBackendOptions): Promise<BackendHandle> {
                     removePortFile(portFile);
                     return;
                 }
+                let acknowledged = false;
                 try {
-                    await fetch(`http://127.0.0.1:${handshake.port}/api/system/shutdown`, {
+                    const resp = await fetch(`http://127.0.0.1:${handshake.port}/api/system/shutdown`, {
                         method: "POST",
                         headers: { Authorization: `Bearer ${handshake.token}` },
                         signal: AbortSignal.timeout(1500),
                     });
+                    if (resp.ok) {
+                        const body = (await resp.json().catch(() => null)) as { ok?: unknown } | null;
+                        acknowledged = body?.ok === true;
+                    }
                 } catch {
-                    if (process.platform !== "win32") child.kill("SIGTERM");
+                    acknowledged = false;
+                }
+                if (!acknowledged && process.platform !== "win32") {
+                    child.kill("SIGTERM");
                 }
                 const graceUntil = Date.now() + 7000;
                 while (outcome.exit === null) {

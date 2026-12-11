@@ -124,23 +124,22 @@ describe("SimPane component", () => {
             };
         }) as unknown as typeof HTMLCanvasElement.prototype.getContext;
 
-        globalThis.createImageBitmap = (() => {
+        globalThis.createImageBitmap = () => {
             decodeCount++;
-            const makeBmp = () =>
-                ({
-                    width: 440,
-                    height: 960,
-                    close() {
-                        closedBitmaps++;
-                    },
-                }) as unknown as ImageBitmap;
+            const makeBmp = (): ImageBitmap => ({
+                width: 440,
+                height: 960,
+                close() {
+                    closedBitmaps++;
+                },
+            });
             if (decodeCount === 1) {
                 return new Promise<ImageBitmap>((resolve) => {
                     resolveFirstDecode = resolve;
                 });
             }
             return Promise.resolve(makeBmp());
-        }) as unknown as typeof createImageBitmap;
+        };
 
         globalThis.WebSocket = FakeStreamSocket as unknown as typeof WebSocket;
 
@@ -183,7 +182,7 @@ describe("SimPane component", () => {
                 close() {
                     closedBitmaps++;
                 },
-            } as unknown as ImageBitmap);
+            });
             await Bun.sleep(10);
         });
         const drawsAfterFirstFrame = drawCalls.length;
@@ -212,11 +211,37 @@ describe("SimPane component", () => {
             homeBtn.click();
         });
 
-        const parsed = ws.sent.map((s) => JSON.parse(s));
+        const parsed = ws.sent.map((s) => JSON.parse(s) as Record<string, unknown>);
         expect(parsed).toEqual([
             { type: "key", action: "down", code: "ShiftLeft", key: "Shift" },
             { type: "key", action: "up", code: "ShiftLeft", key: "Shift" },
             { type: "button", button: "home" },
+        ]);
+
+        // State event announcing a new epoch must NOT overwrite painted epoch (2) before new bitmap paints,
+        // Cmd+V must NOT forward as a guest keystroke, and rapid wheel events coalesce into one scroll!
+        ws.sent.length = 0;
+        await act(async () => {
+            ws.emit("message", {
+                data: JSON.stringify({
+                    type: "state",
+                    state: "ready",
+                    width: 960,
+                    height: 440,
+                    rotation: 1,
+                    geometryEpoch: 9,
+                    deviceId: "emulator-5554",
+                }),
+            });
+            canvas.dispatchEvent(
+                new KeyboardEvent("keydown", { code: "KeyV", key: "v", metaKey: true, bubbles: true }),
+            );
+            canvas.dispatchEvent(new WheelEvent("wheel", { deltaX: 0, deltaY: 20, bubbles: true }));
+            canvas.dispatchEvent(new WheelEvent("wheel", { deltaX: 5, deltaY: 30, bubbles: true }));
+            await Bun.sleep(120);
+        });
+        expect(ws.sent.map((s) => JSON.parse(s) as Record<string, unknown>)).toEqual([
+            { type: "scroll", x: 0, y: 0, deltaX: 5, deltaY: 50, geometryEpoch: 2 },
         ]);
 
         // Hiding the pane disconnects the stream socket

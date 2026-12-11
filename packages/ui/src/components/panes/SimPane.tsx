@@ -26,12 +26,13 @@ function isAppShortcut(e: React.KeyboardEvent<HTMLCanvasElement>): boolean {
     const mod = e.metaKey || e.ctrlKey;
     if (!mod) return false;
     const lower = e.key.toLowerCase();
-    // Let Taskflow tab close, tab switching, command palette, and reload shortcuts bubble.
+    // Let Taskflow shortcuts and native clipboard paste (handled via onPaste) bubble cleanly.
     return (
         lower === "w" ||
         lower === "k" ||
         lower === "r" ||
         lower === "p" ||
+        lower === "v" ||
         /^[1-9]$/.test(lower)
     );
 }
@@ -57,6 +58,10 @@ export function SimPane({ simTabId, backendId: explicitBackendId, workspaceKey, 
     const activePointerIdRef = useRef<number | null>(null);
     const lastPointerPosRef = useRef<{ x: number; y: number }>({ x: 0.5, y: 0.5 });
     const heldKeysRef = useRef<Map<string, string>>(new Map());
+    const wheelAccumRef = useRef<{ x: number; y: number; deltaX: number; deltaY: number } | null>(
+        null,
+    );
+    const wheelTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
     const [frameSize, setFrameSize] = useState<{ width: number; height: number }>({
         width: tab?.width || 0,
@@ -154,17 +159,23 @@ export function SimPane({ simTabId, backendId: explicitBackendId, workspaceKey, 
         paintBitmap(latestBitmapRef.current);
     }, [fitted.width, fitted.height, paintBitmap]);
 
-    // Dispose retained bitmap on unmount
+    // Dispose retained bitmap and wheel timer on unmount
     useEffect(() => {
         return () => {
+            if (wheelTimerRef.current) {
+                clearTimeout(wheelTimerRef.current);
+                wheelTimerRef.current = null;
+            }
+            wheelAccumRef.current = null;
             latestBitmapRef.current?.close();
             latestBitmapRef.current = null;
         };
     }, []);
 
     // Connect stream WebSocket while visible and tab exists
+    const tabId = tab?.id;
     useEffect(() => {
-        if (!visible || !simTabId || !backendId || !tab) {
+        if (!visible || !simTabId || !backendId || !tabId) {
             releaseLocalHeldInputs();
             socketGenerationRef.current++;
             const existing = wsRef.current;
@@ -173,15 +184,10 @@ export function SimPane({ simTabId, backendId: explicitBackendId, workspaceKey, 
             return;
         }
 
-        const origin = originFor(backendId);
-        if (!origin) return;
-        const token = tokenFor(backendId);
-        const url = simStreamWsUrl(origin, simTabId);
-        const protocols = token ? ["taskflow", `taskflow.auth.${token}`] : ["taskflow"];
-
         let disposed = false;
         let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
         let attempt = 0;
+        const generationRef = socketGenerationRef;
 
         const drainDecodeQueue = async (generation: number) => {
             if (decodingRef.current) return;
@@ -220,11 +226,24 @@ export function SimPane({ simTabId, backendId: explicitBackendId, workspaceKey, 
             }
         };
 
+        let activeWs: WebSocket | null = null;
         const connect = () => {
             if (disposed) return;
+            // Resolve current origin and token per attempt so SSH tunnel recovery
+            // or token refresh reconnects to the updated endpoint.
+            const origin = originFor(backendId);
+            if (!origin) {
+                const delay = Math.min(3000, 300 * 2 ** Math.min(attempt++, 4));
+                reconnectTimer = setTimeout(connect, delay);
+                return;
+            }
+            const token = tokenFor(backendId);
+            const url = simStreamWsUrl(origin, simTabId);
+            const protocols = token ? ["taskflow", `taskflow.auth.${token}`] : ["taskflow"];
             const generation = ++socketGenerationRef.current;
             const ws = new WebSocket(url, protocols);
             ws.binaryType = "arraybuffer";
+            activeWs = ws;
             wsRef.current = ws;
 
             ws.addEventListener("open", () => {
@@ -238,9 +257,11 @@ export function SimPane({ simTabId, backendId: explicitBackendId, workspaceKey, 
                     try {
                         const parsed = JSON.parse(event.data) as SimStreamStateEvent;
                         if (parsed && parsed.type === "state") {
-                            geometryEpochRef.current = parsed.geometryEpoch;
                             setStreamState(parsed);
-                            if (parsed.width > 0 && parsed.height > 0) {
+                            // Keep geometryEpochRef bound to the bitmap actually painted on screen;
+                            // only seed frameSize before the first bitmap arrives.
+                            if (!latestBitmapRef.current && parsed.width > 0 && parsed.height > 0) {
+                                geometryEpochRef.current = parsed.geometryEpoch;
                                 setFrameSize((prev) =>
                                     prev.width === parsed.width && prev.height === parsed.height
                                         ? prev
@@ -277,13 +298,12 @@ export function SimPane({ simTabId, backendId: explicitBackendId, workspaceKey, 
             disposed = true;
             if (reconnectTimer) clearTimeout(reconnectTimer);
             releaseLocalHeldInputs();
-            socketGenerationRef.current++;
+            generationRef.current++;
             pendingFrameRef.current = null;
-            const active = wsRef.current;
-            wsRef.current = null;
-            active?.close();
+            if (wsRef.current === activeWs) wsRef.current = null;
+            activeWs?.close();
         };
-    }, [visible, simTabId, backendId, tab?.id, paintBitmap, releaseLocalHeldInputs]);
+    }, [visible, simTabId, backendId, tabId, paintBitmap, releaseLocalHeldInputs]);
 
     if (!simTabId || !tab) {
         return (
@@ -378,14 +398,31 @@ export function SimPane({ simTabId, backendId: explicitBackendId, workspaceKey, 
         if (!canvas) return;
         e.preventDefault();
         const pt = clientPointToNormalized(e.clientX, e.clientY, canvas.getBoundingClientRect());
-        sendInput({
-            type: "scroll",
-            x: pt.x,
-            y: pt.y,
-            deltaX: e.deltaX,
-            deltaY: e.deltaY,
-            geometryEpoch: geometryEpochRef.current,
-        });
+        const acc = wheelAccumRef.current;
+        if (acc) {
+            acc.x = pt.x;
+            acc.y = pt.y;
+            acc.deltaX += e.deltaX;
+            acc.deltaY += e.deltaY;
+        } else {
+            wheelAccumRef.current = { x: pt.x, y: pt.y, deltaX: e.deltaX, deltaY: e.deltaY };
+        }
+        if (!wheelTimerRef.current) {
+            wheelTimerRef.current = setTimeout(() => {
+                wheelTimerRef.current = null;
+                const pending = wheelAccumRef.current;
+                wheelAccumRef.current = null;
+                if (!pending) return;
+                sendInput({
+                    type: "scroll",
+                    x: pending.x,
+                    y: pending.y,
+                    deltaX: pending.deltaX,
+                    deltaY: pending.deltaY,
+                    geometryEpoch: geometryEpochRef.current,
+                });
+            }, 90);
+        }
     };
 
     const handleKeyDown = (e: React.KeyboardEvent<HTMLCanvasElement>) => {

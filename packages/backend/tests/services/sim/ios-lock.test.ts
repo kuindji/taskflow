@@ -6,6 +6,14 @@ import { acquireIosLock } from "../../../src/services/sim/ios-lock";
 import { SimTabConflictError } from "../../../src/services/sim/types";
 
 const tempDirs: string[] = [];
+async function expectReject(promise: Promise<unknown>): Promise<unknown> {
+    try {
+        await promise;
+    } catch (error) {
+        return error;
+    }
+    throw new Error("Expected promise to reject");
+}
 function makeTempDir(): string {
     const dir = mkdtempSync(join(tmpdir(), "tf-ios-lock-test-"));
     tempDirs.push(dir);
@@ -28,13 +36,14 @@ describe("acquireIosLock", () => {
             { lockDir, pid: 1001, isPidAlive: (p) => p === 1001 },
         );
 
-        await expect(
+        const conflictErr = await expectReject(
             acquireIosLock(
                 "UDID-1",
                 { instanceId: "dev", tabId: "tab-2" },
                 { lockDir, pid: 1002, isPidAlive: (p) => p === 1001 || p === 1002 },
             ),
-        ).rejects.toBeInstanceOf(SimTabConflictError);
+        );
+        expect(conflictErr).toBeInstanceOf(SimTabConflictError);
 
         await lock.release();
 
@@ -62,13 +71,14 @@ describe("acquireIosLock", () => {
 
         // Releasing the stale handle must not remove fresh's lock
         await stale.release();
-        await expect(
+        const stillLockedErr = await expectReject(
             acquireIosLock(
                 "UDID-2",
                 { instanceId: "third", tabId: "tab-3" },
                 { lockDir, pid: 3003, isPidAlive: (p) => p === 2002 },
             ),
-        ).rejects.toBeInstanceOf(SimTabConflictError);
+        );
+        expect(stillLockedErr).toBeInstanceOf(SimTabConflictError);
 
         await fresh.release();
     });

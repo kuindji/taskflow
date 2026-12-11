@@ -7,6 +7,15 @@ import {
 } from "../../../src/services/sim/android-driver";
 import type { AndroidGrpcClient, AndroidScreenshotFrame } from "../../../src/services/sim/android-grpc";
 
+async function expectReject(promise: Promise<unknown>): Promise<unknown> {
+    try {
+        await promise;
+    } catch (error) {
+        return error;
+    }
+    throw new Error("Expected promise to reject");
+}
+
 describe("AndroidPortPool & discovery ini parser", () => {
     test("reserves distinct console/adb/grpc ports across concurrent opens and releases them", async () => {
         let nextGrpc = 8554;
@@ -195,8 +204,112 @@ describe("createAndroidDriver lifecycle & stream recovery", () => {
             readTextFile: async () => "grpc.port=9555\ngrpc.token=\n",
         });
 
-        await expect(driver.start()).rejects.toThrow("Timed out waiting for Android emulator gRPC token discovery");
+        const missingErr = await expectReject(driver.start());
+        expect(missingErr).toBeInstanceOf(Error);
+        expect((missingErr as Error).message).toContain(
+            "Timed out waiting for Android emulator gRPC token discovery",
+        );
         expect(portPool.isReserved(5554)).toBe(false);
         expect(portPool.isReserved(9555)).toBe(false);
+    });
+
+    test("concurrent AndroidPortPool.allocate calls claim distinct console port pairs atomically", async () => {
+        let nextGrpc = 8600;
+        const pool = new AndroidPortPool(
+            async () => {
+                await Bun.sleep(10);
+                return true;
+            },
+            async () => nextGrpc++,
+        );
+        const [a, b] = await Promise.all([pool.allocate(), pool.allocate()]);
+        expect(a.consolePort).not.toBe(b.consolePort);
+        expect(a.grpcPort).not.toBe(b.grpcPort);
+        a.release();
+        b.release();
+    });
+
+    test("cancel during port allocation never spawns emulator, and child exit during initial capture rejects start", async () => {
+        let releaseProbe!: () => void;
+        const probeGate = new Promise<void>((resolve) => {
+            releaseProbe = resolve;
+        });
+        const slowPool = new AndroidPortPool(
+            async () => {
+                await probeGate;
+                return true;
+            },
+            async () => 9600,
+        );
+        let spawnedCount = 0;
+        const driver1 = createAndroidDriver({
+            avdName: "PixelTest",
+            portPool: slowPool,
+            resolveBinary: (name) => `/fake/${name}`,
+            run: async (cmd) =>
+                cmd.includes("-list-avds")
+                    ? { exitCode: 0, stdout: "PixelTest\n", stderr: "" }
+                    : { exitCode: 0, stdout: "", stderr: "" },
+            spawnEmulator: () => {
+                spawnedCount++;
+                return createFakeEmulator().proc;
+            },
+        });
+
+        const start1 = driver1.start();
+        await Bun.sleep(15);
+        const shut1 = driver1.shutdown();
+        releaseProbe();
+        const cancelErr = await expectReject(start1);
+        expect(cancelErr).toBeInstanceOf(Error);
+        expect((cancelErr as Error).message).toContain("cancelled");
+        await shut1;
+        expect(spawnedCount).toBe(0);
+        expect(slowPool.isReserved(5554)).toBe(false);
+
+        // Child exits during initial getScreenshot() -> start() rejects
+        const fastPool = new AndroidPortPool(
+            async () => true,
+            async () => 9601,
+        );
+        const fake = createFakeEmulator();
+        const driver2 = createAndroidDriver({
+            avdName: "PixelTest",
+            portPool: fastPool,
+            resolveBinary: (name) => `/fake/${name}`,
+            discoveryDirs: ["/fake/running"],
+            pollIntervalMs: 10,
+            run: async (cmd) => {
+                if (cmd.includes("-list-avds")) return { exitCode: 0, stdout: "PixelTest\n", stderr: "" };
+                if (cmd.includes("get-state")) return { exitCode: 0, stdout: "device\n", stderr: "" };
+                return { exitCode: 0, stdout: "", stderr: "" };
+            },
+            spawnEmulator: () => {
+                setTimeout(() => fake.pushOut("Advertising in: /fake/running/pid_7777.ini\n"), 5);
+                return fake.proc;
+            },
+            readTextFile: async () => "grpc.port=9601\ngrpc.token=tok\n",
+            createGrpcClient: () => ({
+                async getStatus() {
+                    return { version: "36.5", booted: true, lcdWidth: 1080, lcdHeight: 2400 };
+                },
+                async getScreenshot() {
+                    fake.exitWith(1);
+                    await Bun.sleep(10);
+                    throw new Error("stream aborted");
+                },
+                streamScreenshot: () => () => {},
+                async sendTouch() {},
+                async sendKey() {},
+                async setRotation() {},
+                async shutdownVm() {},
+                close() {},
+            }),
+        });
+
+        const exitErr = await expectReject(driver2.start());
+        expect(exitErr).toBeInstanceOf(Error);
+        expect((exitErr as Error).message).toContain("exited during initial capture");
+        expect(fastPool.isReserved(5554)).toBe(false);
     });
 });

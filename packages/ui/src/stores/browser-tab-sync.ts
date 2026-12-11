@@ -1,5 +1,4 @@
 import type { BrowserTab, BrowserTabScope } from "@taskflow/shared";
-import type { Tab } from "./session-helpers";
 import {
     syncRegistryTabs,
     type RegistryTabSyncAdapter,

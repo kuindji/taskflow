@@ -32,7 +32,8 @@ import {
 import { useBrowserTabStore } from "./browser-tab-store";
 import { syncBrowserTabs } from "./browser-tab-sync";
 import { useSimTabStore } from "./sim-tab-store";
-import { dropForeignMasterSimTabs, syncSimTabs } from "./sim-tab-sync";
+import { dropForeignMasterSimTabs, rekeySimTabs, syncSimTabs } from "./sim-tab-sync";
+import { registerBackendRekey } from "./store-reset";
 import type { Tab } from "./session-helpers";
 
 interface SessionStoreApi {
@@ -253,6 +254,10 @@ function initSessionSubscriptions(store: SessionStoreApi): void {
             }
             return next;
         });
+    });
+    registerBackendRekey("sim-tabs", (fromId, toId) => {
+        store.setState((session) => rekeySimTabs(session, fromId, toId));
+        useSimTabStore.getState().rekeyBackend(fromId, toId);
     });
     // The "master" workspace key is a singleton and belongs to primary alone.
     const _unsubMasterSessions = onEvent(MSG.MASTER_SESSIONS_LIST, (payload, backendId) => {

@@ -298,14 +298,14 @@ export function createAndroidGrpcClient(port: number, token: string): AndroidGrp
                 const rawStatus = hdrs["grpc-status"];
                 if (rawStatus !== undefined) {
                     const parsed = Number.parseInt(
-                        Array.isArray(rawStatus) ? rawStatus[0] : String(rawStatus),
+                        Array.isArray(rawStatus) ? (rawStatus[0] ?? "") : rawStatus,
                         10,
                     );
                     if (!Number.isNaN(parsed)) grpcStatus = parsed;
                 }
                 const rawMsg = hdrs["grpc-message"];
                 if (rawMsg !== undefined) {
-                    const s = Array.isArray(rawMsg) ? rawMsg[0] : String(rawMsg);
+                    const s = Array.isArray(rawMsg) ? (rawMsg[0] ?? "") : rawMsg;
                     try {
                         grpcMessage = decodeURIComponent(s);
                     } catch {
@@ -314,8 +314,8 @@ export function createAndroidGrpcClient(port: number, token: string): AndroidGrp
                 }
             };
 
-            req.on("response", (hdrs) => parseStatusHeaders(hdrs));
-            req.on("trailers", (hdrs) => parseStatusHeaders(hdrs));
+            req.on("response", (hdrs: http2.IncomingHttpHeaders) => parseStatusHeaders(hdrs));
+            req.on("trailers", (hdrs: http2.IncomingHttpHeaders) => parseStatusHeaders(hdrs));
             req.on("data", (chunk: Buffer) => chunks.push(chunk));
             req.on("end", () => {
                 if (settled) return;
@@ -337,11 +337,11 @@ export function createAndroidGrpcClient(port: number, token: string): AndroidGrp
                 }
                 resolve(new Uint8Array(full.subarray(5, 5 + len)));
             });
-            req.on("error", (err) => {
+            req.on("error", (err: unknown) => {
                 if (settled) return;
                 settled = true;
                 clearTimeout(timer);
-                reject(err);
+                reject(err instanceof Error ? err : new Error(String(err)));
             });
 
             req.end(wrapGrpcFrame(payload));
@@ -378,14 +378,14 @@ export function createAndroidGrpcClient(port: number, token: string): AndroidGrp
                 const rawStatus = hdrs["grpc-status"];
                 if (rawStatus !== undefined) {
                     const parsed = Number.parseInt(
-                        Array.isArray(rawStatus) ? rawStatus[0] : String(rawStatus),
+                        Array.isArray(rawStatus) ? (rawStatus[0] ?? "") : rawStatus,
                         10,
                     );
                     if (!Number.isNaN(parsed)) grpcStatus = parsed;
                 }
                 const rawMsg = hdrs["grpc-message"];
                 if (rawMsg !== undefined) {
-                    const s = Array.isArray(rawMsg) ? rawMsg[0] : String(rawMsg);
+                    const s = Array.isArray(rawMsg) ? (rawMsg[0] ?? "") : rawMsg;
                     try {
                         grpcMessage = decodeURIComponent(s);
                     } catch {
@@ -394,8 +394,8 @@ export function createAndroidGrpcClient(port: number, token: string): AndroidGrp
                 }
             };
 
-            req.on("response", (hdrs) => parseStatusHeaders(hdrs));
-            req.on("trailers", (hdrs) => parseStatusHeaders(hdrs));
+            req.on("response", (hdrs: http2.IncomingHttpHeaders) => parseStatusHeaders(hdrs));
+            req.on("trailers", (hdrs: http2.IncomingHttpHeaders) => parseStatusHeaders(hdrs));
             req.on("data", (chunk: Buffer) => {
                 if (ended) return;
                 acc = acc.byteLength === 0 ? chunk : Buffer.concat([acc, chunk]);

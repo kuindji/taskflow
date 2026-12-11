@@ -2,10 +2,9 @@ import { afterEach, expect, test } from "bun:test";
 import { MSG, type SimTab, type SimTabListResponse } from "@taskflow/shared";
 import { closeConnection, openConnection } from "@/lib/connection-registry";
 import { startTestServer, type TestServer } from "@/lib/test-ws-server";
-import { resetBackend } from "./store-reset";
+import { rekeyBackendStores, resetBackend } from "./store-reset";
 import { useSimTabStore } from "./sim-tab-store";
 import { useSessionStore } from "./session-store";
-import { rekeySimTabs } from "./sim-tab-sync";
 
 const servers: TestServer[] = [];
 const simTab = (id: string, scope: SimTab["scope"] = { kind: "task", taskId: "task-1" }): SimTab => ({
@@ -81,8 +80,7 @@ test("atomic rekey preserves an active simulator tab placed in the right split p
     });
 
     // Perform the exact atomic rekey sequence used by backend-store.ts
-    useSessionStore.setState((session) => rekeySimTabs(session, "prov", "canon"));
-    useSimTabStore.getState().rekeyBackend("prov", "canon");
+    rekeyBackendStores("prov", "canon");
 
     expect(useSimTabStore.getState().byBackend.prov).toBeUndefined();
     expect(useSimTabStore.getState().byBackend.canon?.tabs.map((t) => t.id)).toEqual(["s1"]);

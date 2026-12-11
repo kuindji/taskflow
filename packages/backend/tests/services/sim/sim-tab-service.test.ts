@@ -81,6 +81,15 @@ const IOS_DEV: SimDeviceInfo = {
     state: "shutdown",
 };
 
+async function expectReject(promise: Promise<unknown>): Promise<unknown> {
+    try {
+        await promise;
+    } catch (error) {
+        return error;
+    }
+    throw new Error("Expected promise to reject");
+}
+
 describe("createSimTabService lifecycle", () => {
     test("opens, broadcasts ready, rejects duplicate while open or closing, and releases reservation only after shutdown finishes", async () => {
         const events: WsEvent[] = [];
@@ -110,26 +119,30 @@ describe("createSimTabService lifecycle", () => {
         expect(events.some((e) => e.type === MSG.SIM_TABS_LIST)).toBe(true);
 
         // Duplicate while open -> 409 conflict
-        await expect(
-            service.open({
-                scope: { kind: "task", taskId: "task-1" },
-                platform: "ios",
-                device: "UDID-1",
-            }),
-        ).rejects.toBeInstanceOf(SimTabConflictError);
+        expect(
+            await expectReject(
+                service.open({
+                    scope: { kind: "task", taskId: "task-1" },
+                    platform: "ios",
+                    device: "UDID-1",
+                }),
+            ),
+        ).toBeInstanceOf(SimTabConflictError);
 
         // Begin closing (shutdown still pending)
         const closePromise = service.close(tab.id);
         expect(service.get(tab.id)).toBeNull();
 
         // Duplicate while teardown still in flight -> still rejected!
-        await expect(
-            service.open({
-                scope: { kind: "task", taskId: "task-1" },
-                platform: "ios",
-                device: "UDID-1",
-            }),
-        ).rejects.toBeInstanceOf(SimTabConflictError);
+        expect(
+            await expectReject(
+                service.open({
+                    scope: { kind: "task", taskId: "task-1" },
+                    platform: "ios",
+                    device: "UDID-1",
+                }),
+            ),
+        ).toBeInstanceOf(SimTabConflictError);
 
         // Finish shutdown -> reservation released -> reopen succeeds
         drivers[0].resolveShutdown();
@@ -171,7 +184,7 @@ describe("createSimTabService lifecycle", () => {
         expect(driver.shutdownCalls.length).toBe(1);
 
         driver.resolveStart({ deviceId: "UDID-1", width: 440, height: 960, rotation: 0 });
-        await expect(openPromise).rejects.toBeInstanceOf(SimUnavailableError);
+        expect(await expectReject(openPromise)).toBeInstanceOf(SimUnavailableError);
         expect(service.list().tabs).toHaveLength(0);
     });
 
@@ -247,9 +260,11 @@ describe("createSimTabService lifecycle", () => {
         expect(driver.shutdownCalls).toEqual([{}, { deadlineMs: 15_500 }]);
 
         // New opens rejected immediately once closeAll started
-        await expect(
-            service.open({ scope: { kind: "master" }, platform: "ios", device: "UDID-1" }),
-        ).rejects.toBeInstanceOf(SimUnavailableError);
+        expect(
+            await expectReject(
+                service.open({ scope: { kind: "master" }, platform: "ios", device: "UDID-1" }),
+            ),
+        ).toBeInstanceOf(SimUnavailableError);
 
         driver.resolveShutdown();
         await Promise.all([closePromise, closeAllPromise]);
@@ -283,12 +298,14 @@ describe("createSimTabService lifecycle", () => {
         expect(service.get(tab.id)).toBeNull();
         expect(driver.shutdownCalls.length).toBe(1);
 
-        await expect(
-            service.open({
-                scope: { kind: "task", taskId: "t-archived" },
-                platform: "ios",
-                device: "UDID-1",
-            }),
-        ).rejects.toBeInstanceOf(SimTabInputError);
+        expect(
+            await expectReject(
+                service.open({
+                    scope: { kind: "task", taskId: "t-archived" },
+                    platform: "ios",
+                    device: "UDID-1",
+                }),
+            ),
+        ).toBeInstanceOf(SimTabInputError);
     });
 });

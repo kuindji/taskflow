@@ -218,24 +218,23 @@ async function stopBackendGracefully(graceMs = 7000): Promise<void> {
         proc.once("exit", onExit);
     });
 
+    let acknowledged = false;
     if (port && token) {
         try {
-            await fetch(`http://127.0.0.1:${port}/api/system/shutdown`, {
+            const resp = await fetch(`http://127.0.0.1:${port}/api/system/shutdown`, {
                 method: "POST",
                 headers: { Authorization: `Bearer ${token}` },
                 signal: AbortSignal.timeout(1500),
             });
-        } catch {
-            // Fall back to POSIX SIGTERM if HTTP shutdown is unreachable
-            if (process.platform !== "win32") {
-                try {
-                    proc.kill("SIGTERM");
-                } catch {
-                    // Already exited
-                }
+            if (resp.ok) {
+                const body = (await resp.json().catch(() => null)) as { ok?: unknown } | null;
+                acknowledged = body?.ok === true;
             }
+        } catch {
+            acknowledged = false;
         }
-    } else if (process.platform !== "win32") {
+    }
+    if (!acknowledged && process.platform !== "win32") {
         try {
             proc.kill("SIGTERM");
         } catch {

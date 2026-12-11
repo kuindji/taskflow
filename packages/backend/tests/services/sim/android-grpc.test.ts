@@ -118,7 +118,7 @@ describe("createAndroidGrpcClient over HTTP/2", () => {
 
         server = http2.createServer();
         server.on("stream", (stream, headers) => {
-            const path = String(headers[":path"] ?? "");
+            const path = headers[":path"] ?? "";
             const auth = typeof headers.authorization === "string" ? headers.authorization : undefined;
             receivedAuth.push(auth);
             receivedPaths.push(path);
@@ -176,7 +176,13 @@ describe("createAndroidGrpcClient over HTTP/2", () => {
 
         // Wrong token fails with GrpcError(16)
         const badClient = createAndroidGrpcClient(port, "wrong");
-        await expect(badClient.getStatus()).rejects.toThrow(GrpcError);
+        let authErr: unknown;
+        try {
+            await badClient.getStatus();
+        } catch (error) {
+            authErr = error;
+        }
+        expect(authErr).toBeInstanceOf(GrpcError);
         badClient.close();
 
         // Valid token succeeds on unary + chunked streamScreenshot

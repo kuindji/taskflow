@@ -105,7 +105,7 @@ function defaultSpawnIosHelper(helperPath: string, udid: string): SpawnedIosHelp
         stderr: proc.stderr,
         writeStdin(line: string) {
             try {
-                proc.stdin.write(line);
+                void proc.stdin.write(line);
                 void proc.stdin.flush();
             } catch {
                 // Stdin already closed
@@ -153,6 +153,7 @@ export function createIosDriver(deps: IosDriverDeps): SimDriverHandle {
 
     let lockHandle: IosLockHandle | null = null;
     let ownedBoot = false;
+    let inFlightBoot: Promise<void> | null = null;
     let helper: SpawnedIosHelper | null = null;
     let helperStartedAt = "";
     let shuttingDown = false;
@@ -222,6 +223,13 @@ export function createIosDriver(deps: IosDriverDeps): SimDriverHandle {
 
     async function doShutdown(): Promise<void> {
         inputQueue.cancel();
+
+        // Wait for an in-flight `simctl boot` to settle before inspecting `ownedBoot`
+        // and releasing the UDID lock, so a close during boot never leaves an orphan
+        // booted simulator behind.
+        if (inFlightBoot) {
+            await inFlightBoot;
+        }
 
         const proc = helper;
         helper = null;
@@ -301,9 +309,21 @@ export function createIosDriver(deps: IosDriverDeps): SimDriverHandle {
                 );
             }
 
-            const bootRes = await run(["xcrun", "simctl", "boot", deps.udid], {
-                timeoutMs: 30_000,
-            });
+            let bootRes!: { exitCode: number; stdout: string; stderr: string };
+            const bootPromise = (async () => {
+                bootRes = await run(["xcrun", "simctl", "boot", deps.udid], {
+                    timeoutMs: 30_000,
+                });
+                if (bootRes.exitCode === 0) {
+                    ownedBoot = true;
+                }
+            })();
+            inFlightBoot = bootPromise.catch(() => {});
+            try {
+                await bootPromise;
+            } finally {
+                inFlightBoot = null;
+            }
             if (bootRes.exitCode !== 0) {
                 if (/current state:\s*booted/i.test(bootRes.stderr)) {
                     throw new SimTabConflictError(
@@ -314,7 +334,6 @@ export function createIosDriver(deps: IosDriverDeps): SimDriverHandle {
                     `Failed to boot iOS simulator ${deps.udid}: ${bootRes.stderr.trim() || `exit ${bootRes.exitCode}`}`,
                 );
             }
-            ownedBoot = true;
 
             if (shuttingDown) throw new Error("Simulator startup cancelled");
 

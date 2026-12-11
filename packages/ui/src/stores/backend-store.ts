@@ -23,13 +23,11 @@ import { useFlowStore } from "./flow-store";
 import { useNotificationStore } from "./notification-store";
 import { useBrowserTabStore } from "./browser-tab-store";
 import { useSimTabStore } from "./sim-tab-store";
-import { rekeySimTabs } from "./sim-tab-sync";
-import { useSessionStore } from "./session-store";
 import { useDevServerStore } from "./dev-server-store";
 import { useProjectStore } from "./project-store";
 import { useScheduleStore } from "./schedule-store";
 import { useSettingsStore } from "./settings-store";
-import { resetBackend } from "./store-reset";
+import { rekeyBackendStores, resetBackend } from "./store-reset";
 import { useTaskStore } from "./task-store";
 
 /**
@@ -482,8 +480,7 @@ export const useBackendStore = create<BackendStore>((_set, get) => ({
                 // a pre-uid backends.json. The socket just handshaken over is
                 // the only one there is; refile it rather than close it.
                 rekeyConnection(id, confirmed.id);
-                useSessionStore.setState((session) => rekeySimTabs(session, id, confirmed.id));
-                useSimTabStore.getState().rekeyBackend(id, confirmed.id);
+                rekeyBackendStores(id, confirmed.id);
                 rekeyRecovery(id, confirmed.id);
                 renameRow(id, confirmed.id);
                 attempts.delete(id);

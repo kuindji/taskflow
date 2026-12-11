@@ -1,7 +1,6 @@
 import {
     SIM_FRAME_FORMAT_PNG,
     type SimHardwareButton,
-    type SimInputMessage,
     type SimRotation,
     type SimTabState,
 } from "@taskflow/shared";
@@ -138,6 +137,8 @@ export function createAndroidDriver(deps: AndroidDriverDeps): SimDriverHandle {
     let childStartedAt = "";
     let portReservation: PortReservation | null = null;
     let grpcClient: AndroidGrpcClient | null = null;
+    let activeGrpcPort = 0;
+    let activeGrpcToken = "";
     let stopScreenshotStream: (() => void) | null = null;
     let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
     let shuttingDown = false;
@@ -389,11 +390,14 @@ export function createAndroidDriver(deps: AndroidDriverDeps): SimDriverHandle {
     function openScreenshotStream(client: AndroidGrpcClient, attempt = 0): void {
         if (shuttingDown || childExited || grpcClient !== client) return;
         stopScreenshotStream?.();
+        let nextAttempt = attempt;
         stopScreenshotStream = client.streamScreenshot(
             MAX_STREAM_DIM,
             MAX_STREAM_DIM,
             (frame) => {
                 if (shuttingDown) return;
+                // Frames resumed cleanly -> reset retry budget for any future transient drop.
+                nextAttempt = 0;
                 const w = frame.width || physW;
                 const h = frame.height || physH;
                 const epoch = recordGeometry(w, h, frame.rotation);
@@ -408,11 +412,17 @@ export function createAndroidDriver(deps: AndroidDriverDeps): SimDriverHandle {
             },
             (err) => {
                 if (shuttingDown || childExited || grpcClient !== client) return;
-                if (attempt < MAX_STREAM_RECONNECTS) {
-                    const delay = Math.min(2000, 300 * (attempt + 1));
+                if (nextAttempt < MAX_STREAM_RECONNECTS) {
+                    const retryIndex = nextAttempt + 1;
+                    const delay = Math.min(2000, 300 * retryIndex);
                     reconnectTimer = setTimeout(() => {
                         reconnectTimer = null;
-                        openScreenshotStream(client, attempt + 1);
+                        if (shuttingDown || childExited || grpcClient !== client) return;
+                        // Recreate the HTTP/2 client in case the underlying transport session died.
+                        client.close();
+                        const fresh = grpcFactory(activeGrpcPort, activeGrpcToken);
+                        grpcClient = fresh;
+                        openScreenshotStream(fresh, retryIndex);
                     }, delay);
                     reconnectTimer.unref?.();
                 } else {
@@ -494,7 +504,12 @@ export function createAndroidDriver(deps: AndroidDriverDeps): SimDriverHandle {
             if (shuttingDown) throw new Error("Android simulator startup cancelled");
 
             const { serials } = await listRunningAndroidAvds(run, adbBin);
+            if (shuttingDown) throw new Error("Android simulator startup cancelled");
             const reservation = await deps.portPool.allocate(serials);
+            if (shuttingDown) {
+                reservation.release();
+                throw new Error("Android simulator startup cancelled");
+            }
             portReservation = reservation;
             const serial = `emulator-${reservation.consolePort}`;
             const advertisedPathRef: { path: string | null } = { path: null };
@@ -581,6 +596,8 @@ export function createAndroidDriver(deps: AndroidDriverDeps): SimDriverHandle {
                 if (shuttingDown) throw new Error("Android simulator startup cancelled");
 
                 const client = grpcFactory(reservation.grpcPort, token);
+                activeGrpcPort = reservation.grpcPort;
+                activeGrpcToken = token;
                 grpcClient = client;
 
                 // Wait for both guest booted === true AND adb get-state === "device"
@@ -651,6 +668,13 @@ export function createAndroidDriver(deps: AndroidDriverDeps): SimDriverHandle {
                     }
                 } catch {
                     // Continuous stream will deliver the first frame
+                }
+
+                if (shuttingDown) throw new Error("Android simulator startup cancelled");
+                if (childExited) {
+                    throw new Error(
+                        `Android emulator exited during initial capture${outputTail ? `: ${outputTail.trim().slice(-300)}` : ""}`,
+                    );
                 }
 
                 started = true;
