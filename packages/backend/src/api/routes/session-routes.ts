@@ -24,6 +24,7 @@ interface SessionRouteLifecycle {
     moveSession: (sessionId: string, target: SessionOwnerRef) => Promise<void>;
     renameSession: (sessionId: string, label: string) => Promise<boolean>;
     getSessionOwner: (sessionId: string) => Promise<SessionOwnerRef | null>;
+    getLiveOrStartingOwner?: (sessionId: string) => SessionOwnerRef | null;
 }
 
 interface SessionRouteDeps {
@@ -129,7 +130,12 @@ function registerSessionRoutes(deps: SessionRouteDeps): void {
             return errorResponse("Invalid JSON body", 400);
         }
 
-        const { projectId, type, taskId, prompt, label, agentOptions } = body;
+        const { projectId, type, taskId, prompt, label, agentOptions, mode } = body;
+
+        if (mode !== undefined && mode !== "cli" && mode !== "sdk") {
+            return errorResponse('Field "mode" must be "cli" or "sdk"', 400);
+        }
+        const resolvedMode = mode === "sdk" ? "sdk" : "cli";
 
         // A task names its own project, so projectId is only required for a
         // project-level session. When both are given they must agree.
@@ -196,6 +202,7 @@ function registerSessionRoutes(deps: SessionRouteDeps): void {
             const sessionId = await sessionLifecycle.createSession({
                 owner,
                 type: resolvedType,
+                mode: resolvedMode,
                 prompt: resolvedPrompt,
                 label: typeof label === "string" ? label : undefined,
                 // `taskflow-cli agent run --model x` without an agent name sends
@@ -251,6 +258,18 @@ function registerSessionRoutes(deps: SessionRouteDeps): void {
     });
 
     apiRouter.register("GET", "/api/sessions/:sessionId/owner", async (_req, params) => {
+        const liveOrStarting = sessionLifecycle.getLiveOrStartingOwner?.(params.sessionId) ?? null;
+        if (liveOrStarting) {
+            if (liveOrStarting.taskId) {
+                const task = await taskStore.getTask(liveOrStarting.taskId);
+                return jsonResponse(
+                    task
+                        ? { taskId: task.id, projectId: task.projectId }
+                        : { taskId: liveOrStarting.taskId },
+                );
+            }
+            return jsonResponse({ ...liveOrStarting });
+        }
         const owner = await sessionLifecycle.getSessionOwner(params.sessionId);
         return owner ? jsonResponse(owner) : errorResponse("Session not found", 404);
     });

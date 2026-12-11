@@ -1,0 +1,368 @@
+export type SdkTurnStatus = "running" | "completed" | "interrupted" | "failed";
+
+export type SdkItemStatus = "running" | "completed" | "failed";
+
+export type SdkItemDeltaField = "text" | "output" | "diff" | "content" | "markdown";
+
+export interface SdkFileSearchMatch {
+    path: string;
+    line?: number;
+    column?: number;
+    preview?: string;
+}
+
+interface SdkTurnItemBase {
+    id: string;
+    turnId: string;
+    createdAt: string;
+}
+
+export interface SdkUserMessageItem extends SdkTurnItemBase {
+    kind: "user_message";
+    text: string;
+    textTruncated?: boolean;
+}
+
+export interface SdkAssistantMessageItem extends SdkTurnItemBase {
+    kind: "assistant_message";
+    text: string;
+    textTruncated?: boolean;
+    streaming: boolean;
+}
+
+export interface SdkReasoningItem extends SdkTurnItemBase {
+    kind: "reasoning";
+    text: string;
+    textTruncated?: boolean;
+    streaming: boolean;
+}
+
+export interface SdkCommandExecutionItem extends SdkTurnItemBase {
+    kind: "command_execution";
+    command: string;
+    cwd?: string;
+    status: SdkItemStatus;
+    output: string;
+    outputTruncated?: boolean;
+    exitCode?: number | null;
+}
+
+export interface SdkFileChangeItem extends SdkTurnItemBase {
+    kind: "file_change";
+    path: string;
+    operation: "create" | "edit" | "delete" | "rename";
+    additions?: number;
+    deletions?: number;
+    diff?: string;
+    diffTruncated?: boolean;
+    status: SdkItemStatus;
+}
+
+export interface SdkFileReadItem extends SdkTurnItemBase {
+    kind: "file_read";
+    path: string;
+    startLine?: number;
+    endLine?: number;
+    content?: string;
+    contentTruncated?: boolean;
+    status: SdkItemStatus;
+}
+
+export interface SdkFileSearchItem extends SdkTurnItemBase {
+    kind: "file_search";
+    query: string;
+    pattern?: string;
+    matches?: SdkFileSearchMatch[];
+    totalMatches?: number;
+    status: SdkItemStatus;
+}
+
+export interface SdkToolCallItem extends SdkTurnItemBase {
+    kind: "tool_call";
+    toolName: string;
+    inputSummary?: string;
+    inputJson?: string;
+    output?: string;
+    outputTruncated?: boolean;
+    status: SdkItemStatus;
+}
+
+export interface SdkProposedPlanItem extends SdkTurnItemBase {
+    kind: "proposed_plan";
+    markdown: string;
+    markdownTruncated?: boolean;
+    streaming: boolean;
+    status: "proposed" | "approved" | "rejected";
+}
+
+export interface SdkTodoEntry {
+    id?: string;
+    text: string;
+    status: "pending" | "in_progress" | "completed";
+}
+
+export interface SdkTodoListItem extends SdkTurnItemBase {
+    kind: "todo_list";
+    items: SdkTodoEntry[];
+}
+
+export interface SdkErrorItem extends SdkTurnItemBase {
+    kind: "error";
+    message: string;
+    code?: string;
+}
+
+export type SdkTurnItem =
+    | SdkUserMessageItem
+    | SdkAssistantMessageItem
+    | SdkReasoningItem
+    | SdkCommandExecutionItem
+    | SdkFileChangeItem
+    | SdkFileReadItem
+    | SdkFileSearchItem
+    | SdkToolCallItem
+    | SdkProposedPlanItem
+    | SdkTodoListItem
+    | SdkErrorItem;
+
+export type SdkApprovalDecision = "allow_once" | "allow_session" | "allow_always" | "deny";
+
+export type SdkApprovalRequestKind =
+    "command" | "file_change" | "file_read" | "tool" | "permission" | "plan";
+
+export interface SdkPendingApprovalRequest {
+    requestId: string;
+    sessionId: string;
+    turnId: string;
+    kind: "approval";
+    requestKind: SdkApprovalRequestKind;
+    title: string;
+    detail?: string;
+    detailTruncated?: boolean;
+    command?: string;
+    filePath?: string;
+    createdAt: string;
+    options: SdkApprovalDecision[];
+}
+
+export interface SdkUserInputOption {
+    label: string;
+    description?: string;
+    value?: string;
+}
+
+export interface SdkUserInputQuestion {
+    id: string;
+    header?: string;
+    question: string;
+    multiSelect?: boolean;
+    options?: SdkUserInputOption[];
+    allowFreeText?: boolean;
+}
+
+export interface SdkPendingUserInputRequest {
+    requestId: string;
+    sessionId: string;
+    turnId: string;
+    kind: "user_input";
+    createdAt: string;
+    questions: SdkUserInputQuestion[];
+}
+
+export type SdkPendingRequest = SdkPendingApprovalRequest | SdkPendingUserInputRequest;
+
+export interface SdkUsageTotals {
+    inputTokens?: number;
+    outputTokens?: number;
+    cacheReadTokens?: number;
+    cacheWriteTokens?: number;
+    totalCostUsd?: number;
+}
+
+export interface SdkTurnSummary {
+    turnId: string;
+    status: SdkTurnStatus;
+    startedAt: string;
+    finishedAt?: string;
+    usage?: SdkUsageTotals;
+    error?: string;
+}
+
+export interface SdkSessionConfig {
+    model?: string;
+    effort?: string;
+    permissionMode?: string;
+    approvalPolicy?: string;
+    sandbox?: string;
+    mode?: string;
+    options?: Record<string, unknown>;
+}
+
+export type SdkSessionRuntimeStatus =
+    "initializing" | "idle" | "working" | "attention" | "closed" | "error";
+
+export interface SdkSessionSnapshot {
+    sessionId: string;
+    generation: string;
+    lastSequence: number;
+    status: SdkSessionRuntimeStatus;
+    activeTurnId: string | null;
+    turns: SdkTurnSummary[];
+    items: SdkTurnItem[];
+    pendingRequests: SdkPendingRequest[];
+    hasMoreHistory: boolean;
+    historyCursor?: string;
+    usage?: SdkUsageTotals;
+    config?: SdkSessionConfig;
+    error?: string;
+}
+
+export type SdkStreamEvent =
+    | {
+          type: "turn.started";
+          turnId: string;
+          startedAt: string;
+      }
+    | {
+          type: "turn.completed";
+          turnId: string;
+          status: Exclude<SdkTurnStatus, "running">;
+          finishedAt: string;
+          usage?: SdkUsageTotals;
+          error?: string;
+      }
+    | {
+          type: "item.upsert";
+          item: SdkTurnItem;
+      }
+    | {
+          type: "item.delta";
+          turnId: string;
+          itemId: string;
+          field: SdkItemDeltaField;
+          delta: string;
+      }
+    | {
+          type: "request.opened";
+          request: SdkPendingRequest;
+      }
+    | {
+          type: "request.resolved";
+          requestId: string;
+          decision?: SdkApprovalDecision;
+          answers?: Record<string, string | string[]>;
+      }
+    | {
+          type: "session.status";
+          status: SdkSessionRuntimeStatus;
+          error?: string;
+      }
+    | {
+          type: "session.config";
+          config: SdkSessionConfig;
+      }
+    | {
+          type: "session.usage";
+          usage: SdkUsageTotals;
+      };
+
+export interface SdkStreamEnvelope {
+    sessionId: string;
+    generation: string;
+    sequence: number;
+    timestamp: string;
+    event: SdkStreamEvent;
+}
+
+export interface SdkSessionSubscribePayload {
+    sessionId: string;
+    afterGeneration?: string;
+    afterSequence?: number;
+}
+
+export type SdkSessionSubscribeResponse =
+    | {
+          kind: "snapshot";
+          snapshot: SdkSessionSnapshot;
+      }
+    | {
+          kind: "delta";
+          sessionId: string;
+          generation: string;
+          events: SdkStreamEnvelope[];
+          lastSequence: number;
+      };
+
+export interface SdkSessionUnsubscribePayload {
+    sessionId: string;
+}
+
+export interface SdkSessionResyncEvent {
+    sessionIds: string[];
+}
+
+export interface SdkSessionHistoryPagePayload {
+    sessionId: string;
+    cursor: string;
+    limitBytes?: number;
+}
+
+export interface SdkSessionHistoryPageResponse {
+    items: SdkTurnItem[];
+    nextCursor: string | null;
+    hasMore: boolean;
+}
+
+export interface SdkSessionPromptPayload {
+    sessionId: string;
+    text: string;
+}
+
+export interface SdkSessionInterruptPayload {
+    sessionId: string;
+    force?: boolean;
+}
+
+export interface SdkSessionRespondRequestPayload {
+    sessionId: string;
+    requestId: string;
+    decision?: SdkApprovalDecision;
+    feedback?: string;
+    answers?: Record<string, string | string[]>;
+}
+
+export interface SdkSessionSetConfigPayload {
+    sessionId: string;
+    model?: string;
+    effort?: string;
+    permissionMode?: string;
+    approvalPolicy?: string;
+    sandbox?: string;
+    mode?: string;
+    options?: Record<string, unknown>;
+}
+
+export interface SdkSessionItemDetailPayload {
+    sessionId: string;
+    itemId: string;
+    field: SdkItemDeltaField;
+    offset?: number;
+    limit?: number;
+}
+
+export interface SdkSessionItemDetailResponse {
+    chunk: string;
+    nextOffset: number | null;
+    totalBytes: number;
+}
+
+export type SdkSessionEventBroadcast = SdkStreamEnvelope;
+
+export interface SdkPendingRequestsChangedEvent {
+    sessionId: string;
+    count: number;
+}
+
+export interface SdkPendingRequestsListResponse {
+    counts: Record<string, number>;
+}

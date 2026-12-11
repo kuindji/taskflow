@@ -1,0 +1,24 @@
+The worktree recovery action can discard uncommitted files without warning, and the shutdown fallback can leave the backend running. Workspace typechecks and 208 focused tests passed, but targeted fixtures confirmed gaps in the shutdown fallback and SDK force-stop paths.
+
+Full review comments:
+
+- [P1] Preserve the failed worktree when switching to the main checkout — /Users/kuindji/Projects/taskflow/.worktrees/mobile-companion-app-plan/packages/backend/src/handlers/task.ts:258-262
+  If an init command writes files before failing, clicking **Use Main Checkout** silently invokes the task-deletion helper, which force-removes the worktree and deletes its branch. That can destroy uncommitted work even though the button only offers to change where future sessions run. Keep checkout deletion behind a separate, explicitly destructive action; the [recovery contract](docs/superpowers/plans/2026-12-11-mobile-companion/01-sdk-session-core.md#L91-L92) only requires disabling the worktree.
+
+- [P2] Force-terminate the backend when graceful quit times out — /Users/kuindji/Projects/taskflow/.worktrees/mobile-companion-app-plan/electron/src/backend-shutdown.ts:55-57
+  On macOS and Linux, `proc.kill()` defaults to `SIGTERM`. If the shutdown RPC already started cleanup but cleanup stalls, the backend's `SIGTERM` handler calls `shutdown()` again, which returns immediately because `shuttingDown` is already set. Electron then drops its process reference and quits, leaving the backend running. A child fixture that handled `SIGTERM` stayed alive after this helper returned. Use a forced termination after the grace period.
+
+- [P2] Make SDK startup cancellable before awaiting owner removal — /Users/kuindji/Projects/taskflow/.worktrees/mobile-companion-app-plan/packages/backend/src/services/session-lifecycle.ts:365-367
+  If `driver.start()` stalls while waiting for its child to initialize, archiving or deleting its owner waits indefinitely for `handle.done`. The cancellation callback only sets a flag that the launch cannot check until `driver.start()` returns; shutdown waits on the same promise. Give driver startup a cancellation path that tears down any child already spawned, as required by the [owner-drain contract](docs/superpowers/specs/2026-12-11-mobile-companion-design.md#L64-L67).
+
+- [P2] Fence new subtask sessions during parent removal — /Users/kuindji/Projects/taskflow/.worktrees/mobile-companion-app-plan/packages/backend/src/services/session-lifecycle.ts:653-659
+  If a subtask is created while its parent is draining sessions for archive or delete, the new child is absent from the removal snapshot. Its SDK launch checks the child and project fences but not the parent fence, so it can publish before the archive handler re-lists the children. That handler clears the new child's ref and only closes PTYs, leaving the SDK driver running without a tab. Apply the [removal fence](docs/superpowers/specs/2026-12-11-mobile-companion-design.md#L64-L68) to subtask creation and session changes under the parent as well.
+
+- [P2] Persist SDK startup events only after publication succeeds — /Users/kuindji/Projects/taskflow/.worktrees/mobile-companion-app-plan/packages/backend/src/services/session-lifecycle.ts:1129-1131
+  If a driver emits events during `start()` and then exits before publication, replaying `earlyEvents` here queues writes while the startup owner is still available. Those writes run before the publication check, so a failed resume can alter the original transcript even though the interrupted ref is restored; a failed fresh launch can leave an orphan log. Buffer startup events until publication commits so the [rollback](docs/superpowers/specs/2026-12-11-mobile-companion-design.md#L58-L62) leaves durable history unchanged.
+
+- [P2] Run force-stop even when the driver interrupt fails — /Users/kuindji/Projects/taskflow/.worktrees/mobile-companion-app-plan/packages/backend/src/services/sdk/sdk-session-manager.ts:1607-1611
+  When an SDK driver's `interrupt()` rejects or never settles, `force: true` never reaches the recorded-PID process stopper. A fake disconnected driver reproduced the rejection with zero stopper calls. The [force-stop contract](docs/superpowers/specs/2026-12-11-mobile-companion-design.md#L147-L148) is meant for an unresponsive driver, so direct termination must not depend on the driver interrupt succeeding.
+
+- [P3] Delete SDK transcripts when archiving a task — /Users/kuindji/Projects/taskflow/.worktrees/mobile-companion-app-plan/packages/backend/src/services/session-lifecycle.ts:1830-1835
+  Archiving a task with a live SDK session clears its generation before closing the driver, so the exit callback skips transcript deletion. Both archive handlers then clear the session refs without deleting the SDK logs, leaving inaccessible transcripts on disk until backend restart or task deletion. Delete the archived sessions' logs after their writes have drained.

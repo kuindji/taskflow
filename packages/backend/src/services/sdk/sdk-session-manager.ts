@@ -1,0 +1,2198 @@
+import { randomBytes, randomUUID, timingSafeEqual } from "crypto";
+import {
+    MSG,
+    type SdkAgentType,
+    type SdkItemDeltaField,
+    type SdkPendingRequest,
+    type SdkSessionConfig,
+    type SdkSessionHistoryPageResponse,
+    type SdkSessionItemDetailResponse,
+    type SdkSessionRespondRequestPayload,
+    type SdkSessionRuntimeStatus,
+    type SdkSessionSetConfigPayload,
+    type SdkSessionSnapshot,
+    type SdkSessionSubscribeResponse,
+    type SdkStreamEnvelope,
+    type SdkStreamEvent,
+    type SdkTurnItem,
+    type SdkTurnSummary,
+    type SdkUsageTotals,
+    type SessionOwnerRef,
+    type SessionStatus,
+    type WsEvent,
+} from "@taskflow/shared";
+import type { ClientContext, WsPrincipal } from "../../ws/router";
+import type { SendToClientOptions } from "../../ws/server";
+import type { TaskStore } from "../task-store";
+import type { TrayStateTracker } from "../tray-state-tracker";
+import type { KeyedQueue } from "../keyed-queue";
+import { ownerIdOf } from "../session-owner";
+import { createProcessStopper, type StopProcess } from "../process-stopper";
+import { MAX_DELTA_CHUNK_BYTES, splitUtf8Chunks, TextDeltaCoalescer } from "./delta-coalescer";
+import type { SdkDriverHandle, SdkSessionDriver } from "./types";
+
+export const SDK_MAX_FIELD_BYTES = 64 * 1024;
+export const SDK_MAX_LIVE_EVENT_BYTES = 256 * 1024;
+export const SDK_MAX_SNAPSHOT_BYTES = 1024 * 1024;
+export const SDK_DEFAULT_ITEM_DETAIL_LIMIT = 128 * 1024;
+export const SDK_MAX_RING_EVENTS = 128;
+export const SDK_MAX_RING_BYTES = 512 * 1024;
+const PERSIST_DELTA_CHECKPOINT_BYTES = 4096;
+const SDK_MAX_PERSIST_RECORD_BYTES = 4 * 1024 * 1024;
+// Budget driver teardown + process-stopper escalation (1.5s + 1.5s + 0.5s = 3.5s)
+// strictly inside Electron's 5s graceful quit deadline so writes still drain cleanly.
+export const SDK_STOP_HANDLE_TIMEOUT_MS = 1500;
+export const SDK_STOP_TERM_GRACE_MS = 1500;
+export const SDK_STOP_KILL_GRACE_MS = 500;
+
+interface SubscriberEntry {
+    clientId: string;
+    principal: WsPrincipal;
+    mobileSessionId?: string;
+}
+
+interface RingEntry {
+    envelope: SdkStreamEnvelope;
+    bytes: number;
+}
+
+interface PendingPersistDelta {
+    turnId: string;
+    itemId: string;
+    field: SdkItemDeltaField;
+    delta: string;
+    bytes: number;
+}
+
+interface LiveSdkSession {
+    sessionId: string;
+    agentType: SdkAgentType;
+    generation: string;
+    handle: SdkDriverHandle;
+    coalescer: TextDeltaCoalescer;
+    lastSequence: number;
+    status: SdkSessionRuntimeStatus;
+    activeTurnId: string | null;
+    turns: SdkTurnSummary[];
+    items: SdkTurnItem[];
+    itemsById: Map<string, SdkTurnItem>;
+    unpersistedDeltas: Map<string, PendingPersistDelta>;
+    pendingRequests: Map<string, SdkPendingRequest>;
+    ring: RingEntry[];
+    ringBytes: number;
+    subscribers: Map<string, SubscriberEntry>;
+    usage?: SdkUsageTotals;
+    config?: SdkSessionConfig;
+    error?: string;
+    childPid?: number;
+    childStartedAt?: string;
+    published: boolean;
+    stopPromise: Promise<void> | null;
+    closed: boolean;
+}
+
+export interface SdkSessionManagerDeps {
+    taskStore: TaskStore;
+    trayStateTracker: TrayStateTracker;
+    broadcast: (event: WsEvent) => void;
+    sendToClient: (clientId: string, event: WsEvent, opts?: SendToClientOptions) => boolean;
+    sessionQueue: KeyedQueue;
+    getLiveOrStartingOwner: (sessionId: string) => SessionOwnerRef | null;
+    isMobileSessionActive?: (mobileSessionId: string) => boolean;
+    isSessionMobileEligible?: (sessionId: string) => Promise<boolean>;
+    isSessionMobileEligibleSync?: (sessionId: string) => boolean;
+    stopProcess?: StopProcess;
+    coalesceWindowMs?: number;
+    stopTimeoutMs?: number;
+    drivers?: Iterable<SdkSessionDriver>;
+}
+
+interface PersistedSdkRecord {
+    v: 1;
+    timestamp: string;
+    event: SdkStreamEvent;
+}
+
+function jsonByteLength(value: unknown): number {
+    return Buffer.byteLength(JSON.stringify(value), "utf-8");
+}
+
+function truncateUtf8(value: string, maxJsonBytes: number): { value: string; truncated: boolean } {
+    if (Buffer.byteLength(JSON.stringify(value), "utf-8") <= maxJsonBytes) {
+        return { value, truncated: false };
+    }
+    const chunks = splitUtf8Chunks(value, maxJsonBytes);
+    return { value: chunks[0] ?? "", truncated: true };
+}
+
+function cloneItem(item: SdkTurnItem): SdkTurnItem {
+    if (item.kind === "file_search") {
+        return { ...item, matches: item.matches?.map((m) => ({ ...m })) };
+    }
+    if (item.kind === "todo_list") {
+        return { ...item, items: item.items.map((entry) => ({ ...entry })) };
+    }
+    return { ...item };
+}
+
+function budgetItemFields(item: SdkTurnItem, fieldCap: number): SdkTurnItem {
+    const cap = Math.max(0, fieldCap);
+    switch (item.kind) {
+        case "user_message":
+        case "assistant_message":
+        case "reasoning": {
+            const { value, truncated } = truncateUtf8(item.text, cap);
+            return truncated ? { ...item, text: value, textTruncated: true } : { ...item };
+        }
+        case "command_execution": {
+            let next: SdkTurnItem & { kind: "command_execution" } = { ...item };
+            const outputRes = truncateUtf8(next.output, cap);
+            if (outputRes.truncated) {
+                next = { ...next, output: outputRes.value, outputTruncated: true };
+            }
+            const cmdRes = truncateUtf8(next.command, Math.min(cap, 8192));
+            if (cmdRes.truncated) next = { ...next, command: cmdRes.value };
+            if (next.cwd !== undefined) {
+                const cwdRes = truncateUtf8(next.cwd, Math.min(cap, 2048));
+                if (cwdRes.truncated) next = { ...next, cwd: cwdRes.value };
+            }
+            return next;
+        }
+        case "file_change": {
+            let next: SdkTurnItem & { kind: "file_change" } = { ...item };
+            const pathRes = truncateUtf8(next.path, Math.min(cap, 2048));
+            if (pathRes.truncated) next = { ...next, path: pathRes.value };
+            if (next.diff !== undefined) {
+                const { value, truncated } = truncateUtf8(next.diff, cap);
+                if (truncated) next = { ...next, diff: value, diffTruncated: true };
+            }
+            return next;
+        }
+        case "file_read": {
+            let next: SdkTurnItem & { kind: "file_read" } = { ...item };
+            const pathRes = truncateUtf8(next.path, Math.min(cap, 2048));
+            if (pathRes.truncated) next = { ...next, path: pathRes.value };
+            if (next.content !== undefined) {
+                const { value, truncated } = truncateUtf8(next.content, cap);
+                if (truncated) next = { ...next, content: value, contentTruncated: true };
+            }
+            return next;
+        }
+        case "tool_call": {
+            let next: SdkTurnItem & { kind: "tool_call" } = { ...item };
+            const nameRes = truncateUtf8(next.toolName, Math.min(cap, 1024));
+            if (nameRes.truncated) next = { ...next, toolName: nameRes.value };
+            if (next.inputSummary !== undefined) {
+                const sumRes = truncateUtf8(next.inputSummary, Math.min(cap, 4096));
+                if (sumRes.truncated) next = { ...next, inputSummary: sumRes.value };
+            }
+            if (next.output !== undefined) {
+                const { value, truncated } = truncateUtf8(next.output, cap);
+                if (truncated) next = { ...next, output: value, outputTruncated: true };
+            }
+            if (next.inputJson !== undefined) {
+                const { value } = truncateUtf8(next.inputJson, cap);
+                if (value !== next.inputJson) next = { ...next, inputJson: value };
+            }
+            return next;
+        }
+        case "proposed_plan": {
+            const { value, truncated } = truncateUtf8(item.markdown, cap);
+            return truncated ? { ...item, markdown: value, markdownTruncated: true } : { ...item };
+        }
+        case "file_search": {
+            const queryRes = truncateUtf8(item.query, Math.min(cap, 4096));
+            const patternRes =
+                item.pattern !== undefined
+                    ? truncateUtf8(item.pattern, Math.min(cap, 4096))
+                    : undefined;
+            const pathCap = Math.min(cap, 1024);
+            const previewCap = Math.min(cap, 1024);
+            const matches = item.matches?.slice(0, 200).map((m) => ({
+                ...m,
+                path: truncateUtf8(m.path, pathCap).value,
+                ...(m.preview !== undefined
+                    ? { preview: truncateUtf8(m.preview, previewCap).value }
+                    : {}),
+            }));
+            return {
+                ...item,
+                query: queryRes.value,
+                ...(patternRes !== undefined ? { pattern: patternRes.value } : {}),
+                ...(matches !== undefined ? { matches } : {}),
+                ...(item.totalMatches !== undefined
+                    ? { totalMatches: item.totalMatches }
+                    : item.matches !== undefined
+                      ? { totalMatches: item.matches.length }
+                      : {}),
+            };
+        }
+        case "todo_list": {
+            const textCap = Math.min(cap, 4096);
+            return {
+                ...item,
+                items: item.items.map((entry) => ({
+                    ...entry,
+                    text: truncateUtf8(entry.text, textCap).value,
+                })),
+            };
+        }
+        case "error": {
+            const msgRes = truncateUtf8(item.message, cap);
+            const codeRes =
+                item.code !== undefined ? truncateUtf8(item.code, Math.min(cap, 256)) : undefined;
+            return {
+                ...item,
+                message: msgRes.value,
+                ...(codeRes !== undefined ? { code: codeRes.value } : {}),
+            };
+        }
+    }
+}
+
+function fitCollectionItemToBudget(item: SdkTurnItem, maxBytes: number): SdkTurnItem {
+    if (item.kind === "file_search" && item.matches && item.matches.length > 0) {
+        const base: SdkTurnItem & { kind: "file_search" } = { ...item, matches: [] };
+        let remaining = maxBytes - jsonByteLength(base);
+        const kept: NonNullable<typeof item.matches> = [];
+        for (const match of item.matches) {
+            const entryBytes = jsonByteLength(match) + (kept.length > 0 ? 1 : 0);
+            if (entryBytes <= remaining) {
+                kept.push(match);
+                remaining -= entryBytes;
+            } else {
+                break;
+            }
+        }
+        return { ...base, matches: kept };
+    }
+    if (item.kind === "todo_list" && item.items.length > 0) {
+        const base: SdkTurnItem & { kind: "todo_list" } = { ...item, items: [] };
+        let remaining = maxBytes - jsonByteLength(base);
+        const kept: typeof item.items = [];
+        for (const entry of item.items) {
+            const entryBytes = jsonByteLength(entry) + (kept.length > 0 ? 1 : 0);
+            if (entryBytes <= remaining) {
+                kept.push(entry);
+                remaining -= entryBytes;
+            } else {
+                break;
+            }
+        }
+        return { ...base, items: kept };
+    }
+    return item;
+}
+
+function fitItemToBudget(item: SdkTurnItem, maxBytes: number): SdkTurnItem {
+    let fieldCap = Math.min(SDK_MAX_FIELD_BYTES, Math.max(0, maxBytes));
+    let budgeted = fitCollectionItemToBudget(budgetItemFields(item, fieldCap), maxBytes);
+    while (jsonByteLength(budgeted) > maxBytes && fieldCap > 0) {
+        fieldCap = fieldCap <= 64 ? 0 : Math.floor(fieldCap / 2);
+        budgeted = fitCollectionItemToBudget(budgetItemFields(item, fieldCap), maxBytes);
+    }
+    return budgeted;
+}
+
+function budgetPendingRequest(
+    request: SdkPendingRequest,
+    fieldCap = SDK_MAX_FIELD_BYTES,
+): SdkPendingRequest {
+    const cap = Math.max(0, fieldCap);
+    if (request.kind === "approval") {
+        let next = { ...request };
+        let truncatedAny = Boolean(next.detailTruncated);
+        const titleRes = truncateUtf8(next.title, Math.min(cap, 4096));
+        if (titleRes.truncated) {
+            next = { ...next, title: titleRes.value };
+            truncatedAny = true;
+        }
+        if (next.filePath !== undefined) {
+            const pathRes = truncateUtf8(next.filePath, Math.min(cap, 2048));
+            if (pathRes.truncated) {
+                next = { ...next, filePath: pathRes.value };
+                truncatedAny = true;
+            }
+        }
+        if (next.detail !== undefined) {
+            const { value, truncated } = truncateUtf8(next.detail, cap);
+            if (truncated) {
+                next = { ...next, detail: value };
+                truncatedAny = true;
+            }
+        }
+        if (next.command !== undefined) {
+            const { value, truncated } = truncateUtf8(next.command, cap);
+            if (truncated) {
+                next = { ...next, command: value };
+                truncatedAny = true;
+            }
+        }
+        if (truncatedAny) {
+            // Never let a client blindly approve a request whose title, path,
+            // detail, or command exceeded the display budget: mark it truncated
+            // and withhold allow decisions (only "deny" remains).
+            next = {
+                ...next,
+                detailTruncated: true,
+                options: ["deny"],
+            };
+        }
+        return next;
+    }
+    return {
+        ...request,
+        questions: request.questions.map((q) => ({
+            ...q,
+            ...(q.header !== undefined
+                ? { header: truncateUtf8(q.header, Math.min(cap, 512)).value }
+                : {}),
+            question: truncateUtf8(q.question, cap).value,
+            options: q.options?.map((opt) => ({
+                ...opt,
+                label: truncateUtf8(opt.label, Math.min(cap, 1024)).value,
+                ...(opt.description !== undefined
+                    ? { description: truncateUtf8(opt.description, Math.min(cap, 4096)).value }
+                    : {}),
+                ...(opt.value !== undefined
+                    ? { value: truncateUtf8(opt.value, Math.min(cap, 1024)).value }
+                    : {}),
+            })),
+        })),
+    };
+}
+
+function fitPendingRequestCollection(
+    request: SdkPendingRequest,
+    maxBytes: number,
+): SdkPendingRequest {
+    if (request.kind !== "user_input") return request;
+    const base: SdkPendingRequest & { kind: "user_input" } = { ...request, questions: [] };
+    let remaining = maxBytes - jsonByteLength(base);
+    const keptQuestions: typeof request.questions = [];
+    for (const q of request.questions) {
+        const qBytes = jsonByteLength(q) + (keptQuestions.length > 0 ? 1 : 0);
+        if (qBytes <= remaining) {
+            keptQuestions.push(q);
+            remaining -= qBytes;
+        } else if (q.options && q.options.length > 0) {
+            const qBase = { ...q, options: [] };
+            let qRemaining = remaining - jsonByteLength(qBase) - (keptQuestions.length > 0 ? 1 : 0);
+            if (qRemaining >= 0) {
+                const keptOpts: NonNullable<typeof q.options> = [];
+                for (const opt of q.options) {
+                    const optBytes = jsonByteLength(opt) + (keptOpts.length > 0 ? 1 : 0);
+                    if (optBytes <= qRemaining) {
+                        keptOpts.push(opt);
+                        qRemaining -= optBytes;
+                    } else {
+                        break;
+                    }
+                }
+                const trimmedQ = { ...qBase, options: keptOpts };
+                const trimmedBytes = jsonByteLength(trimmedQ) + (keptQuestions.length > 0 ? 1 : 0);
+                if (trimmedBytes <= remaining) {
+                    keptQuestions.push(trimmedQ);
+                    remaining -= trimmedBytes;
+                }
+            }
+            break;
+        } else {
+            break;
+        }
+    }
+    return { ...base, questions: keptQuestions };
+}
+
+function fitPendingRequestToBudget(
+    request: SdkPendingRequest,
+    maxBytes: number,
+): SdkPendingRequest {
+    let fieldCap = Math.min(SDK_MAX_FIELD_BYTES, Math.max(0, maxBytes));
+    let budgeted = fitPendingRequestCollection(budgetPendingRequest(request, fieldCap), maxBytes);
+    while (jsonByteLength(budgeted) > maxBytes && fieldCap > 0) {
+        fieldCap = fieldCap <= 64 ? 0 : Math.floor(fieldCap / 2);
+        budgeted = fitPendingRequestCollection(budgetPendingRequest(request, fieldCap), maxBytes);
+    }
+    return budgeted;
+}
+
+function fitSessionConfigToBudget(config: SdkSessionConfig, maxBytes: number): SdkSessionConfig {
+    const build = (cap: number): SdkSessionConfig => {
+        const next: SdkSessionConfig = {};
+        if (config.model !== undefined) {
+            next.model = truncateUtf8(config.model, Math.min(cap, 512)).value;
+        }
+        if (config.mode !== undefined) {
+            next.mode = truncateUtf8(config.mode, Math.min(cap, 256)).value;
+        }
+        if (config.effort !== undefined) {
+            next.effort = truncateUtf8(config.effort, Math.min(cap, 256)).value;
+        }
+        if (config.permissionMode !== undefined) {
+            next.permissionMode = truncateUtf8(config.permissionMode, Math.min(cap, 256)).value;
+        }
+        if (config.approvalPolicy !== undefined) {
+            next.approvalPolicy = truncateUtf8(config.approvalPolicy, Math.min(cap, 256)).value;
+        }
+        if (config.sandbox !== undefined) {
+            next.sandbox = truncateUtf8(config.sandbox, Math.min(cap, 256)).value;
+        }
+        if (config.options !== undefined) {
+            const keptOptions: Record<string, unknown> = {};
+            let remaining = Math.max(0, maxBytes - jsonByteLength({ ...next, options: {} }) - 16);
+            for (const [rawKey, rawVal] of Object.entries(config.options)) {
+                const key = truncateUtf8(rawKey, Math.min(cap, 256)).value;
+                const val =
+                    typeof rawVal === "string"
+                        ? truncateUtf8(
+                              rawVal,
+                              Math.max(0, Math.min(cap, remaining - jsonByteLength(key) - 6)),
+                          ).value
+                        : rawVal;
+                const pairBytes = jsonByteLength(key) + 1 + jsonByteLength(val) + 1;
+                if (pairBytes > remaining) continue;
+                keptOptions[key] = val;
+                remaining -= pairBytes;
+            }
+            next.options = keptOptions;
+        }
+        return next;
+    };
+
+    let cap = Math.min(SDK_MAX_FIELD_BYTES, Math.max(0, maxBytes));
+    let budgeted = build(cap);
+    while (jsonByteLength(budgeted) > maxBytes && cap > 0) {
+        cap = cap <= 64 ? 0 : Math.floor(cap / 2);
+        budgeted = build(cap);
+    }
+    return budgeted;
+}
+
+function fitRequestResolvedToBudget(
+    event: Extract<SdkStreamEvent, { type: "request.resolved" }>,
+    maxBytes: number,
+): Extract<SdkStreamEvent, { type: "request.resolved" }> {
+    if (!event.answers) return event;
+    const base: Extract<SdkStreamEvent, { type: "request.resolved" }> = {
+        type: "request.resolved",
+        requestId: event.requestId,
+        ...(event.decision !== undefined ? { decision: event.decision } : {}),
+    };
+    const build = (cap: number): Extract<SdkStreamEvent, { type: "request.resolved" }> => {
+        const answers: Record<string, string | string[]> = {};
+        let remaining = Math.max(0, maxBytes - jsonByteLength({ ...base, answers: {} }) - 16);
+        for (const [k, rawVal] of Object.entries(event.answers ?? {})) {
+            const key = truncateUtf8(k, Math.min(cap, 256)).value;
+            let val: string | string[];
+            if (Array.isArray(rawVal)) {
+                const kept: string[] = [];
+                let arrRemaining = Math.max(0, remaining - jsonByteLength(key) - 8);
+                for (const entry of rawVal) {
+                    const trimmed = truncateUtf8(entry, Math.min(cap, arrRemaining)).value;
+                    const bytes = jsonByteLength(trimmed) + (kept.length > 0 ? 1 : 0);
+                    if (bytes > arrRemaining) break;
+                    kept.push(trimmed);
+                    arrRemaining -= bytes;
+                }
+                val = kept;
+            } else {
+                const maxValBytes = Math.max(0, Math.min(cap, remaining - jsonByteLength(key) - 6));
+                val = truncateUtf8(rawVal, maxValBytes).value;
+            }
+            const pairBytes = jsonByteLength(key) + 1 + jsonByteLength(val) + 1;
+            if (pairBytes > remaining) break;
+            answers[key] = val;
+            remaining -= pairBytes;
+        }
+        return { ...base, answers };
+    };
+
+    let cap = Math.min(SDK_MAX_FIELD_BYTES, Math.max(0, maxBytes));
+    let budgeted = build(cap);
+    while (jsonByteLength(budgeted) > maxBytes && cap > 0) {
+        cap = cap <= 64 ? 0 : Math.floor(cap / 2);
+        budgeted = build(cap);
+    }
+    return budgeted;
+}
+
+function budgetStreamEvent(event: SdkStreamEvent, maxEventBytes: number): SdkStreamEvent {
+    const innerMax = Math.max(256, maxEventBytes - 48);
+    if (event.type === "item.upsert") {
+        return {
+            type: "item.upsert",
+            item: fitItemToBudget(event.item, innerMax),
+        };
+    }
+    if (event.type === "request.opened") {
+        return {
+            type: "request.opened",
+            request: fitPendingRequestToBudget(event.request, innerMax),
+        };
+    }
+    if (event.type === "request.resolved") {
+        return fitRequestResolvedToBudget(event, innerMax);
+    }
+    if (event.type === "session.config") {
+        return {
+            type: "session.config",
+            config: fitSessionConfigToBudget(event.config, innerMax),
+        };
+    }
+    if (event.type === "item.delta") {
+        const { value } = truncateUtf8(event.delta, Math.min(MAX_DELTA_CHUNK_BYTES, innerMax));
+        return value === event.delta ? event : { ...event, delta: value };
+    }
+    if (event.type === "turn.completed" && event.error !== undefined) {
+        const { value } = truncateUtf8(event.error, Math.min(SDK_MAX_FIELD_BYTES, innerMax));
+        return value === event.error ? event : { ...event, error: value };
+    }
+    if (event.type === "session.status" && event.error !== undefined) {
+        const { value } = truncateUtf8(event.error, Math.min(SDK_MAX_FIELD_BYTES, innerMax));
+        return value === event.error ? event : { ...event, error: value };
+    }
+    return event;
+}
+
+function getItemFieldValue(item: SdkTurnItem, field: SdkItemDeltaField): string | undefined {
+    switch (field) {
+        case "text":
+            return item.kind === "user_message" ||
+                item.kind === "assistant_message" ||
+                item.kind === "reasoning"
+                ? item.text
+                : undefined;
+        case "output":
+            return item.kind === "command_execution" || item.kind === "tool_call"
+                ? (item.output ?? "")
+                : undefined;
+        case "diff":
+            return item.kind === "file_change" ? (item.diff ?? "") : undefined;
+        case "content":
+            return item.kind === "file_read" ? (item.content ?? "") : undefined;
+        case "markdown":
+            return item.kind === "proposed_plan" ? item.markdown : undefined;
+    }
+}
+
+function appendItemFieldDelta(item: SdkTurnItem, field: SdkItemDeltaField, delta: string): boolean {
+    switch (field) {
+        case "text":
+            if (
+                item.kind === "user_message" ||
+                item.kind === "assistant_message" ||
+                item.kind === "reasoning"
+            ) {
+                item.text += delta;
+                return true;
+            }
+            return false;
+        case "output":
+            if (item.kind === "command_execution") {
+                item.output += delta;
+                return true;
+            }
+            if (item.kind === "tool_call") {
+                item.output = (item.output ?? "") + delta;
+                return true;
+            }
+            return false;
+        case "diff":
+            if (item.kind === "file_change") {
+                item.diff = (item.diff ?? "") + delta;
+                return true;
+            }
+            return false;
+        case "content":
+            if (item.kind === "file_read") {
+                item.content = (item.content ?? "") + delta;
+                return true;
+            }
+            return false;
+        case "markdown":
+            if (item.kind === "proposed_plan") {
+                item.markdown += delta;
+                return true;
+            }
+            return false;
+    }
+}
+
+function createPlaceholderItemForDelta(
+    turnId: string,
+    itemId: string,
+    field: SdkItemDeltaField,
+    delta: string,
+    timestamp: string,
+): SdkTurnItem {
+    switch (field) {
+        case "text":
+            return {
+                id: itemId,
+                turnId,
+                createdAt: timestamp,
+                kind: "assistant_message",
+                text: delta,
+                streaming: true,
+            };
+        case "output":
+            return {
+                id: itemId,
+                turnId,
+                createdAt: timestamp,
+                kind: "command_execution",
+                command: "",
+                status: "running",
+                output: delta,
+            };
+        case "diff":
+            return {
+                id: itemId,
+                turnId,
+                createdAt: timestamp,
+                kind: "file_change",
+                path: "",
+                operation: "edit",
+                diff: delta,
+                status: "running",
+            };
+        case "content":
+            return {
+                id: itemId,
+                turnId,
+                createdAt: timestamp,
+                kind: "file_read",
+                path: "",
+                content: delta,
+                status: "running",
+            };
+        case "markdown":
+            return {
+                id: itemId,
+                turnId,
+                createdAt: timestamp,
+                kind: "proposed_plan",
+                markdown: delta,
+                streaming: true,
+                status: "proposed",
+            };
+    }
+}
+
+/**
+ * Slice a UTF-8 buffer from `offset` for at most `limit` bytes without
+ * splitting multi-byte UTF-8 characters.
+ */
+function sliceUtf8ByBytes(
+    buf: Buffer,
+    offset: number,
+    limit: number,
+): { chunk: string; nextOffset: number | null; totalBytes: number } {
+    const totalBytes = buf.byteLength;
+    let start = Math.max(0, Math.min(offset, totalBytes));
+    // Advance past any UTF-8 continuation bytes (10xxxxxx) if caller passed mid-codepoint offset.
+    while (start < totalBytes && (buf[start] & 0xc0) === 0x80) {
+        start += 1;
+    }
+    if (start >= totalBytes) {
+        return { chunk: "", nextOffset: null, totalBytes };
+    }
+    let end = Math.min(totalBytes, start + Math.max(1, limit));
+    if (end < totalBytes) {
+        // Back up if `end` lands in the middle of a multi-byte UTF-8 sequence.
+        let charStart = end;
+        while (charStart > start && (buf[charStart] & 0xc0) === 0x80) {
+            charStart -= 1;
+        }
+        if (charStart < end) {
+            const lead = buf[charStart];
+            const expectedLen = lead < 0x80 ? 1 : lead < 0xe0 ? 2 : lead < 0xf0 ? 3 : 4;
+            if (charStart + expectedLen > end) {
+                end = charStart;
+            }
+        }
+        // Guarantee forward progress even if limit < codepoint length
+        if (end === start) {
+            const lead = buf[start];
+            const expectedLen = lead < 0x80 ? 1 : lead < 0xe0 ? 2 : lead < 0xf0 ? 3 : 4;
+            end = Math.min(totalBytes, start + expectedLen);
+        }
+    }
+    const chunk = buf.subarray(start, end).toString("utf-8");
+    return {
+        chunk,
+        nextOffset: end < totalBytes ? end : null,
+        totalBytes,
+    };
+}
+
+function tokensMatch(a: string, b: string): boolean {
+    const bufA = Buffer.from(a, "utf-8");
+    const bufB = Buffer.from(b, "utf-8");
+    return bufA.length === bufB.length && timingSafeEqual(bufA, bufB);
+}
+
+export class SdkSessionManager {
+    private readonly deps: SdkSessionManagerDeps;
+    private readonly stopProcess: StopProcess;
+    private readonly drivers = new Map<SdkAgentType, SdkSessionDriver>();
+    private readonly startingSessionIds = new Set<string>();
+    private readonly liveSessions = new Map<string, LiveSdkSession>();
+    private readonly closingSessionIds = new Set<string>();
+    private readonly associatedMobileSessionIds = new Map<string, Set<string>>();
+    private readonly agentTokenBySession = new Map<string, string>();
+    private readonly agentSessionByToken = new Map<string, string>();
+    private readonly agentTokenGenerationBySession = new Map<string, string>();
+    private readonly stopTimeoutMs: number;
+
+    constructor(deps: SdkSessionManagerDeps) {
+        this.deps = deps;
+        this.stopProcess =
+            deps.stopProcess ??
+            createProcessStopper({
+                termGraceMs: SDK_STOP_TERM_GRACE_MS,
+                killGraceMs: SDK_STOP_KILL_GRACE_MS,
+            });
+        this.stopTimeoutMs = deps.stopTimeoutMs ?? SDK_STOP_HANDLE_TIMEOUT_MS;
+        if (deps.drivers) {
+            for (const driver of deps.drivers) {
+                this.registerDriver(driver);
+            }
+        }
+    }
+
+    registerDriver(driver: SdkSessionDriver): void {
+        for (const agentType of driver.supportedAgents) {
+            this.drivers.set(agentType, driver);
+        }
+    }
+
+    getDriver(agentType: SdkAgentType): SdkSessionDriver | undefined {
+        return this.drivers.get(agentType);
+    }
+
+    has(sessionId: string): boolean {
+        return (
+            this.liveSessions.has(sessionId) ||
+            this.startingSessionIds.has(sessionId) ||
+            this.closingSessionIds.has(sessionId)
+        );
+    }
+
+    isLive(sessionId: string): boolean {
+        const session = this.liveSessions.get(sessionId);
+        return Boolean(session && !session.closed && session.published);
+    }
+
+    /** Counts starting, running, and closing SDK sessions for DataDirMigrator busy checks. */
+    activeSessionCount(): number {
+        const ids = new Set<string>();
+        for (const id of this.startingSessionIds) ids.add(id);
+        for (const id of this.liveSessions.keys()) ids.add(id);
+        for (const id of this.closingSessionIds) ids.add(id);
+        return ids.size;
+    }
+
+    listLiveSessionIds(): string[] {
+        return [...this.liveSessions.keys()];
+    }
+
+    getGlobalSessionStatus(sessionId: string): SessionStatus {
+        const session = this.liveSessions.get(sessionId);
+        if (!session) return "initializing";
+        if (session.pendingRequests.size > 0 || session.status === "attention") {
+            return "attention";
+        }
+        if (session.activeTurnId !== null || session.status === "working") {
+            return "working";
+        }
+        if (session.turns.length > 0 || session.status === "error") {
+            return "attention";
+        }
+        return "initializing";
+    }
+
+    // --- Launch tracking & scoped sdk-agent tokens ---
+
+    beginSessionLaunch(sessionId: string, opts?: { mobileSessionId?: string }): void {
+        this.startingSessionIds.add(sessionId);
+        if (opts?.mobileSessionId) {
+            this.recordAssociatedMobileSession(sessionId, opts.mobileSessionId);
+        }
+    }
+
+    endSessionLaunch(sessionId: string, opts?: { cleanupToken?: boolean }): void {
+        this.startingSessionIds.delete(sessionId);
+        if (opts?.cleanupToken && !this.liveSessions.has(sessionId)) {
+            this.revokeAgentToken(sessionId);
+            this.associatedMobileSessionIds.delete(sessionId);
+        }
+    }
+
+    private recordAssociatedMobileSession(sessionId: string, mobileSessionId: string): void {
+        let set = this.associatedMobileSessionIds.get(sessionId);
+        if (!set) {
+            set = new Set<string>();
+            this.associatedMobileSessionIds.set(sessionId, set);
+        }
+        set.add(mobileSessionId);
+    }
+
+    private isMobilePairingActive(mobileSessionId: string): boolean {
+        return this.deps.isMobileSessionActive
+            ? this.deps.isMobileSessionActive(mobileSessionId)
+            : true;
+    }
+
+    /**
+     * Mint a per-session ephemeral `sdk-agent` token.
+     * Atomically re-checks every associated mobile pairing right before minting.
+     */
+    mintAgentToken(sessionId: string, generation?: string): string {
+        const associated = this.associatedMobileSessionIds.get(sessionId);
+        if (associated) {
+            for (const mobileSessionId of associated) {
+                if (!this.isMobilePairingActive(mobileSessionId)) {
+                    throw new Error(
+                        "Mobile session was revoked before agent token could be minted",
+                    );
+                }
+            }
+        }
+        this.revokeAgentToken(sessionId);
+        const token = randomBytes(32).toString("base64url");
+        this.agentTokenBySession.set(sessionId, token);
+        this.agentSessionByToken.set(token, sessionId);
+        if (generation !== undefined) {
+            this.agentTokenGenerationBySession.set(sessionId, generation);
+        }
+        return token;
+    }
+
+    revokeAgentToken(sessionId: string): void {
+        const token = this.agentTokenBySession.get(sessionId);
+        this.agentTokenGenerationBySession.delete(sessionId);
+        if (!token) return;
+        this.agentTokenBySession.delete(sessionId);
+        this.agentSessionByToken.delete(token);
+    }
+
+    revokeAgentTokensForMobileSession(mobileSessionId: string): void {
+        for (const [sessionId, mobileIds] of this.associatedMobileSessionIds) {
+            if (mobileIds.has(mobileSessionId)) {
+                this.revokeAgentToken(sessionId);
+            }
+        }
+    }
+
+    revokeAllMobileAgentTokens(): void {
+        for (const [sessionId, mobileIds] of this.associatedMobileSessionIds) {
+            if (mobileIds.size > 0) {
+                this.revokeAgentToken(sessionId);
+            }
+        }
+    }
+
+    /**
+     * Purely synchronous token verification. Resolves the session's current
+     * dynamic owner via `getLiveOrStartingOwner` without any async store reads.
+     */
+    verifyAgentToken(token: string): { sessionId: string; owner: SessionOwnerRef } | null {
+        const sessionId = this.agentSessionByToken.get(token);
+        if (!sessionId) return null;
+        const stored = this.agentTokenBySession.get(sessionId);
+        if (!stored || !tokensMatch(token, stored)) return null;
+        const owner = this.deps.getLiveOrStartingOwner(sessionId);
+        if (!owner) return null;
+        return { sessionId, owner: { ...owner } };
+    }
+
+    // --- Live session registration & event processing ---
+
+    registerLiveSession(params: {
+        sessionId: string;
+        agentType: SdkAgentType;
+        generation?: string;
+        handle: SdkDriverHandle;
+        initialRecords?: string[];
+        childPid?: number;
+        childStartedAt?: string;
+        /** When true, client reads/controls stay gated until `markPublished()` is called. */
+        requirePublish?: boolean;
+    }): {
+        generation: string;
+        onEvent: (event: SdkStreamEvent) => void;
+        onChildPid: (pid: number, startedAt?: string) => void;
+        markPublished: () => void;
+    } {
+        const generation = params.generation ?? randomUUID();
+        const session: LiveSdkSession = {
+            sessionId: params.sessionId,
+            agentType: params.agentType,
+            generation,
+            handle: params.handle,
+            coalescer: new TextDeltaCoalescer(
+                (delta) => {
+                    this.emitLiveEvent(session, {
+                        type: "item.delta",
+                        turnId: delta.turnId,
+                        itemId: delta.itemId,
+                        field: delta.field,
+                        delta: delta.delta,
+                    });
+                },
+                { windowMs: this.deps.coalesceWindowMs },
+            ),
+            lastSequence: 0,
+            status: "idle",
+            activeTurnId: null,
+            turns: [],
+            items: [],
+            itemsById: new Map(),
+            unpersistedDeltas: new Map(),
+            pendingRequests: new Map(),
+            ring: [],
+            ringBytes: 0,
+            subscribers: new Map(),
+            childPid: params.childPid,
+            childStartedAt: params.childStartedAt,
+            published: !(params.requirePublish ?? false),
+            stopPromise: null,
+            closed: false,
+        };
+
+        if (params.initialRecords && params.initialRecords.length > 0) {
+            this.hydrateFromPersistedLines(session, params.initialRecords);
+        }
+
+        this.liveSessions.set(params.sessionId, session);
+        this.startingSessionIds.delete(params.sessionId);
+
+        return {
+            generation,
+            onEvent: (event) => this.handleDriverEvent(session, event),
+            onChildPid: (pid, startedAt) => {
+                session.childPid = pid;
+                session.childStartedAt = startedAt ?? new Date().toISOString();
+            },
+            markPublished: () => {
+                session.published = true;
+            },
+        };
+    }
+
+    private hydrateFromPersistedLines(session: LiveSdkSession, lines: string[]): void {
+        for (const line of lines) {
+            try {
+                const parsed = JSON.parse(line) as Partial<PersistedSdkRecord> & {
+                    event?: SdkStreamEvent;
+                };
+                if (!parsed.event || typeof parsed.event.type !== "string") continue;
+                this.applyEventToState(
+                    session,
+                    parsed.event,
+                    parsed.timestamp ?? new Date().toISOString(),
+                    true,
+                );
+            } catch {
+                continue;
+            }
+        }
+        // Any turn left running before interruption is marked interrupted on restore.
+        for (const turn of session.turns) {
+            if (turn.status === "running") {
+                turn.status = "interrupted";
+            }
+        }
+        for (const item of session.items) {
+            if ("streaming" in item && item.streaming) {
+                item.streaming = false;
+            }
+        }
+        session.activeTurnId = null;
+        session.pendingRequests.clear();
+        session.status = "idle";
+    }
+
+    private flushUnpersistedDeltas(session: LiveSdkSession, timestamp: string): void {
+        if (session.unpersistedDeltas.size === 0) return;
+        const pending = [...session.unpersistedDeltas.values()];
+        session.unpersistedDeltas.clear();
+        for (const entry of pending) {
+            this.enqueuePersistRecord(
+                session,
+                {
+                    type: "item.delta",
+                    turnId: entry.turnId,
+                    itemId: entry.itemId,
+                    field: entry.field,
+                    delta: entry.delta,
+                },
+                timestamp,
+            );
+        }
+    }
+
+    private handleDriverEvent(session: LiveSdkSession, event: SdkStreamEvent): void {
+        if (session.closed) return;
+        const timestamp = new Date().toISOString();
+
+        if (event.type === "item.delta") {
+            const isNewItem = !session.itemsById.has(event.itemId);
+            this.applyDeltaToState(session, event, timestamp);
+            if (isNewItem) {
+                // Persist item creation immediately so transcript item order on resume
+                // matches live order even if another item is upserted before the next checkpoint.
+                this.enqueuePersistRecord(session, event, timestamp);
+            } else {
+                const key = `${event.itemId}::${event.field}`;
+                const deltaBytes = Buffer.byteLength(event.delta, "utf-8");
+                const existing = session.unpersistedDeltas.get(key);
+                if (existing && existing.turnId === event.turnId) {
+                    existing.delta += event.delta;
+                    existing.bytes += deltaBytes;
+                    if (existing.bytes >= PERSIST_DELTA_CHECKPOINT_BYTES) {
+                        session.unpersistedDeltas.delete(key);
+                        this.enqueuePersistRecord(
+                            session,
+                            {
+                                type: "item.delta",
+                                turnId: existing.turnId,
+                                itemId: existing.itemId,
+                                field: existing.field,
+                                delta: existing.delta,
+                            },
+                            timestamp,
+                        );
+                    }
+                } else {
+                    if (existing) {
+                        session.unpersistedDeltas.delete(key);
+                        this.enqueuePersistRecord(
+                            session,
+                            {
+                                type: "item.delta",
+                                turnId: existing.turnId,
+                                itemId: existing.itemId,
+                                field: existing.field,
+                                delta: existing.delta,
+                            },
+                            timestamp,
+                        );
+                    }
+                    if (deltaBytes >= PERSIST_DELTA_CHECKPOINT_BYTES) {
+                        this.enqueuePersistRecord(session, event, timestamp);
+                    } else {
+                        session.unpersistedDeltas.set(key, {
+                            turnId: event.turnId,
+                            itemId: event.itemId,
+                            field: event.field,
+                            delta: event.delta,
+                            bytes: deltaBytes,
+                        });
+                    }
+                }
+            }
+            session.coalescer.push(event.turnId, event.itemId, event.field, event.delta);
+            return;
+        }
+
+        // Flush any buffered live deltas synchronously before any non-delta event or turn completion.
+        session.coalescer.flush();
+        if (event.type === "item.upsert") {
+            // A full item upsert supersedes any buffered deltas for the same item.
+            for (const [key, entry] of session.unpersistedDeltas) {
+                if (entry.itemId === event.item.id) {
+                    session.unpersistedDeltas.delete(key);
+                }
+            }
+        }
+        // Flush any remaining buffered deltas so persisted ordering matches live event ordering.
+        this.flushUnpersistedDeltas(session, timestamp);
+        this.applyEventToState(session, event, timestamp, false);
+        this.enqueuePersistRecord(session, event, timestamp);
+        this.emitLiveEvent(session, event, timestamp);
+        this.updateStatusAndPendingBroadcasts(session, event);
+    }
+
+    private applyDeltaToState(
+        session: LiveSdkSession,
+        event: Extract<SdkStreamEvent, { type: "item.delta" }>,
+        timestamp: string,
+    ): SdkTurnItem {
+        let item = session.itemsById.get(event.itemId);
+        if (!item) {
+            item = createPlaceholderItemForDelta(
+                event.turnId,
+                event.itemId,
+                event.field,
+                event.delta,
+                timestamp,
+            );
+            session.items.push(item);
+            session.itemsById.set(item.id, item);
+            return item;
+        }
+        appendItemFieldDelta(item, event.field, event.delta);
+        return item;
+    }
+
+    private applyEventToState(
+        session: LiveSdkSession,
+        event: SdkStreamEvent,
+        timestamp: string,
+        replaying: boolean,
+    ): void {
+        switch (event.type) {
+            case "turn.started": {
+                session.activeTurnId = event.turnId;
+                session.status = "working";
+                const existing = session.turns.find((t) => t.turnId === event.turnId);
+                if (!existing) {
+                    session.turns.push({
+                        turnId: event.turnId,
+                        status: "running",
+                        startedAt: event.startedAt,
+                    });
+                }
+                break;
+            }
+            case "turn.completed": {
+                if (session.activeTurnId === event.turnId) {
+                    session.activeTurnId = null;
+                }
+                const turn = session.turns.find((t) => t.turnId === event.turnId);
+                if (turn) {
+                    turn.status = event.status;
+                    turn.finishedAt = event.finishedAt;
+                    if (event.usage) turn.usage = event.usage;
+                    if (event.error) turn.error = event.error;
+                } else {
+                    session.turns.push({
+                        turnId: event.turnId,
+                        status: event.status,
+                        startedAt: timestamp,
+                        finishedAt: event.finishedAt,
+                        usage: event.usage,
+                        error: event.error,
+                    });
+                }
+                if (event.usage) {
+                    session.usage = event.usage;
+                }
+                if (!replaying) {
+                    session.status =
+                        event.status === "failed"
+                            ? "error"
+                            : session.pendingRequests.size > 0
+                              ? "attention"
+                              : "idle";
+                }
+                break;
+            }
+            case "item.upsert": {
+                const copy = cloneItem(event.item);
+                const existingIdx = session.items.findIndex((i) => i.id === copy.id);
+                if (existingIdx >= 0) {
+                    session.items[existingIdx] = copy;
+                } else {
+                    session.items.push(copy);
+                }
+                session.itemsById.set(copy.id, copy);
+                for (const key of [...session.unpersistedDeltas.keys()]) {
+                    if (key.startsWith(`${copy.id}::`)) {
+                        session.unpersistedDeltas.delete(key);
+                    }
+                }
+                break;
+            }
+            case "item.delta": {
+                this.applyDeltaToState(session, event, timestamp);
+                break;
+            }
+            case "request.opened": {
+                if (!replaying) {
+                    session.pendingRequests.set(event.request.requestId, event.request);
+                    session.status = "attention";
+                }
+                break;
+            }
+            case "request.resolved": {
+                session.pendingRequests.delete(event.requestId);
+                if (!replaying) {
+                    session.status =
+                        session.pendingRequests.size > 0
+                            ? "attention"
+                            : session.activeTurnId !== null
+                              ? "working"
+                              : "idle";
+                }
+                break;
+            }
+            case "session.status": {
+                session.status = event.status;
+                session.error = event.error;
+                break;
+            }
+            case "session.config": {
+                session.config = { ...session.config, ...event.config };
+                break;
+            }
+            case "session.usage": {
+                session.usage = { ...session.usage, ...event.usage };
+                break;
+            }
+        }
+    }
+
+    private splitOversizedUpsertForPersist(
+        event: Extract<SdkStreamEvent, { type: "item.upsert" }>,
+    ): SdkStreamEvent[] | null {
+        const item = event.item;
+        let field: SdkItemDeltaField | null = null;
+        let value: string | undefined;
+        let strippedItem: SdkTurnItem | null = null;
+        switch (item.kind) {
+            case "user_message":
+            case "assistant_message":
+            case "reasoning":
+                field = "text";
+                value = item.text;
+                strippedItem = { ...item, text: "" };
+                break;
+            case "command_execution":
+                field = "output";
+                value = item.output;
+                strippedItem = { ...item, output: "" };
+                break;
+            case "file_change":
+                if (item.diff !== undefined) {
+                    field = "diff";
+                    value = item.diff;
+                    strippedItem = { ...item, diff: "" };
+                }
+                break;
+            case "file_read":
+                if (item.content !== undefined) {
+                    field = "content";
+                    value = item.content;
+                    strippedItem = { ...item, content: "" };
+                }
+                break;
+            case "tool_call":
+                if (item.output !== undefined) {
+                    field = "output";
+                    value = item.output;
+                    strippedItem = { ...item, output: "" };
+                }
+                break;
+            case "proposed_plan":
+                field = "markdown";
+                value = item.markdown;
+                strippedItem = { ...item, markdown: "" };
+                break;
+            default:
+                return null;
+        }
+        if (!field || !strippedItem || !value) return null;
+        const persistChunkCap = 1024 * 1024;
+        if (Buffer.byteLength(JSON.stringify(value), "utf-8") <= persistChunkCap) {
+            return null;
+        }
+        const chunks = splitUtf8Chunks(value, persistChunkCap);
+        const events: SdkStreamEvent[] = [{ type: "item.upsert", item: strippedItem }];
+        for (const chunk of chunks) {
+            events.push({
+                type: "item.delta",
+                turnId: item.turnId,
+                itemId: item.id,
+                field,
+                delta: chunk,
+            });
+        }
+        return events;
+    }
+
+    private enqueuePersistRecord(
+        session: LiveSdkSession,
+        event: SdkStreamEvent,
+        timestamp: string,
+    ): void {
+        const record: PersistedSdkRecord = { v: 1, timestamp, event };
+        const singleLine = JSON.stringify(record);
+        let lines: string[];
+        if (Buffer.byteLength(singleLine, "utf-8") <= SDK_MAX_PERSIST_RECORD_BYTES) {
+            lines = [singleLine];
+        } else {
+            // Preserve large item detail fields and streamed deltas across resume by
+            // chunking them into <= 1 MiB delta records instead of truncating them to live preview limits.
+            const split =
+                event.type === "item.upsert"
+                    ? this.splitOversizedUpsertForPersist(event)
+                    : event.type === "item.delta"
+                      ? splitUtf8Chunks(event.delta, 1024 * 1024).map((chunk): SdkStreamEvent => ({
+                            type: "item.delta",
+                            turnId: event.turnId,
+                            itemId: event.itemId,
+                            field: event.field,
+                            delta: chunk,
+                        }))
+                      : null;
+            if (split) {
+                lines = split.map((part) => {
+                    const partLine = JSON.stringify({ v: 1, timestamp, event: part });
+                    if (Buffer.byteLength(partLine, "utf-8") <= SDK_MAX_PERSIST_RECORD_BYTES) {
+                        return partLine;
+                    }
+                    return JSON.stringify({
+                        v: 1,
+                        timestamp,
+                        event: budgetStreamEvent(part, SDK_MAX_PERSIST_RECORD_BYTES - 256),
+                    });
+                });
+            } else {
+                lines = [
+                    JSON.stringify({
+                        v: 1,
+                        timestamp,
+                        event: budgetStreamEvent(event, SDK_MAX_PERSIST_RECORD_BYTES - 256),
+                    }),
+                ];
+            }
+        }
+        void this.deps.sessionQueue
+            .run(session.sessionId, async () => {
+                const owner = this.deps.getLiveOrStartingOwner(session.sessionId);
+                if (!owner) return;
+                await this.deps.taskStore.appendSdkSessionEvents(
+                    ownerIdOf(owner),
+                    session.sessionId,
+                    lines,
+                );
+            })
+            .catch((err: unknown) => {
+                console.error(
+                    `[sdk] Failed to persist event for session ${session.sessionId}:`,
+                    err,
+                );
+            });
+    }
+
+    private emitLiveEvent(
+        session: LiveSdkSession,
+        event: SdkStreamEvent,
+        timestamp = new Date().toISOString(),
+    ): void {
+        session.lastSequence += 1;
+        const baseFrameBytes = jsonByteLength({
+            type: MSG.SDK_SESSION_EVENT,
+            payload: {
+                sessionId: session.sessionId,
+                generation: session.generation,
+                sequence: session.lastSequence,
+                timestamp,
+                event: null,
+            },
+        });
+        let eventBudget = Math.max(256, SDK_MAX_LIVE_EVENT_BYTES - baseFrameBytes);
+        let budgetedEvent = budgetStreamEvent(event, eventBudget);
+        let envelope: SdkStreamEnvelope = {
+            sessionId: session.sessionId,
+            generation: session.generation,
+            sequence: session.lastSequence,
+            timestamp,
+            event: budgetedEvent,
+        };
+        let wsEvent: WsEvent<SdkStreamEnvelope> = {
+            type: MSG.SDK_SESSION_EVENT,
+            payload: envelope,
+        };
+        let frameBytes = jsonByteLength(wsEvent);
+        for (let attempt = 0; attempt < 3 && frameBytes > SDK_MAX_LIVE_EVENT_BYTES; attempt += 1) {
+            const excess = frameBytes - SDK_MAX_LIVE_EVENT_BYTES;
+            eventBudget = Math.max(256, jsonByteLength(budgetedEvent) - excess - 16);
+            budgetedEvent = budgetStreamEvent(event, eventBudget);
+            envelope = { ...envelope, event: budgetedEvent };
+            wsEvent = { type: MSG.SDK_SESSION_EVENT, payload: envelope };
+            frameBytes = jsonByteLength(wsEvent);
+        }
+        const encodedBytes = jsonByteLength(envelope);
+
+        session.ring.push({ envelope, bytes: encodedBytes });
+        session.ringBytes += encodedBytes;
+        while (
+            session.ring.length > SDK_MAX_RING_EVENTS ||
+            session.ringBytes > SDK_MAX_RING_BYTES
+        ) {
+            const dropped = session.ring.shift();
+            if (dropped) session.ringBytes -= dropped.bytes;
+        }
+
+        for (const [clientId, subscriber] of [...session.subscribers.entries()]) {
+            if (subscriber.principal === "mobile") {
+                const pairingOk =
+                    !subscriber.mobileSessionId ||
+                    this.isMobilePairingActive(subscriber.mobileSessionId);
+                if (!pairingOk || !this.isMobileOwnerEligibleSync(session.sessionId)) {
+                    session.subscribers.delete(clientId);
+                    continue;
+                }
+            }
+            this.deps.sendToClient(clientId, wsEvent, { sdkSessionId: session.sessionId });
+        }
+    }
+
+    private updateStatusAndPendingBroadcasts(session: LiveSdkSession, event: SdkStreamEvent): void {
+        const { sessionId } = session;
+        if (event.type === "turn.started") {
+            this.deps.trayStateTracker.setExactSessionStatus(sessionId, "working");
+            this.deps.broadcast({
+                type: MSG.SESSION_STATUS,
+                payload: { sessionId, status: "working", mode: "sdk" },
+            });
+        } else if (event.type === "request.opened") {
+            this.deps.trayStateTracker.setExactSessionStatus(sessionId, "attention");
+            this.deps.broadcast({
+                type: MSG.SESSION_STATUS,
+                payload: { sessionId, status: "attention", mode: "sdk" },
+            });
+            this.deps.broadcast({
+                type: MSG.SDK_PENDING_REQUESTS_CHANGED,
+                payload: { sessionId, count: session.pendingRequests.size },
+            });
+        } else if (event.type === "request.resolved") {
+            const count = session.pendingRequests.size;
+            this.deps.broadcast({
+                type: MSG.SDK_PENDING_REQUESTS_CHANGED,
+                payload: { sessionId, count },
+            });
+            if (count === 0) {
+                if (session.activeTurnId !== null) {
+                    this.deps.trayStateTracker.setExactSessionStatus(sessionId, "working");
+                    this.deps.broadcast({
+                        type: MSG.SESSION_STATUS,
+                        payload: { sessionId, status: "working", mode: "sdk" },
+                    });
+                } else {
+                    this.deps.trayStateTracker.setExactSessionStatus(sessionId, null);
+                }
+            }
+        } else if (event.type === "turn.completed") {
+            if (session.pendingRequests.size === 0) {
+                this.deps.trayStateTracker.setExactSessionStatus(sessionId, "attention");
+                this.deps.broadcast({
+                    type: MSG.SESSION_STATUS,
+                    payload: { sessionId, status: "attention", mode: "sdk" },
+                });
+            }
+        } else if (event.type === "session.status") {
+            if (event.status === "error" || event.status === "attention") {
+                this.deps.trayStateTracker.setExactSessionStatus(sessionId, "attention");
+                this.deps.broadcast({
+                    type: MSG.SESSION_STATUS,
+                    payload: { sessionId, status: "attention", mode: "sdk" },
+                });
+            } else if (event.status === "working") {
+                this.deps.trayStateTracker.setExactSessionStatus(sessionId, "working");
+                this.deps.broadcast({
+                    type: MSG.SESSION_STATUS,
+                    payload: { sessionId, status: "working", mode: "sdk" },
+                });
+            }
+        }
+    }
+
+    // --- Mobile eligibility helpers ---
+
+    private isMobileOwnerEligibleSync(sessionId: string): boolean {
+        const owner = this.deps.getLiveOrStartingOwner(sessionId);
+        if (!owner || owner.master) return false;
+        if (this.deps.isSessionMobileEligibleSync) {
+            return this.deps.isSessionMobileEligibleSync(sessionId);
+        }
+        return Boolean(owner.taskId || owner.projectId);
+    }
+
+    private async assertMobileReadEligible(
+        sessionId: string,
+        callerCtx?: ClientContext,
+    ): Promise<void> {
+        if (callerCtx?.principal !== "mobile") return;
+        if (callerCtx.mobileSessionId && !this.isMobilePairingActive(callerCtx.mobileSessionId)) {
+            throw new Error("Mobile session has been revoked");
+        }
+        if (!this.isMobileOwnerEligibleSync(sessionId)) {
+            throw new Error("Session is not accessible from mobile");
+        }
+        if (this.deps.isSessionMobileEligible) {
+            const eligible = await this.deps.isSessionMobileEligible(sessionId);
+            if (!eligible) {
+                throw new Error("Session is not accessible from mobile");
+            }
+            // Revalidate pairing and current owner synchronously after the async lookup
+            // so a revocation or move to master while awaiting cannot leak transcript data.
+            if (
+                callerCtx.mobileSessionId &&
+                !this.isMobilePairingActive(callerCtx.mobileSessionId)
+            ) {
+                throw new Error("Mobile session has been revoked");
+            }
+            if (!this.isMobileOwnerEligibleSync(sessionId)) {
+                throw new Error("Session is not accessible from mobile");
+            }
+        }
+    }
+
+    private assertAndBindMobileMutationSync(sessionId: string, callerCtx?: ClientContext): void {
+        if (callerCtx?.principal !== "mobile") return;
+        if (!callerCtx.mobileSessionId || !this.isMobilePairingActive(callerCtx.mobileSessionId)) {
+            throw new Error("Mobile session has been revoked");
+        }
+        if (!this.isMobileOwnerEligibleSync(sessionId)) {
+            throw new Error("Session is not accessible from mobile");
+        }
+        this.recordAssociatedMobileSession(sessionId, callerCtx.mobileSessionId);
+    }
+
+    /**
+     * Called by `moveSession` once the new owner is committed. Immediately
+     * unsubscribes every mobile client if the new owner is `master` or otherwise
+     * ineligible for mobile.
+     */
+    onSessionOwnerChanged(sessionId: string, newOwner: SessionOwnerRef): void {
+        const session = this.liveSessions.get(sessionId);
+        if (!session) return;
+        if (newOwner.master || !this.isMobileOwnerEligibleSync(sessionId)) {
+            for (const [clientId, subscriber] of [...session.subscribers.entries()]) {
+                if (subscriber.principal === "mobile") {
+                    session.subscribers.delete(clientId);
+                }
+            }
+        }
+    }
+
+    // --- Subscriptions, snapshots, history paging, item detail ---
+
+    async subscribe(
+        clientId: string,
+        sessionId: string,
+        opts?: {
+            afterGeneration?: string;
+            afterSequence?: number;
+            callerCtx?: ClientContext;
+        },
+    ): Promise<SdkSessionSubscribeResponse> {
+        const session = this.liveSessions.get(sessionId);
+        if (!session || !session.published) {
+            throw new Error(`SDK session not found: ${sessionId}`);
+        }
+        const callerCtx = opts?.callerCtx;
+        await this.assertMobileReadEligible(sessionId, callerCtx);
+        if (session.closed || !session.published || this.liveSessions.get(sessionId) !== session) {
+            throw new Error(`SDK session is no longer live: ${sessionId}`);
+        }
+
+        // Flush pending deltas, register subscriber, and capture snapshot/cursor in one
+        // synchronous turn after all async checks so snapshot text and lastSequence stay aligned.
+        session.coalescer.flush();
+        session.subscribers.set(clientId, {
+            clientId,
+            principal: callerCtx?.principal ?? "local",
+            mobileSessionId: callerCtx?.mobileSessionId,
+        });
+
+        try {
+            if (
+                opts?.afterGeneration === session.generation &&
+                typeof opts.afterSequence === "number" &&
+                Number.isInteger(opts.afterSequence) &&
+                opts.afterSequence >= 0
+            ) {
+                const afterSequence = opts.afterSequence;
+                if (afterSequence === session.lastSequence) {
+                    return {
+                        kind: "delta",
+                        sessionId,
+                        generation: session.generation,
+                        events: [],
+                        lastSequence: session.lastSequence,
+                    };
+                }
+                if (
+                    afterSequence < session.lastSequence &&
+                    session.ring.length > 0 &&
+                    session.ring[0].envelope.sequence <= afterSequence + 1
+                ) {
+                    const events = session.ring
+                        .filter((entry) => entry.envelope.sequence > afterSequence)
+                        .map((entry) => entry.envelope);
+                    return {
+                        kind: "delta",
+                        sessionId,
+                        generation: session.generation,
+                        events,
+                        lastSequence: session.lastSequence,
+                    };
+                }
+            }
+
+            return {
+                kind: "snapshot",
+                snapshot: this.buildSnapshot(session),
+            };
+        } catch (error) {
+            session.subscribers.delete(clientId);
+            throw error;
+        }
+    }
+
+    unsubscribe(clientId: string, sessionId: string): void {
+        this.liveSessions.get(sessionId)?.subscribers.delete(clientId);
+    }
+
+    releaseClient(clientId: string): void {
+        for (const session of this.liveSessions.values()) {
+            session.subscribers.delete(clientId);
+        }
+    }
+
+    private buildSnapshot(session: LiveSdkSession): SdkSessionSnapshot {
+        // Cap pendingRequests and turns metadata so the full serialized snapshot
+        // always stays strictly within SDK_MAX_SNAPSHOT_BYTES (1 MiB).
+        const maxPendingBudget = Math.floor(SDK_MAX_SNAPSHOT_BYTES / 4);
+        const pendingRequests: SdkPendingRequest[] = [];
+        let pendingBytes = 2;
+        const perRequestCap = Math.max(
+            2048,
+            Math.floor(maxPendingBudget / Math.max(1, session.pendingRequests.size)),
+        );
+        for (const req of session.pendingRequests.values()) {
+            const budgetedReq = fitPendingRequestToBudget(req, perRequestCap);
+            const reqBytes = jsonByteLength(budgetedReq) + 1;
+            if (pendingBytes + reqBytes > maxPendingBudget && pendingRequests.length > 0) {
+                break;
+            }
+            pendingRequests.push(budgetedReq);
+            pendingBytes += reqBytes;
+        }
+
+        const maxTurnsBudget = Math.floor(SDK_MAX_SNAPSHOT_BYTES / 4);
+        const turnsReversed: SdkTurnSummary[] = [];
+        let turnsBytes = 2;
+        for (let i = session.turns.length - 1; i >= 0; i -= 1) {
+            const turn = session.turns[i];
+            const copy: SdkTurnSummary = {
+                ...turn,
+                ...(turn.error !== undefined
+                    ? { error: truncateUtf8(turn.error, 4096).value }
+                    : {}),
+            };
+            const turnBytes = jsonByteLength(copy) + 1;
+            if (turnsBytes + turnBytes > maxTurnsBudget && turnsReversed.length > 0) {
+                break;
+            }
+            turnsReversed.push(copy);
+            turnsBytes += turnBytes;
+        }
+        turnsReversed.reverse();
+
+        const budgetedConfig = session.config
+            ? fitSessionConfigToBudget(session.config, Math.floor(SDK_MAX_SNAPSHOT_BYTES / 8))
+            : undefined;
+        const baseSnapshot: SdkSessionSnapshot = {
+            sessionId: session.sessionId,
+            generation: session.generation,
+            lastSequence: session.lastSequence,
+            status: session.status,
+            activeTurnId: session.activeTurnId,
+            turns: turnsReversed,
+            items: [],
+            pendingRequests,
+            hasMoreHistory: true,
+            historyCursor: String(session.items.length),
+            ...(session.usage ? { usage: { ...session.usage } } : {}),
+            ...(budgetedConfig ? { config: budgetedConfig } : {}),
+            ...(session.error ? { error: truncateUtf8(session.error, 4096).value } : {}),
+        };
+
+        const baseBytes = jsonByteLength(baseSnapshot);
+        const remainingBudget = Math.max(1024, SDK_MAX_SNAPSHOT_BYTES - baseBytes - 32);
+
+        const includedReversed: SdkTurnItem[] = [];
+        let usedBytes = 0;
+        let startIdx = session.items.length;
+
+        for (let i = session.items.length - 1; i >= 0; i -= 1) {
+            const maxForItem = Math.min(SDK_MAX_LIVE_EVENT_BYTES, remainingBudget - usedBytes);
+            if (maxForItem < 256 && includedReversed.length > 0) {
+                break;
+            }
+            const budgeted = fitItemToBudget(
+                session.items[i],
+                Math.max(
+                    256,
+                    includedReversed.length === 0
+                        ? Math.min(SDK_MAX_LIVE_EVENT_BYTES, remainingBudget)
+                        : maxForItem,
+                ),
+            );
+            const itemBytes = jsonByteLength(budgeted) + 1;
+            if (usedBytes + itemBytes > remainingBudget && includedReversed.length > 0) {
+                break;
+            }
+            includedReversed.push(budgeted);
+            usedBytes += itemBytes;
+            startIdx = i;
+        }
+
+        includedReversed.reverse();
+        const hasMoreHistory = startIdx > 0;
+        const snapshot: SdkSessionSnapshot = {
+            ...baseSnapshot,
+            items: includedReversed,
+            hasMoreHistory,
+            ...(hasMoreHistory ? { historyCursor: String(startIdx) } : {}),
+        };
+        if (!hasMoreHistory) {
+            delete snapshot.historyCursor;
+        }
+        return snapshot;
+    }
+
+    async getHistoryPage(
+        sessionId: string,
+        cursor: string,
+        limitBytes = 512 * 1024,
+        callerCtx?: ClientContext,
+    ): Promise<SdkSessionHistoryPageResponse> {
+        const session = this.liveSessions.get(sessionId);
+        if (!session || !session.published) {
+            throw new Error(`SDK session not found: ${sessionId}`);
+        }
+        await this.assertMobileReadEligible(sessionId, callerCtx);
+
+        if (!/^\d+$/.test(cursor)) {
+            throw new Error(`Invalid history cursor: ${cursor}`);
+        }
+        const endIdx = Math.min(session.items.length, Number.parseInt(cursor, 10));
+        const budget = Math.min(Math.max(1024, limitBytes), SDK_MAX_SNAPSHOT_BYTES);
+
+        const pageReversed: SdkTurnItem[] = [];
+        let usedBytes = 0;
+        let startIdx = endIdx;
+
+        for (let i = endIdx - 1; i >= 0; i -= 1) {
+            const budgeted = fitItemToBudget(
+                session.items[i],
+                Math.min(SDK_MAX_LIVE_EVENT_BYTES, budget),
+            );
+            const itemBytes = Buffer.byteLength(JSON.stringify(budgeted), "utf-8") + 1;
+            if (usedBytes + itemBytes > budget && pageReversed.length > 0) {
+                break;
+            }
+            pageReversed.push(budgeted);
+            usedBytes += itemBytes;
+            startIdx = i;
+        }
+
+        await this.assertMobileReadEligible(sessionId, callerCtx);
+
+        pageReversed.reverse();
+        const hasMore = startIdx > 0;
+        return {
+            items: pageReversed,
+            nextCursor: hasMore ? String(startIdx) : null,
+            hasMore,
+        };
+    }
+
+    async getItemDetail(
+        sessionId: string,
+        itemId: string,
+        field: SdkItemDeltaField,
+        offset = 0,
+        limit = SDK_DEFAULT_ITEM_DETAIL_LIMIT,
+        callerCtx?: ClientContext,
+    ): Promise<SdkSessionItemDetailResponse> {
+        const session = this.liveSessions.get(sessionId);
+        if (!session || !session.published) {
+            throw new Error(`SDK session not found: ${sessionId}`);
+        }
+        await this.assertMobileReadEligible(sessionId, callerCtx);
+
+        const item = session.itemsById.get(itemId);
+        if (!item) {
+            throw new Error(`SDK item not found: ${itemId}`);
+        }
+        const value = getItemFieldValue(item, field);
+        if (value === undefined) {
+            throw new Error(`Field "${field}" is not available on item kind "${item.kind}"`);
+        }
+
+        const safeLimit = Math.max(1, Math.min(limit, SDK_DEFAULT_ITEM_DETAIL_LIMIT));
+        const safeOffset = Number.isInteger(offset) && offset >= 0 ? offset : 0;
+        const result = sliceUtf8ByBytes(Buffer.from(value, "utf-8"), safeOffset, safeLimit);
+
+        await this.assertMobileReadEligible(sessionId, callerCtx);
+        return result;
+    }
+
+    getPendingRequestCounts(principal: WsPrincipal = "local"): Record<string, number> {
+        const counts: Record<string, number> = {};
+        for (const [sessionId, session] of this.liveSessions) {
+            if (session.pendingRequests.size === 0) continue;
+            if (principal === "mobile" && !this.isMobileOwnerEligibleSync(sessionId)) continue;
+            counts[sessionId] = session.pendingRequests.size;
+        }
+        return counts;
+    }
+
+    // --- Interactive session controls ---
+
+    private requireMutableSession(sessionId: string): LiveSdkSession {
+        if (this.closingSessionIds.has(sessionId)) {
+            throw new Error(`SDK session is closing: ${sessionId}`);
+        }
+        const session = this.liveSessions.get(sessionId);
+        if (!session || session.closed || !session.published) {
+            throw new Error(`SDK session is not running: ${sessionId}`);
+        }
+        return session;
+    }
+
+    async sendPrompt(
+        sessionId: string,
+        text: string,
+        callerCtx?: ClientContext,
+        opts?: { skipAsyncEligibilityCheck?: boolean },
+    ): Promise<void> {
+        const session = this.requireMutableSession(sessionId);
+        if (callerCtx?.principal === "mobile" && !opts?.skipAsyncEligibilityCheck) {
+            await this.assertMobileReadEligible(sessionId, callerCtx);
+        }
+        // Synchronous critical section right before invoking the driver.
+        const current = this.requireMutableSession(sessionId);
+        if (current !== session) {
+            throw new Error(`SDK session restarted: ${sessionId}`);
+        }
+        this.assertAndBindMobileMutationSync(sessionId, callerCtx);
+        await session.handle.sendPrompt(text);
+    }
+
+    reportSessionError(sessionId: string, error: string): void {
+        if (this.closingSessionIds.has(sessionId)) return;
+        const session = this.liveSessions.get(sessionId);
+        if (!session || session.closed) return;
+        this.handleDriverEvent(session, {
+            type: "session.status",
+            status: "error",
+            error,
+        });
+    }
+
+    async interrupt(
+        sessionId: string,
+        opts?: { force?: boolean },
+        callerCtx?: ClientContext,
+    ): Promise<void> {
+        const session = this.requireMutableSession(sessionId);
+        if (callerCtx?.principal === "mobile") {
+            await this.assertMobileReadEligible(sessionId, callerCtx);
+        }
+        this.assertAndBindMobileMutationSync(sessionId, callerCtx);
+        if (opts?.force) {
+            const pid = session.childPid ?? session.handle.getPid?.() ?? null;
+            const startedAt = session.childStartedAt ?? new Date().toISOString();
+            // Do not let a rejected or hung driver interrupt block forced process termination.
+            let interruptFailure: string | null = null;
+            let timer: ReturnType<typeof setTimeout> | undefined;
+            try {
+                const outcome = await Promise.race([
+                    session.handle
+                        .interrupt(opts)
+                        .then(() => "ok" as const)
+                        .catch((err: unknown) => {
+                            interruptFailure = err instanceof Error ? err.message : String(err);
+                            return "failed" as const;
+                        }),
+                    new Promise<"timeout">((resolve) => {
+                        timer = setTimeout(
+                            () => resolve("timeout"),
+                            Math.min(this.stopTimeoutMs, 250),
+                        );
+                    }),
+                ]);
+                if (outcome === "timeout") {
+                    interruptFailure = `SDK driver interrupt timed out for session ${sessionId}`;
+                }
+            } finally {
+                clearTimeout(timer);
+            }
+            if (pid !== null && pid > 0) {
+                const stopOutcome = await this.stopProcess(pid, startedAt);
+                if (stopOutcome.status === "failed") {
+                    throw new Error(stopOutcome.error);
+                }
+                return;
+            }
+            if (interruptFailure !== null) {
+                throw new Error(interruptFailure);
+            }
+            return;
+        }
+        await session.handle.interrupt(opts);
+    }
+
+    async forceStopPid(pid: number, startedAt?: string): Promise<void> {
+        if (pid <= 0) return;
+        await this.stopProcess(pid, startedAt ?? new Date().toISOString()).catch(() => undefined);
+    }
+
+    async respondRequest(
+        sessionId: string,
+        payload: Omit<SdkSessionRespondRequestPayload, "sessionId">,
+        callerCtx?: ClientContext,
+    ): Promise<void> {
+        const session = this.requireMutableSession(sessionId);
+        if (callerCtx?.principal === "mobile") {
+            await this.assertMobileReadEligible(sessionId, callerCtx);
+        }
+        // Synchronous critical section right before invoking the driver.
+        this.requireMutableSession(sessionId);
+        this.assertAndBindMobileMutationSync(sessionId, callerCtx);
+        const pending = session.pendingRequests.get(payload.requestId);
+        if (!pending) {
+            throw new Error(`Pending request not found: ${payload.requestId}`);
+        }
+        if (pending.kind === "approval" && payload.decision !== "deny") {
+            const budgeted = fitPendingRequestToBudget(pending, SDK_MAX_LIVE_EVENT_BYTES);
+            if (budgeted.kind === "approval" && budgeted.detailTruncated) {
+                throw new Error(
+                    "Cannot approve a request whose details exceeded the display budget",
+                );
+            }
+        }
+        await session.handle.respondRequest(payload);
+    }
+
+    async setConfig(
+        sessionId: string,
+        payload: Omit<SdkSessionSetConfigPayload, "sessionId">,
+        callerCtx?: ClientContext,
+    ): Promise<void> {
+        const session = this.requireMutableSession(sessionId);
+        if (callerCtx?.principal === "mobile") {
+            await this.assertMobileReadEligible(sessionId, callerCtx);
+        }
+        // Synchronous critical section right before invoking the driver.
+        this.requireMutableSession(sessionId);
+        this.assertAndBindMobileMutationSync(sessionId, callerCtx);
+        if (!session.handle.setConfig) {
+            throw new Error(`Driver for ${session.agentType} does not support live config updates`);
+        }
+        await session.handle.setConfig(payload);
+    }
+
+    // --- Shutdown & teardown ---
+
+    markClosing(sessionId: string): void {
+        this.closingSessionIds.add(sessionId);
+        this.revokeAgentToken(sessionId);
+        const session = this.liveSessions.get(sessionId);
+        if (session) {
+            this.cancelPendingRequests(session);
+        }
+    }
+
+    isClosing(sessionId: string): boolean {
+        return this.closingSessionIds.has(sessionId);
+    }
+
+    clearClosing(sessionId: string): void {
+        this.closingSessionIds.delete(sessionId);
+    }
+
+    private cancelPendingRequests(session: LiveSdkSession): void {
+        if (session.pendingRequests.size === 0) return;
+        const openIds = [...session.pendingRequests.keys()];
+        for (const requestId of openIds) {
+            session.pendingRequests.delete(requestId);
+            this.emitLiveEvent(session, {
+                type: "request.resolved",
+                requestId,
+                decision: "deny",
+            });
+        }
+        this.deps.broadcast({
+            type: MSG.SDK_PENDING_REQUESTS_CHANGED,
+            payload: { sessionId: session.sessionId, count: 0 },
+        });
+    }
+
+    /**
+     * Idempotent, awaited shutdown of a live SDK session:
+     * marks closing (refusing new prompts), revokes `sdk-agent` token,
+     * cancels open pending requests, awaits `handle.close()` (escalating to
+     * `process-stopper.ts` if needed), and drains `.sdk.jsonl` writes.
+     */
+    async stopSession(sessionId: string): Promise<void> {
+        const session = this.liveSessions.get(sessionId);
+        if (!session) {
+            this.closingSessionIds.add(sessionId);
+            this.revokeAgentToken(sessionId);
+            this.startingSessionIds.delete(sessionId);
+            this.associatedMobileSessionIds.delete(sessionId);
+            this.deps.trayStateTracker.clearSession(sessionId);
+            try {
+                await this.deps.sessionQueue.run(sessionId, async () => {});
+            } finally {
+                this.closingSessionIds.delete(sessionId);
+            }
+            return;
+        }
+        if (session.stopPromise) {
+            return session.stopPromise;
+        }
+
+        const runStop = async () => {
+            this.closingSessionIds.add(sessionId);
+            this.revokeAgentToken(sessionId);
+            session.coalescer.flush();
+            this.flushUnpersistedDeltas(session, new Date().toISOString());
+            this.cancelPendingRequests(session);
+
+            let closeTimedOutOrFailed = false;
+            let timer: ReturnType<typeof setTimeout> | undefined;
+            try {
+                const closeResult = await Promise.race([
+                    session.handle
+                        .close()
+                        .then(() => "closed" as const)
+                        .catch((err: unknown) => {
+                            console.error(
+                                `[sdk] handle.close() failed for session ${sessionId}:`,
+                                err,
+                            );
+                            return "failed" as const;
+                        }),
+                    new Promise<"timeout">((resolve) => {
+                        timer = setTimeout(() => resolve("timeout"), this.stopTimeoutMs);
+                    }),
+                ]);
+                if (closeResult !== "closed") {
+                    closeTimedOutOrFailed = true;
+                }
+            } finally {
+                clearTimeout(timer);
+            }
+
+            let terminationError: string | null = null;
+            if (closeTimedOutOrFailed) {
+                const pid = session.childPid ?? session.handle.getPid?.() ?? null;
+                if (pid !== null && pid > 0) {
+                    try {
+                        const outcome = await this.stopProcess(
+                            pid,
+                            session.childStartedAt ?? new Date().toISOString(),
+                        );
+                        if (outcome.status === "failed") {
+                            terminationError = outcome.error;
+                        }
+                    } catch (err) {
+                        terminationError = err instanceof Error ? err.message : String(err);
+                    }
+                } else {
+                    terminationError = `Failed to close SDK session ${sessionId} and no child PID is available`;
+                }
+            }
+
+            // Flush any final output or turn-completion events emitted during handle.close(),
+            // then close event ingestion before draining `.sdk.jsonl` writes.
+            session.coalescer.flush();
+            this.flushUnpersistedDeltas(session, new Date().toISOString());
+            this.cancelPendingRequests(session);
+            session.closed = true;
+            session.coalescer.dispose();
+
+            // Drain any pending `.sdk.jsonl` writes queued for this session.
+            await this.deps.sessionQueue.run(sessionId, async () => {});
+
+            if (terminationError !== null) {
+                // Retain the session entry (closed, token revoked, pending requests cancelled)
+                // and clear stopPromise so callers see the failure and can retry teardown.
+                session.error = terminationError;
+                session.stopPromise = null;
+                this.closingSessionIds.delete(sessionId);
+                throw new Error(terminationError);
+            }
+
+            this.liveSessions.delete(sessionId);
+            this.associatedMobileSessionIds.delete(sessionId);
+            session.subscribers.clear();
+            this.deps.trayStateTracker.clearSession(sessionId);
+            this.closingSessionIds.delete(sessionId);
+        };
+
+        session.stopPromise = runStop();
+        return session.stopPromise;
+    }
+
+    /**
+     * Called when a driver exits on its own (process exit or stream end).
+     * Does NOT block on `sessionQueue` directly (caller schedules ref/log cleanup).
+     * When `generation` is provided, ignores stale exits from superseded launches.
+     */
+    handleNaturalExit(sessionId: string, generation?: string): void {
+        const session = this.liveSessions.get(sessionId);
+        if (generation !== undefined) {
+            if (!session) {
+                // Startup exit before registerLiveSession: revoke only if this startup
+                // generation owns the current token (never revoking a later retry's token).
+                if (this.agentTokenGenerationBySession.get(sessionId) === generation) {
+                    this.revokeAgentToken(sessionId);
+                    this.associatedMobileSessionIds.delete(sessionId);
+                }
+                return;
+            }
+            if (session.generation !== generation) {
+                return;
+            }
+        }
+        this.revokeAgentToken(sessionId);
+        if (!session) {
+            this.associatedMobileSessionIds.delete(sessionId);
+            return;
+        }
+        if (session.stopPromise || this.closingSessionIds.has(sessionId)) {
+            // Teardown via stopSession() is already in progress: keep the session entry,
+            // stopPromise, and event ingestion intact until handle.close() and transcript
+            // writes finish so concurrent stop calls await teardown and final events persist.
+            return;
+        }
+        session.coalescer.flush();
+        this.flushUnpersistedDeltas(session, new Date().toISOString());
+        this.cancelPendingRequests(session);
+        session.closed = true;
+        session.coalescer.dispose();
+        this.associatedMobileSessionIds.delete(sessionId);
+        session.subscribers.clear();
+        if (!session.published) {
+            // Keep the unpublished session entry registered so publication rollback's
+            // stopSession() still runs handle.close() and child process teardown.
+            return;
+        }
+        this.liveSessions.delete(sessionId);
+    }
+
+    async stopAllSessions(): Promise<void> {
+        const ids = [
+            ...new Set([
+                ...this.startingSessionIds,
+                ...this.liveSessions.keys(),
+                ...this.closingSessionIds,
+            ]),
+        ];
+        await Promise.allSettled(ids.map((id) => this.stopSession(id)));
+    }
+}

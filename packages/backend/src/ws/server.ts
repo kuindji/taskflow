@@ -14,8 +14,8 @@ import type {
     WsEvent,
     SystemClientsEvent,
 } from "@taskflow/shared";
-import type { ApiRouter } from "../api/router";
-import { Router } from "./router";
+import type { ApiRequestContext, ApiRouter } from "../api/router";
+import { Router, type WsPrincipal } from "./router";
 import { errorResponse } from "../api/routes/response-helpers";
 import {
     checkRequest,
@@ -27,6 +27,78 @@ import {
 import type { CdpGateway, CdpSocketData } from "../services/cdp/cdp-gateway";
 
 import { createTerminalBroadcaster, type BroadcastOptions } from "./terminal-broadcaster";
+
+const SDK_BACKPRESSURE_THRESHOLD = 1_048_576;
+
+export interface SendToClientOptions {
+    sdkSessionId?: string;
+    /** Override buffered-amount threshold (used by tests to simulate backpressure deterministically). */
+    backpressureThreshold?: number;
+}
+
+export interface UnicastSocket {
+    getBufferedAmount(): number;
+    send(data: string): number;
+}
+
+export function createSdkUnicast<T extends UnicastSocket>(
+    lookupClient: (clientId: string) => T | undefined,
+): {
+    sendToClient(clientId: string, event: WsEvent, opts?: SendToClientOptions): boolean;
+    drain(client: T): void;
+    forget(client: T): void;
+    clear(): void;
+} {
+    const dirtySdkSessions = new Map<T, Set<string>>();
+
+    function recordDirty(client: T, sessionId: string): void {
+        let dirty = dirtySdkSessions.get(client);
+        if (!dirty) {
+            dirty = new Set<string>();
+            dirtySdkSessions.set(client, dirty);
+        }
+        dirty.add(sessionId);
+    }
+
+    return {
+        sendToClient(clientId, event, opts) {
+            const client = lookupClient(clientId);
+            if (!client) return false;
+            const threshold = opts?.backpressureThreshold ?? SDK_BACKPRESSURE_THRESHOLD;
+            if (opts?.sdkSessionId && client.getBufferedAmount() > threshold) {
+                recordDirty(client, opts.sdkSessionId);
+                return false;
+            }
+            const sent = client.send(JSON.stringify(event));
+            if (sent === 0) {
+                if (opts?.sdkSessionId) {
+                    recordDirty(client, opts.sdkSessionId);
+                }
+                return false;
+            }
+            return true;
+        },
+        drain(client) {
+            const dirty = dirtySdkSessions.get(client);
+            if (!dirty?.size) return;
+            const sent = client.send(
+                JSON.stringify({
+                    type: MSG.SDK_SESSION_RESYNC,
+                    payload: { sessionIds: [...dirty] },
+                }),
+            );
+            if (sent !== 0) {
+                dirtySdkSessions.delete(client);
+            }
+        },
+        forget(client) {
+            dirtySdkSessions.delete(client);
+        },
+        clear() {
+            dirtySdkSessions.clear();
+        },
+    };
+}
 
 export function createServer(
     router: Router,
@@ -40,17 +112,27 @@ export function createServer(
 ): {
     start(): Promise<{ port: number; stop(): void }>;
     broadcast(event: WsEvent, opts?: BroadcastOptions): void;
+    sendToClient(clientId: string, event: WsEvent, opts?: SendToClientOptions): boolean;
     onConnect(callback: () => void): void;
     onDisconnect(callback: (clientId: string) => void): void;
+    disconnectByMobileSession(mobileSessionId: string): void;
+    disconnectAllMobileSessions(): void;
     clientCount(): number;
 } {
-    type AppSocketData = { kind: "app"; clientId: string };
+    type AppSocketData = {
+        kind: "app";
+        clientId: string;
+        principal: WsPrincipal;
+        mobileSessionId?: string;
+    };
     type SocketData = AppSocketData | CdpSocketData | { kind: "unauthorized" };
     let server: Server<SocketData>;
     const clients = new Set<ServerWebSocket<SocketData>>();
+    const clientsById = new Map<string, ServerWebSocket<AppSocketData>>();
     const broadcaster = createTerminalBroadcaster(clients);
+    const sdkUnicast = createSdkUnicast((clientId) => clientsById.get(clientId));
     let connectCallback: (() => void) | null = null;
-    let disconnectCallback: ((clientId: string) => void) | null = null;
+    const disconnectCallbacks = new Set<(clientId: string) => void>();
 
     function onConnect(callback: () => void): void {
         connectCallback = callback;
@@ -58,7 +140,31 @@ export function createServer(
 
     /** Fired when a connection closes, so per-client resources can be released. */
     function onDisconnect(callback: (clientId: string) => void): void {
-        disconnectCallback = callback;
+        disconnectCallbacks.add(callback);
+    }
+
+    function notifyDisconnect(clientId: string): void {
+        for (const callback of disconnectCallbacks) {
+            callback(clientId);
+        }
+    }
+
+    const sendToClient = sdkUnicast.sendToClient;
+
+    function disconnectByMobileSession(mobileSessionId: string): void {
+        for (const ws of clientsById.values()) {
+            if (ws.data.principal === "mobile" && ws.data.mobileSessionId === mobileSessionId) {
+                ws.close(WS_CLOSE_UNAUTHORIZED, "revoked");
+            }
+        }
+    }
+
+    function disconnectAllMobileSessions(): void {
+        for (const ws of clientsById.values()) {
+            if (ws.data.principal === "mobile") {
+                ws.close(WS_CLOSE_UNAUTHORIZED, "disabled");
+            }
+        }
     }
 
     const broadcast = broadcaster.broadcast;
@@ -94,7 +200,8 @@ export function createServer(
                     else if (!isUpgradeRequest(req)) return errorResponse("Unauthorized", 401);
                     else unauthorized = true;
                 }
-                if (verdict.ok && verdict.anonymous) return new Response(banner, { status: 200 });
+                if (verdict.ok && verdict.kind === "identity-probe")
+                    return new Response(banner, { status: 200 });
                 if (isUpgradeRequest(req) && offersUnansweredToken(req))
                     return errorResponse("Unauthorized", 401);
                 if (unauthorized) {
@@ -107,8 +214,28 @@ export function createServer(
                         return;
                     return errorResponse("Unauthorized", 401);
                 }
+                const authHeader = req.headers.get("authorization");
+                const rawBearer =
+                    authHeader && authHeader.toLowerCase().startsWith("bearer ")
+                        ? authHeader.slice(7).trim()
+                        : undefined;
+                const authCtx: ApiRequestContext =
+                    verdict.ok && verdict.kind === "authenticated"
+                        ? verdict.principal === "sdk-agent"
+                            ? {
+                                  principal: "sdk-agent",
+                                  sessionId: verdict.sessionId,
+                                  owner: verdict.owner,
+                                  revalidateOwner:
+                                      rawBearer && auth.verifyAgentToken
+                                          ? () => auth.verifyAgentToken?.(rawBearer)?.owner ?? null
+                                          : undefined,
+                              }
+                            : { principal: "local" }
+                        : { principal: "local" };
                 const path = url.pathname;
                 if (path.startsWith("/cdp/")) {
+                    if (authCtx.principal !== "local") return errorResponse("Forbidden", 403);
                     const match = /^\/cdp\/([^/]+)\/[^/]+\/devtools\/browser$/.exec(path);
                     if (
                         match &&
@@ -125,24 +252,27 @@ export function createServer(
                         /^\/cdp\/[^/]+\/[^/]+\/json(?:\/version\/?|\/list)?$/.test(path) &&
                         apiRouter
                     ) {
-                        const response = await apiRouter.handle(req);
+                        const response = await apiRouter.handle(req, authCtx);
                         if (response) return response;
                     }
                     return new Response("Not found", { status: 404 });
                 }
-                if (
-                    server.upgrade(req, {
-                        data: { kind: "app", clientId: randomUUID() },
-                        headers: upgradeHeaders(req),
-                    })
-                )
-                    return;
+                if (isUpgradeRequest(req)) {
+                    if (authCtx.principal === "sdk-agent") return errorResponse("Forbidden", 403);
+                    if (
+                        server.upgrade(req, {
+                            data: { kind: "app", clientId: randomUUID(), principal: "local" },
+                            headers: upgradeHeaders(req),
+                        })
+                    )
+                        return;
+                }
                 if (apiRouter) {
                     // Task deletion replies after worktree cleanup, which can
                     // outlast Bun's 10 s idle timeout.
                     if (req.method === "DELETE" && /^\/api\/tasks\/[^/]+$/.test(path))
                         server.timeout(req, TASK_DELETE_TIMEOUT_MS / 1000);
-                    const response = await apiRouter.handle(req);
+                    const response = await apiRouter.handle(req, authCtx);
                     if (response) return response;
                 }
                 return new Response(banner, { status: 200 });
@@ -159,6 +289,8 @@ export function createServer(
                         return;
                     }
                     clients.add(ws);
+                    const appWs = ws as ServerWebSocket<AppSocketData>;
+                    clientsById.set(appWs.data.clientId, appWs);
                     if (connectCallback) connectCallback();
                     broadcastClientCount();
                 },
@@ -168,13 +300,19 @@ export function createServer(
                         cdpGateway?.close(ws as ServerWebSocket<CdpSocketData>);
                         return;
                     }
+                    const appWs = ws as ServerWebSocket<AppSocketData>;
                     broadcaster.forget(ws);
+                    sdkUnicast.forget(appWs);
+                    clientsById.delete(appWs.data.clientId);
                     clients.delete(ws);
-                    disconnectCallback?.(ws.data.clientId);
+                    notifyDisconnect(appWs.data.clientId);
                     broadcastClientCount();
                 },
                 drain(ws) {
-                    if (ws.data.kind === "app") broadcaster.drain(ws);
+                    if (ws.data.kind === "app") {
+                        broadcaster.drain(ws);
+                        sdkUnicast.drain(ws as ServerWebSocket<AppSocketData>);
+                    }
                 },
                 async message(ws, message) {
                     if (ws.data.kind === "unauthorized") return;
@@ -195,6 +333,8 @@ export function createServer(
                     try {
                         const result = await router.handle(request.type, request.payload, {
                             clientId: ws.data.clientId,
+                            principal: ws.data.principal,
+                            mobileSessionId: ws.data.mobileSessionId,
                         });
                         if (!request.correlationId) return;
                         const response: WsResponse = {
@@ -216,7 +356,7 @@ export function createServer(
                         // The socket can close while a request is still running. What that
                         // request acquired for the client came after `close` fired and would
                         // never be released, so report the disconnect again now it has settled.
-                        if (!clients.has(ws)) disconnectCallback?.(ws.data.clientId);
+                        if (!clients.has(ws)) notifyDisconnect(ws.data.clientId);
                     }
                 },
             },
@@ -226,10 +366,21 @@ export function createServer(
             port: server.port ?? 0,
             stop() {
                 broadcaster.clear();
+                sdkUnicast.clear();
+                clientsById.clear();
                 void server.stop();
             },
         };
     }
 
-    return { start, broadcast, onConnect, onDisconnect, clientCount };
+    return {
+        start,
+        broadcast,
+        sendToClient,
+        onConnect,
+        onDisconnect,
+        disconnectByMobileSession,
+        disconnectAllMobileSessions,
+        clientCount,
+    };
 }

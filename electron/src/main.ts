@@ -20,10 +20,11 @@ import {
     setBackendToken,
     getBackendToken,
     getBackendStderrBuffer,
-    killBackendProcess,
+    stopBackendGracefully,
     getUIDevServerURL,
     getUIPath,
 } from "./backend-manager";
+import { createBeforeQuitCoordinator } from "./backend-shutdown";
 import {
     initWindowManager,
     createWindow,
@@ -71,7 +72,6 @@ import { configureTouchIdWebAuthn, handleWebAuthnAccountSelection } from "./weba
 declare const BUILD_GIT_BRANCH: string;
 
 let disposeRemoteWakeup: (() => void) | undefined;
-let quitting = false;
 let confirmBeforeExit = false;
 let exitConfirmed = false;
 let devBranch: string | null = null;
@@ -337,9 +337,9 @@ app.on("activate", () => {
     void showMainWindow();
 });
 
-app.on("before-quit", (e) => {
-    if (quitting) return;
-    if (confirmBeforeExit && !exitConfirmed) {
+const handleBeforeQuit = createBeforeQuitCoordinator({
+    confirmQuit: () => {
+        if (!confirmBeforeExit || exitConfirmed) return true;
         const mainWindow = getMainWindow();
         const result = mainWindow
             ? dialog.showMessageBoxSync(mainWindow, {
@@ -359,38 +359,36 @@ app.on("before-quit", (e) => {
                   message: "Are you sure you want to quit Taskflow?",
               });
         if (result === 1) {
-            e.preventDefault();
-            return;
+            return false;
         }
         exitConfirmed = true;
-    }
-    disposeRemoteWakeup?.();
-    disposeRemoteWakeup = undefined;
-    stopTrayStatePolling();
-    notificationPoller.stop();
-    // Windows close after `before-quit`, so their own save would reach a stopped backend.
-    const savePromise = saveWindowState() ?? getWindowSavePromise();
-    if (savePromise) {
-        quitting = true;
-        e.preventDefault();
-        void savePromise
-            .then(() => {
+        return true;
+    },
+    cleanup: async () => {
+        disposeRemoteWakeup?.();
+        disposeRemoteWakeup = undefined;
+        stopTrayStatePolling();
+        notificationPoller.stop();
+        // Windows close after `before-quit`, so their own save would reach a stopped backend,
+        // and Windows quits need HTTP graceful shutdown so SDK sessions drain before exit.
+        const savePromise = saveWindowState() ?? getWindowSavePromise();
+        if (savePromise) {
+            try {
+                await savePromise;
+            } catch {
+                // Ignore save errors during quit.
+            } finally {
                 clearWindowSavePromise();
-            })
-            .catch(() => {
-                clearWindowSavePromise();
-            })
-            .finally(() => {
-                registry.stop();
-                tunnels.closeAllTunnels();
-                killBackendProcess();
-                void cleanupBackendArtifacts();
-                app.quit();
-            });
-        return;
-    }
-    registry.stop();
-    tunnels.closeAllTunnels();
-    killBackendProcess();
-    void cleanupBackendArtifacts();
+            }
+        }
+        registry.stop();
+        tunnels.closeAllTunnels();
+        await stopBackendGracefully();
+        await cleanupBackendArtifacts();
+    },
+    quit: () => {
+        app.quit();
+    },
 });
+
+app.on("before-quit", handleBeforeQuit);

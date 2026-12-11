@@ -1,6 +1,6 @@
 import type { GitPrProvider, GitPrState } from "./git";
 import type { Attribute } from "./attribute";
-import type { AgentLaunchOptions } from "./agent";
+import type { AgentLaunchOptions, SessionMode } from "./agent";
 
 export type SessionStatus = "working" | "attention" | "initializing";
 
@@ -13,8 +13,12 @@ export interface SessionRef {
     trayExclude?: boolean;
     /** The remote agent's Claude Remote Control session. It dies with its backend and is never restored. */
     remoteControl?: boolean;
-    /** Backend lifetime that most recently owned the live PTY. */
+    /** Backend lifetime that most recently owned the live PTY or SDK session. */
     bootId?: string;
+    /** Session transport mode. Absent means `"cli"`. */
+    mode?: SessionMode;
+    /** Live launch UUID for SDK sessions, used to gate publication and stream cursors. */
+    generation?: string;
     /** Durable lifecycle state. Missing on legacy records and treated as live. */
     state?: "live" | "interrupted" | "resuming";
     /** Exact conversation identifier used by the agent CLI's resume command. */
@@ -46,6 +50,7 @@ export interface TaskWorktree {
     path: string | null;
     branch: string | null;
     pr: TaskWorktreePr | null;
+    setupError?: string;
 }
 
 export interface Task {

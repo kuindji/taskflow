@@ -15,6 +15,7 @@ import type {
     AgentLaunchOptions,
     AgentAvailability,
     AccountAgentType,
+    SessionMode,
     CodexModelInfo,
     CodexAccountStatus,
     OpenCodeModelInfo,
@@ -136,6 +137,10 @@ export interface TaskDeleteResponse {
     cleanupError?: string;
 }
 
+export interface TaskDisableFailedWorktreePayload {
+    taskId: string;
+}
+
 // Task log messages
 export interface TaskLogListPayload {
     taskId: string;
@@ -170,6 +175,7 @@ export interface SessionCreatePayload {
     projectId?: string;
     master?: boolean;
     type: "claude" | "codex" | "opencode" | "pi" | "kimi" | "antigravity" | "shell" | "editor";
+    mode?: SessionMode;
     label?: string;
     prompt?: string;
     shell?: string; // full path, e.g. "/bin/zsh" — required when type is 'shell'
@@ -184,6 +190,7 @@ export interface SessionCreatePayload {
 
 export interface SessionCreateResponse {
     sessionId: string;
+    mode: SessionMode;
 }
 
 export interface SessionResumePayload {
@@ -213,6 +220,7 @@ export interface SessionInputPayload {
 export interface SessionStatusEvent {
     sessionId: string;
     status: SessionStatus;
+    mode?: SessionMode;
 }
 
 export interface SessionExitedEvent {

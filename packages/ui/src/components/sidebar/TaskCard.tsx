@@ -131,7 +131,10 @@ export function TaskCard({
         () => (isExpanded || isSubtask ? task.sessions : [...task.sessions, ...subtaskSessions]),
         [task.sessions, subtaskSessions, isExpanded, isSubtask],
     );
-    const hasWorktree = task.worktree.enabled && !!task.worktree.path;
+    const canDeleteWorktree =
+        task.worktree.enabled &&
+        !isSubtask &&
+        (Boolean(task.worktree.path) || Boolean(task.worktree.setupError && task.worktree.branch));
     const nativeMenus = supportsNativeMenus();
     const runMenu = useRunMenu({
         backendId: task.backendId,
@@ -191,8 +194,8 @@ export function TaskCard({
     }, []);
 
     const handleDeleteConfirm = useCallback(() => {
-        void deleteTask(task, hasWorktree ? { deleteWorktree } : undefined);
-    }, [deleteTask, task, hasWorktree, deleteWorktree]);
+        void deleteTask(task, canDeleteWorktree ? { deleteWorktree } : undefined);
+    }, [deleteTask, task, canDeleteWorktree, deleteWorktree]);
 
     const handleNativeContextMenu = useCallback(
         async (event: MouseEvent<HTMLDivElement>) => {
@@ -437,7 +440,7 @@ export function TaskCard({
                                 : "This will permanently delete this task, its sessions, and all logs. This action cannot be undone."}
                         </AlertDialogDescription>
                     </AlertDialogHeader>
-                    {hasWorktree && !isSubtask && (
+                    {canDeleteWorktree && (
                         <div className="flex items-center gap-2">
                             <Switch
                                 id={`delete-worktree-${task.id}`}

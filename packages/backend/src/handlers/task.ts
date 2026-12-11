@@ -8,9 +8,11 @@ import type {
     TaskUnarchivePayload,
     TaskDeletePayload,
     TaskDeleteResponse,
+    TaskDisableFailedWorktreePayload,
     TaskLogListPayload,
     Task,
     TaskWorktree,
+    WsEvent,
 } from "@taskflow/shared";
 import type { Router } from "../ws/router";
 import type { TaskStore } from "../services/task-store";
@@ -21,13 +23,20 @@ import type { ChangeTracker } from "../services/change-tracker";
 import { filterTaskSessions } from "../services/instance-filter";
 import { config } from "../config";
 import { cleanupTaskWorktree } from "../services/task-worktree-cleanup";
+import { canDisableFailedWorktree } from "../services/worktree-setup";
 
 interface TaskHandlerDeps {
     browserTabService: Pick<BrowserTabService, "closeForOwner">;
     router: Router;
     store: TaskStore;
     gitService: GitService;
+    broadcast?: (event: WsEvent) => void;
     closeSession?: (sessionId: string) => void;
+    withTaskCascadeRemoval?: <T>(
+        taskId: string,
+        work: () => Promise<T>,
+        opts?: { beforeLocks?: () => Promise<void> },
+    ) => Promise<T>;
     generateTitle?: (taskId: string, description: string, initCommand?: string) => void;
     createWorktree?: (taskId: string, nameSource: string, initCommand?: string) => void;
     flowStore?: FlowStore;
@@ -40,7 +49,9 @@ export function registerTaskHandlers(deps: TaskHandlerDeps): void {
         router,
         store,
         gitService,
+        broadcast,
         closeSession,
+        withTaskCascadeRemoval,
         generateTitle,
         createWorktree,
         flowStore,
@@ -48,6 +59,20 @@ export function registerTaskHandlers(deps: TaskHandlerDeps): void {
         changeTracker,
         browserTabService,
     } = deps;
+
+    async function runWithTaskRemoval<T>(
+        taskId: string,
+        work: () => Promise<T>,
+        beforeLocks?: () => Promise<void>,
+    ): Promise<T> {
+        if (withTaskCascadeRemoval) {
+            return withTaskCascadeRemoval(taskId, work, beforeLocks ? { beforeLocks } : undefined);
+        }
+        if (beforeLocks) {
+            await beforeLocks();
+        }
+        return store.withTaskCascadeLock(taskId, work);
+    }
 
     async function failActiveFlows(taskId: string): Promise<void> {
         if (!flowStore || !flowRunner) return;
@@ -70,6 +95,12 @@ export function registerTaskHandlers(deps: TaskHandlerDeps): void {
 
         for (const session of task.sessions) {
             closeSession?.(session.id);
+        }
+
+        if (clearPersistedSessions) {
+            await Promise.all(
+                task.sessions.map((session) => store.deleteSessionHistory(task.id, session.id)),
+            );
         }
     }
 
@@ -139,27 +170,30 @@ export function registerTaskHandlers(deps: TaskHandlerDeps): void {
 
     router.register(MSG.TASK_ARCHIVE, async (payload) => {
         const { id } = payload as TaskArchivePayload;
-        return store.withTaskCascadeLock(id, async () => {
-            const task = await store.getTask(id);
-            if (!task) throw new Error(`Task not found: ${id}`);
+        return runWithTaskRemoval(
+            id,
+            async () => {
+                const task = await store.getTask(id);
+                if (!task) throw new Error(`Task not found: ${id}`);
 
-            // Cascade: stop sessions and archive subtasks before parent
-            if (!task.parentId) {
-                const subtasks = await store.getSubtasks(id);
-                for (const subtask of subtasks) {
-                    await stopTaskSessions(subtask, true);
-                    await store.archiveTask(subtask.id);
-                    await browserTabService.closeForOwner({ taskId: subtask.id });
+                // Cascade: stop sessions and archive subtasks before parent
+                if (!task.parentId) {
+                    const subtasks = await store.getSubtasks(id);
+                    for (const subtask of subtasks) {
+                        await stopTaskSessions(subtask, true);
+                        await store.archiveTask(subtask.id);
+                        await browserTabService.closeForOwner({ taskId: subtask.id });
+                    }
                 }
-            }
 
-            await failActiveFlows(id);
-            await stopTaskSessions(task, true);
-            const archived = await store.archiveTask(id);
-            changeTracker?.untrack(id);
-            await browserTabService.closeForOwner({ taskId: id });
-            return filterTaskSessions(archived, config.instanceId);
-        });
+                await stopTaskSessions(task, true);
+                const archived = await store.archiveTask(id);
+                changeTracker?.untrack(id);
+                await browserTabService.closeForOwner({ taskId: id });
+                return filterTaskSessions(archived, config.instanceId);
+            },
+            () => failActiveFlows(id),
+        );
     });
 
     router.register(MSG.TASK_LIST_ARCHIVED, async () => {
@@ -188,46 +222,80 @@ export function registerTaskHandlers(deps: TaskHandlerDeps): void {
 
     router.register(MSG.TASK_DELETE, async (payload) => {
         const { id, deleteWorktree } = payload as TaskDeletePayload;
-        return store.withTaskCascadeLock(id, async () => {
-            const task = (await store.getTask(id)) ?? (await store.getArchived(id));
-            if (!task) throw new Error(`Task not found: ${id}`);
+        return runWithTaskRemoval(
+            id,
+            async () => {
+                const task = (await store.getTask(id)) ?? (await store.getArchived(id));
+                if (!task) throw new Error(`Task not found: ${id}`);
 
-            // Cascade: delete all subtasks for top-level tasks
-            if (!task.parentId) {
-                const [subtasks, archivedSubtasks] = await Promise.all([
-                    store.getSubtasks(id),
-                    store.getArchivedSubtasks(id),
-                ]);
-                for (const subtask of subtasks) {
-                    await stopTaskSessions(subtask, false);
-                    await store.deleteTask(subtask.id);
-                    await browserTabService.closeForOwner({ taskId: subtask.id });
+                // Cascade: delete all subtasks for top-level tasks
+                if (!task.parentId) {
+                    const [subtasks, archivedSubtasks] = await Promise.all([
+                        store.getSubtasks(id),
+                        store.getArchivedSubtasks(id),
+                    ]);
+                    for (const subtask of subtasks) {
+                        await stopTaskSessions(subtask, false);
+                        await store.deleteTask(subtask.id);
+                        await browserTabService.closeForOwner({ taskId: subtask.id });
+                    }
+                    for (const subtask of archivedSubtasks) {
+                        await store.deleteArchived(subtask.id);
+                        await browserTabService.closeForOwner({ taskId: subtask.id });
+                    }
                 }
-                for (const subtask of archivedSubtasks) {
-                    await store.deleteArchived(subtask.id);
-                    await browserTabService.closeForOwner({ taskId: subtask.id });
+
+                if (task.status === "active") {
+                    await stopTaskSessions(task, false);
+                    await store.deleteTask(id);
+                } else {
+                    await store.deleteArchived(id);
                 }
-            }
+                changeTracker?.untrack(id);
+                await browserTabService.closeForOwner({ taskId: id });
 
-            if (task.status === "active") {
-                await failActiveFlows(id);
-                await stopTaskSessions(task, false);
-                await store.deleteTask(id);
-            } else {
-                await store.deleteArchived(id);
-            }
-            changeTracker?.untrack(id);
-            await browserTabService.closeForOwner({ taskId: id });
+                const cleanupError = await cleanupTaskWorktree(task, deleteWorktree === true, {
+                    store,
+                    git: gitService,
+                });
+                const response: TaskDeleteResponse = cleanupError
+                    ? { success: true, cleanupError }
+                    : { success: true };
+                return response;
+            },
+            () => failActiveFlows(id),
+        );
+    });
 
-            const cleanupError = await cleanupTaskWorktree(task, deleteWorktree === true, {
-                store,
-                git: gitService,
+    router.register(MSG.TASK_DISABLE_FAILED_WORKTREE, async (payload) => {
+        const { taskId } = (payload ?? {}) as TaskDisableFailedWorktreePayload;
+        if (typeof taskId !== "string" || !taskId.trim()) {
+            throw new Error('Field "taskId" is required');
+        }
+        if (!(await canDisableFailedWorktree(store, taskId))) {
+            throw new Error("Task does not have a failed worktree to disable");
+        }
+        const task = await store.getTask(taskId);
+        if (!task) throw new Error(`Task not found: ${taskId}`);
+        const rootTaskId = task.parentId ?? task.id;
+        // Only disable the failed worktree so future sessions run in the main checkout;
+        // preserve any failed checkout on disk instead of destructively force-removing it.
+        const disabledWorktree: TaskWorktree = {
+            enabled: false,
+            path: null,
+            branch: null,
+            pr: null,
+        };
+        const updatedRoot = await store.updateTask(rootTaskId, { worktree: disabledWorktree });
+        const updatedSubtasks = await store.syncSubtaskWorktrees(rootTaskId, disabledWorktree);
+        changeTracker?.untrack(rootTaskId);
+        for (const item of [updatedRoot, ...updatedSubtasks]) {
+            broadcast?.({
+                type: MSG.TASK_UPDATED,
+                payload: filterTaskSessions(item, config.instanceId),
             });
-            const response: TaskDeleteResponse = cleanupError
-                ? { success: true, cleanupError }
-                : { success: true };
-            return response;
-        });
+        }
+        return filterTaskSessions(updatedRoot, config.instanceId);
     });
 
     router.register(MSG.TASK_LOG_LIST, async (payload) => {

@@ -24,6 +24,7 @@ interface ProjectRouteDeps {
     broadcast: (event: WsEvent) => void;
     gitService: GitService;
     changeTracker?: ChangeTracker;
+    withProjectRemoval?: <T>(projectId: string, work: () => Promise<T>) => Promise<T>;
 }
 
 function registerProjectRoutes(deps: ProjectRouteDeps): void {
@@ -35,7 +36,14 @@ function registerProjectRoutes(deps: ProjectRouteDeps): void {
         gitService,
         changeTracker,
         browserTabService,
+        withProjectRemoval,
     } = deps;
+
+    function runWithProjectRemoval<T>(projectId: string, work: () => Promise<T>): Promise<T> {
+        return withProjectRemoval
+            ? withProjectRemoval(projectId, work)
+            : taskStore.withProjectRemovalLock(projectId, work);
+    }
 
     async function applyProjectOrder(orderedIds: string[]): Promise<Response> {
         const projects = await taskStore.reorderProjects(orderedIds);
@@ -45,8 +53,14 @@ function registerProjectRoutes(deps: ProjectRouteDeps): void {
         });
     }
 
-    apiRouter.register("GET", "/api/projects", async () => {
-        const projects = await taskStore.listProjects();
+    apiRouter.register("GET", "/api/projects", async (_req, _params, ctx) => {
+        let projects = await taskStore.listProjects();
+        if (ctx?.principal === "sdk-agent") {
+            const allowedProjectId =
+                ctx.owner.projectId ??
+                (ctx.owner.taskId ? (await taskStore.getTask(ctx.owner.taskId))?.projectId : null);
+            projects = allowedProjectId ? projects.filter((p) => p.id === allowedProjectId) : [];
+        }
         return jsonResponse({
             projects: projects.map((p) => filterProjectSessions(p, config.instanceId)),
         });
@@ -90,7 +104,7 @@ function registerProjectRoutes(deps: ProjectRouteDeps): void {
 
     apiRouter.register("DELETE", "/api/projects/:id", async (_req, params) => {
         try {
-            return await taskStore.withProjectRemovalLock(params.id, async () => {
+            return await runWithProjectRemoval(params.id, async () => {
                 const project = await taskStore.getProject(params.id);
                 if (!project) return errorResponse("Project not found", 404);
 

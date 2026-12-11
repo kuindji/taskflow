@@ -1,14 +1,30 @@
 import { createHmac, timingSafeEqual } from "crypto";
-import { isLoopback } from "@taskflow/shared";
+import { isLoopback, type SessionOwnerRef } from "@taskflow/shared";
+
+export interface VerifiedAgentToken {
+    sessionId: string;
+    owner: SessionOwnerRef;
+}
 
 export interface AuthContext {
     token: string;
     allowedOrigins: ReadonlySet<string>;
+    verifyAgentToken?: (token: string) => VerifiedAgentToken | null;
 }
 
-type AuthReason = "host" | "origin" | "credential";
-// `anonymous` marks the identity probe, which must never be upgraded.
-type AuthVerdict = { ok: true; anonymous?: true } | { ok: false; reason: AuthReason };
+export type AuthReason = "host" | "origin" | "credential" | "forbidden";
+
+export type AuthVerdict =
+    | { ok: true; kind: "identity-probe" }
+    | { ok: true; kind: "authenticated"; principal: "local" }
+    | {
+          ok: true;
+          kind: "authenticated";
+          principal: "sdk-agent";
+          sessionId: string;
+          owner: SessionOwnerRef;
+      }
+    | { ok: false; reason: AuthReason };
 
 export function parseUiOrigins(raw: string | undefined): Set<string> {
     const origins = new Set(["file://", "null"]);
@@ -81,7 +97,7 @@ export function checkRequest(req: Request, url: URL, ctx: AuthContext): AuthVerd
     const origin = req.headers.get("origin");
     if (origin !== null && !ctx.allowedOrigins.has(origin)) return { ok: false, reason: "origin" };
     if (req.method === "GET" && url.pathname === "/" && !req.headers.has("upgrade"))
-        return { ok: true, anonymous: true };
+        return { ok: true, kind: "identity-probe" };
 
     const candidates: string[] = [];
     const bearer = /^Bearer (.+)$/i.exec(req.headers.get("authorization") ?? "");
@@ -104,8 +120,29 @@ export function checkRequest(req: Request, url: URL, ctx: AuthContext): AuthVerd
         if (token !== null) candidates.push(token);
     }
     const cdpPath = /^\/cdp\/([^/]+)\/([^/]+)(?:\/|$)/.exec(url.pathname);
-    return candidates.some((candidate) => tokensEqual(candidate, ctx.token)) ||
+    if (
+        candidates.some((candidate) => tokensEqual(candidate, ctx.token)) ||
         (cdpPath !== null && tokensEqual(cdpPath[2], cdpKey(ctx.token, cdpPath[1])))
-        ? { ok: true }
-        : { ok: false, reason: "credential" };
+    ) {
+        return { ok: true, kind: "authenticated", principal: "local" };
+    }
+
+    if (bearer && ctx.verifyAgentToken) {
+        const verified = ctx.verifyAgentToken(bearer[1]);
+        if (verified) {
+            // Scoped sdk-agent tokens may never upgrade to WebSocket or access /cdp/*.
+            if (isUpgradeRequest(req) || url.pathname.startsWith("/cdp/")) {
+                return { ok: false, reason: "forbidden" };
+            }
+            return {
+                ok: true,
+                kind: "authenticated",
+                principal: "sdk-agent",
+                sessionId: verified.sessionId,
+                owner: verified.owner,
+            };
+        }
+    }
+
+    return { ok: false, reason: "credential" };
 }

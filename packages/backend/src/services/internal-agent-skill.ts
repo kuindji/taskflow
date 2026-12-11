@@ -61,9 +61,15 @@ Flow is a set of Actions executed one after another.
 Session is a cli process running an agent.
 Schedule is a recurring cli process running an agent.
 
-When you start a dev server or another long-running process the user is meant to open or use (dev or preview servers, Storybook, local API servers), register it as soon as it's running: \`taskflow-cli devserver add --pid <pid> --label "<what> :<port>"\`. If you stop a server you registered, run \`taskflow-cli devserver remove --pid <pid>\`.
+When you start a dev server or another long-running process the user is meant to open or use (dev or preview servers, Storybook, local API servers), register it as soon as it's running: \`taskflow-cli devserver add --pid <pid> --label "<what> :<port>"\`. If you stop a server you registered, run \`taskflow-cli devserver remove --pid <pid>\`.`;
+
+const PROMPT_BROWSER_CLI = `
 
 For any browser work (research, forms, testing a site), don't launch your own Chrome. Open a tab with \`taskflow-cli browser open "<url>" --label "<what>"\` and connect to the CDP endpoint it prints (Playwright: \`chromium.connectOverCDP(endpoint)\`). Run \`taskflow-cli browser list\` to find your tabs again.`;
+
+const PROMPT_BROWSER_SDK = `
+
+Taskflow's internal browser integration (\`taskflow-cli browser\`) and CDP endpoints are unavailable in SDK mode; do not invoke \`taskflow-cli browser\` commands.`;
 
 const PROMPT_TASK_SCOPE = `
 This session is scoped to a specific task.
@@ -87,13 +93,15 @@ export function buildSystemPrompt(
     isProjectScope: boolean,
     isFlowScope?: boolean,
     includeSkill = true,
+    opts?: { sdkMode?: boolean },
 ): string {
+    const browserBlock = opts?.sdkMode ? PROMPT_BROWSER_SDK : PROMPT_BROWSER_CLI;
     const skillBlock = includeSkill
         ? `\n${resolvedSkillDir ? resolveSkillReferences(skillMarkdown, resolvedSkillDir) : skillMarkdown}`
         : "";
     const scopeBlock = isProjectScope ? PROMPT_PROJECT_SCOPE : PROMPT_TASK_SCOPE;
     const flowBlock = isFlowScope ? `\n${PROMPT_FLOW}` : "";
-    return `${PROMPT_BASE}${skillBlock}\n${scopeBlock}${flowBlock}`;
+    return `${PROMPT_BASE}${browserBlock}${skillBlock}\n${scopeBlock}${flowBlock}`;
 }
 
 export function escapeTomlBasicString(value: string): string {

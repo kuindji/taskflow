@@ -1,8 +1,17 @@
-import { MSG, isAccountAgentType, isAgentType, backendHttpOrigin } from "@taskflow/shared";
+import {
+    MSG,
+    backendHttpOrigin,
+    isAccountAgentType,
+    isAgentType,
+    supportsSdkMode,
+} from "@taskflow/shared";
 import type {
     AgentLaunchOptions,
     AgentType,
     AppSettings,
+    SdkAgentType,
+    SdkStreamEvent,
+    SessionMode,
     SessionOwnerRef,
     SessionRef,
     WsEvent,
@@ -22,7 +31,12 @@ import type { TrayStateTracker } from "./tray-state-tracker";
 import { mkdirSync } from "fs";
 import { dirname } from "path";
 import { config } from "../config";
-import { filterTaskSessions, filterProjectSessions } from "./instance-filter";
+import {
+    filterMasterSessions,
+    filterProjectSessions,
+    filterTaskSessions,
+    registerSessionVisibilityGate,
+} from "./instance-filter";
 import { normalizePiLaunchOptions } from "./pi-options";
 import { normalizeCodexLaunchOptions } from "./codex-options";
 import type { fetchCodexModels, fetchPiModels } from "./runtime-detector";
@@ -42,12 +56,36 @@ import {
 import { KeyedQueue } from "./keyed-queue";
 import { writeFileAtomic } from "./write-file-atomic";
 import { normalizeOwner, ownerIdOf, ownerKey, sameOwner } from "./session-owner";
+import { buildShellPath } from "./shell-path";
+import type { ClientContext } from "../ws/router";
+import type { SdkSessionManager } from "./sdk/sdk-session-manager";
+import type { SdkDriverHandle } from "./sdk/types";
 
 type SessionOwner = SessionOwnerRef;
+
+interface InFlightLaunch {
+    sessionId: string;
+    ownerKey: string;
+    extraOwnerKeys?: string[];
+    cancelled: boolean;
+    cancel: () => void;
+    onCancel?: (listener: () => void) => () => void;
+    done: Promise<void>;
+    resolveDone: () => void;
+    settledSessionId?: string;
+}
+
+function taskAncestorFenceKeys(task: { parentId?: string | null; projectId: string }): string[] {
+    const keys: string[] = [];
+    if (task.parentId) keys.push(ownerKey({ taskId: task.parentId }));
+    keys.push(ownerKey({ projectId: task.projectId }));
+    return keys;
+}
 
 interface CreateSessionOpts {
     owner: SessionOwner;
     type: "claude" | "codex" | "opencode" | "pi" | "kimi" | "antigravity" | "shell" | "editor";
+    mode?: SessionMode;
     label?: string;
     prompt?: string;
     systemPrompt?: string;
@@ -56,7 +94,7 @@ interface CreateSessionOpts {
     editorId?: string;
     filePath?: string;
     line?: number;
-    agentOptions?: import("@taskflow/shared").AgentLaunchOptions;
+    agentOptions?: AgentLaunchOptions;
     flow?: {
         flowId: string;
         actionEntryId: string;
@@ -74,14 +112,15 @@ interface CreateSessionOpts {
     remoteControl?: boolean;
     /** When true, the session does not contribute to the system tray status dot. */
     trayExclude?: boolean;
-    /** Existing durable session record being attached to a new PTY. */
+    /** Existing durable session record being attached to a new PTY or SDK driver. */
     resumeSession?: SessionRef;
+    /** WebSocket caller context (used for mobile pairing & ownership enforcement). */
+    callerCtx?: ClientContext;
+    /** Internal pre-registered launch handle from Phase 1 of `resumeSession`. */
+    _preRegisteredLaunch?: InFlightLaunch;
 }
 
-function isAutonomousAgent(
-    opts: import("@taskflow/shared").AgentLaunchOptions | undefined,
-    type: string,
-): boolean {
+function isAutonomousAgent(opts: AgentLaunchOptions | undefined, type: string): boolean {
     if (!opts || type === "claude") return false;
     if (opts.type === "codex")
         return !!opts.dangerouslyBypassApprovalsAndSandbox || opts.approvalPolicy === "never";
@@ -97,12 +136,15 @@ interface SessionLifecycleDeps {
     discoverCodexModels?: typeof fetchCodexModels;
     apiToken: string;
     ptyManager: PtyManager;
+    sdkSessionManager?: SdkSessionManager;
     taskStore: TaskStore;
     settingsStore: SettingsStore;
     broadcast: (event: WsEvent, opts?: { dropOnBackpressure?: boolean }) => void;
     getPort: () => number;
     detectedEditors: import("@taskflow/shared").EditorInfo[];
     trayStateTracker: TrayStateTracker;
+    sessionQueue?: KeyedQueue;
+    isMobileSessionActive?: (mobileSessionId: string) => boolean;
     nativeSessionDiscovery?: {
         acquire: typeof acquireNativeSessionLaunchLock;
         capture: typeof captureNativeSessionIds;
@@ -213,6 +255,19 @@ function getDefaultSessionLabel(
     return accountName ? `${base} · ${accountName}` : base;
 }
 
+/** Merge persisted session IDs and any session IDs produced by settled in-flight launches. */
+function collectDrainSessionIds(
+    persistedIds: Iterable<string>,
+    handles: Iterable<{ sessionId: string; settledSessionId?: string }>,
+): string[] {
+    const merged = new Set<string>(persistedIds);
+    for (const handle of handles) {
+        if (handle.settledSessionId) merged.add(handle.settledSessionId);
+        if (handle.sessionId) merged.add(handle.sessionId);
+    }
+    return [...merged];
+}
+
 function createSessionLifecycle(deps: SessionLifecycleDeps) {
     const {
         apiToken,
@@ -224,12 +279,14 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
         detectedEditors,
         trayStateTracker,
     } = deps;
+    let sdkSessionManager: SdkSessionManager | undefined = deps.sdkSessionManager;
     const nativeSessionDiscovery = deps.nativeSessionDiscovery ?? {
         acquire: acquireNativeSessionLaunchLock,
         capture: captureNativeSessionIds,
         discover: discoverNativeSessionId,
     };
     let preservingSessionsForShutdown = false;
+    let acceptingLaunches = true;
     let acceptingMoves = true;
     const movesInFlight = new Set<Promise<SessionOwner>>();
     let recoveredSessionExitHandler:
@@ -238,6 +295,170 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
         | ((session: SessionRef, owner: SessionOwner) => Promise<(() => Promise<void>) | undefined>)
         | undefined;
     const resumingSessionIds = new Set<string>();
+
+    // Live published owners & synchronous startup owner reservations.
+    const owners = new Map<string, SessionOwner>();
+    const startingOwners = new Map<string, SessionOwner>();
+    const sessionQueue = deps.sessionQueue ?? new KeyedQueue();
+
+    // Owner removal fence (ref-counted so overlapping drains never drop early) & in-flight launches.
+    const removingOwners = new Map<string, number>();
+    const startingByOwner = new Map<string, Set<InFlightLaunch>>();
+    const inFlightBySession = new Map<string, InFlightLaunch>();
+
+    // Authoritative generation-scoped publication gate for SDK live refs.
+    const publishedLiveGenerations = new Map<string, { generation: string; ownerKey: string }>();
+    const priorInterruptedRefs = new Map<string, { ref: SessionRef; ownerKey: string }>();
+
+    function isPublishedGeneration(sessionId: string, generation: string): boolean {
+        const entry = publishedLiveGenerations.get(sessionId);
+        return Boolean(entry && entry.generation === generation);
+    }
+
+    registerSessionVisibilityGate({
+        instanceId: config.instanceId,
+        bootId: config.bootId,
+        isPublishedLiveGeneration(sessionId, generation, key) {
+            const entry = publishedLiveGenerations.get(sessionId);
+            return Boolean(
+                entry &&
+                generation !== undefined &&
+                entry.generation === generation &&
+                entry.ownerKey === key,
+            );
+        },
+        getPriorInterruptedRef(sessionId, key) {
+            const published = publishedLiveGenerations.get(sessionId);
+            if (published && published.ownerKey === key) return undefined;
+            const prior = priorInterruptedRefs.get(sessionId);
+            return prior && prior.ownerKey === key ? prior.ref : undefined;
+        },
+    });
+
+    function setSdkSessionManager(manager: SdkSessionManager): void {
+        sdkSessionManager = manager;
+    }
+
+    function isOwnerRemoving(key: string): boolean {
+        return (removingOwners.get(key) ?? 0) > 0;
+    }
+
+    function addOwnerFence(keys: string[]): void {
+        for (const key of keys) {
+            removingOwners.set(key, (removingOwners.get(key) ?? 0) + 1);
+        }
+    }
+
+    function releaseOwnerFence(keys: string[]): void {
+        for (const key of keys) {
+            const next = (removingOwners.get(key) ?? 1) - 1;
+            if (next <= 0) removingOwners.delete(key);
+            else removingOwners.set(key, next);
+        }
+    }
+
+    function createInFlightLaunch(
+        sessionId: string,
+        key: string,
+        extraOwnerKeys?: string[],
+    ): InFlightLaunch {
+        let resolveDone!: () => void;
+        const done = new Promise<void>((resolve) => {
+            resolveDone = resolve;
+        });
+        const cancelListeners = new Set<() => void>();
+        const handle: InFlightLaunch = {
+            sessionId,
+            ownerKey: key,
+            extraOwnerKeys,
+            cancelled: false,
+            cancel() {
+                if (handle.cancelled) return;
+                handle.cancelled = true;
+                for (const listener of [...cancelListeners]) {
+                    try {
+                        listener();
+                    } catch {
+                        // Best-effort cancellation hook
+                    }
+                }
+                cancelListeners.clear();
+            },
+            onCancel(listener: () => void) {
+                if (handle.cancelled) {
+                    listener();
+                    return () => {};
+                }
+                cancelListeners.add(listener);
+                return () => {
+                    cancelListeners.delete(listener);
+                };
+            },
+            done,
+            resolveDone,
+        };
+        return handle;
+    }
+
+    function launchOwnerKeys(handle: InFlightLaunch): string[] {
+        return handle.extraOwnerKeys?.length
+            ? [handle.ownerKey, ...handle.extraOwnerKeys]
+            : [handle.ownerKey];
+    }
+
+    function registerInFlightLaunch(handle: InFlightLaunch): void {
+        inFlightBySession.set(handle.sessionId, handle);
+        for (const key of launchOwnerKeys(handle)) {
+            let set = startingByOwner.get(key);
+            if (!set) {
+                set = new Set();
+                startingByOwner.set(key, set);
+            }
+            set.add(handle);
+        }
+    }
+
+    function unregisterInFlightLaunch(handle: InFlightLaunch): void {
+        if (inFlightBySession.get(handle.sessionId) === handle) {
+            inFlightBySession.delete(handle.sessionId);
+        }
+        for (const key of launchOwnerKeys(handle)) {
+            const set = startingByOwner.get(key);
+            if (set) {
+                set.delete(handle);
+                if (set.size === 0) startingByOwner.delete(key);
+            }
+        }
+        handle.resolveDone();
+    }
+
+    function isMobilePairingActive(mobileSessionId: string | undefined): boolean {
+        if (!mobileSessionId) return false;
+        return deps.isMobileSessionActive ? deps.isMobileSessionActive(mobileSessionId) : true;
+    }
+
+    async function isOwnerActiveForMobile(owner: SessionOwner): Promise<boolean> {
+        if (owner.master) return false;
+        if (owner.taskId) {
+            const task = await taskStore.getTask(owner.taskId);
+            return Boolean(task && task.status === "active");
+        }
+        if (owner.projectId) {
+            const project = await taskStore.getProject(owner.projectId);
+            return Boolean(project);
+        }
+        return false;
+    }
+
+    function currentOwnerOf(sessionId: string): SessionOwner | undefined {
+        return owners.get(sessionId);
+    }
+
+    /** Purely synchronous lookup reading live `owners` first, then startup reservations. */
+    function getLiveOrStartingOwner(sessionId: string): SessionOwner | null {
+        const owner = owners.get(sessionId) ?? startingOwners.get(sessionId);
+        return owner ? { ...owner } : null;
+    }
 
     async function broadcastTaskUpdate(taskId: string): Promise<void> {
         const updated = await taskStore.getTask(taskId);
@@ -259,21 +480,16 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
         }
     }
 
-    // The current owner of every registered live session, and one queue per
-    // session that output, history reads, moves, exit cleanup and native-id
-    // discovery all go through, reading the owner when they run.
-    const owners = new Map<string, SessionOwner>();
-    const sessionQueue = new KeyedQueue();
-
-    function currentOwnerOf(sessionId: string): SessionOwner | undefined {
-        return owners.get(sessionId);
-    }
-
     async function broadcastOwner(owner: SessionOwner): Promise<void> {
         if (owner.master) {
             broadcast({
                 type: MSG.MASTER_SESSIONS_LIST,
-                payload: { sessions: taskStore.getMasterSessions() },
+                payload: {
+                    sessions: filterMasterSessions(
+                        taskStore.getMasterSessions(),
+                        config.instanceId,
+                    ),
+                },
             });
         } else if (owner.taskId) {
             await broadcastTaskUpdate(owner.taskId);
@@ -376,14 +592,60 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
         if (masterSessions.some((s) => s.id === sessionId)) {
             await taskStore.removeMasterSession(sessionId);
             await taskStore.deleteSessionHistory("master", sessionId);
-            broadcast({
-                type: MSG.MASTER_SESSIONS_LIST,
-                payload: { sessions: taskStore.getMasterSessions() },
-            });
+            await broadcastOwner({ master: true });
         }
     }
 
-    async function createSession(opts: CreateSessionOpts): Promise<string> {
+    function resolveEffectiveMode(
+        opts: CreateSessionOpts,
+        settings: AppSettings | null,
+    ): SessionMode {
+        if (opts.resumeSession) {
+            const resumedMode: SessionMode = opts.resumeSession.mode ?? "cli";
+            if (opts.mode && opts.mode !== resumedMode) {
+                throw new Error(`Cannot resume ${resumedMode} session in ${opts.mode} mode`);
+            }
+            return resumedMode;
+        }
+
+        const forcedCli =
+            opts.type === "shell" ||
+            opts.type === "editor" ||
+            Boolean(opts.flow) ||
+            Boolean(opts.remoteControl) ||
+            Boolean(opts.internal);
+        if (forcedCli) {
+            if (opts.mode === "sdk") {
+                throw new Error(`SDK mode is not supported for ${opts.type} sessions`);
+            }
+            return "cli";
+        }
+
+        if (opts.mode === "sdk") {
+            if (!supportsSdkMode(opts.type)) {
+                throw new Error(`SDK mode is not supported for agent type: ${opts.type}`);
+            }
+            return "sdk";
+        }
+        if (opts.mode === "cli") {
+            return "cli";
+        }
+
+        const configuredDefault =
+            settings &&
+            "defaultSessionMode" in settings.general &&
+            (settings.general as { defaultSessionMode?: SessionMode }).defaultSessionMode === "sdk"
+                ? "sdk"
+                : "cli";
+        if (configuredDefault === "sdk" && supportsSdkMode(opts.type)) {
+            return "sdk";
+        }
+        return "cli";
+    }
+
+    async function createSessionWithMeta(
+        opts: CreateSessionOpts,
+    ): Promise<{ sessionId: string; mode: SessionMode }> {
         const {
             owner,
             type,
@@ -399,493 +661,1231 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
             cols,
             rows,
             onSessionExited,
+            callerCtx,
         } = opts;
         const { taskId, projectId, master } = owner;
 
+        if (!acceptingLaunches) {
+            throw new Error("Taskflow is shutting down");
+        }
         if ((taskId ? 1 : 0) + (projectId ? 1 : 0) + (master ? 1 : 0) !== 1) {
             throw new Error("Exactly one of taskId, projectId, or master is required");
         }
 
         const sessionId = opts.resumeSession?.id ?? crypto.randomUUID();
+        const spawnOwner: SessionOwner = normalizeOwner(
+            master ? { master: true } : taskId ? { taskId } : { projectId },
+        );
+        const targetOwnerKey = ownerKey(spawnOwner);
+        // For task-owned launches, also fence on the parent task (for subtasks) and
+        // containing project so a task or subtask created while removal is draining
+        // cannot start an orphaned session.
+        const initialTask = taskId ? await taskStore.getTask(taskId) : null;
+        if (taskId && !initialTask) {
+            throw new Error(`Task not found: ${taskId}`);
+        }
+        const extraFenceKeys = initialTask ? taskAncestorFenceKeys(initialTask) : [];
+        const fenceKeys = [targetOwnerKey, ...extraFenceKeys];
+        const isAnyTargetRemoving = (): boolean => fenceKeys.some((k) => isOwnerRemoving(k));
 
-        let task: Awaited<ReturnType<typeof taskStore.getTask>> | null = null;
-        let project: Awaited<ReturnType<typeof taskStore.getProject>> | null = null;
-        let cwd: string;
-        let resolvedProjectId = "";
-
-        if (master) {
-            cwd = cwdOverride ?? config.baseDir;
-            mkdirSync(cwd, { recursive: true });
-        } else {
-            task = taskId ? await taskStore.getTask(taskId) : null;
-            if (taskId && !task) throw new Error(`Task not found: ${taskId}`);
-
-            project = task
-                ? await taskStore.getProject(task.projectId)
-                : projectId
-                  ? await taskStore.getProject(projectId)
-                  : null;
-            if (!project) throw new Error(`Project not found: ${task?.projectId ?? projectId}`);
-
-            resolvedProjectId = project.id;
-            cwd =
-                cwdOverride ??
-                (task?.worktree.enabled && task.worktree.path ? task.worktree.path : project.path);
+        // Check the removal fence before waiting on TaskStore owner locks so a
+        // flow holding its own runner lock fails immediately instead of deadlocking.
+        if (isAnyTargetRemoving()) {
+            throw new Error("Owner is being removed");
         }
 
-        // Agents Taskflow can tell which conversation to start skip discovery.
-        const newNativeSessionId = opts.resumeSession
-            ? undefined
-            : type === "claude"
-              ? sessionId
-              : type === "pi"
-                ? newPiSessionPath(cwd)
-                : undefined;
+        // Register in-flight launch under owner fence before async spawn unless
+        // Phase 1 of `resumeSession` already registered it.
+        let inFlight: InFlightLaunch;
+        let ownsInFlightRegistration = !opts._preRegisteredLaunch;
+        if (opts._preRegisteredLaunch) {
+            inFlight = opts._preRegisteredLaunch;
+        } else {
+            inFlight = createInFlightLaunch(
+                sessionId,
+                targetOwnerKey,
+                extraFenceKeys.length > 0 ? extraFenceKeys : undefined,
+            );
+            await taskStore.withOwnerLocks(fenceKeys, async () => {
+                if (!acceptingLaunches) {
+                    throw new Error("Taskflow is shutting down");
+                }
+                if (isAnyTargetRemoving()) {
+                    throw new Error("Owner is being removed");
+                }
+                registerInFlightLaunch(inFlight);
+                startingOwners.set(sessionId, spawnOwner);
+            });
+        }
 
-        let command: string;
-        const args: string[] = [];
-        let specEnv: Record<string, string> | undefined;
-        let specInitialInput: string | undefined;
-        let shellSystemPrompt: string | undefined;
-        let effectiveAgentOptions: AgentLaunchOptions | undefined;
-        let accountHomeDir: string | undefined;
-        let accountName: string | null = null;
-        let accountSpawnEnv: Record<string, string> = {};
-        if (type === "editor") {
-            if (!editorId || !filePath) {
-                throw new Error("editorId and filePath are required for editor sessions");
+        let effectiveMode: SessionMode = "cli";
+        let sdkLaunchRegistered = false;
+
+        try {
+            let task: Awaited<ReturnType<typeof taskStore.getTask>> | null = null;
+            let project: Awaited<ReturnType<typeof taskStore.getProject>> | null = null;
+            let cwd: string;
+            let resolvedProjectId = "";
+
+            if (master) {
+                cwd = cwdOverride ?? config.baseDir;
+                mkdirSync(cwd, { recursive: true });
+            } else {
+                task = taskId ? await taskStore.getTask(taskId) : null;
+                if (taskId && !task) throw new Error(`Task not found: ${taskId}`);
+
+                project = task
+                    ? await taskStore.getProject(task.projectId)
+                    : projectId
+                      ? await taskStore.getProject(projectId)
+                      : null;
+                if (!project) throw new Error(`Project not found: ${task?.projectId ?? projectId}`);
+
+                resolvedProjectId = project.id;
+                cwd =
+                    cwdOverride ??
+                    (task?.worktree.enabled && task.worktree.path
+                        ? task.worktree.path
+                        : project.path);
             }
-            const editor = getEditorById(detectedEditors, editorId);
-            if (!editor) throw new Error(`Editor not found: ${editorId}`);
 
-            command = editor.command;
-            if (editor.extraArgs) args.push(...editor.extraArgs);
+            const settings =
+                type !== "editor" && type !== "shell" ? await settingsStore.get() : null;
+            effectiveMode = resolveEffectiveMode(opts, settings);
 
-            if (line && editor.lineFlag) {
-                const resolvedFlag = editor.lineFlag
-                    .replace("{line}", String(line))
-                    .replace("{file}", filePath);
+            // Enforce the four explicit worktree states (spec §1).
+            if (task && task.worktree.enabled && !task.worktree.path) {
+                if (task.worktree.setupError) {
+                    // Failed state: reject ALL agent launches (both CLI and SDK).
+                    // Non-agent sessions (`shell`, `editor`) remain available for inspection/recovery.
+                    if (isAgentType(type)) {
+                        throw new Error(task.worktree.setupError);
+                    }
+                } else if (effectiveMode === "sdk") {
+                    // Pending state: reject SDK launch until worktree is ready.
+                    throw new Error("Task worktree is still being prepared");
+                }
+            }
 
-                if (editor.lineFlag.includes("{file}")) {
-                    args.push(resolvedFlag);
+            if (callerCtx?.principal === "mobile") {
+                if (!isMobilePairingActive(callerCtx.mobileSessionId)) {
+                    throw new Error("Mobile session has been revoked");
+                }
+                if (!(await isOwnerActiveForMobile(spawnOwner))) {
+                    throw new Error("Owner is not accessible from mobile");
+                }
+            }
+
+            // Build effective agent options, account env, and system prompt.
+            let effectiveSystemPrompt = systemPrompt;
+            let effectiveAgentOptions: AgentLaunchOptions | undefined;
+            let accountHomeDir: string | undefined;
+            let accountName: string | null = null;
+            let accountSpawnEnv: Record<string, string> = {};
+            let command = "";
+            const args: string[] = [];
+            let specEnv: Record<string, string> | undefined;
+            let specInitialInput: string | undefined;
+            let shellSystemPrompt: string | undefined;
+
+            const newNativeSessionId = opts.resumeSession
+                ? undefined
+                : type === "claude"
+                  ? sessionId
+                  : type === "pi"
+                    ? newPiSessionPath(cwd)
+                    : undefined;
+
+            if (type === "editor") {
+                if (!editorId || !filePath) {
+                    throw new Error("editorId and filePath are required for editor sessions");
+                }
+                const editor = getEditorById(detectedEditors, editorId);
+                if (!editor) throw new Error(`Editor not found: ${editorId}`);
+
+                command = editor.command;
+                if (editor.extraArgs) args.push(...editor.extraArgs);
+
+                if (line && editor.lineFlag) {
+                    const resolvedFlag = editor.lineFlag
+                        .replace("{line}", String(line))
+                        .replace("{file}", filePath);
+
+                    if (editor.lineFlag.includes("{file}")) {
+                        args.push(resolvedFlag);
+                    } else {
+                        args.push(resolvedFlag, filePath);
+                    }
                 } else {
-                    args.push(resolvedFlag, filePath);
+                    args.push(filePath);
                 }
             } else {
-                args.push(filePath);
-            }
-        } else {
-            // Build effective system prompt for both shell and agent sessions
-            let effectiveSystemPrompt = systemPrompt;
-            let resolvedAgentOptions =
-                type === "claude" ? normalizeClaudeLaunchOptions(agentOptions) : agentOptions;
-            if (type !== "shell") {
-                // Persisted stores may still reference removed agent types; the
-                // compile-time union cannot protect against casts from JSON.
-                if (!isAgentType(type)) {
-                    throw new Error(`Unsupported agent type: ${String(type)}`);
-                }
-                // Merge user-configured defaults under any explicit per-run options.
-                const settings = await settingsStore.get();
-                const defaultAgentOptions = settingsToAgentOptions(type, settings);
-                const explicitAgentOptions =
-                    resolvedAgentOptions?.type === type ? resolvedAgentOptions : undefined;
-                resolvedAgentOptions = mergeAgentOptions(defaultAgentOptions, explicitAgentOptions);
-                if (resolvedAgentOptions.type === "pi") {
-                    resolvedAgentOptions = await normalizePiLaunchOptions(
-                        resolvedAgentOptions,
-                        {
-                            env: headlessAgentEnv("pi", resolvedAgentOptions, settings, project),
-                            cwd,
-                        },
-                        deps.discoverPiModels,
-                    );
-                } else if (resolvedAgentOptions.type === "codex") {
-                    resolvedAgentOptions = await normalizeCodexLaunchOptions(
-                        resolvedAgentOptions,
-                        explicitAgentOptions?.type === "codex" ? explicitAgentOptions : undefined,
-                        () => headlessAgentEnv("codex", resolvedAgentOptions, settings, project),
-                        deps.discoverCodexModels,
-                    );
-                }
-                effectiveAgentOptions = resolvedAgentOptions;
-                if (isAccountAgentType(type)) {
-                    if (opts.resumeSession) {
-                        // The home dir saved at launch wins, so a session still
-                        // resumes after its account was removed from settings.
-                        accountHomeDir = opts.resumeSession.agentHomeDir;
-                        accountSpawnEnv = accountEnv(
-                            type,
-                            resumeAccountOverride(type, accountHomeDir),
-                        );
+                let resolvedAgentOptions =
+                    type === "claude" ? normalizeClaudeLaunchOptions(agentOptions) : agentOptions;
+                if (type !== "shell") {
+                    if (!isAgentType(type)) {
+                        throw new Error(`Unsupported agent type: ${String(type)}`);
+                    }
+                    const currentSettings = settings ?? (await settingsStore.get());
+                    let explicitAgentOptions: AgentLaunchOptions | undefined;
+                    if (opts.resumeSession?.agentOptions) {
+                        // Resume restores saved effective agentOptions verbatim without
+                        // re-merging newer settingsToAgentOptions defaults over omitted fields,
+                        // while still running provider normalization (e.g. Pi xhigh).
+                        resolvedAgentOptions =
+                            type === "claude"
+                                ? normalizeClaudeLaunchOptions(opts.resumeSession.agentOptions)
+                                : opts.resumeSession.agentOptions;
+                        explicitAgentOptions =
+                            resolvedAgentOptions?.type === type ? resolvedAgentOptions : undefined;
                     } else {
-                        const account = resolveAgentAccount(
-                            type,
-                            resolvedAgentOptions,
-                            project,
-                            settings,
+                        const defaultAgentOptions = settingsToAgentOptions(type, currentSettings);
+                        explicitAgentOptions =
+                            resolvedAgentOptions?.type === type ? resolvedAgentOptions : undefined;
+                        resolvedAgentOptions = mergeAgentOptions(
+                            defaultAgentOptions,
+                            explicitAgentOptions,
                         );
-                        accountHomeDir = account.effectiveHomeDir;
-                        accountName = account.accountName;
-                        accountSpawnEnv = accountEnv(type, account.override);
+                    }
+                    if (resolvedAgentOptions?.type === "pi") {
+                        resolvedAgentOptions = await normalizePiLaunchOptions(
+                            resolvedAgentOptions,
+                            {
+                                env: headlessAgentEnv(
+                                    "pi",
+                                    resolvedAgentOptions,
+                                    currentSettings,
+                                    project,
+                                ),
+                                cwd,
+                            },
+                            deps.discoverPiModels,
+                        );
+                    } else if (!opts.resumeSession && resolvedAgentOptions?.type === "codex") {
+                        resolvedAgentOptions = await normalizeCodexLaunchOptions(
+                            resolvedAgentOptions,
+                            explicitAgentOptions?.type === "codex"
+                                ? explicitAgentOptions
+                                : undefined,
+                            () =>
+                                headlessAgentEnv(
+                                    "codex",
+                                    resolvedAgentOptions,
+                                    currentSettings,
+                                    project,
+                                ),
+                            deps.discoverCodexModels,
+                        );
+                    }
+                    effectiveAgentOptions = resolvedAgentOptions;
+                    if (isAccountAgentType(type)) {
+                        if (opts.resumeSession) {
+                            accountHomeDir = opts.resumeSession.agentHomeDir;
+                            accountSpawnEnv = accountEnv(
+                                type,
+                                resumeAccountOverride(type, accountHomeDir),
+                            );
+                        } else {
+                            const account = resolveAgentAccount(
+                                type,
+                                resolvedAgentOptions,
+                                project,
+                                currentSettings,
+                            );
+                            accountHomeDir = account.effectiveHomeDir;
+                            accountName = account.accountName;
+                            accountSpawnEnv = accountEnv(type, account.override);
+                        }
+                    }
+                    if (isAutonomousAgent(resolvedAgentOptions, type)) {
+                        effectiveSystemPrompt = effectiveSystemPrompt
+                            ? `${effectiveSystemPrompt}\n\n${PROMPT_AUTONOMOUS}`
+                            : PROMPT_AUTONOMOUS;
                     }
                 }
-                if (isAutonomousAgent(resolvedAgentOptions, type)) {
-                    effectiveSystemPrompt = effectiveSystemPrompt
-                        ? `${effectiveSystemPrompt}\n\n${PROMPT_AUTONOMOUS}`
-                        : PROMPT_AUTONOMOUS;
-                }
-            }
-            if (project && (project.prompt || project.linkedProjects?.length)) {
-                const resolvedProjects: Record<string, { name: string; path: string }> = {};
-                for (const link of project.linkedProjects ?? []) {
-                    const linked = await taskStore.getProject(link.projectId);
-                    if (linked) {
-                        resolvedProjects[link.projectId] = {
-                            name: linked.name,
-                            path: linked.path,
-                        };
+                if (project && (project.prompt || project.linkedProjects?.length)) {
+                    const resolvedProjects: Record<string, { name: string; path: string }> = {};
+                    for (const link of project.linkedProjects ?? []) {
+                        const linked = await taskStore.getProject(link.projectId);
+                        if (linked) {
+                            resolvedProjects[link.projectId] = {
+                                name: linked.name,
+                                path: linked.path,
+                            };
+                        }
+                    }
+                    const projectBlock = buildProjectContextBlock({
+                        prompt: project.prompt,
+                        linkedProjects: project.linkedProjects,
+                        resolvedProjects,
+                    });
+                    if (projectBlock) {
+                        effectiveSystemPrompt = effectiveSystemPrompt
+                            ? `${effectiveSystemPrompt}\n\n${projectBlock}`
+                            : projectBlock;
                     }
                 }
-                const projectBlock = buildProjectContextBlock({
-                    prompt: project.prompt,
-                    linkedProjects: project.linkedProjects,
-                    resolvedProjects,
-                });
-                if (projectBlock) {
-                    effectiveSystemPrompt = effectiveSystemPrompt
-                        ? `${effectiveSystemPrompt}\n\n${projectBlock}`
-                        : projectBlock;
+
+                if (type === "shell") {
+                    if (!shell) throw new Error("shell path is required for shell sessions");
+                    command = shell;
+                    const basePrompt = buildSystemPrompt(!task, !!flow);
+                    shellSystemPrompt = effectiveSystemPrompt
+                        ? `${basePrompt}\n\n${effectiveSystemPrompt}`
+                        : basePrompt;
+                } else if (effectiveMode === "cli") {
+                    const skillPath = await ensureInternalAgentSkillFile(config.agentSkillsDir);
+                    const spec = buildAgentLaunchSpec(
+                        type,
+                        prompt,
+                        skillPath,
+                        resolvedAgentOptions,
+                        effectiveSystemPrompt,
+                        !task,
+                        !!flow,
+                        opts.resumeSession
+                            ? { mode: "resume", id: opts.resumeSession.nativeSessionId }
+                            : { mode: "new", id: newNativeSessionId },
+                    );
+                    if (spec.instructionFile) {
+                        mkdirSync(dirname(spec.instructionFile.path), { recursive: true });
+                        await writeFileAtomic(
+                            spec.instructionFile.path,
+                            spec.instructionFile.content,
+                        );
+                    }
+                    command = spec.command;
+                    if (opts.sessionName && type === "claude") {
+                        args.push("--name", opts.sessionName);
+                    }
+                    if (opts.remoteControl && type === "claude") {
+                        args.push("--remote-control");
+                    }
+                    args.push(...spec.args);
+                    specEnv = spec.env;
+                    specInitialInput = spec.initialInput;
                 }
             }
 
-            if (type === "shell") {
-                if (!shell) throw new Error("shell path is required for shell sessions");
-                command = shell;
-                // Assemble full system prompt and expose via env var
-                const basePrompt = buildSystemPrompt(!task, !!flow);
-                shellSystemPrompt = effectiveSystemPrompt
+            if (effectiveMode === "sdk") {
+                if (!supportsSdkMode(type)) {
+                    throw new Error(`SDK mode is not supported for agent type: ${type}`);
+                }
+                if (!sdkSessionManager) {
+                    throw new Error("SDK session manager is not configured");
+                }
+                const driver = sdkSessionManager.getDriver(type);
+                if (!driver) {
+                    throw new Error(`No SDK driver registered for agent type: ${type}`);
+                }
+
+                const manager = sdkSessionManager;
+                const sdkAgentType: SdkAgentType = type;
+                const generation = crypto.randomUUID();
+                const ownerId = ownerIdOf(spawnOwner);
+                const ownerNow = (): SessionOwner => owners.get(sessionId) ?? spawnOwner;
+
+                manager.beginSessionLaunch(sessionId, {
+                    mobileSessionId:
+                        callerCtx?.principal === "mobile" ? callerCtx.mobileSessionId : undefined,
+                });
+                sdkLaunchRegistered = true;
+
+                if (opts.resumeSession) {
+                    priorInterruptedRefs.set(sessionId, {
+                        ref: { ...opts.resumeSession },
+                        ownerKey: targetOwnerKey,
+                    });
+                }
+
+                const skillPath = await ensureInternalAgentSkillFile(config.agentSkillsDir);
+                const basePrompt = buildSystemPrompt(!task, false, true, { sdkMode: true });
+                const fullSystemPrompt = effectiveSystemPrompt
                     ? `${basePrompt}\n\n${effectiveSystemPrompt}`
                     : basePrompt;
-            } else {
-                const skillPath = await ensureInternalAgentSkillFile(config.agentSkillsDir);
-                const spec = buildAgentLaunchSpec(
-                    type,
-                    prompt,
-                    skillPath,
-                    resolvedAgentOptions,
-                    effectiveSystemPrompt,
-                    !task,
-                    !!flow,
-                    opts.resumeSession
-                        ? { mode: "resume", id: opts.resumeSession.nativeSessionId }
-                        : { mode: "new", id: newNativeSessionId },
-                );
-                if (spec.instructionFile) {
-                    mkdirSync(dirname(spec.instructionFile.path), { recursive: true });
-                    await writeFileAtomic(spec.instructionFile.path, spec.instructionFile.content);
+
+                const priorRecords = opts.resumeSession
+                    ? await taskStore.readSdkSessionEvents(ownerId, sessionId)
+                    : [];
+
+                if (inFlight.cancelled || isAnyTargetRemoving() || !acceptingLaunches) {
+                    throw new Error("Session launch was cancelled");
                 }
-                command = spec.command;
-                if (opts.sessionName && type === "claude") {
-                    args.push("--name", opts.sessionName);
+
+                // Atomically re-checks associated mobile pairings right before minting.
+                const scopedAgentToken = manager.mintAgentToken(sessionId, generation);
+
+                const sdkEnv: Record<string, string> = {
+                    PATH: buildShellPath(),
+                    TASKFLOW_API_URL: backendHttpOrigin(getPort()),
+                    TASKFLOW_API_TOKEN: scopedAgentToken,
+                    TASKFLOW_SESSION_ID: sessionId,
+                    ...accountSpawnEnv,
+                };
+                if (task) sdkEnv.TASKFLOW_TASK_ID = task.id;
+                if (project) sdkEnv.TASKFLOW_PROJECT_ID = project.id;
+
+                if (!opts.internal && !opts.trayExclude) {
+                    trayStateTracker.registerSession(sessionId, type);
                 }
-                if (opts.remoteControl && type === "claude") {
-                    args.push("--remote-control");
-                }
-                args.push(...spec.args);
-                specEnv = spec.env;
-                specInitialInput = spec.initialInput;
-            }
-        }
 
-        const taskflowEnv: Record<string, string> = {
-            // Not `localhost`: the backend may be bound to `::1`, which `localhost`
-            // does not reach on a host that resolves the name to IPv4 only.
-            TASKFLOW_API_URL: backendHttpOrigin(getPort()),
-            TASKFLOW_API_TOKEN: apiToken,
-            TASKFLOW_SESSION_ID: sessionId,
-        };
-        if (task) taskflowEnv.TASKFLOW_TASK_ID = task.id;
-        if (project) taskflowEnv.TASKFLOW_PROJECT_ID = project.id;
-        if (flow) {
-            taskflowEnv.TASKFLOW_FLOW_ID = flow.flowId;
-            taskflowEnv.TASKFLOW_ACTION_ENTRY_ID = flow.actionEntryId;
-        }
-        if (shellSystemPrompt) {
-            taskflowEnv.TASKFLOW_SYSTEM_PROMPT = shellSystemPrompt;
-        }
+                const launch = {
+                    sessionId,
+                    generation,
+                    ownerKey: targetOwnerKey,
+                    published: false,
+                    exitedBeforePublish: false,
+                    aborted: false,
+                };
 
-        if (!opts.internal && !opts.trayExclude) {
-            trayStateTracker.registerSession(sessionId, type);
-        }
+                let liveRegistration: ReturnType<SdkSessionManager["registerLiveSession"]> | null =
+                    null;
+                const earlyEvents: SdkStreamEvent[] = [];
+                let capturedNativeSessionId: string | undefined =
+                    opts.resumeSession?.nativeSessionId ?? newNativeSessionId;
+                let capturedPid: number | undefined;
+                let capturedPidStartedAt: string | undefined;
 
-        const ownerId = master ? "master" : (task?.id ?? resolvedProjectId);
-        const priorHistory = opts.resumeSession
-            ? await taskStore.getSessionHistory(ownerId, sessionId)
-            : { data: "", lastSequence: 0 };
+                const startAbort = new AbortController();
+                const unsubscribeCancel = inFlight.onCancel?.(() => {
+                    launch.aborted = true;
+                    startAbort.abort();
+                });
 
-        let appendErrorLogged = false;
-        const needsNativeDiscovery =
-            !opts.resumeSession && isAgentType(type) && newNativeSessionId === undefined;
-        const acquiredNativeLaunchLock = needsNativeDiscovery
-            ? await nativeSessionDiscovery.acquire(type, accountHomeDir)
-            : null;
-        let nativeLaunchLockReleased = false;
-        const releaseNativeLaunchLock = acquiredNativeLaunchLock
-            ? async () => {
-                  if (nativeLaunchLockReleased) return;
-                  nativeLaunchLockReleased = true;
-                  await acquiredNativeLaunchLock();
-              }
-            : null;
-        let nativeSessionBaseline = new Set<string>();
-        try {
-            if (needsNativeDiscovery) {
-                nativeSessionBaseline = await nativeSessionDiscovery.capture(
-                    type,
-                    cwd,
-                    accountHomeDir,
-                );
-            }
-        } catch (error) {
-            await releaseNativeLaunchLock?.();
-            throw error;
-        }
-        const nativeDiscoveryStartedAt = Date.now();
-        const spawnOwner: SessionOwner = normalizeOwner(
-            master
-                ? { master: true }
-                : task
-                  ? { taskId: task.id }
-                  : { projectId: resolvedProjectId },
-        );
-        const ownerNow = (): SessionOwner => owners.get(sessionId) ?? spawnOwner;
-
-        try {
-            ptyManager.spawn({
-                id: sessionId,
-                command,
-                args,
-                cwd,
-                env: { ...taskflowEnv, ...specEnv, ...accountSpawnEnv },
-                initialInput: specInitialInput,
-                ...(opts.resumeSession && {
-                    initialOutput: priorHistory.data,
-                    startSequence: priorHistory.lastSequence,
-                }),
-                cols,
-                rows,
-                onData: (data, sequence) => {
-                    void sessionQueue
-                        .run(sessionId, () =>
-                            taskStore.appendSessionOutput(
-                                ownerIdOf(ownerNow()),
-                                sessionId,
-                                sequence,
-                                data,
-                            ),
-                        )
-                        .catch((err: unknown) => {
-                            if (!appendErrorLogged) {
-                                appendErrorLogged = true;
-                                console.error(
-                                    `[session] Failed to persist output for session ${sessionId}:`,
-                                    err,
-                                );
-                            }
-                        });
-                    trayStateTracker.markSessionActivity(sessionId);
-                    opts.onSessionData?.(sessionId);
-                    broadcast(
+                let handle: SdkDriverHandle;
+                try {
+                    const startPromise = driver.start(
                         {
-                            type: MSG.TERMINAL_OUTPUT,
-                            payload: { sessionId, data, sequence },
+                            sessionId,
+                            agentType: sdkAgentType,
+                            cwd,
+                            env: sdkEnv,
+                            agentOptions: effectiveAgentOptions,
+                            accountHomeDir,
+                            systemPrompt: fullSystemPrompt,
+                            skillPath,
+                            resumeNativeSessionId: opts.resumeSession?.nativeSessionId,
+                            initialNativeSessionId: newNativeSessionId,
+                            signal: startAbort.signal,
                         },
-                        { dropOnBackpressure: true },
+                        {
+                            onEvent(event) {
+                                if (launch.aborted) return;
+                                // Keep startup events buffered until publication commits so a
+                                // pre-publish exit or rollback leaves durable `.sdk.jsonl` unchanged.
+                                if (launch.published && liveRegistration) {
+                                    liveRegistration.onEvent(event);
+                                } else {
+                                    earlyEvents.push(event);
+                                }
+                            },
+                            onNativeSessionId(nativeId) {
+                                capturedNativeSessionId = nativeId;
+                                void sessionQueue
+                                    .run(sessionId, async () => {
+                                        if (
+                                            launch.aborted ||
+                                            !isPublishedGeneration(sessionId, launch.generation)
+                                        ) {
+                                            return;
+                                        }
+                                        await patchOwnedSessionRef(ownerNow(), sessionId, {
+                                            nativeSessionId: nativeId,
+                                        });
+                                    })
+                                    .catch((err: unknown) => {
+                                        console.error(
+                                            `[sdk] Failed to persist nativeSessionId for ${sessionId}:`,
+                                            err,
+                                        );
+                                    });
+                            },
+                            onChildPid(pid, startedAt) {
+                                capturedPid = pid;
+                                capturedPidStartedAt = startedAt ?? new Date().toISOString();
+                                if (launch.aborted || startAbort.signal.aborted) {
+                                    void manager.forceStopPid(pid, capturedPidStartedAt);
+                                    return;
+                                }
+                                liveRegistration?.onChildPid(pid, capturedPidStartedAt);
+                            },
+                            onExit(exitCode) {
+                                // Synchronously mark pre-publish exit BEFORE enqueueing cleanup.
+                                if (!launch.published) {
+                                    launch.exitedBeforePublish = true;
+                                }
+                                // Scope exit cleanup to this launch's generation so a delayed
+                                // exit from an aborted launch never tears down a replacement.
+                                manager.handleNaturalExit(sessionId, launch.generation);
+                                if (preservingSessionsForShutdown) {
+                                    void sessionQueue.run(sessionId, async () => {
+                                        if (!isPublishedGeneration(sessionId, launch.generation)) {
+                                            return;
+                                        }
+                                        owners.delete(sessionId);
+                                        publishedLiveGenerations.delete(sessionId);
+                                    });
+                                    return;
+                                }
+                                void sessionQueue
+                                    .run(sessionId, async () => {
+                                        // Must re-check inside queued closure so an aborted or
+                                        // pre-publish exit never deletes a rolled-back interrupted ref or .sdk.jsonl.
+                                        if (
+                                            launch.aborted ||
+                                            !isPublishedGeneration(sessionId, launch.generation)
+                                        ) {
+                                            return;
+                                        }
+                                        const owner = ownerNow();
+                                        owners.delete(sessionId);
+                                        publishedLiveGenerations.delete(sessionId);
+                                        if (!opts.internal) {
+                                            await removeSessionFromOwner(sessionId, owner);
+                                        }
+                                        await taskStore.deleteSessionHistory(
+                                            ownerIdOf(owner),
+                                            sessionId,
+                                        );
+                                    })
+                                    .catch((err: unknown) => {
+                                        console.error(
+                                            `[sdk] Failed to clean up exited session ${sessionId}:`,
+                                            err,
+                                        );
+                                    });
+                                if (launch.published && !opts.internal) {
+                                    trayStateTracker.clearSession(sessionId);
+                                    broadcast({
+                                        type: MSG.SESSION_EXITED,
+                                        payload: { sessionId, exitCode },
+                                    });
+                                    onSessionExited?.(sessionId, exitCode);
+                                }
+                            },
+                        },
                     );
-                },
-                onExit: (exitCode) => {
-                    if (preservingSessionsForShutdown) {
-                        // The PTY flushed its last output just before this
-                        // callback, and those appends are still queued. They
-                        // must read the current owner, so deregister behind them.
-                        void sessionQueue.run(sessionId, async () => {
-                            owners.delete(sessionId);
-                        });
-                        return;
+
+                    const abortPromise = new Promise<never>((_, reject) => {
+                        const onAbort = () => {
+                            reject(new Error("Session launch was cancelled"));
+                        };
+                        if (startAbort.signal.aborted) {
+                            onAbort();
+                        } else {
+                            startAbort.signal.addEventListener("abort", onAbort, { once: true });
+                        }
+                    });
+
+                    let obtainedHandle: SdkDriverHandle | null = null;
+                    try {
+                        handle = await Promise.race([startPromise, abortPromise]);
+                        obtainedHandle = handle;
+                    } catch (err) {
+                        launch.aborted = true;
+                        if (!obtainedHandle) {
+                            // Always dispose any handle resolved by the losing startPromise,
+                            // even if it settled in the same turn as cancellation.
+                            void startPromise.then(
+                                (lateHandle) => lateHandle.close().catch(() => undefined),
+                                () => undefined,
+                            );
+                        }
+                        if (capturedPid !== undefined && capturedPid > 0) {
+                            await manager.forceStopPid(capturedPid, capturedPidStartedAt);
+                        }
+                        throw err;
                     }
-                    // The owner may already have dropped this session (archive
-                    // clears the list before closing PTYs; internal sessions are
-                    // never registered), so removeSessionFromOwner alone would
-                    // leave the log behind. Delete it by the owner id we know.
-                    void sessionQueue
-                        .run(sessionId, async () => {
-                            const owner = ownerNow();
-                            owners.delete(sessionId);
-                            if (!opts.internal) await removeSessionFromOwner(sessionId, owner);
-                            await taskStore.deleteSessionHistory(ownerIdOf(owner), sessionId);
+                } catch (error) {
+                    earlyEvents.length = 0;
+                    priorInterruptedRefs.delete(sessionId);
+                    trayStateTracker.clearSession(sessionId);
+                    manager.endSessionLaunch(sessionId, { cleanupToken: true });
+                    throw error;
+                } finally {
+                    unsubscribeCancel?.();
+                }
+
+                liveRegistration = manager.registerLiveSession({
+                    sessionId,
+                    agentType: sdkAgentType,
+                    generation: launch.generation,
+                    handle,
+                    initialRecords: priorRecords,
+                    childPid: capturedPid,
+                    childStartedAt: capturedPidStartedAt,
+                    requirePublish: true,
+                });
+
+                // Publication step (non-reentrant: disk write + rollback inside sessionQueue,
+                // driver teardown outside sessionQueue).
+                const sessionRef: SessionRef = {
+                    id: sessionId,
+                    type,
+                    mode: "sdk",
+                    generation: launch.generation,
+                    label:
+                        opts.label ??
+                        opts.resumeSession?.label ??
+                        getDefaultSessionLabel(type, accountName),
+                    createdAt: opts.resumeSession?.createdAt ?? new Date().toISOString(),
+                    instance: config.instanceId,
+                    bootId: config.bootId,
+                    state: "live",
+                    cwd,
+                    ...(effectiveAgentOptions && { agentOptions: effectiveAgentOptions }),
+                    ...(accountHomeDir && { agentHomeDir: accountHomeDir }),
+                    ...(capturedNativeSessionId && { nativeSessionId: capturedNativeSessionId }),
+                    ...(opts.trayExclude && { trayExclude: true }),
+                };
+
+                const checkPreOrPostPublishInvalidReason = async (): Promise<string | null> => {
+                    if (launch.exitedBeforePublish) {
+                        return "SDK driver exited before session was published";
+                    }
+                    if (inFlight.cancelled || !acceptingLaunches || manager.isClosing(sessionId)) {
+                        return "Session launch was cancelled";
+                    }
+                    if (isAnyTargetRemoving()) {
+                        return "Owner is being removed";
+                    }
+                    if (opts.resumeSession && !resumingSessionIds.has(sessionId)) {
+                        return "Session resume reservation was invalidated";
+                    }
+                    if (callerCtx?.principal === "mobile") {
+                        if (!isMobilePairingActive(callerCtx.mobileSessionId)) {
+                            return "Mobile session was revoked during launch";
+                        }
+                        if (!(await isOwnerActiveForMobile(spawnOwner))) {
+                            return "Owner is no longer accessible from mobile";
+                        }
+                    }
+                    return null;
+                };
+
+                const checkSyncPostWriteInvalidReason = (): string | null => {
+                    if (launch.exitedBeforePublish) {
+                        return "SDK driver exited before session was published";
+                    }
+                    if (inFlight.cancelled || !acceptingLaunches || manager.isClosing(sessionId)) {
+                        return "Session launch was cancelled";
+                    }
+                    if (isAnyTargetRemoving()) {
+                        return "Owner is being removed";
+                    }
+                    if (
+                        callerCtx?.principal === "mobile" &&
+                        !isMobilePairingActive(callerCtx.mobileSessionId)
+                    ) {
+                        return "Mobile session was revoked during launch";
+                    }
+                    return null;
+                };
+
+                const rollbackPersistedRef = async (): Promise<void> => {
+                    if (opts.resumeSession) {
+                        const originalRef = opts.resumeSession;
+                        if (master) {
+                            await taskStore.updateMasterSession(sessionId, originalRef);
+                        } else {
+                            await updateOwnerSessions(spawnOwner, (sessions) =>
+                                sessions.map((s) => (s.id === sessionId ? originalRef : s)),
+                            );
+                        }
+                    } else {
+                        if (master) {
+                            await taskStore.removeMasterSession(sessionId);
+                        } else {
+                            await updateOwnerSessions(spawnOwner, (sessions) =>
+                                sessions.filter((s) => s.id !== sessionId),
+                            );
+                        }
+                    }
+                };
+
+                let publishResult: { ok: true } | { ok: false; reason: string };
+                try {
+                    publishResult = await sessionQueue.run(
+                        sessionId,
+                        async (): Promise<{ ok: true } | { ok: false; reason: string }> => {
+                            const preReason = await checkPreOrPostPublishInvalidReason();
+                            if (preReason) {
+                                launch.aborted = true;
+                                priorInterruptedRefs.delete(sessionId);
+                                startingOwners.delete(sessionId);
+                                return { ok: false, reason: preReason };
+                            }
+
+                            // Write tentative live ref (still hidden by generation gate until published!).
+                            let wroteRef = false;
+                            try {
+                                const requireResumedRef = (sessions: SessionRef[]): void => {
+                                    if (!sessions.some((s) => s.id === sessionId)) {
+                                        throw new Error("Session was closed while it was resuming");
+                                    }
+                                };
+                                const withResumedRef = (sessions: SessionRef[]): SessionRef[] => {
+                                    requireResumedRef(sessions);
+                                    return sessions.map((s) =>
+                                        s.id === sessionId ? sessionRef : s,
+                                    );
+                                };
+
+                                if (master) {
+                                    if (opts.resumeSession) {
+                                        requireResumedRef(taskStore.getMasterSessions());
+                                        await taskStore.updateMasterSession(sessionId, sessionRef);
+                                    } else {
+                                        await taskStore.addMasterSession(sessionRef);
+                                    }
+                                } else if (task) {
+                                    await taskStore.updateTask(task.id, (currentTask) => ({
+                                        sessions: opts.resumeSession
+                                            ? withResumedRef(currentTask.sessions)
+                                            : [...currentTask.sessions, sessionRef],
+                                    }));
+                                } else {
+                                    await taskStore.updateProject(
+                                        resolvedProjectId,
+                                        (currentProject) => ({
+                                            sessions: opts.resumeSession
+                                                ? withResumedRef(currentProject.sessions)
+                                                : [...currentProject.sessions, sessionRef],
+                                        }),
+                                    );
+                                }
+                                wroteRef = true;
+                            } catch (error) {
+                                launch.aborted = true;
+                                priorInterruptedRefs.delete(sessionId);
+                                startingOwners.delete(sessionId);
+                                return {
+                                    ok: false,
+                                    reason: error instanceof Error ? error.message : String(error),
+                                };
+                            }
+
+                            // Immediately re-check synchronously after owner write resolves BEFORE marking published.
+                            const postReason = checkSyncPostWriteInvalidReason();
+                            if (postReason) {
+                                launch.aborted = true;
+                                if (wroteRef) {
+                                    await rollbackPersistedRef().catch((err: unknown) => {
+                                        console.error(
+                                            `[sdk] Failed to roll back unpublished ref ${sessionId}:`,
+                                            err,
+                                        );
+                                    });
+                                }
+                                priorInterruptedRefs.delete(sessionId);
+                                startingOwners.delete(sessionId);
+                                return { ok: false, reason: postReason };
+                            }
+
+                            // Commit publication atomically.
+                            launch.published = true;
+                            liveRegistration.markPublished();
+                            publishedLiveGenerations.set(sessionId, {
+                                generation: launch.generation,
+                                ownerKey: targetOwnerKey,
+                            });
+                            owners.set(sessionId, spawnOwner);
+                            startingOwners.delete(sessionId);
+                            priorInterruptedRefs.delete(sessionId);
+                            inFlight.settledSessionId = sessionId;
+
+                            for (const ev of earlyEvents.splice(0)) {
+                                liveRegistration.onEvent(ev);
+                            }
+
+                            await broadcastOwner(spawnOwner);
+                            broadcast({
+                                type: MSG.SESSION_STATUS,
+                                payload: {
+                                    sessionId,
+                                    status: manager.getGlobalSessionStatus(sessionId),
+                                    mode: "sdk",
+                                },
+                            });
+                            return { ok: true };
+                        },
+                    );
+                } catch (error) {
+                    launch.aborted = true;
+                    priorInterruptedRefs.delete(sessionId);
+                    startingOwners.delete(sessionId);
+                    publishResult = {
+                        ok: false,
+                        reason: error instanceof Error ? error.message : String(error),
+                    };
+                }
+
+                if (!publishResult.ok) {
+                    earlyEvents.length = 0;
+                    // Outside sessionQueue: tear down driver and drain writes without self-deadlock.
+                    await manager.stopSession(sessionId);
+                    trayStateTracker.clearSession(sessionId);
+                    throw new Error(publishResult.reason);
+                }
+
+                // End launch tracking as soon as the session is published so owner removal
+                // and shutdown can close the driver immediately instead of waiting on a
+                // long-running or approval-blocked initial turn.
+                if (ownsInFlightRegistration) {
+                    ownsInFlightRegistration = false;
+                    unregisterInFlightLaunch(inFlight);
+                }
+
+                if (project?.hidden && isAgentType(type)) {
+                    try {
+                        const updatedProject = await taskStore.updateProject(project.id, {
+                            hidden: false,
+                        });
+                        broadcast({
+                            type: MSG.PROJECT_UPDATED,
+                            payload: filterProjectSessions(updatedProject, config.instanceId),
+                        });
+                    } catch (err) {
+                        console.error(
+                            `[sdk] Failed to unhide project ${project.id} after publishing session ${sessionId}:`,
+                            err,
+                        );
+                    }
+                }
+
+                if (prompt && !opts.resumeSession) {
+                    void manager
+                        .sendPrompt(sessionId, prompt, callerCtx, {
+                            skipAsyncEligibilityCheck: true,
                         })
                         .catch((err: unknown) => {
                             console.error(
-                                `[session] Failed to clean up exited session ${sessionId}:`,
+                                `[sdk] Initial prompt failed for session ${sessionId}:`,
                                 err,
                             );
+                            manager.reportSessionError(
+                                sessionId,
+                                err instanceof Error ? err.message : String(err),
+                            );
                         });
-                    if (!opts.internal) {
-                        trayStateTracker.clearSession(sessionId);
-                        broadcast({
-                            type: MSG.SESSION_EXITED,
-                            payload: { sessionId, exitCode },
-                        });
-                    }
-                    onSessionExited?.(sessionId, exitCode);
-                },
-            });
-        } catch (error) {
-            await releaseNativeLaunchLock?.();
-            throw error;
-        }
+                }
 
-        try {
-            if (!opts.internal) {
-                // Queued before the PTY can queue its exit cleanup or a client its
-                // close, so both find the ref this saves instead of racing it.
-                await sessionQueue.run(sessionId, async () => {
-                    const sessionRef: SessionRef = {
-                        id: sessionId,
-                        type,
-                        label:
-                            opts.label ??
-                            opts.resumeSession?.label ??
-                            getDefaultSessionLabel(type, accountName),
-                        createdAt: opts.resumeSession?.createdAt ?? new Date().toISOString(),
-                        instance: config.instanceId,
-                        bootId: config.bootId,
-                        state: "live",
-                        cwd,
-                        ...(type === "shell" && shell && { shell: shellName(shell) }),
-                        ...(effectiveAgentOptions && { agentOptions: effectiveAgentOptions }),
-                        ...(accountHomeDir && { agentHomeDir: accountHomeDir }),
-                        ...(opts.resumeSession?.nativeSessionId
-                            ? { nativeSessionId: opts.resumeSession.nativeSessionId }
-                            : newNativeSessionId
-                              ? { nativeSessionId: newNativeSessionId }
-                              : {}),
-                        ...(flow && { flow }),
-                        ...(opts.trayExclude && { trayExclude: true }),
-                        ...(opts.remoteControl && type === "claude" && { remoteControl: true }),
-                    };
-                    // A client may close an interrupted session while it resumes.
-                    const requireResumedRef = (sessions: SessionRef[]): void => {
-                        if (!sessions.some((session) => session.id === sessionId)) {
-                            throw new Error("Session was closed while it was resuming");
-                        }
-                    };
-                    const withResumedRef = (sessions: SessionRef[]): SessionRef[] => {
-                        requireResumedRef(sessions);
-                        return sessions.map((session) =>
-                            session.id === sessionId ? sessionRef : session,
-                        );
-                    };
-                    if (master) {
-                        if (opts.resumeSession) {
-                            requireResumedRef(taskStore.getMasterSessions());
-                            await taskStore.updateMasterSession(sessionId, sessionRef);
-                        } else {
-                            await taskStore.addMasterSession(sessionRef);
-                        }
-                        broadcast({
-                            type: MSG.MASTER_SESSIONS_LIST,
-                            payload: { sessions: taskStore.getMasterSessions() },
-                        });
-                    } else if (task) {
-                        await taskStore.updateTask(task.id, (currentTask) => ({
-                            sessions: opts.resumeSession
-                                ? withResumedRef(currentTask.sessions)
-                                : [...currentTask.sessions, sessionRef],
-                        }));
-                        const updatedTask = await taskStore.getTask(task.id);
-                        if (updatedTask) {
-                            broadcast({
-                                type: MSG.TASK_UPDATED,
-                                payload: filterTaskSessions(updatedTask, config.instanceId),
-                            });
-                        }
-                    } else {
-                        await taskStore.updateProject(resolvedProjectId, (currentProject) => ({
-                            sessions: opts.resumeSession
-                                ? withResumedRef(currentProject.sessions)
-                                : [...currentProject.sessions, sessionRef],
-                        }));
-                        const updatedProject = await taskStore.getProject(resolvedProjectId);
-                        if (updatedProject) {
-                            broadcast({
-                                type: MSG.PROJECT_UPDATED,
-                                payload: filterProjectSessions(updatedProject, config.instanceId),
-                            });
-                        }
-                    }
-
-                    if (type !== "shell" && type !== "editor") {
-                        broadcast({
-                            type: MSG.SESSION_STATUS,
-                            payload: { sessionId, status: "initializing" },
-                        });
-                    }
-
-                    // Registered only once the ref is persisted: a move must never copy
-                    // the ref of a session that is still being created or resumed.
-                    if (ptyManager.has(sessionId)) owners.set(sessionId, spawnOwner);
-                });
+                return { sessionId, mode: "sdk" };
             }
-            // Automated agents also need to bring their project back into the
-            // sidebar, including scheduled sessions that have no visible tab.
-            if (project?.hidden && isAgentType(type)) {
-                const updatedProject = await taskStore.updateProject(project.id, { hidden: false });
-                broadcast({
-                    type: MSG.PROJECT_UPDATED,
-                    payload: filterProjectSessions(updatedProject, config.instanceId),
-                });
-            }
-        } catch (error) {
-            // The owner or the resumed ref went away while the agent was starting
-            // (the task was deleted or archived, or the session closed): nothing
-            // will ever list or close this PTY.
-            ptyManager.close(sessionId);
-            await releaseNativeLaunchLock?.();
-            throw error;
-        }
 
-        if (needsNativeDiscovery && releaseNativeLaunchLock) {
-            void nativeSessionDiscovery
-                .discover(
-                    type,
-                    cwd,
-                    nativeSessionBaseline,
-                    nativeDiscoveryStartedAt,
-                    accountHomeDir,
-                )
-                .then(async (nativeSessionId) => {
-                    // Identified: free the launch lock before queueing behind a move.
-                    await releaseNativeLaunchLock();
-                    if (!nativeSessionId) return;
-                    await sessionQueue.run(sessionId, async () => {
-                        if (!ptyManager.has(sessionId)) return;
-                        await patchOwnedSessionRef(ownerNow(), sessionId, { nativeSessionId });
+            // --- CLI (PTY) launch path ---
+            const taskflowEnv: Record<string, string> = {
+                TASKFLOW_API_URL: backendHttpOrigin(getPort()),
+                TASKFLOW_API_TOKEN: apiToken,
+                TASKFLOW_SESSION_ID: sessionId,
+            };
+            if (task) taskflowEnv.TASKFLOW_TASK_ID = task.id;
+            if (project) taskflowEnv.TASKFLOW_PROJECT_ID = project.id;
+            if (flow) {
+                taskflowEnv.TASKFLOW_FLOW_ID = flow.flowId;
+                taskflowEnv.TASKFLOW_ACTION_ENTRY_ID = flow.actionEntryId;
+            }
+            if (shellSystemPrompt) {
+                taskflowEnv.TASKFLOW_SYSTEM_PROMPT = shellSystemPrompt;
+            }
+
+            if (!opts.internal && !opts.trayExclude) {
+                trayStateTracker.registerSession(sessionId, type);
+            }
+
+            const ownerId = master ? "master" : (task?.id ?? resolvedProjectId);
+            const priorHistory = opts.resumeSession
+                ? await taskStore.getSessionHistory(ownerId, sessionId)
+                : { data: "", lastSequence: 0 };
+
+            let appendErrorLogged = false;
+            const needsNativeDiscovery =
+                !opts.resumeSession && isAgentType(type) && newNativeSessionId === undefined;
+            let acquiredNativeLaunchLock: (() => Promise<void>) | null = null;
+            if (needsNativeDiscovery) {
+                if (inFlight.cancelled || isAnyTargetRemoving() || !acceptingLaunches) {
+                    throw new Error("Session launch was cancelled");
+                }
+                // Make native-session lock waits cancellation-aware so graceful shutdown
+                // or owner removal does not wait up to 15s for another launch's discovery.
+                const acquirePromise = nativeSessionDiscovery.acquire(type, accountHomeDir);
+                let unsubAcquireCancel: (() => void) | undefined;
+                const cancelWait = new Promise<never>((_, reject) => {
+                    unsubAcquireCancel = inFlight.onCancel?.(() => {
+                        reject(new Error("Session launch was cancelled"));
                     });
-                })
-                .catch((error: unknown) => {
-                    console.error(
-                        `[session] Failed to identify native ${type} session ${sessionId}:`,
-                        error,
-                    );
-                })
-                .finally(() => {
-                    void releaseNativeLaunchLock();
                 });
-        }
+                let acquired = false;
+                try {
+                    acquiredNativeLaunchLock = await Promise.race([acquirePromise, cancelWait]);
+                    acquired = true;
+                } catch (err) {
+                    if (!acquired) {
+                        void acquirePromise.then(
+                            (release) => release().catch(() => undefined),
+                            () => undefined,
+                        );
+                    }
+                    throw err;
+                } finally {
+                    unsubAcquireCancel?.();
+                }
+            }
+            let nativeLaunchLockReleased = false;
+            const releaseNativeLaunchLock = acquiredNativeLaunchLock
+                ? async () => {
+                      if (nativeLaunchLockReleased) return;
+                      nativeLaunchLockReleased = true;
+                      await acquiredNativeLaunchLock();
+                  }
+                : null;
+            let nativeSessionBaseline = new Set<string>();
+            try {
+                if (needsNativeDiscovery) {
+                    nativeSessionBaseline = await nativeSessionDiscovery.capture(
+                        type,
+                        cwd,
+                        accountHomeDir,
+                    );
+                }
+            } catch (error) {
+                await releaseNativeLaunchLock?.();
+                throw error;
+            }
 
-        return sessionId;
+            if (inFlight.cancelled || isAnyTargetRemoving() || !acceptingLaunches) {
+                await releaseNativeLaunchLock?.();
+                throw new Error("Session launch was cancelled");
+            }
+
+            const nativeDiscoveryStartedAt = Date.now();
+            const ownerNow = (): SessionOwner => owners.get(sessionId) ?? spawnOwner;
+            let cliPublished = false;
+            let cliAbortedBeforePublish = false;
+            let cliExitedBeforePublish = false;
+
+            try {
+                ptyManager.spawn({
+                    id: sessionId,
+                    command,
+                    args,
+                    cwd,
+                    env: { ...taskflowEnv, ...specEnv, ...accountSpawnEnv },
+                    initialInput: specInitialInput,
+                    ...(opts.resumeSession && {
+                        initialOutput: priorHistory.data,
+                        startSequence: priorHistory.lastSequence,
+                    }),
+                    cols,
+                    rows,
+                    onData: (data, sequence) => {
+                        void sessionQueue
+                            .run(sessionId, () =>
+                                taskStore.appendSessionOutput(
+                                    ownerIdOf(ownerNow()),
+                                    sessionId,
+                                    sequence,
+                                    data,
+                                ),
+                            )
+                            .catch((err: unknown) => {
+                                if (!appendErrorLogged) {
+                                    appendErrorLogged = true;
+                                    console.error(
+                                        `[session] Failed to persist output for session ${sessionId}:`,
+                                        err,
+                                    );
+                                }
+                            });
+                        trayStateTracker.markSessionActivity(sessionId);
+                        opts.onSessionData?.(sessionId);
+                        broadcast(
+                            {
+                                type: MSG.TERMINAL_OUTPUT,
+                                payload: { sessionId, data, sequence },
+                            },
+                            { dropOnBackpressure: true },
+                        );
+                    },
+                    onExit: (exitCode) => {
+                        if (!cliPublished) {
+                            cliExitedBeforePublish = true;
+                        }
+                        if (
+                            preservingSessionsForShutdown ||
+                            cliAbortedBeforePublish ||
+                            (!cliPublished && Boolean(opts.resumeSession))
+                        ) {
+                            void sessionQueue.run(sessionId, async () => {
+                                owners.delete(sessionId);
+                            });
+                            if (!opts.internal) {
+                                trayStateTracker.clearSession(sessionId);
+                            }
+                            return;
+                        }
+                        void sessionQueue
+                            .run(sessionId, async () => {
+                                const owner = ownerNow();
+                                owners.delete(sessionId);
+                                if (!opts.internal) await removeSessionFromOwner(sessionId, owner);
+                                await taskStore.deleteSessionHistory(ownerIdOf(owner), sessionId);
+                            })
+                            .catch((err: unknown) => {
+                                console.error(
+                                    `[session] Failed to clean up exited session ${sessionId}:`,
+                                    err,
+                                );
+                            });
+                        if (!opts.internal) {
+                            trayStateTracker.clearSession(sessionId);
+                            broadcast({
+                                type: MSG.SESSION_EXITED,
+                                payload: { sessionId, exitCode },
+                            });
+                        }
+                        onSessionExited?.(sessionId, exitCode);
+                    },
+                });
+            } catch (error) {
+                await releaseNativeLaunchLock?.();
+                throw error;
+            }
+
+            try {
+                if (!opts.internal) {
+                    await sessionQueue.run(sessionId, async () => {
+                        await taskStore.withOwnerLocks(fenceKeys, async () => {
+                            if (!acceptingLaunches) {
+                                throw new Error("Taskflow is shutting down");
+                            }
+                            if (inFlight.cancelled) {
+                                throw new Error("Session launch was cancelled");
+                            }
+                            if (isAnyTargetRemoving()) {
+                                throw new Error("Owner is being removed");
+                            }
+                            if (opts.resumeSession && cliExitedBeforePublish) {
+                                throw new Error("CLI session exited before publication");
+                            }
+                            const sessionRef: SessionRef = {
+                                id: sessionId,
+                                type,
+                                mode: "cli",
+                                label:
+                                    opts.label ??
+                                    opts.resumeSession?.label ??
+                                    getDefaultSessionLabel(type, accountName),
+                                createdAt:
+                                    opts.resumeSession?.createdAt ?? new Date().toISOString(),
+                                instance: config.instanceId,
+                                bootId: config.bootId,
+                                state: "live",
+                                cwd,
+                                ...(type === "shell" && shell && { shell: shellName(shell) }),
+                                ...(effectiveAgentOptions && {
+                                    agentOptions: effectiveAgentOptions,
+                                }),
+                                ...(accountHomeDir && { agentHomeDir: accountHomeDir }),
+                                ...(opts.resumeSession?.nativeSessionId
+                                    ? { nativeSessionId: opts.resumeSession.nativeSessionId }
+                                    : newNativeSessionId
+                                      ? { nativeSessionId: newNativeSessionId }
+                                      : {}),
+                                ...(flow && { flow }),
+                                ...(opts.trayExclude && { trayExclude: true }),
+                                ...(opts.remoteControl &&
+                                    type === "claude" && { remoteControl: true }),
+                            };
+                            const requireResumedRef = (sessions: SessionRef[]): void => {
+                                if (!sessions.some((session) => session.id === sessionId)) {
+                                    throw new Error("Session was closed while it was resuming");
+                                }
+                            };
+                            const withResumedRef = (sessions: SessionRef[]): SessionRef[] => {
+                                requireResumedRef(sessions);
+                                return sessions.map((session) =>
+                                    session.id === sessionId ? sessionRef : session,
+                                );
+                            };
+                            if (opts.resumeSession) {
+                                // Hide the tentative live CLI ref from concurrent readers until
+                                // post-write validation commits or rollback restores interrupted.
+                                priorInterruptedRefs.set(sessionId, {
+                                    ref: opts.resumeSession,
+                                    ownerKey: targetOwnerKey,
+                                });
+                            }
+                            try {
+                                if (master) {
+                                    if (opts.resumeSession) {
+                                        requireResumedRef(taskStore.getMasterSessions());
+                                        await taskStore.updateMasterSession(sessionId, sessionRef);
+                                    } else {
+                                        await taskStore.addMasterSession(sessionRef);
+                                    }
+                                } else if (task) {
+                                    await taskStore.updateTask(task.id, (currentTask) => ({
+                                        sessions: opts.resumeSession
+                                            ? withResumedRef(currentTask.sessions)
+                                            : [...currentTask.sessions, sessionRef],
+                                    }));
+                                } else {
+                                    await taskStore.updateProject(
+                                        resolvedProjectId,
+                                        (currentProject) => ({
+                                            sessions: opts.resumeSession
+                                                ? withResumedRef(currentProject.sessions)
+                                                : [...currentProject.sessions, sessionRef],
+                                        }),
+                                    );
+                                }
+
+                                if (
+                                    opts.resumeSession &&
+                                    (cliExitedBeforePublish || !ptyManager.has(sessionId))
+                                ) {
+                                    const originalRef = opts.resumeSession;
+                                    if (master) {
+                                        await taskStore.updateMasterSession(sessionId, originalRef);
+                                    } else if (task) {
+                                        await taskStore.updateTask(task.id, (currentTask) => ({
+                                            sessions: currentTask.sessions.map((s) =>
+                                                s.id === sessionId ? originalRef : s,
+                                            ),
+                                        }));
+                                    } else {
+                                        await taskStore.updateProject(
+                                            resolvedProjectId,
+                                            (currentProject) => ({
+                                                sessions: currentProject.sessions.map((s) =>
+                                                    s.id === sessionId ? originalRef : s,
+                                                ),
+                                            }),
+                                        );
+                                    }
+                                    startingOwners.delete(sessionId);
+                                    throw new Error("CLI session exited before publication");
+                                }
+
+                                if (ptyManager.has(sessionId)) {
+                                    cliPublished = true;
+                                    owners.set(sessionId, spawnOwner);
+                                    inFlight.settledSessionId = sessionId;
+                                }
+                                startingOwners.delete(sessionId);
+                            } finally {
+                                priorInterruptedRefs.delete(sessionId);
+                            }
+
+                            // Broadcast only after post-write validation succeeds so other
+                            // clients never receive a stale `live` state for a rolled-back resume.
+                            if (master) {
+                                await broadcastOwner({ master: true });
+                            } else if (task) {
+                                const updatedTask = await taskStore.getTask(task.id);
+                                if (updatedTask) {
+                                    broadcast({
+                                        type: MSG.TASK_UPDATED,
+                                        payload: filterTaskSessions(updatedTask, config.instanceId),
+                                    });
+                                }
+                            } else {
+                                const updatedProject =
+                                    await taskStore.getProject(resolvedProjectId);
+                                if (updatedProject) {
+                                    broadcast({
+                                        type: MSG.PROJECT_UPDATED,
+                                        payload: filterProjectSessions(
+                                            updatedProject,
+                                            config.instanceId,
+                                        ),
+                                    });
+                                }
+                            }
+
+                            if (type !== "shell" && type !== "editor") {
+                                broadcast({
+                                    type: MSG.SESSION_STATUS,
+                                    payload: { sessionId, status: "initializing" },
+                                });
+                            }
+                        });
+                    });
+                } else {
+                    startingOwners.delete(sessionId);
+                }
+                if (project?.hidden && isAgentType(type)) {
+                    try {
+                        const updatedProject = await taskStore.updateProject(project.id, {
+                            hidden: false,
+                        });
+                        broadcast({
+                            type: MSG.PROJECT_UPDATED,
+                            payload: filterProjectSessions(updatedProject, config.instanceId),
+                        });
+                    } catch (err) {
+                        console.error(
+                            `[sdk] Failed to unhide project ${project.id} after publishing session ${sessionId}:`,
+                            err,
+                        );
+                    }
+                }
+            } catch (error) {
+                if (!cliPublished) {
+                    cliAbortedBeforePublish = true;
+                }
+                startingOwners.delete(sessionId);
+                ptyManager.close(sessionId);
+                await releaseNativeLaunchLock?.();
+                throw error;
+            }
+
+            if (needsNativeDiscovery && releaseNativeLaunchLock) {
+                void nativeSessionDiscovery
+                    .discover(
+                        type,
+                        cwd,
+                        nativeSessionBaseline,
+                        nativeDiscoveryStartedAt,
+                        accountHomeDir,
+                    )
+                    .then(async (nativeSessionId) => {
+                        await releaseNativeLaunchLock();
+                        if (!nativeSessionId) return;
+                        await sessionQueue.run(sessionId, async () => {
+                            if (!ptyManager.has(sessionId)) return;
+                            await patchOwnedSessionRef(ownerNow(), sessionId, { nativeSessionId });
+                        });
+                    })
+                    .catch((error: unknown) => {
+                        console.error(
+                            `[session] Failed to identify native ${type} session ${sessionId}:`,
+                            error,
+                        );
+                    })
+                    .finally(() => {
+                        void releaseNativeLaunchLock();
+                    });
+            }
+
+            return { sessionId, mode: "cli" };
+        } catch (error) {
+            startingOwners.delete(sessionId);
+            if (sdkLaunchRegistered) {
+                sdkSessionManager?.endSessionLaunch(sessionId, { cleanupToken: true });
+            }
+            throw error;
+        } finally {
+            if (ownsInFlightRegistration) {
+                unregisterInFlightLaunch(inFlight);
+            }
+        }
+    }
+
+    async function createSession(opts: CreateSessionOpts): Promise<string> {
+        const result = await createSessionWithMeta(opts);
+        return result.sessionId;
     }
 
     async function findSession(
@@ -917,55 +1917,321 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
         return master ? { session: master, owner: { master: true } } : null;
     }
 
-    async function resumeSession(sessionId: string, cols?: number, rows?: number): Promise<string> {
+    async function isSdkSession(sessionId: string): Promise<boolean> {
+        if (sdkSessionManager?.has(sessionId)) return true;
         const found = await findSession(sessionId);
-        if (!found) throw new Error(`Session not found: ${sessionId}`);
-        const { session, owner } = found;
-        if (!isAgentType(session.type)) throw new Error("Only agent sessions can be resumed");
-        if (session.instance !== config.instanceId) {
-            throw new Error("Session belongs to another Taskflow instance");
-        }
-        if (session.state !== "interrupted") throw new Error("Session is not interrupted");
-        if (!session.nativeSessionId) {
-            throw new Error("The agent session identifier was not captured before interruption");
-        }
-        if (!session.cwd) throw new Error("The session working directory is unavailable");
-        if (resumingSessionIds.has(sessionId))
-            throw new Error("Session resume is already in progress");
+        return found?.session.mode === "sdk";
+    }
 
-        resumingSessionIds.add(sessionId);
+    async function isSessionMobileEligible(sessionId: string): Promise<boolean> {
+        const liveOwner = getLiveOrStartingOwner(sessionId);
+        if (liveOwner) {
+            if (liveOwner.master) return false;
+            return isOwnerActiveForMobile(liveOwner);
+        }
+        const found = await findSession(sessionId);
+        if (!found || found.session.mode !== "sdk") return false;
+        return isOwnerActiveForMobile(found.owner);
+    }
+
+    /**
+     * Non-reentrant three-phase `resumeSession` boundary:
+     * 1. Inside `sessionQueue.run(sessionId)`: locate ref, re-check eligibility/pairing/fence,
+     *    reserve `resumingSessionIds` + `startingByOwner` + `associatedMobileSessionIds`, then exit queue.
+     * 2. Outside `sessionQueue`: async driver/PTY startup (`createSessionWithMeta`).
+     * 3. Inside `sessionQueue.run(sessionId)` during persistence: revalidate and commit (or rollback).
+     */
+    async function resumeSession(
+        sessionId: string,
+        cols?: number,
+        rows?: number,
+        callerCtx?: ClientContext,
+    ): Promise<string> {
+        const reservation = await sessionQueue.run(sessionId, async () => {
+            if (!acceptingLaunches) {
+                throw new Error("Taskflow is shutting down");
+            }
+            const found = await findSession(sessionId);
+            if (!found) throw new Error(`Session not found: ${sessionId}`);
+            const { session, owner } = found;
+            const key = ownerKey(owner);
+            const taskForOwner = owner.taskId ? await taskStore.getTask(owner.taskId) : null;
+            const extraFenceKeys = taskForOwner ? taskAncestorFenceKeys(taskForOwner) : [];
+            if ([key, ...extraFenceKeys].some((k) => isOwnerRemoving(k))) {
+                throw new Error("Owner is being removed");
+            }
+            if (!isAgentType(session.type)) throw new Error("Only agent sessions can be resumed");
+            if (session.instance !== config.instanceId) {
+                throw new Error("Session belongs to another Taskflow instance");
+            }
+            if (session.state !== "interrupted") throw new Error("Session is not interrupted");
+            if (!session.nativeSessionId) {
+                throw new Error(
+                    "The agent session identifier was not captured before interruption",
+                );
+            }
+            if (!session.cwd) throw new Error("The session working directory is unavailable");
+            if (callerCtx?.principal === "mobile") {
+                if (session.mode !== "sdk") {
+                    throw new Error("Only SDK sessions can be resumed from mobile");
+                }
+                if (!isMobilePairingActive(callerCtx.mobileSessionId)) {
+                    throw new Error("Mobile session has been revoked");
+                }
+                if (!(await isOwnerActiveForMobile(owner))) {
+                    throw new Error("Session is not accessible from mobile");
+                }
+            }
+            if (resumingSessionIds.has(sessionId)) {
+                throw new Error("Session resume is already in progress");
+            }
+
+            resumingSessionIds.add(sessionId);
+            const inFlight = createInFlightLaunch(
+                sessionId,
+                key,
+                extraFenceKeys.length > 0 ? extraFenceKeys : undefined,
+            );
+            registerInFlightLaunch(inFlight);
+            startingOwners.set(sessionId, owner);
+            if (session.mode === "sdk") {
+                sdkSessionManager?.beginSessionLaunch(sessionId, {
+                    mobileSessionId:
+                        callerCtx?.principal === "mobile" ? callerCtx.mobileSessionId : undefined,
+                });
+                priorInterruptedRefs.set(sessionId, {
+                    ref: { ...session },
+                    ownerKey: key,
+                });
+            }
+            return { session, owner, inFlight };
+        });
+
         let rollback: (() => Promise<void>) | undefined;
         try {
-            rollback = await recoveredSessionResumeHandler?.(session, owner);
+            rollback = await recoveredSessionResumeHandler?.(
+                reservation.session,
+                reservation.owner,
+            );
             return await createSession({
-                owner,
-                type: session.type,
-                label: session.label,
-                cwd: session.cwd,
-                agentOptions: session.agentOptions,
-                flow: session.flow,
+                owner: reservation.owner,
+                type: reservation.session.type,
+                mode: reservation.session.mode ?? "cli",
+                label: reservation.session.label,
+                cwd: reservation.session.cwd,
+                agentOptions: reservation.session.agentOptions,
+                flow: reservation.session.flow,
                 cols,
                 rows,
-                resumeSession: session,
+                resumeSession: reservation.session,
+                callerCtx,
+                _preRegisteredLaunch: reservation.inFlight,
                 onSessionExited: (_id, exitCode) => {
-                    recoveredSessionExitHandler?.(session, owner, exitCode);
+                    recoveredSessionExitHandler?.(reservation.session, reservation.owner, exitCode);
                 },
             });
         } catch (error) {
+            if (reservation.session.mode === "sdk") {
+                sdkSessionManager?.endSessionLaunch(sessionId, { cleanupToken: true });
+            }
             await rollback?.();
             throw error;
         } finally {
             resumingSessionIds.delete(sessionId);
+            priorInterruptedRefs.delete(sessionId);
+            startingOwners.delete(sessionId);
+            unregisterInFlightLaunch(reservation.inFlight);
+        }
+    }
+
+    async function stopSession(sessionId: string): Promise<void> {
+        if (sdkSessionManager?.has(sessionId)) {
+            await sdkSessionManager.stopSession(sessionId);
+            publishedLiveGenerations.delete(sessionId);
+            owners.delete(sessionId);
+            startingOwners.delete(sessionId);
+            return;
+        }
+        publishedLiveGenerations.delete(sessionId);
+        if (ptyManager.has(sessionId)) {
+            ptyManager.close(sessionId);
+        }
+        await sessionQueue.run(sessionId, async () => {});
+        owners.delete(sessionId);
+        startingOwners.delete(sessionId);
+    }
+
+    /**
+     * Lock-safe two-phase session drain before owner archive/delete/remove:
+     * 1. Under `taskStore.withOwnerLocks(ownerKeys)`, fence `removingOwners` and
+     *    snapshot BOTH persisted `sessionIds` AND in-flight `startingByOwner` handles.
+     * 2. Release owner locks, cancel & await all in-flight handles, merge any
+     *    `sessionId` produced by starts that settled during drain, and await `stopSession`
+     *    on all of them (outside owner locks to avoid AB-BA deadlock with `moveSession`).
+     *
+     * Returns a `releaseFence` callback that the caller MUST invoke in `finally`
+     * after reacquiring owner locks to delete/archive the owner data.
+     */
+    async function drainOwnerSessionsForRemoval(
+        ownerKeys: string[],
+        extraHandles: InFlightLaunch[] = [],
+    ): Promise<() => void> {
+        const uniqueKeys = [...new Set(ownerKeys)];
+        let persistedSessionIds: string[] = [];
+        const inFlightHandles: InFlightLaunch[] = [];
+
+        let fenceInstalled = false;
+        try {
+            await taskStore.withOwnerLocks(uniqueKeys, async () => {
+                addOwnerFence(uniqueKeys);
+                fenceInstalled = true;
+                const ids = new Set<string>();
+                for (const key of uniqueKeys) {
+                    if (key === "master") {
+                        for (const s of taskStore.getMasterSessions()) ids.add(s.id);
+                    } else if (key.startsWith("task:")) {
+                        const taskId = key.slice("task:".length);
+                        const task = await taskStore.getTask(taskId);
+                        if (task) {
+                            for (const s of task.sessions) ids.add(s.id);
+                        }
+                    } else if (key.startsWith("project:")) {
+                        const projectId = key.slice("project:".length);
+                        const project = await taskStore.getProject(projectId);
+                        if (project) {
+                            for (const s of project.sessions) ids.add(s.id);
+                        }
+                    }
+                    for (const [sid, owner] of owners) {
+                        if (ownerKey(owner) === key) ids.add(sid);
+                    }
+                    const starting = startingByOwner.get(key);
+                    if (starting) {
+                        for (const handle of starting) {
+                            inFlightHandles.push(handle);
+                        }
+                    }
+                }
+                for (const extra of extraHandles) {
+                    inFlightHandles.push(extra);
+                }
+                persistedSessionIds = [...ids];
+            });
+
+            // Outside owner locks: cancel & await in-flight starts, then stop all sessions.
+            for (const handle of inFlightHandles) {
+                handle.cancel();
+            }
+            await Promise.allSettled(inFlightHandles.map((handle) => handle.done));
+
+            const allSessionIds = collectDrainSessionIds(persistedSessionIds, inFlightHandles);
+            await Promise.all(allSessionIds.map((id) => stopSession(id)));
+        } catch (error) {
+            if (fenceInstalled) {
+                releaseOwnerFence(uniqueKeys);
+            }
+            throw error;
+        }
+
+        let released = false;
+        return () => {
+            if (released) return;
+            released = true;
+            releaseOwnerFence(uniqueKeys);
+        };
+    }
+
+    async function withDrainedOwnersForRemoval<T>(
+        ownerKeys: string[],
+        work: () => Promise<T>,
+        opts?: { beforeLocks?: () => Promise<void> },
+    ): Promise<T> {
+        const uniqueKeys = [...new Set(ownerKeys)];
+        const releaseFence = await drainOwnerSessionsForRemoval(uniqueKeys);
+        try {
+            // Run external-lock teardown (e.g. FlowRunner) after the removal fence is
+            // active and while TaskStore owner locks are NOT held to prevent AB-BA deadlocks.
+            if (opts?.beforeLocks) {
+                await opts.beforeLocks();
+            }
+            return await taskStore.withOwnerLocks(uniqueKeys, work);
+        } finally {
+            releaseFence();
+        }
+    }
+
+    async function withTaskCascadeRemoval<T>(
+        taskId: string,
+        work: () => Promise<T>,
+        opts?: { beforeLocks?: () => Promise<void> },
+    ): Promise<T> {
+        const parentKey = ownerKey({ taskId });
+        // Install the parent fence BEFORE listing subtasks so no newly created subtask
+        // can accept a launch or moved session between the snapshot and drain.
+        addOwnerFence([parentKey]);
+        try {
+            const keys = await taskStore.withOwnerLocks([parentKey], async () => {
+                const [subtasks, archived] = await Promise.all([
+                    taskStore.getSubtasks(taskId),
+                    taskStore.getArchivedSubtasks(taskId),
+                ]);
+                return [taskId, ...subtasks.map((t) => t.id), ...archived.map((t) => t.id)].map(
+                    (id) => ownerKey({ taskId: id }),
+                );
+            });
+            return await withDrainedOwnersForRemoval(keys, work, opts);
+        } finally {
+            releaseOwnerFence([parentKey]);
+        }
+    }
+
+    async function withProjectRemoval<T>(projectId: string, work: () => Promise<T>): Promise<T> {
+        const projectKey = ownerKey({ projectId });
+        // Install the project fence BEFORE listing tasks so no newly created task
+        // can accept a launch or moved session between the snapshot and drain.
+        addOwnerFence([projectKey]);
+        try {
+            const keys = await taskStore.withOwnerLocks([projectKey], async () => {
+                const tasks = await taskStore.listTasks(projectId);
+                return [projectKey, ...tasks.map((task) => ownerKey({ taskId: task.id }))];
+            });
+            return await withDrainedOwnersForRemoval(keys, work);
+        } finally {
+            releaseOwnerFence([projectKey]);
         }
     }
 
     async function prepareForShutdown(): Promise<void> {
-        // A move still writing refs would otherwise land a "live" ref in an
-        // owner the interrupted-marking pass has already visited.
+        acceptingLaunches = false;
         acceptingMoves = false;
-        await Promise.allSettled([...movesInFlight]);
+
+        // Cancel and settle any in-flight launches and moves before marking interrupted.
+        const inFlightHandles: InFlightLaunch[] = [];
+        for (const set of startingByOwner.values()) {
+            for (const handle of set) {
+                handle.cancel();
+                inFlightHandles.push(handle);
+            }
+        }
+        await Promise.allSettled([...inFlightHandles.map((h) => h.done), ...movesInFlight]);
+
         preservingSessionsForShutdown = true;
-        await taskStore.markBootSessionsInterrupted(config.instanceId, config.bootId);
+        let markError: Error | null = null;
+        try {
+            await taskStore.markBootSessionsInterrupted(config.instanceId, config.bootId);
+        } catch (err) {
+            markError = err instanceof Error ? err : new Error(String(err));
+            console.error(
+                "[session] Failed to mark boot sessions interrupted during shutdown:",
+                err,
+            );
+        } finally {
+            await sdkSessionManager?.stopAllSessions();
+            await sessionQueue.drain();
+        }
+        if (markError) {
+            throw markError;
+        }
     }
 
     function setRecoveredSessionExitHandler(
@@ -1001,15 +2267,76 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
     }
 
     /**
-     * A client closing a session: drop its ref from the owner it has now, on
-     * its queue so a move can't interleave, then kill the process. The exit
-     * cleanup that follows finds nothing left to remove but the log.
+     * Non-reentrant three-phase `closeClientSession(sessionId, callerCtx?)`:
+     * For SDK sessions:
+     * 1. Inside `sessionQueue`: check mobile eligibility, mark closing, revoke token, cancel pending requests, exit queue.
+     * 2. Outside `sessionQueue`: await `stopSession` (`handle.close()` + drain `.sdk.jsonl`).
+     * 3. Inside `sessionQueue`: remove ref, delete `.sdk.jsonl`, clear closing, broadcast owner update.
      */
-    async function closeClientSession(sessionId: string): Promise<void> {
-        await sessionQueue.run(sessionId, () =>
-            removeSessionFromOwner(sessionId, currentOwnerOf(sessionId)),
-        );
-        ptyManager.close(sessionId);
+    async function closeClientSession(sessionId: string, callerCtx?: ClientContext): Promise<void> {
+        const phase1 = await sessionQueue.run(sessionId, async () => {
+            const liveOwner = currentOwnerOf(sessionId);
+            const isLiveSdk = Boolean(sdkSessionManager?.has(sessionId));
+            const isLivePty = ptyManager.has(sessionId);
+            // Keep known live closes on the fast path; scan persisted refs only when
+            // runtime ownership or session mode is not already known in memory.
+            const found =
+                liveOwner && (isLiveSdk || isLivePty) ? null : await findSession(sessionId);
+            const isSdk = isLiveSdk || found?.session.mode === "sdk";
+
+            if (callerCtx?.principal === "mobile") {
+                if (!isSdk) {
+                    throw new Error("Only SDK sessions can be closed from mobile");
+                }
+                if (!isMobilePairingActive(callerCtx.mobileSessionId)) {
+                    throw new Error("Mobile session has been revoked");
+                }
+                const ownerToCheck = liveOwner ?? found?.owner;
+                if (!ownerToCheck || !(await isOwnerActiveForMobile(ownerToCheck))) {
+                    throw new Error("Session is not accessible from mobile");
+                }
+            }
+
+            if (isSdk) {
+                // Invalidate any in-flight resume/launch reservation before releasing sessionQueue.
+                // Preserve publishedLiveGenerations until Phase 2 teardown succeeds so a failed
+                // stop remains visible for user retry and late-exit cleanup.
+                resumingSessionIds.delete(sessionId);
+                const inFlight = inFlightBySession.get(sessionId);
+                inFlight?.cancel();
+                sdkSessionManager?.markClosing(sessionId);
+                return { isSdk: true as const, owner: liveOwner ?? found?.owner, inFlight };
+            }
+
+            await removeSessionFromOwner(sessionId, liveOwner);
+            return { isSdk: false as const, owner: liveOwner, inFlight: undefined };
+        });
+
+        if (!phase1.isSdk) {
+            ptyManager.close(sessionId);
+            return;
+        }
+
+        // Phase 2 (outside sessionQueue): settle any cancelled in-flight launch/resume,
+        // then await driver teardown & drain `.sdk.jsonl` writes.
+        if (phase1.inFlight) {
+            await phase1.inFlight.done;
+        }
+        await sdkSessionManager?.stopSession(sessionId);
+
+        // Phase 3 (inside sessionQueue): remove SessionRef, delete `.sdk.jsonl`, clear closing, broadcast.
+        await sessionQueue.run(sessionId, async () => {
+            const owner = currentOwnerOf(sessionId) ?? phase1.owner;
+            owners.delete(sessionId);
+            startingOwners.delete(sessionId);
+            publishedLiveGenerations.delete(sessionId);
+            priorInterruptedRefs.delete(sessionId);
+            await removeSessionFromOwner(sessionId, owner);
+            if (owner) {
+                await taskStore.deleteSessionHistory(ownerIdOf(owner), sessionId);
+            }
+            sdkSessionManager?.clearClosing(sessionId);
+        });
     }
 
     async function findOwnedSessionRef(
@@ -1027,7 +2354,6 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
 
     async function addOwnedSessionRef(owner: SessionOwner, ref: SessionRef): Promise<void> {
         if (owner.master) {
-            // Master is never the source here (sameOwner was checked), so it can't list the ref.
             await taskStore.addMasterSession(ref);
         } else {
             await updateOwnerSessions(owner, (sessions) => [
@@ -1066,8 +2392,26 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
     /** Runs on the session's queue: no output, history read, exit or discovery interleaves. */
     async function moveQueued(sessionId: string, destination: SessionOwner): Promise<SessionOwner> {
         const source = currentOwnerOf(sessionId);
-        if (!source || !ptyManager.has(sessionId)) throw new Error("Session is not running");
-        return taskStore.withOwnerLocks([ownerKey(source), ownerKey(destination)], async () => {
+        const isLive = ptyManager.has(sessionId) || Boolean(sdkSessionManager?.isLive(sessionId));
+        if (!source || !isLive) throw new Error("Session is not running");
+        const sourceKey = ownerKey(source);
+        const destKey = ownerKey(destination);
+        const lockKeys = [sourceKey, destKey];
+        if (source.taskId) {
+            const sourceTask = await taskStore.getTask(source.taskId);
+            if (sourceTask) lockKeys.push(...taskAncestorFenceKeys(sourceTask));
+        }
+        if (destination.taskId) {
+            const destTask = await taskStore.getTask(destination.taskId);
+            if (destTask) lockKeys.push(...taskAncestorFenceKeys(destTask));
+        }
+        if (lockKeys.some((key) => isOwnerRemoving(key))) {
+            throw new Error("Owner is being removed");
+        }
+        return taskStore.withOwnerLocks(lockKeys, async () => {
+            if (lockKeys.some((key) => isOwnerRemoving(key))) {
+                throw new Error("Owner is being removed");
+            }
             const ref = await findOwnedSessionRef(source, sessionId);
             if (!ref) throw new Error("Session is not running");
             if (!isAgentType(ref.type)) throw new Error("Only agent sessions can be moved");
@@ -1077,6 +2421,22 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
                 throw new Error("Session belongs to another instance");
             }
             await assertOwnerExists(destination);
+            if (source.taskId) {
+                const sourceTask = await taskStore.getTask(source.taskId);
+                if (
+                    sourceTask &&
+                    taskAncestorFenceKeys(sourceTask).some((k) => isOwnerRemoving(k))
+                ) {
+                    throw new Error("Owner is being removed");
+                }
+            }
+            if (destination.taskId) {
+                const destTask = await taskStore.getTask(destination.taskId);
+                if (!destTask) throw new Error("Task not found");
+                if (taskAncestorFenceKeys(destTask).some((k) => isOwnerRemoving(k))) {
+                    throw new Error("Owner is being removed");
+                }
+            }
             if (sameOwner(source, destination)) throw new Error("Session is already there");
 
             // Order matters for boot repair (TaskStore.repairMovedSessions):
@@ -1097,6 +2457,14 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
                 throw error;
             }
             owners.set(sessionId, destination);
+            const published = publishedLiveGenerations.get(sessionId);
+            if (published) {
+                publishedLiveGenerations.set(sessionId, {
+                    generation: published.generation,
+                    ownerKey: destKey,
+                });
+            }
+            sdkSessionManager?.onSessionOwnerChanged(sessionId, destination);
             return source;
         });
     }
@@ -1120,17 +2488,32 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
     }
 
     /** Relabel a session wherever it is listed and tell every client. False when no owner lists it. */
-    function renameSession(sessionId: string, label: string): Promise<boolean> {
+    function renameSession(
+        sessionId: string,
+        label: string,
+        callerCtx?: ClientContext,
+    ): Promise<boolean> {
         return sessionQueue.run(sessionId, async () => {
             const found = await findSession(sessionId);
             if (!found) return false;
+            if (callerCtx?.principal === "mobile") {
+                if (found.session.mode !== "sdk") {
+                    throw new Error("Only SDK sessions can be renamed from mobile");
+                }
+                if (!isMobilePairingActive(callerCtx.mobileSessionId)) {
+                    throw new Error("Mobile session has been revoked");
+                }
+                if (!(await isOwnerActiveForMobile(found.owner))) {
+                    throw new Error("Session is not accessible from mobile");
+                }
+            }
             await patchOwnedSessionRef(found.owner, sessionId, { label });
             return true;
         });
     }
 
     async function getSessionOwner(sessionId: string): Promise<SessionOwner | null> {
-        const owner = currentOwnerOf(sessionId);
+        const owner = getLiveOrStartingOwner(sessionId);
         if (!owner) return null;
         if (!owner.taskId) return { ...owner };
         const task = await taskStore.getTask(owner.taskId);
@@ -1139,17 +2522,28 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
 
     return {
         createSession,
+        createSessionWithMeta,
+        setSdkSessionManager,
         removeSessionFromOwner,
         resumeSession,
         readSessionHistory,
         drainSessionOutput,
         closeClientSession,
+        stopSession,
+        drainOwnerSessionsForRemoval,
+        withDrainedOwnersForRemoval,
+        withTaskCascadeRemoval,
+        withProjectRemoval,
         moveSession,
         renameSession,
         getSessionOwner,
+        getLiveOrStartingOwner,
+        isSdkSession,
+        isSessionMobileEligible,
         prepareForShutdown,
         setRecoveredSessionExitHandler,
         setRecoveredSessionResumeHandler,
+        sessionQueue,
     };
 }
 
@@ -1159,5 +2553,5 @@ function shellName(shellPath: string): string {
     return file.replace(/\.exe$/i, "").toLowerCase();
 }
 
-export { createSessionLifecycle };
-export type { CreateSessionOpts, SessionOwner, SessionLifecycleDeps };
+export { createSessionLifecycle, collectDrainSessionIds };
+export type { CreateSessionOpts, InFlightLaunch, SessionOwner, SessionLifecycleDeps };

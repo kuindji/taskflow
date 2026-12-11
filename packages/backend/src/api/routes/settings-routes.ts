@@ -22,6 +22,7 @@ interface SettingsRouteDeps {
     systemShellPath: string | null;
     runtimes: RuntimeInfo[];
     editors: EditorInfo[];
+    requestShutdown?: () => void;
 }
 
 function registerSettingsRoutes(deps: SettingsRouteDeps): void {
@@ -35,6 +36,7 @@ function registerSettingsRoutes(deps: SettingsRouteDeps): void {
         systemShellPath,
         runtimes,
         editors,
+        requestShutdown,
     } = deps;
 
     apiRouter.register("GET", "/api/settings", async () => {
@@ -74,6 +76,16 @@ function registerSettingsRoutes(deps: SettingsRouteDeps): void {
 
     apiRouter.register("GET", "/api/system/info", async () => {
         return jsonResponse({ editors });
+    });
+
+    apiRouter.register("POST", "/api/system/shutdown", async (_req, _params, ctx) => {
+        if (ctx && ctx.principal !== "local") {
+            return errorResponse("Forbidden", 403);
+        }
+        if (requestShutdown) {
+            setTimeout(() => requestShutdown(), 10);
+        }
+        return jsonResponse({ status: "shutting_down" }, 202);
     });
 
     apiRouter.register("GET", "/api/shells", async () => {

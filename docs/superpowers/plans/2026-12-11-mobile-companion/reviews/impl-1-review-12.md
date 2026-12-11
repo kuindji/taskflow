@@ -1,0 +1,15 @@
+Changes are required for SDK replay and approvals, CLI resume visibility, and worktree initialization. All 184 focused tests and workspace typechecks passed; the full suite was blocked by sandbox permissions on temporary directories.
+
+Full review comments:
+
+- [P2] Align SDK snapshots with their stream cursor — /Users/kuindji/Projects/taskflow/.worktrees/mobile-companion-app-plan/packages/backend/src/services/sdk/sdk-session-manager.ts:1550-1555
+  If a driver emits a text delta during the eligibility `await` after the coalescer flush, the snapshot already contains that text but its `lastSequence` does not account for it. I reproduced a snapshot containing `hello world` at sequence 1 followed by ` world` at sequence 2; the client applies the suffix twice under the [contiguous replay contract](docs/superpowers/specs/2026-12-11-mobile-companion-design.md#L120-L123). Flush after the final eligibility check, without yielding again before capturing the snapshot and cursor.
+
+- [P2] Do not offer approval for a silently truncated SDK command — /Users/kuindji/Projects/taskflow/.worktrees/mobile-companion-app-plan/packages/backend/src/services/sdk/sdk-session-manager.ts:313-316
+  When an approval command exceeds the frame budget, the client receives a shortened command with no truncation indicator, but `respondRequest` still forwards an approval for the full command. I verified that a 70 KiB command is shown as roughly 64 KiB with no flag and can still be approved. Make the full command available for review or withhold approval when it cannot be shown, consistent with the [truncation contract](docs/superpowers/plans/2026-12-11-mobile-companion/01-sdk-session-core.md#L44).
+
+- [P2] Validate CLI resume before broadcasting it as live — /Users/kuindji/Projects/taskflow/.worktrees/mobile-companion-app-plan/packages/backend/src/services/session-lifecycle.ts:1737-1741
+  If the PTY exits while its owner record is being written, the code first broadcasts the session as `live`, then restores `interrupted` on disk without broadcasting the rollback. The client that requested the resume refetches in `finally`, but other connected clients keep a dead tab with no Resume action until they refresh. Move the exit check and rollback ahead of the task, project, and Master broadcasts.
+
+- [P2] Keep successful Bash init commands from timing out — /Users/kuindji/Projects/taskflow/.worktrees/mobile-companion-app-plan/packages/backend/src/services/worktree-setup.ts:168-170
+  With Bash as the system shell, an init command ending in an inline comment, such as `bun install # install dependencies`, runs successfully but comments out the `; exit $?` appended by `initCommandLine`. I verified that Bash stays open in this case. The new timeout path then records a permanent setup failure and blocks agent launches. Capture the command's exit status separately so a successful init can reach Ready under the [worktree state contract](docs/superpowers/specs/2026-12-11-mobile-companion-design.md#L53-L57).

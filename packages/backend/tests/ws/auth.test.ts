@@ -33,11 +33,11 @@ test('cdpKey is the base64url HMAC-SHA256 of "cdp:<tabId>" keyed by the token', 
     expect(cdpKey(T, "tab-1")).toMatch(/^[A-Za-z0-9_-]{43}$/);
 });
 
+const LOCAL_OK = { ok: true, kind: "authenticated", principal: "local" } as const;
+
 describe("checkRequest", () => {
     test("a /cdp/<id>/<key>/json/version request with the right key passes", () => {
-        expect(check(request(`/cdp/tab-1/${cdpKey(T, "tab-1")}/json/version`))).toEqual({
-            ok: true,
-        });
+        expect(check(request(`/cdp/tab-1/${cdpKey(T, "tab-1")}/json/version`))).toEqual(LOCAL_OK);
     });
     test("a key for another tab id fails", () => {
         expect(check(request(`/cdp/tab-1/${cdpKey(T, "tab-2")}/json/version`))).toEqual({
@@ -53,12 +53,12 @@ describe("checkRequest", () => {
     test("a /cdp/ upgrade with the right key passes", () => {
         expect(
             check(request(`/cdp/tab-1/${cdpKey(T, "tab-1")}/devtools/browser`, upgrade)),
-        ).toEqual({ ok: true });
+        ).toEqual(LOCAL_OK);
     });
 
     test("Host 127.0.0.1, localhost and [::1] on any port pass the host check", () => {
         for (const Host of ["127.0.0.1", "localhost:1", "127.0.0.1:65535", "[::1]:4321"]) {
-            expect(check(request("/api/settings", { Host, ...credential }))).toEqual({ ok: true });
+            expect(check(request("/api/settings", { Host, ...credential }))).toEqual(LOCAL_OK);
         }
     });
     test("Host evil.example and 127.0.0.2 fail with reason host", () => {
@@ -73,13 +73,11 @@ describe("checkRequest", () => {
         expect(check(new Request("http://127.0.0.1/"))).toEqual({ ok: false, reason: "host" });
     });
     test("no Origin skips the origin check", () => {
-        expect(check(request("/api/settings", credential))).toEqual({ ok: true });
+        expect(check(request("/api/settings", credential))).toEqual(LOCAL_OK);
     });
     test("Origin file://, null and an allowlisted dev origin pass", () => {
         for (const Origin of ["file://", "null", "http://localhost:5173"]) {
-            expect(check(request("/api/settings", { Origin, ...credential }))).toEqual({
-                ok: true,
-            });
+            expect(check(request("/api/settings", { Origin, ...credential }))).toEqual(LOCAL_OK);
         }
     });
     test("Origin https://evil.example fails with reason origin, before the credential is looked at", () => {
@@ -97,7 +95,7 @@ describe("checkRequest", () => {
         expect(parseUiOrigins(undefined)).toEqual(new Set(["file://", "null"]));
     });
     test("GET / without upgrade headers passes anonymously with no credential", () => {
-        expect(check(request("/"))).toEqual({ ok: true, anonymous: true });
+        expect(check(request("/"))).toEqual({ ok: true, kind: "identity-probe" });
     });
     test("an upgrade to / without a credential fails with reason credential", () => {
         expect(check(request("/", upgrade))).toEqual({ ok: false, reason: "credential" });
@@ -121,7 +119,7 @@ describe("checkRequest", () => {
             { ...credential, ...upgrade },
             { Authorization: `bEaReR ${T}` },
         ]) {
-            expect(check(request("/api/settings", headers))).toEqual({ ok: true });
+            expect(check(request("/api/settings", headers))).toEqual(LOCAL_OK);
         }
     });
     test("a Bearer header with another token of the same length fails", () => {
@@ -143,7 +141,7 @@ describe("checkRequest", () => {
                     "Sec-WebSocket-Protocol": `taskflow, taskflow.auth.wrong, taskflow.auth.${T}`,
                 }),
             ),
-        ).toEqual({ ok: true });
+        ).toEqual(LOCAL_OK);
     });
     test("the subprotocol credential is ignored on a plain HTTP request", () => {
         expect(
@@ -156,7 +154,7 @@ describe("checkRequest", () => {
     });
     test("token query passes GET /api/file/raw and GET /api/flow/artifact/o/f/t/raw", () => {
         for (const path of ["/api/file/raw", "/api/flow/artifact/o/f/t/raw"]) {
-            expect(check(request(`${path}?token=${T}`))).toEqual({ ok: true });
+            expect(check(request(`${path}?token=${T}`))).toEqual(LOCAL_OK);
         }
     });
     test("token query fails POST /api/file/raw, GET /api/settings and GET /api/flow/artifact/o/f/t", () => {
@@ -188,5 +186,38 @@ describe("checkRequest", () => {
         expect(
             check(request("/", { ...upgrade, "Sec-WebSocket-Protocol": `taskflow.auth.${T}` })),
         ).toEqual({ ok: false, reason: "credential" });
+    });
+
+    test("a scoped sdk-agent Bearer token passes HTTP and is forbidden on WS upgrade and /cdp/*", () => {
+        const agentToken = "sdk-agent-token-123";
+        const agentCtx = {
+            ...ctx,
+            verifyAgentToken: (token: string) =>
+                token === agentToken ? { sessionId: "s-1", owner: { taskId: "t-1" } } : null,
+        };
+        const httpReq = request(
+            "/api/tasks/t-1/log",
+            { Authorization: `Bearer ${agentToken}` },
+            "POST",
+        );
+        expect(checkRequest(httpReq, new URL(httpReq.url), agentCtx)).toEqual({
+            ok: true,
+            kind: "authenticated",
+            principal: "sdk-agent",
+            sessionId: "s-1",
+            owner: { taskId: "t-1" },
+        });
+        const wsReq = request("/", { Authorization: `Bearer ${agentToken}`, ...upgrade });
+        expect(checkRequest(wsReq, new URL(wsReq.url), agentCtx)).toEqual({
+            ok: false,
+            reason: "forbidden",
+        });
+        const cdpReq = request("/cdp/tab-1/key/json/version", {
+            Authorization: `Bearer ${agentToken}`,
+        });
+        expect(checkRequest(cdpReq, new URL(cdpReq.url), agentCtx)).toEqual({
+            ok: false,
+            reason: "forbidden",
+        });
     });
 });

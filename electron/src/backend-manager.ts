@@ -8,6 +8,7 @@ import { access, readFile, rm } from "fs/promises";
 import { tmpdir } from "os";
 import { join } from "path";
 import { watchBackendRestart } from "./backend-restart";
+import { stopBackendProcessGracefully } from "./backend-shutdown";
 
 const UI_DEV_SERVER_URL = process.env.TASKFLOW_UI_URL;
 
@@ -194,6 +195,23 @@ function killBackendProcess(): void {
     }
 }
 
+async function stopBackendGracefully(timeoutMs: number = 5_000): Promise<void> {
+    const proc = backendProcess;
+    if (!proc) return;
+    try {
+        await stopBackendProcessGracefully({
+            proc,
+            port: backendPort,
+            token: backendToken,
+            timeoutMs,
+        });
+    } finally {
+        if (backendProcess === proc) {
+            backendProcess = null;
+        }
+    }
+}
+
 function getUIDevServerURL(): string | undefined {
     return UI_DEV_SERVER_URL;
 }
@@ -214,6 +232,7 @@ export {
     getBackendToken,
     getBackendStderrBuffer,
     killBackendProcess,
+    stopBackendGracefully,
     getUIDevServerURL,
     getUIPath,
 };

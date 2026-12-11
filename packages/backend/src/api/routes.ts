@@ -62,6 +62,13 @@ interface ApiRouteDeps {
     editors: EditorInfo[];
     generateScheduleName: (prompt: string) => Promise<string>;
     remoteAgentService: RemoteAgentService;
+    withTaskCascadeRemoval?: <T>(
+        taskId: string,
+        work: () => Promise<T>,
+        opts?: { beforeLocks?: () => Promise<void> },
+    ) => Promise<T>;
+    withProjectRemoval?: <T>(projectId: string, work: () => Promise<T>) => Promise<T>;
+    requestShutdown?: () => void;
 }
 
 function registerApiRoutes(deps: ApiRouteDeps): void {

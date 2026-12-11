@@ -34,6 +34,7 @@ import {
     AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { PenIcon } from "@/components/pen-icons/PenIcon";
+import { Button } from "@/components/ui/button";
 
 import { useSessionSync } from "./hooks/useSessionSync";
 import { useWorkspaceKeyboardShortcuts } from "./hooks/useWorkspaceKeyboardShortcuts";
@@ -101,10 +102,24 @@ export function Workspace() {
 
     const taskId = workspace.scope === "task" ? workspace.task?.id : undefined;
 
+    const worktreeFailed =
+        workspace.scope === "task" &&
+        workspace.task?.worktree.enabled &&
+        !workspace.task.worktree.path &&
+        Boolean(workspace.task.worktree.setupError);
+
     const worktreePending =
         workspace.scope === "task" &&
         workspace.task?.worktree.enabled &&
-        !workspace.task.worktree.path;
+        !workspace.task.worktree.path &&
+        !workspace.task.worktree.setupError;
+
+    const handleDisableFailedWorktree = useCallback(() => {
+        if (!workspace.task || !backendId) return;
+        void sendRequest(backendId, MSG.TASK_DISABLE_FAILED_WORKTREE, {
+            taskId: workspace.task.id,
+        });
+    }, [workspace.task, backendId]);
 
     // Validate worktree existence when task is activated
     useEffect(() => {
@@ -427,30 +442,48 @@ export function Workspace() {
                     Setting up worktree...
                 </div>
             ) : (
-                <SplitContainer
-                    workspaceKey={workspace.workspaceKey}
-                    projectPath={workspace.workingDir}
-                    onNewTab={handleNewTab}
-                    onRunScript={handleRunScript}
-                    onRunAction={handleRunAction}
-                    onRunAgentCommand={handleRunAgentCommand}
-                    onStartFlow={handleStartFlow}
-                    onManageFlows={toggleFlowManagement}
-                    scripts={scripts}
-                    defaultRuntime={defaultRuntime}
-                    flows={flowRunsReady ? flowDefinitions : []}
-                    standaloneActions={standaloneActions}
-                    agentCommands={agentCommands}
-                    activeFlowRun={activeFlowRun ?? null}
-                    showRunButton={
-                        hasScripts ||
-                        standaloneActions.length > 0 ||
-                        agentCommands.length > 0 ||
-                        (flowRunsReady && flowDefinitions.length > 0)
-                    }
-                    allowSessionTabs={true}
-                    isElectron={isElectron}
-                />
+                <>
+                    {worktreeFailed && (
+                        <div className="border-border bg-destructive/10 text-foreground flex items-center justify-between gap-3 border-b px-4 py-2 text-xs">
+                            <div className="min-w-0 flex-1">
+                                <span className="font-medium">Worktree setup failed: </span>
+                                <span className="text-muted-foreground break-words">
+                                    {workspace.task?.worktree.setupError}
+                                </span>
+                            </div>
+                            <Button
+                                size="sm"
+                                variant="secondary"
+                                onClick={handleDisableFailedWorktree}>
+                                Use Main Checkout
+                            </Button>
+                        </div>
+                    )}
+                    <SplitContainer
+                        workspaceKey={workspace.workspaceKey}
+                        projectPath={workspace.workingDir}
+                        onNewTab={handleNewTab}
+                        onRunScript={handleRunScript}
+                        onRunAction={handleRunAction}
+                        onRunAgentCommand={handleRunAgentCommand}
+                        onStartFlow={handleStartFlow}
+                        onManageFlows={toggleFlowManagement}
+                        scripts={scripts}
+                        defaultRuntime={defaultRuntime}
+                        flows={flowRunsReady ? flowDefinitions : []}
+                        standaloneActions={standaloneActions}
+                        agentCommands={agentCommands}
+                        activeFlowRun={activeFlowRun ?? null}
+                        showRunButton={
+                            hasScripts ||
+                            standaloneActions.length > 0 ||
+                            agentCommands.length > 0 ||
+                            (flowRunsReady && flowDefinitions.length > 0)
+                        }
+                        allowSessionTabs={true}
+                        isElectron={isElectron}
+                    />
+                </>
             )}
             {flowInputDialog}
             <AlertDialog

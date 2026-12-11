@@ -50,11 +50,27 @@ test("a start whose task is gone is dropped without starting", () => {
     expect(pending.size).toBe(0);
 });
 
-test("a task whose worktree setup failed starts in the project folder", () => {
+test("a task whose worktree setup failed with setupError cancels and drops its pending start", () => {
     const failed = {
+        ...task("a", null),
+        worktree: {
+            enabled: true,
+            path: null,
+            branch: "task/a",
+            pr: null,
+            setupError: "Init command timed out after 5m: bun install",
+        },
+    };
+    const pending = new Map<string, PendingTaskStart>([["a", { kind: "flow", flowId: "flow" }]]);
+    expect(takeReadyStarts(pending, [failed])).toEqual([]);
+    expect(pending.size).toBe(0);
+});
+
+test("a task with worktree explicitly disabled starts in the project folder", () => {
+    const disabled = {
         ...task("a", null),
         worktree: { enabled: false, path: null, branch: null, pr: null },
     };
     const pending = new Map<string, PendingTaskStart>([["a", { kind: "flow", flowId: "flow" }]]);
-    expect(startedIds(takeReadyStarts(pending, [failed]))).toEqual(["a"]);
+    expect(startedIds(takeReadyStarts(pending, [disabled]))).toEqual(["a"]);
 });

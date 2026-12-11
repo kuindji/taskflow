@@ -1,5 +1,5 @@
 import type { BrowserTabService } from "../../services/browser-tab-service";
-import type { ApiRouter } from "../router";
+import { isSdkAgentOwnerCurrent, type ApiRouter } from "../router";
 import type { TaskStore } from "../../services/task-store";
 import type { PtyManager } from "../../services/pty-manager";
 import type { GitService } from "../../services/git-service";
@@ -17,7 +17,7 @@ import { MSG, resolveAttributes } from "@taskflow/shared";
 import { filterTaskSessions } from "../../services/instance-filter";
 import { config } from "../../config";
 import { cleanupTaskWorktree } from "../../services/task-worktree-cleanup";
-import { ConflictError } from "../../services/errors";
+import { ConflictError, ForbiddenError } from "../../services/errors";
 import { jsonResponse, errorResponse } from "./response-helpers";
 
 interface TaskRouteDeps {
@@ -32,6 +32,11 @@ interface TaskRouteDeps {
     flowRunner: FlowRunner;
     generateTitle?: (taskId: string, description: string, initCommand?: string) => void;
     createWorktree?: (taskId: string, nameSource: string, initCommand?: string) => Promise<void>;
+    withTaskCascadeRemoval?: <T>(
+        taskId: string,
+        work: () => Promise<T>,
+        opts?: { beforeLocks?: () => Promise<void> },
+    ) => Promise<T>;
 }
 
 /**
@@ -80,7 +85,31 @@ function registerTaskRoutes(deps: TaskRouteDeps): void {
         flowRunner,
         generateTitle,
         createWorktree,
+        withTaskCascadeRemoval,
     } = deps;
+
+    async function failActiveFlows(taskId: string): Promise<void> {
+        const runs = await flowStore.getFlowRunsForOwner(taskId);
+        for (const run of runs) {
+            if (run.status === "running" || run.status === "paused") {
+                await flowRunner.failFlowByIds(taskId, run.flowId);
+            }
+        }
+    }
+
+    async function runWithTaskRemoval<T>(
+        taskId: string,
+        work: () => Promise<T>,
+        beforeLocks?: () => Promise<void>,
+    ): Promise<T> {
+        if (withTaskCascadeRemoval) {
+            return withTaskCascadeRemoval(taskId, work, beforeLocks ? { beforeLocks } : undefined);
+        }
+        if (beforeLocks) {
+            await beforeLocks();
+        }
+        return taskStore.withTaskCascadeLock(taskId, work);
+    }
 
     const allowedLogTypes = new Set<TaskLogEntryType>([
         "info",
@@ -248,7 +277,7 @@ function registerTaskRoutes(deps: TaskRouteDeps): void {
         }
     });
 
-    apiRouter.register("POST", "/api/tasks/:taskId/log", async (req, params) => {
+    apiRouter.register("POST", "/api/tasks/:taskId/log", async (req, params, ctx) => {
         let body: Record<string, unknown>;
         try {
             body = (await req.json()) as Record<string, unknown>;
@@ -270,9 +299,11 @@ function registerTaskRoutes(deps: TaskRouteDeps): void {
         }
 
         const sessionId =
-            typeof body.sessionId === "string"
-                ? body.sessionId
-                : (req.headers.get("x-taskflow-session-id") ?? "unknown");
+            ctx?.principal === "sdk-agent"
+                ? ctx.sessionId
+                : typeof body.sessionId === "string"
+                  ? body.sessionId
+                  : (req.headers.get("x-taskflow-session-id") ?? "unknown");
 
         let meta: Record<string, string> | undefined;
         if (body.meta && typeof body.meta === "object" && !Array.isArray(body.meta)) {
@@ -318,6 +349,11 @@ function registerTaskRoutes(deps: TaskRouteDeps): void {
                 type as TaskLogEntryType,
                 normalizedMessage,
                 meta,
+                () => {
+                    if (!isSdkAgentOwnerCurrent(ctx, { taskId: params.taskId })) {
+                        throw new ForbiddenError("Forbidden");
+                    }
+                },
             );
 
             broadcast({
@@ -327,6 +363,9 @@ function registerTaskRoutes(deps: TaskRouteDeps): void {
 
             return jsonResponse({ entry }, 201);
         } catch (err) {
+            if (err instanceof ForbiddenError) {
+                return errorResponse("Forbidden", 403);
+            }
             const msg = err instanceof Error ? err.message : "Unknown error";
             console.error("[api] POST /api/tasks/:taskId/log failed:", err);
             return errorResponse(msg, 500);
@@ -337,44 +376,51 @@ function registerTaskRoutes(deps: TaskRouteDeps): void {
 
     apiRouter.register("POST", "/api/tasks/:taskId/archive", async (_req, params) => {
         try {
-            return await taskStore.withTaskCascadeLock(params.taskId, async () => {
-                const task = await taskStore.getTask(params.taskId);
-                if (!task) return errorResponse(`Task not found: ${params.taskId}`, 404);
+            return await runWithTaskRemoval(
+                params.taskId,
+                async () => {
+                    const task = await taskStore.getTask(params.taskId);
+                    if (!task) return errorResponse(`Task not found: ${params.taskId}`, 404);
 
-                // Cascade: stop sessions and archive subtasks before parent
-                if (!task.parentId) {
-                    const subtasks = await taskStore.getSubtasks(task.id);
-                    for (const subtask of subtasks) {
-                        if (subtask.sessions.length > 0) {
-                            await taskStore.updateTask(subtask.id, { sessions: [] });
-                            for (const session of subtask.sessions) ptyManager.close(session.id);
+                    // Cascade: stop sessions and archive subtasks before parent
+                    if (!task.parentId) {
+                        const subtasks = await taskStore.getSubtasks(task.id);
+                        for (const subtask of subtasks) {
+                            if (subtask.sessions.length > 0) {
+                                await taskStore.updateTask(subtask.id, { sessions: [] });
+                                for (const session of subtask.sessions)
+                                    ptyManager.close(session.id);
+                                await Promise.all(
+                                    subtask.sessions.map((session) =>
+                                        taskStore.deleteSessionHistory(subtask.id, session.id),
+                                    ),
+                                );
+                            }
+                            await taskStore.archiveTask(subtask.id);
+                            await browserTabService.closeForOwner({ taskId: subtask.id });
                         }
-                        await taskStore.archiveTask(subtask.id);
-                        await browserTabService.closeForOwner({ taskId: subtask.id });
                     }
-                }
 
-                // Fail active flows
-                const runs = await flowStore.getFlowRunsForOwner(task.id);
-                for (const run of runs) {
-                    if (run.status === "running" || run.status === "paused") {
-                        await flowRunner.failFlowByIds(task.id, run.flowId);
+                    // Stop sessions
+                    if (task.sessions.length > 0) {
+                        await taskStore.updateTask(task.id, { sessions: [] });
+                        for (const session of task.sessions) ptyManager.close(session.id);
+                        await Promise.all(
+                            task.sessions.map((session) =>
+                                taskStore.deleteSessionHistory(task.id, session.id),
+                            ),
+                        );
                     }
-                }
 
-                // Stop sessions
-                if (task.sessions.length > 0) {
-                    await taskStore.updateTask(task.id, { sessions: [] });
-                    for (const session of task.sessions) ptyManager.close(session.id);
-                }
-
-                const archived = await taskStore.archiveTask(params.taskId);
-                changeTracker?.untrack(params.taskId);
-                await browserTabService.closeForOwner({ taskId: params.taskId });
-                const filtered = filterTaskSessions(archived, config.instanceId);
-                broadcast({ type: MSG.TASK_UPDATED, payload: filtered });
-                return jsonResponse(filtered);
-            });
+                    const archived = await taskStore.archiveTask(params.taskId);
+                    changeTracker?.untrack(params.taskId);
+                    await browserTabService.closeForOwner({ taskId: params.taskId });
+                    const filtered = filterTaskSessions(archived, config.instanceId);
+                    broadcast({ type: MSG.TASK_UPDATED, payload: filtered });
+                    return jsonResponse(filtered);
+                },
+                () => failActiveFlows(params.taskId),
+            );
         } catch (err) {
             const message = err instanceof Error ? err.message : "Unknown error";
             console.error("[api] POST /api/tasks/:taskId/archive failed:", err);
@@ -421,57 +467,54 @@ function registerTaskRoutes(deps: TaskRouteDeps): void {
         const deleteWorktree = body.deleteWorktree === true;
 
         try {
-            return await taskStore.withTaskCascadeLock(params.taskId, async () => {
-                const task =
-                    (await taskStore.getTask(params.taskId)) ??
-                    (await taskStore.getArchived(params.taskId));
-                if (!task) return errorResponse(`Task not found: ${params.taskId}`, 404);
+            return await runWithTaskRemoval(
+                params.taskId,
+                async () => {
+                    const task =
+                        (await taskStore.getTask(params.taskId)) ??
+                        (await taskStore.getArchived(params.taskId));
+                    if (!task) return errorResponse(`Task not found: ${params.taskId}`, 404);
 
-                // Cascade: delete subtasks
-                if (!task.parentId) {
-                    const [subtasks, archivedSubtasks] = await Promise.all([
-                        taskStore.getSubtasks(params.taskId),
-                        taskStore.getArchivedSubtasks(params.taskId),
-                    ]);
-                    for (const subtask of subtasks) {
-                        for (const session of subtask.sessions) ptyManager.close(session.id);
-                        await taskStore.deleteTask(subtask.id);
-                        await browserTabService.closeForOwner({ taskId: subtask.id });
-                    }
-                    for (const subtask of archivedSubtasks) {
-                        await taskStore.deleteArchived(subtask.id);
-                        await browserTabService.closeForOwner({ taskId: subtask.id });
-                    }
-                }
-
-                if (task.status === "active") {
-                    // Fail active flows
-                    const runs = await flowStore.getFlowRunsForOwner(params.taskId);
-                    for (const run of runs) {
-                        if (run.status === "running" || run.status === "paused") {
-                            await flowRunner.failFlowByIds(params.taskId, run.flowId);
+                    // Cascade: delete subtasks
+                    if (!task.parentId) {
+                        const [subtasks, archivedSubtasks] = await Promise.all([
+                            taskStore.getSubtasks(params.taskId),
+                            taskStore.getArchivedSubtasks(params.taskId),
+                        ]);
+                        for (const subtask of subtasks) {
+                            for (const session of subtask.sessions) ptyManager.close(session.id);
+                            await taskStore.deleteTask(subtask.id);
+                            await browserTabService.closeForOwner({ taskId: subtask.id });
+                        }
+                        for (const subtask of archivedSubtasks) {
+                            await taskStore.deleteArchived(subtask.id);
+                            await browserTabService.closeForOwner({ taskId: subtask.id });
                         }
                     }
-                    for (const session of task.sessions) ptyManager.close(session.id);
-                    await taskStore.deleteTask(params.taskId);
-                } else {
-                    await taskStore.deleteArchived(params.taskId);
-                }
-                changeTracker?.untrack(params.taskId);
-                await browserTabService.closeForOwner({ taskId: params.taskId });
-                // Clients drop the task's subtasks with it, as they do for their own deletes.
-                const deleted: Pick<TaskDeletePayload, "id"> = { id: params.taskId };
-                broadcast({ type: MSG.TASK_DELETED, payload: deleted });
 
-                const cleanupError = await cleanupTaskWorktree(task, deleteWorktree, {
-                    store: taskStore,
-                    git: gitService,
-                });
-                const response: TaskDeleteResponse = cleanupError
-                    ? { success: true, cleanupError }
-                    : { success: true };
-                return jsonResponse(response);
-            });
+                    if (task.status === "active") {
+                        for (const session of task.sessions) ptyManager.close(session.id);
+                        await taskStore.deleteTask(params.taskId);
+                    } else {
+                        await taskStore.deleteArchived(params.taskId);
+                    }
+                    changeTracker?.untrack(params.taskId);
+                    await browserTabService.closeForOwner({ taskId: params.taskId });
+                    // Clients drop the task's subtasks with it, as they do for their own deletes.
+                    const deleted: Pick<TaskDeletePayload, "id"> = { id: params.taskId };
+                    broadcast({ type: MSG.TASK_DELETED, payload: deleted });
+
+                    const cleanupError = await cleanupTaskWorktree(task, deleteWorktree, {
+                        store: taskStore,
+                        git: gitService,
+                    });
+                    const response: TaskDeleteResponse = cleanupError
+                        ? { success: true, cleanupError }
+                        : { success: true };
+                    return jsonResponse(response);
+                },
+                () => failActiveFlows(params.taskId),
+            );
         } catch (err) {
             const message = err instanceof Error ? err.message : "Unknown error";
             console.error("[api] DELETE /api/tasks/:taskId failed:", err);

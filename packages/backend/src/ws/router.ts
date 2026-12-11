@@ -1,6 +1,10 @@
+export type WsPrincipal = "local" | "mobile";
+
 /** Identifies one WebSocket connection, so per-client resources can be released when it closes. */
 export interface ClientContext {
     clientId: string;
+    principal?: WsPrincipal;
+    mobileSessionId?: string;
 }
 
 type Handler = (payload: unknown, ctx: ClientContext) => Promise<unknown>;

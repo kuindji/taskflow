@@ -35,7 +35,13 @@ export function registerProjectHandlers(
     closeSession?: (sessionId: string) => void,
     changeTracker?: ChangeTracker,
     broadcast?: (event: WsEvent) => void,
+    withProjectRemoval?: <T>(projectId: string, work: () => Promise<T>) => Promise<T>,
 ): void {
+    function runWithProjectRemoval<T>(projectId: string, work: () => Promise<T>): Promise<T> {
+        return withProjectRemoval
+            ? withProjectRemoval(projectId, work)
+            : store.withProjectRemovalLock(projectId, work);
+    }
     router.register(MSG.PROJECT_LIST, async () => {
         const projects = await store.listProjects();
         return { projects: projects.map((p) => filterProjectSessions(p, config.instanceId)) };
@@ -57,7 +63,7 @@ export function registerProjectHandlers(
 
     router.register(MSG.PROJECT_REMOVE, async (payload) => {
         const { id } = payload as ProjectRemovePayload;
-        return store.withProjectRemovalLock(id, async () => {
+        return runWithProjectRemoval(id, async () => {
             const project = await store.getProject(id);
             const tasks = await store.listTasks(id);
             for (const session of project?.sessions ?? []) {

@@ -83,6 +83,7 @@ export const MSG = {
     TASK_DELETED: "task:deleted",
     TASK_LOG_LIST: "task:log-list",
     TASK_LOG_ADDED: "task:log-added",
+    TASK_DISABLE_FAILED_WORKTREE: "task:disable-failed-worktree",
 
     // Attributes
     ATTR_CREATE: "attr:create",
@@ -115,6 +116,20 @@ export const MSG = {
     TERMINAL_RESIZE: "terminal:resize",
     SESSION_HISTORY: "session:history",
     SESSION_SNAPSHOT: "session:snapshot",
+
+    // SDK Sessions
+    SDK_SESSION_SUBSCRIBE: "sdk-session:subscribe",
+    SDK_SESSION_UNSUBSCRIBE: "sdk-session:unsubscribe",
+    SDK_SESSION_RESYNC: "sdk-session:resync",
+    SDK_SESSION_HISTORY_PAGE: "sdk-session:history-page",
+    SDK_SESSION_PROMPT: "sdk-session:prompt",
+    SDK_SESSION_INTERRUPT: "sdk-session:interrupt",
+    SDK_SESSION_RESPOND_REQUEST: "sdk-session:respond-request",
+    SDK_SESSION_SET_CONFIG: "sdk-session:set-config",
+    SDK_SESSION_ITEM_DETAIL: "sdk-session:item-detail",
+    SDK_SESSION_EVENT: "sdk-session:event",
+    SDK_PENDING_REQUESTS_CHANGED: "sdk-session:pending-requests-changed",
+    SDK_PENDING_REQUESTS_LIST: "sdk-session:pending-requests-list",
 
     // Files
     FILE_TREE: "file:tree",

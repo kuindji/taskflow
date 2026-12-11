@@ -1,4 +1,4 @@
-import type { ApiRouter } from "../router";
+import { isSdkAgentOwnerCurrent, type ApiRouter } from "../router";
 import type { TaskStore } from "../../services/task-store";
 import type { AttributeLayer, Project, Task, WsEvent } from "@taskflow/shared";
 import { MSG, resolveAttributes } from "@taskflow/shared";
@@ -6,7 +6,7 @@ import { filterProjectSessions, filterTaskSessions } from "../../services/instan
 import { foreignAttributeError } from "../../services/attribute-guards";
 import { config } from "../../config";
 import { jsonResponse, errorResponse } from "./response-helpers";
-import { NotFoundError } from "../../services/errors";
+import { ForbiddenError, NotFoundError } from "../../services/errors";
 
 interface AttributeRouteDeps {
     apiRouter: ApiRouter;
@@ -17,6 +17,7 @@ interface AttributeRouteDeps {
 type OwnerKind = "task" | "project";
 
 function statusForError(err: unknown): number {
+    if (err instanceof ForbiddenError) return 403;
     return err instanceof NotFoundError ? 404 : 400;
 }
 
@@ -86,7 +87,7 @@ function registerAttributeRoutes(deps: AttributeRouteDeps): void {
             }
         });
 
-        apiRouter.register("POST", basePath, async (req, params) => {
+        apiRouter.register("POST", basePath, async (req, params, ctx) => {
             const body = await readJsonBody(req);
             if (!body) return errorResponse("Invalid JSON body", 400);
 
@@ -100,11 +101,27 @@ function registerAttributeRoutes(deps: AttributeRouteDeps): void {
             }
 
             const ownerId = params[idParam];
+            const expected = kind === "task" ? { taskId: ownerId } : { projectId: ownerId };
+            const assertAuthorized = () => {
+                if (!isSdkAgentOwnerCurrent(ctx, expected)) {
+                    throw new ForbiddenError("Forbidden");
+                }
+            };
             try {
                 const updated =
                     kind === "task"
-                        ? await taskStore.createTaskAttribute(ownerId, name, value ?? "")
-                        : await taskStore.createProjectAttribute(ownerId, name, value ?? "");
+                        ? await taskStore.createTaskAttribute(
+                              ownerId,
+                              name,
+                              value ?? "",
+                              assertAuthorized,
+                          )
+                        : await taskStore.createProjectAttribute(
+                              ownerId,
+                              name,
+                              value ?? "",
+                              assertAuthorized,
+                          );
                 return publish(kind, updated);
             } catch (err) {
                 const message = err instanceof Error ? err.message : "Unknown error";
@@ -112,7 +129,7 @@ function registerAttributeRoutes(deps: AttributeRouteDeps): void {
             }
         });
 
-        apiRouter.register("PATCH", `${basePath}/:attrId`, async (req, params) => {
+        apiRouter.register("PATCH", `${basePath}/:attrId`, async (req, params, ctx) => {
             const body = await readJsonBody(req);
             if (!body) return errorResponse("Invalid JSON body", 400);
 
@@ -134,6 +151,12 @@ function registerAttributeRoutes(deps: AttributeRouteDeps): void {
             }
 
             const ownerId = params[idParam];
+            const expected = kind === "task" ? { taskId: ownerId } : { projectId: ownerId };
+            const assertAuthorized = () => {
+                if (!isSdkAgentOwnerCurrent(ctx, expected)) {
+                    throw new ForbiddenError("Forbidden");
+                }
+            };
             try {
                 const foreign = await foreignAttributeError(
                     taskStore,
@@ -145,8 +168,18 @@ function registerAttributeRoutes(deps: AttributeRouteDeps): void {
 
                 const updated =
                     kind === "task"
-                        ? await taskStore.updateTaskAttribute(ownerId, params.attrId, updates)
-                        : await taskStore.updateProjectAttribute(ownerId, params.attrId, updates);
+                        ? await taskStore.updateTaskAttribute(
+                              ownerId,
+                              params.attrId,
+                              updates,
+                              assertAuthorized,
+                          )
+                        : await taskStore.updateProjectAttribute(
+                              ownerId,
+                              params.attrId,
+                              updates,
+                              assertAuthorized,
+                          );
                 return publish(kind, updated);
             } catch (err) {
                 const message = err instanceof Error ? err.message : "Unknown error";
@@ -154,8 +187,14 @@ function registerAttributeRoutes(deps: AttributeRouteDeps): void {
             }
         });
 
-        apiRouter.register("DELETE", `${basePath}/:attrId`, async (_req, params) => {
+        apiRouter.register("DELETE", `${basePath}/:attrId`, async (_req, params, ctx) => {
             const ownerId = params[idParam];
+            const expected = kind === "task" ? { taskId: ownerId } : { projectId: ownerId };
+            const assertAuthorized = () => {
+                if (!isSdkAgentOwnerCurrent(ctx, expected)) {
+                    throw new ForbiddenError("Forbidden");
+                }
+            };
             try {
                 const foreign = await foreignAttributeError(
                     taskStore,
@@ -167,8 +206,16 @@ function registerAttributeRoutes(deps: AttributeRouteDeps): void {
 
                 const updated =
                     kind === "task"
-                        ? await taskStore.deleteTaskAttribute(ownerId, params.attrId)
-                        : await taskStore.deleteProjectAttribute(ownerId, params.attrId);
+                        ? await taskStore.deleteTaskAttribute(
+                              ownerId,
+                              params.attrId,
+                              assertAuthorized,
+                          )
+                        : await taskStore.deleteProjectAttribute(
+                              ownerId,
+                              params.attrId,
+                              assertAuthorized,
+                          );
                 return publish(kind, updated);
             } catch (err) {
                 const message = err instanceof Error ? err.message : "Unknown error";

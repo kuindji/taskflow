@@ -45,4 +45,23 @@ describe("TrayStateTracker", () => {
         expect(tracker.getSessionStatus("kimi-1")).toBe("working");
         expect(tracker.getSessionStatus("agy-1")).toBe("working");
     });
+
+    test("setExactSessionStatus bypasses the PTY inactivity timer", async () => {
+        const tracker = new TrayStateTracker({ activityTimeoutMs: 10 });
+        tracker.registerSession("sdk-1", "claude");
+
+        tracker.setExactSessionStatus("sdk-1", "working");
+        expect(tracker.getSessionStatus("sdk-1")).toBe("working");
+
+        // Must stay "working" past activityTimeoutMs rather than flipping to "attention"
+        await Bun.sleep(25);
+        expect(tracker.getSessionStatus("sdk-1")).toBe("working");
+
+        tracker.setExactSessionStatus("sdk-1", "attention");
+        expect(tracker.getSessionStatus("sdk-1")).toBe("attention");
+
+        tracker.setExactSessionStatus("sdk-1", null);
+        expect(tracker.getSessionStatus("sdk-1")).toBe("idle");
+        expect(tracker.getAggregateState()).toBeNull();
+    });
 });

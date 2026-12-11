@@ -1,6 +1,19 @@
 type AgentType = "claude" | "codex" | "opencode" | "pi" | "kimi" | "antigravity";
 
+type SessionMode = "cli" | "sdk";
+
 const ALL_AGENT_TYPES: AgentType[] = ["claude", "codex", "opencode", "pi", "kimi", "antigravity"];
+
+const SDK_SUPPORTED_AGENT_TYPES = ["claude", "codex", "opencode", "kimi", "antigravity"] as const;
+
+type SdkAgentType = (typeof SDK_SUPPORTED_AGENT_TYPES)[number];
+
+function supportsSdkMode(value: unknown): value is SdkAgentType {
+    return (
+        typeof value === "string" &&
+        (SDK_SUPPORTED_AGENT_TYPES as readonly string[]).includes(value)
+    );
+}
 
 // Persisted stores may still contain removed agent types (e.g. "gemini", "cursor");
 // use this guard at load/render/spawn boundaries instead of casting.
@@ -207,8 +220,10 @@ interface AgentAvailability {
 
 export {
     ALL_AGENT_TYPES,
+    SDK_SUPPORTED_AGENT_TYPES,
     AGENT_DISPLAY_NAMES,
     isAgentType,
+    supportsSdkMode,
     ACCOUNT_AGENT_TYPES,
     isAccountAgentType,
     DEFAULT_AGENT_ACCOUNT_ID,
@@ -225,6 +240,8 @@ export {
 
 export type {
     AgentType,
+    SessionMode,
+    SdkAgentType,
     AccountAgentType,
     AgentAccount,
     ClaudePermissionMode,

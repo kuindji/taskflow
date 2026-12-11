@@ -11,6 +11,9 @@ import { slugify } from "../utils/slugify";
 import { filterTaskSessions } from "./instance-filter";
 import { config } from "../config";
 
+const DEFAULT_INIT_TIMEOUT_MS = 5 * 60_000;
+const INIT_CLOSE_WAIT_MS = 2_000;
+
 interface WorktreeSetupDeps {
     taskStore: TaskStore;
     gitService: GitService;
@@ -20,6 +23,40 @@ interface WorktreeSetupDeps {
     ptyManager?: PtyManager;
     systemShellPath?: string | null;
     logToTask?: (taskId: string, type: "info" | "warning", message: string) => Promise<void>;
+    initTimeoutMs?: number;
+}
+
+export function isWorktreeFailed(worktree: TaskWorktree): boolean {
+    return worktree.enabled && !worktree.path && Boolean(worktree.setupError);
+}
+
+/**
+ * Shared eligibility predicate for `MSG.TASK_DISABLE_FAILED_WORKTREE` (used by
+ * both the WS handler and mobile principal dispatch).
+ * Resolves the root task (`task.parentId ?? task.id`), requiring an active root,
+ * and returns true iff the root is Failed OR the root is already Disabled while
+ * any active or archived subtask under it is still Failed (making partial child
+ * write failures resumable on retry).
+ */
+export async function canDisableFailedWorktree(
+    taskStore: TaskStore,
+    taskId: string,
+): Promise<boolean> {
+    const task = await taskStore.getTask(taskId);
+    if (!task) return false;
+    const rootTask = task.parentId ? await taskStore.getTask(task.parentId) : task;
+    if (!rootTask || rootTask.status !== "active") return false;
+    if (isWorktreeFailed(rootTask.worktree)) return true;
+    if (!rootTask.worktree.enabled) {
+        const [activeSubtasks, archivedSubtasks] = await Promise.all([
+            taskStore.getSubtasks(rootTask.id),
+            taskStore.getArchivedSubtasks(rootTask.id),
+        ]);
+        return [...activeSubtasks, ...archivedSubtasks].some((subtask) =>
+            isWorktreeFailed(subtask.worktree),
+        );
+    }
+    return false;
 }
 
 /**
@@ -33,10 +70,20 @@ function initCommandLine(shellPath: string, command: string): string {
         .replace(/\.exe$/i, "")
         .toLowerCase();
     if (shell === "cmd") return `${command} && exit 0 || exit 1`;
+    // When the command contains an inline comment (#), multiple lines, or ends with
+    // a list operator (; or &), separate the exit statement onto a new line so comments
+    // never swallow exit and trailing semicolons never produce invalid `;;` syntax.
+    const hasComment = command.includes("#");
+    const needsNewline = hasComment || command.includes("\n") || /[;&]\s*$/.test(command);
     if (shell === "powershell" || shell === "pwsh") {
-        return `${command}; if ($?) { exit 0 } else { exit 1 }`;
+        return needsNewline
+            ? `${command}\nif ($?) { exit 0 } else { exit 1 }`
+            : `${command}; if ($?) { exit 0 } else { exit 1 }`;
     }
-    return `${command}; exit $?`;
+    // Zsh disables INTERACTIVE_COMMENTS in interactive shells by default, so `#`
+    // would be passed as a literal argument unless enabled before running the command.
+    const prefix = shell === "zsh" && hasComment ? "setopt interactivecomments\n" : "";
+    return needsNewline ? `${prefix}${command}\nexit $?` : `${command}; exit $?`;
 }
 
 export function createWorktreeSetup(deps: WorktreeSetupDeps) {
@@ -50,67 +97,95 @@ export function createWorktreeSetup(deps: WorktreeSetupDeps) {
         systemShellPath,
         logToTask,
     } = deps;
+    const initTimeoutMs = deps.initTimeoutMs ?? DEFAULT_INIT_TIMEOUT_MS;
 
     async function runInitCommand(
         taskId: string,
         worktreePath: string,
         initCommand: string,
-    ): Promise<void> {
-        if (!createSession || !ptyManager || !systemShellPath) return;
+    ): Promise<{ ok: true } | { ok: false; error: string } | { ok: false; interrupted: true }> {
+        if (!createSession || !ptyManager || !systemShellPath) return { ok: true };
 
+        let initSessionId: string | null = null;
+        let resolveExit!: (code: number) => void;
+        let resolved = false;
         const exitPromise = new Promise<number>((resolve) => {
-            let resolved = false;
-            void createSession({
+            resolveExit = (code: number) => {
+                if (!resolved) {
+                    resolved = true;
+                    resolve(code);
+                }
+            };
+        });
+
+        try {
+            initSessionId = await createSession({
                 owner: { taskId },
                 type: "shell",
                 shell: systemShellPath,
                 cwd: worktreePath,
                 label: "Init",
                 onSessionExited: (_sessionId, exitCode) => {
-                    if (!resolved) {
-                        resolved = true;
-                        resolve(exitCode);
-                    }
+                    resolveExit(exitCode);
                 },
-            }).then((sessionId) => {
-                // Small delay to let the PTY initialize before writing
-                setTimeout(() => {
-                    try {
-                        ptyManager.write(
-                            sessionId,
-                            `${initCommandLine(systemShellPath, initCommand)}\r`,
-                        );
-                    } catch {
-                        // Session may have already exited
-                        if (!resolved) {
-                            resolved = true;
-                            resolve(1);
-                        }
-                    }
-                }, 100);
             });
-        });
+            const capturedSessionId = initSessionId;
+            // Small delay to let the PTY initialize before writing
+            setTimeout(() => {
+                if (resolved) return;
+                try {
+                    ptyManager.write(
+                        capturedSessionId,
+                        `${initCommandLine(systemShellPath, initCommand)}\r`,
+                    );
+                } catch {
+                    // Session may have already exited
+                    resolveExit(1);
+                }
+            }, 100);
+        } catch (error) {
+            const msg = error instanceof Error ? error.message : String(error);
+            if (msg === "Taskflow is shutting down" || msg === "Session launch was cancelled") {
+                return { ok: false, interrupted: true };
+            }
+            return { ok: false, error: `Init command failed to start: ${msg}` };
+        }
 
-        const TIMEOUT_MS = 5 * 60_000;
         let timer: ReturnType<typeof setTimeout> | undefined;
         const timeoutPromise = new Promise<"timeout">((resolve) => {
-            timer = setTimeout(() => resolve("timeout"), TIMEOUT_MS);
+            timer = setTimeout(() => resolve("timeout"), initTimeoutMs);
         });
 
         const result = await Promise.race([exitPromise, timeoutPromise]);
         clearTimeout(timer);
 
         if (result === "timeout") {
-            await logToTask?.(taskId, "warning", `Init command timed out after 5m: ${initCommand}`);
-        } else if (result !== 0) {
-            await logToTask?.(
-                taskId,
-                "warning",
-                `Init command exited with code ${result}: ${initCommand}`,
-            );
-        } else {
-            await logToTask?.(taskId, "info", `Init command completed: ${initCommand}`);
+            if (initSessionId) {
+                try {
+                    ptyManager.close(initSessionId);
+                } catch {
+                    // Ignore close error if already exited
+                }
+                let closeWaitTimer: ReturnType<typeof setTimeout> | undefined;
+                await Promise.race([
+                    exitPromise,
+                    new Promise<void>((resolve) => {
+                        closeWaitTimer = setTimeout(resolve, INIT_CLOSE_WAIT_MS);
+                    }),
+                ]);
+                clearTimeout(closeWaitTimer);
+            }
+            const error = `Init command timed out after 5m: ${initCommand}`;
+            await logToTask?.(taskId, "warning", error);
+            return { ok: false, error };
         }
+        if (result !== 0) {
+            const error = `Init command exited with code ${result}: ${initCommand}`;
+            await logToTask?.(taskId, "warning", error);
+            return { ok: false, error };
+        }
+        await logToTask?.(taskId, "info", `Init command completed: ${initCommand}`);
+        return { ok: true };
     }
 
     async function createWorktreeForTask(
@@ -120,7 +195,15 @@ export function createWorktreeSetup(deps: WorktreeSetupDeps) {
     ): Promise<void> {
         const task = await taskStore.getTask(taskId);
         // A subtask works in its parent's worktree; setWorktree hands it over.
-        if (!task || task.parentId || !task.worktree.enabled || task.worktree.path) return;
+        if (
+            !task ||
+            task.parentId ||
+            !task.worktree.enabled ||
+            task.worktree.path ||
+            task.worktree.setupError
+        ) {
+            return;
+        }
 
         const project = await taskStore.getProject(task.projectId);
         if (!project) return;
@@ -134,46 +217,75 @@ export function createWorktreeSetup(deps: WorktreeSetupDeps) {
             existsSync(join(project.path, ".worktrees", slug)) ||
             (await gitService.branchExists(project.path, `task/${slug}`));
 
+        let claimedBranch: string | null = task.worktree.branch ?? null;
         try {
             let slug = baseSlug;
             for (let n = 2; await taken(slug); n += 1) slug = `${baseSlug}-${n}`;
-            const branch = `task/${slug}`;
+            const candidateBranch = `task/${slug}`;
             const worktreePath = join(project.path, ".worktrees", slug);
 
-            await gitService.createWorktree(project.path, branch, worktreePath);
+            await gitService.createWorktree(project.path, candidateBranch, worktreePath);
+            claimedBranch = candidateBranch;
             // IMPORTANT: Do NOT persist worktree.path yet. If we do,
             // createSession (for the init shell) will broadcast TASK_UPDATED
             // with the path set, causing the UI to start the agent prematurely.
             // The branch alone lets a restart during the init command find
             // this worktree again (resumePendingWorktrees).
             await taskStore.updateTask(taskId, {
-                worktree: { enabled: true, path: null, branch, pr: null },
+                worktree: { enabled: true, path: null, branch: claimedBranch, pr: null },
             });
             const cmd =
                 typeof initCommand === "string" && initCommand.trim()
                     ? initCommand.trim()
                     : task.initCommand;
-            await finishWorktree(taskId, worktreePath, branch, cmd);
+            await finishWorktree(taskId, project.path, worktreePath, claimedBranch, cmd);
         } catch (error) {
             console.error(`Failed to create worktree for task ${taskId}:`, error);
-            await setWorktree(taskId, { enabled: false, path: null, branch: null, pr: null });
+            const setupError = error instanceof Error ? error.message : String(error);
+            changeTracker?.untrack(taskId);
+            await setWorktree(taskId, {
+                enabled: true,
+                path: null,
+                branch: claimedBranch,
+                pr: null,
+                setupError,
+            });
         }
     }
 
     /**
      * Run the init command in the new worktree (explicit `cwd`), then persist
      * the path and broadcast in one step; this unblocks the UI's pending
-     * agent start.
+     * agent start. On failure or timeout, preserve the checkout on disk for
+     * recovery and persist `setupError` (keeping `branch` as the cleanup
+     * pointer without publishing `worktree.path`).
      */
     async function finishWorktree(
         taskId: string,
+        _projectPath: string,
         worktreePath: string,
         branch: string,
         initCommand: string | undefined,
     ): Promise<void> {
         changeTracker?.track(taskId, worktreePath);
         if (initCommand) {
-            await runInitCommand(taskId, worktreePath, initCommand);
+            const initResult = await runInitCommand(taskId, worktreePath, initCommand);
+            if (!initResult.ok) {
+                changeTracker?.untrack(taskId);
+                if ("interrupted" in initResult) {
+                    // Shutdown cancelled init shell startup before it could run: keep
+                    // the worktree pending so resumePendingWorktrees() finishes on next boot.
+                    return;
+                }
+                await setWorktree(taskId, {
+                    enabled: true,
+                    path: null,
+                    branch,
+                    pr: null,
+                    setupError: initResult.error,
+                });
+                return;
+            }
         }
         await setWorktree(taskId, { enabled: true, path: worktreePath, branch, pr: null });
     }
@@ -181,10 +293,57 @@ export function createWorktreeSetup(deps: WorktreeSetupDeps) {
     /**
      * Pick up setups a backend stop interrupted: nothing else would ever
      * finish them, and the task would wait behind the setup screen forever.
+     * Tasks with `worktree.setupError` are excluded so terminal failures never loop on boot.
      */
     async function resumePendingWorktrees(): Promise<void> {
-        const pending = (await taskStore.listTasks()).filter(
-            (task) => !task.parentId && task.worktree.enabled && !task.worktree.path,
+        const allTasks = await taskStore.listTasks();
+        const byId = new Map(allTasks.map((t) => [t.id, t]));
+        // Reconcile any subtasks whose inherited worktree fell behind a settled parent
+        // (e.g. after a transient child-write failure during setWorktree).
+        const staleParentIds = new Set<string>();
+        for (const task of allTasks) {
+            if (!task.parentId) continue;
+            const parent = byId.get(task.parentId);
+            if (!parent) continue;
+            const parentSettled =
+                !parent.worktree.enabled ||
+                Boolean(parent.worktree.path) ||
+                Boolean(parent.worktree.setupError);
+            if (!parentSettled) continue;
+            const differs =
+                task.worktree.enabled !== parent.worktree.enabled ||
+                task.worktree.path !== parent.worktree.path ||
+                task.worktree.branch !== parent.worktree.branch ||
+                task.worktree.setupError !== parent.worktree.setupError;
+            if (differs) {
+                staleParentIds.add(parent.id);
+            }
+        }
+        for (const parentId of staleParentIds) {
+            const parent = byId.get(parentId);
+            if (!parent) continue;
+            try {
+                const subtasks = await taskStore.syncSubtaskWorktrees(parent.id, parent.worktree);
+                for (const subtask of subtasks) {
+                    broadcast({
+                        type: MSG.TASK_UPDATED,
+                        payload: filterTaskSessions(subtask, config.instanceId),
+                    });
+                }
+            } catch (error) {
+                console.error(
+                    `Failed to reconcile subtask worktrees for parent task ${parent.id}:`,
+                    error,
+                );
+            }
+        }
+
+        const pending = allTasks.filter(
+            (task) =>
+                !task.parentId &&
+                task.worktree.enabled &&
+                !task.worktree.path &&
+                !task.worktree.setupError,
         );
         await Promise.all(
             pending.map(async (task) => {
@@ -194,20 +353,29 @@ export function createWorktreeSetup(deps: WorktreeSetupDeps) {
                     project && branch?.startsWith("task/")
                         ? join(project.path, ".worktrees", branch.slice("task/".length))
                         : null;
-                if (!branch || !worktreePath || !existsSync(worktreePath)) {
+                if (!branch || !project || !worktreePath || !existsSync(worktreePath)) {
                     // Stopped before the worktree existed (e.g. during title generation).
                     await createWorktreeForTask(task.id, task.title || task.description);
                     return;
                 }
                 try {
-                    await finishWorktree(task.id, worktreePath, branch, task.initCommand);
+                    await finishWorktree(
+                        task.id,
+                        project.path,
+                        worktreePath,
+                        branch,
+                        task.initCommand,
+                    );
                 } catch (error) {
                     console.error(`Failed to resume worktree setup for task ${task.id}:`, error);
+                    const setupError = error instanceof Error ? error.message : String(error);
+                    changeTracker?.untrack(task.id);
                     await setWorktree(task.id, {
-                        enabled: false,
+                        enabled: true,
                         path: null,
-                        branch: null,
+                        branch,
                         pr: null,
+                        setupError,
                     });
                 }
             }),
@@ -220,14 +388,30 @@ export function createWorktreeSetup(deps: WorktreeSetupDeps) {
      */
     async function setWorktree(taskId: string, worktree: TaskWorktree): Promise<void> {
         const updated = await taskStore.updateTask(taskId, { worktree });
-        const subtasks = await taskStore.syncSubtaskWorktrees(taskId, worktree);
-        for (const task of [updated, ...subtasks]) {
-            broadcast({
-                type: MSG.TASK_UPDATED,
-                payload: filterTaskSessions(task, config.instanceId),
-            });
+        broadcast({
+            type: MSG.TASK_UPDATED,
+            payload: filterTaskSessions(updated, config.instanceId),
+        });
+        for (let attempt = 0; attempt < 2; attempt += 1) {
+            try {
+                const subtasks = await taskStore.syncSubtaskWorktrees(taskId, worktree);
+                for (const task of subtasks) {
+                    broadcast({
+                        type: MSG.TASK_UPDATED,
+                        payload: filterTaskSessions(task, config.instanceId),
+                    });
+                }
+                return;
+            } catch (error) {
+                if (attempt === 1) {
+                    console.error(
+                        `Failed to sync subtask worktrees for parent task ${taskId}:`,
+                        error,
+                    );
+                }
+            }
         }
     }
 
-    return { createWorktreeForTask, resumePendingWorktrees };
+    return { createWorktreeForTask, resumePendingWorktrees, setWorktree };
 }

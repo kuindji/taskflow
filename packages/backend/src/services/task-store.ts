@@ -33,6 +33,40 @@ const SESSION_HISTORY_TAIL_BYTES = 256 * 1024;
 const SESSION_LOG_MAX_BYTES = 4 * 1024 * 1024;
 /** What compaction keeps, measured from the end and cut at a line boundary. */
 const SESSION_LOG_KEEP_BYTES = 1024 * 1024;
+/** Per-session SDK transcript cap (32 MiB). */
+const SDK_SESSION_LOG_MAX_BYTES = 32 * 1024 * 1024;
+/** What SDK transcript compaction keeps when exceeding the 32 MiB cap. */
+const SDK_SESSION_LOG_KEEP_BYTES = 24 * 1024 * 1024;
+
+interface ParsedSessionHistoryFile {
+    ownerId: string;
+    sessionId: string;
+    kind: "pty" | "sdk";
+}
+
+/**
+ * Parse a flat session log filename under `sessionLogsDir`.
+ * Checks `.sdk.jsonl` before `.jsonl` so SDK transcripts are never misclassified as PTY logs.
+ */
+function parseSessionHistoryFile(filename: string): ParsedSessionHistoryFile | null {
+    let kind: "pty" | "sdk";
+    let stem: string;
+    if (filename.endsWith(".sdk.jsonl")) {
+        kind = "sdk";
+        stem = filename.slice(0, -".sdk.jsonl".length);
+    } else if (filename.endsWith(".jsonl")) {
+        kind = "pty";
+        stem = filename.slice(0, -".jsonl".length);
+    } else {
+        return null;
+    }
+    const separator = stem.indexOf("--");
+    if (separator <= 0) return null;
+    const ownerId = stem.slice(0, separator);
+    const sessionId = stem.slice(separator + 2);
+    if (!sessionId) return null;
+    return { ownerId, sessionId, kind };
+}
 
 /**
  * The last `maxBytes` of `buffer`, advanced to the first line boundary so the
@@ -181,16 +215,22 @@ export class TaskStore {
         }
         // An empty log is what a refused rename leaves at the source: no log.
         const sized = await Promise.all(
-            files
-                .filter((file) => file.endsWith(".jsonl"))
-                .map(async (file) => {
-                    const info = await stat(join(this.config.sessionLogsDir, file)).catch(
-                        () => null,
-                    );
-                    return info && info.size > 0 ? file.slice(0, -6) : null;
-                }),
+            files.map(async (file) => {
+                const parsed = parseSessionHistoryFile(file);
+                if (!parsed) return null;
+                const info = await stat(join(this.config.sessionLogsDir, file)).catch(() => null);
+                return info && info.size > 0 ? parsed : null;
+            }),
         );
-        const logs = new Set(sized.filter((name) => name !== null));
+        const nonEmptyLogs = sized.filter(
+            (entry): entry is ParsedSessionHistoryFile => entry !== null,
+        );
+        const logKeysByOwnerSession = new Set(
+            nonEmptyLogs.map((entry) => `${entry.ownerId}--${entry.sessionId}`),
+        );
+        const logKeysByKind = new Set(
+            nonEmptyLogs.map((entry) => `${entry.ownerId}--${entry.sessionId}::${entry.kind}`),
+        );
         const [tasks, projects] = await Promise.all([this.listTasks(), this.listProjects()]);
         type Holder = { kind: "task" | "project" | "master"; id: string };
         const holders = new Map<string, Holder[]>();
@@ -206,7 +246,9 @@ export class TaskStore {
 
         for (const [sessionId, owners] of holders) {
             if (owners.length < 2) continue;
-            const keep = owners.find((owner) => logs.has(`${owner.id}--${sessionId}`)) ?? owners[0];
+            const keep =
+                owners.find((owner) => logKeysByOwnerSession.has(`${owner.id}--${sessionId}`)) ??
+                owners[0];
             for (const owner of owners) {
                 if (owner === keep) continue;
                 const without = (sessions: SessionRef[]) =>
@@ -226,15 +268,17 @@ export class TaskStore {
             holders.set(sessionId, [keep]);
         }
 
-        for (const name of logs) {
-            const separator = name.indexOf("--");
-            if (separator < 0) continue;
-            const ownerId = name.slice(0, separator);
-            const sessionId = name.slice(separator + 2);
+        const movedPairs = new Set<string>();
+        for (const entry of nonEmptyLogs) {
+            const { ownerId, sessionId, kind } = entry;
             const owners = holders.get(sessionId);
             if (owners?.length !== 1 || owners[0].id === ownerId) continue;
-            if (logs.has(`${owners[0].id}--${sessionId}`)) continue;
-            await this.moveSessionHistory(ownerId, owners[0].id, sessionId);
+            const targetOwnerId = owners[0].id;
+            if (logKeysByKind.has(`${targetOwnerId}--${sessionId}::${kind}`)) continue;
+            const pairKey = `${ownerId}->${targetOwnerId}--${sessionId}`;
+            if (movedPairs.has(pairKey)) continue;
+            movedPairs.add(pairKey);
+            await this.moveSessionHistory(ownerId, targetOwnerId, sessionId);
         }
     }
 
@@ -264,9 +308,10 @@ export class TaskStore {
         }
         for (const session of this.masterSessions) referenced.add(`master--${session.id}`);
 
-        const orphans = files.filter(
-            (file) => file.endsWith(".jsonl") && !referenced.has(file.slice(0, -".jsonl".length)),
-        );
+        const orphans = files.filter((file) => {
+            const parsed = parseSessionHistoryFile(file);
+            return parsed !== null && !referenced.has(`${parsed.ownerId}--${parsed.sessionId}`);
+        });
         await Promise.all(
             orphans.map((file) => {
                 const logPath = join(this.config.sessionLogsDir, file);
@@ -750,6 +795,10 @@ export class TaskStore {
         return join(this.config.sessionLogsDir, `${taskId}--${sessionId}.jsonl`);
     }
 
+    private sdkSessionLogPath(ownerId: string, sessionId: string): string {
+        return join(this.config.sessionLogsDir, `${ownerId}--${sessionId}.sdk.jsonl`);
+    }
+
     private async writeTask(filePath: string, task: Task): Promise<void> {
         await writeJsonAtomic(filePath, task);
     }
@@ -863,12 +912,393 @@ export class TaskStore {
         return { data, lastSequence };
     }
 
-    async deleteSessionHistory(taskId: string, sessionId: string): Promise<void> {
-        const logPath = this.sessionLogPath(taskId, sessionId);
+    private async fileEndsWithNewline(filePath: string): Promise<boolean> {
+        let handle: Awaited<ReturnType<typeof open>> | null = null;
+        try {
+            handle = await open(filePath, "r");
+            const { size } = await handle.stat();
+            if (size === 0) return true;
+            const buf = Buffer.alloc(1);
+            await handle.read(buf, 0, 1, size - 1);
+            return buf[0] === 0x0a;
+        } catch (error) {
+            if (isMissingFileError(error)) return true;
+            throw error;
+        } finally {
+            await handle?.close();
+        }
+    }
+
+    async appendSdkSessionEvents(
+        ownerId: string,
+        sessionId: string,
+        lines: string[],
+    ): Promise<void> {
+        if (lines.length === 0) return;
+        const logPath = this.sdkSessionLogPath(ownerId, sessionId);
+        const normalized = lines.map((line) => line.replace(/\r?\n$/, "")).filter(Boolean);
+        if (normalized.length === 0) return;
+        const baseChunk = normalized.join("\n") + "\n";
         await this.withSessionLogMutation(logPath, async () => {
-            this.sessionLogSizes.delete(logPath);
-            await this.unlinkIfPresent(logPath);
+            // If a prior crash left a torn trailing line without a newline, delimit it
+            // so the first resumed record starts cleanly on its own line.
+            let prefix = "";
+            if (!this.sessionLogSizes.has(logPath)) {
+                const endsWithNewline = await this.fileEndsWithNewline(logPath);
+                if (!endsWithNewline) prefix = "\n";
+            }
+            const chunk = prefix + baseChunk;
+            await appendFile(logPath, chunk, "utf-8");
+            let size = this.sessionLogSizes.get(logPath);
+            if (size === undefined) {
+                size = await stat(logPath).then(
+                    (info) => info.size,
+                    () => Buffer.byteLength(chunk),
+                );
+            } else {
+                size += Buffer.byteLength(chunk);
+            }
+            if (size > SDK_SESSION_LOG_MAX_BYTES) {
+                size = await this.compactLogToLimit(logPath, SDK_SESSION_LOG_KEEP_BYTES);
+            }
+            this.sessionLogSizes.set(logPath, size);
         });
+    }
+
+    async readSdkSessionEvents(ownerId: string, sessionId: string): Promise<string[]> {
+        const logPath = this.sdkSessionLogPath(ownerId, sessionId);
+        let raw: string;
+        try {
+            raw = await this.withSessionLogMutation(logPath, async () => {
+                const info = await stat(logPath);
+                if (info.size > SDK_SESSION_LOG_MAX_BYTES) {
+                    return readFileTail(logPath, SDK_SESSION_LOG_MAX_BYTES);
+                }
+                return readFile(logPath, "utf-8");
+            });
+        } catch (error) {
+            if (isMissingFileError(error)) {
+                return [];
+            }
+            throw error;
+        }
+
+        const validLines: string[] = [];
+        for (const line of raw.split("\n")) {
+            const trimmed = line.trim();
+            if (!trimmed) continue;
+            try {
+                JSON.parse(trimmed);
+                validLines.push(trimmed);
+            } catch {
+                // Tolerate a torn trailing line (or any malformed line) after a crash.
+                continue;
+            }
+        }
+        return validLines;
+    }
+
+    private async compactLogToLimit(logPath: string, keepBytes: number): Promise<number> {
+        const raw = await readFile(logPath);
+        if (raw.byteLength <= keepBytes) return raw.byteLength;
+        if (logPath.endsWith(".sdk.jsonl")) {
+            const compacted = this.compactSdkLogBuffer(raw, keepBytes);
+            await writeFileAtomic(logPath, compacted.toString("utf-8"));
+            return compacted.byteLength;
+        }
+        const tail = tailAtLineBoundary(raw, keepBytes);
+        if (tail.byteLength > 0) {
+            await writeFileAtomic(logPath, tail.toString("utf-8"));
+            return tail.byteLength;
+        }
+        // Fallback when an individual trailing line exceeds `keepBytes`:
+        // walk line-by-line from the end, skipping only oversized lines so
+        // earlier retained history is never erased.
+        const keptLines: Buffer[] = [];
+        let total = 0;
+        let end = raw.byteLength;
+        while (end > 0) {
+            const nlPos = raw.lastIndexOf(0x0a, end - 1);
+            const lineStart = nlPos === -1 ? 0 : nlPos + 1;
+            const lineBuf = raw.subarray(lineStart, end);
+            end = nlPos === -1 ? 0 : nlPos;
+            if (lineBuf.byteLength === 0) continue;
+            const needed = lineBuf.byteLength + 1; // + '\n'
+            if (needed > keepBytes) continue;
+            if (total + needed > keepBytes) break;
+            keptLines.push(lineBuf);
+            total += needed;
+        }
+        keptLines.reverse();
+        const compacted =
+            keptLines.length > 0
+                ? Buffer.concat([...keptLines.flatMap((line) => [line, Buffer.from("\n")])])
+                : Buffer.alloc(0);
+        await writeFileAtomic(logPath, compacted.toString("utf-8"));
+        return compacted.byteLength;
+    }
+
+    /**
+     * Compact an `.sdk.jsonl` buffer to `keepBytes` while prepending bounded
+     * metadata-only `item.upsert` (and `turn.started`) checkpoints for any
+     * retained `item.delta` records whose original `item.upsert` was trimmed away.
+     */
+    private compactSdkLogBuffer(raw: Buffer, keepBytes: number): Buffer {
+        const allLines: Buffer[] = [];
+        let start = 0;
+        while (start < raw.byteLength) {
+            const nlPos = raw.indexOf(0x0a, start);
+            const lineEnd = nlPos === -1 ? raw.byteLength : nlPos;
+            if (lineEnd > start) {
+                allLines.push(raw.subarray(start, lineEnd));
+            }
+            if (nlPos === -1) break;
+            start = nlPos + 1;
+        }
+
+        // Walk backward to select the largest suffix of lines that fits within `keepBytes`,
+        // skipping any individual line that itself exceeds `keepBytes`.
+        const retainedIndices: number[] = [];
+        let retainedBytes = 0;
+        for (let i = allLines.length - 1; i >= 0; i -= 1) {
+            const needed = allLines[i].byteLength + 1;
+            if (needed > keepBytes) continue;
+            if (retainedBytes + needed > keepBytes) break;
+            retainedIndices.push(i);
+            retainedBytes += needed;
+        }
+        retainedIndices.reverse();
+        const retainedSet = new Set(retainedIndices);
+        const retainedLines = retainedIndices.map((idx) => allLines[idx]);
+
+        const capMetaString = (value: unknown, maxLen: number): string | undefined => {
+            if (typeof value !== "string") return undefined;
+            return value.length <= maxLen ? value : value.slice(0, maxLen);
+        };
+
+        const buildBoundedItemMetadataCheckpoint = (
+            rawLine: Buffer,
+        ): { itemId: string; line: Buffer } | null => {
+            try {
+                const parsed = JSON.parse(rawLine.toString("utf-8")) as {
+                    seq?: number;
+                    timestamp?: string;
+                    event?: { type?: string; item?: Record<string, unknown> };
+                };
+                if (parsed.event?.type !== "item.upsert" || !parsed.event.item) return null;
+                const item = parsed.event.item;
+                if (typeof item.id !== "string" || typeof item.kind !== "string") return null;
+                const base: Record<string, unknown> = {
+                    id: item.id,
+                    turnId: typeof item.turnId === "string" ? item.turnId : "",
+                    createdAt:
+                        typeof item.createdAt === "string"
+                            ? item.createdAt
+                            : (parsed.timestamp ?? new Date().toISOString()),
+                    kind: item.kind,
+                };
+                switch (item.kind) {
+                    case "user_message":
+                        base.text = "";
+                        break;
+                    case "assistant_message":
+                    case "reasoning":
+                        base.text = "";
+                        base.streaming = Boolean(item.streaming);
+                        break;
+                    case "command_execution":
+                        base.command = capMetaString(item.command, 4096) ?? "";
+                        if (typeof item.cwd === "string") base.cwd = capMetaString(item.cwd, 2048);
+                        base.status = typeof item.status === "string" ? item.status : "running";
+                        base.output = "";
+                        if (item.exitCode !== undefined) base.exitCode = item.exitCode;
+                        break;
+                    case "tool_call":
+                        base.toolName = capMetaString(item.toolName, 512) ?? "";
+                        if (typeof item.inputSummary === "string") {
+                            base.inputSummary = capMetaString(item.inputSummary, 1024);
+                        }
+                        if (typeof item.inputJson === "string") {
+                            base.inputJson = capMetaString(item.inputJson, 2048);
+                        }
+                        base.status = typeof item.status === "string" ? item.status : "running";
+                        base.output = "";
+                        break;
+                    case "file_change":
+                        base.path = capMetaString(item.path, 2048) ?? "";
+                        base.operation =
+                            typeof item.operation === "string" ? item.operation : "edit";
+                        if (typeof item.additions === "number") base.additions = item.additions;
+                        if (typeof item.deletions === "number") base.deletions = item.deletions;
+                        base.diff = "";
+                        base.status = typeof item.status === "string" ? item.status : "running";
+                        break;
+                    case "file_read":
+                        base.path = capMetaString(item.path, 2048) ?? "";
+                        if (typeof item.startLine === "number") base.startLine = item.startLine;
+                        if (typeof item.endLine === "number") base.endLine = item.endLine;
+                        base.content = "";
+                        base.status = typeof item.status === "string" ? item.status : "running";
+                        break;
+                    case "proposed_plan":
+                        base.markdown = "";
+                        base.streaming = Boolean(item.streaming);
+                        base.status = typeof item.status === "string" ? item.status : "proposed";
+                        break;
+                    default:
+                        return null;
+                }
+                const checkpoint = JSON.stringify({
+                    seq: typeof parsed.seq === "number" ? parsed.seq : 0,
+                    timestamp: parsed.timestamp ?? new Date().toISOString(),
+                    event: { type: "item.upsert", item: base },
+                });
+                return { itemId: item.id, line: Buffer.from(checkpoint, "utf-8") };
+            } catch {
+                return null;
+            }
+        };
+
+        // Identify items whose first retained event is an `item.delta` (metadata trimmed away)
+        // and any turns referenced in the retained suffix without a retained `turn.started`.
+        const definedItemIds = new Set<string>();
+        const orphanedItemIds = new Set<string>();
+        const definedTurnIds = new Set<string>();
+        const referencedTurnIds = new Set<string>();
+        for (const line of retainedLines) {
+            const text = line.toString("utf-8");
+            if (
+                !text.includes('"item.delta"') &&
+                !text.includes('"item.upsert"') &&
+                !text.includes('"turn.started"')
+            ) {
+                continue;
+            }
+            try {
+                const parsed = JSON.parse(text) as {
+                    event?: {
+                        type?: string;
+                        turnId?: string;
+                        itemId?: string;
+                        item?: { id?: string; turnId?: string };
+                    };
+                };
+                const ev = parsed.event;
+                if (!ev) continue;
+                if (ev.type === "turn.started" && typeof ev.turnId === "string") {
+                    definedTurnIds.add(ev.turnId);
+                } else if (ev.type === "item.upsert" && typeof ev.item?.id === "string") {
+                    definedItemIds.add(ev.item.id);
+                    if (typeof ev.item.turnId === "string") referencedTurnIds.add(ev.item.turnId);
+                } else if (ev.type === "item.delta" && typeof ev.itemId === "string") {
+                    if (typeof ev.turnId === "string") referencedTurnIds.add(ev.turnId);
+                    if (!definedItemIds.has(ev.itemId)) {
+                        orphanedItemIds.add(ev.itemId);
+                    }
+                }
+            } catch {
+                continue;
+            }
+        }
+
+        const missingTurnIds = new Set<string>();
+        for (const turnId of referencedTurnIds) {
+            if (!definedTurnIds.has(turnId)) missingTurnIds.add(turnId);
+        }
+
+        const turnCheckpoints = new Map<string, Buffer>();
+        const itemCheckpoints = new Map<string, Buffer>();
+        if (orphanedItemIds.size > 0 || missingTurnIds.size > 0) {
+            for (let i = 0; i < allLines.length; i += 1) {
+                if (retainedSet.has(i)) continue;
+                const line = allLines[i];
+                const hasUpsert = line.includes('"item.upsert"');
+                const hasTurnStart = line.includes('"turn.started"');
+                if (!hasUpsert && !hasTurnStart) continue;
+                if (hasUpsert && orphanedItemIds.size > 0) {
+                    const cp = buildBoundedItemMetadataCheckpoint(line);
+                    if (cp && orphanedItemIds.has(cp.itemId)) {
+                        itemCheckpoints.set(cp.itemId, cp.line);
+                    }
+                } else if (hasTurnStart && missingTurnIds.size > 0) {
+                    try {
+                        const parsed = JSON.parse(line.toString("utf-8")) as {
+                            event?: { type?: string; turnId?: string };
+                        };
+                        if (
+                            parsed.event?.type === "turn.started" &&
+                            typeof parsed.event.turnId === "string" &&
+                            missingTurnIds.has(parsed.event.turnId) &&
+                            line.byteLength <= 4096
+                        ) {
+                            turnCheckpoints.set(parsed.event.turnId, line);
+                        }
+                    } catch {
+                        // Ignore malformed discarded lines
+                    }
+                }
+            }
+        }
+
+        const maxPrefixBytes = Math.floor(keepBytes / 4);
+        const prefixLines: Buffer[] = [];
+        let prefixBytes = 0;
+        for (const cp of [...turnCheckpoints.values(), ...itemCheckpoints.values()]) {
+            if (prefixBytes + cp.byteLength + 1 > maxPrefixBytes) break;
+            prefixLines.push(cp);
+            prefixBytes += cp.byteLength + 1;
+        }
+
+        // Trim oldest retained lines if prepending metadata checkpoints pushed total over keepBytes.
+        let tailStart = 0;
+        while (prefixBytes + retainedBytes > keepBytes && tailStart < retainedLines.length - 1) {
+            const dropped = retainedLines[tailStart];
+            tailStart += 1;
+            retainedBytes -= dropped.byteLength + 1;
+            // If we just dropped an `item.upsert` whose item still has deltas in the remaining tail,
+            // keep its bounded metadata checkpoint if it fits.
+            if (dropped.includes('"item.upsert"')) {
+                const cp = buildBoundedItemMetadataCheckpoint(dropped);
+                if (
+                    cp &&
+                    !itemCheckpoints.has(cp.itemId) &&
+                    cp.line.byteLength < dropped.byteLength &&
+                    prefixBytes + cp.line.byteLength + 1 <= maxPrefixBytes
+                ) {
+                    itemCheckpoints.set(cp.itemId, cp.line);
+                    prefixLines.push(cp.line);
+                    prefixBytes += cp.line.byteLength + 1;
+                }
+            }
+        }
+        while (prefixBytes + retainedBytes > keepBytes && prefixLines.length > 0) {
+            const dropped = prefixLines.shift();
+            if (dropped) prefixBytes -= dropped.byteLength + 1;
+        }
+
+        const finalLines = [...prefixLines, ...retainedLines.slice(tailStart)];
+        if (finalLines.length === 0) return Buffer.alloc(0);
+        const nl = Buffer.from("\n");
+        const parts: Buffer[] = [];
+        for (const line of finalLines) {
+            parts.push(line, nl);
+        }
+        return Buffer.concat(parts);
+    }
+
+    async deleteSessionHistory(taskId: string, sessionId: string): Promise<void> {
+        const paths = [
+            this.sessionLogPath(taskId, sessionId),
+            this.sdkSessionLogPath(taskId, sessionId),
+        ];
+        await Promise.all(
+            paths.map((logPath) =>
+                this.withSessionLogMutation(logPath, async () => {
+                    this.sessionLogSizes.delete(logPath);
+                    await this.unlinkIfPresent(logPath);
+                }),
+            ),
+        );
     }
 
     /**
@@ -881,19 +1311,29 @@ export class TaskStore {
         toOwnerId: string,
         sessionId: string,
     ): Promise<void> {
-        const from = this.sessionLogPath(fromOwnerId, sessionId);
-        const to = this.sessionLogPath(toOwnerId, sessionId);
-        if (from === to) return;
-        const [first, second] = from < to ? [from, to] : [to, from];
-        await this.withSessionLogMutation(first, () =>
-            this.withSessionLogMutation(second, async () => {
-                await this.renameSessionLog(from, to);
-                const size = this.sessionLogSizes.get(from);
-                this.sessionLogSizes.delete(from);
-                if (size === undefined) this.sessionLogSizes.delete(to);
-                else this.sessionLogSizes.set(to, size);
-            }),
-        );
+        const pairs: Array<[string, string]> = [
+            [
+                this.sessionLogPath(fromOwnerId, sessionId),
+                this.sessionLogPath(toOwnerId, sessionId),
+            ],
+            [
+                this.sdkSessionLogPath(fromOwnerId, sessionId),
+                this.sdkSessionLogPath(toOwnerId, sessionId),
+            ],
+        ];
+        for (const [from, to] of pairs) {
+            if (from === to) continue;
+            const [first, second] = from < to ? [from, to] : [to, from];
+            await this.withSessionLogMutation(first, () =>
+                this.withSessionLogMutation(second, async () => {
+                    await this.renameSessionLog(from, to);
+                    const size = this.sessionLogSizes.get(from);
+                    this.sessionLogSizes.delete(from);
+                    if (size === undefined) this.sessionLogSizes.delete(to);
+                    else this.sessionLogSizes.set(to, size);
+                }),
+            );
+        }
     }
 
     /**
@@ -989,7 +1429,10 @@ export class TaskStore {
 
         await Promise.all(
             files
-                .filter((file) => file.startsWith(`${taskId}--`) && file.endsWith(".jsonl"))
+                .filter((file) => {
+                    const parsed = parseSessionHistoryFile(file);
+                    return parsed !== null && parsed.ownerId === taskId;
+                })
                 .map((file) => {
                     const logPath = join(this.config.sessionLogsDir, file);
                     return this.withSessionLogMutation(logPath, async () => {
@@ -1032,6 +1475,7 @@ export class TaskStore {
         type: TaskLogEntryType,
         message: string,
         meta?: Record<string, string>,
+        assertAuthorized?: () => void,
     ): Promise<TaskLogEntry> {
         const entry: TaskLogEntry = {
             id: randomUUID(),
@@ -1044,6 +1488,7 @@ export class TaskStore {
         const logPath = this.taskLogPath(taskId);
         const line = JSON.stringify(entry) + "\n";
         await this.withTaskLogMutation(logPath, async () => {
+            assertAuthorized?.();
             await appendFile(logPath, line, "utf-8");
         });
         return entry;
@@ -1191,49 +1636,84 @@ export class TaskStore {
     private async mutateTaskAttributes(
         taskId: string,
         mutate: (list: Attribute[]) => Attribute[],
+        assertAuthorized?: () => void,
     ): Promise<Task> {
         return this.withTaskMutation(taskId, async () => {
             const task = await this.readTask(this.taskPath(taskId));
             if (!task) throw new NotFoundError(`Task not found: ${taskId}`);
+            assertAuthorized?.();
             const updated: Task = { ...task, attributes: mutate(task.attributes) };
             await this.writeTask(this.taskPath(taskId), updated);
             return updated;
         });
     }
 
-    async createTaskAttribute(taskId: string, name: string, value: string): Promise<Task> {
+    async createTaskAttribute(
+        taskId: string,
+        name: string,
+        value: string,
+        assertAuthorized?: () => void,
+    ): Promise<Task> {
         const id = randomUUID();
-        return this.mutateTaskAttributes(taskId, (list) => addAttribute(list, id, name, value));
+        return this.mutateTaskAttributes(
+            taskId,
+            (list) => addAttribute(list, id, name, value),
+            assertAuthorized,
+        );
     }
 
     async updateTaskAttribute(
         taskId: string,
         attrId: string,
         updates: { name?: string; value?: string },
+        assertAuthorized?: () => void,
     ): Promise<Task> {
-        return this.mutateTaskAttributes(taskId, (list) => editAttribute(list, attrId, updates));
+        return this.mutateTaskAttributes(
+            taskId,
+            (list) => editAttribute(list, attrId, updates),
+            assertAuthorized,
+        );
     }
 
-    async deleteTaskAttribute(taskId: string, attrId: string): Promise<Task> {
-        return this.mutateTaskAttributes(taskId, (list) => removeAttribute(list, attrId));
+    async deleteTaskAttribute(
+        taskId: string,
+        attrId: string,
+        assertAuthorized?: () => void,
+    ): Promise<Task> {
+        return this.mutateTaskAttributes(
+            taskId,
+            (list) => removeAttribute(list, attrId),
+            assertAuthorized,
+        );
     }
 
     private async mutateProjectAttributes(
         projectId: string,
         mutate: (list: Attribute[]) => Attribute[],
+        assertAuthorized?: () => void,
     ): Promise<Project> {
         // The function form reads inside updateProject's own read-modify-write,
         // which Step 9a makes atomic. Reading separately here would reintroduce
         // the lost-update race.
-        return this.updateProject(projectId, (project) => ({
-            attributes: mutate(project.attributes),
-        }));
+        return this.updateProject(projectId, (project) => {
+            assertAuthorized?.();
+            return {
+                attributes: mutate(project.attributes),
+            };
+        });
     }
 
-    async createProjectAttribute(projectId: string, name: string, value: string): Promise<Project> {
+    async createProjectAttribute(
+        projectId: string,
+        name: string,
+        value: string,
+        assertAuthorized?: () => void,
+    ): Promise<Project> {
         const id = randomUUID();
-        return this.mutateProjectAttributes(projectId, (list) =>
-            addAttribute(list, id, name, value),
+        return this.mutateProjectAttributes(
+            projectId,
+            (list) => addAttribute(list, id, name, value),
+            assertAuthorized,
         );
     }
 
@@ -1241,14 +1721,25 @@ export class TaskStore {
         projectId: string,
         attrId: string,
         updates: { name?: string; value?: string },
+        assertAuthorized?: () => void,
     ): Promise<Project> {
-        return this.mutateProjectAttributes(projectId, (list) =>
-            editAttribute(list, attrId, updates),
+        return this.mutateProjectAttributes(
+            projectId,
+            (list) => editAttribute(list, attrId, updates),
+            assertAuthorized,
         );
     }
 
-    async deleteProjectAttribute(projectId: string, attrId: string): Promise<Project> {
-        return this.mutateProjectAttributes(projectId, (list) => removeAttribute(list, attrId));
+    async deleteProjectAttribute(
+        projectId: string,
+        attrId: string,
+        assertAuthorized?: () => void,
+    ): Promise<Project> {
+        return this.mutateProjectAttributes(
+            projectId,
+            (list) => removeAttribute(list, attrId),
+            assertAuthorized,
+        );
     }
 
     async resolveTaskAttributeLayers(taskId: string): Promise<AttributeLayer[]> {
@@ -1340,12 +1831,34 @@ export class TaskStore {
             this.getSubtasks(parentId),
             this.getArchivedSubtasks(parentId),
         ]);
+        const isNotFoundError = (err: unknown): boolean =>
+            err instanceof Error &&
+            (err.message.startsWith("Task not found:") ||
+                err.message.startsWith("Archived task not found:"));
         const updated: Task[] = [];
         for (const subtask of subtasks) {
-            updated.push(await this.updateTask(subtask.id, { worktree: { ...worktree } }));
+            try {
+                updated.push(await this.updateTask(subtask.id, { worktree: { ...worktree } }));
+            } catch (err) {
+                if (!isNotFoundError(err)) throw err;
+                try {
+                    await this.updateArchived(subtask.id, { worktree: { ...worktree } });
+                } catch (archiveErr) {
+                    if (!isNotFoundError(archiveErr)) throw archiveErr;
+                }
+            }
         }
         for (const subtask of archivedSubtasks) {
-            await this.updateArchived(subtask.id, { worktree: { ...worktree } });
+            try {
+                await this.updateArchived(subtask.id, { worktree: { ...worktree } });
+            } catch (err) {
+                if (!isNotFoundError(err)) throw err;
+                try {
+                    updated.push(await this.updateTask(subtask.id, { worktree: { ...worktree } }));
+                } catch (activeErr) {
+                    if (!isNotFoundError(activeErr)) throw activeErr;
+                }
+            }
         }
         return updated;
     }
@@ -1384,3 +1897,6 @@ export class TaskStore {
         });
     }
 }
+
+export { parseSessionHistoryFile, SDK_SESSION_LOG_MAX_BYTES };
+export type { ParsedSessionHistoryFile };

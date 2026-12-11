@@ -1,0 +1,2392 @@
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { mkdir, mkdtemp, realpath, rm } from "fs/promises";
+import { tmpdir } from "os";
+import { join } from "path";
+import {
+    MSG,
+    type SessionCreateResponse,
+    type SessionRef,
+    type Task,
+    type WsEvent,
+} from "@taskflow/shared";
+import { config } from "../../config";
+import { TestRouter } from "../../../tests/test-router";
+import { expectRejects } from "../../../tests/expect-rejects";
+import { TaskStore } from "../../services/task-store";
+import { SettingsStore } from "../../services/settings-store";
+import { TrayStateTracker } from "../../services/tray-state-tracker";
+import { KeyedQueue } from "../../services/keyed-queue";
+import { createSessionLifecycle, type InFlightLaunch } from "../../services/session-lifecycle";
+import { SdkSessionManager } from "../../services/sdk/sdk-session-manager";
+import type {
+    SdkDriverCallbacks,
+    SdkDriverHandle,
+    SdkDriverStartContext,
+    SdkSessionDriver,
+} from "../../services/sdk/types";
+import { registerSessionHandlers } from "../session";
+import { registerTaskHandlers } from "../task";
+import { registerProjectHandlers } from "../project";
+import { createWorktreeSetup } from "../../services/worktree-setup";
+import { cleanupTaskWorktree } from "../../services/task-worktree-cleanup";
+import { filterTaskSessions } from "../../services/instance-filter";
+import type { GitService } from "../../services/git-service";
+import type { PtyManager } from "../../services/pty-manager";
+import { ApiRouter } from "../../api/router";
+import { registerApiRoutes } from "../../api/routes";
+import { Router } from "../../ws/router";
+import { createServer } from "../../ws/server";
+import { parseUiOrigins } from "../../ws/auth";
+
+class FakePtyManager {
+    private sessions = new Map<
+        string,
+        { onData: (data: string, seq: number) => void; onExit: (code: number) => void }
+    >();
+    closed: string[] = [];
+    writes: Array<{ id: string; data: string }> = [];
+
+    spawn(opts: {
+        id: string;
+        onData: (data: string, seq: number) => void;
+        onExit: (code: number) => void;
+    }): string {
+        this.sessions.set(opts.id, opts);
+        return opts.id;
+    }
+
+    write(id: string, data: string): void {
+        this.writes.push({ id, data });
+    }
+    resize(): void {}
+    has(id: string): boolean {
+        return this.sessions.has(id);
+    }
+    list(): string[] {
+        return [...this.sessions.keys()];
+    }
+    close(id: string): void {
+        this.closed.push(id);
+        const s = this.sessions.get(id);
+        this.sessions.delete(id);
+        s?.onExit(0);
+    }
+    closeAll(): void {
+        for (const id of [...this.sessions.keys()]) this.close(id);
+    }
+    async getSnapshot() {
+        return {
+            snapshot: null,
+            lastSequence: 0,
+            cursorHidden: false,
+            kittyStack: [],
+            mouseEncoding: "x10" as const,
+        };
+    }
+}
+
+interface FakeDriverInstance {
+    ctx: SdkDriverStartContext;
+    callbacks: SdkDriverCallbacks;
+    handle: FakeSdkHandle;
+}
+
+class FakeSdkHandle implements SdkDriverHandle {
+    prompts: string[] = [];
+    responses: unknown[] = [];
+    configs: unknown[] = [];
+    closed = false;
+    closeGate: Promise<void> | null = null;
+    promptGate: Promise<void> | null = null;
+    promptError: Error | null = null;
+
+    async sendPrompt(text: string): Promise<void> {
+        this.prompts.push(text);
+        if (this.promptGate) await this.promptGate;
+        if (this.promptError) throw this.promptError;
+    }
+    async interrupt(): Promise<void> {}
+    async respondRequest(payload: unknown): Promise<void> {
+        this.responses.push(payload);
+    }
+    async setConfig(payload: unknown): Promise<void> {
+        this.configs.push(payload);
+    }
+    async close(): Promise<void> {
+        if (this.closeGate) await this.closeGate;
+        this.closed = true;
+    }
+}
+
+class FakeSdkDriver implements SdkSessionDriver {
+    readonly supportedAgents = ["claude", "codex", "opencode", "kimi", "antigravity"] as const;
+    instances: FakeDriverInstance[] = [];
+    beforeStart:
+        ((ctx: SdkDriverStartContext, callbacks: SdkDriverCallbacks) => Promise<void>) | null =
+        null;
+    configureHandle: ((handle: FakeSdkHandle) => void) | null = null;
+
+    async start(
+        ctx: SdkDriverStartContext,
+        callbacks: SdkDriverCallbacks,
+    ): Promise<SdkDriverHandle> {
+        if (this.beforeStart) {
+            await this.beforeStart(ctx, callbacks);
+        }
+        const handle = new FakeSdkHandle();
+        this.configureHandle?.(handle);
+        this.instances.push({ ctx, callbacks, handle });
+        return handle;
+    }
+
+    last(): FakeDriverInstance {
+        const inst = this.instances.at(-1);
+        if (!inst) throw new Error("No fake SDK driver instance started");
+        return inst;
+    }
+}
+
+describe("SDK session handlers, lifecycle, worktree states, and teardown", () => {
+    let tempDir: string;
+    let projectPath: string;
+    let store: TaskStore;
+    let settingsStore: SettingsStore;
+    let ptyManager: FakePtyManager;
+    let tray: TrayStateTracker;
+    let queue: KeyedQueue;
+    let driver: FakeSdkDriver;
+    let broadcasts: WsEvent[];
+    let unicast: Array<{ clientId: string; event: WsEvent }>;
+    let activeMobileSessions: Set<string>;
+    let router: TestRouter;
+    let sdkManager: SdkSessionManager;
+    let lifecycle: ReturnType<typeof createSessionLifecycle>;
+    let projectId: string;
+
+    beforeEach(async () => {
+        tempDir = await realpath(await mkdtemp(join(tmpdir(), "taskflow-session-sdk-")));
+        projectPath = join(tempDir, "project");
+        await mkdir(projectPath, { recursive: true });
+        store = new TaskStore({
+            projectsFile: join(tempDir, "projects.json"),
+            tasksDir: join(tempDir, "tasks"),
+            archiveDir: join(tempDir, "archive"),
+            sessionLogsDir: join(tempDir, "session-logs"),
+            taskLogsDir: join(tempDir, "task-logs"),
+            masterSessionsFile: join(tempDir, "master.json"),
+        });
+        await store.init();
+        settingsStore = new SettingsStore(join(tempDir, "settings.json"));
+        ptyManager = new FakePtyManager();
+        tray = new TrayStateTracker({ activityTimeoutMs: 20 });
+        queue = new KeyedQueue();
+        driver = new FakeSdkDriver();
+        broadcasts = [];
+        unicast = [];
+        activeMobileSessions = new Set(["mob-1"]);
+        router = new TestRouter();
+
+        lifecycle = createSessionLifecycle({
+            apiToken: "master-token-secret",
+            ptyManager: ptyManager as unknown as PtyManager,
+            taskStore: store,
+            settingsStore,
+            broadcast: (ev) => broadcasts.push(ev),
+            getPort: () => 4567,
+            detectedEditors: [],
+            trayStateTracker: tray,
+            sessionQueue: queue,
+            isMobileSessionActive: (id) => activeMobileSessions.has(id),
+        });
+        sdkManager = new SdkSessionManager({
+            taskStore: store,
+            trayStateTracker: tray,
+            broadcast: (ev) => broadcasts.push(ev),
+            sendToClient: (clientId, event) => {
+                unicast.push({ clientId, event });
+                return true;
+            },
+            sessionQueue: queue,
+            getLiveOrStartingOwner: (id) => lifecycle.getLiveOrStartingOwner(id),
+            isMobileSessionActive: (id) => activeMobileSessions.has(id),
+            isSessionMobileEligible: (id) => lifecycle.isSessionMobileEligible(id),
+            drivers: [driver],
+            coalesceWindowMs: 10,
+        });
+        lifecycle.setSdkSessionManager(sdkManager);
+
+        const browserTabService = { closeForOwner: async () => {} };
+        const fakeGit = {
+            getBranch: async () => "main",
+            removeWorktree: async () => {},
+            deleteBranch: async () => {},
+        } as unknown as GitService;
+
+        registerSessionHandlers({
+            router,
+            ptyManager: ptyManager as unknown as PtyManager,
+            taskStore: store,
+            sessionLifecycle: lifecycle,
+            sdkSessionManager: sdkManager,
+        });
+        registerTaskHandlers({
+            router,
+            store,
+            gitService: fakeGit,
+            browserTabService,
+            broadcast: (ev) => broadcasts.push(ev),
+            closeSession: (id) => ptyManager.close(id),
+            withTaskCascadeRemoval: (taskId, work, opts) =>
+                lifecycle.withTaskCascadeRemoval(taskId, work, opts),
+        });
+        registerProjectHandlers(
+            router,
+            store,
+            fakeGit,
+            browserTabService,
+            (id) => ptyManager.close(id),
+            undefined,
+            (ev) => broadcasts.push(ev),
+            (pid, work) => lifecycle.withProjectRemoval(pid, work),
+        );
+
+        const project = await store.addProject({ name: "proj", path: projectPath });
+        projectId = project.id;
+    });
+
+    afterEach(async () => {
+        await sdkManager.stopAllSessions();
+        await rm(tempDir, { recursive: true, force: true });
+    });
+
+    test("creates SDK session with prompt in disabled worktree, rejects pending worktree, rejects PTY messages, and never passes master token", async () => {
+        const disabledTask = await store.createTask({
+            projectId,
+            title: "Normal task",
+            description: "desc",
+            worktree: { enabled: false, path: null, branch: null, pr: null },
+        });
+        const pendingTask = await store.createTask({
+            projectId,
+            title: "Pending WT",
+            description: "desc",
+            worktree: { enabled: true, path: null, branch: "task/pending", pr: null },
+        });
+
+        await expectRejects(
+            router.handle(MSG.SESSION_CREATE, {
+                taskId: pendingTask.id,
+                type: "claude",
+                mode: "sdk",
+            }),
+            "Task worktree is still being prepared",
+        );
+
+        await expectRejects(
+            router.handle(MSG.SESSION_CREATE, {
+                taskId: disabledTask.id,
+                type: "pi",
+                mode: "sdk",
+            }),
+            "SDK mode is not supported",
+        );
+
+        const created = (await router.handle(MSG.SESSION_CREATE, {
+            taskId: disabledTask.id,
+            type: "claude",
+            mode: "sdk",
+            prompt: "Investigate test suite",
+        })) as SessionCreateResponse;
+        expect(created.mode).toBe("sdk");
+
+        const inst = driver.last();
+        expect(inst.ctx.cwd).toBe(projectPath);
+        expect(inst.ctx.env.TASKFLOW_API_TOKEN).toBeTruthy();
+        expect(inst.ctx.env.TASKFLOW_API_TOKEN).not.toBe("master-token-secret");
+        expect(sdkManager.verifyAgentToken(inst.ctx.env.TASKFLOW_API_TOKEN)).toEqual({
+            sessionId: created.sessionId,
+            owner: { taskId: disabledTask.id },
+        });
+        expect(inst.handle.prompts).toEqual(["Investigate test suite"]);
+
+        // PTY-only WS messages are rejected on SDK sessions
+        await expectRejects(
+            router.handle(MSG.SESSION_INPUT, { sessionId: created.sessionId, data: "ls\r" }),
+            "PTY operations are not supported on SDK sessions",
+        );
+        await expectRejects(
+            router.handle(MSG.TERMINAL_RESIZE, {
+                sessionId: created.sessionId,
+                cols: 80,
+                rows: 24,
+            }),
+            "PTY operations are not supported on SDK sessions",
+        );
+        await expectRejects(
+            router.handle(MSG.SESSION_SNAPSHOT, { sessionId: created.sessionId }),
+            "PTY operations are not supported on SDK sessions",
+        );
+        await expectRejects(
+            router.handle(MSG.SESSION_HISTORY, {
+                taskId: disabledTask.id,
+                sessionId: created.sessionId,
+            }),
+            "PTY operations are not supported on SDK sessions",
+        );
+    });
+
+    test("worktree init-timeout and nonzero-exit set setupError, block CLI+SDK launches, cancel pending starts, and support atomic + partial-failure retry disable", async () => {
+        // 1) Init timeout stops init shell, records setupError, skips resumePendingWorktrees
+        const timeoutTask = await store.createTask({
+            projectId,
+            title: "Timeout task",
+            description: "",
+            worktree: { enabled: true, path: null, branch: null, pr: null },
+            initCommand: "sleep 999",
+        });
+        const activeChild = await store.createTask({
+            projectId,
+            parentId: timeoutTask.id,
+            title: "Active child",
+            description: "",
+            worktree: { ...timeoutTask.worktree },
+        });
+        const archivedChild = await store.createTask({
+            projectId,
+            parentId: timeoutTask.id,
+            title: "Archived child",
+            description: "",
+            worktree: { ...timeoutTask.worktree },
+        });
+        await store.archiveTask(archivedChild.id);
+
+        const createdWorktrees: string[] = [];
+        const removedWorktrees: string[] = [];
+        const deletedBranches: string[] = [];
+        const fakeGit = {
+            createWorktree: async (_repo: string, _branch: string, wtPath: string) => {
+                await mkdir(wtPath, { recursive: true });
+                createdWorktrees.push(wtPath);
+            },
+            branchExists: async () => false,
+            removeWorktree: async (_repo: string, wtPath: string) => {
+                removedWorktrees.push(wtPath);
+            },
+            deleteBranch: async (_repo: string, branch: string) => {
+                deletedBranches.push(branch);
+            },
+        } as unknown as GitService;
+
+        let initExitCallback: ((id: string, code: number) => void) | undefined;
+        const closedInitSessionIds: string[] = [];
+        const fakeInitPty = {
+            write: () => {},
+            close: (id: string) => {
+                closedInitSessionIds.push(id);
+                initExitCallback?.(id, 137);
+            },
+        } as unknown as PtyManager;
+
+        const setup = createWorktreeSetup({
+            taskStore: store,
+            gitService: fakeGit,
+            broadcast: (ev) => broadcasts.push(ev),
+            ptyManager: fakeInitPty,
+            systemShellPath: "/bin/sh",
+            initTimeoutMs: 30,
+            createSession: async (opts) => {
+                initExitCallback = opts.onSessionExited;
+                return "init-pty-1";
+            },
+        });
+
+        await setup.createWorktreeForTask(timeoutTask.id, timeoutTask.title, "sleep 999");
+        expect(closedInitSessionIds).toEqual(["init-pty-1"]);
+        // Failed checkout and claimed branch are preserved for recovery until explicit disable/delete.
+        expect(removedWorktrees).toEqual([]);
+        expect(deletedBranches).toEqual([]);
+
+        const failedRoot = await store.getTask(timeoutTask.id);
+        expect(failedRoot).not.toBeNull();
+        if (!failedRoot) throw new Error("expected failedRoot");
+        expect(failedRoot.worktree.enabled).toBe(true);
+        expect(failedRoot.worktree.path).toBeNull();
+        expect(failedRoot.worktree.branch).toBe("task/timeout-task");
+        expect(failedRoot.worktree.setupError).toContain("timed out");
+        expect((await store.getTask(activeChild.id))?.worktree.setupError).toContain("timed out");
+        expect((await store.getArchived(archivedChild.id))?.worktree.setupError).toContain(
+            "timed out",
+        );
+
+        // Workspace spinner condition exits when setupError is set
+        const worktreePending =
+            failedRoot.worktree.enabled &&
+            !failedRoot.worktree.path &&
+            !failedRoot.worktree.setupError;
+        expect(worktreePending).toBe(false);
+
+        // resumePendingWorktrees skips failed tasks
+        const beforeCount = createdWorktrees.length;
+        await setup.resumePendingWorktrees();
+        expect(createdWorktrees.length).toBe(beforeCount);
+
+        // BOTH CLI and SDK agent launches are rejected while failed
+        await expectRejects(
+            router.handle(MSG.SESSION_CREATE, {
+                taskId: timeoutTask.id,
+                type: "claude",
+                mode: "cli",
+            }),
+            "timed out",
+        );
+        await expectRejects(
+            router.handle(MSG.SESSION_CREATE, {
+                taskId: timeoutTask.id,
+                type: "claude",
+                mode: "sdk",
+            }),
+            "timed out",
+        );
+
+        // 2) Nonzero exit also sets setupError
+        const nonzeroTask = await store.createTask({
+            projectId,
+            title: "Nonzero task",
+            description: "",
+            worktree: { enabled: true, path: null, branch: null, pr: null },
+            initCommand: "exit 2",
+        });
+        const nonzeroSetup = createWorktreeSetup({
+            taskStore: store,
+            gitService: fakeGit,
+            broadcast: () => {},
+            ptyManager: {
+                write: (_id: string) => initExitCallback?.("init-pty-2", 2),
+                close: () => {},
+            } as unknown as PtyManager,
+            systemShellPath: "/bin/sh",
+            createSession: async (opts) => {
+                initExitCallback = opts.onSessionExited;
+                return "init-pty-2";
+            },
+        });
+        await nonzeroSetup.createWorktreeForTask(nonzeroTask.id, nonzeroTask.title, "exit 2");
+        expect((await store.getTask(nonzeroTask.id))?.worktree.setupError).toContain("code 2");
+
+        // Invoking TASK_DISABLE_FAILED_WORKTREE on nonzeroTask clears it to Disabled
+        await router.handle(MSG.TASK_DISABLE_FAILED_WORKTREE, { taskId: nonzeroTask.id });
+        expect((await store.getTask(nonzeroTask.id))?.worktree).toEqual({
+            enabled: false,
+            path: null,
+            branch: null,
+            pr: null,
+        });
+
+        // 3) Partial-failure retry test for active subtask failure on attempt 1
+        const origUpdateTask = store.updateTask.bind(store);
+        let failActiveOnce = true;
+        store.updateTask = async (id, updates) => {
+            if (id === activeChild.id && failActiveOnce) {
+                failActiveOnce = false;
+                throw new Error("Simulated active child disk write failure");
+            }
+            return origUpdateTask(id, updates);
+        };
+        // Invoke from failed subtask on attempt 1: root becomes Disabled, activeChild stays Failed!
+        await expectRejects(
+            router.handle(MSG.TASK_DISABLE_FAILED_WORKTREE, { taskId: activeChild.id }),
+            "Simulated active child disk write failure",
+        );
+        store.updateTask = origUpdateTask;
+        expect((await store.getTask(timeoutTask.id))?.worktree.enabled).toBe(false);
+        expect((await store.getTask(activeChild.id))?.worktree.setupError).toContain("timed out");
+
+        // 4) Partial-failure retry test for archived subtask failure on attempt 1b
+        const origUpdateArchived = store.updateArchived.bind(store);
+        let failArchivedOnce = true;
+        store.updateArchived = async (id, updates) => {
+            if (id === archivedChild.id && failArchivedOnce) {
+                failArchivedOnce = false;
+                throw new Error("Simulated archived child disk write failure");
+            }
+            return origUpdateArchived(id, updates);
+        };
+        await expectRejects(
+            router.handle(MSG.TASK_DISABLE_FAILED_WORKTREE, { taskId: timeoutTask.id }),
+            "Simulated archived child disk write failure",
+        );
+        store.updateArchived = origUpdateArchived;
+        expect((await store.getTask(activeChild.id))?.worktree.enabled).toBe(false);
+        expect((await store.getArchived(archivedChild.id))?.worktree.setupError).toContain(
+            "timed out",
+        );
+
+        // Retry from the already-Disabled root converges the ENTIRE active + archived family to Disabled!
+        await router.handle(MSG.TASK_DISABLE_FAILED_WORKTREE, { taskId: timeoutTask.id });
+        expect((await store.getTask(timeoutTask.id))?.worktree).toEqual({
+            enabled: false,
+            path: null,
+            branch: null,
+            pr: null,
+        });
+        expect((await store.getTask(activeChild.id))?.worktree).toEqual({
+            enabled: false,
+            path: null,
+            branch: null,
+            pr: null,
+        });
+        expect((await store.getArchived(archivedChild.id))?.worktree).toEqual({
+            enabled: false,
+            path: null,
+            branch: null,
+            pr: null,
+        });
+
+        // Once completely disabled, calling again is rejected
+        await expectRejects(
+            router.handle(MSG.TASK_DISABLE_FAILED_WORKTREE, { taskId: timeoutTask.id }),
+            "does not have a failed worktree",
+        );
+    });
+
+    test("three-phase non-reentrant resumeSession restores saved agentOptions verbatim and closeClientSession awaits teardown without deadlock", async () => {
+        const task = await store.createTask({ projectId, title: "Resume test", description: "" });
+        const savedOptions = {
+            type: "claude" as const,
+            model: "claude-old-model",
+            permissionMode: "acceptEdits" as const,
+        };
+        const created = (await router.handle(MSG.SESSION_CREATE, {
+            taskId: task.id,
+            type: "claude",
+            mode: "sdk",
+            agentOptions: savedOptions,
+        })) as SessionCreateResponse;
+
+        // Change default settings AFTER initial launch; resume must keep original saved agentOptions verbatim
+        await settingsStore.update({
+            claude: {
+                defaultModel: "claude-newer-model",
+                defaultEffort: "max",
+                permissionMode: "plan",
+            },
+        });
+
+        // Simulate restart: persist event, mark interrupted, stop live handle
+        const firstInst = driver.last();
+        firstInst.callbacks.onEvent({
+            type: "turn.started",
+            turnId: "t1",
+            startedAt: "2026-12-11T10:00:00.000Z",
+        });
+        await lifecycle.prepareForShutdown();
+
+        // Create a fresh lifecycle on the same store to simulate reboot
+        const rebootQueue = new KeyedQueue();
+        const rebootLifecycle = createSessionLifecycle({
+            apiToken: "master-token-secret",
+            ptyManager: ptyManager as unknown as PtyManager,
+            taskStore: store,
+            settingsStore,
+            broadcast: (ev) => broadcasts.push(ev),
+            getPort: () => 4567,
+            detectedEditors: [],
+            trayStateTracker: tray,
+            sessionQueue: rebootQueue,
+        });
+        const rebootSdkManager = new SdkSessionManager({
+            taskStore: store,
+            trayStateTracker: tray,
+            broadcast: (ev) => broadcasts.push(ev),
+            sendToClient: () => true,
+            sessionQueue: rebootQueue,
+            getLiveOrStartingOwner: (id) => rebootLifecycle.getLiveOrStartingOwner(id),
+            drivers: [driver],
+        });
+        rebootLifecycle.setSdkSessionManager(rebootSdkManager);
+        const rebootRouter = new TestRouter();
+        registerSessionHandlers({
+            router: rebootRouter,
+            ptyManager: ptyManager as unknown as PtyManager,
+            taskStore: store,
+            sessionLifecycle: rebootLifecycle,
+            sdkSessionManager: rebootSdkManager,
+        });
+
+        // Three-phase non-reentrant resumeSession
+        const resumed = (await rebootRouter.handle(MSG.SESSION_RESUME, {
+            sessionId: created.sessionId,
+        })) as { sessionId: string };
+        expect(resumed.sessionId).toBe(created.sessionId);
+
+        const resumedInst = driver.last();
+        // Saved agentOptions restored verbatim without re-merging newer defaultEffort: "max"
+        expect(resumedInst.ctx.agentOptions).toEqual(savedOptions);
+        const agentToken = resumedInst.ctx.env.TASKFLOW_API_TOKEN;
+        expect(rebootSdkManager.verifyAgentToken(agentToken)).not.toBeNull();
+
+        // Open a pending approval, gate handle.close(), and run MSG.SESSION_CLOSE
+        resumedInst.callbacks.onEvent({
+            type: "request.opened",
+            request: {
+                requestId: "req-close",
+                sessionId: created.sessionId,
+                turnId: "t2",
+                kind: "approval",
+                requestKind: "command",
+                title: "Confirm",
+                createdAt: "2026-12-11T10:05:00.000Z",
+                options: ["allow_once", "deny"],
+            },
+        });
+        let releaseClose!: () => void;
+        resumedInst.handle.closeGate = new Promise<void>((resolve) => {
+            releaseClose = resolve;
+        });
+
+        let closeFinished = false;
+        const closePromise = rebootRouter
+            .handle(MSG.SESSION_CLOSE, { sessionId: created.sessionId })
+            .then(() => {
+                closeFinished = true;
+            });
+
+        await Bun.sleep(15);
+        expect(closeFinished).toBe(false);
+        expect(rebootSdkManager.verifyAgentToken(agentToken)).toBeNull();
+        expect(rebootSdkManager.getPendingRequestCounts()).toEqual({});
+
+        releaseClose();
+        await closePromise;
+        expect(closeFinished).toBe(true);
+        expect(resumedInst.handle.closed).toBe(true);
+        expect((await store.getTask(task.id))?.sessions).toEqual([]);
+        expect(await store.readSdkSessionEvents(task.id, created.sessionId)).toEqual([]);
+    });
+
+    test("driver exit during suspended owner write on SESSION_RESUME keeps interrupted ref visible across task, project, and master owners and preserves .sdk.jsonl", async () => {
+        const task = await store.createTask({ projectId, title: "Suspend task", description: "" });
+
+        const makeInterrupted = (id: string): SessionRef => ({
+            id,
+            type: "claude",
+            mode: "sdk",
+            label: `Interrupted ${id}`,
+            createdAt: "2026-12-11T09:00:00.000Z",
+            instance: config.instanceId,
+            bootId: "old-boot",
+            state: "interrupted",
+            nativeSessionId: `native-${id}`,
+            cwd: projectPath,
+            agentOptions: { type: "claude", model: "sonnet" },
+        });
+
+        // 1) Task owner
+        const taskSessId = "sdk-task-resume";
+        await store.updateTask(task.id, { sessions: [makeInterrupted(taskSessId)] });
+        await store.appendSdkSessionEvents(task.id, taskSessId, [
+            JSON.stringify({
+                v: 1,
+                timestamp: "2026-12-11T09:00:00.000Z",
+                event: {
+                    type: "turn.started",
+                    turnId: "t0",
+                    startedAt: "2026-12-11T09:00:00.000Z",
+                },
+            }),
+        ]);
+
+        const origUpdateTask = store.updateTask.bind(store);
+        let releaseTaskWrite!: () => void;
+        let taskWriteEntered!: () => void;
+        const taskWriteStarted = new Promise<void>((r) => (taskWriteEntered = r));
+        let interceptTaskOnce = true;
+        store.updateTask = async (id, updates) => {
+            const res = await origUpdateTask(id, updates);
+            if (id === task.id && interceptTaskOnce) {
+                interceptTaskOnce = false;
+                taskWriteEntered();
+                await new Promise<void>((r) => (releaseTaskWrite = r));
+            }
+            return res;
+        };
+
+        const taskResumePromise = router.handle(
+            MSG.SESSION_RESUME,
+            { sessionId: taskSessId },
+            { clientId: "m1", principal: "mobile", mobileSessionId: "mob-1" },
+        );
+        await taskWriteStarted;
+        // During suspended write: TASK_LIST must project the original interrupted ref, NOT tentative live!
+        const listDuringTaskWrite = (await router.handle(MSG.TASK_LIST, {})) as { tasks: Task[] };
+        const tRef = listDuringTaskWrite.tasks.find((t) => t.id === task.id)?.sessions[0];
+        expect(tRef?.state).toBe("interrupted");
+
+        // Driver exits while owner write is suspended (pairing STILL active!)
+        driver.last().callbacks.onExit(1);
+        releaseTaskWrite();
+        await expectRejects(taskResumePromise, "exited before session was published");
+        await queue.drain();
+        // Original interrupted ref restored and .sdk.jsonl preserved!
+        expect((await store.getTask(task.id))?.sessions[0]?.state).toBe("interrupted");
+        expect(await store.readSdkSessionEvents(task.id, taskSessId)).toHaveLength(1);
+        store.updateTask = origUpdateTask;
+
+        // 2) Project owner
+        const projSessId = "sdk-proj-resume";
+        await store.updateProject(projectId, { sessions: [makeInterrupted(projSessId)] });
+        await store.appendSdkSessionEvents(projectId, projSessId, [
+            JSON.stringify({
+                v: 1,
+                timestamp: "2026-12-11T09:00:00.000Z",
+                event: {
+                    type: "turn.started",
+                    turnId: "t0",
+                    startedAt: "2026-12-11T09:00:00.000Z",
+                },
+            }),
+        ]);
+
+        const origUpdateProject = store.updateProject.bind(store);
+        let releaseProjWrite!: () => void;
+        let projWriteEntered!: () => void;
+        const projWriteStarted = new Promise<void>((r) => (projWriteEntered = r));
+        let interceptProjOnce = true;
+        store.updateProject = async (id, updates) => {
+            const res = await origUpdateProject(id, updates);
+            if (id === projectId && interceptProjOnce) {
+                interceptProjOnce = false;
+                projWriteEntered();
+                await new Promise<void>((r) => (releaseProjWrite = r));
+            }
+            return res;
+        };
+
+        const projResumePromise = router.handle(
+            MSG.SESSION_RESUME,
+            { sessionId: projSessId },
+            { clientId: "m1", principal: "mobile", mobileSessionId: "mob-1" },
+        );
+        await projWriteStarted;
+        const projListDuring = (await router.handle(MSG.PROJECT_LIST, {})) as {
+            projects: Array<{ id: string; sessions: SessionRef[] }>;
+        };
+        expect(projListDuring.projects.find((p) => p.id === projectId)?.sessions[0]?.state).toBe(
+            "interrupted",
+        );
+
+        driver.last().callbacks.onExit(1);
+        releaseProjWrite();
+        await expectRejects(projResumePromise, "exited before session was published");
+        await queue.drain();
+        expect((await store.getProject(projectId))?.sessions[0]?.state).toBe("interrupted");
+        expect(await store.readSdkSessionEvents(projectId, projSessId)).toHaveLength(1);
+        store.updateProject = origUpdateProject;
+
+        // 3) Master owner: MASTER_SESSIONS_LIST, closing another Master session, AND launching another Master CLI session
+        // during the suspended write/rollback window MUST ALL emit the original interrupted ref — never tentative live!
+        const masterSdkId = "sdk-master-resume";
+        await store.addMasterSession(makeInterrupted(masterSdkId));
+        await store.appendSdkSessionEvents("master", masterSdkId, [
+            JSON.stringify({
+                v: 1,
+                timestamp: "2026-12-11T09:00:00.000Z",
+                event: {
+                    type: "turn.started",
+                    turnId: "t0",
+                    startedAt: "2026-12-11T09:00:00.000Z",
+                },
+            }),
+        ]);
+        const otherMasterCli = (await router.handle(MSG.SESSION_CREATE, {
+            master: true,
+            type: "claude",
+            mode: "cli",
+        })) as SessionCreateResponse;
+
+        const origUpdateMaster = store.updateMasterSession.bind(store);
+        let releaseMasterWrite!: () => void;
+        let masterWriteEntered!: () => void;
+        const masterWriteStarted = new Promise<void>((r) => (masterWriteEntered = r));
+        let interceptMasterOnce = true;
+        store.updateMasterSession = async (id, updates) => {
+            await origUpdateMaster(id, updates);
+            if (id === masterSdkId && interceptMasterOnce) {
+                interceptMasterOnce = false;
+                masterWriteEntered();
+                await new Promise<void>((r) => (releaseMasterWrite = r));
+            }
+        };
+
+        broadcasts.length = 0;
+        const masterResumePromise = router.handle(MSG.SESSION_RESUME, { sessionId: masterSdkId });
+        await masterWriteStarted;
+
+        // (a) MASTER_SESSIONS_LIST during suspended write
+        const masterListDuring = (await router.handle(MSG.MASTER_SESSIONS_LIST, {})) as {
+            sessions: SessionRef[];
+        };
+        expect(masterListDuring.sessions.find((s) => s.id === masterSdkId)?.state).toBe(
+            "interrupted",
+        );
+
+        // (b) Closing another Master session via MSG.SESSION_CLOSE during suspended write
+        await router.handle(MSG.SESSION_CLOSE, { sessionId: otherMasterCli.sessionId });
+
+        // (c) Launching another Master CLI session during suspended write
+        await router.handle(MSG.SESSION_CREATE, { master: true, type: "claude", mode: "cli" });
+
+        // Assert EVERY MASTER_SESSIONS_LIST broadcast emitted during the suspended window showed "interrupted"
+        const masterBroadcasts = broadcasts.filter((e) => e.type === MSG.MASTER_SESSIONS_LIST);
+        expect(masterBroadcasts.length).toBeGreaterThanOrEqual(2);
+        for (const ev of masterBroadcasts) {
+            const sessions = (ev.payload as { sessions: SessionRef[] }).sessions;
+            const ref = sessions.find((s) => s.id === masterSdkId);
+            expect(ref?.state).toBe("interrupted");
+        }
+
+        // Driver exits before publish -> rollback restores interrupted ref and preserves .sdk.jsonl
+        driver.last().callbacks.onExit(1);
+        releaseMasterWrite();
+        await expectRejects(masterResumePromise, "exited before session was published");
+        await queue.drain();
+        expect(store.getMasterSessions().find((s) => s.id === masterSdkId)?.state).toBe(
+            "interrupted",
+        );
+        expect(await store.readSdkSessionEvents("master", masterSdkId)).toHaveLength(1);
+        store.updateMasterSession = origUpdateMaster;
+    });
+
+    test("moving SDK session updates GET /api/sessions/:id/owner and scoped task-log access", async () => {
+        const taskA = await store.createTask({ projectId, title: "Task A", description: "" });
+        const taskB = await store.createTask({ projectId, title: "Task B", description: "" });
+
+        const apiRouter = new ApiRouter();
+        apiRouter.setTaskProjectResolver(
+            async (tid) => (await store.getTask(tid))?.projectId ?? null,
+        );
+        registerApiRoutes({
+            apiRouter,
+            taskStore: store,
+            ptyManager: ptyManager as unknown as PtyManager,
+            broadcast: () => {},
+            settingsStore,
+            flowStore: {} as never,
+            flowRunner: {} as never,
+            gitService: {} as never,
+            agents: [{ type: "claude", available: true, path: "claude", version: "1" }],
+            sessionLifecycle: lifecycle,
+            schedulerService: {} as never,
+            trayStateTracker: tray,
+            notificationStore: {} as never,
+            devServerService: {
+                list: async () => [],
+                add: async () => ({}),
+                remove: async () => false,
+                removeByPid: async () => false,
+                stop: async () => ({ ok: true }),
+            } as never,
+            browserTabService: { closeForOwner: async () => {} } as never,
+            cdpGateway: {
+                open: () => {},
+                message: () => {},
+                close: () => {},
+                versionJson: async () => ({}),
+                listJson: async () => [],
+            },
+            cdpKeyFor: () => "k",
+            scheduleStore: {} as never,
+            shells: [],
+            systemShellPath: null,
+            runtimes: [],
+            editors: [],
+            generateScheduleName: async () => "n",
+            remoteAgentService: {} as never,
+        });
+
+        const wsRouter = new Router();
+        const server = createServer(
+            wsRouter,
+            0,
+            apiRouter,
+            undefined,
+            {
+                token: "M".repeat(43),
+                allowedOrigins: parseUiOrigins(undefined),
+                verifyAgentToken: (t) => sdkManager.verifyAgentToken(t),
+            },
+            { instanceId: config.instanceId, backendUid: "uid-move" },
+        );
+        const started = await server.start();
+        try {
+            const created = (await router.handle(MSG.SESSION_CREATE, {
+                taskId: taskA.id,
+                type: "claude",
+                mode: "sdk",
+            })) as SessionCreateResponse;
+            const agentToken = driver.last().ctx.env.TASKFLOW_API_TOKEN;
+            const headers = {
+                Authorization: `Bearer ${agentToken}`,
+                "Content-Type": "application/json",
+            };
+
+            // Move session from Task A to Task B
+            await router.handle(MSG.SESSION_MOVE, {
+                sessionId: created.sessionId,
+                taskId: taskB.id,
+            });
+
+            const ownerRes = await fetch(
+                `http://127.0.0.1:${started.port}/api/sessions/${created.sessionId}/owner`,
+                { headers },
+            );
+            expect(ownerRes.status).toBe(200);
+            expect(await ownerRes.json()).toEqual({ taskId: taskB.id, projectId });
+
+            // Task B log succeeds, old Task A log rejected with 403
+            expect(
+                (
+                    await fetch(`http://127.0.0.1:${started.port}/api/tasks/${taskB.id}/log`, {
+                        method: "POST",
+                        headers,
+                        body: JSON.stringify({ type: "info", message: "logged to B" }),
+                    })
+                ).status,
+            ).toBe(201);
+            expect(
+                (
+                    await fetch(`http://127.0.0.1:${started.port}/api/tasks/${taskA.id}/log`, {
+                        method: "POST",
+                        headers,
+                        body: JSON.stringify({ type: "info", message: "should fail" }),
+                    })
+                ).status,
+            ).toBe(403);
+
+            // HTTP POST /api/sessions defaults to CLI mode even when SDK driver exists
+            const httpCreate = await fetch(`http://127.0.0.1:${started.port}/api/sessions`, {
+                method: "POST",
+                headers: {
+                    Authorization: `Bearer ${"M".repeat(43)}`,
+                    "Content-Type": "application/json",
+                },
+                body: JSON.stringify({ taskId: taskA.id, type: "claude" }),
+            });
+            expect(httpCreate.status).toBe(201);
+            const { sessionId: httpSid } = (await httpCreate.json()) as { sessionId: string };
+            expect(ptyManager.has(httpSid)).toBe(true);
+            expect(sdkManager.has(httpSid)).toBe(false);
+        } finally {
+            started.stop();
+        }
+    });
+
+    test("concurrency: moveSession racing TASK_ARCHIVE and PROJECT_REMOVE never deadlocks, and removal fence cleans up committed + in-flight launches", async () => {
+        const taskA = await store.createTask({ projectId, title: "Race A", description: "" });
+        const taskB = await store.createTask({ projectId, title: "Race B", description: "" });
+
+        const s1 = (await router.handle(MSG.SESSION_CREATE, {
+            taskId: taskA.id,
+            type: "claude",
+            mode: "sdk",
+        })) as SessionCreateResponse;
+        const h1 = driver.last().handle;
+
+        // Race moveSession (A -> B) against TASK_ARCHIVE(A)
+        const [moveOutcome, archiveOutcome] = await Promise.allSettled([
+            router.handle(MSG.SESSION_MOVE, { sessionId: s1.sessionId, taskId: taskB.id }),
+            router.handle(MSG.TASK_ARCHIVE, { id: taskA.id }),
+        ]);
+        expect(archiveOutcome.status).toBe("fulfilled");
+        // Either move happened before archive (session now live in B) or archive fenced first (move rejected & h1 stopped).
+        if (moveOutcome.status === "rejected") {
+            expect(h1.closed).toBe(true);
+        } else {
+            expect(
+                (await store.getTask(taskB.id))?.sessions.some((s) => s.id === s1.sessionId),
+            ).toBe(true);
+        }
+
+        // Test (a) committed ref stopped AND (b) in-flight async launch cancelled/cleaned on PROJECT_REMOVE
+        const taskC = await store.createTask({ projectId, title: "InFlight", description: "" });
+        await router.handle(MSG.SESSION_CREATE, {
+            taskId: taskC.id,
+            type: "claude",
+            mode: "sdk",
+        });
+        const committedHandle = driver.last().handle;
+
+        let releaseInFlightStart!: () => void;
+        let inFlightEntered!: () => void;
+        const inFlightEnteredPromise = new Promise<void>((r) => (inFlightEntered = r));
+        driver.beforeStart = async () => {
+            inFlightEntered();
+            await new Promise<void>((r) => (releaseInFlightStart = r));
+        };
+
+        const inFlightCreateError = router
+            .handle(MSG.SESSION_CREATE, {
+                taskId: taskC.id,
+                type: "claude",
+                mode: "sdk",
+            })
+            .then(
+                () => null,
+                (err: unknown) => err,
+            );
+        await inFlightEnteredPromise;
+        driver.beforeStart = null;
+
+        // Start desktop MSG.PROJECT_REMOVE while the second launch is still spawning!
+        const removePromise = router.handle(MSG.PROJECT_REMOVE, { id: projectId });
+        await Bun.sleep(15);
+        releaseInFlightStart();
+
+        const launchErr = await inFlightCreateError;
+        expect(launchErr).toBeInstanceOf(Error);
+        expect((launchErr as Error).message).toContain("cancelled");
+        await removePromise;
+
+        expect(committedHandle.closed).toBe(true);
+        expect(sdkManager.activeSessionCount()).toBe(0);
+        expect(await store.getProject(projectId)).toBeNull();
+    });
+
+    test("defensive merge in drainOwnerSessionsForRemoval stops a controlled settled start handle's sessionId", async () => {
+        const task = await store.createTask({ projectId, title: "Settled merge", description: "" });
+        const created = (await router.handle(MSG.SESSION_CREATE, {
+            taskId: task.id,
+            type: "claude",
+            mode: "sdk",
+        })) as SessionCreateResponse;
+        const handle = driver.last().handle;
+
+        // Remove persisted ref to simulate a start whose sessionId was NOT in the persisted snapshot
+        // yet settled during drain and reported settledSessionId on its InFlightLaunch handle.
+        await store.updateTask(task.id, { sessions: [] });
+
+        let resolveDone!: () => void;
+        const done = new Promise<void>((r) => (resolveDone = r));
+        const controlledHandle: InFlightLaunch = {
+            sessionId: "placeholder-id",
+            ownerKey: `task:${task.id}`,
+            cancelled: false,
+            cancel() {
+                controlledHandle.cancelled = true;
+                controlledHandle.settledSessionId = created.sessionId;
+                resolveDone();
+            },
+            done,
+            resolveDone,
+        };
+
+        const releaseFence = await lifecycle.drainOwnerSessionsForRemoval(
+            [`task:${task.id}`],
+            [controlledHandle],
+        );
+        releaseFence();
+
+        expect(handle.closed).toBe(true);
+        expect(sdkManager.has(created.sessionId)).toBe(false);
+    });
+
+    test("DataDirMigrator busy check counts SDK sessions and POST /api/system/shutdown triggers graceful drain", async () => {
+        const task = await store.createTask({ projectId, title: "Shutdown test", description: "" });
+        const created = (await router.handle(MSG.SESSION_CREATE, {
+            taskId: task.id,
+            type: "claude",
+            mode: "sdk",
+        })) as SessionCreateResponse;
+        const inst = driver.last();
+
+        // Busy check reflects running SDK session
+        expect(sdkManager.activeSessionCount()).toBe(1);
+
+        // Active turn + open pending approval
+        inst.callbacks.onEvent({
+            type: "turn.started",
+            turnId: "turn-shutdown",
+            startedAt: "2026-12-11T10:00:00.000Z",
+        });
+        inst.callbacks.onEvent({
+            type: "request.opened",
+            request: {
+                requestId: "req-shutdown",
+                sessionId: created.sessionId,
+                turnId: "turn-shutdown",
+                kind: "approval",
+                requestKind: "command",
+                title: "Approve",
+                createdAt: "2026-12-11T10:00:01.000Z",
+                options: ["allow_once", "deny"],
+            },
+        });
+
+        // Wire POST /api/system/shutdown on real HTTP server
+        const masterToken = "S".repeat(43);
+        let resolveShutdownDone!: () => void;
+        const shutdownDone = new Promise<void>((r) => (resolveShutdownDone = r));
+
+        const apiRouter = new ApiRouter();
+        registerApiRoutes({
+            apiRouter,
+            taskStore: store,
+            ptyManager: ptyManager as unknown as PtyManager,
+            broadcast: () => {},
+            settingsStore,
+            flowStore: {} as never,
+            flowRunner: {} as never,
+            gitService: {} as never,
+            agents: [],
+            sessionLifecycle: lifecycle,
+            schedulerService: {} as never,
+            trayStateTracker: tray,
+            notificationStore: {} as never,
+            devServerService: {
+                list: async () => [],
+                add: async () => ({}),
+                remove: async () => false,
+                removeByPid: async () => false,
+                stop: async () => ({ ok: true }),
+            } as never,
+            browserTabService: { closeForOwner: async () => {} } as never,
+            cdpGateway: {
+                open: () => {},
+                message: () => {},
+                close: () => {},
+                versionJson: async () => ({}),
+                listJson: async () => [],
+            },
+            cdpKeyFor: () => "k",
+            scheduleStore: {} as never,
+            shells: [],
+            systemShellPath: null,
+            runtimes: [],
+            editors: [],
+            generateScheduleName: async () => "n",
+            remoteAgentService: {} as never,
+            requestShutdown: () => {
+                void lifecycle.prepareForShutdown().then(() => {
+                    resolveShutdownDone();
+                });
+            },
+        });
+
+        const server = createServer(
+            new Router(),
+            0,
+            apiRouter,
+            undefined,
+            {
+                token: masterToken,
+                allowedOrigins: parseUiOrigins(undefined),
+                verifyAgentToken: (t) => sdkManager.verifyAgentToken(t),
+            },
+            { instanceId: config.instanceId, backendUid: "uid-shutdown" },
+        );
+        const started = await server.start();
+        try {
+            // sdk-agent token is forbidden on /api/system/shutdown
+            const agentShutdown = await fetch(
+                `http://127.0.0.1:${started.port}/api/system/shutdown`,
+                {
+                    method: "POST",
+                    headers: { Authorization: `Bearer ${inst.ctx.env.TASKFLOW_API_TOKEN}` },
+                },
+            );
+            expect(agentShutdown.status).toBe(403);
+
+            // Local principal triggers graceful shutdown and receives 202
+            const shutdownRes = await fetch(
+                `http://127.0.0.1:${started.port}/api/system/shutdown`,
+                {
+                    method: "POST",
+                    headers: { Authorization: `Bearer ${masterToken}` },
+                },
+            );
+            expect(shutdownRes.status).toBe(202);
+            await shutdownDone;
+
+            expect(inst.handle.closed).toBe(true);
+            expect(sdkManager.activeSessionCount()).toBe(0);
+            expect((await store.getTask(task.id))?.sessions[0]?.state).toBe("interrupted");
+        } finally {
+            started.stop();
+        }
+    });
+
+    test("CLI terminal input stays synchronous and strictly ordered without async store scans", async () => {
+        const task = await store.createTask({ projectId, title: "Input order", description: "" });
+        const cli = (await router.handle(MSG.SESSION_CREATE, {
+            taskId: task.id,
+            type: "claude",
+            mode: "cli",
+        })) as SessionCreateResponse;
+
+        const origListTasks = store.listTasks.bind(store);
+        let calls = 0;
+        store.listTasks = async (pid?: string) => {
+            calls += 1;
+            if (calls === 1) await Bun.sleep(40);
+            return origListTasks(pid);
+        };
+
+        await Promise.all([
+            router.handle(MSG.SESSION_INPUT, { sessionId: cli.sessionId, data: "a" }),
+            router.handle(MSG.SESSION_INPUT, { sessionId: cli.sessionId, data: "b" }),
+        ]);
+        store.listTasks = origListTasks;
+        expect(ptyManager.writes.map((w) => w.data)).toEqual(["a", "b"]);
+        expect(calls).toBe(0);
+    });
+
+    test("project removal fences launches on tasks created while removal is draining, and early resume failure releases SDK reservation", async () => {
+        // 1) Early resume failure releases SDK activeSessionCount reservation
+        const pendingTask = await store.createTask({
+            projectId,
+            title: "Pending resume",
+            description: "",
+            worktree: { enabled: true, path: null, branch: "task/pending-res", pr: null },
+        });
+        await store.updateTask(pendingTask.id, {
+            sessions: [
+                {
+                    id: "sdk-resume-early-fail",
+                    type: "claude",
+                    mode: "sdk",
+                    label: "Claude SDK",
+                    createdAt: "2026-12-11T09:00:00.000Z",
+                    instance: config.instanceId,
+                    bootId: "old-boot",
+                    state: "interrupted",
+                    nativeSessionId: "native-early",
+                    cwd: projectPath,
+                },
+            ],
+        });
+        await expectRejects(
+            router.handle(MSG.SESSION_RESUME, { sessionId: "sdk-resume-early-fail" }),
+            "Task worktree is still being prepared",
+        );
+        expect(sdkManager.activeSessionCount()).toBe(0);
+
+        // 2) Task created while PROJECT_REMOVE is draining cannot launch an orphaned SDK session
+        const existingTask = await store.createTask({
+            projectId,
+            title: "Existing",
+            description: "",
+        });
+        await router.handle(MSG.SESSION_CREATE, {
+            taskId: existingTask.id,
+            type: "claude",
+            mode: "sdk",
+        });
+        const existingHandle = driver.last().handle;
+        let releaseClose!: () => void;
+        existingHandle.closeGate = new Promise<void>((r) => (releaseClose = r));
+
+        const removePromise = router.handle(MSG.PROJECT_REMOVE, { id: projectId });
+        await Bun.sleep(15);
+
+        const lateTask = await store.createTask({ projectId, title: "Late task", description: "" });
+        await expectRejects(
+            router.handle(MSG.SESSION_CREATE, {
+                taskId: lateTask.id,
+                type: "claude",
+                mode: "sdk",
+            }),
+            "Owner is being removed",
+        );
+
+        releaseClose();
+        await removePromise;
+        expect(sdkManager.activeSessionCount()).toBe(0);
+    });
+
+    test("SDK launch finishes without waiting for a pending initial turn and session moves respect project removal fences", async () => {
+        // 1) Initial prompt blocked waiting for approval must not block SESSION_CREATE or owner removal/shutdown
+        const task = await store.createTask({ projectId, title: "Pending turn", description: "" });
+        let releasePrompt!: () => void;
+        const promptGate = new Promise<void>((r) => (releasePrompt = r));
+        driver.configureHandle = (handle) => {
+            handle.promptGate = promptGate;
+        };
+
+        const created = (await router.handle(MSG.SESSION_CREATE, {
+            taskId: task.id,
+            type: "claude",
+            mode: "sdk",
+            prompt: "Run command requiring approval",
+        })) as SessionCreateResponse;
+        driver.configureHandle = null;
+
+        const inst = driver.last();
+        expect(created.mode).toBe("sdk");
+        expect(inst.handle.prompts).toEqual(["Run command requiring approval"]);
+
+        // Owner removal must close the driver immediately without waiting on promptGate
+        await lifecycle.withTaskCascadeRemoval(task.id, async () => {
+            await store.deleteTask(task.id);
+        });
+        expect(inst.handle.closed).toBe(true);
+        expect(sdkManager.activeSessionCount()).toBe(0);
+        releasePrompt();
+
+        // 2) Moving a live SDK session from another project into a task created while project removal is draining is rejected
+        const otherProjectPath = join(tempDir, "project-other");
+        await mkdir(otherProjectPath, { recursive: true });
+        const otherProject = await store.addProject({ name: "other", path: otherProjectPath });
+        const sourceTask = await store.createTask({
+            projectId: otherProject.id,
+            title: "Source",
+            description: "",
+        });
+        const sourceSession = (await router.handle(MSG.SESSION_CREATE, {
+            taskId: sourceTask.id,
+            type: "claude",
+            mode: "sdk",
+        })) as SessionCreateResponse;
+
+        const targetTask = await store.createTask({
+            projectId,
+            title: "Existing in doomed project",
+            description: "",
+        });
+        await router.handle(MSG.SESSION_CREATE, {
+            taskId: targetTask.id,
+            type: "claude",
+            mode: "sdk",
+        });
+        const doomedHandle = driver.last().handle;
+        let releaseDoomedClose!: () => void;
+        doomedHandle.closeGate = new Promise<void>((r) => (releaseDoomedClose = r));
+
+        const removePromise = router.handle(MSG.PROJECT_REMOVE, { id: projectId });
+        await Bun.sleep(15);
+
+        const lateDestTask = await store.createTask({
+            projectId,
+            title: "Late destination",
+            description: "",
+        });
+        await expectRejects(
+            lifecycle.moveSession(sourceSession.sessionId, { taskId: lateDestTask.id }),
+            "Owner is being removed",
+        );
+
+        releaseDoomedClose();
+        await removePromise;
+        // Source session stays intact in otherProject, not orphaned in removed project
+        expect(lifecycle.getLiveOrStartingOwner(sourceSession.sessionId)).toEqual({
+            taskId: sourceTask.id,
+        });
+    });
+
+    test("TASK_DISABLE_FAILED_WORKTREE preserves checkout, stalled SDK start is cancellable, subtasks respect parent removal fences, startup events do not leak before publish, and archive deletes SDK logs", async () => {
+        // 1) TASK_DISABLE_FAILED_WORKTREE disables failed worktree without calling removeWorktree/deleteBranch
+        const failedTask = await store.createTask({
+            projectId,
+            title: "Dirty failed wt",
+            description: "",
+            worktree: {
+                enabled: true,
+                path: null,
+                branch: "task/dirty-failed-wt",
+                pr: null,
+                setupError: "Init command exited with code 1",
+            },
+        });
+        const disabled = (await router.handle(MSG.TASK_DISABLE_FAILED_WORKTREE, {
+            taskId: failedTask.id,
+        })) as Task;
+        expect(disabled.worktree.enabled).toBe(false);
+        expect(disabled.worktree.setupError).toBeUndefined();
+
+        // 2) Stalled driver.start() is cancellable during owner removal, receives abort signal, and closes late handle
+        const stalledTask = await store.createTask({
+            projectId,
+            title: "Stalled start",
+            description: "",
+        });
+        let startSignal: AbortSignal | undefined;
+        let releaseStalledStart!: () => void;
+        const stalledStartGate = new Promise<void>((r) => (releaseStalledStart = r));
+        driver.beforeStart = async (ctx) => {
+            startSignal = ctx.signal;
+            await stalledStartGate;
+        };
+
+        const stalledCreateError = router
+            .handle(MSG.SESSION_CREATE, {
+                taskId: stalledTask.id,
+                type: "claude",
+                mode: "sdk",
+            })
+            .then(
+                () => null,
+                (err: unknown) => err,
+            );
+        await Bun.sleep(15);
+
+        await lifecycle.withTaskCascadeRemoval(stalledTask.id, async () => {
+            await store.deleteTask(stalledTask.id);
+        });
+        expect(startSignal?.aborted).toBe(true);
+        const stalledErr = await stalledCreateError;
+        expect(stalledErr).toBeInstanceOf(Error);
+        expect((stalledErr as Error).message).toContain("cancelled");
+        driver.beforeStart = null;
+        // Late handle resolution after cancellation must close the handle automatically
+        releaseStalledStart();
+        await Bun.sleep(15);
+        expect(driver.last().handle.closed).toBe(true);
+
+        // 3) Subtask created while parent removal is draining cannot launch or receive a moved SDK session
+        const parentTask = await store.createTask({
+            projectId,
+            title: "Parent draining",
+            description: "",
+        });
+        const parentSess = (await router.handle(MSG.SESSION_CREATE, {
+            taskId: parentTask.id,
+            type: "claude",
+            mode: "sdk",
+        })) as SessionCreateResponse;
+        const parentHandle = driver.last().handle;
+        let releaseParentClose!: () => void;
+        parentHandle.closeGate = new Promise<void>((r) => (releaseParentClose = r));
+
+        // Also seed a live session on another task to attempt moving into the late subtask
+        const bystanderTask = await store.createTask({
+            projectId,
+            title: "Bystander",
+            description: "",
+        });
+        const bystanderSess = (await router.handle(MSG.SESSION_CREATE, {
+            taskId: bystanderTask.id,
+            type: "claude",
+            mode: "sdk",
+        })) as SessionCreateResponse;
+
+        // Emit a real event on parentSess so its .sdk.jsonl exists before archive
+        const parentInst = driver.instances.find((i) => i.ctx.sessionId === parentSess.sessionId);
+        parentInst?.callbacks.onEvent({
+            type: "turn.started",
+            turnId: "turn-archive",
+            startedAt: "2026-12-11T10:00:00.000Z",
+        });
+        await queue.drain();
+        expect(
+            (await store.readSdkSessionEvents(parentTask.id, parentSess.sessionId)).length,
+        ).toBeGreaterThan(0);
+
+        const archivePromise = router.handle(MSG.TASK_ARCHIVE, { id: parentTask.id });
+        await Bun.sleep(15);
+
+        const lateSubtask = await store.createTask({
+            projectId,
+            parentId: parentTask.id,
+            title: "Late subtask",
+            description: "",
+        });
+        await expectRejects(
+            router.handle(MSG.SESSION_CREATE, {
+                taskId: lateSubtask.id,
+                type: "claude",
+                mode: "sdk",
+            }),
+            "Owner is being removed",
+        );
+        await expectRejects(
+            lifecycle.moveSession(bystanderSess.sessionId, { taskId: lateSubtask.id }),
+            "Owner is being removed",
+        );
+
+        releaseParentClose();
+        await archivePromise;
+        // 5) Archiving the parent task deletes its SDK transcript
+        expect(await store.readSdkSessionEvents(parentTask.id, parentSess.sessionId)).toEqual([]);
+
+        // 4) Startup events emitted during driver.start() are NOT persisted if pre-publish exit rolls back
+        const rollbackTask = await store.createTask({
+            projectId,
+            title: "Startup rollback",
+            description: "",
+        });
+        await store.appendSdkSessionEvents(rollbackTask.id, "sdk-no-leak", [
+            JSON.stringify({
+                v: 1,
+                timestamp: "2026-12-11T09:00:00.000Z",
+                event: {
+                    type: "turn.started",
+                    turnId: "orig-turn",
+                    startedAt: "2026-12-11T09:00:00.000Z",
+                },
+            }),
+        ]);
+        await store.updateTask(rollbackTask.id, {
+            sessions: [
+                {
+                    id: "sdk-no-leak",
+                    type: "claude",
+                    mode: "sdk",
+                    label: "Claude SDK",
+                    createdAt: "2026-12-11T09:00:00.000Z",
+                    instance: config.instanceId,
+                    bootId: "old-boot",
+                    state: "interrupted",
+                    nativeSessionId: "native-no-leak",
+                    cwd: projectPath,
+                },
+            ],
+        });
+
+        driver.beforeStart = async (_ctx, callbacks) => {
+            callbacks.onEvent({
+                type: "turn.started",
+                turnId: "leaked-startup-turn",
+                startedAt: "2026-12-11T10:00:00.000Z",
+            });
+            callbacks.onExit(1);
+        };
+        await expectRejects(
+            router.handle(MSG.SESSION_RESUME, { sessionId: "sdk-no-leak" }),
+            "SDK driver exited before session was published",
+        );
+        driver.beforeStart = null;
+        await queue.drain();
+        const afterRollbackEvents = await store.readSdkSessionEvents(
+            rollbackTask.id,
+            "sdk-no-leak",
+        );
+        expect(afterRollbackEvents).toHaveLength(1);
+        expect(afterRollbackEvents[0]).toContain("orig-turn");
+        expect(afterRollbackEvents[0]).not.toContain("leaked-startup-turn");
+    });
+
+    test("avoids flow-removal deadlock, fences project removal before listing tasks, and cancels in-flight SDK resume on SESSION_CLOSE", async () => {
+        // 1) Closing an interrupted SDK session during an in-flight resume cancels startup cleanly
+        const closeResumeTask = await store.createTask({
+            projectId,
+            title: "Close during resume",
+            description: "",
+        });
+        await store.appendSdkSessionEvents(closeResumeTask.id, "sdk-close-resume", [
+            JSON.stringify({
+                v: 1,
+                timestamp: "2026-12-11T09:00:00.000Z",
+                event: {
+                    type: "turn.started",
+                    turnId: "t-old",
+                    startedAt: "2026-12-11T09:00:00.000Z",
+                },
+            }),
+        ]);
+        await store.updateTask(closeResumeTask.id, {
+            sessions: [
+                {
+                    id: "sdk-close-resume",
+                    type: "claude",
+                    mode: "sdk",
+                    label: "Claude SDK",
+                    createdAt: "2026-12-11T09:00:00.000Z",
+                    instance: config.instanceId,
+                    bootId: "old-boot",
+                    state: "interrupted",
+                    nativeSessionId: "native-close-resume",
+                    cwd: projectPath,
+                },
+            ],
+        });
+
+        let resumeEntered!: () => void;
+        const resumeEnteredPromise = new Promise<void>((r) => (resumeEntered = r));
+        let releaseResumeStart!: () => void;
+        driver.beforeStart = async () => {
+            resumeEntered();
+            await new Promise<void>((r) => (releaseResumeStart = r));
+        };
+
+        const resumeErrorPromise = router
+            .handle(MSG.SESSION_RESUME, { sessionId: "sdk-close-resume" })
+            .then(
+                () => null,
+                (err: unknown) => err,
+            );
+        await resumeEnteredPromise;
+        driver.beforeStart = null;
+
+        await router.handle(MSG.SESSION_CLOSE, { sessionId: "sdk-close-resume" });
+        const resumeErr = await resumeErrorPromise;
+        expect(resumeErr).toBeInstanceOf(Error);
+        expect((resumeErr as Error).message).toContain("cancelled");
+        releaseResumeStart();
+        await Bun.sleep(15);
+
+        expect((await store.getTask(closeResumeTask.id))?.sessions).toEqual([]);
+        expect(await store.readSdkSessionEvents(closeResumeTask.id, "sdk-close-resume")).toEqual(
+            [],
+        );
+        expect(sdkManager.activeSessionCount()).toBe(0);
+
+        // 2) Flow holding its own lock while launching a session does not deadlock against task removal failing active flows
+        const flowTask = await store.createTask({
+            projectId,
+            title: "Flow deadlock check",
+            description: "",
+        });
+        const flowLock = new KeyedQueue();
+        let flowStepEntered!: () => void;
+        const flowStepEnteredPromise = new Promise<void>((r) => (flowStepEntered = r));
+        let releaseFlowBeforeCreate!: () => void;
+        const flowGate = new Promise<void>((r) => (releaseFlowBeforeCreate = r));
+
+        const flowRunPromise = flowLock.run(flowTask.id, async () => {
+            flowStepEntered();
+            await flowGate;
+            // Flow tries to start a session while holding flowLock after removal fence is active
+            await expectRejects(
+                lifecycle.createSession({
+                    owner: { taskId: flowTask.id },
+                    type: "claude",
+                    mode: "sdk",
+                }),
+                "Owner is being removed",
+            );
+        });
+        await flowStepEnteredPromise;
+
+        const removalPromise = lifecycle.withTaskCascadeRemoval(
+            flowTask.id,
+            async () => {
+                await store.archiveTask(flowTask.id);
+            },
+            {
+                beforeLocks: async () => {
+                    // Release flow to call createSession while still holding flowLock,
+                    // then wait on flowLock just like flowRunner.failFlowByIds does.
+                    releaseFlowBeforeCreate();
+                    await flowLock.run(flowTask.id, async () => {});
+                },
+            },
+        );
+        await Promise.all([flowRunPromise, removalPromise]);
+        expect((await store.getArchived(flowTask.id))?.status).toBe("archived");
+
+        // 3) withProjectRemoval installs the project fence BEFORE listing tasks
+        const otherProjectPath = join(tempDir, "project-fence-order");
+        await mkdir(otherProjectPath, { recursive: true });
+        const otherProject = await store.addProject({ name: "other-fo", path: otherProjectPath });
+        const srcTask = await store.createTask({
+            projectId: otherProject.id,
+            title: "Move source",
+            description: "",
+        });
+        const srcSess = (await router.handle(MSG.SESSION_CREATE, {
+            taskId: srcTask.id,
+            type: "claude",
+            mode: "sdk",
+        })) as SessionCreateResponse;
+
+        const origListTasks = store.listTasks.bind(store);
+        let movePromise: Promise<unknown> | undefined;
+        let intercepted = false;
+        store.listTasks = async (pid?: string) => {
+            if (pid === projectId && !intercepted) {
+                intercepted = true;
+                const raceTask = await store.createTask({
+                    projectId,
+                    title: "Race task during listTasks",
+                    description: "",
+                });
+                movePromise = lifecycle
+                    .moveSession(srcSess.sessionId, { taskId: raceTask.id })
+                    .then(
+                        () => null,
+                        (err: unknown) => err,
+                    );
+            }
+            return origListTasks(pid);
+        };
+
+        try {
+            await router.handle(MSG.PROJECT_REMOVE, { id: projectId });
+        } finally {
+            store.listTasks = origListTasks;
+        }
+        const moveAttemptError: unknown = await movePromise;
+        expect(moveAttemptError).toBeInstanceOf(Error);
+        expect((moveAttemptError as Error).message).toContain("Owner is being removed");
+        expect(lifecycle.getLiveOrStartingOwner(srcSess.sessionId)).toEqual({
+            taskId: srcTask.id,
+        });
+    });
+
+    test("cancels native discovery lock wait on shutdown, closes same-turn cancelled SDK handle, keeps failed teardown visible for retry, and skips full scan on live PTY close", async () => {
+        // 1) Closing a known live PTY session skips store.listTasks()
+        const ptyTask = await store.createTask({
+            projectId,
+            title: "Live PTY close",
+            description: "",
+        });
+        const cli = (await router.handle(MSG.SESSION_CREATE, {
+            taskId: ptyTask.id,
+            type: "shell",
+            shell: "/bin/sh",
+        })) as SessionCreateResponse;
+        const origListTasks = store.listTasks.bind(store);
+        let listTasksCalls = 0;
+        store.listTasks = async (pid?: string) => {
+            listTasksCalls += 1;
+            return origListTasks(pid);
+        };
+        try {
+            await router.handle(MSG.SESSION_CLOSE, { sessionId: cli.sessionId });
+        } finally {
+            store.listTasks = origListTasks;
+        }
+        expect(listTasksCalls).toBe(0);
+
+        // 2) Failed SDK teardown during SESSION_CLOSE keeps published ref visible for retry
+        let failClose = true;
+        const retrySdkManager = new SdkSessionManager({
+            taskStore: store,
+            trayStateTracker: tray,
+            broadcast: (ev) => broadcasts.push(ev),
+            sendToClient: () => true,
+            sessionQueue: queue,
+            getLiveOrStartingOwner: (id) => retryLifecycle.getLiveOrStartingOwner(id),
+            drivers: [driver],
+            stopProcess: async (pid) =>
+                failClose
+                    ? { status: "failed", error: `cannot kill ${pid}` }
+                    : { status: "stopped" },
+            stopTimeoutMs: 20,
+            coalesceWindowMs: 10,
+        });
+        const retryLifecycle = createSessionLifecycle({
+            apiToken: "master-token-secret",
+            ptyManager: ptyManager as unknown as PtyManager,
+            taskStore: store,
+            settingsStore,
+            broadcast: (ev) => broadcasts.push(ev),
+            getPort: () => 4567,
+            detectedEditors: [],
+            trayStateTracker: tray,
+            sessionQueue: queue,
+            nativeSessionDiscovery: {
+                acquire: async () => async () => {},
+                capture: async () => new Set<string>(),
+                discover: async () => null,
+            },
+        });
+        retryLifecycle.setSdkSessionManager(retrySdkManager);
+
+        const retryTask = await store.createTask({
+            projectId,
+            title: "Retry close",
+            description: "",
+        });
+        driver.configureHandle = (h) => {
+            h.close = () => (failClose ? new Promise<void>(() => {}) : Promise.resolve());
+        };
+        driver.beforeStart = async (_ctx, callbacks) => {
+            callbacks.onChildPid?.(88123, "2026-12-11T10:00:00.000Z");
+        };
+        const retrySess = await retryLifecycle.createSessionWithMeta({
+            owner: { taskId: retryTask.id },
+            type: "claude",
+            mode: "sdk",
+        });
+        driver.configureHandle = null;
+        driver.beforeStart = null;
+
+        await expectRejects(
+            retryLifecycle.closeClientSession(retrySess.sessionId),
+            "cannot kill 88123",
+        );
+        // Ref must remain visible as live so the user can retry closing it
+        const visibleAfterFail = filterTaskSessions(
+            (await store.getTask(retryTask.id)) as Task,
+            config.instanceId,
+        );
+        expect(visibleAfterFail.sessions.some((s) => s.id === retrySess.sessionId)).toBe(true);
+
+        failClose = false;
+        await retryLifecycle.closeClientSession(retrySess.sessionId);
+        expect((await store.getTask(retryTask.id))?.sessions).toEqual([]);
+
+        // 3) Same-turn cancellation + driver.start() resolution still closes the losing handle
+        const raceTask = await store.createTask({
+            projectId,
+            title: "Same turn race",
+            description: "",
+        });
+        const raceDriver = new FakeSdkDriver();
+        let resolveSameTurn!: (h: FakeSdkHandle) => void;
+        let sameTurnEntered!: () => void;
+        const sameTurnEnteredPromise = new Promise<void>((r) => (sameTurnEntered = r));
+        const sameTurnHandle = new FakeSdkHandle();
+        raceDriver.start = () => {
+            sameTurnEntered();
+            return new Promise<SdkDriverHandle>((resolve) => {
+                resolveSameTurn = resolve;
+            });
+        };
+        retrySdkManager.registerDriver(raceDriver);
+
+        const raceErrPromise = retryLifecycle
+            .createSessionWithMeta({
+                owner: { taskId: raceTask.id },
+                type: "claude",
+                mode: "sdk",
+            })
+            .then(
+                () => null,
+                (err: unknown) => err,
+            );
+        await sameTurnEnteredPromise;
+
+        // Trigger removal (which calls cancel()) and resolve start() in the exact same turn
+        const drainPromise = retryLifecycle.withTaskCascadeRemoval(raceTask.id, async () => {
+            await store.deleteTask(raceTask.id);
+        });
+        resolveSameTurn(sameTurnHandle);
+        await drainPromise;
+        await Bun.sleep(10);
+        expect(await raceErrPromise).toBeInstanceOf(Error);
+        expect(sameTurnHandle.closed).toBe(true);
+
+        // 4) Native discovery lock wait unblocks immediately on prepareForShutdown()
+        let releaseDiscoveryLock!: () => void;
+        let lockReleased = false;
+        let acquireEntered!: () => void;
+        const acquireEnteredPromise = new Promise<void>((r) => (acquireEntered = r));
+        const shutdownLifecycle = createSessionLifecycle({
+            apiToken: "master-token-secret",
+            ptyManager: ptyManager as unknown as PtyManager,
+            taskStore: store,
+            settingsStore,
+            broadcast: () => {},
+            getPort: () => 4567,
+            detectedEditors: [],
+            trayStateTracker: tray,
+            sessionQueue: queue,
+            nativeSessionDiscovery: {
+                acquire: () => {
+                    acquireEntered();
+                    return new Promise<() => Promise<void>>((resolve) => {
+                        releaseDiscoveryLock = () =>
+                            resolve(async () => {
+                                lockReleased = true;
+                            });
+                    });
+                },
+                capture: async () => new Set<string>(),
+                discover: async () => null,
+            },
+        });
+        const cliTask = await store.createTask({
+            projectId,
+            title: "Native lock wait",
+            description: "",
+        });
+        const cliLaunchErr = shutdownLifecycle
+            .createSession({ owner: { taskId: cliTask.id }, type: "codex", mode: "cli" })
+            .then(
+                () => null,
+                (err: unknown) => err,
+            );
+        await acquireEnteredPromise;
+        await shutdownLifecycle.prepareForShutdown();
+        const cliErr = await cliLaunchErr;
+        expect(cliErr).toBeInstanceOf(Error);
+        expect((cliErr as Error).message).toContain("cancelled");
+
+        // When the abandoned lock eventually resolves, it releases itself immediately
+        releaseDiscoveryLock();
+        await Bun.sleep(10);
+        expect(lockReleased).toBe(true);
+
+        // 5) Removal snapshot failure releases owner fences so subsequent launches succeed
+        const fenceRecoveryTask = await store.createTask({
+            projectId,
+            title: "Fence recovery",
+            description: "",
+        });
+        const origGetTask = store.getTask.bind(store);
+        let failOnce = true;
+        store.getTask = async (id: string) => {
+            if (id === fenceRecoveryTask.id && failOnce) {
+                failOnce = false;
+                throw new Error("transient storage failure");
+            }
+            return origGetTask(id);
+        };
+        try {
+            await expectRejects(
+                lifecycle.drainOwnerSessionsForRemoval([`task:${fenceRecoveryTask.id}`]),
+                "transient storage failure",
+            );
+        } finally {
+            store.getTask = origGetTask;
+        }
+        const recoveredSession = (await router.handle(MSG.SESSION_CREATE, {
+            taskId: fenceRecoveryTask.id,
+            type: "claude",
+            mode: "sdk",
+        })) as SessionCreateResponse;
+        expect(recoveredSession.mode).toBe("sdk");
+        const recoveredHandle = driver.last().handle;
+
+        // 6) prepareForShutdown() still stops all SDK drivers even if markBootSessionsInterrupted throws
+        const origMark = store.markBootSessionsInterrupted.bind(store);
+        store.markBootSessionsInterrupted = async () => {
+            throw new Error("ENOSPC: no space left on device");
+        };
+        try {
+            await expectRejects(lifecycle.prepareForShutdown(), "ENOSPC");
+        } finally {
+            store.markBootSessionsInterrupted = origMark;
+        }
+        expect(recoveredHandle.closed).toBe(true);
+        expect(sdkManager.activeSessionCount()).toBe(0);
+    });
+
+    test("SESSION_HISTORY skips full task scans for PTYs and Codex SDK resume preserves saved reasoningEffort verbatim", async () => {
+        // 1) SESSION_HISTORY on live or interrupted PTY skips store.listTasks()
+        const histTask = await store.createTask({
+            projectId,
+            title: "History fast path",
+            description: "",
+        });
+        const histPty = (await router.handle(MSG.SESSION_CREATE, {
+            taskId: histTask.id,
+            type: "shell",
+            shell: "/bin/sh",
+        })) as SessionCreateResponse;
+        const origListForHistory = store.listTasks.bind(store);
+        let historyListCalls = 0;
+        store.listTasks = async (pid?: string) => {
+            historyListCalls += 1;
+            return origListForHistory(pid);
+        };
+        try {
+            await router.handle(MSG.SESSION_HISTORY, {
+                taskId: histTask.id,
+                sessionId: histPty.sessionId,
+            });
+            ptyManager.close(histPty.sessionId);
+            await router.handle(MSG.SESSION_HISTORY, {
+                taskId: histTask.id,
+                sessionId: histPty.sessionId,
+            });
+        } finally {
+            store.listTasks = origListForHistory;
+        }
+        expect(historyListCalls).toBe(0);
+
+        // 8) Resuming a Codex SDK session preserves saved reasoningEffort verbatim without re-running model discovery normalization
+        const codexLifecycle = createSessionLifecycle({
+            apiToken: "master-token-secret",
+            ptyManager: ptyManager as unknown as PtyManager,
+            taskStore: store,
+            settingsStore,
+            broadcast: () => {},
+            getPort: () => 4567,
+            detectedEditors: [],
+            trayStateTracker: tray,
+            sessionQueue: queue,
+            discoverCodexModels: async () => ({
+                models: [
+                    {
+                        id: "codex-default",
+                        model: "codex-default",
+                        displayName: "Codex Default",
+                        description: "",
+                        hidden: false,
+                        isDefault: true,
+                        inputModalities: ["text"],
+                        supportedReasoningEfforts: [{ reasoningEffort: "low", description: "" }],
+                        defaultReasoningEffort: "low",
+                    },
+                ],
+                account: { state: "unknown" },
+            }),
+        });
+        const codexDriver = new FakeSdkDriver();
+        const codexSdkManager = new SdkSessionManager({
+            taskStore: store,
+            trayStateTracker: tray,
+            broadcast: () => {},
+            sendToClient: () => true,
+            sessionQueue: queue,
+            getLiveOrStartingOwner: (id) => codexLifecycle.getLiveOrStartingOwner(id),
+            drivers: [codexDriver],
+        });
+        codexLifecycle.setSdkSessionManager(codexSdkManager);
+
+        const codexTask = await store.createTask({
+            projectId,
+            title: "Codex resume effort",
+            description: "",
+        });
+        await store.updateTask(codexTask.id, {
+            sessions: [
+                {
+                    id: "codex-saved-effort",
+                    type: "codex",
+                    mode: "sdk",
+                    label: "Codex SDK",
+                    createdAt: "2026-12-11T09:00:00.000Z",
+                    instance: config.instanceId,
+                    bootId: "old-boot",
+                    state: "interrupted",
+                    nativeSessionId: "codex-native-1",
+                    cwd: projectPath,
+                    agentOptions: { type: "codex", reasoningEffort: "high" },
+                },
+            ],
+        });
+        await codexLifecycle.resumeSession("codex-saved-effort");
+        expect(codexDriver.last().ctx.agentOptions).toEqual({
+            type: "codex",
+            reasoningEffort: "high",
+        });
+        await codexSdkManager.stopAllSessions();
+
+        // 3) SDK system prompt tells agent browser CLI is unavailable instead of directing to `taskflow-cli browser open`
+        expect(codexDriver.last().ctx.systemPrompt).toContain("unavailable in SDK mode");
+        expect(codexDriver.last().ctx.systemPrompt).not.toContain("taskflow-cli browser open");
+
+        // 4) Failed worktree cleanup verifies checkout branch before force-removing derived path
+        const derivedDir = join(projectPath, ".worktrees", "failed-slug");
+        await mkdir(derivedDir, { recursive: true });
+        const failedWtTask = await store.createTask({
+            projectId,
+            title: "Failed wt",
+            description: "",
+            worktree: {
+                enabled: true,
+                path: null,
+                branch: "task/failed-slug",
+                pr: null,
+                setupError: "init failed",
+            },
+        });
+        const removedDirs: string[] = [];
+        const deletedBranches: string[] = [];
+        await cleanupTaskWorktree(failedWtTask, true, {
+            store,
+            git: {
+                getBranch: async () => "task/other-owner",
+                removeWorktree: async (_repo, p) => {
+                    removedDirs.push(p);
+                },
+                deleteBranch: async (_repo, b) => {
+                    deletedBranches.push(b);
+                },
+            },
+        });
+        expect(removedDirs).toEqual([]);
+        expect(deletedBranches).toEqual(["task/failed-slug"]);
+
+        // Matching branch allows cleanup of the failed checkout
+        await cleanupTaskWorktree(failedWtTask, true, {
+            store,
+            git: {
+                getBranch: async () => "task/failed-slug",
+                removeWorktree: async (_repo, p) => {
+                    removedDirs.push(p);
+                },
+                deleteBranch: async (_repo, b) => {
+                    deletedBranches.push(b);
+                },
+            },
+        });
+        expect(removedDirs).toEqual([derivedDir]);
+
+        // 5) Post-publish unhide failure does not break SDK launch response or skip initial prompt
+        await store.updateProject(projectId, { hidden: true });
+        const unhideTask = await store.createTask({
+            projectId,
+            title: "Hidden project launch",
+            description: "",
+        });
+        const origUpdateProject = store.updateProject.bind(store);
+        store.updateProject = async (id, updates) => {
+            if (id === projectId && typeof updates === "object" && "hidden" in updates) {
+                throw new Error("transient project write failure");
+            }
+            return origUpdateProject(id, updates);
+        };
+        try {
+            const launched = (await router.handle(MSG.SESSION_CREATE, {
+                taskId: unhideTask.id,
+                type: "claude",
+                mode: "sdk",
+                prompt: "still run initial prompt",
+            })) as SessionCreateResponse;
+            expect(launched.mode).toBe("sdk");
+            expect(driver.last().handle.prompts).toEqual(["still run initial prompt"]);
+        } finally {
+            store.updateProject = origUpdateProject;
+        }
+
+        // 6) Terminal editor sessions remain allowed on a task with a failed worktree
+        const editorLifecycle = createSessionLifecycle({
+            apiToken: "master-token-secret",
+            ptyManager: ptyManager as unknown as PtyManager,
+            taskStore: store,
+            settingsStore,
+            broadcast: () => {},
+            getPort: () => 4567,
+            detectedEditors: [{ id: "nvim", name: "Neovim", command: "nvim", type: "internal" }],
+            trayStateTracker: tray,
+            sessionQueue: queue,
+        });
+        const editorSession = await editorLifecycle.createSessionWithMeta({
+            owner: { taskId: failedWtTask.id },
+            type: "editor",
+            editorId: "nvim",
+            filePath: join(projectPath, "README.md"),
+        });
+        expect(editorSession.mode).toBe("cli");
+        ptyManager.close(editorSession.sessionId);
+
+        // 7) Cancelling an unpublished CLI resume on shutdown preserves the original interrupted ref & history
+        const cliResumeTask = await store.createTask({
+            projectId,
+            title: "CLI resume cancel",
+            description: "",
+        });
+        await store.appendSessionOutput(cliResumeTask.id, "cli-res-cancel", 1, "saved output\n");
+        await store.updateTask(cliResumeTask.id, {
+            sessions: [
+                {
+                    id: "cli-res-cancel",
+                    type: "claude",
+                    mode: "cli",
+                    label: "Claude CLI",
+                    createdAt: "2026-12-11T09:00:00.000Z",
+                    instance: config.instanceId,
+                    bootId: "old-boot",
+                    state: "interrupted",
+                    nativeSessionId: "native-cli-res",
+                    cwd: projectPath,
+                },
+            ],
+        });
+
+        const cliCancelLifecycle = createSessionLifecycle({
+            apiToken: "master-token-secret",
+            ptyManager: ptyManager as unknown as PtyManager,
+            taskStore: store,
+            settingsStore,
+            broadcast: () => {},
+            getPort: () => 4567,
+            detectedEditors: [],
+            trayStateTracker: tray,
+            sessionQueue: queue,
+        });
+
+        const origSpawn = ptyManager.spawn.bind(ptyManager);
+        let triggerShutdownDuringPublish = true;
+        let shutdownPromise: Promise<void> | undefined;
+        ptyManager.spawn = (opts) => {
+            const spawnedId = origSpawn(opts);
+            if (opts.id === "cli-res-cancel" && triggerShutdownDuringPublish) {
+                triggerShutdownDuringPublish = false;
+                // Start shutdown right after PTY spawns, before owner ref is updated!
+                shutdownPromise = cliCancelLifecycle.prepareForShutdown();
+            }
+            return spawnedId;
+        };
+        try {
+            await expectRejects(
+                cliCancelLifecycle.resumeSession("cli-res-cancel"),
+                "Taskflow is shutting down",
+            );
+            await shutdownPromise;
+        } finally {
+            ptyManager.spawn = origSpawn;
+        }
+        await queue.drain();
+        const preservedTask = await store.getTask(cliResumeTask.id);
+        expect(preservedTask?.sessions).toHaveLength(1);
+        expect(preservedTask?.sessions[0]?.state).toBe("interrupted");
+        const preservedHistory = await store.getSessionHistory(cliResumeTask.id, "cli-res-cancel");
+        expect(preservedHistory.data).toContain("saved output");
+
+        // 8) Resumed CLI PTY exiting while the owner write is in flight stays hidden as `interrupted`
+        // for concurrent readers and rolls back without broadcasting `live`
+        const earlyExitBroadcasts: WsEvent[] = [];
+        const earlyExitLifecycle = createSessionLifecycle({
+            apiToken: "master-token-secret",
+            ptyManager: ptyManager as unknown as PtyManager,
+            taskStore: store,
+            settingsStore,
+            broadcast: (ev) => earlyExitBroadcasts.push(ev),
+            getPort: () => 4567,
+            detectedEditors: [],
+            trayStateTracker: tray,
+            sessionQueue: queue,
+        });
+        const origUpdateTask = store.updateTask.bind(store);
+        let exitedDuringWrite = false;
+        let visibleStateDuringWrite: string | undefined;
+        store.updateTask = async (id, updates) => {
+            const res = await origUpdateTask(id, updates);
+            if (id === cliResumeTask.id && !exitedDuringWrite) {
+                exitedDuringWrite = true;
+                // Concurrent list/get reader sees `interrupted`, never the tentative `live` state
+                const filtered = filterTaskSessions(res, config.instanceId);
+                visibleStateDuringWrite = filtered.sessions[0]?.state;
+                ptyManager.close("cli-res-cancel");
+            }
+            return res;
+        };
+        try {
+            await expectRejects(
+                earlyExitLifecycle.resumeSession("cli-res-cancel"),
+                "CLI session exited before publication",
+            );
+        } finally {
+            store.updateTask = origUpdateTask;
+        }
+        await queue.drain();
+        expect(visibleStateDuringWrite).toBe("interrupted");
+        // No live TASK_UPDATED or SESSION_STATUS broadcast was emitted before rollback
+        expect(earlyExitBroadcasts.filter((ev) => ev.type === MSG.TASK_UPDATED)).toEqual([]);
+        expect(earlyExitBroadcasts.filter((ev) => ev.type === MSG.SESSION_STATUS)).toEqual([]);
+        const afterEarlyExit = await store.getTask(cliResumeTask.id);
+        expect(afterEarlyExit?.sessions).toHaveLength(1);
+        expect(afterEarlyExit?.sessions[0]?.state).toBe("interrupted");
+        expect((await store.getSessionHistory(cliResumeTask.id, "cli-res-cancel")).data).toContain(
+            "saved output",
+        );
+
+        // 9) SDK driver exiting after registration but before publication still has handle.close() called on rollback
+        const sdkPrePublishTask = await store.createTask({
+            projectId,
+            title: "SDK pre-publish exit rollback",
+            description: "",
+        });
+        const sdkRollbackLifecycle = createSessionLifecycle({
+            apiToken: "master-token-secret",
+            ptyManager: ptyManager as unknown as PtyManager,
+            taskStore: store,
+            settingsStore,
+            broadcast: () => {},
+            getPort: () => 4567,
+            detectedEditors: [],
+            trayStateTracker: tray,
+            sessionQueue: queue,
+        });
+        const sdkRollbackDriver = new FakeSdkDriver();
+        const sdkRollbackManager = new SdkSessionManager({
+            taskStore: store,
+            trayStateTracker: tray,
+            broadcast: () => {},
+            sendToClient: () => true,
+            sessionQueue: queue,
+            getLiveOrStartingOwner: (id) => sdkRollbackLifecycle.getLiveOrStartingOwner(id),
+            drivers: [sdkRollbackDriver],
+        });
+        sdkRollbackLifecycle.setSdkSessionManager(sdkRollbackManager);
+        let firedSdkExit = false;
+        store.updateTask = async (id, updates) => {
+            const res = await origUpdateTask(id, updates);
+            if (id === sdkPrePublishTask.id && !firedSdkExit) {
+                firedSdkExit = true;
+                sdkRollbackDriver.last().callbacks.onExit(1);
+            }
+            return res;
+        };
+        try {
+            await expectRejects(
+                sdkRollbackLifecycle.createSessionWithMeta({
+                    owner: { taskId: sdkPrePublishTask.id },
+                    type: "claude",
+                    mode: "sdk",
+                }),
+                "SDK driver exited before session was published",
+            );
+        } finally {
+            store.updateTask = origUpdateTask;
+        }
+        await queue.drain();
+        const rolledBackInstance = sdkRollbackDriver.last();
+        expect(rolledBackInstance.handle.closed).toBe(true);
+        expect(sdkRollbackManager.has(rolledBackInstance.ctx.sessionId)).toBe(false);
+        expect(
+            sdkRollbackManager.verifyAgentToken(
+                rolledBackInstance.ctx.env.TASKFLOW_API_TOKEN ?? "",
+            ),
+        ).toBeNull();
+
+        // 10) Startup approval emitted before publication is not masked by `initializing` status
+        const startupApprovalTask = await store.createTask({
+            projectId,
+            title: "SDK startup approval",
+            description: "",
+        });
+        const startupStatusEvents: WsEvent[] = [];
+        const startupLifecycle = createSessionLifecycle({
+            apiToken: "master-token-secret",
+            ptyManager: ptyManager as unknown as PtyManager,
+            taskStore: store,
+            settingsStore,
+            broadcast: (ev) => startupStatusEvents.push(ev),
+            getPort: () => 4567,
+            detectedEditors: [],
+            trayStateTracker: tray,
+            sessionQueue: queue,
+        });
+        const startupApprovalDriver: SdkSessionDriver = {
+            supportedAgents: ["claude"],
+            async start(ctx, callbacks) {
+                callbacks.onEvent({
+                    type: "request.opened",
+                    request: {
+                        requestId: "req-startup-1",
+                        sessionId: ctx.sessionId,
+                        turnId: "turn-startup-1",
+                        kind: "approval",
+                        requestKind: "permission",
+                        title: "Allow tool use",
+                        createdAt: "2026-12-11T10:00:00.000Z",
+                        options: ["allow_once", "deny"],
+                    },
+                });
+                return new FakeSdkHandle();
+            },
+        };
+        const startupManager = new SdkSessionManager({
+            taskStore: store,
+            trayStateTracker: tray,
+            broadcast: (ev) => startupStatusEvents.push(ev),
+            sendToClient: () => true,
+            sessionQueue: queue,
+            getLiveOrStartingOwner: (id) => startupLifecycle.getLiveOrStartingOwner(id),
+            drivers: [startupApprovalDriver],
+        });
+        startupLifecycle.setSdkSessionManager(startupManager);
+        const startupRes = await startupLifecycle.createSessionWithMeta({
+            owner: { taskId: startupApprovalTask.id },
+            type: "claude",
+            mode: "sdk",
+        });
+        const statusesForSession = startupStatusEvents
+            .filter(
+                (ev) =>
+                    ev.type === MSG.SESSION_STATUS &&
+                    (ev.payload as { sessionId?: string }).sessionId === startupRes.sessionId,
+            )
+            .map((ev) => (ev.payload as { status: string }).status);
+        expect(statusesForSession.length).toBeGreaterThan(0);
+        expect(statusesForSession[statusesForSession.length - 1]).toBe("attention");
+        expect(statusesForSession).not.toContain("initializing");
+        await startupManager.stopAllSessions();
+    });
+});

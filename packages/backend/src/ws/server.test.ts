@@ -2,7 +2,7 @@ import { describe, test, expect, afterEach } from "bun:test";
 import { connect as connectTcp } from "net";
 import { MSG } from "@taskflow/shared";
 import { Router } from "./router";
-import { createServer } from "./server";
+import { createSdkUnicast, createServer } from "./server";
 import { ApiRouter } from "../api/router";
 import { cdpKey, parseUiOrigins, type AuthContext } from "./auth";
 import type { CdpGateway } from "../services/cdp/cdp-gateway";
@@ -527,5 +527,140 @@ describe("authentication across route groups", () => {
         expect(openedTabs).toEqual(["tab1"]);
         expect(clientCount()).toBe(0);
         ws.close();
+    });
+
+    test("notifies every registered onDisconnect listener without overwriting earlier ones", async () => {
+        const router = new Router();
+        const server = createServer(router, 0, undefined, undefined, testAuth(), IDENTITY);
+        const disconnectedA: string[] = [];
+        const disconnectedB: string[] = [];
+        server.onDisconnect((clientId) => disconnectedA.push(clientId));
+        server.onDisconnect((clientId) => disconnectedB.push(clientId));
+        const started = await server.start();
+        stop = started.stop;
+
+        const ws = await connect(started.port);
+        await Bun.sleep(20);
+        ws.close();
+        await Bun.sleep(50);
+
+        expect(disconnectedA).toHaveLength(1);
+        expect(disconnectedB).toEqual(disconnectedA);
+    });
+
+    test("sendToClient delivers events only to the targeted clientId", async () => {
+        const router = new Router();
+        const clientIds: string[] = [];
+        router.register("whoami", async (_payload, ctx) => {
+            clientIds.push(ctx.clientId);
+            return { clientId: ctx.clientId };
+        });
+        const server = createServer(router, 0, undefined, undefined, testAuth(), IDENTITY);
+        const started = await server.start();
+        stop = started.stop;
+
+        const wsA = await connect(started.port);
+        const wsB = await connect(started.port);
+        const receivedA: string[] = [];
+        const receivedB: string[] = [];
+        wsA.onmessage = (event: MessageEvent) => receivedA.push(String(event.data));
+        wsB.onmessage = (event: MessageEvent) => receivedB.push(String(event.data));
+
+        wsA.send(JSON.stringify({ correlationId: "a", type: "whoami", payload: {} }));
+        wsB.send(JSON.stringify({ correlationId: "b", type: "whoami", payload: {} }));
+        await Bun.sleep(50);
+
+        expect(clientIds).toHaveLength(2);
+        const targetId = clientIds[0];
+        receivedA.length = 0;
+        receivedB.length = 0;
+
+        const delivered = server.sendToClient(
+            targetId,
+            { type: MSG.SDK_SESSION_EVENT, payload: { sessionId: "sdk-1", sequence: 1 } },
+            { sdkSessionId: "sdk-1" },
+        );
+        expect(delivered).toBe(true);
+        expect(
+            server.sendToClient("unknown-client", {
+                type: MSG.SDK_SESSION_EVENT,
+                payload: { sessionId: "sdk-1", sequence: 2 },
+            }),
+        ).toBe(false);
+
+        await Bun.sleep(50);
+        expect(receivedA).toHaveLength(1);
+        expect(JSON.parse(receivedA[0])).toEqual({
+            type: MSG.SDK_SESSION_EVENT,
+            payload: { sessionId: "sdk-1", sequence: 1 },
+        });
+        expect(receivedB).toHaveLength(0);
+
+        wsA.close();
+        wsB.close();
+    });
+
+    test("createSdkUnicast records backpressure drops and emits SDK_SESSION_RESYNC on drain", () => {
+        const sent: string[] = [];
+        let buffered = 2_000_000;
+        let sendResult = 1;
+        const fakeSocket = {
+            getBufferedAmount: () => buffered,
+            send(data: string) {
+                sent.push(data);
+                return sendResult;
+            },
+        };
+        const sockets = new Map([["c1", fakeSocket]]);
+        const unicast = createSdkUnicast((id) => sockets.get(id));
+
+        // Dropped due to buffered amount exceeding threshold
+        expect(
+            unicast.sendToClient(
+                "c1",
+                { type: MSG.SDK_SESSION_EVENT, payload: { sessionId: "sdk-1", sequence: 1 } },
+                { sdkSessionId: "sdk-1" },
+            ),
+        ).toBe(false);
+        expect(
+            unicast.sendToClient(
+                "c1",
+                { type: MSG.SDK_SESSION_EVENT, payload: { sessionId: "sdk-2", sequence: 1 } },
+                { sdkSessionId: "sdk-2" },
+            ),
+        ).toBe(false);
+        expect(sent).toEqual([]);
+
+        // Drain emits one deduplicated SDK_SESSION_RESYNC
+        buffered = 0;
+        unicast.drain(fakeSocket);
+        expect(sent).toEqual([
+            JSON.stringify({
+                type: MSG.SDK_SESSION_RESYNC,
+                payload: { sessionIds: ["sdk-1", "sdk-2"] },
+            }),
+        ]);
+
+        // Second drain sends nothing once cleared
+        unicast.drain(fakeSocket);
+        expect(sent).toHaveLength(1);
+
+        // send() returning 0 also marks dirty and retries on drain
+        sendResult = 0;
+        expect(
+            unicast.sendToClient(
+                "c1",
+                { type: MSG.SDK_SESSION_EVENT, payload: { sessionId: "sdk-3", sequence: 1 } },
+                { sdkSessionId: "sdk-3" },
+            ),
+        ).toBe(false);
+        sendResult = 1;
+        unicast.drain(fakeSocket);
+        expect(sent.at(-1)).toBe(
+            JSON.stringify({
+                type: MSG.SDK_SESSION_RESYNC,
+                payload: { sessionIds: ["sdk-3"] },
+            }),
+        );
     });
 });

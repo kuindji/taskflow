@@ -5,7 +5,12 @@ import type {
     DevServerStopResult,
     WsEvent,
 } from "@taskflow/shared";
-import type { DevServerInput, DevServerStore } from "./dev-server-store";
+import {
+    DevServerForbiddenError,
+    type DevServerInput,
+    type DevServerOwnerScope,
+    type DevServerStore,
+} from "./dev-server-store";
 import { createProcessStopper } from "./process-stopper";
 import type { StopProcess } from "./process-stopper";
 
@@ -15,9 +20,9 @@ class DevServerInputError extends Error {}
 
 interface DevServerService {
     list(): Promise<DevServer[]>;
-    add(input: DevServerInput): Promise<DevServer>;
-    remove(id: string): Promise<boolean>;
-    removeByPid(pid: number): Promise<boolean>;
+    add(input: DevServerInput, scope?: DevServerOwnerScope): Promise<DevServer>;
+    remove(id: string, scope?: DevServerOwnerScope): Promise<boolean>;
+    removeByPid(pid: number, scope?: DevServerOwnerScope): Promise<boolean>;
     stop(id: string): Promise<DevServerStopResult>;
 }
 
@@ -57,20 +62,20 @@ function createDevServerService(deps: DevServerServiceDeps): DevServerService {
     return {
         list: () => store.list(),
 
-        async add(input) {
-            const server = await store.add(validate(input));
+        async add(input, scope) {
+            const server = await store.add(validate(input), scope);
             await publish();
             return server;
         },
 
-        async remove(id) {
-            const removed = await store.remove(id);
+        async remove(id, scope) {
+            const removed = await store.remove(id, scope);
             if (removed) await publish();
             return removed;
         },
 
-        async removeByPid(pid) {
-            const removed = await store.removeByPid(pid);
+        async removeByPid(pid, scope) {
+            const removed = await store.removeByPid(pid, scope);
             if (removed) await publish();
             return removed;
         },
@@ -87,5 +92,5 @@ function createDevServerService(deps: DevServerServiceDeps): DevServerService {
     };
 }
 
-export { createDevServerService, DevServerInputError };
+export { createDevServerService, DevServerInputError, DevServerForbiddenError };
 export type { DevServerService };

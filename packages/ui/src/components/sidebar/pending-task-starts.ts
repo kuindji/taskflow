@@ -12,10 +12,9 @@ export type PendingTaskStart =
     | { kind: "flow"; flowId: string; inputValues?: Record<string, string> };
 
 /**
- * Removes and returns the starts whose task is ready: its worktree is set up,
- * or setup failed and the task fell back to the project folder. A start whose
- * task is gone is dropped. Starts are keyed by task id, so a task created
- * while another one's worktree is still being set up keeps its own start.
+ * Removes and returns the starts whose task is ready: its worktree is set up
+ * or disabled without a setup error. A start whose task is gone or whose
+ * worktree setup failed (`worktree.setupError`) is cancelled and dropped.
  */
 export function takeReadyStarts(
     pending: Map<string, PendingTaskStart>,
@@ -25,6 +24,8 @@ export function takeReadyStarts(
     for (const [taskId, start] of pending) {
         const task = tasks.find((t) => t.id === taskId);
         if (!task) {
+            pending.delete(taskId);
+        } else if (task.worktree.setupError) {
             pending.delete(taskId);
         } else if (!task.worktree.enabled || task.worktree.path) {
             pending.delete(taskId);

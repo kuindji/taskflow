@@ -63,6 +63,8 @@ import { createBuiltinActionRunner } from "./services/builtin-action-runner";
 import { createScheduleNameGenerator } from "./services/schedule-name";
 import { FlowRunner } from "./services/flow-runner";
 import { createSessionLifecycle } from "./services/session-lifecycle";
+import { SdkSessionManager } from "./services/sdk/sdk-session-manager";
+import { KeyedQueue } from "./services/keyed-queue";
 import { registerFlowHandlers } from "./handlers/flow";
 import { registerBuiltinActionHandlers } from "./handlers/builtin-action";
 import { ScheduleStore } from "./services/schedule-store";
@@ -157,6 +159,9 @@ async function main() {
 
         const router = new Router();
         const apiRouter = new ApiRouter();
+        apiRouter.setTaskProjectResolver(
+            async (taskId) => (await store.getTask(taskId))?.projectId ?? null,
+        );
         // Closed while the data folder moves, then until the restart.
         const dataDirGate = new DataDirGate();
         router.setGuard((type, run) => (isUngatedMessage(type) ? run() : dataDirGate.run(run)));
@@ -173,6 +178,14 @@ async function main() {
         let requestRestart = (): void => {
             process.exit(BACKEND_RESTART_EXIT_CODE);
         };
+        let requestShutdown = (): void => {
+            process.exit(0);
+        };
+        const agentTokenVerifier: {
+            current?: (
+                token: string,
+            ) => { sessionId: string; owner: import("@taskflow/shared").SessionOwnerRef } | null;
+        } = {};
         const server = createServer(
             router,
             config.port,
@@ -181,6 +194,7 @@ async function main() {
             {
                 token: apiToken,
                 allowedOrigins: parseUiOrigins(process.env.TASKFLOW_UI_ORIGINS),
+                verifyAgentToken: (token) => agentTokenVerifier.current?.(token) ?? null,
             },
             { instanceId: config.instanceId, backendUid: config.backendUid },
         );
@@ -194,6 +208,7 @@ async function main() {
         });
         let serverPort = config.port;
 
+        const sessionQueue = new KeyedQueue();
         const sessionLifecycle = createSessionLifecycle({
             apiToken,
             ptyManager,
@@ -203,6 +218,23 @@ async function main() {
             getPort: () => serverPort,
             detectedEditors: editors,
             trayStateTracker,
+            sessionQueue,
+        });
+        const sdkSessionManager = new SdkSessionManager({
+            taskStore: store,
+            trayStateTracker,
+            broadcast: server.broadcast,
+            sendToClient: server.sendToClient,
+            sessionQueue,
+            getLiveOrStartingOwner: (sessionId) =>
+                sessionLifecycle.getLiveOrStartingOwner(sessionId),
+            isSessionMobileEligible: (sessionId) =>
+                sessionLifecycle.isSessionMobileEligible(sessionId),
+        });
+        sessionLifecycle.setSdkSessionManager(sdkSessionManager);
+        agentTokenVerifier.current = (token) => sdkSessionManager.verifyAgentToken(token);
+        server.onDisconnect((clientId) => {
+            sdkSessionManager.releaseClient(clientId);
         });
 
         const connectivityService = new ConnectivityService();
@@ -382,15 +414,19 @@ async function main() {
             },
             changeTracker,
             server.broadcast,
+            (projectId, work) => sessionLifecycle.withProjectRemoval(projectId, work),
         );
         registerTaskHandlers({
             router,
             store,
             browserTabService,
             gitService,
+            broadcast: server.broadcast,
             closeSession: (sessionId) => {
                 ptyManager.close(sessionId);
             },
+            withTaskCascadeRemoval: (taskId, work, opts) =>
+                sessionLifecycle.withTaskCascadeRemoval(taskId, work, opts),
             generateTitle,
             createWorktree: (taskId, nameSource, initCommand) => {
                 void createWorktree(taskId, nameSource, initCommand);
@@ -406,6 +442,7 @@ async function main() {
             ptyManager,
             taskStore: store,
             sessionLifecycle,
+            sdkSessionManager,
         });
         registerFileHandlers({
             router,
@@ -443,7 +480,8 @@ async function main() {
                 gate: dataDirGate,
                 restartable: config.restartable,
                 findBusyReason: async () => {
-                    const sessions = ptyManager.list().length;
+                    const sessions =
+                        ptyManager.list().length + sdkSessionManager.activeSessionCount();
                     if (sessions > 0) {
                         return sessions === 1
                             ? "a session is running"
@@ -528,6 +566,11 @@ async function main() {
             editors,
             generateScheduleName,
             remoteAgentService,
+            withTaskCascadeRemoval: (taskId, work, opts) =>
+                sessionLifecycle.withTaskCascadeRemoval(taskId, work, opts),
+            withProjectRemoval: (projectId, work) =>
+                sessionLifecycle.withProjectRemoval(projectId, work),
+            requestShutdown: () => requestShutdown(),
         });
 
         registerSystemHandlers({
@@ -674,6 +717,9 @@ async function main() {
         // A short delay lets the reply that announced the restart reach the client.
         requestRestart = () => {
             setTimeout(() => void shutdown(BACKEND_RESTART_EXIT_CODE), 300);
+        };
+        requestShutdown = () => {
+            void shutdown(0);
         };
         process.on("SIGINT", () => void shutdown());
         if (process.platform !== "win32") {

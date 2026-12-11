@@ -1,0 +1,9 @@
+Quitting can erase a resumable CLI session or turn an interrupted worktree setup into a permanent failure. Both defects were reproduced in memory; typecheck, lint, and 37 focused tests passed, but the read-only sandbox blocked filesystem-backed tests.
+
+Full review comments:
+
+- [P1] Preserve CLI session history when quit cancels a resume — /Users/kuindji/Projects/taskflow/.worktrees/mobile-companion-app-plan/packages/backend/src/services/session-lifecycle.ts:1628-1631
+  If Taskflow quits after a resumed CLI agent’s PTY spawns but before its owner record is updated, this guard rejects publication and the error path closes the PTY. If the exit callback runs before `prepareForShutdown` enables session preservation, it deletes the original interrupted session record and its terminal history. An in-memory lifecycle check reproduced both deletions. Treat an unpublished resume as a rollback, not a normal session exit, so the original session remains resumable ([resume and shutdown contract](docs/superpowers/plans/2026-12-11-mobile-companion/01-sdk-session-core.md#L76-L87)).
+
+- [P2] Keep worktree setup pending when quit cancels its init shell — /Users/kuindji/Projects/taskflow/.worktrees/mobile-companion-app-plan/packages/backend/src/services/worktree-setup.ts:136-138
+  If the worktree has been created but shutdown starts before its init shell launches, `createSession` rejects with `Taskflow is shutting down`. This catch turns that interruption into a permanent `setupError`, so the next boot skips initialization and the task blocks agent launches. An in-memory check confirmed that the error is persisted even though the init command never ran. Leave the worktree pending on shutdown cancellation so boot can finish setup ([pending and failed worktree states](docs/superpowers/specs/2026-12-11-mobile-companion-design.md#L55-L57)).

@@ -54,6 +54,13 @@ export class TrayStateTracker {
         this.clearActivityTimer(sessionId);
     }
 
+    setExactSessionStatus(sessionId: string, status: "working" | "attention" | null): void {
+        const session = this.sessions.get(sessionId);
+        if (!session) return;
+        this.clearActivityTimer(sessionId);
+        session.status = status;
+    }
+
     clearSession(sessionId: string): void {
         this.clearActivityTimer(sessionId);
         this.sessions.delete(sessionId);

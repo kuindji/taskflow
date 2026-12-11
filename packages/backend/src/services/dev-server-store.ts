@@ -12,6 +12,21 @@ interface DevServerInput {
     sessionId?: string;
 }
 
+interface DevServerOwnerScope {
+    projectId: string;
+    taskId?: string;
+    /** Re-checked inside the serialized mutation right before writing. */
+    assertAuthorized?: () => void;
+}
+
+class DevServerForbiddenError extends Error {}
+
+function matchesDevServerScope(server: DevServer, scope: DevServerOwnerScope): boolean {
+    return scope.taskId
+        ? server.taskId === scope.taskId
+        : server.projectId === scope.projectId && !server.taskId;
+}
+
 // One key for the whole file: reads and writes run in call order, so a list
 // read after a write sees it. DevServerService relies on that to broadcast
 // lists in mutation order.
@@ -57,10 +72,16 @@ class DevServerStore {
         );
     }
 
-    add(input: DevServerInput): Promise<DevServer> {
+    add(input: DevServerInput, scope?: DevServerOwnerScope): Promise<DevServer> {
         return this.queue.run(FILE_KEY, async () => {
             const servers = await this.readAll();
+            scope?.assertAuthorized?.();
             const index = servers.findIndex((server) => server.pid === input.pid);
+            if (index !== -1 && scope && !matchesDevServerScope(servers[index], scope)) {
+                throw new DevServerForbiddenError(
+                    "Cannot overwrite a dev server registered by another owner",
+                );
+            }
             const server: DevServer = {
                 id: index === -1 ? randomUUID() : servers[index].id,
                 pid: input.pid,
@@ -77,12 +98,12 @@ class DevServerStore {
         });
     }
 
-    remove(id: string): Promise<boolean> {
-        return this.removeWhere((server) => server.id === id);
+    remove(id: string, scope?: DevServerOwnerScope): Promise<boolean> {
+        return this.removeWhere((server) => server.id === id, scope);
     }
 
-    removeByPid(pid: number): Promise<boolean> {
-        return this.removeWhere((server) => server.pid === pid);
+    removeByPid(pid: number, scope?: DevServerOwnerScope): Promise<boolean> {
+        return this.removeWhere((server) => server.pid === pid, scope);
     }
 
     /** Only while it is still that registration: a re-add of its pid keeps the id but not `registeredAt`. */
@@ -92,16 +113,26 @@ class DevServerStore {
         );
     }
 
-    private removeWhere(match: (server: DevServer) => boolean): Promise<boolean> {
+    private removeWhere(
+        match: (server: DevServer) => boolean,
+        scope?: DevServerOwnerScope,
+    ): Promise<boolean> {
         return this.queue.run(FILE_KEY, async () => {
             const servers = await this.readAll();
+            scope?.assertAuthorized?.();
+            const matched = servers.filter(match);
+            if (matched.length === 0) return false;
+            if (scope && matched.some((server) => !matchesDevServerScope(server, scope))) {
+                throw new DevServerForbiddenError(
+                    "Cannot remove a dev server registered by another owner",
+                );
+            }
             const kept = servers.filter((server) => !match(server));
-            if (kept.length === servers.length) return false;
             await writeJsonAtomic(this.filePath, kept);
             return true;
         });
     }
 }
 
-export { DevServerStore };
-export type { DevServerInput };
+export { DevServerStore, DevServerForbiddenError };
+export type { DevServerInput, DevServerOwnerScope };
