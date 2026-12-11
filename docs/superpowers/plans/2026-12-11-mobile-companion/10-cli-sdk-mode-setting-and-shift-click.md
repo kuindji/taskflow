@@ -21,7 +21,7 @@
     - `"cli"` -> `"CLI (Terminal)"`
     - `"sdk"` -> `"SDK (Chat)"`
     - Hint: `"How new agent sessions launch by default. Agents without SDK support (such as Pi) always use CLI. Hold Shift when clicking an agent to override."`
-  - Update typed `AppSettings` fixtures in BOTH `packages/ui` (`packages/ui/src/lib/test-settings.ts` and any other UI test constructing `GeneralSettings`) AND `packages/tui` (`packages/tui/src/settings/store.test.ts:6`, `packages/tui/src/opentui/test-helpers.ts:78`) to include `defaultSessionMode: "cli"`.
+  - Update typed `AppSettings` fixtures in BOTH `packages/ui` (`packages/ui/src/lib/test-settings.ts`, `packages/ui/src/components/sidebar/NewTaskDialog.start-with.test.tsx:55`, and any remaining matches from `rg "AppSettings" packages/`) AND `packages/tui` (`packages/tui/src/settings/store.test.ts:6`, `packages/tui/src/opentui/test-helpers.ts:78`) to include `defaultSessionMode: "cli"`.
 
 ## Task 2: Shift+Click dialog (`AgentOptionsPanel` / `AgentOptionsDialog`) mode option
 

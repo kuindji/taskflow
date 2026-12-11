@@ -1,0 +1,7 @@
+# Plan Review Round 13 Triage (TSK-11)
+
+Reviewer: `gpt-6.2-sol` (`reviews/round-13.md`). Zero blockers, 1 major, zero minors checked against Taskflow `f2dcf667`.
+
+## Major
+
+1. **Direct Master broadcasts in `session-lifecycle.ts` bypassed `broadcastOwner` / `filterMasterSessions`** — **confirmed** (`session-lifecycle.ts:380-381` in `removeSessionFromOwner` and `session-lifecycle.ts:798-799` in `createSession` both broadcast raw `taskStore.getMasterSessions()` directly instead of calling `broadcastOwner({ master: true })`; verified all other `TASK_UPDATED`/`PROJECT_UPDATED`/`MASTER_SESSIONS_LIST` sites across `packages/backend/src/` already route through `filterTaskSessions`, `filterProjectSessions`, or `handlers/session.ts:113`). Fix: route BOTH direct Master broadcasts (`session-lifecycle.ts:380` and `session-lifecycle.ts:798`) through `broadcastOwner({ master: true })` (which applies `filterMasterSessions` via shared `filterOwnerSessions`), wire the visibility gate into `instance-filter.ts` so all existing `filterTaskSessions`/`filterProjectSessions`/`filterMasterSessions` callers enforce it uniformly, and extend Section 01's paused-write regression test to close another Master session (`MSG.SESSION_CLOSE`) and launch another Master CLI session while a resumed Master SDK session's write is suspended and rolls back, asserting both broadcasts emit the original `interrupted` ref (never tentative `live`). (Spec §1, S01)

@@ -6,14 +6,14 @@ Plan index: `../2026-12-11-mobile-companion.md`. Spec: `docs/superpowers/specs/2
 
 ## Next step
 
-**Owner review & approval** (3 Codex `gpt-6.2-sol` review rounds completed; all confirmed findings folded into spec and sections). Next implementation step once approved: **Implement Section 1** (`01-sdk-session-core.md`).
+**Owner approval to start Section 1** (plan reviews passed Round 14 with 0 blockers, 0 majors, 0 minors). Next implementation step: **Implement Section 1** (`01-sdk-session-core.md`) on Neon per `chain.md`.
 
 ## Status
 
 | # | Step | Status | Commits |
 |---|---|---|---|
-| – | Plan & spec authoring | done | |
-| – | Plan reviews (`gpt-6.2-sol`) | round 1 done (4B/10M/3m); round 2 done (4B/9M/2m); round 3 done (2B/6M/2m, all folded; round cap reached) | |
+| – | Plan & spec authoring | done | eb6844a9 |
+| – | Plan reviews (`gpt-6.2-sol`) | done (14 rounds: R1 4B/10M/3m -> R14 0B/0M/0m, all folded) | eb6844a9 |
 | 1 | SDK session core, scoped agent tokens, flat persistence & lock-safe teardown | pending | |
 | 2 | Claude Agent SDK driver | pending | |
 | 3 | Shared stdio JSON-RPC & Codex app-server driver | pending | |
@@ -29,6 +29,9 @@ Plan index: `../2026-12-11-mobile-companion.md`. Spec: `docs/superpowers/specs/2
 
 - 2026-12-11 (TSK-11): Support AgentSDK, ACP, and Codex app-server. Stage 1 keeps desktop UI minimal (listed with ability to close); mobile companion starts and communicates with SDK sessions. Stage 2 extracts/adapts t3code session rendering for desktop, keeps both CLI and SDK modes, adds a default mode setting and a Shift+Click dialog option.
 - 2026-12-11 (owner chat): Tailscale is enough for remote access (no hosted relay or Cloudflare tunnels).
+- 2026-12-11 (owner chat): Keep running Codex plan review rounds until zero critical/blocking/major findings remain.
+- 2026-12-11 (owner chat): Show interactive mobile UI previews for owner approval before building `packages/mobile` (Section 8 Task 0 gate).
+- 2026-12-11 (owner chat): Chained implementation sessions must launch Antigravity on Neon (`gemini-4-neon-high`), not Claude.
 
 ## Facts for the next step
 

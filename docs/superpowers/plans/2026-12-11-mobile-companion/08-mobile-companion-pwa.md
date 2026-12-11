@@ -1,8 +1,23 @@
-# Section 8: Mobile Companion PWA (`packages/mobile`) and Electron packaging
+# Section 8: Mobile UI previews (owner gate), Mobile Companion PWA (`packages/mobile`), and Electron packaging
 
 **Reads first:** `handoff.md`, `../2026-12-11-mobile-companion.md`, spec §4–§5.
 
-**Goal:** Build the iPhone-first Mobile Companion PWA in `packages/mobile` served by Taskflow over Tailscale HTTPS at `/mobile/` (including `/mobile/THIRD_PARTY_LICENSES.txt`), wire build/packaging across every real root and Electron packaging/dist/portable/publish entry point, verify clean packaged asset serving through Electron's real `backend-manager` spawn path, and stop at the Stage 1 owner gate for live iPhone testing.
+**Goal:** First present interactive iPhone-viewport HTML UI previews to the owner for visual approval (Task 0 owner gate), then build the approved Mobile Companion PWA in `packages/mobile` served by Taskflow over Tailscale HTTPS at `/mobile/` (including `/mobile/THIRD_PARTY_LICENSES.txt`), wire build/packaging across every real root and Electron packaging/dist/portable/publish entry point, verify real packaged Electron spawn and cross-platform quit behavior, and stop at the Stage 1 owner gate for live iPhone testing.
+
+## Task 0: Mobile UI HTML previews (owner visual approval gate — runs in its own session before Task 1)
+
+- [ ] Read the `frontend-design` skill before designing the previews.
+- [ ] Create standalone interactive HTML/CSS previews under `docs/superpowers/plans/2026-12-11-mobile-companion/previews/` (`index.html` switching or laying out `390x844` iPhone device frames) showing every primary Mobile Companion view with realistic mock data:
+  1. **Pair screen** (auto-pair progress + manual code entry + expired-code error state).
+  2. **Home screen** (projects & pinned/active tasks, live status dots, pending-approval badges, search bar, connection pill, and openable **New Task** bottom sheet with worktree toggle + failed-worktree banner state).
+  3. **Workspace Chat screen** (header with branch chip + Changes button + session switcher pills, streaming assistant markdown, collapsed and expanded `WorkLog` thinking/tool group, `command_execution` + `file_change` cards, inline **Pending Approval** card, **Pending User Input** question card, **Proposed Plan** card, and sticky safe-area **Composer** with model/effort bar + Interrupt/Force Stop).
+  4. **New Session bottom sheet** (agent selector for Claude/Codex/OpenCode/Kimi/Antigravity, model/effort/permission/account selectors).
+  5. **Mobile Git sheet** (staged/unstaged/untracked file list with toggles, color-coded unified file diff view, Commit Staged + Push controls).
+- [ ] Serve the previews over loopback (never `file://`, which Taskflow's browser refuses):
+  - Start `python3 -m http.server <port> --bind 127.0.0.1 --directory docs/superpowers/plans/2026-12-11-mobile-companion/previews` in the background.
+  - Register it via `taskflow-cli devserver add --pid <pid> --label "Mobile UI previews :<port>"`.
+  - Open it via `taskflow-cli browser open "http://127.0.0.1:<port>/index.html" --label "TSK-11 Mobile UI Previews"`.
+- [ ] **Owner gate:** keep the preview server running, record its PID, URL, and stop command in `handoff.md`, notify the owner (`taskflow-cli notify "TSK-11: Mobile UI previews ready for review"`), and **stop** — do NOT start Task 1 until the owner approves or revises the previews. Once approved, record any visual picks in `handoff.md`, stop the preview process and unregister it with `taskflow-cli devserver remove --pid <recorded-pid>`, and remove temporary preview HTML if no longer needed (or keep committed as reference if the owner prefers).
 
 ## Task 1: Workspace scaffold, Tailwind `@theme inline`, lint, PWA manifest, and packaging wiring
 
@@ -46,11 +61,15 @@
   - Lists active tasks grouped by project (pinned tasks on top) with live status dots, active SDK session count, and pending-approval badges.
   - Search bar + **"New Task"** bottom sheet:
     - Project picker, title/description, worktree toggle (checked by default matching desktop TSK-2), optional "Start SDK session" toggle with agent selection. Never sends `initCommand` (backend derives from `project.defaultInitCommand`).
-    - **Worktree-safe auto-start:** subscribe to `MSG.TASK_UPDATED` *before* calling `MSG.TASK_CREATE`. While `worktree.enabled && !worktree.path && !worktree.setupError`, wait for `TASK_UPDATED` (with refetch reconciliation on reconnect). Launch `MSG.SESSION_CREATE` (`mode: "sdk"`, no `cwd`) only after `worktree.path` is populated. If worktree creation, nonzero init exit, OR init timeout sets `worktree.setupError`, abort auto-start immediately, display `worktree.setupError`, and require an explicit user tap before launching in the main checkout.
+    - **Worktree-safe auto-start (explicit 4-state contract):** subscribe to `MSG.TASK_UPDATED` *before* calling `MSG.TASK_CREATE`.
+      - **Disabled** (`!task.worktree.enabled`): launch `MSG.SESSION_CREATE` (`mode: "sdk"`, no `cwd`) immediately in `project.path` without waiting for `worktree.path`!
+      - **Pending** (`task.worktree.enabled && !task.worktree.path && !task.worktree.setupError`): wait for `TASK_UPDATED` (with refetch reconciliation on reconnect) and launch only after `task.worktree.path` is populated.
+      - **Failed** (`task.worktree.enabled && !task.worktree.path && Boolean(task.worktree.setupError)`): abort auto-start immediately, display `task.worktree.setupError`, and offer an explicit **"Use Main Checkout"** button calling `MSG.TASK_DISABLE_FAILED_WORKTREE` (`{ taskId }`) followed by an explicit user tap to start the session.
   - Top-bar connection pill, Licenses link (`/mobile/THIRD_PARTY_LICENSES.txt`), and Sign Out button (`POST /api/mobile/auth/logout` + clear `localStorage`).
 - [ ] `packages/mobile/src/screens/WorkspaceScreen.tsx`:
   - Header: back to Home, task/project title + git branch chip, **"Changes"** button (`MobileGitSheet`), session switcher pills (all SDK sessions; CLI sessions shown as compact read-only status chips).
   - **"New Session"** bottom sheet: agent picker filtered to installed `SDK_SUPPORTED_AGENT_TYPES`, model picker, effort/thinking, permission mode, Claude/Codex account picker; launches `MSG.SESSION_CREATE` with `mode: "sdk"` (no `cwd`). Disabled with a clear indicator while `task.worktree.enabled && !task.worktree.path`.
+  - **Failed worktree recovery banner in `WorkspaceScreen`:** whenever persisted `task.worktree.enabled && !task.worktree.path && Boolean(task.worktree.setupError)` (including when reopening an already-failed task from Home) **OR** when the root task is already Disabled while any active or archived subtask under `task.id` (checking `MSG.TASK_LIST_ARCHIVED` as well as active tasks) still has `worktree.enabled && !worktree.path && Boolean(task.worktree.setupError)`, display the recovery banner with the **"Use Main Checkout"** (or **"Finish Worktree Cleanup"**) button calling `MSG.TASK_DISABLE_FAILED_WORKTREE` (`{ taskId }`) so the user can recover even after a page refresh when only an archived subtask remains failed.
   - Interrupted SDK session banner: **"Resume Session"** (`MSG.SESSION_RESUME`) and **"Close"** (`MSG.SESSION_CLOSE`).
   - Session overflow menu: Rename (`MSG.SESSION_RENAME`), Close (`MSG.SESSION_CLOSE`).
   - Body: mounts `<SdkSessionView>` from `@taskflow/session-ui`.
@@ -64,12 +83,14 @@
 
 - [ ] Write `packages/mobile/src/lib/mobile-client.test.ts`: origin-bound Bearer + `taskflow.mobile.<token>` subprotocol, backoff reconnect, `visibilitychange` wakeup, `4401` immediate unauthorized, abnormal handshake failure probing `GET /api/mobile/auth/status` distinguishing revoked vs unreachable.
 - [ ] Write `packages/mobile/src/screens/PairScreen.test.tsx` (happy-dom, run solo): hash extraction, `replaceState` scrubbing, token storage.
-- [ ] Write `packages/mobile/src/screens/NewTaskWorktree.test.tsx` (happy-dom, run solo): delayed init defers `SESSION_CREATE` until `TASK_UPDATED` sets `worktree.path`; nonzero init exit, init timeout, AND worktree creation failure (`worktree.setupError`) abort auto-start and require explicit launch choice.
+- [ ] Write `packages/mobile/src/screens/NewTaskWorktree.test.tsx` (happy-dom, run solo): disabled worktree (`enabled: false`, `path: null`) launches immediately without waiting; delayed init defers `SESSION_CREATE` until `TASK_UPDATED` sets `worktree.path`; nonzero init exit, init timeout, AND worktree creation failure (`worktree.setupError`) abort auto-start and require explicit `MSG.TASK_DISABLE_FAILED_WORKTREE` fallback before launching in main checkout; reopening a Disabled root in `WorkspaceScreen` when only an archived subtask remains Failed (via `MSG.TASK_LIST_ARCHIVED`) still renders the recovery button.
 - [ ] Write `packages/mobile/src/components/MobileGitSheet.test.tsx` (happy-dom, run solo): commits 1 staged file with `includeUnstaged: false` leaving 1 unstaged file untouched, and fetches per-file diff via `MSG.GIT_DIFF_FILE`.
 - [ ] Clean packaging, real Electron spawn & cross-platform quit verification:
-  - Run `bun run package` (macOS unpacked app) and verify `electron/release/**/Resources/mobile/index.html`, `manifest.webmanifest`, `THIRD_PARTY_LICENSES.txt`, and `Resources/THIRD_PARTY_LICENSES.md` exist and match the fresh build timestamp.
-  - Launch the packaged macOS Electron app's real backend spawn path (without manually injecting `TASKFLOW_MOBILE_DIR`, using a temp `TASKFLOW_CONFIG_DIR`) and verify `GET /mobile/`, `/mobile/manifest.webmanifest`, and `/mobile/THIRD_PARTY_LICENSES.txt` serve `200` with CSP headers, and app quit triggers `POST /api/system/shutdown` and drains cleanly.
-  - Add an automated test / CI platform verification script covering macOS, Windows (NSIS + x64/arm64 portable), and Linux (AppImage): verifies `electron/package.json` global `extraResources` and rebuild scripts, verifies `backend-manager.ts` sets `TASKFLOW_MOBILE_DIR` from `process.resourcesPath`, and exercises `stopBackendGracefully()` waiting for `POST /api/system/shutdown` exit (with an active turn + pending approval) before `kill()` fallback (verified on Windows when running Windows release builds/CI). Remove `electron/release` and temp dirs afterward.
+  - Build and launch the packaged Electron app (NOT manually injecting `TASKFLOW_MOBILE_DIR`, with `TASKFLOW_CONFIG_DIR=<temp>`, `TASKFLOW_DEV=1` to enable the loopback `/mobile/*` gate on a fresh config, and `TASKFLOW_UI_URL` **unset** so `backend-manager.ts` launches the packaged compiled backend binary!) on **each supported OS** (macOS locally during this session; Windows and Linux via CI / platform build runners before any Windows/Linux release):
+    - Verify fresh `Resources/mobile/index.html`, `manifest.webmanifest`, `THIRD_PARTY_LICENSES.txt`, and `Resources/THIRD_PARTY_LICENSES.md` exist in the packaged artifact.
+    - Verify packaged Electron spawns its bundled `taskflow-backend` binary and serves `GET /mobile/`, `/mobile/manifest.webmanifest`, and `/mobile/THIRD_PARTY_LICENSES.txt` with `200` and CSP headers.
+    - On **Windows** (packaged app), start an SDK session with an active turn + pending approval, trigger normal Electron app quit, and assert the bundled backend exits cleanly via `POST /api/system/shutdown` (leaving refs marked `"interrupted"` and logs drained) BEFORE the 5 s `kill()` fallback fires.
+  - Clean up `electron/release` and temp dirs afterward.
 - [ ] End-to-end mobile viewport check (`390x844`, DPR 2) via `taskflow-cli browser open` + Playwright against a sandbox backend: pair via `/mobile/pair#code=...`, verify Home, New Task, New SDK Session, live chat + approval card, Mobile Git Sheet, zero horizontal overflow, and `16px` input font size. Stop sandbox server and remove temp dirs.
 - [ ] **Stage 1 owner gate:** record Stage 1 commit range, packaging results, and verification evidence in `handoff.md` and stop the chain for the owner to test on their real iPhone over Tailscale before approving Stage 2.
 

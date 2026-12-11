@@ -39,7 +39,7 @@
   - Config application (startup + `setConfig`): capability-driven selector (`session/set_config_option` by returned option ID, else `session/set_model` / `session/set_mode`).
   - Turns & cancellation (separate v1 vs v2 completion rules):
     - **ACP v1:** `session/prompt` streams `session/update` notifications and resolves its RPC response with `stopReason`, which completes the turn.
-    - **ACP v2:** `session/prompt` RPC response only acknowledges prompt insertion; foreground turn completion occurs when a subsequent `state_update` transitions to `state: "idle"` (with `reason` optional — never block waiting for a reason!).
+    - **ACP v2:** arm the foreground turn state tracker BEFORE sending `session/prompt`! The `session/prompt` RPC response acknowledges prompt insertion, and a `state_update` transitioning to `state: "idle"` (with optional `stopReason` — never block waiting for `stopReason`!) completes foreground turn execution whether it arrives **before** OR **after** the `session/prompt` acknowledgment.
     - `interrupt({ force })`: sends `session/cancel` (10 s timeout; `force: true` kills via `rpc.close()`).
   - Permission handling (`session/request_permission`):
     - Apply `workspace-guard.ts` strictly to client-mediated operations with a known target path.
@@ -53,7 +53,7 @@
 - [ ] Write `packages/backend/src/services/sdk/__tests__/acp-driver.test.ts` with a fake JSON-RPC peer:
   - OpenCode v1 `initialize` -> `session/new` -> `session/set_config_option` (and no `permission: "allow"` injected).
   - v1 `session/load` sends `mcpServers: []` and suppresses replay until the RPC response resolves.
-  - v2 `session/resume` handles `replayFrom` / `state_update` cleanly without duplicating history, AND v2 turn completes cleanly on `state_update` `{ state: "idle" }` with no `reason` field (never stuck running).
+  - v2 `session/resume` handles `replayFrom` / `state_update` cleanly without duplicating history, AND v2 turn completes cleanly when `state_update` `{ state: "idle" }` arrives **either before or after** the `session/prompt` acknowledgment, both with and without `stopReason`.
   - `session/request_permission` prompts user for out-of-workspace or path-unknown requests even when `autoApprove: true`, and replies with the exact opaque `optionId` chosen.
   - `session/cancel` + `force: true` teardown.
 
