@@ -20,6 +20,8 @@ import {
     setBackendToken,
     getBackendToken,
     getBackendStderrBuffer,
+    hasOwnedBackendProcess,
+    stopBackendGracefully,
     killBackendProcess,
     getUIDevServerURL,
     getUIPath,
@@ -370,21 +372,23 @@ app.on("before-quit", (e) => {
     notificationPoller.stop();
     // Windows close after `before-quit`, so their own save would reach a stopped backend.
     const savePromise = saveWindowState() ?? getWindowSavePromise();
-    if (savePromise) {
+    if (savePromise || hasOwnedBackendProcess()) {
         quitting = true;
         e.preventDefault();
-        void savePromise
+        void (savePromise ?? Promise.resolve())
             .then(() => {
                 clearWindowSavePromise();
             })
             .catch(() => {
                 clearWindowSavePromise();
             })
-            .finally(() => {
+            .then(async () => {
                 registry.stop();
                 tunnels.closeAllTunnels();
-                killBackendProcess();
-                void cleanupBackendArtifacts();
+                await stopBackendGracefully();
+                await cleanupBackendArtifacts();
+            })
+            .finally(() => {
                 app.quit();
             });
         return;

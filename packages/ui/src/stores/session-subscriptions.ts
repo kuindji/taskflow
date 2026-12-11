@@ -1,7 +1,7 @@
 import type {
-    BrowserTabScope,
     MasterSessionsListResponse,
     SessionStatusEvent,
+    TabScope,
     TerminalOutputEvent,
     SessionExitedEvent,
     SessionStatus,
@@ -31,6 +31,9 @@ import {
 } from "./session-activity";
 import { useBrowserTabStore } from "./browser-tab-store";
 import { syncBrowserTabs } from "./browser-tab-sync";
+import { useSimTabStore } from "./sim-tab-store";
+import { dropForeignMasterSimTabs, rekeySimTabs, syncSimTabs } from "./sim-tab-sync";
+import { registerBackendRekey } from "./store-reset";
 import type { Tab } from "./session-helpers";
 
 interface SessionStoreApi {
@@ -108,7 +111,7 @@ function onWindowFocusChanged(focused: boolean, store: SessionStoreApi): void {
     }
 }
 
-function browserWorkspaceKey(backendId: string, scope: BrowserTabScope): string | null {
+function tabScopeWorkspaceKey(backendId: string, scope: TabScope): string | null {
     if (scope.kind === "task") return getTaskWorkspaceKey(scope.taskId);
     if (scope.kind === "project") return getProjectWorkspaceKey(scope.projectId);
     // The "master" workspace key is a singleton and belongs to primary alone.
@@ -192,7 +195,7 @@ function initSessionSubscriptions(store: SessionStoreApi): void {
                     tabs: current?.tabs ?? [],
                     knownIds: new Set(old?.tabs.map((tab) => tab.id)),
                     initial: state.initialByBackend[backendId] ?? !old,
-                    workspaceKeyFor: (scope) => browserWorkspaceKey(backendId, scope),
+                    workspaceKeyFor: (scope) => tabScopeWorkspaceKey(backendId, scope),
                 }),
             );
         }
@@ -206,9 +209,55 @@ function initSessionSubscriptions(store: SessionStoreApi): void {
                 tabs: list.tabs,
                 knownIds: new Set(list.tabs.map((tab) => tab.id)),
                 initial: true,
-                workspaceKeyFor: (scope) => browserWorkspaceKey(primary, scope),
+                workspaceKeyFor: (scope) => tabScopeWorkspaceKey(primary, scope),
             }),
         );
+    });
+    const _unsubSimTabs = useSimTabStore.subscribe((state, previous) => {
+        const rekey =
+            state.lastRekey && state.lastRekey.seq !== previous.lastRekey?.seq
+                ? state.lastRekey
+                : null;
+        for (const backendId of new Set([
+            ...Object.keys(previous.byBackend),
+            ...Object.keys(state.byBackend),
+        ])) {
+            // Identity migration already retagged workspace tabs before rekeyBackend ran;
+            // skip removing the vanished provisional backendId slice.
+            if (rekey && backendId === rekey.fromId) continue;
+            const current = state.byBackend[backendId];
+            const old = previous.byBackend[backendId];
+            if (current === old) continue;
+            store.setState((session) =>
+                syncSimTabs(session, {
+                    tabs: current?.tabs ?? [],
+                    knownIds: new Set(old?.tabs.map((tab) => tab.id)),
+                    initial: state.initialByBackend[backendId] ?? !old,
+                    workspaceKeyFor: (scope) => tabScopeWorkspaceKey(backendId, scope),
+                    backendId,
+                }),
+            );
+        }
+    });
+    const _unsubPrimarySimTabs = onPrimaryChange((primary) => {
+        store.setState((session) => {
+            let next = dropForeignMasterSimTabs(session, primary);
+            const list = primary ? useSimTabStore.getState().byBackend[primary] : undefined;
+            if (primary && list) {
+                next = syncSimTabs(next, {
+                    tabs: list.tabs,
+                    knownIds: new Set(list.tabs.map((tab) => tab.id)),
+                    initial: true,
+                    workspaceKeyFor: (scope) => tabScopeWorkspaceKey(primary, scope),
+                    backendId: primary,
+                });
+            }
+            return next;
+        });
+    });
+    registerBackendRekey("sim-tabs", (fromId, toId) => {
+        store.setState((session) => rekeySimTabs(session, fromId, toId));
+        useSimTabStore.getState().rekeyBackend(fromId, toId);
     });
     // The "master" workspace key is a singleton and belongs to primary alone.
     const _unsubMasterSessions = onEvent(MSG.MASTER_SESSIONS_LIST, (payload, backendId) => {

@@ -10,6 +10,7 @@ import type { TrayStateTracker } from "../services/tray-state-tracker";
 import type { NotificationStore } from "../services/notification-store";
 import type { DevServerService } from "../services/dev-server-service";
 import type { BrowserTabService } from "../services/browser-tab-service";
+import type { SimTabService } from "../services/sim/sim-tab-service";
 import type { CdpGateway } from "../services/cdp/cdp-gateway";
 import type { ScheduleStore } from "../services/schedule-store";
 import type { RemoteAgentService } from "../services/remote-agent-service";
@@ -31,8 +32,10 @@ import { registerSettingsRoutes } from "./routes/settings-routes";
 import { registerNotificationRoutes } from "./routes/notification-routes";
 import { registerDevServerRoutes } from "./routes/dev-server-routes";
 import { registerBrowserRoutes } from "./routes/browser-routes";
+import { registerSimRoutes } from "./routes/sim-routes";
 import { registerAttributeRoutes } from "./routes/attribute-routes";
 import { registerFileRoutes } from "./routes/file-routes";
+import { jsonResponse } from "./routes/response-helpers";
 
 interface ApiRouteDeps {
     apiRouter: ApiRouter;
@@ -53,6 +56,8 @@ interface ApiRouteDeps {
     notificationStore: NotificationStore;
     devServerService: DevServerService;
     browserTabService: BrowserTabService;
+    simTabService?: SimTabService;
+    requestShutdown?: () => void;
     cdpGateway: CdpGateway;
     cdpKeyFor: (tabId: string) => string;
     scheduleStore: ScheduleStore;
@@ -75,6 +80,16 @@ function registerApiRoutes(deps: ApiRouteDeps): void {
     registerNotificationRoutes(deps);
     registerDevServerRoutes(deps);
     registerBrowserRoutes(deps);
+    if (deps.simTabService) {
+        registerSimRoutes({ apiRouter: deps.apiRouter, simTabService: deps.simTabService });
+    }
+    if (deps.requestShutdown) {
+        const triggerShutdown = deps.requestShutdown;
+        deps.apiRouter.register("POST", "/api/system/shutdown", async () => {
+            setTimeout(() => triggerShutdown(), 10);
+            return jsonResponse({ ok: true });
+        });
+    }
     registerFileRoutes(deps);
 }
 

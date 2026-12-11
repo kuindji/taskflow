@@ -1,4 +1,5 @@
 import type { BrowserTabService } from "../../services/browser-tab-service";
+import type { SimTabService } from "../../services/sim/sim-tab-service";
 import type { ApiRouter } from "../router";
 import type { TaskStore } from "../../services/task-store";
 import type { PtyManager } from "../../services/pty-manager";
@@ -22,6 +23,7 @@ import { jsonResponse, errorResponse } from "./response-helpers";
 
 interface TaskRouteDeps {
     browserTabService: Pick<BrowserTabService, "closeForOwner">;
+    simTabService?: Pick<SimTabService, "closeForOwner">;
     apiRouter: ApiRouter;
     taskStore: TaskStore;
     ptyManager: PtyManager;
@@ -76,6 +78,7 @@ function registerTaskRoutes(deps: TaskRouteDeps): void {
         gitService,
         changeTracker,
         browserTabService,
+    simTabService,
         flowStore,
         flowRunner,
         generateTitle,
@@ -351,6 +354,7 @@ function registerTaskRoutes(deps: TaskRouteDeps): void {
                         }
                         await taskStore.archiveTask(subtask.id);
                         await browserTabService.closeForOwner({ taskId: subtask.id });
+                        await simTabService?.closeForOwner({ taskId: subtask.id });
                     }
                 }
 
@@ -371,6 +375,7 @@ function registerTaskRoutes(deps: TaskRouteDeps): void {
                 const archived = await taskStore.archiveTask(params.taskId);
                 changeTracker?.untrack(params.taskId);
                 await browserTabService.closeForOwner({ taskId: params.taskId });
+                await simTabService?.closeForOwner({ taskId: params.taskId });
                 const filtered = filterTaskSessions(archived, config.instanceId);
                 broadcast({ type: MSG.TASK_UPDATED, payload: filtered });
                 return jsonResponse(filtered);
@@ -437,10 +442,12 @@ function registerTaskRoutes(deps: TaskRouteDeps): void {
                         for (const session of subtask.sessions) ptyManager.close(session.id);
                         await taskStore.deleteTask(subtask.id);
                         await browserTabService.closeForOwner({ taskId: subtask.id });
+                        await simTabService?.closeForOwner({ taskId: subtask.id });
                     }
                     for (const subtask of archivedSubtasks) {
                         await taskStore.deleteArchived(subtask.id);
                         await browserTabService.closeForOwner({ taskId: subtask.id });
+                        await simTabService?.closeForOwner({ taskId: subtask.id });
                     }
                 }
 
@@ -459,6 +466,7 @@ function registerTaskRoutes(deps: TaskRouteDeps): void {
                 }
                 changeTracker?.untrack(params.taskId);
                 await browserTabService.closeForOwner({ taskId: params.taskId });
+                await simTabService?.closeForOwner({ taskId: params.taskId });
                 // Clients drop the task's subtasks with it, as they do for their own deletes.
                 const deleted: Pick<TaskDeletePayload, "id"> = { id: params.taskId };
                 broadcast({ type: MSG.TASK_DELETED, payload: deleted });

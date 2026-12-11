@@ -187,6 +187,72 @@ function getBackendStderrBuffer(): string {
     return backendStderrBuffer;
 }
 
+function hasOwnedBackendProcess(): boolean {
+    return (
+        backendProcess !== null &&
+        backendProcess.exitCode === null &&
+        backendProcess.signalCode === null
+    );
+}
+
+async function stopBackendGracefully(graceMs = 7000): Promise<void> {
+    const proc = backendProcess;
+    const port = backendPort;
+    const token = backendToken;
+    backendProcess = null;
+    if (!proc || proc.exitCode !== null || proc.signalCode !== null) return;
+
+    const exited = new Promise<boolean>((resolve) => {
+        if (proc.exitCode !== null || proc.signalCode !== null) {
+            resolve(true);
+            return;
+        }
+        const timer = setTimeout(() => {
+            proc.removeListener("exit", onExit);
+            resolve(false);
+        }, graceMs);
+        const onExit = () => {
+            clearTimeout(timer);
+            resolve(true);
+        };
+        proc.once("exit", onExit);
+    });
+
+    let acknowledged = false;
+    if (port && token) {
+        try {
+            const resp = await fetch(`http://127.0.0.1:${port}/api/system/shutdown`, {
+                method: "POST",
+                headers: { Authorization: `Bearer ${token}` },
+                signal: AbortSignal.timeout(1500),
+            });
+            if (resp.ok) {
+                const body = (await resp.json().catch(() => null)) as { ok?: unknown } | null;
+                acknowledged = body?.ok === true;
+            }
+        } catch {
+            acknowledged = false;
+        }
+    }
+    if (!acknowledged && process.platform !== "win32") {
+        try {
+            proc.kill("SIGTERM");
+        } catch {
+            // Already exited
+        }
+    }
+
+    const done = await exited;
+    if (!done && proc.exitCode === null && proc.signalCode === null) {
+        try {
+            if (process.platform === "win32") proc.kill();
+            else proc.kill("SIGKILL");
+        } catch {
+            // Already exited
+        }
+    }
+}
+
 function killBackendProcess(): void {
     if (backendProcess) {
         backendProcess.kill();
@@ -213,6 +279,8 @@ export {
     setBackendToken,
     getBackendToken,
     getBackendStderrBuffer,
+    hasOwnedBackendProcess,
+    stopBackendGracefully,
     killBackendProcess,
     getUIDevServerURL,
     getUIPath,

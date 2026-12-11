@@ -39,4 +39,15 @@ for (const architecture of architectures) {
 
     const exitCode = await build.exited;
     if (exitCode !== 0) process.exit(exitCode);
+
+    const simHelper = Bun.spawn(
+        [process.execPath, "run", join(packageDirectory, "scripts", "build-sim-ios.mjs"), architecture],
+        {
+            cwd: packageDirectory,
+            stdout: "inherit",
+            stderr: "inherit",
+        },
+    );
+    const helperExit = await simHelper.exited;
+    if (helperExit !== 0) process.exit(helperExit);
 }

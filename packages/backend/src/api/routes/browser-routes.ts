@@ -8,6 +8,7 @@ import {
     BrowserTabNotFoundError,
 } from "../../services/browser-tab-errors";
 import { errorResponse, jsonResponse } from "./response-helpers";
+import { resolveTabScope } from "./scope-helpers";
 
 interface BrowserRouteDeps {
     apiRouter: ApiRouter;
@@ -17,17 +18,7 @@ interface BrowserRouteDeps {
 }
 
 function resolveScope(req: Request, kind: unknown): BrowserTabScope {
-    const taskId = req.headers.get("x-taskflow-task-id");
-    const projectId = req.headers.get("x-taskflow-project-id");
-    if (kind === undefined || kind === null) {
-        if (taskId) return { kind: "task", taskId };
-        if (projectId) return { kind: "project", projectId };
-        return { kind: "master" };
-    }
-    if (kind === "master") return { kind: "master" };
-    if (kind === "task" && taskId) return { kind: "task", taskId };
-    if (kind === "project" && projectId) return { kind: "project", projectId };
-    throw new BrowserTabInputError("Missing scope: no task, project or master context");
+    return resolveTabScope(req, kind, (msg) => new BrowserTabInputError(msg));
 }
 
 async function readBody(req: Request): Promise<unknown> {

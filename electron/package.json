@@ -68,6 +68,10 @@
                 {
                     "from": "../packages/backend/dist/${arch}/taskflow-backend",
                     "to": "backend/taskflow-backend"
+                },
+                {
+                    "from": "../packages/backend/dist/${arch}/taskflow-sim-ios",
+                    "to": "backend/taskflow-sim-ios"
                 }
             ]
         },

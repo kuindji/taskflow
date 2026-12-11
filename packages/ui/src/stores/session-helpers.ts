@@ -18,12 +18,15 @@ interface Tab {
         | "changes"
         | "history"
         | "browser"
+        | "sim"
         | "markdown";
     label: string;
     sessionId?: string;
     filePath?: string;
     url?: string;
     browserTabId?: string;
+    simTabId?: string;
+    simBackendId?: string;
     agentConnected?: true;
     autoTitle?: boolean;
     trayExclude?: boolean;

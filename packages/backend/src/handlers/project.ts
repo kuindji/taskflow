@@ -1,4 +1,5 @@
 import type { BrowserTabService } from "../services/browser-tab-service";
+import type { SimTabService } from "../services/sim/sim-tab-service";
 import { MSG } from "@taskflow/shared";
 import type {
     Project,
@@ -35,6 +36,7 @@ export function registerProjectHandlers(
     closeSession?: (sessionId: string) => void,
     changeTracker?: ChangeTracker,
     broadcast?: (event: WsEvent) => void,
+    simTabService?: Pick<SimTabService, "closeForOwner">,
 ): void {
     router.register(MSG.PROJECT_LIST, async () => {
         const projects = await store.listProjects();
@@ -71,6 +73,10 @@ export function registerProjectHandlers(
             await store.removeProject(id);
             await browserTabService.closeForOwner({ projectId: id });
             for (const task of tasks) await browserTabService.closeForOwner({ taskId: task.id });
+            await simTabService?.closeForOwner({
+                projectId: id,
+                taskIds: tasks.map((task) => task.id),
+            });
             changeTracker?.untrack(id);
             return { success: true };
         });
@@ -147,6 +153,13 @@ export function registerProjectHandlers(
         if (path) {
             changeTracker?.untrack(id);
             changeTracker?.track(id, path);
+        }
+        if (hidden === true && simTabService) {
+            const tasks = await store.listTasks(id);
+            await simTabService.closeForOwner({
+                projectId: id,
+                taskIds: tasks.map((task) => task.id),
+            });
         }
         return filterProjectSessions(updated, config.instanceId);
     });

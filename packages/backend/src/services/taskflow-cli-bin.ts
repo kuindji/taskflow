@@ -32,6 +32,7 @@ async function api(
     path: string,
     body?: Record<string, unknown>,
     extraHeaders?: Record<string, string>,
+    timeoutMs?: number,
 ): Promise<string> {
     const url = `${API_URL}${path}`;
     const headers: Record<string, string> = authHeaders();
@@ -45,6 +46,7 @@ async function api(
         method,
         headers,
         body: body !== undefined ? JSON.stringify(body) : undefined,
+        ...(timeoutMs ? { signal: AbortSignal.timeout(timeoutMs) } : {}),
     });
     if (!resp.ok) {
         const text = await resp.text().catch(() => "");
@@ -499,6 +501,98 @@ async function handleBrowser(args: string[]): Promise<void> {
     if (flags.label) body.label = flags.label;
     if (scope) body.scope = scope;
     process.stdout.write(await api("POST", "/api/browser/tabs", body, contextHeaders()));
+}
+
+async function handleSim(args: string[]): Promise<void> {
+    function usage(): never {
+        process.stderr.write(
+            "Usage: taskflow-cli sim devices [--ios|--android] | open (--ios <device> | --android <avd>) [--label <label>] [--project|--master] | list [--project|--master] | close <tabId>\n",
+        );
+        process.exit(1);
+    }
+    const subcmd = args[0] ?? "";
+    const subArgs = args.slice(1);
+    switch (subcmd) {
+        case "devices": {
+            const { flags, positional, unknown } = consumeFlags(subArgs, {
+                ios: "boolean",
+                android: "boolean",
+            });
+            if (unknown.length || positional.length || (flags.ios && flags.android)) usage();
+            const query = flags.ios ? "?platform=ios" : flags.android ? "?platform=android" : "";
+            process.stdout.write(
+                await api("GET", `/api/sim/devices${query}`, undefined, contextHeaders(), 30_000),
+            );
+            return;
+        }
+        case "list": {
+            const { flags, positional, unknown } = consumeFlags(subArgs, {
+                project: "boolean",
+                master: "boolean",
+            });
+            if (unknown.length || positional.length || (flags.project && flags.master)) usage();
+            const scope = flags.project ? "project" : flags.master ? "master" : undefined;
+            process.stdout.write(
+                await api(
+                    "GET",
+                    `/api/sim/tabs${scope ? `?scope=${scope}` : ""}`,
+                    undefined,
+                    contextHeaders(),
+                    30_000,
+                ),
+            );
+            return;
+        }
+        case "close": {
+            const id = subArgs[0];
+            if (subArgs.length !== 1 || !id) usage();
+            process.stdout.write(
+                await api(
+                    "DELETE",
+                    `/api/sim/tabs/${encodeURIComponent(id)}`,
+                    undefined,
+                    contextHeaders(),
+                    30_000,
+                ),
+            );
+            return;
+        }
+        case "open": {
+            const { flags, positional, unknown } = consumeFlags(subArgs, {
+                ios: "string",
+                android: "string",
+                label: "string",
+                project: "boolean",
+                master: "boolean",
+            });
+            const hasIos = flags.ios !== undefined;
+            const hasAndroid = flags.android !== undefined;
+            if (
+                unknown.length ||
+                positional.length ||
+                (hasIos && hasAndroid) ||
+                (!hasIos && !hasAndroid) ||
+                flags.ios === "" ||
+                flags.android === "" ||
+                flags.label === "" ||
+                (flags.project && flags.master)
+            ) {
+                usage();
+            }
+            const platform = hasIos ? "ios" : "android";
+            const device = hasIos ? flags.ios : flags.android;
+            const scope = flags.project ? "project" : flags.master ? "master" : undefined;
+            const body: Record<string, unknown> = { platform, device };
+            if (flags.label) body.label = flags.label;
+            if (scope) body.scope = scope;
+            process.stdout.write(
+                await api("POST", "/api/sim/tabs", body, contextHeaders(), 120_000),
+            );
+            return;
+        }
+        default:
+            usage();
+    }
 }
 
 async function handleAction(args: string[]): Promise<void> {
@@ -1580,6 +1674,9 @@ async function main(): Promise<void> {
             break;
         case "browser":
             await handleBrowser(rest);
+            break;
+        case "sim":
+            await handleSim(rest);
             break;
         case "action":
             await handleAction(rest);
