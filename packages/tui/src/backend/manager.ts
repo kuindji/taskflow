@@ -32,6 +32,7 @@ interface BackendHandle {
     port: number;
     token: string;
     stop(): void;
+    stopGracefully?(): Promise<void>;
 }
 
 const DEFAULT_TIMEOUT_MS = 10_000;
@@ -230,7 +231,35 @@ async function startBackend(opts: StartBackendOptions): Promise<BackendHandle> {
             removePortFile(portFile);
             throw failedDuringRead;
         }
-        if (handshake !== null) return { ...handshake, stop };
+        if (handshake !== null) {
+            const stopGracefully = async (): Promise<void> => {
+                if (outcome.exit !== null) {
+                    removePortFile(portFile);
+                    return;
+                }
+                try {
+                    await fetch(`http://127.0.0.1:${handshake.port}/api/system/shutdown`, {
+                        method: "POST",
+                        headers: { Authorization: `Bearer ${handshake.token}` },
+                        signal: AbortSignal.timeout(1500),
+                    });
+                } catch {
+                    if (process.platform !== "win32") child.kill("SIGTERM");
+                }
+                const graceUntil = Date.now() + 7000;
+                while (outcome.exit === null) {
+                    const left = graceUntil - Date.now();
+                    if (left <= 0) break;
+                    await Bun.sleep(Math.min(POLL_INTERVAL_MS, left));
+                }
+                if (outcome.exit === null) {
+                    if (process.platform === "win32") child.kill();
+                    else child.kill("SIGKILL");
+                }
+                removePortFile(portFile);
+            };
+            return { ...handshake, stop, stopGracefully };
+        }
         // The wait is clamped to what is left of the budget, so the last poll lands on
         // the deadline instead of up to one whole interval past it.
         const remaining = deadline - Date.now();
