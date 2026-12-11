@@ -545,7 +545,7 @@ export function SimPane({ simTabId, backendId: explicitBackendId, workspaceKey, 
                         width: fitted.width > 0 ? `${fitted.width}px` : undefined,
                         height: fitted.height > 0 ? `${fitted.height}px` : undefined,
                     }}
-                    className="rounded-lg bg-black shadow-lg outline-none focus-visible:ring-1 focus-visible:ring-white/30"
+                    className="touch-none rounded-lg bg-black shadow-lg outline-none focus-visible:ring-1 focus-visible:ring-white/30"
                     onPointerDown={handlePointerDown}
                     onPointerMove={handlePointerMove}
                     onPointerUp={handlePointerUp}

@@ -6,8 +6,8 @@ import {
     decodeScreenshotImage,
     encodeImageFormat,
     encodeKeyboardEvent,
+    encodeMouseEvent,
     encodePhysicalRotation,
-    encodeTouchEvent,
     encodeVarint,
     encodeVmRunState,
     GrpcError,
@@ -44,14 +44,12 @@ describe("android protobuf wire encoding fixtures", () => {
         expect(Array.from(encodeImageFormat(540, 960))).toEqual([0x18, 0x9c, 0x04, 0x20, 0xc0, 0x07]);
     });
 
-    test("encodes TouchEvent including zero-coordinate release touch", () => {
-        // Touch { x=0, y=0, identifier=0, pressure=0 } -> empty message, still emitted as field 1 len 0 -> [0x0a, 0x00]
-        expect(Array.from(encodeTouchEvent([{ x: 0, y: 0, identifier: 0, pressure: 0 }]))).toEqual([
-            0x0a, 0x00,
-        ]);
-        // Touch { x=10, y=20, identifier=0, pressure=1 } -> [0x08, 10, 0x10, 20, 0x20, 1] wrapped in field 1 (len 6)
-        expect(Array.from(encodeTouchEvent([{ x: 10, y: 20, identifier: 0, pressure: 1 }]))).toEqual([
-            0x0a, 0x06, 0x08, 10, 0x10, 20, 0x20, 1,
+    test("encodes MouseEvent for press and release", () => {
+        // MouseEvent { x=0, y=0, buttons=0 } -> all proto3 defaults omitted
+        expect(Array.from(encodeMouseEvent({ x: 0, y: 0, buttons: 0 }))).toEqual([]);
+        // MouseEvent { x=10, y=20, buttons=1 } -> field 1=10, field 2=20, field 3=1
+        expect(Array.from(encodeMouseEvent({ x: 10, y: 20, buttons: 1 }))).toEqual([
+            0x08, 10, 0x10, 20, 0x18, 1,
         ]);
     });
 
@@ -205,7 +203,7 @@ describe("createAndroidGrpcClient over HTTP/2", () => {
             [5, 6],
         ]);
 
-        await client.sendTouch([{ x: 100, y: 200, identifier: 0, pressure: 1 }]);
+        await client.sendMouse({ x: 100, y: 200, buttons: 1 });
         await client.sendKey({ eventType: 2, key: "GoHome" });
         await client.setRotation(90);
         await client.shutdownVm();

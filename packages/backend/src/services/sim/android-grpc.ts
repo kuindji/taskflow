@@ -36,23 +36,18 @@ export function encodeImageFormat(width: number, height: number): Uint8Array {
     return new Uint8Array([...encodeFieldVarint(3, width), ...encodeFieldVarint(4, height)]);
 }
 
-export function encodeTouchEvent(
-    touches: readonly { x: number; y: number; identifier: number; pressure: number }[],
-    display = 0,
-): Uint8Array {
-    const out: number[] = [];
-    for (const t of touches) {
-        const touchMsg = new Uint8Array([
-            ...encodeFieldVarint(1, t.x),
-            ...encodeFieldVarint(2, t.y),
-            ...encodeFieldVarint(3, t.identifier),
-            ...encodeFieldVarint(4, t.pressure),
-        ]);
-        // Always include the repeated Touch message even when all fields are 0 (e.g. x=0,y=0,id=0,pressure=0)
-        out.push(...encodeVarint((1 << 3) | 2), ...encodeVarint(touchMsg.byteLength), ...touchMsg);
-    }
-    if (display !== 0) out.push(...encodeFieldVarint(2, display));
-    return new Uint8Array(out);
+export function encodeMouseEvent(input: {
+    x: number;
+    y: number;
+    buttons: number;
+    display?: number;
+}): Uint8Array {
+    return new Uint8Array([
+        ...encodeFieldVarint(1, input.x),
+        ...encodeFieldVarint(2, input.y),
+        ...encodeFieldVarint(3, input.buttons),
+        ...encodeFieldVarint(4, input.display ?? 0),
+    ]);
 }
 
 export type AndroidKeyEventType = 0 | 1 | 2; // 0 = keydown, 1 = keyup, 2 = keypress
@@ -233,8 +228,8 @@ export interface AndroidGrpcClient {
         onFrame: (frame: AndroidScreenshotFrame) => void,
         onEnd: (error?: Error) => void,
     ): () => void;
-    sendTouch(
-        touches: readonly { x: number; y: number; identifier: number; pressure: number }[],
+    sendMouse(
+        input: { x: number; y: number; buttons: number; display?: number },
         timeoutMs?: number,
     ): Promise<void>;
     sendKey(
@@ -429,8 +424,8 @@ export function createAndroidGrpcClient(port: number, token: string): AndroidGrp
                 }
             };
         },
-        async sendTouch(touches, timeoutMs = 3000) {
-            await callUnary("sendTouch", encodeTouchEvent(touches), timeoutMs);
+        async sendMouse(input, timeoutMs = 3000) {
+            await callUnary("sendMouse", encodeMouseEvent(input), timeoutMs);
         },
         async sendKey(input, timeoutMs = 3000) {
             await callUnary("sendKey", encodeKeyboardEvent(input), timeoutMs);

@@ -203,14 +203,11 @@ export function createAndroidDriver(deps: AndroidDriverDeps): SimDriverHandle {
                 }
                 const rot = rotationForEpoch(msg.geometryEpoch);
                 const pt = mapAndroidDisplayToPhysical(msg.x, msg.y, rot, physW, physH);
-                await client.sendTouch([
-                    {
-                        x: pt.x,
-                        y: pt.y,
-                        identifier: 0,
-                        pressure: msg.action === "up" ? 0 : 1,
-                    },
-                ]);
+                await client.sendMouse({
+                    x: pt.x,
+                    y: pt.y,
+                    buttons: msg.action === "up" ? 0 : 1,
+                });
                 break;
             }
             case "scroll": {
@@ -221,7 +218,7 @@ export function createAndroidDriver(deps: AndroidDriverDeps): SimDriverHandle {
                 if (Math.abs(dx) < 0.002 && Math.abs(dy) < 0.002) return;
                 const steps = 4;
                 const startPt = mapAndroidDisplayToPhysical(msg.x, msg.y, rot, physW, physH);
-                await client.sendTouch([{ x: startPt.x, y: startPt.y, identifier: 0, pressure: 1 }]);
+                await client.sendMouse({ x: startPt.x, y: startPt.y, buttons: 1 });
                 for (let step = 1; step <= steps; step++) {
                     if (shuttingDown) break;
                     const t = step / steps;
@@ -233,7 +230,7 @@ export function createAndroidDriver(deps: AndroidDriverDeps): SimDriverHandle {
                         physH,
                     );
                     await Bun.sleep(15);
-                    await client.sendTouch([{ x: pt.x, y: pt.y, identifier: 0, pressure: 1 }]);
+                    await client.sendMouse({ x: pt.x, y: pt.y, buttons: 1 });
                 }
                 const endPt = mapAndroidDisplayToPhysical(
                     msg.x + dx,
@@ -242,7 +239,7 @@ export function createAndroidDriver(deps: AndroidDriverDeps): SimDriverHandle {
                     physW,
                     physH,
                 );
-                await client.sendTouch([{ x: endPt.x, y: endPt.y, identifier: 0, pressure: 0 }]);
+                await client.sendMouse({ x: endPt.x, y: endPt.y, buttons: 0 });
                 break;
             }
             case "button": {

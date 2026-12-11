@@ -90,7 +90,7 @@ describe("createAndroidDriver lifecycle & stream recovery", () => {
         let streamOpens = 0;
         let currentStreamOnFrame!: (frame: AndroidScreenshotFrame) => void;
         let currentStreamOnEnd!: (err?: Error) => void;
-        const sentTouches: { x: number; y: number; identifier: number; pressure: number }[][] = [];
+        const sentMouseEvents: { x: number; y: number; buttons: number }[] = [];
         const sentKeys: { eventType?: number; key?: string; text?: string }[] = [];
         let receivedToken = "";
 
@@ -107,8 +107,8 @@ describe("createAndroidDriver lifecycle & stream recovery", () => {
                 currentStreamOnEnd = onEnd;
                 return () => {};
             },
-            async sendTouch(touches) {
-                sentTouches.push([...touches]);
+            async sendMouse(input) {
+                sentMouseEvents.push({ x: input.x, y: input.y, buttons: input.buttons });
             },
             async sendKey(input) {
                 sentKeys.push(input);
@@ -169,9 +169,11 @@ describe("createAndroidDriver lifecycle & stream recovery", () => {
         await driver.sendInput({ type: "touch", action: "down", x: 0.2, y: 0.3, geometryEpoch: latestEpoch });
         await driver.sendInput({ type: "button", button: "home" });
 
-        expect(sentTouches[0]).toEqual([
-            { x: Math.round(0.7 * 1079), y: Math.round(0.2 * 2399), identifier: 0, pressure: 1 },
-        ]);
+        expect(sentMouseEvents[0]).toEqual({
+            x: Math.round(0.7 * 1079),
+            y: Math.round(0.2 * 2399),
+            buttons: 1,
+        });
         expect(sentKeys[0]).toEqual({ eventType: 2, key: "GoHome" });
 
         // Unexpected emulator exit releases ports and notifies "closed"
@@ -299,7 +301,7 @@ describe("createAndroidDriver lifecycle & stream recovery", () => {
                     throw new Error("stream aborted");
                 },
                 streamScreenshot: () => () => {},
-                async sendTouch() {},
+                async sendMouse() {},
                 async sendKey() {},
                 async setRotation() {},
                 async shutdownVm() {},

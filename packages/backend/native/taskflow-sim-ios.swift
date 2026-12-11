@@ -20,6 +20,11 @@ import Darwin
     var framebufferSurface: AnyObject? { get }
 }
 
+@objc protocol SimScreenPropertiesInfo {
+    var screenID: UInt32 { get }
+    var screenType: Int { get }
+}
+
 // MARK: - CLI Args
 
 var udidStr = ""
@@ -154,7 +159,8 @@ let simKit = openFramework([
 ], name: "SimulatorKit.framework")
 
 typealias ButtonFn = @convention(c) (UInt32, UInt32, UInt32) -> UnsafeMutableRawPointer?
-typealias MouseFn = @convention(c) (UnsafePointer<CGPoint>?, UnsafePointer<CGPoint>?, UInt32, UInt32, UInt32) -> UnsafeMutableRawPointer?
+typealias HidArbitraryFn = @convention(c) (UInt32, UInt32, UInt32, UInt32) -> UnsafeMutableRawPointer?
+typealias MouseFn = @convention(c) (UnsafePointer<CGPoint>?, UnsafePointer<CGPoint>?, UInt32, UInt, CGSize, UInt32) -> UnsafeMutableRawPointer?
 typealias KeyFn = @convention(c) (UInt32, UInt32) -> UnsafeMutableRawPointer?
 
 guard let buttonSym = dlsym(simKit, "IndigoHIDMessageForButton"),
@@ -164,6 +170,9 @@ guard let buttonSym = dlsym(simKit, "IndigoHIDMessageForButton"),
 }
 
 let buttonFn = unsafeBitCast(buttonSym, to: ButtonFn.self)
+let hidArbitraryFn: HidArbitraryFn? = dlsym(simKit, "IndigoHIDMessageForHIDArbitrary").map {
+    unsafeBitCast($0, to: HidArbitraryFn.self)
+}
 let mouseFn = unsafeBitCast(mouseSym, to: MouseFn.self)
 let keyFn = unsafeBitCast(keySym, to: KeyFn.self)
 
@@ -203,6 +212,41 @@ guard deviceState() == 3 else {
 let fbSel = NSSelectorFromString("framebufferSurface")
 let stateSel = NSSelectorFromString("state")
 let dispClassSel = NSSelectorFromString("displayClass")
+let screenPropsSel = NSSelectorFromString("screenProperties")
+let screenIDSel = NSSelectorFromString("screenID")
+let screenTypeSel = NSSelectorFromString("screenType")
+
+func resolveTouchTarget(from descriptor: AnyObject?) -> UInt32 {
+    if let desc = descriptor,
+       desc.responds(to: screenPropsSel),
+       let props = desc.perform(screenPropsSel)?.takeUnretainedValue(),
+       props.responds(to: screenIDSel),
+       props.responds(to: screenTypeSel) {
+        let info = unsafeBitCast(props, to: SimScreenPropertiesInfo.self)
+        if info.screenType == 1 || info.screenType == 2 {
+            return 0x1
+        }
+        return 0x4000_0000 | info.screenID
+    }
+    return 0x32
+}
+
+let touchTargetLock = NSLock()
+var _touchTarget: UInt32 = 0x32
+
+@Sendable
+func getTouchTarget() -> UInt32 {
+    touchTargetLock.lock()
+    defer { touchTargetLock.unlock() }
+    return _touchTarget
+}
+
+@Sendable
+func setTouchTarget(_ value: UInt32) {
+    touchTargetLock.lock()
+    _touchTarget = value
+    touchTargetLock.unlock()
+}
 
 func findDisplayDescriptor() -> SimDisplayIOSurfaceRenderable? {
     guard let io = device.value(forKey: "io") as? NSObject,
@@ -221,11 +265,13 @@ func findDisplayDescriptor() -> SimDisplayIOSurfaceRenderable? {
            st.responds(to: dispClassSel) {
             let stTyped = unsafeBitCast(st, to: SimDisplayDescriptorState.self)
             if stTyped.displayClass == 0 {
+                setTouchTarget(resolveTouchTarget(from: desc))
                 return unsafeBitCast(desc, to: SimDisplayIOSurfaceRenderable.self)
             }
         }
     }
     if let fb = fallback {
+        setTouchTarget(resolveTouchTarget(from: fb))
         return unsafeBitCast(fb, to: SimDisplayIOSurfaceRenderable.self)
     }
     return nil
@@ -248,7 +294,7 @@ guard let hidClient = initHidImp(rawHid, initHidSel, device, &nsErr) else {
     failAndExit("SimDeviceLegacyHIDClient init failed: \(nsErr?.localizedDescription ?? "unknown")")
 }
 
-typealias SendHidFn = @convention(c) (AnyObject, Selector, UnsafeMutableRawPointer, ObjCBool, DispatchQueue?, (@convention(block) (NSError?) -> Void)?) -> Void
+typealias SendHidFn = @convention(c) (AnyObject, Selector, UnsafeMutableRawPointer, Bool, DispatchQueue?, (@convention(block) (NSError?) -> Void)?) -> Void
 let sendSel = NSSelectorFromString("sendWithMessage:freeWhenDone:completionQueue:completion:")
 let sendImp = unsafeBitCast(class_getMethodImplementation(type(of: hidClient), sendSel), to: SendHidFn.self)
 let hidQueue = DispatchQueue(label: "com.taskflow.sim.ios.hid")
@@ -256,39 +302,71 @@ let hidQueue = DispatchQueue(label: "com.taskflow.sim.ios.hid")
 @Sendable
 func sendHID(_ msg: UnsafeMutableRawPointer?) {
     guard let msg = msg else { return }
-    sendImp(hidClient, sendSel, msg, true, hidQueue, nil)
+    sendImp(hidClient, sendSel, msg, true, hidQueue) { err in
+        if let err = err {
+            fputs("taskflow-sim-ios: HID send error: \(err.localizedDescription)\n", stderr)
+        }
+    }
 }
+
+let unitScreenSize = CGSize(width: 1.0, height: 1.0)
 
 func sendTouch(action: String, x: Double, y: Double) {
     let cx = min(max(x, 0.0), 1.0)
     let cy = min(max(y, 0.0), 1.0)
     var pt = CGPoint(x: cx, y: cy)
-    let eventType: UInt32
+    let eventType: UInt
     switch action {
     case "down": eventType = 1
     case "move": eventType = 6
     case "up": eventType = 2
     default: return
     }
-    sendHID(mouseFn(&pt, nil, 0x32, eventType, 0))
+    sendHID(mouseFn(&pt, nil, getTouchTarget(), eventType, unitScreenSize, 0))
 }
 
 func sendButton(_ name: String) {
-    let source: UInt32
     switch name {
-    case "home": source = 0
-    case "lock": source = 1
-    case "volume-up": source = 2
-    case "volume-down": source = 3
-    default: return
+    case "home":
+        sendHID(buttonFn(0, 1, 0x32))
+        usleep(50_000)
+        sendHID(buttonFn(0, 2, 0x32))
+    case "lock":
+        sendHID(buttonFn(1, 1, 0x33))
+        usleep(50_000)
+        sendHID(buttonFn(1, 2, 0x33))
+    case "volume-up":
+        if let arb = hidArbitraryFn {
+            sendHID(arb(0x33, 0x0c, 0xE9, 1))
+            usleep(50_000)
+            sendHID(arb(0x33, 0x0c, 0xE9, 2))
+        } else {
+            sendHID(buttonFn(2, 1, 0x32))
+            usleep(50_000)
+            sendHID(buttonFn(2, 2, 0x32))
+        }
+    case "volume-down":
+        if let arb = hidArbitraryFn {
+            sendHID(arb(0x33, 0x0c, 0xEA, 1))
+            usleep(50_000)
+            sendHID(arb(0x33, 0x0c, 0xEA, 2))
+        } else {
+            sendHID(buttonFn(3, 1, 0x32))
+            usleep(50_000)
+            sendHID(buttonFn(3, 2, 0x32))
+        }
+    default:
+        return
     }
-    sendHID(buttonFn(source, 1, 0x32))
-    usleep(50_000)
-    sendHID(buttonFn(source, 2, 0x32))
 }
 
 func sendKey(usage: UInt32, down: Bool) {
-    sendHID(keyFn(usage, down ? 1 : 2))
+    guard let msg = keyFn(usage, down ? 1 : 2) else { return }
+    // SimulatorKit sets IndigoButtonEvent.target (offset 0x38) to 0x64 (hardware keyboard),
+    // which headless boots without Simulator.app/DeviceHub ignore. Routing to 0x32 delivers
+    // key events reliably to the active text field.
+    msg.advanced(by: 0x38).storeBytes(of: UInt32(0x32), as: UInt32.self)
+    sendHID(msg)
 }
 
 let asciiToHid: [Character: (UInt32, Bool)] = [
@@ -380,10 +458,10 @@ func sendScroll(x: Double, y: Double, deltaX: Double, deltaY: Double) {
     sendTouch(action: "down", x: x, y: y)
     for step in 1...steps {
         let t = Double(step) / Double(steps)
-        usleep(12_000)
+        usleep(18_000)
         sendTouch(action: "move", x: x + dx * t, y: y + dy * t)
     }
-    usleep(12_000)
+    usleep(18_000)
     sendTouch(action: "up", x: x + dx, y: y + dy)
 }
 
@@ -514,15 +592,15 @@ inputQueue.async {
         switch type {
         case "touch":
             if let action = obj["action"] as? String,
-               let x = obj["x"] as? Double,
-               let y = obj["y"] as? Double {
+               let x = (obj["x"] as? NSNumber)?.doubleValue,
+               let y = (obj["y"] as? NSNumber)?.doubleValue {
                 sendTouch(action: action, x: x, y: y)
             }
         case "scroll":
-            if let x = obj["x"] as? Double,
-               let y = obj["y"] as? Double,
-               let dx = obj["deltaX"] as? Double,
-               let dy = obj["deltaY"] as? Double {
+            if let x = (obj["x"] as? NSNumber)?.doubleValue,
+               let y = (obj["y"] as? NSNumber)?.doubleValue,
+               let dx = (obj["deltaX"] as? NSNumber)?.doubleValue,
+               let dy = (obj["deltaY"] as? NSNumber)?.doubleValue {
                 sendScroll(x: x, y: y, deltaX: dx, deltaY: dy)
             }
         case "button":
