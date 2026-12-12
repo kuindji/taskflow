@@ -16,6 +16,13 @@ export interface SdkDriverStartContext {
     systemPrompt: string;
     skillPath: string;
     resumeNativeSessionId?: string;
+    /**
+     * When resuming an existing SDK session, indicates whether Taskflow's persisted
+     * `.sdk.jsonl` transcript contains at least one prior turn/item. When explicitly
+     * `false`, drivers whose backend defers native thread persistence until the first
+     * turn (e.g. Codex) may recover from a missing native rollout by starting a fresh thread.
+     */
+    resumeHasPriorTurns?: boolean;
     initialNativeSessionId?: string;
     /** Aborted when owner removal or shutdown cancels startup before `start()` resolves. */
     signal?: AbortSignal;

@@ -1214,6 +1214,67 @@ describe("createProcessStopper", () => {
         expect(replacementChild99Alive).toBe(true);
         expect(signals).toEqual([{ pids: [44], force: false }]);
     });
+
+    it("captures descendants without signaling on captureOnly so a later stop after parent crash kills separate-pgid tools", async () => {
+        const startSec = 1_700_000_000;
+        let parentAlive = true;
+        let toolAlive = true;
+        const signals: Array<{ pids: number[]; force: boolean }> = [];
+
+        const stopper = createProcessStopper({
+            termGraceMs: 20,
+            killGraceMs: 20,
+            pollMs: 5,
+            ops: {
+                startTime: async (pid) => {
+                    if (pid === 42 && parentAlive) return startSec;
+                    if (pid === 99 && toolAlive) return startSec;
+                    return null;
+                },
+                processes: async () => [
+                    { pid: process.pid, ppid: 1, pgid: process.pid },
+                    ...(parentAlive
+                        ? [{ pid: 42, ppid: process.pid, pgid: 42, startedSec: startSec }]
+                        : []),
+                    ...(toolAlive
+                        ? [
+                              {
+                                  pid: 99,
+                                  ppid: parentAlive ? 42 : 1,
+                                  pgid: 99,
+                                  startedSec: startSec,
+                              },
+                          ]
+                        : []),
+                ],
+                signal: async (pids, force) => {
+                    signals.push({ pids: [...pids], force });
+                    if (pids.includes(99)) toolAlive = false;
+                    if (pids.includes(42)) parentAlive = false;
+                    return "sent";
+                },
+            },
+        });
+
+        expect(stopper.supportsCaptureOnly).toBe(true);
+        const regAt = new Date(startSec * 1000).toISOString();
+
+        // Snapshot while parent and separate-pgid tool are alive -> must NOT signal anything.
+        expect(await stopper(42, regAt, { captureOnly: true, isolatedProcessGroup: true })).toEqual(
+            { status: "stopped" },
+        );
+        expect(signals).toEqual([]);
+        expect(parentAlive).toBe(true);
+        expect(toolAlive).toBe(true);
+
+        // Parent crashes unexpectedly; tool reparents to PID 1 in its own pgid (99 !== 42).
+        parentAlive = false;
+        expect(await stopper(42, regAt, { isolatedProcessGroup: true })).toEqual({
+            status: "stopped",
+        });
+        expect(toolAlive).toBe(false);
+        expect(signals).toEqual([{ pids: [99], force: false }]);
+    });
 });
 
 function fakeRunner(respond: (command: string[]) => CommandResult): {

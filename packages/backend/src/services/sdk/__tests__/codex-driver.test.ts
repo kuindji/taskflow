@@ -1,0 +1,3449 @@
+import { describe, expect, test } from "bun:test";
+import { homedir } from "os";
+import { join } from "path";
+import type { SdkStreamEvent } from "@taskflow/shared";
+import { expectRejects } from "../../../../tests/expect-rejects";
+import {
+    CodexAppServerDriver,
+    codexApprovalsReviewer,
+    encodeCodexCommandApprovalResponse,
+    encodeCodexFileChangeApprovalResponse,
+    encodeCodexPermissionsApprovalResponse,
+    encodeCodexUserInputResponse,
+    sandboxModeToSandboxPolicy,
+    type CodexRpcClient,
+} from "../codex-driver";
+import { hasPriorSdkTurns } from "../../session-lifecycle";
+import {
+    JsonRpcError,
+    type JsonRpcExitInfo,
+    type JsonRpcId,
+    type JsonRpcRequestOptions,
+    type JsonRpcServerRequest,
+    type JsonRpcServerRequestResponder,
+    type JsonRpcStdioClientOptions,
+} from "../jsonrpc-stdio";
+import type { SdkDriverCallbacks, SdkDriverStartContext } from "../types";
+import codexSchemasFixture from "./fixtures/codex-schemas.json";
+
+type JsonSchema = Record<string, unknown>;
+
+function resolveJsonPointer(root: JsonSchema, ref: string): JsonSchema {
+    if (!ref.startsWith("#/")) {
+        throw new Error(`Unsupported external $ref: ${ref}`);
+    }
+    const parts = ref.slice(2).split("/");
+    let cur: unknown = root;
+    for (const part of parts) {
+        if (typeof cur !== "object" || cur === null || !(part in cur)) {
+            throw new Error(`Unresolved $ref: ${ref}`);
+        }
+        cur = (cur as Record<string, unknown>)[part];
+    }
+    return cur as JsonSchema;
+}
+
+function validateAgainstSchema(
+    value: unknown,
+    schema: JsonSchema,
+    root: JsonSchema = schema,
+    path = "$",
+): string[] {
+    if (typeof schema.$ref === "string") {
+        const target = resolveJsonPointer(root, schema.$ref);
+        return validateAgainstSchema(value, target, root, path);
+    }
+
+    const errors: string[] = [];
+
+    if (Array.isArray(schema.allOf)) {
+        for (const sub of schema.allOf) {
+            errors.push(...validateAgainstSchema(value, sub as JsonSchema, root, path));
+        }
+    }
+
+    if (Array.isArray(schema.anyOf)) {
+        const matched = schema.anyOf.some(
+            (sub) => validateAgainstSchema(value, sub as JsonSchema, root, path).length === 0,
+        );
+        if (!matched) {
+            errors.push(`${path}: value did not match anyOf`);
+        }
+    }
+
+    if (Array.isArray(schema.oneOf)) {
+        const matches = schema.oneOf.filter(
+            (sub) => validateAgainstSchema(value, sub as JsonSchema, root, path).length === 0,
+        );
+        if (matches.length !== 1) {
+            errors.push(`${path}: value matched ${matches.length} branches of oneOf (expected 1)`);
+        }
+    }
+
+    if (Array.isArray(schema.enum)) {
+        const found = schema.enum.some((entry) => JSON.stringify(entry) === JSON.stringify(value));
+        if (!found) {
+            errors.push(`${path}: value ${JSON.stringify(value)} not in enum`);
+        }
+    }
+
+    if ("const" in schema && JSON.stringify(schema.const) !== JSON.stringify(value)) {
+        errors.push(`${path}: expected const ${JSON.stringify(schema.const)}`);
+    }
+
+    if (schema.type !== undefined) {
+        const allowed = Array.isArray(schema.type) ? schema.type : [schema.type];
+        const matchesType = allowed.some((t) => {
+            switch (t) {
+                case "null":
+                    return value === null;
+                case "boolean":
+                    return typeof value === "boolean";
+                case "string":
+                    return typeof value === "string";
+                case "number":
+                    return typeof value === "number" && Number.isFinite(value);
+                case "integer":
+                    return typeof value === "number" && Number.isInteger(value);
+                case "array":
+                    return Array.isArray(value);
+                case "object":
+                    return typeof value === "object" && value !== null && !Array.isArray(value);
+                default:
+                    return false;
+            }
+        });
+        if (!matchesType) {
+            errors.push(`${path}: expected type ${JSON.stringify(allowed)}, got ${typeof value}`);
+            return errors;
+        }
+    }
+
+    if (typeof value === "string" && typeof schema.minLength === "number") {
+        if (value.length < schema.minLength) {
+            errors.push(`${path}: string length ${value.length} < minLength ${schema.minLength}`);
+        }
+    }
+
+    if (typeof value === "number" && typeof schema.minimum === "number") {
+        if (value < schema.minimum) {
+            errors.push(`${path}: number ${value} < minimum ${schema.minimum}`);
+        }
+    }
+
+    if (Array.isArray(value) && schema.items && typeof schema.items === "object") {
+        for (let i = 0; i < value.length; i += 1) {
+            errors.push(
+                ...validateAgainstSchema(
+                    value[i],
+                    schema.items as JsonSchema,
+                    root,
+                    `${path}[${i}]`,
+                ),
+            );
+        }
+    }
+
+    if (typeof value === "object" && value !== null && !Array.isArray(value)) {
+        const record = value as Record<string, unknown>;
+        if (Array.isArray(schema.required)) {
+            for (const reqKey of schema.required) {
+                if (typeof reqKey === "string" && !(reqKey in record)) {
+                    errors.push(`${path}: missing required property "${reqKey}"`);
+                }
+            }
+        }
+        const props =
+            typeof schema.properties === "object" && schema.properties !== null
+                ? (schema.properties as Record<string, JsonSchema>)
+                : {};
+        for (const [key, val] of Object.entries(record)) {
+            if (key in props) {
+                errors.push(...validateAgainstSchema(val, props[key], root, `${path}.${key}`));
+            } else if (schema.additionalProperties === false) {
+                errors.push(`${path}: unexpected additional property "${key}"`);
+            } else if (
+                typeof schema.additionalProperties === "object" &&
+                schema.additionalProperties !== null
+            ) {
+                errors.push(
+                    ...validateAgainstSchema(
+                        val,
+                        schema.additionalProperties as JsonSchema,
+                        root,
+                        `${path}.${key}`,
+                    ),
+                );
+            }
+        }
+    }
+
+    return errors;
+}
+
+function assertValidSchema(value: unknown, schema: JsonSchema, label: string): void {
+    const errors = validateAgainstSchema(value, schema);
+    if (errors.length > 0) {
+        throw new Error(`Schema validation failed for ${label}:\n${errors.join("\n")}`);
+    }
+}
+
+interface FakeRpcHarness {
+    client: CodexRpcClient;
+    spawnOptions: JsonRpcStdioClientOptions;
+    requests: Array<{ method: string; params: unknown; opts?: JsonRpcRequestOptions }>;
+    notifications: Array<{ method: string; params: unknown }>;
+    closeCalls: Array<{ force?: boolean }>;
+    captureDescendantsCalls: () => number;
+    serverRequestReplies: Array<
+        | { id: JsonRpcId; kind: "result"; result: unknown }
+        | { id: JsonRpcId; kind: "error"; code: number; message: string; data?: unknown }
+    >;
+    emitNotification: (method: string, params: unknown) => void;
+    sendServerRequest: (id: JsonRpcId, method: string, params: unknown) => void;
+    triggerProcessExit: (code: number) => void;
+    triggerExit: (info: JsonRpcExitInfo) => void;
+}
+
+function createFakeRpcFactory(
+    onRequest: (method: string, params: unknown, opts?: JsonRpcRequestOptions) => unknown,
+    opts: {
+        pid?: number;
+        stderrTail?: string;
+        closeError?: Error;
+    } = {},
+): {
+    createRpcClient: (options: JsonRpcStdioClientOptions) => CodexRpcClient;
+    getHarness: () => FakeRpcHarness;
+} {
+    let harness: FakeRpcHarness | null = null;
+
+    const createRpcClient = (options: JsonRpcStdioClientOptions): CodexRpcClient => {
+        const requests: Array<{ method: string; params: unknown; opts?: JsonRpcRequestOptions }> =
+            [];
+        const notifications: Array<{ method: string; params: unknown }> = [];
+        const closeCalls: Array<{ force?: boolean }> = [];
+        let captureCount = 0;
+        const serverRequestReplies: FakeRpcHarness["serverRequestReplies"] = [];
+        const exitCbs = new Set<(info: JsonRpcExitInfo) => void>();
+        if (options.onExit) exitCbs.add(options.onExit);
+
+        const client: CodexRpcClient = {
+            pid: opts.pid ?? 4242,
+            startedAt: "2026-12-12T10:00:00.000Z",
+            stderrTail: opts.stderrTail ?? "",
+            async request<T = unknown>(
+                method: string,
+                params?: unknown,
+                reqOpts?: JsonRpcRequestOptions,
+            ): Promise<T> {
+                requests.push({ method, params, opts: reqOpts });
+                return (await onRequest(method, params, reqOpts)) as T;
+            },
+            async notify(method: string, params?: unknown): Promise<void> {
+                notifications.push({ method, params });
+            },
+            async close(closeOpts?: { force?: boolean }): Promise<void> {
+                closeCalls.push(closeOpts ?? {});
+                if (opts.closeError) {
+                    throw opts.closeError;
+                }
+            },
+            onExit(cb) {
+                exitCbs.add(cb);
+                return () => exitCbs.delete(cb);
+            },
+            hasPendingSignals: () => false,
+            waitForPendingSignals: async () => {},
+            captureDescendants: async () => {
+                captureCount += 1;
+            },
+        };
+
+        harness = {
+            client,
+            spawnOptions: options,
+            requests,
+            notifications,
+            closeCalls,
+            captureDescendantsCalls: () => captureCount,
+            serverRequestReplies,
+            emitNotification(method, params) {
+                options.onNotification?.(method, params);
+            },
+            sendServerRequest(id, method, params) {
+                let settled = false;
+                const responder: JsonRpcServerRequestResponder = {
+                    get settled() {
+                        return settled;
+                    },
+                    async respond(result: unknown) {
+                        if (settled) return;
+                        settled = true;
+                        serverRequestReplies.push({ id, kind: "result", result });
+                    },
+                    async reject(code: number, message: string, data?: unknown) {
+                        if (settled) return;
+                        settled = true;
+                        serverRequestReplies.push({ id, kind: "error", code, message, data });
+                    },
+                };
+                const req: JsonRpcServerRequest = { id, method, params };
+                void options.onServerRequest?.(req, responder);
+            },
+            triggerProcessExit(code) {
+                options.onProcessExit?.(code);
+            },
+            triggerExit(info) {
+                for (const cb of exitCbs) cb(info);
+            },
+        };
+
+        return client;
+    };
+
+    return {
+        createRpcClient,
+        getHarness: () => {
+            if (!harness) throw new Error("RPC client was not created");
+            return harness;
+        },
+    };
+}
+
+function makeStartCtx(overrides: Partial<SdkDriverStartContext> = {}): SdkDriverStartContext {
+    return {
+        sessionId: "sess-1",
+        agentType: "codex",
+        cwd: "/repo/project",
+        env: {
+            TASKFLOW_API_URL: "http://127.0.0.1:4123",
+            TASKFLOW_API_TOKEN: "scoped-sdk-agent-token",
+            TASKFLOW_SESSION_ID: "sess-1",
+        },
+        agentOptions: {
+            type: "codex",
+            model: "gpt-6.2",
+            reasoningEffort: "high",
+            sandbox: "workspace-write",
+            approvalPolicy: "on-request",
+        },
+        accountHomeDir: "/Users/test/.codex-work",
+        systemPrompt: "Follow Taskflow instructions.",
+        skillPath: "/tmp/skill.md",
+        ...overrides,
+    };
+}
+
+function makeCallbacks() {
+    const events: SdkStreamEvent[] = [];
+    const nativeSessionIds: string[] = [];
+    const childPids: Array<{ pid: number; startedAt?: string }> = [];
+    let processExitCount = 0;
+    const exits: Array<{ exitCode: number; error?: string }> = [];
+
+    const callbacks: SdkDriverCallbacks = {
+        onEvent: (event) => events.push(event),
+        onNativeSessionId: (id) => nativeSessionIds.push(id),
+        onChildPid: (pid, startedAt) => childPids.push({ pid, startedAt }),
+        onProcessExit: () => {
+            processExitCount += 1;
+        },
+        onExit: (exitCode, error) => exits.push({ exitCode, error }),
+    };
+
+    return {
+        callbacks,
+        events,
+        nativeSessionIds,
+        childPids,
+        getProcessExitCount: () => processExitCount,
+        exits,
+    };
+}
+
+function lastOpenedRequest(events: SdkStreamEvent[]) {
+    for (let i = events.length - 1; i >= 0; i -= 1) {
+        const evt = events[i];
+        if (evt.type === "request.opened") return evt.request;
+    }
+    throw new Error("Expected a request.opened event");
+}
+
+describe("CodexAppServerDriver schema fixture & pure helpers", () => {
+    test("codex-schemas.json carries generating CLI version metadata and validator rejects invalid shapes", () => {
+        expect(codexSchemasFixture.metadata.codexVersion).toMatch(/^codex-cli\s+\d+\.\d+\.\d+/);
+        expect(codexSchemasFixture.metadata.command).toBe(
+            "codex app-server generate-json-schema --experimental",
+        );
+
+        // Negative checks ensuring our schema validator catches real mismatches.
+        expect(
+            validateAgainstSchema(
+                { decision: "allow_once" },
+                codexSchemasFixture.schemas["item/commandExecution/requestApproval"].response,
+            ).length,
+        ).toBeGreaterThan(0);
+
+        expect(
+            validateAgainstSchema(
+                { answers: { q1: "plain-string-not-wrapped" } },
+                codexSchemasFixture.schemas["item/tool/requestUserInput"].response,
+            ).length,
+        ).toBeGreaterThan(0);
+
+        expect(
+            validateAgainstSchema(
+                { threadId: "t1", input: [{ type: "text", text: "hi" }], effort: "" },
+                codexSchemasFixture.schemas["turn/start"],
+            ).length,
+        ).toBeGreaterThan(0);
+
+        expect(
+            validateAgainstSchema(
+                {
+                    threadId: "t1",
+                    input: [{ type: "text", text: "hi" }],
+                    sandboxPolicy: { type: "workspace-write" },
+                },
+                codexSchemasFixture.schemas["turn/start"],
+            ).length,
+        ).toBeGreaterThan(0);
+    });
+
+    test("codexApprovalsReviewer returns 'user' only for interactive policies without bypass", () => {
+        expect(codexApprovalsReviewer({ approvalPolicy: "on-request" })).toBe("user");
+        expect(codexApprovalsReviewer({ approvalPolicy: "untrusted" })).toBe("user");
+        expect(codexApprovalsReviewer({ approvalPolicy: "never" })).toBeUndefined();
+        expect(
+            codexApprovalsReviewer({
+                approvalPolicy: "on-request",
+                dangerouslyBypassApprovalsAndSandbox: true,
+            }),
+        ).toBeUndefined();
+        expect(codexApprovalsReviewer({})).toBeUndefined();
+    });
+
+    test("separate response encoders produce schema-valid payloads", () => {
+        const cmdSchema =
+            codexSchemasFixture.schemas["item/commandExecution/requestApproval"].response;
+        const fileSchema = codexSchemasFixture.schemas["item/fileChange/requestApproval"].response;
+        const permSchema = codexSchemasFixture.schemas["item/permissions/requestApproval"].response;
+        const userInputSchema = codexSchemasFixture.schemas["item/tool/requestUserInput"].response;
+
+        for (const decision of ["allow_once", "allow_session", "deny"] as const) {
+            assertValidSchema(
+                encodeCodexCommandApprovalResponse(decision),
+                cmdSchema,
+                `command ${decision}`,
+            );
+            assertValidSchema(
+                encodeCodexFileChangeApprovalResponse(decision),
+                fileSchema,
+                `fileChange ${decision}`,
+            );
+            assertValidSchema(
+                encodeCodexPermissionsApprovalResponse(decision, {
+                    fileSystem: { read: ["/tmp"], write: ["/repo"] },
+                    network: { enabled: true },
+                }),
+                permSchema,
+                `permissions ${decision}`,
+            );
+        }
+
+        expect(
+            encodeCodexPermissionsApprovalResponse("allow_once", { network: { enabled: true } }),
+        ).toEqual({
+            permissions: { network: { enabled: true } },
+            scope: "turn",
+        });
+        expect(
+            encodeCodexPermissionsApprovalResponse("allow_session", {
+                network: { enabled: true },
+                ignoredField: "must-strip",
+            }),
+        ).toEqual({
+            permissions: { network: { enabled: true } },
+            scope: "session",
+        });
+        expect(
+            encodeCodexPermissionsApprovalResponse("deny", { network: { enabled: true } }),
+        ).toEqual({ permissions: {} });
+
+        const encodedUserInput = encodeCodexUserInputResponse({ q1: "Option A", q2: ["x", "y"] }, [
+            "q1",
+            "q2",
+            "q3",
+        ]);
+        assertValidSchema(encodedUserInput, userInputSchema, "userInput");
+        expect(encodedUserInput).toEqual({
+            answers: {
+                q1: { answers: ["Option A"] },
+                q2: { answers: ["x", "y"] },
+                q3: { answers: [] },
+            },
+        });
+
+        expect(sandboxModeToSandboxPolicy("read-only")).toEqual({ type: "readOnly" });
+        expect(sandboxModeToSandboxPolicy("workspace-write")).toEqual({ type: "workspaceWrite" });
+        expect(sandboxModeToSandboxPolicy("danger-full-access")).toEqual({
+            type: "dangerFullAccess",
+        });
+    });
+});
+
+describe("CodexAppServerDriver lifecycle, streaming, approvals & config", () => {
+    test("performs initialize -> initialized -> thread/start -> turn/start with streaming deltas and token usage", async () => {
+        const rpcFactory = createFakeRpcFactory((method) => {
+            if (method === "initialize") return { userAgent: "codex/0.177.3" };
+            if (method === "thread/start") {
+                return {
+                    thread: { id: "thr-100" },
+                    model: "gpt-6.2",
+                    cwd: "/repo/project",
+                };
+            }
+            if (method === "turn/start") {
+                return { turn: { id: "turn-1", status: "inProgress", items: [] } };
+            }
+            throw new Error(`Unexpected RPC method: ${method}`);
+        });
+
+        const driver = new CodexAppServerDriver({
+            createRpcClient: rpcFactory.createRpcClient,
+            resolveExecutable: () => "/usr/local/bin/codex",
+            buildPath: () => "/usr/local/bin:/usr/bin",
+            baseEnv: () => ({ HOME: "/Users/test", ELECTRON_RUN_AS_NODE: "1" }),
+            clientVersion: "1.2.3",
+        });
+
+        const cb = makeCallbacks();
+        const handle = await driver.start(makeStartCtx(), cb.callbacks);
+        const h = rpcFactory.getHarness();
+
+        // Spawn args, omitted JSON-RPC header, and environment isolation.
+        expect(h.spawnOptions.argv).toEqual([
+            "/usr/local/bin/codex",
+            "app-server",
+            "-c",
+            "thread_unload_delay_secs=0",
+        ]);
+        expect(h.spawnOptions.includeJsonRpcHeader).toBe(false);
+        expect(h.spawnOptions.env?.CODEX_HOME).toBe("/Users/test/.codex-work");
+        expect(h.spawnOptions.env?.HOME).toBe("/Users/test");
+        expect(h.spawnOptions.env?.TASKFLOW_API_TOKEN).toBe("scoped-sdk-agent-token");
+        expect(h.spawnOptions.env?.ELECTRON_RUN_AS_NODE).toBeUndefined();
+        expect(cb.nativeSessionIds).toEqual(["thr-100"]);
+        expect(cb.childPids[0]?.pid).toBe(4242);
+
+        // Validate initialize, initialized, and thread/start against real Codex schemas.
+        expect(h.requests[0]?.method).toBe("initialize");
+        assertValidSchema(
+            h.requests[0]?.params,
+            codexSchemasFixture.schemas.initialize,
+            "initialize",
+        );
+        expect(h.requests[0]?.params).toEqual({
+            clientInfo: { name: "taskflow", version: "1.2.3" },
+            capabilities: { experimentalApi: true, requiredHumanApproval: true },
+        });
+        expect(h.notifications).toEqual([{ method: "initialized", params: undefined }]);
+
+        expect(h.requests[1]?.method).toBe("thread/start");
+        assertValidSchema(
+            h.requests[1]?.params,
+            codexSchemasFixture.schemas["thread/start"],
+            "thread/start",
+        );
+        expect(h.requests[1]?.params).toEqual({
+            cwd: "/repo/project",
+            model: "gpt-6.2",
+            sandbox: "workspace-write",
+            approvalPolicy: "on-request",
+            approvalsReviewer: "user",
+            developerInstructions: "Follow Taskflow instructions.",
+            config: {
+                "shell_environment_policy.set.TASKFLOW_API_TOKEN": "scoped-sdk-agent-token",
+            },
+        });
+        expect(h.spawnOptions.argv.join(" ")).not.toContain("scoped-sdk-agent-token");
+
+        // Send a prompt and validate turn/start against schema.
+        await handle.sendPrompt("Fix the build");
+        expect(h.requests[2]?.method).toBe("turn/start");
+        assertValidSchema(
+            h.requests[2]?.params,
+            codexSchemasFixture.schemas["turn/start"],
+            "turn/start",
+        );
+        expect(h.requests[2]?.params).toEqual({
+            threadId: "thr-100",
+            input: [{ type: "text", text: "Fix the build" }],
+            model: "gpt-6.2",
+            effort: "high",
+            approvalPolicy: "on-request",
+            approvalsReviewer: "user",
+            sandboxPolicy: { type: "workspaceWrite" },
+        });
+
+        // Stream notifications: reasoning, command execution, file change, plan, todo, assistant, token usage, turn completed.
+        h.emitNotification("turn/started", {
+            threadId: "thr-100",
+            turn: { id: "turn-1", status: "inProgress", items: [], startedAt: 1700000000 },
+        });
+        h.emitNotification("item/started", {
+            threadId: "thr-100",
+            turnId: "turn-1",
+            startedAtMs: 1700000001000,
+            item: { type: "reasoning", id: "r-1", summary: [], content: [] },
+        });
+        h.emitNotification("item/reasoning/summaryTextDelta", {
+            threadId: "thr-100",
+            turnId: "turn-1",
+            itemId: "r-1",
+            summaryIndex: 0,
+            delta: "Checking logs",
+        });
+        h.emitNotification("item/reasoning/summaryPartAdded", {
+            threadId: "thr-100",
+            turnId: "turn-1",
+            itemId: "r-1",
+            summaryIndex: 1,
+        });
+        h.emitNotification("item/reasoning/textDelta", {
+            threadId: "thr-100",
+            turnId: "turn-1",
+            itemId: "r-1",
+            contentIndex: 0,
+            delta: "Found syntax error",
+        });
+        h.emitNotification("item/completed", {
+            threadId: "thr-100",
+            turnId: "turn-1",
+            completedAtMs: 1700000002000,
+            item: { type: "reasoning", id: "r-1", summary: [], content: [] },
+        });
+
+        h.emitNotification("item/started", {
+            threadId: "thr-100",
+            turnId: "turn-1",
+            startedAtMs: 1700000002100,
+            item: {
+                type: "commandExecution",
+                id: "cmd-1",
+                command: "bun test",
+                cwd: "/repo/project",
+                commandActions: [],
+                status: "inProgress",
+            },
+        });
+        h.emitNotification("item/commandExecution/outputDelta", {
+            threadId: "thr-100",
+            turnId: "turn-1",
+            itemId: "cmd-1",
+            delta: "1 pass\n",
+        });
+        h.emitNotification("item/completed", {
+            threadId: "thr-100",
+            turnId: "turn-1",
+            completedAtMs: 1700000002500,
+            item: {
+                type: "commandExecution",
+                id: "cmd-1",
+                command: "bun test",
+                cwd: "/repo/project",
+                commandActions: [],
+                status: "completed",
+                aggregatedOutput: "1 pass\n",
+                exitCode: 0,
+            },
+        });
+
+        h.emitNotification("item/completed", {
+            threadId: "thr-100",
+            turnId: "turn-1",
+            completedAtMs: 1700000002800,
+            item: {
+                type: "fileChange",
+                id: "fc-1",
+                status: "completed",
+                changes: [
+                    {
+                        path: "src/index.ts",
+                        kind: { type: "update", move_path: null },
+                        diff: "-const a = 1;\n+const a = 2;\n+const b = 3;",
+                    },
+                ],
+            },
+        });
+
+        h.emitNotification("turn/plan/updated", {
+            threadId: "thr-100",
+            turnId: "turn-1",
+            explanation: null,
+            plan: [
+                { step: "Inspect failure", status: "completed" },
+                { step: "Patch code", status: "inProgress" },
+            ],
+        });
+
+        h.emitNotification("item/plan/delta", {
+            threadId: "thr-100",
+            turnId: "turn-1",
+            itemId: "plan-item-1",
+            delta: "# Proposed plan\n1. Fix bug",
+        });
+
+        h.emitNotification("item/agentMessage/delta", {
+            threadId: "thr-100",
+            turnId: "turn-1",
+            itemId: "msg-1",
+            delta: "Build is ",
+        });
+        h.emitNotification("item/agentMessage/delta", {
+            threadId: "thr-100",
+            turnId: "turn-1",
+            itemId: "msg-1",
+            delta: "fixed.",
+        });
+        h.emitNotification("item/completed", {
+            threadId: "thr-100",
+            turnId: "turn-1",
+            completedAtMs: 1700000003000,
+            item: { type: "agentMessage", id: "msg-1", text: "Build is fixed." },
+        });
+
+        h.emitNotification("thread/tokenUsage/updated", {
+            threadId: "thr-100",
+            turnId: "turn-1",
+            tokenUsage: {
+                total: {
+                    inputTokens: 1200,
+                    cachedInputTokens: 300,
+                    cacheWriteInputTokens: 50,
+                    outputTokens: 450,
+                    reasoningOutputTokens: 100,
+                    totalTokens: 1650,
+                },
+                last: {
+                    inputTokens: 1200,
+                    cachedInputTokens: 300,
+                    cacheWriteInputTokens: 50,
+                    outputTokens: 450,
+                    reasoningOutputTokens: 100,
+                    totalTokens: 1650,
+                },
+                modelContextWindow: 200000,
+            },
+        });
+
+        h.emitNotification("turn/completed", {
+            threadId: "thr-100",
+            turn: { id: "turn-1", status: "completed", items: [], completedAt: 1700000004 },
+        });
+
+        // Verify reasoning completed preserves accumulated streamed text when completed payload arrays are empty.
+        const completedReasoning = cb.events.find(
+            (e) => e.type === "item.upsert" && e.item.kind === "reasoning" && !e.item.streaming,
+        );
+        expect(completedReasoning).toMatchObject({
+            type: "item.upsert",
+            item: {
+                id: "r-1",
+                kind: "reasoning",
+                text: "Checking logs\n\nFound syntax error",
+                streaming: false,
+            },
+        });
+
+        // Verify command output delta + completion.
+        expect(cb.events).toContainEqual({
+            type: "item.delta",
+            turnId: "turn-1",
+            itemId: "cmd-1",
+            field: "output",
+            delta: "1 pass\n",
+        });
+
+        // Verify file change additions/deletions.
+        const fileChange = cb.events.find(
+            (e) => e.type === "item.upsert" && e.item.kind === "file_change",
+        );
+        expect(fileChange).toMatchObject({
+            type: "item.upsert",
+            item: {
+                path: "src/index.ts",
+                operation: "edit",
+                additions: 2,
+                deletions: 1,
+                status: "completed",
+            },
+        });
+
+        // Verify todo list & plan delta.
+        const todoUpsert = cb.events.find(
+            (e) => e.type === "item.upsert" && e.item.kind === "todo_list",
+        );
+        expect(todoUpsert).toMatchObject({
+            type: "item.upsert",
+            item: {
+                kind: "todo_list",
+                items: [
+                    { text: "Inspect failure", status: "completed" },
+                    { text: "Patch code", status: "in_progress" },
+                ],
+            },
+        });
+        expect(cb.events).toContainEqual({
+            type: "item.delta",
+            turnId: "turn-1",
+            itemId: "plan-item-1",
+            field: "markdown",
+            delta: "# Proposed plan\n1. Fix bug",
+        });
+
+        // Verify usage & turn completion.
+        expect(cb.events).toContainEqual({
+            type: "session.usage",
+            usage: {
+                inputTokens: 1200,
+                outputTokens: 450,
+                cacheReadTokens: 300,
+                cacheWriteTokens: 50,
+            },
+        });
+        expect(cb.events.find((e) => e.type === "turn.completed")).toMatchObject({
+            type: "turn.completed",
+            turnId: "turn-1",
+            status: "completed",
+        });
+
+        await handle.close();
+        expect(h.closeCalls.length).toBe(1);
+    });
+
+    test("handles all 4 interactive server requests with schema-validated encoders plus serverRequest/resolved", async () => {
+        const rpcFactory = createFakeRpcFactory((method) => {
+            if (method === "initialize") return {};
+            if (method === "thread/start") return { thread: { id: "thr-200" } };
+            return {};
+        });
+
+        const driver = new CodexAppServerDriver({
+            createRpcClient: rpcFactory.createRpcClient,
+            resolveExecutable: () => "/usr/local/bin/codex",
+            buildPath: () => "/usr/local/bin",
+        });
+
+        const cb = makeCallbacks();
+        const handle = await driver.start(makeStartCtx(), cb.callbacks);
+        const h = rpcFactory.getHarness();
+
+        // 1. Command execution approval (allow_session -> acceptForSession)
+        h.sendServerRequest(10, "item/commandExecution/requestApproval", {
+            threadId: "thr-200",
+            turnId: "turn-1",
+            itemId: "cmd-1",
+            startedAtMs: 1700000000000,
+            command: "rm -rf build",
+            reason: "Clean build directory",
+        });
+        const cmdReqId = lastOpenedRequest(cb.events).requestId;
+        expect(cmdReqId).not.toBe("10");
+        await handle.respondRequest({ requestId: cmdReqId, decision: "allow_session" });
+
+        // 2. File change approval (deny -> decline)
+        h.sendServerRequest(11, "item/fileChange/requestApproval", {
+            threadId: "thr-200",
+            turnId: "turn-1",
+            itemId: "fc-1",
+            startedAtMs: 1700000000100,
+            grantRoot: "/repo/outside",
+            reason: "Write outside workspace",
+        });
+        const fcReqId = lastOpenedRequest(cb.events).requestId;
+        await handle.respondRequest({ requestId: fcReqId, decision: "deny" });
+
+        // 3. Permissions grant approval (allow_once -> { permissions, scope: "turn" })
+        const requestedPerms = {
+            fileSystem: { read: ["/etc/hosts"], write: ["/tmp/out"] },
+            network: { enabled: true },
+        };
+        h.sendServerRequest(12, "item/permissions/requestApproval", {
+            threadId: "thr-200",
+            turnId: "turn-1",
+            itemId: "perm-1",
+            startedAtMs: 1700000000200,
+            cwd: "/repo/project",
+            permissions: requestedPerms,
+            reason: "Needs network access",
+        });
+        const permReqId = lastOpenedRequest(cb.events).requestId;
+        await handle.respondRequest({ requestId: permReqId, decision: "allow_once" });
+
+        // 4. User input request ({ answers: { [qId]: { answers: [...] } } })
+        h.sendServerRequest("req-ui-1", "item/tool/requestUserInput", {
+            threadId: "thr-200",
+            turnId: "turn-1",
+            itemId: "ui-1",
+            isBlocking: true,
+            questions: [
+                {
+                    id: "target_env",
+                    header: "Environment",
+                    question: "Which target?",
+                    options: [
+                        { label: "Staging", description: "Staging env" },
+                        { label: "Prod", description: "Production env" },
+                    ],
+                },
+            ],
+        });
+        const uiReqId = lastOpenedRequest(cb.events).requestId;
+        await handle.respondRequest({
+            requestId: uiReqId,
+            answers: { target_env: "Staging" },
+        });
+
+        // 5. Server-resolved request via serverRequest/resolved notification
+        h.sendServerRequest(14, "item/commandExecution/requestApproval", {
+            threadId: "thr-200",
+            turnId: "turn-1",
+            itemId: "cmd-2",
+            startedAtMs: 1700000000500,
+            command: "echo hi",
+        });
+        const resolvedReqId = lastOpenedRequest(cb.events).requestId;
+        const resolvedNotif = { threadId: "thr-200", requestId: 14 };
+        assertValidSchema(
+            resolvedNotif,
+            codexSchemasFixture.schemas["serverRequest/resolved"],
+            "serverRequest/resolved",
+        );
+        h.emitNotification("serverRequest/resolved", resolvedNotif);
+        await expectRejects(
+            handle.respondRequest({ requestId: resolvedReqId, decision: "allow_once" }),
+            `Pending Codex request not found: ${resolvedReqId}`,
+        );
+
+        // 6. Unsupported server request gets JSON-RPC -32601 error
+        h.sendServerRequest(15, "item/tool/call", { threadId: "thr-200", callId: "c1" });
+
+        // Validate every reply against authoritative Codex schemas.
+        expect(h.serverRequestReplies[0]).toEqual({
+            id: 10,
+            kind: "result",
+            result: { decision: "acceptForSession" },
+        });
+        assertValidSchema(
+            (h.serverRequestReplies[0] as { result: unknown }).result,
+            codexSchemasFixture.schemas["item/commandExecution/requestApproval"].response,
+            "command reply",
+        );
+
+        expect(h.serverRequestReplies[1]).toEqual({
+            id: 11,
+            kind: "result",
+            result: { decision: "decline" },
+        });
+        assertValidSchema(
+            (h.serverRequestReplies[1] as { result: unknown }).result,
+            codexSchemasFixture.schemas["item/fileChange/requestApproval"].response,
+            "fileChange reply",
+        );
+
+        expect(h.serverRequestReplies[2]).toEqual({
+            id: 12,
+            kind: "result",
+            result: { permissions: requestedPerms, scope: "turn" },
+        });
+        assertValidSchema(
+            (h.serverRequestReplies[2] as { result: unknown }).result,
+            codexSchemasFixture.schemas["item/permissions/requestApproval"].response,
+            "permissions reply",
+        );
+
+        expect(h.serverRequestReplies[3]).toEqual({
+            id: "req-ui-1",
+            kind: "result",
+            result: { answers: { target_env: { answers: ["Staging"] } } },
+        });
+        assertValidSchema(
+            (h.serverRequestReplies[3] as { result: unknown }).result,
+            codexSchemasFixture.schemas["item/tool/requestUserInput"].response,
+            "userInput reply",
+        );
+
+        expect(h.serverRequestReplies[4]).toMatchObject({
+            id: 15,
+            kind: "error",
+            code: -32601,
+        });
+
+        expect(cb.events).toContainEqual({
+            type: "request.resolved",
+            requestId: resolvedReqId,
+        });
+
+        await handle.close();
+    });
+
+    test("applies CODEX_HOME, approvalsReviewer, and launch policy identically on thread/resume (with auto-unarchive) and turn/start", async () => {
+        let resumeAttempts = 0;
+        const rpcFactory = createFakeRpcFactory((method) => {
+            if (method === "initialize") return {};
+            if (method === "thread/resume") {
+                resumeAttempts += 1;
+                if (resumeAttempts === 1) {
+                    throw new JsonRpcError(-32004, "Thread is archived", { archived: true });
+                }
+                return { thread: { id: "thr-archived-1" } };
+            }
+            if (method === "thread/unarchive") return {};
+            if (method === "turn/start") {
+                return { turn: { id: "turn-resumed", status: "inProgress", items: [] } };
+            }
+            throw new Error(`Unexpected RPC method: ${method}`);
+        });
+
+        const driver = new CodexAppServerDriver({
+            createRpcClient: rpcFactory.createRpcClient,
+            resolveExecutable: () => "/usr/local/bin/codex",
+            buildPath: () => "/usr/local/bin",
+        });
+
+        const cb = makeCallbacks();
+        const handle = await driver.start(
+            makeStartCtx({
+                resumeNativeSessionId: "thr-archived-1",
+                accountHomeDir: "/Users/test/.codex-alt",
+                agentOptions: {
+                    type: "codex",
+                    model: "gpt-6.2",
+                    reasoningEffort: "medium",
+                    sandbox: "read-only",
+                    approvalPolicy: "untrusted",
+                },
+            }),
+            cb.callbacks,
+        );
+
+        const h = rpcFactory.getHarness();
+        expect(h.spawnOptions.env?.CODEX_HOME).toBe("/Users/test/.codex-alt");
+
+        expect(h.requests.map((r) => r.method)).toEqual([
+            "initialize",
+            "thread/resume",
+            "thread/unarchive",
+            "thread/resume",
+        ]);
+        assertValidSchema(
+            h.requests[1]?.params,
+            codexSchemasFixture.schemas["thread/resume"],
+            "thread/resume",
+        );
+        assertValidSchema(
+            h.requests[2]?.params,
+            codexSchemasFixture.schemas["thread/unarchive"],
+            "thread/unarchive",
+        );
+        expect(h.requests[1]?.params).toEqual({
+            threadId: "thr-archived-1",
+            cwd: "/repo/project",
+            excludeTurns: true,
+            model: "gpt-6.2",
+            sandbox: "read-only",
+            approvalPolicy: "untrusted",
+            approvalsReviewer: "user",
+            developerInstructions: "Follow Taskflow instructions.",
+            config: {
+                "shell_environment_policy.set.TASKFLOW_API_TOKEN": "scoped-sdk-agent-token",
+            },
+        });
+
+        await handle.sendPrompt("Continue");
+        assertValidSchema(
+            h.requests[4]?.params,
+            codexSchemasFixture.schemas["turn/start"],
+            "resumed turn/start",
+        );
+        expect(h.requests[4]?.params).toEqual({
+            threadId: "thr-archived-1",
+            input: [{ type: "text", text: "Continue" }],
+            model: "gpt-6.2",
+            effort: "medium",
+            approvalPolicy: "untrusted",
+            approvalsReviewer: "user",
+            sandboxPolicy: { type: "readOnly" },
+        });
+
+        await handle.close();
+    });
+
+    test("dangerouslyBypassApprovalsAndSandbox omits approvalsReviewer and applies danger-full-access/never across lifecycle", async () => {
+        const rpcFactory = createFakeRpcFactory((method) => {
+            if (method === "initialize") return {};
+            if (method === "thread/start") return { thread: { id: "thr-yolo" } };
+            if (method === "turn/start")
+                return { turn: { id: "turn-yolo", status: "inProgress", items: [] } };
+            return {};
+        });
+
+        const driver = new CodexAppServerDriver({
+            createRpcClient: rpcFactory.createRpcClient,
+            resolveExecutable: () => "/usr/local/bin/codex",
+            buildPath: () => "/usr/local/bin",
+        });
+
+        const cb = makeCallbacks();
+        const handle = await driver.start(
+            makeStartCtx({
+                agentOptions: {
+                    type: "codex",
+                    sandbox: "workspace-write",
+                    approvalPolicy: "on-request",
+                    dangerouslyBypassApprovalsAndSandbox: true,
+                },
+            }),
+            cb.callbacks,
+        );
+
+        await handle.sendPrompt("Run freely");
+        const h = rpcFactory.getHarness();
+
+        expect(h.requests[1]?.params).toEqual({
+            cwd: "/repo/project",
+            sandbox: "danger-full-access",
+            approvalPolicy: "never",
+            developerInstructions: "Follow Taskflow instructions.",
+            config: {
+                "shell_environment_policy.set.TASKFLOW_API_TOKEN": "scoped-sdk-agent-token",
+            },
+        });
+        expect(h.requests[2]?.params).toEqual({
+            threadId: "thr-yolo",
+            input: [{ type: "text", text: "Run freely" }],
+            approvalPolicy: "never",
+            sandboxPolicy: { type: "dangerFullAccess" },
+        });
+        assertValidSchema(
+            h.requests[1]?.params,
+            codexSchemasFixture.schemas["thread/start"],
+            "yolo thread/start",
+        );
+        assertValidSchema(
+            h.requests[2]?.params,
+            codexSchemasFixture.schemas["turn/start"],
+            "yolo turn/start",
+        );
+
+        await handle.close();
+    });
+
+    test("setConfig updates reach next turn/start, emit session.config, and reject invalid patches atomically", async () => {
+        const rpcFactory = createFakeRpcFactory((method) => {
+            if (method === "initialize") return {};
+            if (method === "thread/start") return { thread: { id: "thr-cfg" } };
+            if (method === "turn/start")
+                return { turn: { id: "turn-cfg", status: "inProgress", items: [] } };
+            return {};
+        });
+
+        const driver = new CodexAppServerDriver({
+            createRpcClient: rpcFactory.createRpcClient,
+            resolveExecutable: () => "/usr/local/bin/codex",
+            buildPath: () => "/usr/local/bin",
+        });
+
+        const cb = makeCallbacks();
+        const handle = await driver.start(makeStartCtx(), cb.callbacks);
+        const h = rpcFactory.getHarness();
+
+        // Invalid patch must reject atomically without mutating model.
+        await expectRejects(
+            handle.setConfig?.({ model: "gpt-6.2-sol", sandbox: "bogus-sandbox" }) ??
+                Promise.resolve(),
+            "Unsupported Codex sandbox mode",
+        );
+
+        // Valid live update changes model, effort, approvalPolicy, and sandbox.
+        await handle.setConfig?.({
+            model: "gpt-6.2-sol",
+            effort: "xhigh",
+            approvalPolicy: "never",
+            sandbox: "read-only",
+        });
+
+        expect(cb.events[cb.events.length - 1]).toEqual({
+            type: "session.config",
+            config: {
+                model: "gpt-6.2-sol",
+                effort: "xhigh",
+                approvalPolicy: "never",
+                sandbox: "read-only",
+            },
+        });
+
+        await handle.sendPrompt("Next turn");
+        const turnReq = h.requests[h.requests.length - 1];
+        assertValidSchema(
+            turnReq?.params,
+            codexSchemasFixture.schemas["turn/start"],
+            "updated turn/start",
+        );
+        expect(turnReq?.params).toEqual({
+            threadId: "thr-cfg",
+            input: [{ type: "text", text: "Next turn" }],
+            model: "gpt-6.2-sol",
+            effort: "xhigh",
+            approvalPolicy: "never",
+            sandboxPolicy: { type: "readOnly" },
+        });
+
+        // Finish turn, then reset model & effort back to thread defaults and switch back to interactive approval policy.
+        h.emitNotification("turn/completed", {
+            threadId: "thr-cfg",
+            turn: { id: "turn-cfg", status: "completed", items: [] },
+        });
+
+        await handle.setConfig?.({
+            model: "",
+            effort: "",
+            approvalPolicy: "on-request",
+        });
+        expect(cb.events[cb.events.length - 1]).toEqual({
+            type: "session.config",
+            config: {
+                model: "gpt-6.2",
+                effort: "high",
+                approvalPolicy: "on-request",
+                sandbox: "read-only",
+            },
+        });
+
+        await handle.sendPrompt("Third turn");
+        const turnReq2 = h.requests[h.requests.length - 1];
+        assertValidSchema(
+            turnReq2?.params,
+            codexSchemasFixture.schemas["turn/start"],
+            "restored default turn/start",
+        );
+        expect(turnReq2?.params).toEqual({
+            threadId: "thr-cfg",
+            input: [{ type: "text", text: "Third turn" }],
+            model: "gpt-6.2",
+            effort: "high",
+            approvalPolicy: "on-request",
+            approvalsReviewer: "user",
+            sandboxPolicy: { type: "readOnly" },
+        });
+
+        await handle.close();
+    });
+
+    test("supports graceful turn/interrupt with 10s timeout, force: true cleanup, and unexpected exit handling", async () => {
+        const rpcFactory = createFakeRpcFactory((method) => {
+            if (method === "initialize") return {};
+            if (method === "thread/start") return { thread: { id: "thr-int" } };
+            if (method === "turn/start") {
+                return { turn: { id: "turn-int-1", status: "inProgress", items: [] } };
+            }
+            if (method === "turn/interrupt") return {};
+            throw new Error(`Unexpected method: ${method}`);
+        });
+
+        const driver = new CodexAppServerDriver({
+            createRpcClient: rpcFactory.createRpcClient,
+            resolveExecutable: () => "/usr/local/bin/codex",
+            buildPath: () => "/usr/local/bin",
+        });
+
+        const cb = makeCallbacks();
+        const handle = await driver.start(makeStartCtx(), cb.callbacks);
+        const h = rpcFactory.getHarness();
+
+        await handle.sendPrompt("Long task");
+        await handle.interrupt();
+
+        const interruptCall = h.requests.find((r) => r.method === "turn/interrupt");
+        expect(interruptCall).toBeDefined();
+        assertValidSchema(
+            interruptCall?.params,
+            codexSchemasFixture.schemas["turn/interrupt"],
+            "turn/interrupt",
+        );
+        expect(interruptCall?.params).toEqual({
+            threadId: "thr-int",
+            turnId: "turn-int-1",
+        });
+        expect(interruptCall?.opts?.timeoutMs).toBe(10_000);
+
+        // Now force interrupt kills the process via rpc.close({ force: true }) and settles turn as interrupted.
+        await handle.interrupt({ force: true });
+        expect(h.closeCalls).toEqual([{ force: true }]);
+        expect(cb.getProcessExitCount()).toBe(1);
+        expect(cb.exits).toEqual([{ exitCode: 0, error: undefined }]);
+        expect(cb.events.find((e) => e.type === "turn.completed")).toMatchObject({
+            type: "turn.completed",
+            turnId: "turn-int-1",
+            status: "interrupted",
+        });
+    });
+
+    test("propagates unexpected process crash via onProcessExit, settles open turn as failed, and invokes onExit", async () => {
+        const rpcFactory = createFakeRpcFactory((method) => {
+            if (method === "initialize") return {};
+            if (method === "thread/start") return { thread: { id: "thr-crash" } };
+            if (method === "turn/start") {
+                return { turn: { id: "turn-crash", status: "inProgress", items: [] } };
+            }
+            return {};
+        });
+
+        const driver = new CodexAppServerDriver({
+            createRpcClient: rpcFactory.createRpcClient,
+            resolveExecutable: () => "/usr/local/bin/codex",
+            buildPath: () => "/usr/local/bin",
+        });
+
+        const cb = makeCallbacks();
+        const handle = await driver.start(makeStartCtx(), cb.callbacks);
+        const h = rpcFactory.getHarness();
+
+        await handle.sendPrompt("Trigger crash");
+        h.triggerProcessExit(139);
+        h.triggerExit({
+            exitCode: 139,
+            stderrTail: "segfault",
+            error: "exited with code 139\nsegfault",
+        });
+
+        expect(cb.getProcessExitCount()).toBe(1);
+        expect(cb.exits).toEqual([{ exitCode: 139, error: "exited with code 139\nsegfault" }]);
+        expect(cb.events.find((e) => e.type === "turn.completed")).toMatchObject({
+            type: "turn.completed",
+            turnId: "turn-crash",
+            status: "failed",
+            error: "exited with code 139\nsegfault",
+        });
+    });
+
+    test("shows concrete permission grant scope independently of reason and restricts undisplayable scopes to deny", async () => {
+        const rpcFactory = createFakeRpcFactory((method) => {
+            if (method === "initialize") return {};
+            if (method === "thread/start") return { thread: { id: "thr-perm" } };
+            return {};
+        });
+
+        const driver = new CodexAppServerDriver({
+            createRpcClient: rpcFactory.createRpcClient,
+            resolveExecutable: () => "/usr/local/bin/codex",
+            buildPath: () => "/usr/local/bin",
+        });
+
+        const cb = makeCallbacks();
+        const handle = await driver.start(makeStartCtx(), cb.callbacks);
+        const h = rpcFactory.getHarness();
+
+        // Displayable permission profile with reason + paths + network
+        h.sendServerRequest(100, "item/permissions/requestApproval", {
+            threadId: "thr-perm",
+            turnId: "turn-1",
+            itemId: "p-1",
+            startedAtMs: 1700000000000,
+            cwd: "/repo/project",
+            reason: "Fetch package metadata",
+            permissions: {
+                fileSystem: {
+                    read: ["/etc/hosts"],
+                    write: ["/tmp/cache"],
+                    entries: [
+                        {
+                            access: "write",
+                            path: { type: "special", value: { kind: "tmpdir" } },
+                        },
+                    ],
+                },
+                network: { enabled: true },
+            },
+        });
+
+        const opened1 = lastOpenedRequest(cb.events);
+        expect(opened1.kind).toBe("approval");
+        if (opened1.kind === "approval") {
+            expect(opened1.options).toEqual(["allow_once", "allow_session", "deny"]);
+            expect(opened1.filePath).toBeUndefined();
+            expect(opened1.detail).toContain("Fetch package metadata");
+            expect(opened1.detail).toContain("Read: /etc/hosts");
+            expect(opened1.detail).toContain("Write: /tmp/cache");
+            expect(opened1.detail).toContain("Filesystem write: special:tmpdir");
+            expect(opened1.detail).toContain("Network: enabled");
+        }
+
+        // Undisplayable / unknown permission scope must restrict options to ["deny"]
+        h.sendServerRequest(101, "item/permissions/requestApproval", {
+            threadId: "thr-perm",
+            turnId: "turn-1",
+            itemId: "p-2",
+            startedAtMs: 1700000000100,
+            cwd: "/repo/project",
+            reason: "Opaque capability",
+            permissions: {
+                unknownFutureCapability: { allowAll: true },
+            },
+        });
+
+        const opened2 = lastOpenedRequest(cb.events);
+        expect(opened2.kind).toBe("approval");
+        if (opened2.kind === "approval") {
+            expect(opened2.options).toEqual(["deny"]);
+        }
+        await expectRejects(
+            handle.respondRequest({ requestId: opened2.requestId, decision: "allow_once" }),
+            'Invalid decision "allow_once"',
+        );
+        await handle.respondRequest({ requestId: opened2.requestId, decision: "deny" });
+
+        await handle.close();
+    });
+
+    test("preserves streamed assistant text, command output, reasoning, and plan markdown when closing mid-turn", async () => {
+        const rpcFactory = createFakeRpcFactory((method) => {
+            if (method === "initialize") return {};
+            if (method === "thread/start") return { thread: { id: "thr-stream" } };
+            if (method === "turn/start") {
+                return { turn: { id: "turn-s1", status: "inProgress", items: [] } };
+            }
+            return {};
+        });
+
+        const driver = new CodexAppServerDriver({
+            createRpcClient: rpcFactory.createRpcClient,
+            resolveExecutable: () => "/usr/local/bin/codex",
+            buildPath: () => "/usr/local/bin",
+        });
+
+        const cb = makeCallbacks();
+        const handle = await driver.start(makeStartCtx(), cb.callbacks);
+        const h = rpcFactory.getHarness();
+
+        await handle.sendPrompt("Stream and close");
+        h.emitNotification("item/agentMessage/delta", {
+            threadId: "thr-stream",
+            turnId: "turn-s1",
+            itemId: "a-1",
+            delta: "Partial ",
+        });
+        h.emitNotification("item/agentMessage/delta", {
+            threadId: "thr-stream",
+            turnId: "turn-s1",
+            itemId: "a-1",
+            delta: "reply",
+        });
+        h.emitNotification("item/started", {
+            threadId: "thr-stream",
+            turnId: "turn-s1",
+            startedAtMs: 1700000000000,
+            item: {
+                type: "commandExecution",
+                id: "c-1",
+                command: "echo hi",
+                cwd: "/repo/project",
+                commandActions: [],
+                status: "inProgress",
+            },
+        });
+        h.emitNotification("item/commandExecution/outputDelta", {
+            threadId: "thr-stream",
+            turnId: "turn-s1",
+            itemId: "c-1",
+            delta: "line 1\nline 2\n",
+        });
+
+        await handle.close();
+
+        const settledAssistant = [...cb.events]
+            .reverse()
+            .find((e) => e.type === "item.upsert" && e.item.id === "a-1");
+        expect(settledAssistant).toMatchObject({
+            type: "item.upsert",
+            item: {
+                id: "a-1",
+                kind: "assistant_message",
+                text: "Partial reply",
+                streaming: false,
+            },
+        });
+
+        const settledCmd = [...cb.events]
+            .reverse()
+            .find((e) => e.type === "item.upsert" && e.item.id === "c-1");
+        expect(settledCmd).toMatchObject({
+            type: "item.upsert",
+            item: {
+                id: "c-1",
+                kind: "command_execution",
+                output: "line 1\nline 2\n",
+                status: "failed",
+            },
+        });
+    });
+
+    test("preserves thread configured sandbox_workspace_write restrictions across turns and sandbox switches", async () => {
+        const configuredPolicy = {
+            type: "workspaceWrite",
+            writableRoots: ["/repo/project", "/shared/cache"],
+            networkAccess: true,
+            excludeSlashTmp: true,
+            excludeTmpdirEnvVar: true,
+        };
+        const rpcFactory = createFakeRpcFactory((method) => {
+            if (method === "initialize") return {};
+            if (method === "thread/start") {
+                return {
+                    thread: { id: "thr-sbx" },
+                    model: "gpt-6.2",
+                    sandbox: configuredPolicy,
+                };
+            }
+            if (method === "turn/start") {
+                return { turn: { id: `turn-${Math.random()}`, status: "inProgress", items: [] } };
+            }
+            return {};
+        });
+
+        const driver = new CodexAppServerDriver({
+            createRpcClient: rpcFactory.createRpcClient,
+            resolveExecutable: () => "/usr/local/bin/codex",
+            buildPath: () => "/usr/local/bin",
+        });
+
+        const cb = makeCallbacks();
+        const handle = await driver.start(makeStartCtx(), cb.callbacks);
+        const h = rpcFactory.getHarness();
+
+        await handle.sendPrompt("Turn 1");
+        const turn1Params = h.requests[2]?.params as Record<string, unknown>;
+        assertValidSchema(
+            turn1Params,
+            codexSchemasFixture.schemas["turn/start"],
+            "preserved sandbox",
+        );
+        expect(turn1Params.sandboxPolicy).toEqual(configuredPolicy);
+
+        // Complete turn 1, switch to read-only, then back to workspace-write.
+        const turn1Id = (cb.events.find((e) => e.type === "turn.started") as { turnId: string })
+            .turnId;
+        h.emitNotification("turn/completed", {
+            threadId: "thr-sbx",
+            turn: { id: turn1Id, status: "completed", items: [] },
+        });
+
+        await handle.setConfig?.({ sandbox: "read-only" });
+        await handle.sendPrompt("Turn 2");
+        const turn2Params = h.requests[3]?.params as Record<string, unknown>;
+        expect(turn2Params.sandboxPolicy).toEqual({ type: "readOnly" });
+
+        const turn2Id = (
+            [...cb.events].reverse().find((e) => e.type === "turn.started") as { turnId: string }
+        ).turnId;
+        h.emitNotification("turn/completed", {
+            threadId: "thr-sbx",
+            turn: { id: turn2Id, status: "completed", items: [] },
+        });
+
+        await handle.setConfig?.({ sandbox: "workspace-write" });
+        await handle.sendPrompt("Turn 3");
+        const turn3Params = h.requests[4]?.params as Record<string, unknown>;
+        expect(turn3Params.sandboxPolicy).toEqual(configuredPolicy);
+
+        await handle.close();
+    });
+
+    test("rejects clearing effort after explicit turn override when thread default effort is unknown", async () => {
+        const rpcFactory = createFakeRpcFactory((method) => {
+            if (method === "initialize") return {};
+            if (method === "thread/start") {
+                return { thread: { id: "thr-no-eff" }, model: "gpt-6.2", reasoningEffort: null };
+            }
+            if (method === "turn/start") {
+                return { turn: { id: "turn-e1", status: "inProgress", items: [] } };
+            }
+            return {};
+        });
+
+        const driver = new CodexAppServerDriver({
+            createRpcClient: rpcFactory.createRpcClient,
+            resolveExecutable: () => "/usr/local/bin/codex",
+            buildPath: () => "/usr/local/bin",
+        });
+
+        const cb = makeCallbacks();
+        const handle = await driver.start(
+            makeStartCtx({
+                agentOptions: {
+                    type: "codex",
+                    sandbox: "workspace-write",
+                    approvalPolicy: "on-request",
+                },
+            }),
+            cb.callbacks,
+        );
+        const h = rpcFactory.getHarness();
+
+        await handle.setConfig?.({ effort: "xhigh" });
+        await handle.sendPrompt("Run with xhigh");
+        h.emitNotification("turn/completed", {
+            threadId: "thr-no-eff",
+            turn: { id: "turn-e1", status: "completed", items: [] },
+        });
+
+        await expectRejects(
+            handle.setConfig?.({ effort: "" }) ?? Promise.resolve(),
+            "Cannot reset Codex reasoningEffort to default",
+        );
+
+        await handle.close();
+    });
+
+    test("drains queued prompts after a queued turn/start error and preserves cumulative session token totals", async () => {
+        let turnStartCount = 0;
+        const rpcFactory = createFakeRpcFactory((method, params) => {
+            if (method === "initialize") return {};
+            if (method === "thread/start") return { thread: { id: "thr-q" } };
+            if (method === "turn/start") {
+                turnStartCount += 1;
+                if (turnStartCount === 2) {
+                    throw new Error("Transient prompt rejection");
+                }
+                const text = (params as { input: Array<{ text: string }> }).input[0]?.text ?? "";
+                return {
+                    turn: { id: `turn-${turnStartCount}-${text}`, status: "inProgress", items: [] },
+                };
+            }
+            return {};
+        });
+
+        const driver = new CodexAppServerDriver({
+            createRpcClient: rpcFactory.createRpcClient,
+            resolveExecutable: () => "/usr/local/bin/codex",
+            buildPath: () => "/usr/local/bin",
+        });
+
+        const cb = makeCallbacks();
+        const handle = await driver.start(makeStartCtx(), cb.callbacks);
+        const h = rpcFactory.getHarness();
+
+        await handle.sendPrompt("first");
+        await handle.sendPrompt("second-fails");
+        await handle.sendPrompt("third-succeeds");
+
+        // Report cumulative total (200) vs per-turn last (30) before completing turn 1.
+        h.emitNotification("thread/tokenUsage/updated", {
+            threadId: "thr-q",
+            turnId: "turn-1-first",
+            tokenUsage: {
+                total: {
+                    inputTokens: 200,
+                    cachedInputTokens: 50,
+                    outputTokens: 80,
+                    reasoningOutputTokens: 10,
+                    totalTokens: 280,
+                },
+                last: {
+                    inputTokens: 30,
+                    cachedInputTokens: 5,
+                    outputTokens: 12,
+                    reasoningOutputTokens: 2,
+                    totalTokens: 42,
+                },
+                modelContextWindow: 200000,
+            },
+        });
+
+        h.emitNotification("turn/completed", {
+            threadId: "thr-q",
+            turn: { id: "turn-1-first", status: "completed", items: [] },
+        });
+
+        await Bun.sleep(20);
+
+        // Verify session.usage was re-emitted AFTER turn.completed with cumulative totals (200), not last (30).
+        const turn1CompletedIdx = cb.events.findIndex(
+            (e) => e.type === "turn.completed" && e.turnId === "turn-1-first",
+        );
+        expect(turn1CompletedIdx).toBeGreaterThanOrEqual(0);
+        expect(cb.events[turn1CompletedIdx]).toMatchObject({
+            type: "turn.completed",
+            usage: { inputTokens: 30, outputTokens: 12, cacheReadTokens: 5 },
+        });
+        expect(cb.events[turn1CompletedIdx + 1]).toEqual({
+            type: "session.usage",
+            usage: { inputTokens: 200, outputTokens: 80, cacheReadTokens: 50 },
+        });
+
+        // Verify prompt 2 failed with an error item AND prompt 3 was drained automatically!
+        const turnStartTexts = h.requests
+            .filter((r) => r.method === "turn/start")
+            .map((r) => (r.params as { input: Array<{ text: string }> }).input[0]?.text);
+        expect(turnStartTexts).toEqual(["first", "second-fails", "third-succeeds"]);
+        expect(
+            cb.events.some(
+                (e) =>
+                    e.type === "item.upsert" &&
+                    e.item.kind === "error" &&
+                    e.item.message.includes("Transient prompt rejection"),
+            ),
+        ).toBe(true);
+
+        await handle.close();
+    });
+
+    test("catches broken-pipe rejections when rejecting unsupported server requests", async () => {
+        const rpcFactory = createFakeRpcFactory((method) => {
+            if (method === "initialize") return {};
+            if (method === "thread/start") return { thread: { id: "thr-pipe" } };
+            return {};
+        });
+
+        const driver = new CodexAppServerDriver({
+            createRpcClient: rpcFactory.createRpcClient,
+            resolveExecutable: () => "/usr/local/bin/codex",
+            buildPath: () => "/usr/local/bin",
+        });
+
+        let unhandled: unknown = null;
+        const onUnhandled = (reason: unknown) => {
+            unhandled = reason;
+        };
+        process.on("unhandledRejection", onUnhandled);
+        try {
+            const cb = makeCallbacks();
+            const handle = await driver.start(makeStartCtx(), cb.callbacks);
+            const h = rpcFactory.getHarness();
+
+            const brokenResponder: JsonRpcServerRequestResponder = {
+                settled: false,
+                respond: () => Promise.reject(new Error("EPIPE")),
+                reject: () => Promise.reject(new Error("EPIPE")),
+            };
+            void h.spawnOptions.onServerRequest?.(
+                { id: 999, method: "item/tool/call", params: { threadId: "thr-pipe" } },
+                brokenResponder,
+            );
+            await Bun.sleep(20);
+            expect(unhandled).toBeNull();
+            await handle.close();
+        } finally {
+            process.off("unhandledRejection", onUnhandled);
+        }
+    });
+
+    test("displays full command approval scope (cwd, networkApprovalContext, additionalPermissions) and restricts undisplayable scopes to deny", async () => {
+        const rpcFactory = createFakeRpcFactory((method) => {
+            if (method === "initialize") return {};
+            if (method === "thread/start") return { thread: { id: "thr-cmd-scope" } };
+            return {};
+        });
+
+        const driver = new CodexAppServerDriver({
+            createRpcClient: rpcFactory.createRpcClient,
+            resolveExecutable: () => "/usr/local/bin/codex",
+            buildPath: () => "/usr/local/bin",
+        });
+
+        const cb = makeCallbacks();
+        const handle = await driver.start(makeStartCtx(), cb.callbacks);
+        const h = rpcFactory.getHarness();
+
+        // 1) Command with cwd + reason + additionalPermissions + networkApprovalContext
+        h.sendServerRequest(201, "item/commandExecution/requestApproval", {
+            threadId: "thr-cmd-scope",
+            turnId: "turn-1",
+            itemId: "cmd-scope-1",
+            startedAtMs: 1700000000000,
+            command: "curl https://api.example.com",
+            cwd: "/repo/project/sub",
+            reason: "Check remote health",
+            networkApprovalContext: { host: "api.example.com", protocol: "https" },
+            additionalPermissions: {
+                fileSystem: { write: ["/tmp/health.log"] },
+                network: { enabled: true },
+            },
+        });
+        const req201 = lastOpenedRequest(cb.events);
+        expect(req201.kind).toBe("approval");
+        if (req201.kind === "approval") {
+            expect(req201.options).toEqual(["allow_once", "allow_session", "deny"]);
+            expect(req201.detail).toContain("Check remote health");
+            expect(req201.detail).toContain("Working directory: /repo/project/sub");
+            expect(req201.detail).toContain("Network access: https://api.example.com");
+            expect(req201.detail).toContain("Write: /tmp/health.log");
+            expect(req201.detail).toContain("Network: enabled");
+        }
+
+        // 2) Managed-network approval with omitted command and non-empty reason still shows host
+        h.sendServerRequest(202, "item/commandExecution/requestApproval", {
+            threadId: "thr-cmd-scope",
+            turnId: "turn-1",
+            itemId: "cmd-scope-2",
+            startedAtMs: 1700000000100,
+            reason: "Download registry index",
+            networkApprovalContext: { host: "registry.npmjs.org", protocol: "https" },
+        });
+        const req202 = lastOpenedRequest(cb.events);
+        expect(req202.kind).toBe("approval");
+        if (req202.kind === "approval") {
+            expect(req202.options).toEqual(["allow_once", "allow_session", "deny"]);
+            expect(req202.detail).toContain("Download registry index");
+            expect(req202.detail).toContain("Network access: https://registry.npmjs.org");
+        }
+
+        // 3) Command approval with unrenderable additionalPermissions restricts options to deny
+        h.sendServerRequest(203, "item/commandExecution/requestApproval", {
+            threadId: "thr-cmd-scope",
+            turnId: "turn-1",
+            itemId: "cmd-scope-3",
+            startedAtMs: 1700000000200,
+            command: "echo test",
+            additionalPermissions: { unknownCapability: true },
+        });
+        const req203 = lastOpenedRequest(cb.events);
+        expect(req203.kind).toBe("approval");
+        if (req203.kind === "approval") {
+            expect(req203.options).toEqual(["deny"]);
+        }
+        await expectRejects(
+            handle.respondRequest({ requestId: req203.requestId, decision: "allow_once" }),
+            'Invalid decision "allow_once"',
+        );
+
+        await handle.close();
+    });
+
+    test("preserves isSecret on user_input questions and omits secret answers from request.resolved events", async () => {
+        const rpcFactory = createFakeRpcFactory((method) => {
+            if (method === "initialize") return {};
+            if (method === "thread/start") return { thread: { id: "thr-sec" } };
+            return {};
+        });
+
+        const driver = new CodexAppServerDriver({
+            createRpcClient: rpcFactory.createRpcClient,
+            resolveExecutable: () => "/usr/local/bin/codex",
+            buildPath: () => "/usr/local/bin",
+        });
+
+        const cb = makeCallbacks();
+        const handle = await driver.start(makeStartCtx(), cb.callbacks);
+        const h = rpcFactory.getHarness();
+
+        h.sendServerRequest("ui-secret", "item/tool/requestUserInput", {
+            threadId: "thr-sec",
+            turnId: "turn-1",
+            itemId: "ui-1",
+            isBlocking: true,
+            questions: [
+                {
+                    id: "api_key",
+                    header: "Credentials",
+                    question: "Enter API key",
+                    isSecret: true,
+                    options: null,
+                },
+                {
+                    id: "region",
+                    header: "Region",
+                    question: "Pick region",
+                    isSecret: false,
+                    options: [{ label: "us-east-1", description: "Virginia" }],
+                },
+            ],
+        });
+
+        const opened = lastOpenedRequest(cb.events);
+        expect(opened.kind).toBe("user_input");
+        if (opened.kind === "user_input") {
+            expect(opened.questions[0]?.isSecret).toBe(true);
+            expect(opened.questions[1]?.isSecret).toBeUndefined();
+        }
+
+        await handle.respondRequest({
+            requestId: opened.requestId,
+            answers: { api_key: "sk-super-secret", region: "us-east-1" },
+        });
+
+        // Codex receives the full answer including secret.
+        expect(h.serverRequestReplies[0]).toEqual({
+            id: "ui-secret",
+            kind: "result",
+            result: {
+                answers: {
+                    api_key: { answers: ["sk-super-secret"] },
+                    region: { answers: ["us-east-1"] },
+                },
+            },
+        });
+
+        // Taskflow event omits the secret answer completely while keeping non-secret answers.
+        const resolved = cb.events.find(
+            (e) => e.type === "request.resolved" && e.requestId === opened.requestId,
+        );
+        expect(resolved).toEqual({
+            type: "request.resolved",
+            requestId: opened.requestId,
+            answers: { region: "us-east-1" },
+        });
+        expect(JSON.stringify(resolved)).not.toContain("sk-super-secret");
+
+        await handle.close();
+    });
+
+    test("recovers unused Codex sessions (resumeHasPriorTurns === false) via thread/start when rollout is missing, but fails if prior turns existed", async () => {
+        const makeDriver = () => {
+            const rpcFactory = createFakeRpcFactory((method) => {
+                if (method === "initialize") return {};
+                if (method === "thread/resume") {
+                    throw new JsonRpcError(-32004, "no rollout found for thread thr-unused");
+                }
+                if (method === "thread/start") {
+                    return { thread: { id: "thr-recovered-fresh" }, model: "gpt-6.2" };
+                }
+                throw new Error(`Unexpected method: ${method}`);
+            });
+            const driver = new CodexAppServerDriver({
+                createRpcClient: rpcFactory.createRpcClient,
+                resolveExecutable: () => "/usr/local/bin/codex",
+                buildPath: () => "/usr/local/bin",
+            });
+            return { driver, rpcFactory };
+        };
+
+        // Case 1: Confirmed unused session recovers cleanly via thread/start and publishes new native ID.
+        const unused = makeDriver();
+        const cb1 = makeCallbacks();
+        const handle1 = await unused.driver.start(
+            makeStartCtx({
+                resumeNativeSessionId: "thr-unused",
+                resumeHasPriorTurns: false,
+            }),
+            cb1.callbacks,
+        );
+        expect(unused.rpcFactory.getHarness().requests.map((r) => r.method)).toEqual([
+            "initialize",
+            "thread/resume",
+            "thread/start",
+        ]);
+        expect(cb1.nativeSessionIds).toEqual(["thr-recovered-fresh"]);
+        await handle1.close();
+
+        // Case 2: Session with prior turns must NOT silently start a blank thread.
+        const used = makeDriver();
+        const cb2 = makeCallbacks();
+        await expectRejects(
+            used.driver.start(
+                makeStartCtx({
+                    resumeNativeSessionId: "thr-used",
+                    resumeHasPriorTurns: true,
+                }),
+                cb2.callbacks,
+            ),
+            "no rollout found",
+        );
+    });
+
+    test("blocks resetting effort while a turn/start carrying an explicit effort override is still in flight", async () => {
+        let resolveTurnStart!: (value: unknown) => void;
+        const rpcFactory = createFakeRpcFactory((method) => {
+            if (method === "initialize") return {};
+            if (method === "thread/start") {
+                return {
+                    thread: { id: "thr-inflight-eff" },
+                    model: "gpt-6.2",
+                    reasoningEffort: null,
+                };
+            }
+            if (method === "turn/start") {
+                return new Promise((resolve) => {
+                    resolveTurnStart = resolve;
+                });
+            }
+            return {};
+        });
+
+        const driver = new CodexAppServerDriver({
+            createRpcClient: rpcFactory.createRpcClient,
+            resolveExecutable: () => "/usr/local/bin/codex",
+            buildPath: () => "/usr/local/bin",
+        });
+
+        const cb = makeCallbacks();
+        const handle = await driver.start(
+            makeStartCtx({
+                agentOptions: {
+                    type: "codex",
+                    sandbox: "workspace-write",
+                    approvalPolicy: "on-request",
+                },
+            }),
+            cb.callbacks,
+        );
+
+        await handle.setConfig?.({ effort: "xhigh" });
+        const promptPromise = handle.sendPrompt("In-flight turn");
+
+        // While turn/start is still awaiting its reply, resetting effort must reject.
+        await expectRejects(
+            handle.setConfig?.({ effort: "" }) ?? Promise.resolve(),
+            "Cannot reset Codex reasoningEffort to default",
+        );
+
+        resolveTurnStart({ turn: { id: "turn-inflight-1", status: "inProgress", items: [] } });
+        await promptPromise;
+        await handle.close();
+    });
+
+    test("honors interrupt() while turn/start is in flight and times out cleanly if turn never starts", async () => {
+        let resolveTurnStart!: (value: unknown) => void;
+        const rpcFactory = createFakeRpcFactory((method) => {
+            if (method === "initialize") return {};
+            if (method === "thread/start") return { thread: { id: "thr-int-start" } };
+            if (method === "turn/start") {
+                return new Promise((resolve) => {
+                    resolveTurnStart = resolve;
+                });
+            }
+            if (method === "turn/interrupt") return {};
+            return {};
+        });
+
+        const driver = new CodexAppServerDriver({
+            createRpcClient: rpcFactory.createRpcClient,
+            resolveExecutable: () => "/usr/local/bin/codex",
+            buildPath: () => "/usr/local/bin",
+            interruptTimeoutMs: 80,
+        });
+
+        const cb = makeCallbacks();
+        const handle = await driver.start(makeStartCtx(), cb.callbacks);
+        const h = rpcFactory.getHarness();
+
+        // 1) Interrupt arrives before turn/start resolves -> forwards turn/interrupt once turnId arrives.
+        const send1 = handle.sendPrompt("Slow start");
+        const int1 = handle.interrupt();
+        await Bun.sleep(15);
+        resolveTurnStart({ turn: { id: "turn-slow-1", status: "inProgress", items: [] } });
+        await Promise.all([send1, int1]);
+
+        expect(h.requests.find((r) => r.method === "turn/interrupt")?.params).toEqual({
+            threadId: "thr-int-start",
+            turnId: "turn-slow-1",
+        });
+
+        // Finish turn 1, then test timeout when turn/start hangs past interruptTimeoutMs.
+        h.emitNotification("turn/completed", {
+            threadId: "thr-int-start",
+            turn: { id: "turn-slow-1", status: "interrupted", items: [] },
+        });
+
+        const send2 = handle.sendPrompt("Stalled start");
+        await expectRejects(
+            handle.interrupt(),
+            "Codex interrupt timed out after 80ms while turn was starting",
+        );
+
+        resolveTurnStart({ turn: { id: "turn-slow-2", status: "inProgress", items: [] } });
+        await send2;
+        await handle.close();
+    });
+
+    test("links file-change approvals to patch item paths and restricts unscoped approvals to deny", async () => {
+        const rpcFactory = createFakeRpcFactory((method) => {
+            if (method === "initialize") return {};
+            if (method === "thread/start") return { thread: { id: "thr-fc" } };
+            return {};
+        });
+
+        const driver = new CodexAppServerDriver({
+            createRpcClient: rpcFactory.createRpcClient,
+            resolveExecutable: () => "/usr/local/bin/codex",
+            buildPath: () => "/usr/local/bin",
+        });
+
+        const cb = makeCallbacks();
+        const handle = await driver.start(makeStartCtx(), cb.callbacks);
+        const h = rpcFactory.getHarness();
+
+        // 1) Patch item started -> fileChange approval with no reason or grantRoot shows affected files
+        h.emitNotification("item/started", {
+            threadId: "thr-fc",
+            turnId: "turn-1",
+            startedAtMs: 1700000000000,
+            item: {
+                type: "fileChange",
+                id: "fc-patch-1",
+                status: "inProgress",
+                changes: [
+                    { path: "src/app.ts", kind: { type: "update", move_path: null }, diff: "+x" },
+                    { path: "src/new.ts", kind: { type: "add" }, diff: "+y" },
+                ],
+            },
+        });
+        h.sendServerRequest(301, "item/fileChange/requestApproval", {
+            threadId: "thr-fc",
+            turnId: "turn-1",
+            itemId: "fc-patch-1",
+            startedAtMs: 1700000000050,
+        });
+        const fcWithScope = lastOpenedRequest(cb.events);
+        expect(fcWithScope.kind).toBe("approval");
+        if (fcWithScope.kind === "approval") {
+            expect(fcWithScope.options).toEqual(["allow_once", "allow_session", "deny"]);
+            expect(fcWithScope.detail).toContain("- edit src/app.ts");
+            expect(fcWithScope.detail).toContain("- create src/new.ts");
+        }
+        await handle.respondRequest({ requestId: fcWithScope.requestId, decision: "allow_once" });
+
+        // 2) Approval referencing an unknown itemId with no grantRoot -> deny only
+        h.sendServerRequest(302, "item/fileChange/requestApproval", {
+            threadId: "thr-fc",
+            turnId: "turn-1",
+            itemId: "fc-missing-item",
+            startedAtMs: 1700000000100,
+        });
+        const fcNoScope = lastOpenedRequest(cb.events);
+        expect(fcNoScope.kind).toBe("approval");
+        if (fcNoScope.kind === "approval") {
+            expect(fcNoScope.options).toEqual(["deny"]);
+        }
+        await expectRejects(
+            handle.respondRequest({ requestId: fcNoScope.requestId, decision: "allow_once" }),
+            'Invalid decision "allow_once"',
+        );
+        await handle.respondRequest({ requestId: fcNoScope.requestId, decision: "deny" });
+
+        await handle.close();
+    });
+
+    test("reads account sandbox_workspace_write config when switching from read-only to workspace-write", async () => {
+        const rpcFactory = createFakeRpcFactory((method) => {
+            if (method === "initialize") return {};
+            if (method === "thread/start") {
+                return {
+                    thread: { id: "thr-ro-switch" },
+                    model: "gpt-6.2",
+                    sandbox: { type: "readOnly", networkAccess: false },
+                };
+            }
+            if (method === "config/read") {
+                return {
+                    config: {
+                        sandbox_workspace_write: {
+                            writable_roots: ["/repo/project", "/opt/tools"],
+                            network_access: false,
+                            exclude_slash_tmp: true,
+                            exclude_tmpdir_env_var: true,
+                        },
+                    },
+                };
+            }
+            if (method === "turn/start") {
+                return { turn: { id: "turn-ww-1", status: "inProgress", items: [] } };
+            }
+            throw new Error(`Unexpected method: ${method}`);
+        });
+
+        const driver = new CodexAppServerDriver({
+            createRpcClient: rpcFactory.createRpcClient,
+            resolveExecutable: () => "/usr/local/bin/codex",
+            buildPath: () => "/usr/local/bin",
+        });
+
+        const cb = makeCallbacks();
+        const handle = await driver.start(
+            makeStartCtx({
+                agentOptions: {
+                    type: "codex",
+                    sandbox: "read-only",
+                    approvalPolicy: "on-request",
+                },
+            }),
+            cb.callbacks,
+        );
+        const h = rpcFactory.getHarness();
+
+        await handle.setConfig?.({ sandbox: "workspace-write" });
+        const configReadCall = h.requests.find((r) => r.method === "config/read");
+        expect(configReadCall).toBeDefined();
+        assertValidSchema(
+            configReadCall?.params,
+            codexSchemasFixture.schemas["config/read"],
+            "config/read",
+        );
+
+        await handle.sendPrompt("Write with preserved exclusions");
+        const turnStartCall = h.requests.find((r) => r.method === "turn/start");
+        assertValidSchema(
+            turnStartCall?.params,
+            codexSchemasFixture.schemas["turn/start"],
+            "switched workspaceWrite turn/start",
+        );
+        expect(turnStartCall).toBeDefined();
+        expect(
+            (turnStartCall?.params as Record<string, unknown> | undefined)?.sandboxPolicy,
+        ).toEqual({
+            type: "workspaceWrite",
+            writableRoots: ["/repo/project", "/opt/tools"],
+            networkAccess: false,
+            excludeSlashTmp: true,
+            excludeTmpdirEnvVar: true,
+        });
+
+        await handle.close();
+    });
+
+    test("generates unique approval request IDs across resumes and replaces stale inherited model/effort on resume", async () => {
+        const startSession = async (resume: boolean) => {
+            const rpcFactory = createFakeRpcFactory((method) => {
+                if (method === "initialize") return {};
+                if (method === "thread/start") {
+                    return { thread: { id: "thr-uniq" }, model: "gpt-6.2", reasoningEffort: null };
+                }
+                if (method === "thread/resume") {
+                    return {
+                        thread: { id: "thr-uniq" },
+                        model: "gpt-6.2-default",
+                        reasoningEffort: null,
+                        approvalPolicy: "on-request",
+                        sandbox: { type: "workspaceWrite" },
+                    };
+                }
+                return {};
+            });
+            const driver = new CodexAppServerDriver({
+                createRpcClient: rpcFactory.createRpcClient,
+                resolveExecutable: () => "/usr/local/bin/codex",
+                buildPath: () => "/usr/local/bin",
+            });
+            const cb = makeCallbacks();
+            const handle = await driver.start(
+                makeStartCtx({
+                    ...(resume ? { resumeNativeSessionId: "thr-uniq" } : {}),
+                    agentOptions: {
+                        type: "codex",
+                        sandbox: "workspace-write",
+                        approvalPolicy: "on-request",
+                    },
+                }),
+                cb.callbacks,
+            );
+            const h = rpcFactory.getHarness();
+            h.sendServerRequest(1, "item/commandExecution/requestApproval", {
+                threadId: "thr-uniq",
+                turnId: "turn-1",
+                itemId: "c1",
+                startedAtMs: 1700000000000,
+                command: "echo hi",
+            });
+            return { handle, cb, reqId: lastOpenedRequest(cb.events).requestId };
+        };
+
+        const first = await startSession(false);
+        const resumed = await startSession(true);
+
+        // Same connection-local RPC ID `1` must produce distinct Taskflow request IDs.
+        expect(resumed.reqId).not.toBe(first.reqId);
+        // Stale requestId from before resume must be rejected on resumed handle.
+        await expectRejects(
+            resumed.handle.respondRequest({ requestId: first.reqId, decision: "allow_once" }),
+            `Pending Codex request not found: ${first.reqId}`,
+        );
+
+        // Resumed session startup config must explicitly publish effective model and clear stale effort.
+        const resumeConfigEvent = resumed.cb.events.find((e) => e.type === "session.config");
+        expect(resumeConfigEvent).toEqual({
+            type: "session.config",
+            config: {
+                model: "gpt-6.2-default",
+                effort: "",
+                approvalPolicy: "on-request",
+                sandbox: "workspace-write",
+            },
+        });
+
+        await first.handle.close();
+        await resumed.handle.close();
+    });
+
+    test("serializes concurrent setConfig updates so sandbox config/read never overwrites an approvalPolicy change", async () => {
+        let resolveConfigRead!: (value: unknown) => void;
+        const rpcFactory = createFakeRpcFactory((method) => {
+            if (method === "initialize") return {};
+            if (method === "thread/start") {
+                return {
+                    thread: { id: "thr-cfg-race" },
+                    model: "gpt-6.2",
+                    sandbox: { type: "readOnly" },
+                };
+            }
+            if (method === "config/read") {
+                return new Promise((resolve) => {
+                    resolveConfigRead = resolve;
+                });
+            }
+            if (method === "turn/start") {
+                return { turn: { id: "turn-race-1", status: "inProgress", items: [] } };
+            }
+            return {};
+        });
+
+        const driver = new CodexAppServerDriver({
+            createRpcClient: rpcFactory.createRpcClient,
+            resolveExecutable: () => "/usr/local/bin/codex",
+            buildPath: () => "/usr/local/bin",
+        });
+
+        const cb = makeCallbacks();
+        const handle = await driver.start(
+            makeStartCtx({
+                agentOptions: {
+                    type: "codex",
+                    sandbox: "read-only",
+                    approvalPolicy: "never",
+                },
+            }),
+            cb.callbacks,
+        );
+        const h = rpcFactory.getHarness();
+
+        const sandboxSwitch = handle.setConfig?.({ sandbox: "workspace-write" });
+        const approvalSwitch = handle.setConfig?.({ approvalPolicy: "on-request" });
+        await Bun.sleep(10);
+
+        resolveConfigRead({
+            config: {
+                sandbox_workspace_write: {
+                    exclude_slash_tmp: true,
+                },
+            },
+        });
+        await Promise.all([sandboxSwitch, approvalSwitch]);
+
+        await handle.sendPrompt("Verify serialized config");
+        const turnParams = h.requests.find((r) => r.method === "turn/start")?.params as
+            Record<string, unknown> | undefined;
+        expect(turnParams).toMatchObject({
+            approvalPolicy: "on-request",
+            approvalsReviewer: "user",
+            sandboxPolicy: { type: "workspaceWrite", excludeSlashTmp: true },
+        });
+
+        await handle.close();
+    });
+
+    test("rejects a second concurrent respondRequest while the first approval write is still in flight", async () => {
+        const rpcFactory = createFakeRpcFactory((method) => {
+            if (method === "initialize") return {};
+            if (method === "thread/start") return { thread: { id: "thr-dup-resp" } };
+            return {};
+        });
+
+        const driver = new CodexAppServerDriver({
+            createRpcClient: rpcFactory.createRpcClient,
+            resolveExecutable: () => "/usr/local/bin/codex",
+            buildPath: () => "/usr/local/bin",
+        });
+
+        const cb = makeCallbacks();
+        const handle = await driver.start(makeStartCtx(), cb.callbacks);
+        const h = rpcFactory.getHarness();
+
+        let releaseWrite!: () => void;
+        let writtenPayload: unknown = null;
+        let settled = false;
+        const slowResponder: JsonRpcServerRequestResponder = {
+            get settled() {
+                return settled;
+            },
+            respond(result: unknown) {
+                if (settled) return Promise.resolve();
+                settled = true;
+                writtenPayload = result;
+                return new Promise<void>((resolve) => {
+                    releaseWrite = resolve;
+                });
+            },
+            reject: () => Promise.resolve(),
+        };
+
+        void h.spawnOptions.onServerRequest?.(
+            {
+                id: 55,
+                method: "item/commandExecution/requestApproval",
+                params: {
+                    threadId: "thr-dup-resp",
+                    turnId: "turn-1",
+                    itemId: "cmd-dup",
+                    startedAtMs: 1700000000000,
+                    command: "ls -la",
+                },
+            },
+            slowResponder,
+        );
+
+        const reqId = lastOpenedRequest(cb.events).requestId;
+        const firstReply = handle.respondRequest({ requestId: reqId, decision: "allow_once" });
+        // Second concurrent response must reject immediately instead of emitting a conflicting decision.
+        await expectRejects(
+            handle.respondRequest({ requestId: reqId, decision: "deny" }),
+            `Pending Codex request not found: ${reqId}`,
+        );
+
+        releaseWrite();
+        await firstReply;
+
+        expect(writtenPayload).toEqual({ decision: "accept" });
+        const resolvedEvents = cb.events.filter(
+            (e) => e.type === "request.resolved" && e.requestId === reqId,
+        );
+        expect(resolvedEvents).toEqual([
+            { type: "request.resolved", requestId: reqId, decision: "allow_once" },
+        ]);
+
+        await handle.close();
+    });
+
+    test("shows both source and destination for rename patch approvals and restricts incomplete renames to deny", async () => {
+        const rpcFactory = createFakeRpcFactory((method) => {
+            if (method === "initialize") return {};
+            if (method === "thread/start") return { thread: { id: "thr-rename" } };
+            return {};
+        });
+
+        const driver = new CodexAppServerDriver({
+            createRpcClient: rpcFactory.createRpcClient,
+            resolveExecutable: () => "/usr/local/bin/codex",
+            buildPath: () => "/usr/local/bin",
+        });
+
+        const cb = makeCallbacks();
+        const handle = await driver.start(makeStartCtx(), cb.callbacks);
+        const h = rpcFactory.getHarness();
+
+        // 1) Complete rename with both source and destination
+        h.emitNotification("item/started", {
+            threadId: "thr-rename",
+            turnId: "turn-1",
+            startedAtMs: 1700000000000,
+            item: {
+                type: "fileChange",
+                id: "fc-ren-1",
+                status: "inProgress",
+                changes: [
+                    {
+                        path: "src/old.ts",
+                        kind: { type: "update", move_path: "src/new.ts" },
+                        diff: "",
+                    },
+                ],
+            },
+        });
+        h.sendServerRequest(401, "item/fileChange/requestApproval", {
+            threadId: "thr-rename",
+            turnId: "turn-1",
+            itemId: "fc-ren-1",
+            startedAtMs: 1700000000050,
+        });
+        const renOk = lastOpenedRequest(cb.events);
+        expect(renOk.kind).toBe("approval");
+        if (renOk.kind === "approval") {
+            expect(renOk.options).toEqual(["allow_once", "allow_session", "deny"]);
+            expect(renOk.detail).toContain("- rename src/old.ts -> src/new.ts");
+            expect(renOk.filePath).toBeUndefined();
+        }
+
+        // 2) Rename missing destination path (empty move_path) -> restrict to deny
+        h.emitNotification("item/started", {
+            threadId: "thr-rename",
+            turnId: "turn-1",
+            startedAtMs: 1700000000100,
+            item: {
+                type: "fileChange",
+                id: "fc-ren-bad",
+                status: "inProgress",
+                changes: [
+                    {
+                        path: "src/old.ts",
+                        kind: { type: "update", move_path: "   " },
+                        diff: "",
+                    },
+                ],
+            },
+        });
+        h.sendServerRequest(402, "item/fileChange/requestApproval", {
+            threadId: "thr-rename",
+            turnId: "turn-1",
+            itemId: "fc-ren-bad",
+            startedAtMs: 1700000000150,
+        });
+        const renBad = lastOpenedRequest(cb.events);
+        expect(renBad.kind).toBe("approval");
+        if (renBad.kind === "approval") {
+            expect(renBad.options).toEqual(["deny"]);
+        }
+
+        await handle.close();
+    });
+
+    test("rechecks effort reset after config/read pause when a prompt sent during the pause applied an explicit effort override", async () => {
+        let resolveConfigRead!: (value: unknown) => void;
+        const rpcFactory = createFakeRpcFactory((method) => {
+            if (method === "initialize") return {};
+            if (method === "thread/start") {
+                return {
+                    thread: { id: "thr-reset-race" },
+                    model: "gpt-6.2",
+                    reasoningEffort: null,
+                    sandbox: { type: "readOnly" },
+                };
+            }
+            if (method === "config/read") {
+                return new Promise((resolve) => {
+                    resolveConfigRead = resolve;
+                });
+            }
+            if (method === "turn/start") {
+                return { turn: { id: "turn-rr-1", status: "inProgress", items: [] } };
+            }
+            return {};
+        });
+
+        const driver = new CodexAppServerDriver({
+            createRpcClient: rpcFactory.createRpcClient,
+            resolveExecutable: () => "/usr/local/bin/codex",
+            buildPath: () => "/usr/local/bin",
+        });
+
+        const cb = makeCallbacks();
+        const handle = await driver.start(
+            makeStartCtx({
+                agentOptions: {
+                    type: "codex",
+                    sandbox: "read-only",
+                    approvalPolicy: "on-request",
+                },
+            }),
+            cb.callbacks,
+        );
+
+        // Set explicit effort before any turn runs.
+        await handle.setConfig?.({ effort: "xhigh" });
+
+        // Begin a combined reset + workspace-write switch that pauses at config/read.
+        const resetAndSwitch =
+            handle.setConfig?.({ effort: "", sandbox: "workspace-write" }) ?? Promise.resolve();
+        const resetAssertion = expectRejects(
+            resetAndSwitch,
+            "Cannot reset Codex reasoningEffort to default",
+        );
+        await Bun.sleep(10);
+
+        // While paused at config/read, a prompt runs using the still-active "xhigh" effort.
+        await handle.sendPrompt("Applies xhigh during config/read");
+
+        // Unblock config/read -> reset must now be rejected instead of desyncing from Codex!
+        resolveConfigRead({ config: { sandbox_workspace_write: null } });
+        await resetAssertion;
+
+        await handle.close();
+    });
+
+    test("prevents overlapping turn/start calls when a fast turn completes before its turn/start RPC reply resolves", async () => {
+        const turnResolvers: Array<(value: unknown) => void> = [];
+        let activeStarts = 0;
+        let maxConcurrentStarts = 0;
+
+        const rpcFactory = createFakeRpcFactory((method) => {
+            if (method === "initialize") return {};
+            if (method === "thread/start") return { thread: { id: "thr-overlap" } };
+            if (method === "turn/start") {
+                activeStarts += 1;
+                maxConcurrentStarts = Math.max(maxConcurrentStarts, activeStarts);
+                return new Promise((resolve) => {
+                    turnResolvers.push((val) => {
+                        activeStarts -= 1;
+                        resolve(val);
+                    });
+                });
+            }
+            return {};
+        });
+
+        const driver = new CodexAppServerDriver({
+            createRpcClient: rpcFactory.createRpcClient,
+            resolveExecutable: () => "/usr/local/bin/codex",
+            buildPath: () => "/usr/local/bin",
+        });
+
+        const cb = makeCallbacks();
+        const handle = await driver.start(makeStartCtx(), cb.callbacks);
+        const h = rpcFactory.getHarness();
+
+        // Start prompt 1 and queue prompt 2 before turn 1's RPC reply resolves.
+        const p1 = handle.sendPrompt("prompt-1");
+        await handle.sendPrompt("prompt-2");
+
+        // Fast turn 1 starts AND completes via notifications before turn/start #1 resolves.
+        h.emitNotification("turn/started", {
+            threadId: "thr-overlap",
+            turn: { id: "turn-fast-1", status: "inProgress", items: [] },
+        });
+        h.emitNotification("turn/completed", {
+            threadId: "thr-overlap",
+            turn: { id: "turn-fast-1", status: "completed", items: [] },
+        });
+
+        // Prompt 2 must NOT dispatch until turn/start #1 finishes.
+        await Bun.sleep(10);
+        expect(turnResolvers.length).toBe(1);
+
+        // Now turn/start #1 resolves -> prompt 2 begins dispatching.
+        turnResolvers[0]({ turn: { id: "turn-fast-1", status: "completed", items: [] } });
+        await p1;
+        await Bun.sleep(10);
+        expect(turnResolvers.length).toBe(2);
+
+        // While turn/start #2 is in flight, prompt 3 must queue instead of overlapping!
+        await handle.sendPrompt("prompt-3");
+        await Bun.sleep(10);
+        expect(turnResolvers.length).toBe(2);
+        expect(maxConcurrentStarts).toBe(1);
+
+        // Finish turn 2 -> prompt 3 dispatches cleanly.
+        turnResolvers[1]({ turn: { id: "turn-fast-2", status: "inProgress", items: [] } });
+        await Bun.sleep(10);
+        h.emitNotification("turn/completed", {
+            threadId: "thr-overlap",
+            turn: { id: "turn-fast-2", status: "completed", items: [] },
+        });
+        await Bun.sleep(10);
+        expect(turnResolvers.length).toBe(3);
+        turnResolvers[2]({ turn: { id: "turn-fast-3", status: "inProgress", items: [] } });
+        expect(maxConcurrentStarts).toBe(1);
+
+        await handle.close();
+    });
+
+    test("settles still-streaming replies and running commands when turn/completed arrives without item/completed", async () => {
+        const rpcFactory = createFakeRpcFactory((method) => {
+            if (method === "initialize") return {};
+            if (method === "thread/start") return { thread: { id: "thr-settle" } };
+            if (method === "turn/start") {
+                return { turn: { id: "turn-settle-1", status: "inProgress", items: [] } };
+            }
+            return {};
+        });
+
+        const driver = new CodexAppServerDriver({
+            createRpcClient: rpcFactory.createRpcClient,
+            resolveExecutable: () => "/usr/local/bin/codex",
+            buildPath: () => "/usr/local/bin",
+        });
+
+        const cb = makeCallbacks();
+        const handle = await driver.start(makeStartCtx(), cb.callbacks);
+        const h = rpcFactory.getHarness();
+
+        await handle.sendPrompt("Interrupt mid-stream");
+        h.emitNotification("item/agentMessage/delta", {
+            threadId: "thr-settle",
+            turnId: "turn-settle-1",
+            itemId: "partial-msg",
+            delta: "Halfway through...",
+        });
+        h.emitNotification("item/started", {
+            threadId: "thr-settle",
+            turnId: "turn-settle-1",
+            startedAtMs: 1700000000000,
+            item: {
+                type: "commandExecution",
+                id: "partial-cmd",
+                command: "sleep 60",
+                cwd: "/repo/project",
+                commandActions: [],
+                status: "inProgress",
+            },
+        });
+        h.emitNotification("item/commandExecution/outputDelta", {
+            threadId: "thr-settle",
+            turnId: "turn-settle-1",
+            itemId: "partial-cmd",
+            delta: "working...",
+        });
+
+        // Turn completes as interrupted WITHOUT per-item item/completed notifications.
+        h.emitNotification("turn/completed", {
+            threadId: "thr-settle",
+            turn: { id: "turn-settle-1", status: "interrupted", items: [] },
+        });
+
+        const completedIdx = cb.events.findIndex(
+            (e) => e.type === "turn.completed" && e.turnId === "turn-settle-1",
+        );
+        expect(completedIdx).toBeGreaterThan(0);
+
+        const settledMsgIdx = cb.events.findIndex(
+            (e) =>
+                e.type === "item.upsert" &&
+                e.item.id === "partial-msg" &&
+                e.item.kind === "assistant_message" &&
+                !e.item.streaming,
+        );
+        const settledCmdIdx = cb.events.findIndex(
+            (e) =>
+                e.type === "item.upsert" &&
+                e.item.id === "partial-cmd" &&
+                e.item.kind === "command_execution" &&
+                e.item.status === "failed",
+        );
+
+        expect(settledMsgIdx).toBeGreaterThanOrEqual(0);
+        expect(settledMsgIdx).toBeLessThan(completedIdx);
+        expect(cb.events[settledMsgIdx]).toMatchObject({
+            type: "item.upsert",
+            item: { id: "partial-msg", text: "Halfway through...", streaming: false },
+        });
+
+        expect(settledCmdIdx).toBeGreaterThanOrEqual(0);
+        expect(settledCmdIdx).toBeLessThan(completedIdx);
+        expect(cb.events[settledCmdIdx]).toMatchObject({
+            type: "item.upsert",
+            item: { id: "partial-cmd", output: "working...", status: "failed" },
+        });
+
+        await handle.close();
+    });
+
+    test("aggregates multi-response turn token usage from cumulative total deltas while keeping session totals separate", async () => {
+        let turnNum = 0;
+        const rpcFactory = createFakeRpcFactory((method) => {
+            if (method === "initialize") return {};
+            if (method === "thread/start") return { thread: { id: "thr-multi-usage" } };
+            if (method === "turn/start") {
+                turnNum += 1;
+                return { turn: { id: `turn-mu-${turnNum}`, status: "inProgress", items: [] } };
+            }
+            return {};
+        });
+
+        const driver = new CodexAppServerDriver({
+            createRpcClient: rpcFactory.createRpcClient,
+            resolveExecutable: () => "/usr/local/bin/codex",
+            buildPath: () => "/usr/local/bin",
+        });
+
+        const cb = makeCallbacks();
+        const handle = await driver.start(makeStartCtx(), cb.callbacks);
+        const h = rpcFactory.getHarness();
+
+        // Turn 1: two model responses (100/20 + 150/30 = 250/50)
+        await handle.sendPrompt("Turn 1");
+        h.emitNotification("thread/tokenUsage/updated", {
+            threadId: "thr-multi-usage",
+            turnId: "turn-mu-1",
+            tokenUsage: {
+                total: {
+                    inputTokens: 100,
+                    cachedInputTokens: 10,
+                    outputTokens: 20,
+                    reasoningOutputTokens: 0,
+                    totalTokens: 120,
+                },
+                last: {
+                    inputTokens: 100,
+                    cachedInputTokens: 10,
+                    outputTokens: 20,
+                    reasoningOutputTokens: 0,
+                    totalTokens: 120,
+                },
+            },
+        });
+        h.emitNotification("thread/tokenUsage/updated", {
+            threadId: "thr-multi-usage",
+            turnId: "turn-mu-1",
+            tokenUsage: {
+                total: {
+                    inputTokens: 250,
+                    cachedInputTokens: 35,
+                    outputTokens: 50,
+                    reasoningOutputTokens: 0,
+                    totalTokens: 300,
+                },
+                last: {
+                    inputTokens: 150,
+                    cachedInputTokens: 25,
+                    outputTokens: 30,
+                    reasoningOutputTokens: 0,
+                    totalTokens: 180,
+                },
+            },
+        });
+        h.emitNotification("turn/completed", {
+            threadId: "thr-multi-usage",
+            turn: { id: "turn-mu-1", status: "completed", items: [] },
+        });
+
+        // Turn 2: two model responses (60/15 + 90/25 = 150/40; session total = 400/90)
+        await handle.sendPrompt("Turn 2");
+        h.emitNotification("thread/tokenUsage/updated", {
+            threadId: "thr-multi-usage",
+            turnId: "turn-mu-2",
+            tokenUsage: {
+                total: {
+                    inputTokens: 310,
+                    cachedInputTokens: 40,
+                    outputTokens: 65,
+                    reasoningOutputTokens: 0,
+                    totalTokens: 375,
+                },
+                last: {
+                    inputTokens: 60,
+                    cachedInputTokens: 5,
+                    outputTokens: 15,
+                    reasoningOutputTokens: 0,
+                    totalTokens: 75,
+                },
+            },
+        });
+        h.emitNotification("thread/tokenUsage/updated", {
+            threadId: "thr-multi-usage",
+            turnId: "turn-mu-2",
+            tokenUsage: {
+                total: {
+                    inputTokens: 400,
+                    cachedInputTokens: 55,
+                    outputTokens: 90,
+                    reasoningOutputTokens: 0,
+                    totalTokens: 490,
+                },
+                last: {
+                    inputTokens: 90,
+                    cachedInputTokens: 15,
+                    outputTokens: 25,
+                    reasoningOutputTokens: 0,
+                    totalTokens: 115,
+                },
+            },
+        });
+        h.emitNotification("turn/completed", {
+            threadId: "thr-multi-usage",
+            turn: { id: "turn-mu-2", status: "completed", items: [] },
+        });
+
+        const turn1Done = cb.events.find(
+            (e) => e.type === "turn.completed" && e.turnId === "turn-mu-1",
+        );
+        expect(turn1Done).toMatchObject({
+            type: "turn.completed",
+            usage: { inputTokens: 250, outputTokens: 50, cacheReadTokens: 35 },
+        });
+
+        const turn2DoneIdx = cb.events.findIndex(
+            (e) => e.type === "turn.completed" && e.turnId === "turn-mu-2",
+        );
+        expect(cb.events[turn2DoneIdx]).toMatchObject({
+            type: "turn.completed",
+            usage: { inputTokens: 150, outputTokens: 40, cacheReadTokens: 20 },
+        });
+        expect(cb.events[turn2DoneIdx + 1]).toEqual({
+            type: "session.usage",
+            usage: { inputTokens: 400, outputTokens: 90, cacheReadTokens: 55 },
+        });
+
+        await handle.close();
+    });
+
+    test("counts raw content lines for created and deleted Codex file changes and unified diff lines for edits", async () => {
+        const rpcFactory = createFakeRpcFactory((method) => {
+            if (method === "initialize") return {};
+            if (method === "thread/start") return { thread: { id: "thr-fc-lines" } };
+            return {};
+        });
+
+        const driver = new CodexAppServerDriver({
+            createRpcClient: rpcFactory.createRpcClient,
+            resolveExecutable: () => "/usr/local/bin/codex",
+            buildPath: () => "/usr/local/bin",
+        });
+
+        const cb = makeCallbacks();
+        const handle = await driver.start(makeStartCtx(), cb.callbacks);
+        const h = rpcFactory.getHarness();
+
+        h.emitNotification("item/completed", {
+            threadId: "thr-fc-lines",
+            turnId: "turn-1",
+            completedAtMs: 1700000000000,
+            item: {
+                type: "fileChange",
+                id: "fc-counts",
+                status: "completed",
+                changes: [
+                    {
+                        path: "src/created.ts",
+                        kind: { type: "add" },
+                        diff: "export const a = 1;\nexport const b = 2;\n",
+                    },
+                    {
+                        path: "src/deleted.ts",
+                        kind: { type: "delete" },
+                        diff: "line1\nline2\nline3",
+                    },
+                    {
+                        path: "src/edited.ts",
+                        kind: { type: "update", move_path: null },
+                        diff: "--- a/src/edited.ts\n+++ b/src/edited.ts\n@@ -1 +1,2 @@\n-old\n+new1\n+new2",
+                    },
+                    {
+                        path: "docs/guide.md",
+                        kind: { type: "update", move_path: null },
+                        diff: "--- a/docs/guide.md\n+++ b/docs/guide.md\n@@ -1,2 +1,2 @@\n title\n----\n++++",
+                    },
+                    {
+                        path: "docs/comments.sql",
+                        kind: { type: "update", move_path: null },
+                        diff: "--- a/docs/comments.sql\n+++ b/docs/comments.sql\n@@ -1 +1 @@\n--- old comment\n+++ new comment",
+                    },
+                ],
+            },
+        });
+
+        const fileItems = cb.events
+            .filter((e) => e.type === "item.upsert" && e.item.kind === "file_change")
+            .map((e) => (e.type === "item.upsert" ? e.item : null));
+
+        expect(fileItems).toMatchObject([
+            { path: "src/created.ts", operation: "create", additions: 2, deletions: 0 },
+            { path: "src/deleted.ts", operation: "delete", additions: 0, deletions: 3 },
+            { path: "src/edited.ts", operation: "edit", additions: 2, deletions: 1 },
+            { path: "docs/guide.md", operation: "edit", additions: 1, deletions: 1 },
+            { path: "docs/comments.sql", operation: "edit", additions: 1, deletions: 1 },
+        ]);
+
+        await handle.close();
+    });
+
+    test("leaves CODEX_HOME unset for the built-in default home so Codex can initialize ~/.codex, while setting it for custom accounts or mismatched resumes", async () => {
+        const defaultHome = join(homedir(), ".codex");
+
+        // 1) Built-in default home with unset baseEnv.CODEX_HOME -> CODEX_HOME stays unset.
+        const rpc1 = createFakeRpcFactory((method) => {
+            if (method === "initialize") return {};
+            if (method === "thread/start") return { thread: { id: "thr-def-home" } };
+            return {};
+        });
+        const driver1 = new CodexAppServerDriver({
+            createRpcClient: rpc1.createRpcClient,
+            resolveExecutable: () => "/usr/local/bin/codex",
+            buildPath: () => "/usr/local/bin",
+            baseEnv: () => ({ HOME: homedir() }),
+        });
+        const h1 = await driver1.start(
+            makeStartCtx({ accountHomeDir: defaultHome }),
+            makeCallbacks().callbacks,
+        );
+        expect(rpc1.getHarness().spawnOptions.env?.CODEX_HOME).toBeUndefined();
+        await h1.close();
+
+        // 2) Resume originally started with ~/.codex while baseEnv.CODEX_HOME now points elsewhere -> pins CODEX_HOME to ~/.codex.
+        const rpc2 = createFakeRpcFactory((method) => {
+            if (method === "initialize") return {};
+            if (method === "thread/resume") return { thread: { id: "thr-res-home" } };
+            return {};
+        });
+        const driver2 = new CodexAppServerDriver({
+            createRpcClient: rpc2.createRpcClient,
+            resolveExecutable: () => "/usr/local/bin/codex",
+            buildPath: () => "/usr/local/bin",
+            baseEnv: () => ({ HOME: homedir(), CODEX_HOME: "/other/codex-env" }),
+        });
+        const h2 = await driver2.start(
+            makeStartCtx({
+                resumeNativeSessionId: "thr-res-home",
+                accountHomeDir: defaultHome,
+            }),
+            makeCallbacks().callbacks,
+        );
+        expect(rpc2.getHarness().spawnOptions.env?.CODEX_HOME).toBe(defaultHome);
+        await h2.close();
+    });
+
+    test("clears pending approval via request.resolved when responder write fails with broken pipe", async () => {
+        const rpcFactory = createFakeRpcFactory((method) => {
+            if (method === "initialize") return {};
+            if (method === "thread/start") return { thread: { id: "thr-epipe-resp" } };
+            return {};
+        });
+
+        const driver = new CodexAppServerDriver({
+            createRpcClient: rpcFactory.createRpcClient,
+            resolveExecutable: () => "/usr/local/bin/codex",
+            buildPath: () => "/usr/local/bin",
+        });
+
+        const cb = makeCallbacks();
+        const handle = await driver.start(makeStartCtx(), cb.callbacks);
+        const h = rpcFactory.getHarness();
+
+        let settled = false;
+        const failingResponder: JsonRpcServerRequestResponder = {
+            get settled() {
+                return settled;
+            },
+            respond() {
+                settled = true;
+                return Promise.reject(new Error("EPIPE: broken stdin"));
+            },
+            reject: () => Promise.resolve(),
+        };
+
+        void h.spawnOptions.onServerRequest?.(
+            {
+                id: 88,
+                method: "item/commandExecution/requestApproval",
+                params: {
+                    threadId: "thr-epipe-resp",
+                    turnId: "turn-1",
+                    itemId: "cmd-epipe",
+                    startedAtMs: 1700000000000,
+                    command: "echo broken",
+                },
+            },
+            failingResponder,
+        );
+
+        const reqId = lastOpenedRequest(cb.events).requestId;
+        await expectRejects(
+            handle.respondRequest({ requestId: reqId, decision: "allow_once" }),
+            "EPIPE: broken stdin",
+        );
+
+        // Even though the write failed after settling, the driver emits request.resolved so the UI never strands the card.
+        expect(cb.events).toContainEqual({
+            type: "request.resolved",
+            requestId: reqId,
+            decision: "deny",
+        });
+
+        await handle.close();
+    });
+
+    test("snapshots live descendants on startup and during command/MCP tool execution, and stops timers on close", async () => {
+        const rpcFactory = createFakeRpcFactory((method) => {
+            if (method === "initialize") return {};
+            if (method === "thread/start") return { thread: { id: "thr-capture" } };
+            return {};
+        });
+
+        const driver = new CodexAppServerDriver({
+            createRpcClient: rpcFactory.createRpcClient,
+            resolveExecutable: () => "/usr/local/bin/codex",
+            buildPath: () => "/usr/local/bin",
+        });
+
+        const cb = makeCallbacks();
+        const handle = await driver.start(makeStartCtx(), cb.callbacks);
+        const h = rpcFactory.getHarness();
+
+        // Startup snapshot catches MCP servers spawned at thread initialization.
+        const afterStart = h.captureDescendantsCalls();
+        expect(afterStart).toBeGreaterThanOrEqual(1);
+
+        // Starting a commandExecution item triggers an immediate capture + follow-up timer.
+        h.emitNotification("item/started", {
+            threadId: "thr-capture",
+            turnId: "turn-1",
+            item: {
+                type: "commandExecution",
+                id: "cmd-cap-1",
+                command: "sleep 10",
+                status: "inProgress",
+            },
+        });
+        const afterCmdStart = h.captureDescendantsCalls();
+        expect(afterCmdStart).toBeGreaterThan(afterStart);
+
+        // Starting an mcpToolCall also triggers a capture.
+        h.emitNotification("item/started", {
+            threadId: "thr-capture",
+            turnId: "turn-1",
+            item: {
+                type: "mcpToolCall",
+                id: "mcp-cap-1",
+                server: "fs",
+                tool: "run",
+                status: "inProgress",
+            },
+        });
+        const afterMcpStart = h.captureDescendantsCalls();
+        expect(afterMcpStart).toBeGreaterThan(afterCmdStart);
+
+        // Completing items and closing cancels all capture timers.
+        h.emitNotification("item/completed", {
+            threadId: "thr-capture",
+            turnId: "turn-1",
+            item: {
+                type: "commandExecution",
+                id: "cmd-cap-1",
+                command: "sleep 10",
+                status: "completed",
+            },
+        });
+        h.emitNotification("item/completed", {
+            threadId: "thr-capture",
+            turnId: "turn-1",
+            item: {
+                type: "mcpToolCall",
+                id: "mcp-cap-1",
+                server: "fs",
+                tool: "run",
+                status: "completed",
+            },
+        });
+
+        await handle.close();
+        const afterClose = h.captureDescendantsCalls();
+        await Bun.sleep(200);
+        expect(h.captureDescendantsCalls()).toBe(afterClose);
+    });
+
+    test("marks unfinished turns failed on transport error even when child exits with code 0", async () => {
+        const rpcFactory = createFakeRpcFactory((method) => {
+            if (method === "initialize") return {};
+            if (method === "thread/start") return { thread: { id: "thr-err-exit0" } };
+            if (method === "turn/start") {
+                return { turn: { id: "turn-err-0", status: "inProgress", items: [] } };
+            }
+            return {};
+        });
+
+        const driver = new CodexAppServerDriver({
+            createRpcClient: rpcFactory.createRpcClient,
+            resolveExecutable: () => "/usr/local/bin/codex",
+            buildPath: () => "/usr/local/bin",
+        });
+
+        const cb = makeCallbacks();
+        const handle = await driver.start(makeStartCtx(), cb.callbacks);
+        const h = rpcFactory.getHarness();
+
+        await handle.sendPrompt("Run something");
+        h.triggerExit({
+            exitCode: 0,
+            stderrTail: "",
+            error: "JSON-RPC stdout frame exceeded 64 bytes",
+        });
+
+        const turnCompleted = cb.events.find(
+            (e) => e.type === "turn.completed" && e.turnId === "turn-err-0",
+        );
+        expect(turnCompleted).toMatchObject({
+            type: "turn.completed",
+            turnId: "turn-err-0",
+            status: "failed",
+            error: "JSON-RPC stdout frame exceeded 64 bytes",
+        });
+        expect(cb.exits).toEqual([
+            { exitCode: 0, error: "JSON-RPC stdout frame exceeded 64 bytes" },
+        ]);
+        await handle.close();
+    });
+
+    test("pauses descendant polling while waiting for approval and resumes once approved", async () => {
+        const rpcFactory = createFakeRpcFactory((method) => {
+            if (method === "initialize") return {};
+            if (method === "thread/start") return { thread: { id: "thr-approval-pause" } };
+            if (method === "turn/start") {
+                return { turn: { id: "turn-ap-1", status: "inProgress", items: [] } };
+            }
+            return {};
+        });
+
+        const driver = new CodexAppServerDriver({
+            createRpcClient: rpcFactory.createRpcClient,
+            resolveExecutable: () => "/usr/local/bin/codex",
+            buildPath: () => "/usr/local/bin",
+        });
+
+        const cb = makeCallbacks();
+        const handle = await driver.start(makeStartCtx(), cb.callbacks);
+        const h = rpcFactory.getHarness();
+
+        await handle.sendPrompt("Run a command");
+        // Pre-execution command item starts, then immediately pauses for user approval.
+        h.emitNotification("item/started", {
+            threadId: "thr-approval-pause",
+            turnId: "turn-ap-1",
+            item: {
+                type: "commandExecution",
+                id: "cmd-await-approval",
+                command: "echo hi",
+                status: "inProgress",
+            },
+        });
+        h.sendServerRequest(701, "item/commandExecution/requestApproval", {
+            threadId: "thr-approval-pause",
+            turnId: "turn-ap-1",
+            itemId: "cmd-await-approval",
+            command: "echo hi",
+        });
+
+        const countWhenPaused = h.captureDescendantsCalls();
+        // Wait longer than both the 150ms follow-up and 500ms interval -> zero extra scans while paused.
+        await Bun.sleep(650);
+        expect(h.captureDescendantsCalls()).toBe(countWhenPaused);
+
+        // Once user approves, descendant capture resumes immediately.
+        const reqId = lastOpenedRequest(cb.events).requestId;
+        await handle.respondRequest({ requestId: reqId, decision: "allow_once" });
+        expect(h.captureDescendantsCalls()).toBeGreaterThan(countWhenPaused);
+
+        await handle.close();
+    });
+
+    test("evicts completed item and turn caches once items and turns complete", async () => {
+        let turnNum = 0;
+        const rpcFactory = createFakeRpcFactory((method) => {
+            if (method === "initialize") return {};
+            if (method === "thread/start") return { thread: { id: "thr-evict" } };
+            if (method === "turn/start") {
+                turnNum += 1;
+                return { turn: { id: `turn-ev-${turnNum}`, status: "inProgress", items: [] } };
+            }
+            return {};
+        });
+
+        const driver = new CodexAppServerDriver({
+            createRpcClient: rpcFactory.createRpcClient,
+            resolveExecutable: () => "/usr/local/bin/codex",
+            buildPath: () => "/usr/local/bin",
+        });
+
+        const cb = makeCallbacks();
+        const handle = await driver.start(makeStartCtx(), cb.callbacks);
+        const h = rpcFactory.getHarness();
+
+        // Complete a fileChange item and turn 1 -> its tracked file scope must be evicted.
+        await handle.sendPrompt("Turn 1");
+        h.emitNotification("item/started", {
+            threadId: "thr-evict",
+            turnId: "turn-ev-1",
+            item: {
+                type: "fileChange",
+                id: "fc-ev-1",
+                status: "inProgress",
+                changes: [{ path: "src/a.ts", kind: { type: "update" }, diff: "+a\n" }],
+            },
+        });
+        h.emitNotification("item/completed", {
+            threadId: "thr-evict",
+            turnId: "turn-ev-1",
+            item: {
+                type: "fileChange",
+                id: "fc-ev-1",
+                status: "completed",
+                changes: [{ path: "src/a.ts", kind: { type: "update" }, diff: "+a\n" }],
+            },
+        });
+        h.emitNotification("turn/completed", {
+            threadId: "thr-evict",
+            turn: { id: "turn-ev-1", status: "completed", items: [] },
+        });
+
+        // A stale approval referencing the already-completed fileChange item must not find evicted cache state.
+        h.sendServerRequest(801, "item/fileChange/requestApproval", {
+            threadId: "thr-evict",
+            turnId: "turn-ev-1",
+            itemId: "fc-ev-1",
+        });
+        const staleApproval = lastOpenedRequest(cb.events);
+        expect(staleApproval.kind).toBe("approval");
+        if (staleApproval.kind === "approval") {
+            expect(staleApproval.options).toEqual(["deny"]);
+        }
+
+        await handle.close();
+    });
+
+    test("does not duplicate user_message when turn/start reply, native userMessage, and turn/completed arrive before dispatchTurn resumes", async () => {
+        let resolveTurnStart!: (value: unknown) => void;
+        const rpcFactory = createFakeRpcFactory((method) => {
+            if (method === "initialize") return {};
+            if (method === "thread/start") return { thread: { id: "thr-fast-dedup" } };
+            if (method === "turn/start") {
+                return new Promise((resolve) => {
+                    resolveTurnStart = resolve;
+                });
+            }
+            return {};
+        });
+
+        const driver = new CodexAppServerDriver({
+            createRpcClient: rpcFactory.createRpcClient,
+            resolveExecutable: () => "/usr/local/bin/codex",
+            buildPath: () => "/usr/local/bin",
+        });
+
+        const cb = makeCallbacks();
+        const handle = await driver.start(makeStartCtx(), cb.callbacks);
+        const h = rpcFactory.getHarness();
+
+        const sendPromise = handle.sendPrompt("Hello fast turn");
+        await Bun.sleep(5);
+
+        // Simulate turn/start reply + native userMessage + turn/completed processed in one stdout chunk
+        // before dispatchTurn() resumes from `await rpc.request("turn/start", ...)`.
+        resolveTurnStart({ turn: { id: "turn-fast-dedup", status: "inProgress", items: [] } });
+        h.emitNotification("item/started", {
+            threadId: "thr-fast-dedup",
+            turnId: "turn-fast-dedup",
+            item: {
+                type: "userMessage",
+                id: "native-user-1",
+                content: [{ type: "text", text: "Hello fast turn" }],
+            },
+        });
+        h.emitNotification("turn/completed", {
+            threadId: "thr-fast-dedup",
+            turn: { id: "turn-fast-dedup", status: "completed", items: [] },
+        });
+
+        await sendPromise;
+
+        const userUpserts = cb.events.filter(
+            (e) => e.type === "item.upsert" && e.item.kind === "user_message",
+        );
+        expect(userUpserts.length).toBe(1);
+        expect(userUpserts[0]).toMatchObject({
+            type: "item.upsert",
+            item: {
+                id: "native-user-1",
+                turnId: "turn-fast-dedup",
+                kind: "user_message",
+                text: "Hello fast turn",
+            },
+        });
+
+        await handle.close();
+    });
+
+    test("does not poll descendants after approving a humanCommand checkpoint when no tool item starts", async () => {
+        const rpcFactory = createFakeRpcFactory((method) => {
+            if (method === "initialize") return {};
+            if (method === "thread/start") return { thread: { id: "thr-human-cmd" } };
+            if (method === "turn/start") {
+                return { turn: { id: "turn-hc-1", status: "inProgress", items: [] } };
+            }
+            return {};
+        });
+
+        const driver = new CodexAppServerDriver({
+            createRpcClient: rpcFactory.createRpcClient,
+            resolveExecutable: () => "/usr/local/bin/codex",
+            buildPath: () => "/usr/local/bin",
+        });
+
+        const cb = makeCallbacks();
+        const handle = await driver.start(makeStartCtx(), cb.callbacks);
+        const h = rpcFactory.getHarness();
+
+        await handle.sendPrompt("Approve checkpoint");
+        // humanCommand approval does not start a commandExecution item.
+        h.sendServerRequest(901, "item/commandExecution/requestApproval", {
+            threadId: "thr-human-cmd",
+            turnId: "turn-hc-1",
+            itemId: "checkpoint-item-1",
+            kind: "humanCommand",
+            command: "git status",
+        });
+        const firstReqId = lastOpenedRequest(cb.events).requestId;
+        await handle.respondRequest({ requestId: firstReqId, decision: "allow_once" });
+
+        // Later in the same turn, another approval opens -> must NOT poll while unattended.
+        h.sendServerRequest(902, "item/tool/requestUserInput", {
+            threadId: "thr-human-cmd",
+            turnId: "turn-hc-1",
+            itemId: "q-item-2",
+            questions: [{ id: "q1", question: "Continue?" }],
+        });
+
+        const countWhileWaiting = h.captureDescendantsCalls();
+        await Bun.sleep(650);
+        expect(h.captureDescendantsCalls()).toBe(countWhileWaiting);
+
+        await handle.close();
+    });
+
+    test("hasPriorSdkTurns ignores session-level error items and counts only native turn events or turn-scoped items", () => {
+        const sessionOnlyRecords = [
+            JSON.stringify({
+                seq: 1,
+                timestamp: "2026-12-12T10:00:00.000Z",
+                event: { type: "session.config", config: { model: "gpt-6.2" } },
+            }),
+            JSON.stringify({
+                seq: 2,
+                timestamp: "2026-12-12T10:00:01.000Z",
+                event: {
+                    type: "item.upsert",
+                    item: {
+                        id: "err-1",
+                        turnId: "session",
+                        createdAt: "2026-12-12T10:00:01.000Z",
+                        kind: "error",
+                        message: "turn/start rejected",
+                    },
+                },
+            }),
+            JSON.stringify({
+                seq: 3,
+                timestamp: "2026-12-12T10:00:01.000Z",
+                event: { type: "session.status", status: "error", error: "turn/start rejected" },
+            }),
+        ];
+        expect(hasPriorSdkTurns(sessionOnlyRecords)).toBe(false);
+
+        const withNativeTurnItem = [
+            ...sessionOnlyRecords,
+            JSON.stringify({
+                seq: 4,
+                timestamp: "2026-12-12T10:00:02.000Z",
+                event: {
+                    type: "item.upsert",
+                    item: {
+                        id: "msg-1",
+                        turnId: "turn-1",
+                        createdAt: "2026-12-12T10:00:02.000Z",
+                        kind: "user_message",
+                        text: "hello",
+                    },
+                },
+            }),
+        ];
+        expect(hasPriorSdkTurns(withNativeTurnItem)).toBe(true);
+
+        const withTurnStarted = [
+            JSON.stringify({
+                seq: 1,
+                timestamp: "2026-12-12T10:00:02.000Z",
+                event: {
+                    type: "turn.started",
+                    turnId: "turn-1",
+                    startedAt: "2026-12-12T10:00:02.000Z",
+                },
+            }),
+        ];
+        expect(hasPriorSdkTurns(withTurnStarted)).toBe(true);
+    });
+});

@@ -1323,6 +1323,12 @@ export class SdkSessionManager {
                 if (merged.permissionMode === "") {
                     delete merged.permissionMode;
                 }
+                if (merged.approvalPolicy === "") {
+                    delete merged.approvalPolicy;
+                }
+                if (merged.sandbox === "") {
+                    delete merged.sandbox;
+                }
                 session.config = merged;
                 break;
             }

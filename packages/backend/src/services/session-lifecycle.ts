@@ -269,6 +269,48 @@ function collectDrainSessionIds(
     return [...merged];
 }
 
+function hasPriorSdkTurns(records: readonly string[]): boolean {
+    for (const line of records) {
+        try {
+            const parsed = JSON.parse(line) as {
+                event?: {
+                    type?: unknown;
+                    turnId?: unknown;
+                    item?: { turnId?: unknown };
+                };
+            };
+            const event = parsed?.event;
+            const eventType = event?.type;
+            if (eventType === "turn.started" || eventType === "turn.completed") {
+                return true;
+            }
+            if (eventType === "item.upsert") {
+                const itemTurnId = event?.item?.turnId;
+                if (
+                    typeof itemTurnId === "string" &&
+                    itemTurnId.length > 0 &&
+                    itemTurnId !== "session"
+                ) {
+                    return true;
+                }
+            }
+            if (eventType === "item.delta") {
+                const deltaTurnId = event?.turnId;
+                if (
+                    typeof deltaTurnId === "string" &&
+                    deltaTurnId.length > 0 &&
+                    deltaTurnId !== "session"
+                ) {
+                    return true;
+                }
+            }
+        } catch {
+            // Ignore malformed line; replay parser handles corruption separately.
+        }
+    }
+    return false;
+}
+
 function createSessionLifecycle(deps: SessionLifecycleDeps) {
     const {
         apiToken,
@@ -1122,6 +1164,9 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
                             systemPrompt: fullSystemPrompt,
                             skillPath,
                             resumeNativeSessionId: opts.resumeSession?.nativeSessionId,
+                            ...(opts.resumeSession
+                                ? { resumeHasPriorTurns: hasPriorSdkTurns(priorRecords) }
+                                : {}),
                             initialNativeSessionId: newNativeSessionId,
                             signal: startAbort.signal,
                         },
@@ -2817,5 +2862,5 @@ function shellName(shellPath: string): string {
     return file.replace(/\.exe$/i, "").toLowerCase();
 }
 
-export { createSessionLifecycle, collectDrainSessionIds };
+export { createSessionLifecycle, collectDrainSessionIds, hasPriorSdkTurns };
 export type { CreateSessionOpts, InFlightLaunch, SessionOwner, SessionLifecycleDeps };

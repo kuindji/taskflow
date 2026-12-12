@@ -1,0 +1,33 @@
+Changes are required: the driver can erase partial transcript content, present incomplete permission grants, and let a child pipe failure terminate the backend. The backend typecheck and 20 focused tests passed; the real-child teardown test could not complete because the sandbox blocked spawning `ps`.
+
+Full review comments:
+
+- [P1] Catch failed writes of server-request rejections — /Users/kuindji/Projects/taskflow/.worktrees/mobile-companion-app-plan/packages/backend/src/services/sdk/codex-driver.ts:1468-1470
+  If the app server exits after emitting an unsupported request but before Taskflow writes the rejection, `void responder.reject(...)` leaves the broken-pipe rejection unhandled. An injected pipe failure reproduced a Bun process exit, so one Codex child can take down the backend and its other sessions. Handle write failures in both the driver's unsupported-method branch and the transport's automatic rejection paths.
+
+- [P1] Show the actual scope of a permission grant — /Users/kuindji/Projects/taskflow/.worktrees/mobile-companion-app-plan/packages/backend/src/services/sdk/codex-driver.ts:1410-1415
+  When Codex requests additional filesystem or network permissions, the approval shows only its free-form reason or a generic access label. `filePath` shows the working directory, not the paths being granted, while the response sends the full requested profile back to Codex. Show the actual read/write paths and network scope independently of the reason, and do not offer approval if that scope cannot be displayed.
+
+- [P1] Preserve streamed content when closing a session — /Users/kuindji/Projects/taskflow/.worktrees/mobile-companion-app-plan/packages/backend/src/services/sdk/codex-driver.ts:665-675
+  If Taskflow shuts down while a Codex reply or command is streaming, settlement emits full item replacements from `activeItemsById`, which still holds the text and output from before the deltas arrived. The manager treats those replacements as authoritative. An in-memory driver/manager check reproduced persisted empty text and output after streaming nonempty content. Settle the items with their accumulated content so shutdown preserves the transcript as specified in the [persistence contract](docs/superpowers/specs/2026-12-11-mobile-companion-design.md#flat-persistence-layout-and-crash-repair).
+
+- [P1] Preserve configured workspace sandbox restrictions — /Users/kuindji/Projects/taskflow/.worktrees/mobile-companion-app-plan/packages/backend/src/services/sdk/codex-driver.ts:957-961
+  For an account with custom `sandbox_workspace_write` settings, the first prompt replaces the thread's policy with a bare `{ type: "workspaceWrite" }`. The [Codex schema](packages/backend/src/services/sdk/__tests__/fixtures/codex-schemas.json#L2878-L2902) defaults omitted fields, so this can undo an explicit `/tmp` exclusion or discard configured writable roots and network access. Preserve the effective thread policy unless the user changes it, and carry forward the applicable settings when constructing a turn override.
+
+- [P2] Start teardown even when stdin is backpressured — /Users/kuindji/Projects/taskflow/.worktrees/mobile-companion-app-plan/packages/backend/src/services/sdk/jsonrpc-stdio.ts:472-484
+  If a stalled child stops reading stdin while a write is pending, graceful `close()` waits for the write queue before starting either the grace timer or process-tree teardown. A subsequent forced close returns the same blocked promise. An injected stalled write reproduced both calls waiting without invoking the stopper. Bound the stdin drain and let forced teardown bypass it.
+
+- [P2] Reset live model and effort in Codex, not just in Taskflow — /Users/kuindji/Projects/taskflow/.worktrees/mobile-companion-app-plan/packages/backend/src/services/sdk/codex-driver.ts:952-956
+  After a turn has used an explicit model or reasoning effort, clearing it updates the Taskflow snapshot but makes the next `turn/start` omit the field. The Codex schema says those overrides apply to subsequent turns, so omission leaves the previous value in effect while the composer shows a reset. Restore an explicit effective default or reject the reset if it cannot be applied, consistent with the [live config contract](docs/superpowers/plans/2026-12-11-mobile-companion/03-driver-codex-server.md#task-2-generate-experimental-codex-schemas--implement-codexappserverdriver).
+
+- [P2] Drain queued prompts after a turn-start error — /Users/kuindji/Projects/taskflow/.worktrees/mobile-companion-app-plan/packages/backend/src/services/sdk/codex-driver.ts:1046-1049
+  If two prompts are queued during a running turn and Codex rejects the first queued `turn/start`, the catch reports that error but leaves the second prompt waiting for a completion notification that will never arrive. Both submissions already received success, and a new prompt can jump ahead of the stranded one. Continue draining the queue after a start error, or explicitly fail the remaining submissions.
+
+- [P2] Keep thread token totals after turn completion — /Users/kuindji/Projects/taskflow/.worktrees/mobile-companion-app-plan/packages/backend/src/services/sdk/codex-driver.ts:1036-1044
+  When Codex reports different `total` and `last` token counts, the driver emits the total and then puts `last` on `turn.completed`. The manager copies that value over session usage, so the snapshot underreports usage as soon as the turn finishes. An in-memory check reproduced the total dropping from 200 to 30 input tokens. Keep cumulative session usage separate from per-turn usage.
+
+- [P2] Pass current project instructions when resuming Codex — /Users/kuindji/Projects/taskflow/.worktrees/mobile-companion-app-plan/packages/backend/src/services/sdk/codex-driver.ts:1530-1536
+  If the project's prompt or linked-project context changes while a session is interrupted, the lifecycle rebuilds `ctx.systemPrompt`, but `thread/resume` discards it. The resumed agent therefore does not receive the current instructions. Pass them through the schema-supported `developerInstructions` field, as on `thread/start`.
+
+- [P2] Exclude unused native turn history from resume responses — /Users/kuindji/Projects/taskflow/.worktrees/mobile-companion-app-plan/packages/backend/src/services/sdk/codex-driver.ts:1530-1533
+  For a long, tool-heavy session, `thread/resume` can return native turn history in a single response even though this driver only reads the thread ID and Taskflow restores its own transcript. If that response exceeds the transport's 64 MiB line cap, resume fails. Request `excludeTurns: true`, which the [resume schema](packages/backend/src/services/sdk/__tests__/fixtures/codex-schemas.json#L2319-L2322) provides for metadata-only responses.

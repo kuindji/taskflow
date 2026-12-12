@@ -7,11 +7,31 @@ type StopOutcome =
 interface StopCallOptions {
     /** Invoked once a process tree has been captured (or retained descendants loaded). */
     onTreeCaptured?: () => void;
+    /**
+     * When true, discover and retain the live process tree (and descendant PGIDs)
+     * without sending any termination signals.
+     */
+    captureOnly?: boolean;
+    /**
+     * Optional graceful pre-signal hook invoked AFTER the process tree has been captured
+     * and retained, but BEFORE sending SIGTERM/taskkill (e.g. closing stdin and waiting
+     * briefly). Skipped when `skipTermSignal` or `escalateSignal` is already aborted.
+     */
+    beforeSignal?: () => Promise<void>;
     /** Invoked right before each `ops.signal(...)` batch starts; `force` is true on SIGKILL / single-phase force. */
     onSignalStart?: (force: boolean) => void;
     /** Invoked right after each `ops.signal(...)` batch finishes (even on throw). */
     onSignaled?: (force: boolean) => void;
-    /** When aborted, ends any remaining graceful SIGTERM wait immediately and escalates to SIGKILL. */
+    /**
+     * When aborted (e.g. explicit Force Stop), skips `beforeSignal` and ends any remaining
+     * graceful SIGTERM wait immediately to escalate to SIGKILL, while still allowing bounded
+     * post-SIGKILL exit verification.
+     */
+    skipTermSignal?: AbortSignal;
+    /**
+     * When aborted (e.g. shutdown budget expired), skips `beforeSignal`, skips graceful
+     * SIGTERM wait, escalates straight to SIGKILL, AND skips post-SIGKILL exit-verification polling.
+     */
     escalateSignal?: AbortSignal;
     /**
      * When true (POSIX detached child spawned with `setsid()`), track the isolated
@@ -27,11 +47,13 @@ interface StopCallOptions {
     scanOrphansOnExit?: boolean;
 }
 
-type StopProcess = (
+type StopProcess = ((
     pid: number,
     registeredAt: string,
     options?: StopCallOptions,
-) => Promise<StopOutcome>;
+) => Promise<StopOutcome>) & {
+    readonly supportsCaptureOnly?: boolean;
+};
 
 interface CommandResult {
     exitCode: number;
@@ -342,6 +364,7 @@ function createProcessStopper(options: StopperOptions = {}): StopProcess {
     const capturedTrees = new Map<string, CapturedProcessEntry[]>();
     const capturedPgids = new Map<string, Map<number, number>>();
     const capturedReusedPids = new Map<string, Set<number>>();
+    const stopEpochs = new Map<string, number>();
     const MAX_CAPTURED_TREES = 100;
 
     const clearCapturedKey = (key: string) => {
@@ -669,7 +692,29 @@ function createProcessStopper(options: StopperOptions = {}): StopProcess {
             clearCapturedKey(key);
             return { status: "stopped" };
         }
+        const termAbortSignal =
+            callOptions?.escalateSignal && callOptions?.skipTermSignal
+                ? AbortSignal.any([callOptions.escalateSignal, callOptions.skipTermSignal])
+                : (callOptions?.escalateSignal ?? callOptions?.skipTermSignal);
+
         syncRetained(active);
+        if (callOptions?.beforeSignal && !termAbortSignal?.aborted) {
+            await callOptions.beforeSignal();
+            active = await runningCaptured(
+                active,
+                verifyOnRetry,
+                true,
+                allKnownPids,
+                trackedPgids,
+                reusedPids,
+                onReusedPid,
+            );
+            if (active.length === 0) {
+                clearCapturedKey(key);
+                return { status: "stopped" };
+            }
+            syncRetained(active);
+        }
         const killedPids = new Set<number>();
         let forcePassOpen = false;
         const beginForcePass = () => {
@@ -686,9 +731,10 @@ function createProcessStopper(options: StopperOptions = {}): StopProcess {
         };
 
         try {
-            // When shutdown already requested immediate escalation (e.g. budget expired during
-            // process discovery), skip the graceful SIGTERM wait and escalate straight to SIGKILL.
-            if (!callOptions?.escalateSignal?.aborted) {
+            // When explicit Force Stop (`skipTermSignal`) or shutdown budget expiration
+            // (`escalateSignal`) already requested escalation, skip the graceful SIGTERM
+            // pass and escalate straight to SIGKILL.
+            if (!termAbortSignal?.aborted) {
                 if (ops.singlePhaseForce) {
                     // Windows `taskkill /F` forces termination on the first pass; keep the
                     // force barrier open across signaling and the post-kill descendant scan.
@@ -724,14 +770,14 @@ function createProcessStopper(options: StopperOptions = {}): StopProcess {
                     active = postFirstScan;
                     if (!active.some((entry) => !killedPids.has(entry.pid))) {
                         endForcePass();
-                        if (!callOptions?.escalateSignal?.aborted) {
+                        if (!termAbortSignal?.aborted) {
                             active = await waitForCapturedExit(
                                 active,
                                 termGraceMs,
                                 verifyOnRetry,
                                 allKnownPids,
                                 syncRetained,
-                                callOptions?.escalateSignal,
+                                termAbortSignal,
                                 (current) => current.some((entry) => !killedPids.has(entry.pid)),
                                 trackedPgids,
                                 reusedPids,
@@ -759,7 +805,7 @@ function createProcessStopper(options: StopperOptions = {}): StopProcess {
                         verifyOnRetry,
                         allKnownPids,
                         syncRetained,
-                        callOptions?.escalateSignal,
+                        termAbortSignal,
                         undefined,
                         trackedPgids,
                         reusedPids,
@@ -777,7 +823,7 @@ function createProcessStopper(options: StopperOptions = {}): StopProcess {
             const killLoopDeadline = Date.now() + killGraceMs;
             for (let pass = 0; pass < MAX_KILL_ESCALATION_PASSES; pass += 1) {
                 const toKill =
-                    pass === 0 && ops.singlePhaseForce && !callOptions?.escalateSignal?.aborted
+                    pass === 0 && ops.singlePhaseForce && !termAbortSignal?.aborted
                         ? active
                         : active.filter((entry) => !killedPids.has(entry.pid));
                 if (toKill.length > 0) {
@@ -856,14 +902,25 @@ function createProcessStopper(options: StopperOptions = {}): StopProcess {
         }
     }
 
-    return async (pid, registeredAt, callOptions) => {
+    const stopProcess: StopProcess = async (pid, registeredAt, callOptions) => {
         // Not a process group, and not the backend: stopping it would take every
         // session down with it.
         if (pid <= 0 || pid === process.pid) return failed(pid, "operation not permitted");
         const key = `${pid}:${registeredAt}`;
+        if (!callOptions?.captureOnly) {
+            if (!stopEpochs.has(key) && stopEpochs.size >= MAX_CAPTURED_TREES) {
+                const oldestEpochKey = stopEpochs.keys().next().value;
+                if (oldestEpochKey !== undefined) stopEpochs.delete(oldestEpochKey);
+            }
+            stopEpochs.set(key, (stopEpochs.get(key) ?? 0) + 1);
+        }
+        const captureEpoch = stopEpochs.get(key) ?? 0;
         const registeredSec = Math.floor(Date.parse(registeredAt) / 1000);
         const started = await ops.startTime(pid);
         if (started === null || started > registeredSec) {
+            if (callOptions?.captureOnly) {
+                return started === null ? { status: "gone" } : { status: "reused" };
+            }
             const retained = capturedTrees.get(key);
             if (retained && retained.length > 0) {
                 // If the original root PID was reused by a new process, record it as reused
@@ -950,7 +1007,10 @@ function createProcessStopper(options: StopperOptions = {}): StopProcess {
                             });
                         }
                         if (orphanEntries.length > 0) {
-                            if (capturedTrees.size >= MAX_CAPTURED_TREES) {
+                            if (
+                                !capturedTrees.has(key) &&
+                                capturedTrees.size >= MAX_CAPTURED_TREES
+                            ) {
                                 const oldestKey = capturedTrees.keys().next().value;
                                 if (oldestKey !== undefined) clearCapturedKey(oldestKey);
                             }
@@ -977,7 +1037,7 @@ function createProcessStopper(options: StopperOptions = {}): StopProcess {
                     : 0;
                 const orphanEntries = await discoverWindowsOrphans(pid, minStartMs);
                 if (orphanEntries.length > 0) {
-                    if (capturedTrees.size >= MAX_CAPTURED_TREES) {
+                    if (!capturedTrees.has(key) && capturedTrees.size >= MAX_CAPTURED_TREES) {
                         const oldestKey = capturedTrees.keys().next().value;
                         if (oldestKey !== undefined) clearCapturedKey(oldestKey);
                     }
@@ -1110,10 +1170,30 @@ function createProcessStopper(options: StopperOptions = {}): StopProcess {
             }
         }
         if (entries.length === 0) {
-            clearCapturedKey(key);
+            if (!callOptions?.captureOnly) {
+                clearCapturedKey(key);
+            }
             return { status: "stopped" };
         }
-        if (capturedTrees.size >= MAX_CAPTURED_TREES) {
+        if (callOptions?.captureOnly) {
+            if ((stopEpochs.get(key) ?? 0) !== captureEpoch) {
+                return { status: "stopped" };
+            }
+            // Prune extinct descendant PGIDs (no live process holds that pgid) so
+            // long-lived sessions do not accumulate exited command process groups.
+            const livePgids = new Set<number>();
+            for (const row of rows) {
+                if (row.pgid !== undefined && row.pgid > 1) {
+                    livePgids.add(row.pgid);
+                }
+            }
+            for (const pgid of [...trackedPgids.keys()]) {
+                if (pgid !== pid && !livePgids.has(pgid)) {
+                    trackedPgids.delete(pgid);
+                }
+            }
+        }
+        if (!capturedTrees.has(key) && capturedTrees.size >= MAX_CAPTURED_TREES) {
             const oldestKey = capturedTrees.keys().next().value;
             if (oldestKey !== undefined) clearCapturedKey(oldestKey);
         }
@@ -1124,9 +1204,13 @@ function createProcessStopper(options: StopperOptions = {}): StopProcess {
             capturedPgids.delete(key);
         }
         callOptions?.onTreeCaptured?.();
+        if (callOptions?.captureOnly) {
+            return { status: "stopped" };
+        }
 
         return stopCapturedEntries(pid, key, entries, false, callOptions);
     };
+    return Object.assign(stopProcess, { supportsCaptureOnly: true as const });
 }
 
 export { createPosixProcessOps, createProcessStopper, createWindowsProcessOps };

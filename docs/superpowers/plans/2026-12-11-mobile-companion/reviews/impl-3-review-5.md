@@ -1,0 +1,12 @@
+The patch can prevent Codex tool commands from authenticating, report a successful forced stop without signaling the process, and acknowledge a config reset that Codex does not apply. All 41 focused tests, the backend typecheck, and scoped lint passed, but they did not cover these cases.
+
+Full review comments:
+
+- [P1] Preserve the scoped token in Codex shell commands — /Users/kuindji/Projects/taskflow/.worktrees/mobile-companion-app-plan/packages/backend/src/services/sdk/codex-driver.ts:1993-1996
+  With Codex’s default shell environment policy, variables matching `*TOKEN*` are filtered out of tool subprocesses. This launch passes `TASKFLOW_API_TOKEN` to the app server but does not preserve it for the shell that runs `taskflow-cli`. The CLI then sends no authorization header, so scoped task and project commands fail even though the session starts successfully. Preserve this one variable without disabling filtering for other credentials, as required by the [scoped-token contract](docs/superpowers/plans/2026-12-11-mobile-companion/03-driver-codex-server.md#L24).
+
+- [P1] Record the child timestamp after spawning it — /Users/kuindji/Projects/taskflow/.worktrees/mobile-companion-app-plan/packages/backend/src/services/sdk/jsonrpc-stdio.ts:297-303
+  If spawning crosses a wall-clock second, the recorded timestamp predates the child’s OS start time. `process-stopper.ts` then classifies the still-running PID as reused, and `close({ force: true })` treats that result as successful teardown. A deterministic check with the real stopper returned success without sending a signal. Record the timestamp after spawn so the [process-tree teardown contract](docs/superpowers/plans/2026-12-11-mobile-companion/03-driver-codex-server.md#L12-L15) holds across the second boundary.
+
+- [P2] Recheck config resets after the sandbox lookup — /Users/kuindji/Projects/taskflow/.worktrees/mobile-companion-app-plan/packages/backend/src/services/sdk/codex-driver.ts:2475-2479
+  When no default effort is known, a patch that resets effort and switches to `workspace-write` can pass the reset check and then pause at `config/read`. A prompt sent during that pause can apply the old explicit effort. An in-memory test reproduced the patch succeeding and the next turn omitting `effort`, which leaves the old override active in Codex while Taskflow shows the reset. Recheck the reset before committing the patch so it honors the [next-turn config contract](docs/superpowers/plans/2026-12-11-mobile-companion/03-driver-codex-server.md#L30-L31).

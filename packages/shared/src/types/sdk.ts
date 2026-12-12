@@ -158,6 +158,7 @@ export interface SdkUserInputQuestion {
     multiSelect?: boolean;
     options?: SdkUserInputOption[];
     allowFreeText?: boolean;
+    isSecret?: boolean;
 }
 
 export interface SdkPendingUserInputRequest {
