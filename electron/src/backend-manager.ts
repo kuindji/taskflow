@@ -195,7 +195,7 @@ function killBackendProcess(): void {
     }
 }
 
-async function stopBackendGracefully(timeoutMs: number = 5_000): Promise<void> {
+async function stopBackendGracefully(timeoutMs: number = 10_000): Promise<void> {
     const proc = backendProcess;
     if (!proc) return;
     try {

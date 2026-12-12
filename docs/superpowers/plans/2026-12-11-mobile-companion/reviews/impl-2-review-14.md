@@ -1,0 +1,15 @@
+SDK launches can bypass Claude’s default account configuration, shutdown can leave descendants running, and a teardown retry can signal an unrelated process. Backend typechecking and 96 focused tests passed; separate in-memory replays reproduced the teardown and background-agent failures.
+
+Full review comments:
+
+- [P1] Preserve Claude's built-in default account configuration — /Users/kuindji/Projects/taskflow/.worktrees/mobile-companion-app-plan/packages/backend/src/services/sdk/claude-driver.ts:190-192
+  When the built-in default account is selected and `CLAUDE_CONFIG_DIR` is unset, the lifecycle still passes `~/.claude` as the effective home. Exporting it here makes Claude look for global configuration at `~/.claude/.claude.json` instead of `~/.claude.json`, so SDK sessions can miss the saved credentials and settings that work in CLI sessions. Preserve the resolved environment override separately from the effective home, as required by the [account contract](docs/superpowers/specs/2026-09-17-multi-account-agents-design.md#L29-L37).
+
+- [P2] Wait for live Claude process trees before backend exit — /Users/kuindji/Projects/taskflow/.worktrees/mobile-companion-app-plan/packages/backend/src/services/session-lifecycle.ts:2354-2358
+  When a live Claude stop takes longer than 3.5 seconds, `stopAllSessions()` returns after the driver times out, but the underlying stop is still running. Shutdown retries failed startup teardowns only; it can then exit before a live session's descendants are stopped, even with time remaining on Electron's 10-second deadline. A simulated Windows stop reproduced this with one descendant still alive when the drain returned. Keep live teardown pending within the remaining [shutdown budget](docs/superpowers/specs/2026-12-11-mobile-companion-design.md#L63-L70).
+
+- [P2] Verify POSIX descendant identities before retrying a stop — /Users/kuindji/Projects/taskflow/.worktrees/mobile-companion-app-plan/packages/backend/src/services/process-stopper.ts:278-288
+  On macOS or Linux, if teardown fails after Claude exits and a descendant PID is reused before the user retries, this check accepts the unrelated process because POSIX process rows contain no `startedMs`. An injected process-table replay confirmed that the retry signals the replacement and reports success. Record and compare POSIX start times for retained descendants before signaling them.
+
+- [P2] Settle background Agent calls on their final notification — /Users/kuindji/Projects/taskflow/.worktrees/mobile-companion-app-plan/packages/backend/src/services/sdk/claude-driver.ts:2430-2435
+  When Claude launches an `Agent` in the background, its `async_launched` tool result only acknowledges the launch. This branch marks it completed, and the `task_notification` handler ignores the existing `tool_call`. A frame replay confirmed that a failed background agent stays marked completed with only the launch message in its output. Keep the item running until the matching notification and use that notification to update its status and output, per the [tool-result mapping](docs/superpowers/plans/2026-12-11-mobile-companion/02-driver-claude-sdk.md#L36-L39).

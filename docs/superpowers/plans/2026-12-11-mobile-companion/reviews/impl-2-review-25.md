@@ -1,0 +1,12 @@
+In-memory fixtures reproduced incomplete process-tree teardown and incorrect Claude transcript outcomes. Backend typechecking and lint passed, but sandbox restrictions prevented a complete test run.
+
+Full review comments:
+
+- [P2] Force-stop descendants discovered during exit verification — /Users/kuindji/Projects/taskflow/.worktrees/mobile-companion-app-plan/packages/backend/src/services/process-stopper.ts:526-538
+  If a shell forks after the last process snapshot and its child is first discovered during SIGKILL verification, `waitForCapturedExit()` tracks the child but never signals it. An in-memory fixture confirmed that the stopper found the surviving child and returned `failed` without trying to kill it. A manual retry can recover, but shutdown may have no time left for one. Signal newly verified descendants during the force phase to honor the [full-tree teardown contract](docs/superpowers/plans/2026-12-11-mobile-companion/02-driver-claude-sdk.md#L26-L29).
+
+- [P2] Settle background commands when their actual caller finishes — /Users/kuindji/Projects/taskflow/.worktrees/mobile-companion-app-plan/packages/backend/src/services/sdk/claude-driver.ts:2785-2790
+  A background agent can outlive the foreground reply while a nested synchronous subagent still owns a running Bash command marked `backgroundEndsWithFinalResponse`. The foreground `result` marks that command failed and clears its ownership record even though its caller has not finished. An in-memory fixture reproduced the false “Command stopped when turn finished” entry. Leave subagent-owned commands pending until the owning tool result or task notification arrives, so the transcript reflects the [actual tool outcome](docs/superpowers/plans/2026-12-11-mobile-companion/02-driver-claude-sdk.md#L39).
+
+- [P2] Preserve Claude errors after a failed interrupt request — /Users/kuindji/Projects/taskflow/.worktrees/mobile-companion-app-plan/packages/backend/src/services/sdk/claude-driver.ts:3425-3427
+  `interrupt()` marks the turn before sending the control request but leaves that marker set if the request rejects or times out. If the still-running turn later fails, `handleResultMessage()` treats the error as an interruption and omits the error text. An in-memory fixture with a rejected interrupt followed by an explicit `api_error` reproduced this. Clear the marker on a rejected interrupt and let Claude’s explicit terminal reason take precedence over an unconfirmed interrupt.

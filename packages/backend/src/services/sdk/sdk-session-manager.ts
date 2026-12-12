@@ -27,7 +27,7 @@ import type { TaskStore } from "../task-store";
 import type { TrayStateTracker } from "../tray-state-tracker";
 import type { KeyedQueue } from "../keyed-queue";
 import { ownerIdOf } from "../session-owner";
-import { createProcessStopper, type StopProcess } from "../process-stopper";
+import { createProcessStopper, type StopCallOptions, type StopProcess } from "../process-stopper";
 import { MAX_DELTA_CHUNK_BYTES, splitUtf8Chunks, TextDeltaCoalescer } from "./delta-coalescer";
 import type { SdkDriverHandle, SdkSessionDriver } from "./types";
 
@@ -89,6 +89,7 @@ interface LiveSdkSession {
     published: boolean;
     stopPromise: Promise<void> | null;
     closed: boolean;
+    ingestionClosed: boolean;
 }
 
 export interface SdkSessionManagerDeps {
@@ -104,6 +105,7 @@ export interface SdkSessionManagerDeps {
     stopProcess?: StopProcess;
     coalesceWindowMs?: number;
     stopTimeoutMs?: number;
+    managedStopTimeoutMs?: number;
     drivers?: Iterable<SdkSessionDriver>;
 }
 
@@ -745,6 +747,11 @@ export class SdkSessionManager {
     private readonly agentSessionByToken = new Map<string, string>();
     private readonly agentTokenGenerationBySession = new Map<string, string>();
     private readonly stopTimeoutMs: number;
+    private readonly managedStopTimeoutMs: number;
+    private readonly activeFallbackEscalateControllers = new Set<AbortController>();
+    private readonly pendingFallbackDiscoveryBarriers = new Set<Promise<void>>();
+    private readonly pendingFallbackForceEscalationBarriers = new Set<Promise<void>>();
+    private readonly pendingFallbackSignalBarriers = new Set<Promise<void>>();
 
     constructor(deps: SdkSessionManagerDeps) {
         this.deps = deps;
@@ -755,6 +762,8 @@ export class SdkSessionManager {
                 killGraceMs: SDK_STOP_KILL_GRACE_MS,
             });
         this.stopTimeoutMs = deps.stopTimeoutMs ?? SDK_STOP_HANDLE_TIMEOUT_MS;
+        this.managedStopTimeoutMs =
+            deps.managedStopTimeoutMs ?? Math.max(this.stopTimeoutMs * 3, 100);
         if (deps.drivers) {
             for (const driver of deps.drivers) {
                 this.registerDriver(driver);
@@ -878,6 +887,19 @@ export class SdkSessionManager {
         this.agentSessionByToken.delete(token);
     }
 
+    /**
+     * Revoke the scoped `sdk-agent` token without removing a live session that may
+     * still be retained awaiting descendant teardown confirmation.
+     */
+    revokeSessionToken(sessionId: string, generation?: string): void {
+        if (generation !== undefined) {
+            if (this.agentTokenGenerationBySession.get(sessionId) !== generation) {
+                return;
+            }
+        }
+        this.revokeAgentToken(sessionId);
+    }
+
     revokeAgentTokensForMobileSession(mobileSessionId: string): void {
         for (const [sessionId, mobileIds] of this.associatedMobileSessionIds) {
             if (mobileIds.has(mobileSessionId)) {
@@ -960,6 +982,7 @@ export class SdkSessionManager {
             published: !(params.requirePublish ?? false),
             stopPromise: null,
             closed: false,
+            ingestionClosed: false,
         };
 
         if (params.initialRecords && params.initialRecords.length > 0) {
@@ -1035,7 +1058,7 @@ export class SdkSessionManager {
     }
 
     private handleDriverEvent(session: LiveSdkSession, event: SdkStreamEvent): void {
-        if (session.closed) return;
+        if (session.ingestionClosed) return;
         const timestamp = new Date().toISOString();
 
         if (event.type === "item.delta") {
@@ -1110,10 +1133,62 @@ export class SdkSessionManager {
         }
         // Flush any remaining buffered deltas so persisted ordering matches live event ordering.
         this.flushUnpersistedDeltas(session, timestamp);
-        this.applyEventToState(session, event, timestamp, false);
-        this.enqueuePersistRecord(session, event, timestamp);
-        this.emitLiveEvent(session, event, timestamp);
-        this.updateStatusAndPendingBroadcasts(session, event);
+        const effectiveEvent = this.normalizeUpsertEvent(session, event);
+        if (!effectiveEvent) return;
+        this.applyEventToState(session, effectiveEvent, timestamp, false);
+        this.enqueuePersistRecord(session, effectiveEvent, timestamp);
+        this.emitLiveEvent(session, effectiveEvent, timestamp);
+        this.updateStatusAndPendingBroadcasts(session, effectiveEvent);
+    }
+
+    /**
+     * When a resumed driver reconciles a previously-hydrated tool/command item
+     * by ID alone (`command === ""`), merge into the stored record without
+     * overwriting its kind, command, toolName, or turn metadata.
+     */
+    private normalizeUpsertEvent(
+        session: LiveSdkSession,
+        event: SdkStreamEvent,
+    ): SdkStreamEvent | null {
+        if (
+            event.type !== "item.upsert" ||
+            event.item.kind !== "command_execution" ||
+            event.item.command !== ""
+        ) {
+            return event;
+        }
+        const existing = session.itemsById.get(event.item.id);
+        if (!existing) {
+            return event.item.turnId === "resumed" ? null : event;
+        }
+        const combineOutput = (prev: string | undefined, next: string): string =>
+            next
+                ? prev && !prev.includes(next)
+                    ? `${prev}\n${next}`
+                    : prev || next
+                : (prev ?? "");
+        if (existing.kind === "command_execution") {
+            return {
+                type: "item.upsert",
+                item: {
+                    ...existing,
+                    status: event.item.status,
+                    output: combineOutput(existing.output, event.item.output),
+                    exitCode: event.item.exitCode,
+                },
+            };
+        }
+        if (existing.kind === "tool_call") {
+            return {
+                type: "item.upsert",
+                item: {
+                    ...existing,
+                    status: event.item.status,
+                    output: combineOutput(existing.output, event.item.output),
+                },
+            };
+        }
+        return null;
     }
 
     private applyDeltaToState(
@@ -1192,7 +1267,9 @@ export class SdkSessionManager {
                 break;
             }
             case "item.upsert": {
-                const copy = cloneItem(event.item);
+                const normalized = this.normalizeUpsertEvent(session, event);
+                if (!normalized || normalized.type !== "item.upsert") break;
+                const copy = cloneItem(normalized.item);
                 const existingIdx = session.items.findIndex((i) => i.id === copy.id);
                 if (existingIdx >= 0) {
                     session.items[existingIdx] = copy;
@@ -1236,7 +1313,17 @@ export class SdkSessionManager {
                 break;
             }
             case "session.config": {
-                session.config = { ...session.config, ...event.config };
+                const merged: SdkSessionConfig = { ...session.config, ...event.config };
+                if (merged.model === "") {
+                    delete merged.model;
+                }
+                if (merged.effort === "") {
+                    delete merged.effort;
+                }
+                if (merged.permissionMode === "") {
+                    delete merged.permissionMode;
+                }
+                session.config = merged;
                 break;
             }
             case "session.usage": {
@@ -1902,20 +1989,46 @@ export class SdkSessionManager {
         }
         this.assertAndBindMobileMutationSync(sessionId, callerCtx);
         if (opts?.force) {
+            if (session.handle.managesProcessTree) {
+                // Driver captures and stops the full process tree itself; await its
+                // authoritative result (bounded by managedStopTimeoutMs) rather than
+                // racing a fallback stopProcess(pid) that can miss reparented descendants.
+                const interruptPromise = session.handle.interrupt(opts);
+                let timer: ReturnType<typeof setTimeout> | undefined;
+                try {
+                    const outcome = await Promise.race([
+                        interruptPromise.then(() => "ok" as const),
+                        new Promise<"timeout">((resolve) => {
+                            timer = setTimeout(() => resolve("timeout"), this.managedStopTimeoutMs);
+                        }),
+                    ]);
+                    if (outcome === "timeout") {
+                        void interruptPromise.catch(() => undefined);
+                        throw new Error(
+                            `Forced SDK process-tree interrupt timed out after ${this.managedStopTimeoutMs}ms`,
+                        );
+                    }
+                } finally {
+                    clearTimeout(timer);
+                }
+                return;
+            }
             const pid = session.childPid ?? session.handle.getPid?.() ?? null;
             const startedAt = session.childStartedAt ?? new Date().toISOString();
             // Do not let a rejected or hung driver interrupt block forced process termination.
             let interruptFailure: string | null = null;
+            const driverInterruptPromise = session.handle
+                .interrupt(opts)
+                .then(() => "ok" as const)
+                .catch((err: unknown) => {
+                    interruptFailure = err instanceof Error ? err.message : String(err);
+                    return "failed" as const;
+                });
             let timer: ReturnType<typeof setTimeout> | undefined;
+            let outcome: "ok" | "failed" | "timeout";
             try {
-                const outcome = await Promise.race([
-                    session.handle
-                        .interrupt(opts)
-                        .then(() => "ok" as const)
-                        .catch((err: unknown) => {
-                            interruptFailure = err instanceof Error ? err.message : String(err);
-                            return "failed" as const;
-                        }),
+                outcome = await Promise.race([
+                    driverInterruptPromise,
                     new Promise<"timeout">((resolve) => {
                         timer = setTimeout(
                             () => resolve("timeout"),
@@ -1923,9 +2036,6 @@ export class SdkSessionManager {
                         );
                     }),
                 ]);
-                if (outcome === "timeout") {
-                    interruptFailure = `SDK driver interrupt timed out for session ${sessionId}`;
-                }
             } finally {
                 clearTimeout(timer);
             }
@@ -1934,7 +2044,43 @@ export class SdkSessionManager {
                 if (stopOutcome.status === "failed") {
                     throw new Error(stopOutcome.error);
                 }
+                if (stopOutcome.status !== "stopped") {
+                    if (outcome === "timeout") {
+                        // Parent already exited while the driver's original tree stop may still
+                        // be finishing descendants: wait for the original interrupt result.
+                        let graceTimer: ReturnType<typeof setTimeout> | undefined;
+                        try {
+                            const finalOutcome = await Promise.race([
+                                driverInterruptPromise,
+                                new Promise<"timeout">((resolve) => {
+                                    graceTimer = setTimeout(
+                                        () => resolve("timeout"),
+                                        this.stopTimeoutMs,
+                                    );
+                                }),
+                            ]);
+                            if (finalOutcome === "failed") {
+                                throw new Error(
+                                    interruptFailure ??
+                                        `SDK driver interrupt failed for session ${sessionId}`,
+                                );
+                            }
+                            if (finalOutcome === "timeout") {
+                                throw new Error(
+                                    `SDK driver interrupt timed out for session ${sessionId}`,
+                                );
+                            }
+                        } finally {
+                            clearTimeout(graceTimer);
+                        }
+                    } else if (outcome === "failed" && interruptFailure !== null) {
+                        throw new Error(interruptFailure);
+                    }
+                }
                 return;
+            }
+            if (outcome === "timeout") {
+                throw new Error(`SDK driver interrupt timed out for session ${sessionId}`);
             }
             if (interruptFailure !== null) {
                 throw new Error(interruptFailure);
@@ -2062,71 +2208,215 @@ export class SdkSessionManager {
             this.flushUnpersistedDeltas(session, new Date().toISOString());
             this.cancelPendingRequests(session);
 
-            let closeTimedOutOrFailed = false;
-            let timer: ReturnType<typeof setTimeout> | undefined;
-            try {
-                const closeResult = await Promise.race([
-                    session.handle
-                        .close()
-                        .then(() => "closed" as const)
-                        .catch((err: unknown) => {
-                            console.error(
-                                `[sdk] handle.close() failed for session ${sessionId}:`,
-                                err,
-                            );
-                            return "failed" as const;
-                        }),
-                    new Promise<"timeout">((resolve) => {
-                        timer = setTimeout(() => resolve("timeout"), this.stopTimeoutMs);
-                    }),
-                ]);
-                if (closeResult !== "closed") {
-                    closeTimedOutOrFailed = true;
-                }
-            } finally {
-                clearTimeout(timer);
-            }
-
             let terminationError: string | null = null;
-            if (closeTimedOutOrFailed) {
-                const pid = session.childPid ?? session.handle.getPid?.() ?? null;
-                if (pid !== null && pid > 0) {
-                    try {
-                        const outcome = await this.stopProcess(
-                            pid,
-                            session.childStartedAt ?? new Date().toISOString(),
-                        );
-                        if (outcome.status === "failed") {
-                            terminationError = outcome.error;
-                        }
-                    } catch (err) {
-                        terminationError = err instanceof Error ? err.message : String(err);
+            if (session.handle.managesProcessTree) {
+                // Driver owns full process-tree capture and teardown; await it directly
+                // with a bounded deadline so a stalled OS query never hangs close/shutdown
+                // forever, while retaining the session for retry on timeout or failure.
+                let closeFailureError: string | null = null;
+                const handleClosePromise = session.handle
+                    .close()
+                    .then(() => "closed" as const)
+                    .catch((err: unknown) => {
+                        closeFailureError = err instanceof Error ? err.message : String(err);
+                        console.error(`[sdk] handle.close() failed for session ${sessionId}:`, err);
+                        return "failed" as const;
+                    });
+                let timer: ReturnType<typeof setTimeout> | undefined;
+                try {
+                    const closeResult = await Promise.race([
+                        handleClosePromise,
+                        new Promise<"timeout">((resolve) => {
+                            timer = setTimeout(() => resolve("timeout"), this.managedStopTimeoutMs);
+                        }),
+                    ]);
+                    if (closeResult === "timeout") {
+                        await session.handle.waitForPendingSignals?.().catch(() => undefined);
+                        terminationError = `SDK process-tree teardown timed out after ${this.managedStopTimeoutMs}ms`;
+                    } else if (closeResult === "failed") {
+                        terminationError = closeFailureError ?? "SDK handle.close() failed";
                     }
-                } else {
-                    terminationError = `Failed to close SDK session ${sessionId} and no child PID is available`;
+                } finally {
+                    clearTimeout(timer);
+                }
+            } else {
+                let closeFailureError: string | null = null;
+                const handleClosePromise = session.handle
+                    .close()
+                    .then(() => "closed" as const)
+                    .catch((err: unknown) => {
+                        closeFailureError = err instanceof Error ? err.message : String(err);
+                        console.error(`[sdk] handle.close() failed for session ${sessionId}:`, err);
+                        return "failed" as const;
+                    });
+                let closeResult: "closed" | "failed" | "timeout";
+                let timer: ReturnType<typeof setTimeout> | undefined;
+                try {
+                    closeResult = await Promise.race([
+                        handleClosePromise,
+                        new Promise<"timeout">((resolve) => {
+                            timer = setTimeout(() => resolve("timeout"), this.stopTimeoutMs);
+                        }),
+                    ]);
+                } finally {
+                    clearTimeout(timer);
+                }
+
+                if (closeResult !== "closed") {
+                    const pid = session.childPid ?? session.handle.getPid?.() ?? null;
+                    if (pid !== null && pid > 0) {
+                        const escalateController = new AbortController();
+                        this.activeFallbackEscalateControllers.add(escalateController);
+
+                        let discoveryBarrierResolve: (() => void) | null = null;
+                        const discoveryBarrierPromise = new Promise<void>((resolve) => {
+                            discoveryBarrierResolve = resolve;
+                        });
+                        this.pendingFallbackDiscoveryBarriers.add(discoveryBarrierPromise);
+                        const releaseDiscoveryBarrier = () => {
+                            if (discoveryBarrierResolve) {
+                                const resolve = discoveryBarrierResolve;
+                                discoveryBarrierResolve = null;
+                                this.pendingFallbackDiscoveryBarriers.delete(
+                                    discoveryBarrierPromise,
+                                );
+                                resolve();
+                            }
+                        };
+
+                        let forceEscalationResolve: (() => void) | null = null;
+                        let forceEscalationPromise: Promise<void> | null = null;
+                        const ensureForceEscalationBarrier = () => {
+                            if (!forceEscalationResolve) {
+                                forceEscalationPromise = new Promise<void>((resolve) => {
+                                    forceEscalationResolve = resolve;
+                                });
+                                this.pendingFallbackForceEscalationBarriers.add(
+                                    forceEscalationPromise,
+                                );
+                            }
+                        };
+                        const releaseForceEscalationBarrier = () => {
+                            if (forceEscalationResolve) {
+                                const resolve = forceEscalationResolve;
+                                forceEscalationResolve = null;
+                                if (forceEscalationPromise) {
+                                    this.pendingFallbackForceEscalationBarriers.delete(
+                                        forceEscalationPromise,
+                                    );
+                                    forceEscalationPromise = null;
+                                }
+                                resolve();
+                            }
+                        };
+
+                        let activeBarrierResolve: (() => void) | null = null;
+                        let activeBarrierPromise: Promise<void> | null = null;
+                        const releaseActiveBarrier = () => {
+                            if (activeBarrierResolve) {
+                                const resolve = activeBarrierResolve;
+                                activeBarrierResolve = null;
+                                if (activeBarrierPromise) {
+                                    this.pendingFallbackSignalBarriers.delete(activeBarrierPromise);
+                                    activeBarrierPromise = null;
+                                }
+                                resolve();
+                            }
+                        };
+                        const stopOptions: StopCallOptions = {
+                            escalateSignal: escalateController.signal,
+                            onSignalStart: (force) => {
+                                releaseActiveBarrier();
+                                activeBarrierPromise = new Promise<void>((resolve) => {
+                                    activeBarrierResolve = resolve;
+                                });
+                                this.pendingFallbackSignalBarriers.add(activeBarrierPromise);
+                                if (force) {
+                                    releaseForceEscalationBarrier();
+                                } else {
+                                    ensureForceEscalationBarrier();
+                                }
+                                releaseDiscoveryBarrier();
+                            },
+                            onSignaled: () => {
+                                releaseActiveBarrier();
+                            },
+                        };
+                        try {
+                            const outcome = await this.stopProcess(
+                                pid,
+                                session.childStartedAt ?? new Date().toISOString(),
+                                stopOptions,
+                            );
+                            if (outcome.status === "failed") {
+                                terminationError = outcome.error;
+                            } else if (outcome.status !== "stopped") {
+                                if (closeResult === "timeout") {
+                                    // Parent exited while handle.close() was still running: wait for
+                                    // handle.close() to confirm descendants stopped rather than treating
+                                    // fallback "gone" as success.
+                                    let graceTimer: ReturnType<typeof setTimeout> | undefined;
+                                    try {
+                                        const finalClose = await Promise.race([
+                                            handleClosePromise,
+                                            new Promise<"timeout">((resolve) => {
+                                                graceTimer = setTimeout(
+                                                    () => resolve("timeout"),
+                                                    this.stopTimeoutMs,
+                                                );
+                                            }),
+                                        ]);
+                                        if (finalClose === "failed") {
+                                            terminationError =
+                                                closeFailureError ??
+                                                `Failed to close SDK session ${sessionId}`;
+                                        } else if (finalClose === "timeout") {
+                                            terminationError = `Timed out waiting for SDK session ${sessionId} process tree to stop`;
+                                        }
+                                    } finally {
+                                        clearTimeout(graceTimer);
+                                    }
+                                } else if (closeFailureError !== null) {
+                                    terminationError = closeFailureError;
+                                }
+                            }
+                        } catch (err) {
+                            terminationError = err instanceof Error ? err.message : String(err);
+                        } finally {
+                            this.activeFallbackEscalateControllers.delete(escalateController);
+                            releaseDiscoveryBarrier();
+                            releaseForceEscalationBarrier();
+                            releaseActiveBarrier();
+                        }
+                    } else {
+                        terminationError =
+                            closeFailureError ??
+                            `Failed to close SDK session ${sessionId} and no child PID is available`;
+                    }
                 }
             }
 
-            // Flush any final output or turn-completion events emitted during handle.close(),
-            // then close event ingestion before draining `.sdk.jsonl` writes.
+            // Flush any final output or turn-completion events emitted during handle.close().
             session.coalescer.flush();
             this.flushUnpersistedDeltas(session, new Date().toISOString());
             this.cancelPendingRequests(session);
             session.closed = true;
-            session.coalescer.dispose();
 
             // Drain any pending `.sdk.jsonl` writes queued for this session.
             await this.deps.sessionQueue.run(sessionId, async () => {});
 
             if (terminationError !== null) {
-                // Retain the session entry (closed, token revoked, pending requests cancelled)
-                // and clear stopPromise so callers see the failure and can retry teardown.
+                // Retain the session entry (closed to client mutations, token revoked,
+                // pending requests cancelled) while keeping driver event ingestion open so
+                // a subsequent teardown retry can persist its terminal tool/turn updates.
                 session.error = terminationError;
                 session.stopPromise = null;
                 this.closingSessionIds.delete(sessionId);
                 throw new Error(terminationError);
             }
 
+            session.ingestionClosed = true;
+            session.coalescer.dispose();
             this.liveSessions.delete(sessionId);
             this.associatedMobileSessionIds.delete(sessionId);
             session.subscribers.clear();
@@ -2174,6 +2464,7 @@ export class SdkSessionManager {
         this.flushUnpersistedDeltas(session, new Date().toISOString());
         this.cancelPendingRequests(session);
         session.closed = true;
+        session.ingestionClosed = true;
         session.coalescer.dispose();
         this.associatedMobileSessionIds.delete(sessionId);
         session.subscribers.clear();
@@ -2185,14 +2476,122 @@ export class SdkSessionManager {
         this.liveSessions.delete(sessionId);
     }
 
-    async stopAllSessions(): Promise<void> {
-        const ids = [
-            ...new Set([
-                ...this.startingSessionIds,
-                ...this.liveSessions.keys(),
-                ...this.closingSessionIds,
-            ]),
-        ];
-        await Promise.allSettled(ids.map((id) => this.stopSession(id)));
+    hasPendingSignals(): boolean {
+        if (
+            this.pendingFallbackDiscoveryBarriers.size > 0 ||
+            this.pendingFallbackForceEscalationBarriers.size > 0 ||
+            this.pendingFallbackSignalBarriers.size > 0
+        ) {
+            return true;
+        }
+        for (const driver of this.drivers.values()) {
+            if (driver.hasPendingSignals?.()) {
+                return true;
+            }
+        }
+        for (const session of this.liveSessions.values()) {
+            if (session.handle.hasPendingSignals?.()) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    async stopAllSessions(budgetMs?: number): Promise<void> {
+        const effectiveBudgetMs =
+            budgetMs ?? Math.min(8_000, Math.max(this.managedStopTimeoutMs * 2, 100));
+        const deadline = Date.now() + Math.max(0, effectiveBudgetMs);
+        let attempted = false;
+        for (;;) {
+            const remainingMs = deadline - Date.now();
+            if (attempted && remainingMs <= 0) break;
+            const ids = [
+                ...new Set([
+                    ...this.startingSessionIds,
+                    ...this.liveSessions.keys(),
+                    ...this.closingSessionIds,
+                ]),
+            ];
+            if (ids.length === 0) break;
+            attempted = true;
+            const batchPromise = Promise.allSettled(ids.map((id) => this.stopSession(id)));
+            let timer: ReturnType<typeof setTimeout> | undefined;
+            const raced = await Promise.race([
+                batchPromise,
+                new Promise<"timeout">((resolve) => {
+                    timer = setTimeout(() => resolve("timeout"), Math.max(0, remainingMs));
+                }),
+            ]).finally(() => {
+                clearTimeout(timer);
+            });
+            if (raced === "timeout") {
+                void batchPromise.catch(() => undefined);
+                // Reserve discovery and termination signaling (including SIGKILL escalation
+                // for processes ignoring SIGTERM) across captured descendants before returning
+                // to shutdown/restart, applying the budget to exit verification.
+                for (const controller of this.activeFallbackEscalateControllers) {
+                    controller.abort();
+                }
+                const signalWaits: Array<Promise<void>> = [];
+                if (
+                    this.pendingFallbackDiscoveryBarriers.size > 0 ||
+                    this.pendingFallbackForceEscalationBarriers.size > 0 ||
+                    this.pendingFallbackSignalBarriers.size > 0
+                ) {
+                    signalWaits.push(
+                        (async () => {
+                            if (this.pendingFallbackDiscoveryBarriers.size > 0) {
+                                let discoveryTimer: ReturnType<typeof setTimeout> | undefined;
+                                await Promise.race([
+                                    Promise.allSettled([...this.pendingFallbackDiscoveryBarriers]),
+                                    new Promise<void>((resolve) => {
+                                        discoveryTimer = setTimeout(
+                                            resolve,
+                                            this.managedStopTimeoutMs,
+                                        );
+                                    }),
+                                ]).finally(() => {
+                                    clearTimeout(discoveryTimer);
+                                });
+                            }
+                            if (this.pendingFallbackForceEscalationBarriers.size > 0) {
+                                let escalationTimer: ReturnType<typeof setTimeout> | undefined;
+                                await Promise.race([
+                                    Promise.allSettled([
+                                        ...this.pendingFallbackForceEscalationBarriers,
+                                    ]),
+                                    new Promise<void>((resolve) => {
+                                        escalationTimer = setTimeout(
+                                            resolve,
+                                            this.managedStopTimeoutMs,
+                                        );
+                                    }),
+                                ]).finally(() => {
+                                    clearTimeout(escalationTimer);
+                                });
+                            }
+                            if (this.pendingFallbackSignalBarriers.size > 0) {
+                                await Promise.allSettled([...this.pendingFallbackSignalBarriers]);
+                            }
+                        })(),
+                    );
+                }
+                for (const id of ids) {
+                    const wait = this.liveSessions.get(id)?.handle.waitForPendingSignals?.();
+                    if (wait) signalWaits.push(wait);
+                }
+                if (signalWaits.length > 0) {
+                    await Promise.allSettled(signalWaits);
+                }
+                break;
+            }
+            const anyFailed = raced.some((r) => r.status === "rejected");
+            if (!anyFailed || this.liveSessions.size === 0 || Date.now() >= deadline) {
+                break;
+            }
+            const sleepMs = Math.min(100, Math.max(0, deadline - Date.now()));
+            if (sleepMs <= 0) break;
+            await Bun.sleep(sleepMs);
+        }
     }
 }

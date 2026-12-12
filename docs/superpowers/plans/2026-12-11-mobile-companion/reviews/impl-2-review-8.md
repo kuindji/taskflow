@@ -1,0 +1,18 @@
+Background results can be attached to the wrong user prompt, and failed teardown can leave processes running or cause session history to be deleted before teardown is confirmed. The 53 focused tests and backend typecheck passed.
+
+Full review comments:
+
+- [P1] Match Claude results to the prompts they answer — /Users/kuindji/Projects/taskflow/.worktrees/mobile-companion-app-plan/packages/backend/src/services/sdk/claude-driver.ts:2245-2255
+  When Claude finishes a background-notification turn while a user prompt is waiting, `handleResultMessage()` completes the user prompt's turn anyway and releases the next queued prompt. An in-memory replay reproduced the next prompt being sent before the first prompt's result, with the first reply then appearing under the second prompt. Stamp outgoing prompts with UUIDs and use Claude's reply UUIDs to distinguish user turns from background turns.
+
+- [P2] Keep force-stop retryable when process discovery fails — /Users/kuindji/Projects/taskflow/.worktrees/mobile-companion-app-plan/packages/backend/src/services/sdk/claude-driver.ts:2570-2579
+  If the process stopper fails before capturing the tree, such as when the OS process listing fails, force interrupt still aborts the SDK transport and can kill just the Claude parent. A retry then sees `childExited` and returns the cached error without trying the stopper again, leaving any surviving descendants untracked. An injected process-list failure reproduced this: two stop requests invoked the stopper only once. Preserve the parent on this failure path so teardown can be retried, as required by the [process-tree contract](docs/superpowers/specs/2026-12-11-mobile-companion-design.md#L147).
+
+- [P2] Retain failed startup teardown for session close — /Users/kuindji/Projects/taskflow/.worktrees/mobile-companion-app-plan/packages/backend/src/services/session-lifecycle.ts:1197-1203
+  If a user closes an interrupted Claude session while it is resuming and startup teardown fails, the error is stored on `inFlight`, but `closeClientSession()` only waits for `done`. No live handle was registered, so `stopSession()` returns without stopping anything and close deletes the saved reference and transcript. Retain the failed teardown and make close surface it rather than deleting history before the driver has stopped, as required by the [close sequence](docs/superpowers/specs/2026-12-11-mobile-companion-design.md#L68).
+
+- [P2] Ship the upstream MIT notice with the adapted resolver — /Users/kuindji/Projects/taskflow/.worktrees/mobile-companion-app-plan/packages/backend/src/services/sdk/claude-executable.ts:1-1
+  The resolver attributes the adapted t3code code, but no upstream copyright and permission notice is included in the checkout or configured in Electron's resources. The desktop package ships this code in its backend binary, so a source comment alone does not satisfy the [distribution requirement](docs/superpowers/plans/2026-12-11-mobile-companion.md#L44). Include the full upstream notice in the desktop package that ships the resolver.
+
+- [P3] Keep unnumbered Grep context out of the match list — /Users/kuindji/Projects/taskflow/.worktrees/mobile-companion-app-plan/packages/backend/src/services/sdk/claude-driver.ts:431-440
+  When Claude runs Grep in content mode with `-n: false` and surrounding context, ripgrep emits context rows as `path-context`, not `path:match`. This branch turns those rows into clickable matches with invalid paths; a colon in the context text can also be mistaken for the match delimiter. Keep context rows separate from matches when normalizing this supported output format.

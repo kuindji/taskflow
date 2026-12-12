@@ -1,0 +1,15 @@
+Changes required: cancelling startup can let owner removal outrun process-tree teardown, and late subagent events can stall follow-up prompts. The backend typecheck and 26 focused Claude tests passed with the repository preload disabled; the read-only sandbox prevented the normal temporary-directory test setup.
+
+Full review comments:
+
+- [P1] Await Claude's process-tree teardown when cancelling startup — /Users/kuindji/Projects/taskflow/.worktrees/mobile-companion-app-plan/packages/backend/src/services/sdk/claude-driver.ts:2450-2457
+  If a task or project is removed while Claude is initializing with a child process already running, this cleanup can still be stopping descendants after `session-lifecycle.ts:1182–1197` settles the launch. That path waits for a separate PID-based stop, which can see the Claude parent as gone while the driver's original stop is still waiting on its descendants. Because no live handle was registered, owner removal can then proceed while a descendant is still using the worktree. Make launch cancellation await the same authoritative tree-stop operation required for [owner removal](docs/superpowers/specs/2026-12-11-mobile-companion-design.md#L64-L68).
+
+- [P1] Keep background subagent events from blocking new prompts — /Users/kuindji/Projects/taskflow/.worktrees/mobile-companion-app-plan/packages/backend/src/services/sdk/claude-driver.ts:1843-1844
+  When a background subagent emits a tool call after the foreground turn finishes, `ensureActiveTurn()` creates a new foreground turn for that event. The next user prompt is then queued waiting for a Claude `result`, even though the subagent tool call did not start a foreground turn. An in-memory driver fixture reproduced the follow-up being accepted without reaching Claude. Use `parent_tool_use_id` to associate the event with its originating turn without occupying the foreground prompt slot.
+
+- [P2] Show the full command on PowerShell approval requests — /Users/kuindji/Projects/taskflow/.worktrees/mobile-companion-app-plan/packages/backend/src/services/sdk/claude-driver.ts:773-779
+  When Claude requests permission for its PowerShell tool on Windows, it falls through to the generic approval branch. A callback with a decision reason produces an `allow_once` request with no `command` field and only that reason as detail, so the approval card can let the user run a command it does not show. Route PowerShell through the command approval path so the full command is subject to the same display-budget and approval checks as Bash.
+
+- [P2] Parse unnumbered Grep results using the requested output format — /Users/kuindji/Projects/taskflow/.worktrees/mobile-companion-app-plan/packages/backend/src/services/sdk/claude-driver.ts:425-439
+  With Grep content mode and `-n: false`, the parser still tests for numbered and context rows first. A driver fixture dropped a valid match in `docs/2026-12-11-plan.md` as if it were context and interpreted a preview beginning with `12:15` as a match on line 12. Carry the tool's line-number option into result parsing so unnumbered rows preserve their paths and previews.

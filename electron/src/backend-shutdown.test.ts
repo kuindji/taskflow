@@ -172,4 +172,34 @@ describe("stopBackendProcessGracefully", () => {
         await Bun.sleep(10);
         expect(quitCalls).toBe(1);
     });
+
+    test("extends wait past timeoutMs while backend reports active descendant signaling and skips proc.kill()", async () => {
+        const proc = createFakeProcess();
+        let probeCount = 0;
+
+        await stopBackendProcessGracefully({
+            proc,
+            port: 12345,
+            token: "test-token",
+            timeoutMs: 30,
+            maxSignalingExtensionMs: 300,
+            signalingPollMs: 15,
+            fetchFn: async () => {
+                probeCount += 1;
+                if (probeCount === 2) {
+                    setTimeout(() => {
+                        proc.exitCode = 0;
+                        proc.emit("exit");
+                    }, 25);
+                }
+                return new Response(JSON.stringify({ status: "shutting_down", signaling: true }), {
+                    status: 202,
+                    headers: { "Content-Type": "application/json" },
+                });
+            },
+        });
+
+        expect(probeCount).toBeGreaterThanOrEqual(2);
+        expect(proc.killed).toBe(false);
+    });
 });

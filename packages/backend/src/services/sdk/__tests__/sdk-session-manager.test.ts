@@ -1780,4 +1780,432 @@ describe("SdkSessionManager", () => {
         expect(tray.getAggregateState()).toBe("attention");
         await errManager.stopAllSessions();
     });
+
+    test("awaits original driver teardown/interrupt when fallback sees parent as gone", async () => {
+        // 1) stopSession: handle.close() times out while waiting on descendants and fallback sees "gone" ->
+        // must await original handle.close() (and fail if it still exceeds grace)
+        const closeTimeoutManager = new SdkSessionManager({
+            taskStore: store,
+            trayStateTracker: tray,
+            broadcast: () => {},
+            sendToClient: () => true,
+            sessionQueue: queue,
+            getLiveOrStartingOwner: (id) => owners.get(id) ?? null,
+            stopProcess: async () => ({ status: "gone" }),
+            stopTimeoutMs: 40,
+        });
+        owners.set("s-close-slow", { taskId: "t-close-slow" });
+        let finishSlowClose: (() => void) | undefined;
+        const slowCloseHandle = new FakeHandle();
+        slowCloseHandle.close = async () => {
+            await new Promise<void>((resolve) => {
+                finishSlowClose = resolve;
+            });
+            slowCloseHandle.closed = true;
+        };
+        closeTimeoutManager.registerLiveSession({
+            sessionId: "s-close-slow",
+            agentType: "claude",
+            handle: slowCloseHandle,
+            childPid: 9101,
+        });
+
+        let stopSettled = false;
+        const stopP = closeTimeoutManager.stopSession("s-close-slow").then(() => {
+            stopSettled = true;
+        });
+        // After the initial 40ms timeout, fallback returns "gone", so stopSession must
+        // keep waiting for the original handle.close() instead of resolving early.
+        await Bun.sleep(55);
+        expect(stopSettled).toBe(false);
+        finishSlowClose?.();
+        await stopP;
+        expect(stopSettled).toBe(true);
+
+        // If the original handle.close() NEVER settles even after grace, stopSession rejects
+        owners.set("s-close-hung", { taskId: "t-close-hung" });
+        const hungCloseHandle = new FakeHandle();
+        hungCloseHandle.close = () => new Promise<void>(() => {});
+        closeTimeoutManager.registerLiveSession({
+            sessionId: "s-close-hung",
+            agentType: "claude",
+            handle: hungCloseHandle,
+            childPid: 9102,
+        });
+        await expectRejects(closeTimeoutManager.stopSession("s-close-hung"), /timed out/i);
+
+        // 2) interrupt({ force: true }): driver takes 320ms (>250ms) to stop descendants after parent exits
+        // and fallback sees "gone" -> must await driver's original interrupt and succeed cleanly!
+        const forceManager = new SdkSessionManager({
+            taskStore: store,
+            trayStateTracker: tray,
+            broadcast: () => {},
+            sendToClient: () => true,
+            sessionQueue: queue,
+            getLiveOrStartingOwner: (id) => owners.get(id) ?? null,
+            stopProcess: async () => ({ status: "gone" }),
+            stopTimeoutMs: 1000,
+        });
+        owners.set("s-force-320", { taskId: "t-force-320" });
+        const slowForceHandle = new FakeHandle();
+        slowForceHandle.interrupt = async () => {
+            await Bun.sleep(320);
+        };
+        forceManager.registerLiveSession({
+            sessionId: "s-force-320",
+            agentType: "claude",
+            handle: slowForceHandle,
+            childPid: 9103,
+        });
+        await forceManager.interrupt("s-force-320", { force: true });
+        await forceManager.stopAllSessions();
+
+        // 3) Driver managing its own process tree (managesProcessTree: true):
+        // Manager must await the driver's single tree-stop operation rather than racing a
+        // fallback stopProcess(pid) that returns "stopped" after the parent exits while descendants live!
+        let fallbackCalls = 0;
+        const managedManager = new SdkSessionManager({
+            taskStore: store,
+            trayStateTracker: tray,
+            broadcast: () => {},
+            sendToClient: () => true,
+            sessionQueue: queue,
+            getLiveOrStartingOwner: (id) => owners.get(id) ?? null,
+            stopProcess: async () => {
+                fallbackCalls += 1;
+                return { status: "stopped" };
+            },
+            stopTimeoutMs: 40,
+        });
+        owners.set("s-managed-tree", { taskId: "t-managed" });
+        let releaseDriverStop: () => void = () => {};
+        let driverStopSettled = false;
+        const managedHandle: SdkDriverHandle = {
+            managesProcessTree: true,
+            sendPrompt: async () => {},
+            interrupt: async () => {
+                await new Promise<void>((resolve) => {
+                    releaseDriverStop = resolve;
+                });
+                driverStopSettled = true;
+            },
+            respondRequest: async () => {},
+            close: async () => {
+                await new Promise<void>((resolve) => {
+                    releaseDriverStop = resolve;
+                });
+                driverStopSettled = true;
+            },
+            getPid: () => 9201,
+        };
+        managedManager.registerLiveSession({
+            sessionId: "s-managed-tree",
+            agentType: "claude",
+            handle: managedHandle,
+            childPid: 9201,
+        });
+
+        let forceInterruptDone = false;
+        const managedForceP = managedManager
+            .interrupt("s-managed-tree", { force: true })
+            .then(() => {
+                forceInterruptDone = true;
+            });
+        await Bun.sleep(60);
+        expect(forceInterruptDone).toBe(false);
+        expect(fallbackCalls).toBe(0);
+        releaseDriverStop();
+        await managedForceP;
+        expect(driverStopSettled).toBe(true);
+
+        // Same for stopSession(): must wait for managedHandle.close() without fallback race
+        driverStopSettled = false;
+        releaseDriverStop = () => {};
+        let managedStopDone = false;
+        const managedStopP = managedManager.stopSession("s-managed-tree").then(() => {
+            managedStopDone = true;
+        });
+        await Bun.sleep(60);
+        expect(managedStopDone).toBe(false);
+        expect(fallbackCalls).toBe(0);
+        releaseDriverStop();
+        await managedStopP;
+        expect(driverStopSettled).toBe(true);
+
+        // 4) Resumed command_execution reconciliation preserves original command/cwd/turnId/output,
+        //    preserves hydrated non-command Monitor tool_call, and clears session.config.model on "" reset
+        owners.set("s-resume-cmd", { taskId: "t-resume-cmd" });
+        const priorRecord = JSON.stringify({
+            v: 1,
+            timestamp: "2026-12-11T10:00:00.000Z",
+            event: {
+                type: "item.upsert",
+                item: {
+                    id: "tu-prior-bash",
+                    turnId: "turn-old",
+                    createdAt: "2026-12-11T10:00:00.000Z",
+                    kind: "command_execution",
+                    command: "bun run dev",
+                    cwd: "/repo",
+                    status: "running",
+                    output: "Server starting...",
+                    exitCode: null,
+                },
+            },
+        });
+        const priorMonitorRecord = JSON.stringify({
+            v: 1,
+            timestamp: "2026-12-11T10:00:01.000Z",
+            event: {
+                type: "item.upsert",
+                item: {
+                    id: "tu-prior-monitor",
+                    turnId: "turn-old",
+                    createdAt: "2026-12-11T10:00:01.000Z",
+                    kind: "tool_call",
+                    toolName: "Monitor",
+                    inputSummary: "watch logs",
+                    status: "running",
+                    output: "Watching...",
+                },
+            },
+        });
+        const resumeReg = manager.registerLiveSession({
+            sessionId: "s-resume-cmd",
+            agentType: "claude",
+            handle: new FakeHandle(),
+            initialRecords: [priorRecord, priorMonitorRecord],
+        });
+        resumeReg.onEvent({
+            type: "item.upsert",
+            item: {
+                id: "tu-prior-bash",
+                turnId: "resumed",
+                createdAt: "2026-12-11T10:05:00.000Z",
+                kind: "command_execution",
+                command: "",
+                status: "failed",
+                output: "Stopped after restart",
+                exitCode: null,
+            },
+        });
+        resumeReg.onEvent({
+            type: "item.upsert",
+            item: {
+                id: "tu-prior-monitor",
+                turnId: "resumed",
+                createdAt: "2026-12-11T10:05:01.000Z",
+                kind: "command_execution",
+                command: "",
+                status: "failed",
+                output: "Monitor stopped",
+                exitCode: null,
+            },
+        });
+        resumeReg.onEvent({
+            type: "session.config",
+            config: {
+                model: "claude-sonnet-5",
+                effort: "ultracode",
+                permissionMode: "acceptEdits",
+            },
+        });
+        resumeReg.onEvent({
+            type: "session.config",
+            config: { model: "", effort: "", permissionMode: "" },
+        });
+        await queue.drain();
+
+        const sub = await manager.subscribe("c-resume-cmd", "s-resume-cmd");
+        expect(sub.kind).toBe("snapshot");
+        if (sub.kind === "snapshot") {
+            const cmd = sub.snapshot.items.find((i) => i.id === "tu-prior-bash");
+            expect(cmd?.kind).toBe("command_execution");
+            if (cmd?.kind === "command_execution") {
+                expect(cmd.command).toBe("bun run dev");
+                expect(cmd.cwd).toBe("/repo");
+                expect(cmd.turnId).toBe("turn-old");
+                expect(cmd.status).toBe("failed");
+                expect(cmd.exitCode).toBeNull();
+                expect(cmd.output).toBe("Server starting...\nStopped after restart");
+            }
+            const mon = sub.snapshot.items.find((i) => i.id === "tu-prior-monitor");
+            expect(mon?.kind).toBe("tool_call");
+            if (mon?.kind === "tool_call") {
+                expect(mon.toolName).toBe("Monitor");
+                expect(mon.turnId).toBe("turn-old");
+                expect(mon.status).toBe("failed");
+                expect(mon.output).toBe("Watching...\nMonitor stopped");
+            }
+            expect(sub.snapshot.config?.model).toBeUndefined();
+            expect(sub.snapshot.config?.effort).toBeUndefined();
+            expect(sub.snapshot.config?.permissionMode).toBeUndefined();
+        }
+
+        // Verify persisted journal replays model, effort, and permissionMode resets cleanly too
+        const persistedResetLines = await store.readSdkSessionEvents(
+            "t-resume-cmd",
+            "s-resume-cmd",
+        );
+        const replayReg = manager.registerLiveSession({
+            sessionId: "s-resume-cmd-replay",
+            agentType: "claude",
+            handle: new FakeHandle(),
+            initialRecords: persistedResetLines,
+        });
+        expect(replayReg.generation).toBeTruthy();
+        const replaySub = await manager.subscribe("c-replay", "s-resume-cmd-replay");
+        if (replaySub.kind === "snapshot") {
+            expect(replaySub.snapshot.config?.model).toBeUndefined();
+            expect(replaySub.snapshot.config?.effort).toBeUndefined();
+            expect(replaySub.snapshot.config?.permissionMode).toBeUndefined();
+        }
+
+        // 5) Hung managesProcessTree handle.close() / force interrupt times out and retains session for retry
+        const hungManagedManager = new SdkSessionManager({
+            taskStore: store,
+            trayStateTracker: tray,
+            broadcast: () => {},
+            sendToClient: () => true,
+            sessionQueue: queue,
+            getLiveOrStartingOwner: (id) => owners.get(id) ?? null,
+            stopTimeoutMs: 25,
+        });
+        owners.set("s-managed-hung", { taskId: "t-managed-hung" });
+        let hungCloseCalls = 0;
+        const hungManagedHandle: SdkDriverHandle = {
+            managesProcessTree: true,
+            sendPrompt: async () => {},
+            interrupt: async () => await new Promise<void>(() => {}),
+            respondRequest: async () => {},
+            close: async () => {
+                hungCloseCalls += 1;
+                if (hungCloseCalls === 1) {
+                    await new Promise<void>(() => {});
+                }
+            },
+            getPid: () => 9205,
+        };
+        hungManagedManager.registerLiveSession({
+            sessionId: "s-managed-hung",
+            agentType: "claude",
+            handle: hungManagedHandle,
+            childPid: 9205,
+        });
+
+        await expectRejects(
+            hungManagedManager.interrupt("s-managed-hung", { force: true }),
+            /timed out/i,
+        );
+        expect(hungManagedManager.has("s-managed-hung")).toBe(true);
+
+        await expectRejects(hungManagedManager.stopSession("s-managed-hung"), /timed out/i);
+        // Session MUST remain retained for retry after timeout!
+        expect(hungManagedManager.has("s-managed-hung")).toBe(true);
+
+        // Retry succeeds once handle.close() resolves cleanly
+        await hungManagedManager.stopSession("s-managed-hung");
+        expect(hungManagedManager.has("s-managed-hung")).toBe(false);
+
+        // 6) stopAllSessions() retries retained live managesProcessTree sessions within shutdown budget
+        let shutdownCloseAttempts = 0;
+        const slowShutdownHandle: SdkDriverHandle = {
+            managesProcessTree: true,
+            sendPrompt: async () => {},
+            interrupt: async () => {},
+            respondRequest: async () => {},
+            close: async () => {
+                shutdownCloseAttempts += 1;
+                if (shutdownCloseAttempts === 1) {
+                    throw new Error("Process-tree stop timed out after 3500ms");
+                }
+            },
+            getPid: () => 9206,
+        };
+        owners.set("s-shutdown-retry", { taskId: "t-shutdown-retry" });
+        hungManagedManager.registerLiveSession({
+            sessionId: "s-shutdown-retry",
+            agentType: "claude",
+            handle: slowShutdownHandle,
+            childPid: 9206,
+        });
+        await hungManagedManager.stopAllSessions(1_000);
+        expect(shutdownCloseAttempts).toBe(2);
+        expect(hungManagedManager.has("s-shutdown-retry")).toBe(false);
+
+        // 7) stopAllSessions(budgetMs) caps total wait strictly within budgetMs
+        const budgetManager = new SdkSessionManager({
+            taskStore: store,
+            trayStateTracker: tray,
+            broadcast: () => {},
+            sendToClient: () => true,
+            sessionQueue: queue,
+            getLiveOrStartingOwner: (id) => owners.get(id) ?? null,
+            stopTimeoutMs: 500,
+            managedStopTimeoutMs: 500,
+        });
+        owners.set("s-budget-cap", { taskId: "t-budget-cap" });
+        budgetManager.registerLiveSession({
+            sessionId: "s-budget-cap",
+            agentType: "claude",
+            handle: {
+                managesProcessTree: true,
+                sendPrompt: async () => {},
+                interrupt: async () => {},
+                respondRequest: async () => {},
+                close: async () => {
+                    await Bun.sleep(400);
+                    throw new Error("still stopping");
+                },
+                getPid: () => 9207,
+            },
+            childPid: 9207,
+        });
+        const budgetStart = Date.now();
+        await budgetManager.stopAllSessions(120);
+        expect(Date.now() - budgetStart).toBeLessThan(320);
+
+        // 8) stopAllSessions(budgetMs) finishes signaling all captured descendants even if
+        //    budgetMs expires mid-signal, while skipping remaining exit-verification waits
+        let allDescendantsSignaled = false;
+        let releaseSignals: () => void = () => {};
+        const signalDonePromise = new Promise<void>((resolve) => {
+            releaseSignals = () => {
+                allDescendantsSignaled = true;
+                resolve();
+            };
+        });
+        const signalBudgetManager = new SdkSessionManager({
+            taskStore: store,
+            trayStateTracker: tray,
+            broadcast: () => {},
+            sendToClient: () => true,
+            sessionQueue: queue,
+            getLiveOrStartingOwner: (id) => owners.get(id) ?? null,
+            stopTimeoutMs: 500,
+            managedStopTimeoutMs: 500,
+        });
+        owners.set("s-finish-signals", { taskId: "t-finish-signals" });
+        signalBudgetManager.registerLiveSession({
+            sessionId: "s-finish-signals",
+            agentType: "claude",
+            handle: {
+                managesProcessTree: true,
+                sendPrompt: async () => {},
+                interrupt: async () => {},
+                respondRequest: async () => {},
+                close: async () => {
+                    // Simulate signaling finishing at 80ms, followed by slow exit verification
+                    setTimeout(() => releaseSignals(), 80);
+                    await signalDonePromise;
+                    await Bun.sleep(400);
+                },
+                waitForPendingSignals: () => signalDonePromise,
+                getPid: () => 9208,
+            },
+            childPid: 9208,
+        });
+        await signalBudgetManager.stopAllSessions(30);
+        expect(allDescendantsSignaled).toBe(true);
+    });
 });

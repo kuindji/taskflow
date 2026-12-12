@@ -1,0 +1,15 @@
+Changes required: process teardown can kill an unrelated Windows process or report success while a descendant survives. The backend typecheck passed, and in-memory fixtures reproduced the findings; the read-only sandbox blocked the broader tests at temporary-directory setup.
+
+Full review comments:
+
+- [P1] Preserve Windows process identities after the parent exits — /Users/kuindji/Projects/taskflow/.worktrees/mobile-companion-app-plan/packages/backend/src/services/process-stopper.ts:341-352
+  After the registered process exits, the next poll still uses its PID to discover descendants, but the snapshot no longer contains its creation time. Windows retains stale parent PIDs, so this bypasses `collectTree`’s age check. In a fixture, the initial snapshot correctly excluded a process older than the registered root, but the next poll rediscovered it and sent it a force-kill. Use the captured creation time when expanding an exited PID.
+
+- [P2] Retain newly discovered descendants before the next poll — /Users/kuindji/Projects/taskflow/.worktrees/mobile-companion-app-plan/packages/backend/src/services/process-stopper.ts:394-400
+  If one poll discovers a new descendant and the next process-table lookup fails, the new PID is lost because it was only added to the local `tracked` array. I reproduced a retry that returned `stopped` after the parent exited without ever signaling the surviving child. Save each newly discovered identity in the retained tree before polling again so retries honor the [full-tree teardown contract](docs/superpowers/specs/2026-12-11-mobile-companion-design.md#3-driver-architecture-and-scoped-agent-credentials).
+
+- [P2] Attach background approvals to the turn that launched the tool — /Users/kuindji/Projects/taskflow/.worktrees/mobile-companion-app-plan/packages/backend/src/services/sdk/claude-driver.ts:1672-1677
+  When a background subagent requests permission while the user has a newer prompt in flight, `canUseTool` assigns the request to the newer turn even if the tool item is already associated with the earlier one. A driver fixture emitted the tool and its approval with different turn IDs, making an unrelated foreground prompt appear to require the approval. Resolve the request’s turn from `toolUseID` when the originating item is known.
+
+- [P2] Clear unconfirmed model and permission settings on resume — /Users/kuindji/Projects/taskflow/.worktrees/mobile-companion-app-plan/packages/backend/src/services/sdk/claude-driver.ts:3101-3104
+  When saved launch options omit the model or permission mode and initialization has not reported a replacement, the resumed snapshot still shows the previous process’s settings. I reproduced a snapshot advertising `sonnet` and `acceptEdits` even though neither was passed to the resumed query. Clear unconfirmed fields or publish the effective settings before exposing the snapshot, so the [composer’s selectors](docs/superpowers/plans/2026-12-11-mobile-companion/07-session-ui-package.md#task-4-timeline-interactive-request-cards-plan-card-and-composer) don’t misstate how the next prompt will run.

@@ -23,6 +23,7 @@ interface SettingsRouteDeps {
     runtimes: RuntimeInfo[];
     editors: EditorInfo[];
     requestShutdown?: () => void;
+    isShutdownSignaling?: () => boolean;
 }
 
 function registerSettingsRoutes(deps: SettingsRouteDeps): void {
@@ -37,6 +38,7 @@ function registerSettingsRoutes(deps: SettingsRouteDeps): void {
         runtimes,
         editors,
         requestShutdown,
+        isShutdownSignaling,
     } = deps;
 
     apiRouter.register("GET", "/api/settings", async () => {
@@ -85,7 +87,10 @@ function registerSettingsRoutes(deps: SettingsRouteDeps): void {
         if (requestShutdown) {
             setTimeout(() => requestShutdown(), 10);
         }
-        return jsonResponse({ status: "shutting_down" }, 202);
+        return jsonResponse(
+            { status: "shutting_down", signaling: Boolean(isShutdownSignaling?.()) },
+            202,
+        );
     });
 
     apiRouter.register("GET", "/api/shells", async () => {

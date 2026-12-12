@@ -12,17 +12,31 @@ export interface GracefulStopBackendOpts {
     port: number | null;
     token: string | null;
     timeoutMs?: number;
+    /** Maximum extra time to wait while the backend reports active descendant signaling. */
+    maxSignalingExtensionMs?: number;
+    /** Interval between shutdown-status probes during signaling extension. */
+    signalingPollMs?: number;
     fetchFn?: (url: string, init?: RequestInit) => Promise<Response>;
 }
 
 /**
  * Ask the local backend to run its graceful shutdown routine via
  * `POST /api/system/shutdown` and wait up to `timeoutMs` for the child to exit
- * before falling back to `proc.kill()`. Avoids Windows `TerminateProcess`
- * skipping shutdown handlers.
+ * before falling back to `proc.kill()`. When `timeoutMs` expires while the
+ * backend is still actively signaling SDK descendants (e.g. a large Windows
+ * process tree), extends the wait up to `maxSignalingExtensionMs` as long as
+ * the backend responds with `{ signaling: true }`.
  */
 export async function stopBackendProcessGracefully(opts: GracefulStopBackendOpts): Promise<void> {
-    const { proc, port, token, timeoutMs = 5_000, fetchFn = fetch } = opts;
+    const {
+        proc,
+        port,
+        token,
+        timeoutMs = 10_000,
+        maxSignalingExtensionMs = 20_000,
+        signalingPollMs = 250,
+        fetchFn = fetch,
+    } = opts;
     if (proc.exitCode !== null) return;
 
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -35,22 +49,102 @@ export async function stopBackendProcessGracefully(opts: GracefulStopBackendOpts
         timer = setTimeout(() => resolve(false), timeoutMs);
     });
 
+    const shutdownUrl = port !== null ? `${backendHttpOrigin(port)}/api/system/shutdown` : null;
     const controller = new AbortController();
-    if (port !== null && token) {
+    let initialRequestResponded = false;
+    if (shutdownUrl && token) {
         // Do not await the HTTP response before racing against timeoutMs: a stalled
         // backend connection must still hit the deadline and fall back to proc.kill().
-        void fetchFn(`${backendHttpOrigin(port)}/api/system/shutdown`, {
+        void fetchFn(shutdownUrl, {
             method: "POST",
             headers: { Authorization: `Bearer ${token}` },
             signal: controller.signal,
-        }).catch(() => {
-            // Backend may already be exiting or unreachable; exit/timeout race handles it.
-        });
+        })
+            .then((res) => {
+                if (res.ok || res.status === 202) {
+                    initialRequestResponded = true;
+                }
+            })
+            .catch(() => {
+                // Backend may already be exiting or unreachable; exit/timeout race handles it.
+            });
     }
 
-    const exitedCleanly = await Promise.race([exited, timedOut]);
+    let exitedCleanly = await Promise.race([exited, timedOut]);
     controller.abort();
     clearTimeout(timer);
+
+    if (
+        !exitedCleanly &&
+        proc.exitCode === null &&
+        shutdownUrl &&
+        token &&
+        initialRequestResponded &&
+        maxSignalingExtensionMs > 0
+    ) {
+        const extensionDeadline = Date.now() + maxSignalingExtensionMs;
+        while (proc.exitCode === null) {
+            const remainingMs = extensionDeadline - Date.now();
+            if (remainingMs <= 0) break;
+
+            const probeController = new AbortController();
+            let probeTimer: ReturnType<typeof setTimeout> | undefined;
+            const probeTimeoutMs = Math.min(1_000, remainingMs);
+            const probePromise = (async (): Promise<"signaling" | "idle"> => {
+                try {
+                    const res = await fetchFn(shutdownUrl, {
+                        method: "POST",
+                        headers: { Authorization: `Bearer ${token}` },
+                        signal: probeController.signal,
+                    });
+                    if (!res.ok && res.status !== 202) return "idle";
+                    const body = (await res.json().catch(() => null)) as {
+                        signaling?: unknown;
+                    } | null;
+                    return body?.signaling === true ? "signaling" : "idle";
+                } catch {
+                    return "idle";
+                }
+            })();
+            const probeResult = await Promise.race([
+                exited.then(() => "exited" as const),
+                probePromise,
+                new Promise<"timeout">((resolve) => {
+                    probeTimer = setTimeout(() => {
+                        probeController.abort();
+                        resolve("timeout");
+                    }, probeTimeoutMs);
+                }),
+            ]).finally(() => {
+                clearTimeout(probeTimer);
+            });
+
+            if (probeResult === "exited") {
+                exitedCleanly = true;
+                break;
+            }
+            if (probeResult !== "signaling") {
+                break;
+            }
+
+            const sleepMs = Math.min(signalingPollMs, Math.max(0, extensionDeadline - Date.now()));
+            if (sleepMs <= 0) break;
+            let sleepTimer: ReturnType<typeof setTimeout> | undefined;
+            const woke = await Promise.race([
+                exited.then(() => "exited" as const),
+                new Promise<"poll">((resolve) => {
+                    sleepTimer = setTimeout(() => resolve("poll"), sleepMs);
+                }),
+            ]).finally(() => {
+                clearTimeout(sleepTimer);
+            });
+            if (woke === "exited") {
+                exitedCleanly = true;
+                break;
+            }
+        }
+    }
+
     if (onExit) proc.off("exit", onExit);
     if (!exitedCleanly && proc.exitCode === null) {
         // On POSIX, proc.kill() defaults to SIGTERM, which a stalled shutdown handler ignores.

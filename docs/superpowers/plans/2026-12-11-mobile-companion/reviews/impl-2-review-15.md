@@ -1,0 +1,12 @@
+Backend typechecking and all 93 focused tests passed. Separate fixtures reproduced a surviving descendant after a successful stop retry, a shutdown budget overrun, and missing first-turn streaming on the legacy CLI path.
+
+Full review comments:
+
+- [P2] Keep captured descendants when retrying a process-tree stop — /Users/kuindji/Projects/taskflow/.worktrees/mobile-companion-app-plan/packages/backend/src/services/process-stopper.ts:412-414
+  If the first stop signals the tree but verification fails after an intermediate shell exits, a surviving grandchild can be reparented while Claude itself remains alive. The retry then replaces the retained tree with a fresh snapshot that no longer contains that grandchild. An injected process-table test reproduced the retry returning `stopped` while the grandchild was still running. Merge and reverify the retained identities on this path too, so close and force interrupt meet the [full-tree teardown requirement](docs/superpowers/plans/2026-12-11-mobile-companion/02-driver-claude-sdk.md#L29).
+
+- [P2] Cap teardown retries by the remaining shutdown budget — /Users/kuindji/Projects/taskflow/.worktrees/mobile-companion-app-plan/packages/backend/src/services/sdk/sdk-session-manager.ts:2384-2391
+  `stopAllSessions()` checks its deadline only after awaiting a full stop attempt. With the current defaults, two 3.5-second Claude stop timeouts can start a third attempt around 7.2 seconds, which can still be running when Electron kills the backend at 10 seconds. A timed fixture confirmed that the retry loop exceeds its supplied budget; the retained-startup loop in `prepareForShutdown()` has the same issue. Bound both waits by the remaining time so the backend can reach the final queue drain required by the [shutdown contract](docs/superpowers/plans/2026-12-11-mobile-companion/01-sdk-session-core.md#L87).
+
+- [P2] Stream the first reply on Claude CLIs without prompt UUIDs — /Users/kuindji/Projects/taskflow/.worktrees/mobile-companion-app-plan/packages/backend/src/services/sdk/claude-driver.ts:1351-1353
+  On a compatible Claude CLI that does not echo prompt UUIDs, legacy mode is detected only when the first result arrives. Until then, this branch buffers every unstamped text and thinking event. An in-memory replay showed only the user's message before the result, with the full reply arriving at once afterward. Detect the legacy producer before buffering its first reply so it can meet the [streaming contract](docs/superpowers/plans/2026-12-11-mobile-companion/02-driver-claude-sdk.md#L36-L38).

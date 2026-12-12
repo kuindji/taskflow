@@ -1,0 +1,9 @@
+A normal shutdown can leave resumed transcripts showing dead commands as running, and a recovered launch failure can leave data-folder changes blocked. Backend typechecking and Electron shutdown tests passed; sandbox restrictions prevented full runtime verification.
+
+Full review comments:
+
+- [P2] Settle interrupted tool items before persisting shutdown history — /Users/kuindji/Projects/taskflow/.worktrees/mobile-companion-app-plan/packages/backend/src/services/sdk/claude-driver.ts:3538-3543
+  If Taskflow shuts down while Claude is running a foreground Bash command, `close()` suppresses incoming frames and stops the process without updating the command item. I reproduced this with the driver and session manager: after replaying the persisted events, the turn was `interrupted` but the command was still `running`, with no background-task notification to settle it. Emit terminal updates for unfinished tool items after teardown is confirmed and before the transcript is drained.
+
+- [P2] Recheck retained startup cleanup before blocking data-folder changes — /Users/kuindji/Projects/taskflow/.worktrees/mobile-companion-app-plan/packages/backend/src/index.ts:492-496
+  If a fresh Claude launch fails and its first teardown attempt times out, the launch never gets a visible session ref. Even if its process tree stops afterward, `findBusyReason()` only counts retained cleanup entries; retrying the folder change never checks whether cleanup can now succeed. That leaves the user blocked until a backend restart or an unrelated owner-removal attempt. Retry or verify retained cleanup before returning the busy reason, while continuing to block migrations for genuinely unresolved processes as required by the [migration contract](docs/superpowers/specs/2026-12-11-mobile-companion-design.md#L69).

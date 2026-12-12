@@ -1,0 +1,15 @@
+Changes required: forced interrupt and close retry can both let owner cleanup proceed before Claude’s process tree is confirmed stopped. The backend typecheck and 23 focused tests passed, but separate fixtures reproduced both teardown defects.
+
+Full review comments:
+
+- [P1] Defer forced-interrupt exit callbacks until the tree stops — /Users/kuindji/Projects/taskflow/.worktrees/mobile-companion-app-plan/packages/backend/src/services/sdk/claude-driver.ts:1120-1123
+  If Claude exits before a background descendant stops, the SDK stream can end while the force interrupt is still awaiting the process stopper. A pinned-SDK fixture reproduced `onExit` firing before teardown completed. `handleNaturalExit()` then removes the session from the manager, so an owner removal started in that window can skip teardown and remove the worktree while a descendant is still using it. Keep the session registered until the [process-tree teardown contract](docs/superpowers/specs/2026-12-11-mobile-companion-design.md#L147) is satisfied.
+
+- [P2] Preserve unconfirmed teardown across close retries — /Users/kuindji/Projects/taskflow/.worktrees/mobile-companion-app-plan/packages/backend/src/services/sdk/claude-driver.ts:1138-1139
+  If the stopper kills Claude but cannot stop or verify a descendant, the first `close()` rejects. Retrying then takes the `childExited` shortcut and succeeds without checking the descendant again. A fixture reproduced the second close succeeding with only one stopper call. Preserve the failed teardown state until the tree is confirmed stopped; otherwise a retry can bypass the [owner-removal gate](docs/superpowers/specs/2026-12-11-mobile-companion-design.md#L66-L67).
+
+- [P2] Settle background commands when their subagent finishes — /Users/kuindji/Projects/taskflow/.worktrees/mobile-companion-app-plan/packages/backend/src/services/sdk/claude-driver.ts:1971-1977
+  When a synchronous subagent backgrounds Bash, Claude can return `backgroundEndsWithFinalResponse: true`, which means the command is terminated when that subagent finishes and no completion notification will follow. This branch records it as `running` and waits for that notification, so the completed turn permanently shows a command that is no longer running. Use the flag to settle the item when its owning subagent finishes, per the [tool-result contract](docs/superpowers/plans/2026-12-11-mobile-companion/02-driver-claude-sdk.md#L39).
+
+- [P3] Keep Grep context rows from becoming file paths — /Users/kuindji/Projects/taskflow/.worktrees/mobile-companion-app-plan/packages/backend/src/services/sdk/claude-driver.ts:423-431
+  In content mode with context enabled, Grep includes rows such as `src/file.ts-41-before` and group separators such as `--`. The parser handles only `path:line:text` rows and turns everything else into a file path, so the search results point to nonexistent files. Parse context rows as previews or omit them, and skip separators under the [Grep normalization contract](docs/superpowers/plans/2026-12-11-mobile-companion/02-driver-claude-sdk.md#L39).

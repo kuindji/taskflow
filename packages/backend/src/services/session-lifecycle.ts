@@ -73,6 +73,7 @@ interface InFlightLaunch {
     done: Promise<void>;
     resolveDone: () => void;
     settledSessionId?: string;
+    teardownError?: Error;
 }
 
 function taskAncestorFenceKeys(task: { parentId?: string | null; projectId: string }): string[] {
@@ -305,6 +306,62 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
     const removingOwners = new Map<string, number>();
     const startingByOwner = new Map<string, Set<InFlightLaunch>>();
     const inFlightBySession = new Map<string, InFlightLaunch>();
+    // Retain failed startup teardowns for managesProcessTree drivers so subsequent
+    // closeClientSession / owner removal attempts surface the failure (or retry close)
+    // instead of deleting saved SessionRef and `.sdk.jsonl` history before teardown completes.
+    const failedStartupTeardowns = new Map<
+        string,
+        {
+            error: Error;
+            retry?: () => Promise<void>;
+            waitForPendingSignals?: () => Promise<void>;
+            hasPendingSignals?: () => boolean;
+            ownerKeys: string[];
+        }
+    >();
+
+    function isShutdownSignaling(): boolean {
+        if (sdkSessionManager?.hasPendingSignals()) return true;
+        for (const entry of failedStartupTeardowns.values()) {
+            if (entry.hasPendingSignals?.()) return true;
+        }
+        return false;
+    }
+
+    async function recheckUnresolvedStartupTeardowns(): Promise<number> {
+        if (failedStartupTeardowns.size === 0) return 0;
+        const ids = [...failedStartupTeardowns.keys()];
+        await Promise.allSettled(ids.map((id) => assertNoFailedStartupTeardown(id)));
+        return failedStartupTeardowns.size;
+    }
+
+    async function assertNoFailedStartupTeardown(sessionId: string): Promise<void> {
+        const entry = failedStartupTeardowns.get(sessionId);
+        if (!entry) return;
+        if (entry.retry) {
+            try {
+                await entry.retry();
+                failedStartupTeardowns.delete(sessionId);
+                return;
+            } catch (retryErr) {
+                const nextError =
+                    retryErr instanceof Error ? retryErr : new Error(String(retryErr));
+                failedStartupTeardowns.set(sessionId, {
+                    error: nextError,
+                    retry: entry.retry,
+                    ...(entry.waitForPendingSignals
+                        ? { waitForPendingSignals: entry.waitForPendingSignals }
+                        : {}),
+                    ...(entry.hasPendingSignals
+                        ? { hasPendingSignals: entry.hasPendingSignals }
+                        : {}),
+                    ownerKeys: entry.ownerKeys,
+                });
+                throw nextError;
+            }
+        }
+        throw entry.error;
+    }
 
     // Authoritative generation-scoped publication gate for SDK live refs.
     const publishedLiveGenerations = new Map<string, { generation: string; ownerKey: string }>();
@@ -1104,10 +1161,18 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
                                 capturedPid = pid;
                                 capturedPidStartedAt = startedAt ?? new Date().toISOString();
                                 if (launch.aborted || startAbort.signal.aborted) {
-                                    void manager.forceStopPid(pid, capturedPidStartedAt);
+                                    if (!driver.managesProcessTree) {
+                                        void manager.forceStopPid(pid, capturedPidStartedAt);
+                                    }
                                     return;
                                 }
                                 liveRegistration?.onChildPid(pid, capturedPidStartedAt);
+                            },
+                            onProcessExit() {
+                                if (!launch.published) {
+                                    launch.exitedBeforePublish = true;
+                                }
+                                manager.revokeSessionToken(sessionId, launch.generation);
                             },
                             onExit(exitCode) {
                                 // Synchronously mark pre-publish exit BEFORE enqueueing cleanup.
@@ -1183,16 +1248,99 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
                         obtainedHandle = handle;
                     } catch (err) {
                         launch.aborted = true;
-                        if (!obtainedHandle) {
-                            // Always dispose any handle resolved by the losing startPromise,
-                            // even if it settled in the same turn as cancellation.
-                            void startPromise.then(
-                                (lateHandle) => lateHandle.close().catch(() => undefined),
-                                () => undefined,
-                            );
-                        }
-                        if (capturedPid !== undefined && capturedPid > 0) {
-                            await manager.forceStopPid(capturedPid, capturedPidStartedAt);
+                        if (driver.managesProcessTree) {
+                            // Driver owns full process-tree teardown on startup abort: await its
+                            // cleanup directly instead of racing a separate forceStopPid() that
+                            // can see the parent as "gone" while descendants are still stopping.
+                            if (!obtainedHandle) {
+                                let lateHandle: SdkDriverHandle | null = null;
+                                try {
+                                    lateHandle = await startPromise;
+                                } catch (startCleanupErr) {
+                                    if (
+                                        startCleanupErr instanceof Error &&
+                                        startCleanupErr.name === "SdkStartupTeardownError"
+                                    ) {
+                                        const retryTeardown =
+                                            "retryTeardown" in startCleanupErr &&
+                                            typeof startCleanupErr.retryTeardown === "function"
+                                                ? (startCleanupErr.retryTeardown as () => Promise<void>)
+                                                : undefined;
+                                        const waitForPendingSignals =
+                                            "waitForPendingSignals" in startCleanupErr &&
+                                            typeof startCleanupErr.waitForPendingSignals ===
+                                                "function"
+                                                ? (startCleanupErr.waitForPendingSignals as () => Promise<void>)
+                                                : undefined;
+                                        const hasPendingSignals =
+                                            "hasPendingSignals" in startCleanupErr &&
+                                            typeof startCleanupErr.hasPendingSignals === "function"
+                                                ? (startCleanupErr.hasPendingSignals as () => boolean)
+                                                : undefined;
+                                        const failedOwnerKeys = [
+                                            inFlight.ownerKey,
+                                            ...(inFlight.extraOwnerKeys ?? []),
+                                        ];
+                                        inFlight.teardownError = startCleanupErr;
+                                        failedStartupTeardowns.set(sessionId, {
+                                            error: startCleanupErr,
+                                            ...(retryTeardown ? { retry: retryTeardown } : {}),
+                                            ...(waitForPendingSignals
+                                                ? { waitForPendingSignals }
+                                                : {}),
+                                            ...(hasPendingSignals ? { hasPendingSignals } : {}),
+                                            ownerKeys: failedOwnerKeys,
+                                        });
+                                    }
+                                }
+                                if (lateHandle) {
+                                    const handleToClose = lateHandle;
+                                    try {
+                                        await handleToClose.close();
+                                    } catch (closeErr) {
+                                        const teardownErr =
+                                            closeErr instanceof Error
+                                                ? closeErr
+                                                : new Error(String(closeErr));
+                                        inFlight.teardownError = teardownErr;
+                                        failedStartupTeardowns.set(sessionId, {
+                                            error: teardownErr,
+                                            retry: () => handleToClose.close(),
+                                            ...(handleToClose.waitForPendingSignals
+                                                ? {
+                                                      waitForPendingSignals: () =>
+                                                          handleToClose.waitForPendingSignals?.() ??
+                                                          Promise.resolve(),
+                                                  }
+                                                : {}),
+                                            ...(handleToClose.hasPendingSignals
+                                                ? {
+                                                      hasPendingSignals: () =>
+                                                          Boolean(
+                                                              handleToClose.hasPendingSignals?.(),
+                                                          ),
+                                                  }
+                                                : {}),
+                                            ownerKeys: [
+                                                inFlight.ownerKey,
+                                                ...(inFlight.extraOwnerKeys ?? []),
+                                            ],
+                                        });
+                                    }
+                                }
+                            }
+                        } else {
+                            if (!obtainedHandle) {
+                                // Always dispose any handle resolved by the losing startPromise,
+                                // even if it settled in the same turn as cancellation.
+                                void startPromise.then(
+                                    (lateHandle) => lateHandle.close().catch(() => undefined),
+                                    () => undefined,
+                                );
+                            }
+                            if (capturedPid !== undefined && capturedPid > 0) {
+                                await manager.forceStopPid(capturedPid, capturedPidStartedAt);
+                            }
                         }
                         throw err;
                     }
@@ -1423,7 +1571,23 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
                 if (!publishResult.ok) {
                     earlyEvents.length = 0;
                     // Outside sessionQueue: tear down driver and drain writes without self-deadlock.
-                    await manager.stopSession(sessionId);
+                    try {
+                        await manager.stopSession(sessionId);
+                    } catch (stopErr) {
+                        trayStateTracker.clearSession(sessionId);
+                        if (driver.managesProcessTree) {
+                            const teardownErr =
+                                stopErr instanceof Error ? stopErr : new Error(String(stopErr));
+                            inFlight.teardownError = teardownErr;
+                            failedStartupTeardowns.set(sessionId, {
+                                error: teardownErr,
+                                retry: () => manager.stopSession(sessionId),
+                                ownerKeys: [inFlight.ownerKey, ...(inFlight.extraOwnerKeys ?? [])],
+                            });
+                            throw teardownErr;
+                        }
+                        throw stopErr;
+                    }
                     trayStateTracker.clearSession(sessionId);
                     throw new Error(publishResult.reason);
                 }
@@ -2009,6 +2173,13 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
 
         let rollback: (() => Promise<void>) | undefined;
         try {
+            try {
+                await assertNoFailedStartupTeardown(sessionId);
+            } catch (teardownErr) {
+                reservation.inFlight.teardownError =
+                    teardownErr instanceof Error ? teardownErr : new Error(String(teardownErr));
+                throw teardownErr;
+            }
             rollback = await recoveredSessionResumeHandler?.(
                 reservation.session,
                 reservation.owner,
@@ -2123,8 +2294,25 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
                 handle.cancel();
             }
             await Promise.allSettled(inFlightHandles.map((handle) => handle.done));
+            const startupTeardownFailure = inFlightHandles.find(
+                (h) => h.teardownError,
+            )?.teardownError;
+            if (startupTeardownFailure) {
+                throw startupTeardownFailure;
+            }
 
             const allSessionIds = collectDrainSessionIds(persistedSessionIds, inFlightHandles);
+            const drainKeySet = new Set(uniqueKeys);
+            const allTeardownIds = new Set(allSessionIds);
+            for (const [failedId, entry] of failedStartupTeardowns) {
+                if (entry.ownerKeys.some((k) => drainKeySet.has(k))) {
+                    allTeardownIds.add(failedId);
+                }
+            }
+            for (const id of allTeardownIds) {
+                await assertNoFailedStartupTeardown(id);
+            }
+
             await Promise.all(allSessionIds.map((id) => stopSession(id)));
         } catch (error) {
             if (fenceInstalled) {
@@ -2202,6 +2390,9 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
     }
 
     async function prepareForShutdown(): Promise<void> {
+        // Reserve 5s for exit-verification retries so active descendant signaling
+        // still completes cleanly inside Electron's coordinated quit deadline.
+        const shutdownDeadline = Date.now() + 5_000;
         acceptingLaunches = false;
         acceptingMoves = false;
 
@@ -2226,7 +2417,68 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
                 err,
             );
         } finally {
-            await sdkSessionManager?.stopAllSessions();
+            const remainingBudgetMs = Math.max(100, shutdownDeadline - Date.now());
+            const retryRetainedStartups = async (): Promise<void> => {
+                if (failedStartupTeardowns.size === 0) return;
+                let attempted = false;
+                for (;;) {
+                    const remaining = shutdownDeadline - Date.now();
+                    if (attempted && remaining <= 0) break;
+                    const ids = [...failedStartupTeardowns.keys()];
+                    if (ids.length === 0) break;
+                    attempted = true;
+                    const batchPromise = Promise.allSettled(
+                        ids.map((id) => assertNoFailedStartupTeardown(id)),
+                    );
+                    let timer: ReturnType<typeof setTimeout> | undefined;
+                    const raced = await Promise.race([
+                        batchPromise,
+                        new Promise<"timeout">((resolve) => {
+                            timer = setTimeout(() => resolve("timeout"), Math.max(0, remaining));
+                        }),
+                    ]).finally(() => {
+                        clearTimeout(timer);
+                    });
+                    if (raced === "timeout") {
+                        void batchPromise.catch(() => undefined);
+                        const signalWaits: Array<Promise<void>> = [];
+                        for (const id of ids) {
+                            const wait = failedStartupTeardowns.get(id)?.waitForPendingSignals?.();
+                            if (wait) signalWaits.push(wait);
+                        }
+                        if (signalWaits.length > 0) {
+                            await Promise.allSettled(signalWaits);
+                        }
+                        console.error(
+                            "[session] Timed out retrying retained SDK startup teardowns during shutdown",
+                        );
+                        break;
+                    }
+                    const anyFailed = raced.some((res) => res.status === "rejected");
+                    if (
+                        !anyFailed ||
+                        failedStartupTeardowns.size === 0 ||
+                        Date.now() >= shutdownDeadline
+                    ) {
+                        for (const res of raced) {
+                            if (res.status === "rejected") {
+                                console.error(
+                                    "[session] Failed to stop retained SDK startup process during shutdown:",
+                                    res.reason,
+                                );
+                            }
+                        }
+                        break;
+                    }
+                    const sleepMs = Math.min(100, Math.max(0, shutdownDeadline - Date.now()));
+                    if (sleepMs <= 0) break;
+                    await Bun.sleep(sleepMs);
+                }
+            };
+            await Promise.all([
+                sdkSessionManager?.stopAllSessions(remainingBudgetMs),
+                retryRetainedStartups(),
+            ]);
             await sessionQueue.drain();
         }
         if (markError) {
@@ -2321,6 +2573,15 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
         // then await driver teardown & drain `.sdk.jsonl` writes.
         if (phase1.inFlight) {
             await phase1.inFlight.done;
+        }
+        try {
+            if (phase1.inFlight?.teardownError) {
+                throw phase1.inFlight.teardownError;
+            }
+            await assertNoFailedStartupTeardown(sessionId);
+        } catch (teardownErr) {
+            sdkSessionManager?.clearClosing(sessionId);
+            throw teardownErr;
         }
         await sdkSessionManager?.stopSession(sessionId);
 
@@ -2540,6 +2801,9 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
         getLiveOrStartingOwner,
         isSdkSession,
         isSessionMobileEligible,
+        unresolvedStartupTeardownCount: () => failedStartupTeardowns.size,
+        recheckUnresolvedStartupTeardowns,
+        isShutdownSignaling,
         prepareForShutdown,
         setRecoveredSessionExitHandler,
         setRecoveredSessionResumeHandler,

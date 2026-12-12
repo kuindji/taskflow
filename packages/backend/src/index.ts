@@ -64,6 +64,7 @@ import { createScheduleNameGenerator } from "./services/schedule-name";
 import { FlowRunner } from "./services/flow-runner";
 import { createSessionLifecycle } from "./services/session-lifecycle";
 import { SdkSessionManager } from "./services/sdk/sdk-session-manager";
+import { ClaudeSdkDriver } from "./services/sdk/claude-driver";
 import { KeyedQueue } from "./services/keyed-queue";
 import { registerFlowHandlers } from "./handlers/flow";
 import { registerBuiltinActionHandlers } from "./handlers/builtin-action";
@@ -230,6 +231,7 @@ async function main() {
                 sessionLifecycle.getLiveOrStartingOwner(sessionId),
             isSessionMobileEligible: (sessionId) =>
                 sessionLifecycle.isSessionMobileEligible(sessionId),
+            drivers: [new ClaudeSdkDriver()],
         });
         sessionLifecycle.setSdkSessionManager(sdkSessionManager);
         agentTokenVerifier.current = (token) => sdkSessionManager.verifyAgentToken(token);
@@ -480,12 +482,19 @@ async function main() {
                 gate: dataDirGate,
                 restartable: config.restartable,
                 findBusyReason: async () => {
+                    const unresolvedTeardowns =
+                        await sessionLifecycle.recheckUnresolvedStartupTeardowns();
                     const sessions =
                         ptyManager.list().length + sdkSessionManager.activeSessionCount();
                     if (sessions > 0) {
                         return sessions === 1
                             ? "a session is running"
                             : `${sessions} sessions are running`;
+                    }
+                    if (unresolvedTeardowns > 0) {
+                        return unresolvedTeardowns === 1
+                            ? "a session cleanup is still pending"
+                            : `${unresolvedTeardowns} session cleanups are still pending`;
                     }
                     const runs = (await flowStore.getAllActiveRuns()).length;
                     if (runs > 0) {
@@ -571,6 +580,7 @@ async function main() {
             withProjectRemoval: (projectId, work) =>
                 sessionLifecycle.withProjectRemoval(projectId, work),
             requestShutdown: () => requestShutdown(),
+            isShutdownSignaling: () => sessionLifecycle.isShutdownSignaling(),
         });
 
         registerSystemHandlers({

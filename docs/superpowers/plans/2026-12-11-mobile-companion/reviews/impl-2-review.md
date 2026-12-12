@@ -1,0 +1,21 @@
+A failed resume can delete saved Taskflow history, and forced teardown can leave child processes running. The 14 focused unit tests passed without the repository preload, and the backend typecheck passed, but those checks did not cover these lifecycle failures.
+
+Full review comments:
+
+- [P1] Wait for Claude startup before publishing resumed sessions — /Users/kuindji/Projects/taskflow/.worktrees/mobile-companion-app-plan/packages/backend/src/services/sdk/claude-driver.ts:2104-2104
+  `start()` returns before the Claude CLI confirms initialization. With the real SDK and a stub that rejects startup, `start()` resolved before the exit callback. If that ordering occurs when a saved native transcript is missing or temporarily unavailable, `session-lifecycle.ts` can publish the resume and then delete the saved session reference and Taskflow history as a normal exit, rather than preserving them for retry. Keep the launch pending until startup succeeds, or route pre-readiness exits through the [resume rollback path](docs/superpowers/specs/2026-12-11-mobile-companion-design.md#L58-L62).
+
+- [P1] Capture the process tree before closing Claude — /Users/kuindji/Projects/taskflow/.worktrees/mobile-companion-app-plan/packages/backend/src/services/sdk/claude-driver.ts:1964-1974
+  Both forced interrupt and `close()` abort the SDK before calling the tree stopper. Aborting closes Claude's stdin, so if the CLI exits before `process-stopper.ts` looks up the root PID, the stopper returns `gone` without finding its descendants. A real-SDK stub reproduced this ordering in both paths: the parent was gone while its background child was still alive. Capture or stop the tree before releasing the SDK transport, as required by the [teardown contract](docs/superpowers/specs/2026-12-11-mobile-companion-design.md#L147-L148).
+
+- [P2] Keep queued prompts aligned with Claude's actual turns — /Users/kuindji/Projects/taskflow/.worktrees/mobile-companion-app-plan/packages/backend/src/services/sdk/claude-driver.ts:1803-1810
+  When a user sends two follow-ups before the current turn finishes, the driver forwards both immediately and assumes each will produce its own `result`. The pinned SDK documents that Claude can merge queued sends into one turn. Feeding that result sequence leaves a phantom turn marked `working` after Claude is idle and shifts later replies onto the wrong prompt. Queue follow-ups in Taskflow until the active result arrives, or reconcile them using Claude's message UUIDs.
+
+- [P2] Report per-turn usage separately from session totals — /Users/kuindji/Projects/taskflow/.worktrees/mobile-companion-app-plan/packages/backend/src/services/sdk/claude-driver.ts:1793-1799
+  The pinned SDK documents `modelUsage` and `total_cost_usd` as cumulative across streaming turns, including saved totals on resume. The driver attaches those same totals to each `turn.completed` event, so the second turn includes the first turn's spend, and the first turn after resume can include the whole prior session. Keep cumulative figures on `session.usage` and report only turn-local values on the turn summary.
+
+- [P2] Preserve Grep matches returned in content mode — /Users/kuindji/Projects/taskflow/.worktrees/mobile-companion-app-plan/packages/backend/src/services/sdk/claude-driver.ts:419-425
+  The SDK's structured Grep output includes a `filenames` array even in content mode, where the matching lines are in `content`. The early return treats any `filenames` array as the full result. A content-mode fixture with one matching line and an empty `filenames` array produced a completed search with zero matches. Parse the result according to its mode so the transcript preserves the matching lines and previews.
+
+- [P2] Publish permission mode changes reported during a turn — /Users/kuindji/Projects/taskflow/.worktrees/mobile-companion-app-plan/packages/backend/src/services/sdk/claude-driver.ts:1827-1835
+  The driver reads permission mode from `system/init` and explicit `setConfig()` responses, but ignores `system/status` frames carrying a new `permissionMode`. When Claude reports a mode change during a turn, such as leaving plan mode after approval, subscribers and snapshots keep showing the old mode until the next turn starts. Apply the reported mode and emit a `session.config` update when it changes.

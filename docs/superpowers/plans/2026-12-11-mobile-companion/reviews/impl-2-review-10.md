@@ -1,0 +1,9 @@
+Claude replies can be persisted under the wrong turn, and retrying owner removal can bypass a failed startup teardown. All 56 focused tests, backend typecheck, and lint passed, but those checks did not catch the reproduced failures.
+
+Full review comments:
+
+- [P2] Attach Claude slash-command replies to their prompt turn — /Users/kuindji/Projects/taskflow/.worktrees/mobile-companion-app-plan/packages/backend/src/services/sdk/claude-driver.ts:1299-1302
+  After Claude has echoed a prompt UUID once, this branch assigns the next unstamped assistant frame to a background turn before its result arrives. I reproduced this with Claude Code 2.1.346 by sending `/cost` twice: the second result completed the correct user turn, but its reply was persisted under a separate ID with no turn summary. Keep unstamped replies available for correlation until the result identifies their turn, so the transcript preserves the [turn association](docs/superpowers/specs/2026-12-11-mobile-companion-design.md#L76-L83).
+
+- [P2] Retry failed teardown for unpublished sessions on owner removal — /Users/kuindji/Projects/taskflow/.worktrees/mobile-companion-app-plan/packages/backend/src/services/session-lifecycle.ts:2209-2212
+  If archiving a task cancels a fresh Claude launch and process-tree teardown fails, the first archive correctly rejects. On retry, the launch is no longer in flight and never wrote a `SessionRef`, so its ID is absent from `allSessionIds` even though `failedStartupTeardowns` still holds its retry callback. An in-memory lifecycle reproduction confirmed that the second archive ran without calling teardown again. Keep failed launches discoverable by owner until teardown succeeds, as required by the [owner cleanup contract](docs/superpowers/specs/2026-12-11-mobile-companion-design.md#L63-L67).

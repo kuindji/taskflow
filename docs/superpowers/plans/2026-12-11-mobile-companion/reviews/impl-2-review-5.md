@@ -1,0 +1,15 @@
+Changes required: forced teardown can acknowledge success while a descendant is still running, and command status can be wrong after termination or resume. The backend typecheck and 25 focused Claude tests passed; the read-only sandbox blocked the manager suite’s temporary-directory setup.
+
+Full review comments:
+
+- [P1] Await the stopper that captured Claude’s full process tree — /Users/kuindji/Projects/taskflow/.worktrees/mobile-companion-app-plan/packages/backend/src/services/sdk/sdk-session-manager.ts:1931-1937
+  If Claude exits between the fallback stopper’s PID check and its process-table snapshot, its descendants can be reparented and missed. The fallback then returns `stopped` without waiting for the driver that captured the full tree. A fixture reproduced a successful force interrupt while a descendant was still alive; the same check in `stopSession()` can let worktree removal proceed too early. Use the original stop result to enforce the [full-tree teardown requirement](docs/superpowers/specs/2026-12-11-mobile-companion-design.md#L147).
+
+- [P2] Reconcile stopped background commands when resuming — /Users/kuindji/Projects/taskflow/.worktrees/mobile-companion-app-plan/packages/backend/src/services/sdk/claude-driver.ts:2230-2234
+  When Claude reports an orphaned Bash task as `stopped` after a resume, the driver drops the notification even if it includes the original `tool_use_id`: `toolItemsById` starts empty, while the command was restored into the manager’s transcript. A resume fixture left the command displayed as `running` after its stop notification. Reconcile the notification against the restored command item so its status reflects the [tool result](docs/superpowers/plans/2026-12-11-mobile-companion/02-driver-claude-sdk.md#L39).
+
+- [P2] Do not report terminated background commands as successful — /Users/kuindji/Projects/taskflow/.worktrees/mobile-companion-app-plan/packages/backend/src/services/sdk/claude-driver.ts:2065-2072
+  When a subagent returns while a Bash command marked `backgroundEndsWithFinalResponse` is still running, Claude terminates the command without a completion notification. The driver instead copies the subagent’s outcome and records `completed` with exit code `0`; the turn-level fallback makes the same assumption. Show that the command was stopped and leave its exit code unknown rather than reporting an unrelated result as the [command’s outcome](docs/superpowers/specs/2026-12-11-mobile-companion-design.md#L85).
+
+- [P3] Distinguish Grep context rows from numbered matches — /Users/kuindji/Projects/taskflow/.worktrees/mobile-companion-app-plan/packages/backend/src/services/sdk/claude-driver.ts:423-433
+  When Grep returns context containing a timestamp such as `10:15:00`, the match regex runs first and treats `:15:` inside the context as the line-number delimiter. A fixture returned a bogus path containing the source text and counted the context row as a match. Distinguish the row delimiters before parsing the preview so the [search result](docs/superpowers/specs/2026-12-11-mobile-companion-design.md#L88) contains only real matches.

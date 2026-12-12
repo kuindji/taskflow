@@ -1,0 +1,12 @@
+The review reproduced a prompt-queue stall and a teardown failure that remains stuck on retry. All 104 focused tests passed, as did backend typechecking and lint; the two failures were reproduced separately with in-process fixtures.
+
+Full review comments:
+
+- [P2] Do not infer prompt UUID support from result counters — /Users/kuindji/Projects/taskflow/.worktrees/mobile-companion-app-plan/packages/backend/src/services/sdk/claude-driver.ts:2603-2612
+  When Claude sends an unstamped reply and a successful result with `queued_turn_count: 0` or `result_index` but no prompt UUID, these counters flip `producerEchoesPromptUuid` before the result is matched. The driver then treats the reply as background work, leaves the user’s turn running, and never dispatches the next prompt. An in-process SDK fixture reproduced the stall with `queued_turn_count: 0`. Treat queue and sequence counters separately from evidence that Claude echoes prompt UUIDs.
+
+- [P2] Give Claude teardown retries a way to recover — /Users/kuindji/Projects/taskflow/.worktrees/mobile-companion-app-plan/packages/backend/src/services/sdk/claude-driver.ts:1540-1544
+  If the first stop fails before capturing the process tree—for example, the Windows process lookup times out—and Claude then exits on its own, `process-stopper` returns `gone` on every retry because it has no retained tree. This branch rethrows the original error indefinitely, even when Claude had no descendants, blocking session close and owner removal until a backend restart. An in-process fixture reproduced the repeated failure. Distinguish failures before capture from failures verifying a captured tree, and give the former an explicit recovery path.
+
+- [P2] Expose when bypass permissions requires a relaunch — /Users/kuindji/Projects/taskflow/.worktrees/mobile-companion-app-plan/packages/backend/src/services/sdk/claude-driver.ts:1957-1960
+  A Claude session started in manual, plan, or accept-edits mode cannot switch to `bypassPermissions` through `setConfig`: the driver forwards the change, but Claude rejects it unless bypass was enabled at launch, and this code only enables it when the session already starts in bypass mode. For the [live permission-mode selector](docs/superpowers/plans/2026-12-11-mobile-companion/07-session-ui-package.md#L75), expose that the transition requires an explicitly opted-in relaunch rather than offering it as an available live change.

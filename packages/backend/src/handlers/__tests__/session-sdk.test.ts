@@ -2388,5 +2388,684 @@ describe("SDK session handlers, lifecycle, worktree states, and teardown", () =>
         expect(statusesForSession[statusesForSession.length - 1]).toBe("attention");
         expect(statusesForSession).not.toContain("initializing");
         await startupManager.stopAllSessions();
+
+        // 11) Cancelling startup of a managesProcessTree driver awaits its startup tree-stop
+        // before owner removal proceeds (even if manager.forceStopPid would see parent as "gone")
+        const cancelTreeTask = await store.createTask({
+            projectId,
+            title: "Cancel startup tree wait",
+            description: "",
+        });
+        let releaseStartupCleanup: () => void = () => {};
+        let markCancelTreeEntered: () => void = () => {};
+        const cancelTreeEntered = new Promise<void>((resolve) => {
+            markCancelTreeEntered = resolve;
+        });
+        let startupCleanupFinished = false;
+        let forceStopCalls = 0;
+        const cancelTreeDriver: SdkSessionDriver = {
+            supportedAgents: ["claude"],
+            managesProcessTree: true,
+            async start(ctx, callbacks) {
+                callbacks.onChildPid?.(9301, new Date().toISOString());
+                const abortPromise = new Promise<void>((resolve) => {
+                    if (ctx.signal?.aborted) {
+                        resolve();
+                        return;
+                    }
+                    ctx.signal?.addEventListener("abort", () => resolve(), { once: true });
+                });
+                markCancelTreeEntered();
+                await abortPromise;
+                await new Promise<void>((resolve) => {
+                    releaseStartupCleanup = resolve;
+                });
+                startupCleanupFinished = true;
+                throw new Error("Claude SDK startup was aborted");
+            },
+        };
+        const cancelTreeLifecycle = createSessionLifecycle({
+            apiToken: "master-token-secret",
+            ptyManager: ptyManager as unknown as PtyManager,
+            taskStore: store,
+            settingsStore,
+            broadcast: () => {},
+            getPort: () => 4000,
+            detectedEditors: [],
+            trayStateTracker: tray,
+            sessionQueue: queue,
+        });
+        const cancelTreeManager = new SdkSessionManager({
+            taskStore: store,
+            trayStateTracker: tray,
+            broadcast: () => {},
+            sendToClient: () => true,
+            sessionQueue: queue,
+            getLiveOrStartingOwner: (id) => cancelTreeLifecycle.getLiveOrStartingOwner(id),
+            drivers: [cancelTreeDriver],
+            stopProcess: async () => {
+                forceStopCalls += 1;
+                return { status: "gone" };
+            },
+        });
+        cancelTreeLifecycle.setSdkSessionManager(cancelTreeManager);
+
+        const launchP = cancelTreeLifecycle
+            .createSessionWithMeta({
+                owner: { taskId: cancelTreeTask.id },
+                type: "claude",
+                mode: "sdk",
+            })
+            .catch((e: unknown) => e);
+        await cancelTreeEntered;
+
+        let removalWorkRan = false;
+        const removeP = cancelTreeLifecycle.withTaskCascadeRemoval(cancelTreeTask.id, async () => {
+            removalWorkRan = true;
+            await store.deleteTask(cancelTreeTask.id);
+        });
+        await Bun.sleep(30);
+        // Owner removal MUST NOT run until the driver's startup tree teardown completes!
+        expect(removalWorkRan).toBe(false);
+        expect(forceStopCalls).toBe(0);
+
+        releaseStartupCleanup();
+        await removeP;
+        await launchP;
+        expect(startupCleanupFinished).toBe(true);
+        expect(removalWorkRan).toBe(true);
+
+        // 12) Closing an interrupted managesProcessTree session while its resume is in-flight
+        // and startup teardown fails retains the failure and surfaces it without deleting history.
+        const failedTeardownTask = await store.createTask({
+            projectId,
+            title: "Retain failed startup teardown on close",
+            description: "",
+        });
+        const interruptedRef: SessionRef = {
+            id: "interrupted-teardown-fail",
+            type: "claude",
+            mode: "sdk",
+            label: "Claude SDK",
+            createdAt: new Date().toISOString(),
+            instance: config.instanceId,
+            state: "interrupted",
+            cwd: projectPath,
+            nativeSessionId: "00000000-0000-4000-8000-000000000999",
+        };
+        await store.updateTask(failedTeardownTask.id, (t) => ({
+            ...t,
+            sessions: [...t.sessions, interruptedRef],
+        }));
+        await store.appendSdkSessionEvents(failedTeardownTask.id, interruptedRef.id, [
+            JSON.stringify({
+                seq: 1,
+                sessionId: interruptedRef.id,
+                timestamp: new Date().toISOString(),
+                event: {
+                    type: "turn.started",
+                    turnId: "t-old",
+                    startedAt: new Date().toISOString(),
+                },
+            }),
+        ]);
+
+        let failStartCalls = 0;
+        let retryTeardownAttempts = 0;
+        let allowRetryTeardownSuccess = false;
+        let replacementClosed = false;
+        let markFailTeardownEntered: () => void = () => {};
+        const failTeardownEntered = new Promise<void>((resolve) => {
+            markFailTeardownEntered = resolve;
+        });
+        const failTeardownDriver: SdkSessionDriver = {
+            supportedAgents: ["claude"],
+            managesProcessTree: true,
+            async start(ctx, callbacks) {
+                failStartCalls += 1;
+                if (failStartCalls === 1) {
+                    callbacks.onChildPid?.(9302, new Date().toISOString());
+                    const abortPromise = new Promise<void>((resolve) => {
+                        if (ctx.signal?.aborted) {
+                            resolve();
+                            return;
+                        }
+                        ctx.signal?.addEventListener("abort", () => resolve(), { once: true });
+                    });
+                    markFailTeardownEntered();
+                    await abortPromise;
+                    const err = new Error("descendant survived startup abort") as Error & {
+                        retryTeardown?: () => Promise<void>;
+                    };
+                    err.name = "SdkStartupTeardownError";
+                    err.retryTeardown = async () => {
+                        retryTeardownAttempts += 1;
+                        if (!allowRetryTeardownSuccess) {
+                            throw new Error("descendant survived startup abort");
+                        }
+                    };
+                    throw err;
+                }
+                callbacks.onChildPid?.(9303, new Date().toISOString());
+                return {
+                    managesProcessTree: true,
+                    sendPrompt: async () => {},
+                    interrupt: async () => {},
+                    respondRequest: async () => {},
+                    setConfig: async () => {},
+                    close: async () => {
+                        replacementClosed = true;
+                    },
+                    getPid: () => 9303,
+                };
+            },
+        };
+        const failTeardownLifecycle = createSessionLifecycle({
+            apiToken: "master-token-secret",
+            ptyManager: ptyManager as unknown as PtyManager,
+            taskStore: store,
+            settingsStore,
+            broadcast: () => {},
+            getPort: () => 4000,
+            detectedEditors: [],
+            trayStateTracker: tray,
+            sessionQueue: queue,
+        });
+        const failTeardownManager = new SdkSessionManager({
+            taskStore: store,
+            trayStateTracker: tray,
+            broadcast: () => {},
+            sendToClient: () => true,
+            sessionQueue: queue,
+            getLiveOrStartingOwner: (id) => failTeardownLifecycle.getLiveOrStartingOwner(id),
+            drivers: [failTeardownDriver],
+        });
+        failTeardownLifecycle.setSdkSessionManager(failTeardownManager);
+
+        const resumeFailP = failTeardownLifecycle
+            .resumeSession(interruptedRef.id)
+            .catch((e: unknown) => e);
+        await failTeardownEntered;
+
+        // Concurrent close while resume is in-flight MUST reject with the teardown error
+        // and MUST NOT delete SessionRef or .sdk.jsonl!
+        await expectRejects(
+            failTeardownLifecycle.closeClientSession(interruptedRef.id),
+            /descendant survived startup abort/,
+        );
+        await resumeFailP;
+
+        const taskAfterFirstClose = await store.getTask(failedTeardownTask.id);
+        expect(taskAfterFirstClose?.sessions.some((s) => s.id === interruptedRef.id)).toBe(true);
+        expect(
+            await store.readSdkSessionEvents(failedTeardownTask.id, interruptedRef.id),
+        ).toHaveLength(1);
+
+        // Subsequent close retry MUST STILL surface the retained failed teardown and keep history!
+        await expectRejects(
+            failTeardownLifecycle.closeClientSession(interruptedRef.id),
+            /descendant survived startup abort/,
+        );
+        const taskAfterSecondClose = await store.getTask(failedTeardownTask.id);
+        expect(taskAfterSecondClose?.sessions.some((s) => s.id === interruptedRef.id)).toBe(true);
+        expect(
+            await store.readSdkSessionEvents(failedTeardownTask.id, interruptedRef.id),
+        ).toHaveLength(1);
+
+        // Attempting to resume while prior startup teardown is STILL unresolved MUST reject
+        // WITHOUT spawning a replacement Claude process!
+        await expectRejects(
+            failTeardownLifecycle.resumeSession(interruptedRef.id),
+            /descendant survived startup abort/,
+        );
+        expect(failStartCalls).toBe(1);
+        expect(retryTeardownAttempts).toBeGreaterThanOrEqual(2);
+
+        // Once retryTeardown succeeds, resume safely launches a replacement and closing stops it!
+        allowRetryTeardownSuccess = true;
+        await failTeardownLifecycle.resumeSession(interruptedRef.id);
+        expect(failStartCalls).toBe(2);
+        await failTeardownLifecycle.closeClientSession(interruptedRef.id);
+        expect(replacementClosed).toBe(true);
+        const taskAfterFinalClose = await store.getTask(failedTeardownTask.id);
+        expect(taskAfterFinalClose?.sessions.some((s) => s.id === interruptedRef.id)).toBe(false);
+
+        // 13) Retrying owner removal after a cancelled UNPUBLISHED launch failed startup teardown
+        // still discovers the failed launch by owner and retries teardown until it succeeds.
+        const unpubFailTask = await store.createTask({
+            projectId,
+            title: "Unpublished failed startup teardown retry on archive",
+            description: "",
+        });
+        let unpubRetryCalls = 0;
+        let allowUnpubRetrySuccess = false;
+        let markUnpubFailEntered: () => void = () => {};
+        const unpubFailEntered = new Promise<void>((resolve) => {
+            markUnpubFailEntered = resolve;
+        });
+        const unpubFailDriver: SdkSessionDriver = {
+            supportedAgents: ["claude"],
+            managesProcessTree: true,
+            async start(ctx, callbacks) {
+                callbacks.onChildPid?.(9304, new Date().toISOString());
+                const abortPromise = new Promise<void>((resolve) => {
+                    if (ctx.signal?.aborted) {
+                        resolve();
+                        return;
+                    }
+                    ctx.signal?.addEventListener("abort", () => resolve(), { once: true });
+                });
+                markUnpubFailEntered();
+                await abortPromise;
+                const err = new Error("unpublished child still alive") as Error & {
+                    retryTeardown?: () => Promise<void>;
+                };
+                err.name = "SdkStartupTeardownError";
+                err.retryTeardown = async () => {
+                    unpubRetryCalls += 1;
+                    if (!allowUnpubRetrySuccess) {
+                        throw new Error("unpublished child still alive");
+                    }
+                };
+                throw err;
+            },
+        };
+        const unpubFailLifecycle = createSessionLifecycle({
+            apiToken: "master-token-secret",
+            ptyManager: ptyManager as unknown as PtyManager,
+            taskStore: store,
+            settingsStore,
+            broadcast: () => {},
+            getPort: () => 4000,
+            detectedEditors: [],
+            trayStateTracker: tray,
+            sessionQueue: queue,
+        });
+        const unpubFailManager = new SdkSessionManager({
+            taskStore: store,
+            trayStateTracker: tray,
+            broadcast: () => {},
+            sendToClient: () => true,
+            sessionQueue: queue,
+            getLiveOrStartingOwner: (id) => unpubFailLifecycle.getLiveOrStartingOwner(id),
+            drivers: [unpubFailDriver],
+        });
+        unpubFailLifecycle.setSdkSessionManager(unpubFailManager);
+
+        const unpubLaunchP = unpubFailLifecycle
+            .createSessionWithMeta({
+                owner: { taskId: unpubFailTask.id },
+                type: "claude",
+                mode: "sdk",
+            })
+            .catch((e: unknown) => e);
+        await unpubFailEntered;
+
+        let unpubRemovalRan = false;
+        // 1st removal cancels the unpublished launch and rejects on startup teardown failure
+        await expectRejects(
+            unpubFailLifecycle.withTaskCascadeRemoval(unpubFailTask.id, async () => {
+                unpubRemovalRan = true;
+            }),
+            /unpublished child still alive/,
+        );
+        await unpubLaunchP;
+        expect(unpubRemovalRan).toBe(false);
+        // Even though SdkSessionManager reports 0 active sessions for the failed unpublished
+        // launch, lifecycle reports the unresolved startup teardown so data-folder changes block.
+        expect(unpubFailManager.activeSessionCount()).toBe(0);
+        expect(unpubFailLifecycle.unresolvedStartupTeardownCount()).toBe(1);
+
+        // 2nd removal retry (launch is no longer inFlight and never wrote a SessionRef!)
+        // MUST STILL invoke retryTeardown and reject without running removal work!
+        await expectRejects(
+            unpubFailLifecycle.withTaskCascadeRemoval(unpubFailTask.id, async () => {
+                unpubRemovalRan = true;
+            }),
+            /unpublished child still alive/,
+        );
+        expect(unpubRetryCalls).toBe(1);
+        expect(unpubRemovalRan).toBe(false);
+
+        // 3rd removal retry succeeds once retryTeardown confirms teardown!
+        allowUnpubRetrySuccess = true;
+        await unpubFailLifecycle.withTaskCascadeRemoval(unpubFailTask.id, async () => {
+            unpubRemovalRan = true;
+        });
+        expect(unpubRetryCalls).toBe(2);
+        expect(unpubRemovalRan).toBe(true);
+        expect(unpubFailLifecycle.unresolvedStartupTeardownCount()).toBe(0);
+
+        // 14) Failed teardown during PUBLICATION ROLLBACK for a managesProcessTree driver
+        // retains the rollback teardown in failedStartupTeardowns (with ownerKeys + retry),
+        // blocking replacement resume and owner removal until teardown succeeds!
+        const rollbackFailTask = await store.createTask({
+            projectId,
+            title: "Publication rollback failed teardown retention",
+            description: "",
+        });
+        let rollbackCloseCalls = 0;
+        let allowRollbackCloseSuccess = false;
+        let rollbackStartCalls = 0;
+        const rollbackFailDriver: SdkSessionDriver = {
+            supportedAgents: ["claude"],
+            managesProcessTree: true,
+            async start(_ctx, callbacks) {
+                rollbackStartCalls += 1;
+                callbacks.onChildPid?.(9305, new Date().toISOString());
+                return {
+                    managesProcessTree: true,
+                    sendPrompt: async () => {},
+                    interrupt: async () => {},
+                    respondRequest: async () => {},
+                    setConfig: async () => {},
+                    close: async () => {
+                        rollbackCloseCalls += 1;
+                        if (!allowRollbackCloseSuccess) {
+                            throw new Error("rollback teardown failed");
+                        }
+                    },
+                    getPid: () => 9305,
+                };
+            },
+        };
+        const rollbackFailLifecycle = createSessionLifecycle({
+            apiToken: "master-token-secret",
+            ptyManager: ptyManager as unknown as PtyManager,
+            taskStore: store,
+            settingsStore,
+            broadcast: () => {},
+            getPort: () => 4000,
+            detectedEditors: [],
+            trayStateTracker: tray,
+            sessionQueue: queue,
+        });
+        const rollbackFailManager = new SdkSessionManager({
+            taskStore: store,
+            trayStateTracker: tray,
+            broadcast: () => {},
+            sendToClient: () => true,
+            sessionQueue: queue,
+            getLiveOrStartingOwner: (id) => rollbackFailLifecycle.getLiveOrStartingOwner(id),
+            drivers: [rollbackFailDriver],
+        });
+        rollbackFailLifecycle.setSdkSessionManager(rollbackFailManager);
+
+        // Force publication to fail while writing the task ref so rollback calls manager.stopSession()
+        const origUpdateTaskForRollback = store.updateTask.bind(store);
+        store.updateTask = async (id, updater) => {
+            if (id === rollbackFailTask.id) {
+                throw new Error("simulated publication disk failure");
+            }
+            return origUpdateTaskForRollback(id, updater);
+        };
+        try {
+            await expectRejects(
+                rollbackFailLifecycle.createSessionWithMeta({
+                    owner: { taskId: rollbackFailTask.id },
+                    type: "claude",
+                    mode: "sdk",
+                }),
+                /rollback teardown failed/,
+            );
+        } finally {
+            store.updateTask = origUpdateTaskForRollback;
+        }
+        expect(rollbackStartCalls).toBe(1);
+        expect(rollbackCloseCalls).toBe(1);
+
+        // Owner removal MUST discover the failed unpublished launch via ownerKeys and retry teardown!
+        let rollbackArchiveRan = false;
+        await expectRejects(
+            rollbackFailLifecycle.withTaskCascadeRemoval(rollbackFailTask.id, async () => {
+                rollbackArchiveRan = true;
+            }),
+            /rollback teardown failed/,
+        );
+        expect(rollbackCloseCalls).toBe(2);
+        expect(rollbackArchiveRan).toBe(false);
+
+        // Once close() succeeds, owner removal retries teardown, clears it, and completes cleanly!
+        allowRollbackCloseSuccess = true;
+        // Also verify recheckUnresolvedStartupTeardowns() clears BOTH failedStartupTeardowns
+        // AND the retained unpublished liveSessions entry before activeSessionCount() is checked!
+        expect(rollbackFailManager.activeSessionCount()).toBe(1);
+        expect(await rollbackFailLifecycle.recheckUnresolvedStartupTeardowns()).toBe(0);
+        expect(rollbackFailManager.activeSessionCount()).toBe(0);
+        await rollbackFailLifecycle.withTaskCascadeRemoval(rollbackFailTask.id, async () => {
+            rollbackArchiveRan = true;
+        });
+        expect(rollbackCloseCalls).toBe(3);
+        expect(rollbackArchiveRan).toBe(true);
+
+        // 15) prepareForShutdown() retries retained failedStartupTeardowns from cancelled launches
+        const shutdownRetryTask = await store.createTask({
+            projectId,
+            title: "Shutdown retries retained unpublished teardown",
+            description: "",
+        });
+        let shutdownRetryCalls = 0;
+        let markShutdownRetryEntered: () => void = () => {};
+        const shutdownRetryEntered = new Promise<void>((resolve) => {
+            markShutdownRetryEntered = resolve;
+        });
+        const shutdownRetryDriver: SdkSessionDriver = {
+            supportedAgents: ["claude"],
+            managesProcessTree: true,
+            async start(ctx, callbacks) {
+                callbacks.onChildPid?.(9306, new Date().toISOString());
+                const abortPromise = new Promise<void>((resolve) => {
+                    if (ctx.signal?.aborted) {
+                        resolve();
+                        return;
+                    }
+                    ctx.signal?.addEventListener("abort", () => resolve(), { once: true });
+                });
+                markShutdownRetryEntered();
+                await abortPromise;
+                const err = new Error("transient lookup failure on shutdown cancel") as Error & {
+                    retryTeardown?: () => Promise<void>;
+                };
+                err.name = "SdkStartupTeardownError";
+                err.retryTeardown = async () => {
+                    shutdownRetryCalls += 1;
+                };
+                throw err;
+            },
+        };
+        const shutdownRetryLifecycle = createSessionLifecycle({
+            apiToken: "master-token-secret",
+            ptyManager: ptyManager as unknown as PtyManager,
+            taskStore: store,
+            settingsStore,
+            broadcast: () => {},
+            getPort: () => 4000,
+            detectedEditors: [],
+            trayStateTracker: tray,
+            sessionQueue: queue,
+        });
+        const shutdownRetryManager = new SdkSessionManager({
+            taskStore: store,
+            trayStateTracker: tray,
+            broadcast: () => {},
+            sendToClient: () => true,
+            sessionQueue: queue,
+            getLiveOrStartingOwner: (id) => shutdownRetryLifecycle.getLiveOrStartingOwner(id),
+            drivers: [shutdownRetryDriver],
+        });
+        shutdownRetryLifecycle.setSdkSessionManager(shutdownRetryManager);
+
+        const shutdownLaunchP = shutdownRetryLifecycle
+            .createSessionWithMeta({
+                owner: { taskId: shutdownRetryTask.id },
+                type: "claude",
+                mode: "sdk",
+            })
+            .catch((e: unknown) => e);
+        await shutdownRetryEntered;
+
+        await shutdownRetryLifecycle.prepareForShutdown();
+        await shutdownLaunchP;
+        expect(shutdownRetryCalls).toBe(1);
+
+        // 16) recheckUnresolvedStartupTeardowns() stays non-zero while process cleanup still fails,
+        //     and recovers to 0 once cleanup succeeds so data-folder changes are unblocked.
+        const recheckTask = await store.createTask({
+            projectId,
+            title: "Data-folder recheck retained startup teardown",
+            description: "",
+        });
+        let recheckRetryCalls = 0;
+        let allowRecheckSuccess = false;
+        const recheckDriver: SdkSessionDriver = {
+            supportedAgents: ["claude"],
+            managesProcessTree: true,
+            async start(_ctx, callbacks) {
+                callbacks.onChildPid?.(9307, new Date().toISOString());
+                const err = new Error("initial startup teardown timed out") as Error & {
+                    retryTeardown?: () => Promise<void>;
+                };
+                err.name = "SdkStartupTeardownError";
+                err.retryTeardown = async () => {
+                    recheckRetryCalls += 1;
+                    if (!allowRecheckSuccess) {
+                        throw new Error("descendant still alive");
+                    }
+                };
+                throw err;
+            },
+        };
+        const recheckLifecycle = createSessionLifecycle({
+            apiToken: "master-token-secret",
+            ptyManager: ptyManager as unknown as PtyManager,
+            taskStore: store,
+            settingsStore,
+            broadcast: () => {},
+            getPort: () => 4000,
+            detectedEditors: [],
+            trayStateTracker: tray,
+            sessionQueue: queue,
+        });
+        const recheckManager = new SdkSessionManager({
+            taskStore: store,
+            trayStateTracker: tray,
+            broadcast: () => {},
+            sendToClient: () => true,
+            sessionQueue: queue,
+            getLiveOrStartingOwner: (id) => recheckLifecycle.getLiveOrStartingOwner(id),
+            drivers: [recheckDriver],
+        });
+        recheckLifecycle.setSdkSessionManager(recheckManager);
+
+        await expectRejects(
+            recheckLifecycle.createSessionWithMeta({
+                owner: { taskId: recheckTask.id },
+                type: "claude",
+                mode: "sdk",
+            }),
+            /initial startup teardown timed out/,
+        );
+        expect(recheckManager.activeSessionCount()).toBe(0);
+
+        // Still genuinely unresolved -> recheck retries and continues blocking
+        expect(await recheckLifecycle.recheckUnresolvedStartupTeardowns()).toBe(1);
+        expect(recheckRetryCalls).toBe(1);
+
+        // Process tree stops -> next recheck confirms cleanup and unblocks data-folder changes!
+        allowRecheckSuccess = true;
+        expect(await recheckLifecycle.recheckUnresolvedStartupTeardowns()).toBe(0);
+        expect(recheckRetryCalls).toBe(2);
+        expect(recheckLifecycle.unresolvedStartupTeardownCount()).toBe(0);
+
+        // 17) Pre-publication process exit (onProcessExit before delayed onExit) blocks
+        //     publication on resume and preserves the existing interrupted `.sdk.jsonl`!
+        const prePubTask = await store.createTask({
+            projectId,
+            title: "Pre-publish onProcessExit preserves resumed transcript",
+            description: "",
+        });
+        const resumeSid = "s-r34-prepub-resume";
+        await store.appendSdkSessionEvents(prePubTask.id, resumeSid, [
+            JSON.stringify({
+                v: 1,
+                timestamp: "2026-12-12T08:00:00.000Z",
+                event: {
+                    type: "turn.started",
+                    turnId: "t-old",
+                    startedAt: "2026-12-12T08:00:00.000Z",
+                },
+            }),
+        ]);
+        await store.updateTask(prePubTask.id, (t) => ({
+            ...t,
+            sessions: [
+                {
+                    id: resumeSid,
+                    type: "claude",
+                    mode: "sdk",
+                    label: "Claude",
+                    createdAt: "2026-12-12T08:00:00.000Z",
+                    instance: config.instanceId,
+                    bootId: "old-boot",
+                    state: "interrupted",
+                    cwd: projectPath,
+                    nativeSessionId: "00000000-0000-4000-8000-000000000340",
+                },
+            ],
+        }));
+
+        let fireDelayedExit: () => void = () => {};
+        const prePubDriver: SdkSessionDriver = {
+            supportedAgents: ["claude"],
+            managesProcessTree: true,
+            async start(_ctx, callbacks) {
+                callbacks.onChildPid?.(9340, new Date().toISOString());
+                // Simulate process crashing right as start() resolves while descendant
+                // teardown delays onExit() until after publication attempts to commit!
+                callbacks.onProcessExit?.();
+                fireDelayedExit = () => callbacks.onExit(1, "crashed");
+                return {
+                    managesProcessTree: true,
+                    sendPrompt: async () => {},
+                    interrupt: async () => {},
+                    respondRequest: async () => {},
+                    close: async () => {},
+                    getPid: () => 9340,
+                };
+            },
+        };
+        const prePubLifecycle = createSessionLifecycle({
+            apiToken: "master-token-secret",
+            ptyManager: ptyManager as unknown as PtyManager,
+            taskStore: store,
+            settingsStore,
+            broadcast: () => {},
+            getPort: () => 4000,
+            detectedEditors: [],
+            trayStateTracker: tray,
+            sessionQueue: queue,
+        });
+        const prePubManager = new SdkSessionManager({
+            taskStore: store,
+            trayStateTracker: tray,
+            broadcast: () => {},
+            sendToClient: () => true,
+            sessionQueue: queue,
+            getLiveOrStartingOwner: (id) => prePubLifecycle.getLiveOrStartingOwner(id),
+            drivers: [prePubDriver],
+        });
+        prePubLifecycle.setSdkSessionManager(prePubManager);
+
+        await expectRejects(prePubLifecycle.resumeSession(resumeSid), /exited before/i);
+        fireDelayedExit();
+        await queue.run(resumeSid, async () => {});
+
+        // Resumed interrupted ref and its `.sdk.jsonl` transcript MUST remain intact!
+        const prePubPreservedTask = await store.getTask(prePubTask.id);
+        expect(prePubPreservedTask?.sessions.find((s) => s.id === resumeSid)?.state).toBe(
+            "interrupted",
+        );
+        const prePubPreservedHistory = await store.readSdkSessionEvents(prePubTask.id, resumeSid);
+        expect(prePubPreservedHistory).toHaveLength(1);
     });
 });

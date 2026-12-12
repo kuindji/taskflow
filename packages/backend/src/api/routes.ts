@@ -69,6 +69,7 @@ interface ApiRouteDeps {
     ) => Promise<T>;
     withProjectRemoval?: <T>(projectId: string, work: () => Promise<T>) => Promise<T>;
     requestShutdown?: () => void;
+    isShutdownSignaling?: () => boolean;
 }
 
 function registerApiRoutes(deps: ApiRouteDeps): void {
