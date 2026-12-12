@@ -6,7 +6,7 @@ Plan index: `../2026-12-11-mobile-companion.md`. Spec: `docs/superpowers/specs/2
 
 ## Next step
 
-**Implement Section 3** (`03-driver-codex-server.md`): Shared `JsonRpcStdioClient`, Codex app-server driver (`CodexSdkDriver`) with schema-checked policy/encoders, tests, and driver registration in `SdkSessionManager`.
+**Implement Section 4** (`04-driver-acp.md`): Capability-driven ACP v1/v2 driver (`opencode`, `kimi`, `antigravity`) reusing `JsonRpcStdioClient`, adapting `t3code/packages/effect-acp` as much as possible, capturing CLI fixtures from all three installed CLIs, decoupled instruction-file helper, workspace-guarded permissions, tests, and driver registration.
 
 ## Status
 
@@ -16,7 +16,7 @@ Plan index: `../2026-12-11-mobile-companion.md`. Spec: `docs/superpowers/specs/2
 | – | Plan reviews (`gpt-6.2-sol`) | done (14 rounds: R1 4B/10M/3m -> R14 0B/0M/0m, all folded) | eb6844a9, c4058d4b |
 | 1 | SDK session core, scoped agent tokens, flat persistence & lock-safe teardown | done | 42c3cd18 |
 | 2 | Claude Agent SDK driver | done | 08b27816 |
-| 3 | Shared stdio JSON-RPC & Codex app-server driver | pending | |
+| 3 | Shared stdio JSON-RPC & Codex app-server driver | done | c88d83c6 |
 | 4 | ACP v1/v2 driver (OpenCode, Kimi, Antigravity) | pending | |
 | 5 | Minimal Desktop UI & TUI SDK listing | pending | |
 | 6 | Tailscale HTTPS, origin-bound mobile auth, principal allowlists & Settings UI | pending | |
@@ -34,6 +34,7 @@ Plan index: `../2026-12-11-mobile-companion.md`. Spec: `docs/superpowers/specs/2
 - 2026-12-11 (owner chat): Chained implementation sessions must launch Antigravity on Neon (`gemini-4-neon-high`), not Claude.
 - 2026-12-11 (owner chat): Plan approved; start chaining implementation from Section 1.
 - 2026-12-12 (owner chat): Owner reiterated wanting to see mobile app previews to provide corrections before/during mobile UI work (covered by Section 8 Task 0 preview gate).
+- 2026-12-12 (owner chat): Use as much `t3code` (`33ee8713bd5d177395588e7016f64c027e4b4c8c`) code as possible (ACP, Tailscale, `@taskflow/session-ui`, mobile/desktop session UI) because it is well-tested and heavily used in production; preserve MIT attribution comments and `THIRD_PARTY_LICENSES.md` / `/mobile/THIRD_PARTY_LICENSES.txt`.
 
 ## Facts for the next step
 
@@ -44,6 +45,7 @@ Plan index: `../2026-12-11-mobile-companion.md`. Spec: `docs/superpowers/specs/2
 - Worktree `pen-icons` quirk: `packages/ui/package.json` references `file:../../../@kuindji/pen-icons/dist-pack/pen-icons.tgz`, which fails `bun install` inside `.worktrees/<name>/`. If installing `@anthropic-ai/claude-agent-sdk` or other packages touches `node_modules/.bun/`, preserve or restore `/Users/kuindji/Projects/taskflow/node_modules/.bun/pen-icons@..+..+..+@kuindji+pen-icons+dist-pack+pen-icons.tgz+6851c3e2d969e57e`.
 - Section 2 (`08b27816`): pinned `@anthropic-ai/claude-agent-sdk@0.3.341`; added `claude-executable.ts` + `claude-driver.ts` and registered `ClaudeSdkDriver` in `packages/backend/src/index.ts`; added root `THIRD_PARTY_LICENSES.md` (t3code MIT notice) and bundled it in `electron/package.json` `build.extraResources` (`/mobile/THIRD_PARTY_LICENSES.txt` remains for Section 8).
 - Process-tree and shutdown contracts available for Sections 3-4: `SdkSessionDriver.managesProcessTree` / `hasPendingSignals?()`, `SdkDriverHandle.managesProcessTree` / `waitForPendingSignals?()`, `SdkDriverCallbacks.onProcessExit?()` (revokes `sdk-agent` token immediately on crash before deferred `onExit`), `StopCallOptions` (`onTreeCaptured`, `onSignalStart`, `onSignaled`, `escalateSignal`, `isolatedProcessGroup`, `scanOrphansOnExit`) in `packages/backend/src/services/process-stopper.ts`, and `POST /api/system/shutdown` `{ signaling }` extension in `electron/src/backend-shutdown.ts`.
+- Section 3 (`c88d83c6`): added reusable `JsonRpcStdioClient` (`packages/backend/src/services/sdk/jsonrpc-stdio.ts`, supports `includeJsonRpcHeader: boolean`, `captureDescendants`, `hasPendingSignals`, `waitForPendingSignals`, `close({ force })`, `onProcessExit`, `onExit`) and `CodexAppServerDriver` (`packages/backend/src/services/sdk/codex-driver.ts`, registered in `packages/backend/src/index.ts`) validated against `codex-schemas.json` (`codex-cli 0.177.1`). Section 4 reuses `JsonRpcStdioClient` with `includeJsonRpcHeader: true`.
 
 ## Deviations from the spec
 
