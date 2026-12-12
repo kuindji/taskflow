@@ -6,7 +6,7 @@ Plan index: `../2026-12-11-mobile-companion.md`. Spec: `docs/superpowers/specs/2
 
 ## Next step
 
-**Implement Section 2** (`02-driver-claude-sdk.md`): Claude Agent SDK driver (`ClaudeSdkDriver`), message/tool/approval/question/plan mapping, session resume, live config updates, and driver registration in `SdkSessionManager`.
+**Implement Section 3** (`03-driver-codex-server.md`): Shared `JsonRpcStdioClient`, Codex app-server driver (`CodexSdkDriver`) with schema-checked policy/encoders, tests, and driver registration in `SdkSessionManager`.
 
 ## Status
 
@@ -15,7 +15,7 @@ Plan index: `../2026-12-11-mobile-companion.md`. Spec: `docs/superpowers/specs/2
 | – | Plan & spec authoring | done | eb6844a9 |
 | – | Plan reviews (`gpt-6.2-sol`) | done (14 rounds: R1 4B/10M/3m -> R14 0B/0M/0m, all folded) | eb6844a9, c4058d4b |
 | 1 | SDK session core, scoped agent tokens, flat persistence & lock-safe teardown | done | 42c3cd18 |
-| 2 | Claude Agent SDK driver | pending | |
+| 2 | Claude Agent SDK driver | done | 08b27816 |
 | 3 | Shared stdio JSON-RPC & Codex app-server driver | pending | |
 | 4 | ACP v1/v2 driver (OpenCode, Kimi, Antigravity) | pending | |
 | 5 | Minimal Desktop UI & TUI SDK listing | pending | |
@@ -33,6 +33,7 @@ Plan index: `../2026-12-11-mobile-companion.md`. Spec: `docs/superpowers/specs/2
 - 2026-12-11 (owner chat): Show interactive mobile UI previews for owner approval before building `packages/mobile` (Section 8 Task 0 gate).
 - 2026-12-11 (owner chat): Chained implementation sessions must launch Antigravity on Neon (`gemini-4-neon-high`), not Claude.
 - 2026-12-11 (owner chat): Plan approved; start chaining implementation from Section 1.
+- 2026-12-12 (owner chat): Owner reiterated wanting to see mobile app previews to provide corrections before/during mobile UI work (covered by Section 8 Task 0 preview gate).
 
 ## Facts for the next step
 
@@ -41,7 +42,9 @@ Plan index: `../2026-12-11-mobile-companion.md`. Spec: `docs/superpowers/specs/2
 - SDK driver contracts (`SdkSessionDriver`, `SdkDriverStartContext` including `signal?: AbortSignal`, `SdkDriverCallbacks`, `SdkDriverHandle`) live in `packages/backend/src/services/sdk/types.ts`. Register drivers on `sdkSessionManager` in `packages/backend/src/index.ts`.
 - `SdkSessionManager` gates client reads/controls via `requirePublish: true` + `markPublished()`, enforces serialized whole-frame byte budgets across items/requests/snapshots, restricts truncated approvals to `["deny"]`, and passes a generation-scoped `sdk-agent` token in `TASKFLOW_API_TOKEN` (browser/CDP denied; `buildSystemPrompt` uses `{ sdkMode: true }`).
 - Worktree `pen-icons` quirk: `packages/ui/package.json` references `file:../../../@kuindji/pen-icons/dist-pack/pen-icons.tgz`, which fails `bun install` inside `.worktrees/<name>/`. If installing `@anthropic-ai/claude-agent-sdk` or other packages touches `node_modules/.bun/`, preserve or restore `/Users/kuindji/Projects/taskflow/node_modules/.bun/pen-icons@..+..+..+@kuindji+pen-icons+dist-pack+pen-icons.tgz+6851c3e2d969e57e`.
+- Section 2 (`08b27816`): pinned `@anthropic-ai/claude-agent-sdk@0.3.341`; added `claude-executable.ts` + `claude-driver.ts` and registered `ClaudeSdkDriver` in `packages/backend/src/index.ts`; added root `THIRD_PARTY_LICENSES.md` (t3code MIT notice) and bundled it in `electron/package.json` `build.extraResources` (`/mobile/THIRD_PARTY_LICENSES.txt` remains for Section 8).
+- Process-tree and shutdown contracts available for Sections 3-4: `SdkSessionDriver.managesProcessTree` / `hasPendingSignals?()`, `SdkDriverHandle.managesProcessTree` / `waitForPendingSignals?()`, `SdkDriverCallbacks.onProcessExit?()` (revokes `sdk-agent` token immediately on crash before deferred `onExit`), `StopCallOptions` (`onTreeCaptured`, `onSignalStart`, `onSignaled`, `escalateSignal`, `isolatedProcessGroup`, `scanOrphansOnExit`) in `packages/backend/src/services/process-stopper.ts`, and `POST /api/system/shutdown` `{ signaling }` extension in `electron/src/backend-shutdown.ts`.
 
 ## Deviations from the spec
 
-- None yet.
+- Windows process-tree teardown relies on `process-stopper.ts`'s `Win32_Process` snapshot (plus root-exit orphan and reused-PID retry tracking). Tracking Windows grandchildren whose intermediate launcher exited before stop time requires native Win32 Job Objects and is deferred as a platform follow-up (POSIX uses `detached: true` + isolated `pgid`).
