@@ -6,7 +6,7 @@ Plan index: `../2026-12-11-mobile-companion.md`. Spec: `docs/superpowers/specs/2
 
 ## Next step
 
-**Implement Section 5** (`05-desktop-tui-minimal-sdk.md`): Minimal Desktop UI & TUI SDK listing (list SDK sessions in task/master UI, show non-interactive placeholder/status with ability to close, and keep desktop/TUI behavior consistent with SDK session lifecycle).
+**Implement Section 6** (`06-tailscale-mobile-auth.md`): Tailscale HTTPS (`TailscaleServeService` with ownership file, provisional probe authority, post-bind startup), origin-bound mobile bearer + WS subprotocol auth & CSP, `local`/`mobile`/`sdk-agent` principal allowlists, `config.mobileDir`, and Settings QR pairing & revocation UI.
 
 ## Status
 
@@ -18,7 +18,7 @@ Plan index: `../2026-12-11-mobile-companion.md`. Spec: `docs/superpowers/specs/2
 | 2 | Claude Agent SDK driver | done | 08b27816 |
 | 3 | Shared stdio JSON-RPC & Codex app-server driver | done | c88d83c6 |
 | 4 | ACP v1/v2 driver (OpenCode, Kimi, Antigravity) | done | 552dd177 |
-| 5 | Minimal Desktop UI & TUI SDK listing | pending | |
+| 5 | Minimal Desktop UI & TUI SDK listing | done | 6157218b |
 | 6 | Tailscale HTTPS, origin-bound mobile auth, principal allowlists & Settings UI | pending | |
 | 7 | Shared `@taskflow/session-ui` package | pending | |
 | 8 | Mobile Companion PWA (`packages/mobile`) & packaging (Stage 1 owner gate) | pending | |
@@ -36,6 +36,7 @@ Plan index: `../2026-12-11-mobile-companion.md`. Spec: `docs/superpowers/specs/2
 - 2026-12-12 (owner chat): Owner reiterated wanting to see mobile app previews to provide corrections before/during mobile UI work (covered by Section 8 Task 0 preview gate).
 - 2026-12-12 (owner chat): Use as much `t3code` (`33ee8713bd5d177395588e7016f64c027e4b4c8c`) code as possible (ACP, Tailscale, `@taskflow/session-ui`, mobile/desktop session UI) because it is well-tested and heavily used in production; preserve MIT attribution comments and `THIRD_PARTY_LICENSES.md` / `/mobile/THIRD_PARTY_LICENSES.txt`.
 - 2026-12-13 (owner chat): Do not go down Codex review rabbit holes (Section 4 hit 95 rounds); 2 rounds can be too little for larger sections, but approaching round 8–10 should raise an eyebrow and trigger stopping unless a confirmed P0/P1 blocker remains.
+- 2026-12-13 (owner chat, 08:04 local): Until 2026-12-13 09:05 local time, run implementation diff reviews in fresh Neon subagent sessions instead of Codex.
 
 ## Facts for the next step
 
@@ -48,6 +49,7 @@ Plan index: `../2026-12-11-mobile-companion.md`. Spec: `docs/superpowers/specs/2
 - Process-tree and shutdown contracts available for Sections 3-4: `SdkSessionDriver.managesProcessTree` / `hasPendingSignals?()`, `SdkDriverHandle.managesProcessTree` / `waitForPendingSignals?()`, `SdkDriverCallbacks.onProcessExit?()` (revokes `sdk-agent` token immediately on crash before deferred `onExit`), `StopCallOptions` (`onTreeCaptured`, `onSignalStart`, `onSignaled`, `escalateSignal`, `isolatedProcessGroup`, `scanOrphansOnExit`) in `packages/backend/src/services/process-stopper.ts`, and `POST /api/system/shutdown` `{ signaling }` extension in `electron/src/backend-shutdown.ts`.
 - Section 3 (`c88d83c6`): added reusable `JsonRpcStdioClient` (`packages/backend/src/services/sdk/jsonrpc-stdio.ts`, supports `includeJsonRpcHeader: boolean`, `captureDescendants`, `hasPendingSignals`, `waitForPendingSignals`, `close({ force })`, `onProcessExit`, `onExit`) and `CodexAppServerDriver` (`packages/backend/src/services/sdk/codex-driver.ts`, registered in `packages/backend/src/index.ts`) validated against `codex-schemas.json` (`codex-cli 0.177.1`). Section 4 reuses `JsonRpcStdioClient` with `includeJsonRpcHeader: true`.
 - Section 4 (`552dd177`): added capability-driven ACP v1/v2 driver (`acp-driver.ts`, `acp-protocol.ts`, `acp-elicitation.ts`, `workspace-guard.ts`, fixtures `acp-agents.json`, registered for `opencode`, `kimi`, `antigravity` in `packages/backend/src/index.ts`), `writeAgentInstructionFile` (`internal-agent-skill.ts`), OpenCode `permission.hook("evaluate")` approval plugin, ACP-gated transcript resume scans (`session-lifecycle.ts`), lossless byte-0 `file_search` delta streaming with 4 KiB checkpointing, `SdkSessionManager` `file_search` `getItemDetail` paging + `replaceFileSearchOutput` >4 MiB splitting + bounded preview reconstruction/ACP settlement on restart, and `TaskStore.compactSdkLogBuffer` pinned checkpoints + grouped-grep header recovery. All 5 SDK drivers (`claude`, `codex`, `opencode`, `kimi`, `antigravity`) are now registered.
+- Section 5 (`6157218b`): desktop `Tab.sessionMode`, `session-sync.ts` structural sharing, `useSessionStore.pendingRequestsBySession` (per-backend reset + `MSG.SDK_PENDING_REQUESTS_CHANGED` / `MSG.SDK_PENDING_REQUESTS_LIST` on connect/reconnect + additive `statuses?: Record<string, SessionStatus>` from principal-scoped `SdkSessionManager.getGlobalSessionStatuses`), optimistic `createSession` using `SessionCreateResponse.mode`, SDK `MSG.SESSION_STATUS` bypassing the 3s PTY debounce & focus-clear, backend `MSG.SESSION_EXITED` on explicit SDK close/stop, `SdkSessionPlaceholderPane` + `TabContent`/`TabItem`/`SessionBadge`/`close-tab` non-PTY path; TUI `SessionController` non-PTY SDK path (`bridge: null`, zero `SessionBridge` constructions or PTY RPCs, `[sdk]` tab tag, non-PTY status pane, `q` close) and explicit `mode: "cli"` pinning across `create-model.ts`, `controller.ts`, `action-runner.ts`, and `app.ts`.
 
 ## Deviations from the spec
 
