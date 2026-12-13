@@ -1,0 +1,12 @@
+Changes required: in-memory checks reproduced a mismatch between displayed and effective approval policy, inaccessible search matches, and a stale plan after resume. Backend typechecking passed; the broader integration suite was blocked by the read-only sandbox.
+
+Full review comments:
+
+- [P2] Restore Antigravity's saved approval policy after leaving Plan — /Users/kuindji/Projects/taskflow/.worktrees/mobile-companion-app-plan/packages/backend/src/services/sdk/acp-driver.ts:3114-3119
+  When Antigravity loads in native Plan mode but Taskflow has saved Auto, startup sync switches the effective policy to Manual. The resume branch then skips restoring the saved policy and publishes Auto anyway. A fixture-backed check confirmed that an in-workspace edit opened an approval instead of being auto-approved. Restore the saved policy after the native switch to Default succeeds, as required by the [resume policy decision](docs/superpowers/plans/2026-12-11-mobile-companion/reviews/impl-4-triage.md#L235).
+
+- [P2] Keep search matches retrievable when a snapshot runs out of space — /Users/kuindji/Projects/taskflow/.worktrees/mobile-companion-app-plan/packages/backend/src/services/sdk/acp-driver.ts:601-607
+  A reconnect snapshot can truncate a search item to its remaining byte budget even when that item fits the driver's standalone preview limits. An in-memory driver-to-manager check returned 64 of 180 advertised matches, with no pageable output item; the history cursor also moved past the search item. Provide a detail path that works independently of the snapshot budget, consistent with the [search retention decision](docs/superpowers/plans/2026-12-11-mobile-companion/reviews/impl-4-triage.md#L354).
+
+- [P2] Restore ACP plan tracking when resuming a session — /Users/kuindji/Projects/taskflow/.worktrees/mobile-companion-app-plan/packages/backend/src/services/sdk/acp-driver.ts:1694-1696
+  When an ACP v2 session resumes with a proposed plan in its retained transcript, the manager restores the card but the new driver starts with an empty `publishedProposedPlans` map. An in-memory resume check showed that a subsequent `plan_removed` notification left the card marked `proposed`. Restore the plan ID mapping from retained records so the notification can update the existing card without replaying it, as required by the [plan withdrawal rule](docs/superpowers/plans/2026-12-11-mobile-companion/reviews/impl-4-triage.md#L300).

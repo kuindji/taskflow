@@ -1,0 +1,18 @@
+Native OpenCode rules can bypass Taskflow's approval policy, and the ACP driver can leave withdrawn requests visible or close forms before the agent accepts their answers. Lint and backend type-checking passed; 28 focused tests passed, while the read-only sandbox blocked tests that needed temporary files.
+
+Full review comments:
+
+- [P1] Enforce Taskflow approvals over native OpenCode rules — /Users/kuindji/Projects/taskflow/.worktrees/mobile-companion-app-plan/packages/backend/src/services/sdk/acp-driver.ts:594-601
+  When the selected OpenCode agent has its own rule allowing shell commands or edits, OpenCode 2.0.29 applies that rule after the global `permission` defaults set here. The operation can then run without `session/request_permission`, so neither Taskflow's Manual setting nor its workspace guard gets a say. Make the SDK approval policy authoritative or reject configurations that cannot honor it. [ACP approval contract](docs/superpowers/specs/2026-12-11-mobile-companion-design.md#L179-L180)
+
+- [P2] Clear pending requests when the ACP peer cancels them — /Users/kuindji/Projects/taskflow/.worktrees/mobile-companion-app-plan/packages/backend/src/services/sdk/acp-driver.ts:1504-1512
+  OpenCode cancels outstanding permission or form RPCs with `$/cancel_request`, but this handler only cleans up `elicitation/complete` by elicitation ID. A fake peer that cancelled a form and then completed the turn left `request.opened` unmatched and the session stuck in `attention`. Track the peer's RPC request ID and emit `request.resolved` when it withdraws the request so clients and reconnect counts agree. [Pending-request sync contract](docs/superpowers/specs/2026-12-11-mobile-companion-design.md#L129-L131)
+
+- [P2] Validate elicitation answers before resolving the request — /Users/kuindji/Projects/taskflow/.worktrees/mobile-companion-app-plan/packages/backend/src/services/sdk/acp-elicitation.ts:185-190
+  When an OpenCode form supplies bounds, Taskflow can accept an answer the agent will reject: for example, an integer field with a maximum of 3 serializes an answer of `5` as valid. The driver then removes the pending request and reports it answered, while OpenCode rejects the value and cancels the form. Validate the advertised constraints before settling the request so the user can correct the answer. [Interactive-input contract](docs/superpowers/specs/2026-12-11-mobile-companion-design.md#L21)
+
+- [P2] Keep cumulative OpenCode cost out of per-turn usage — /Users/kuindji/Projects/taskflow/.worktrees/mobile-companion-app-plan/packages/backend/src/services/sdk/acp-driver.ts:811-816
+  OpenCode's `usage_update` reports the cumulative session cost, but this merge copies that value into every `turn.completed` event. `SdkSessionManager` saves it on the individual turn, so the second turn in a session appears to cost as much as both turns combined. Keep cumulative cost in `session.usage` and emit it separately after the turn's own usage, as the Codex driver does.
+
+- [P2] Preserve Kimi slash commands on the first prompt — /Users/kuindji/Projects/taskflow/.worktrees/mobile-companion-app-plan/packages/backend/src/services/sdk/acp-driver.ts:1928-1932
+  If a user starts a new Kimi SDK session with `/help` or another local slash command, the context prefix prevents Kimi from recognizing it: Kimi 0.29.2 looks for the command at the start of the first text block. Instead of running locally, the command becomes a model prompt. Keep local commands intact and defer the [first-prompt context fallback](docs/superpowers/plans/2026-12-11-mobile-companion/04-driver-acp.md#L31) until the first model prompt.

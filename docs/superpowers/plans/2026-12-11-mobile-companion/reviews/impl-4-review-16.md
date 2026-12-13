@@ -1,0 +1,12 @@
+Read-only fake-peer checks reproduced a dead session being published, a resumed v2 turn losing output, and saved reasoning effort reverting on resume. Backend typechecking passed; 43 focused tests passed and seven filesystem-dependent tests were blocked by the sandbox.
+
+Full review comments:
+
+- [P2] Reject OpenCode startup if the peer exits during plugin verification — /Users/kuindji/Projects/taskflow/.worktrees/mobile-companion-app-plan/packages/backend/src/services/sdk/acp-driver.ts:2198-2201
+  If OpenCode exits after `session/new` succeeds but while Taskflow is verifying the approval plugin, both exit callbacks can be suppressed because `started` is still false. A fake-peer check reproduced `start()` returning a handle that could not send prompts and never reported the exit. Check for a recorded exit before completing startup so the lifecycle does not publish a dead session or retain its scoped token contrary to the [credential lifecycle contract](docs/superpowers/specs/2026-12-11-mobile-companion-design.md#L145).
+
+- [P2] Keep ACP resume state from completing the next prompt — /Users/kuindji/Projects/taskflow/.worktrees/mobile-companion-app-plan/packages/backend/src/services/sdk/acp-driver.ts:1129-1135
+  If a v2 peer sends its initial idle state after `session/resume` returns and the first prompt is already in flight, the driver latches that idle as the prompt's completion. A fake peer reproduced the turn completing at acknowledgment and dropping the subsequent assistant output. Distinguish resume state sync from the foreground turn's idle transition while still accepting a genuine completion before acknowledgment, as required by the [ACP resume and turn contract](docs/superpowers/plans/2026-12-11-mobile-companion/04-driver-acp.md#L35-L42).
+
+- [P2] Restore reasoning effort on OpenCode and Kimi resume — /Users/kuindji/Projects/taskflow/.worktrees/mobile-companion-app-plan/packages/backend/src/services/sdk/acp-driver.ts:2139-2142
+  When a saved OpenCode or Kimi session has a reasoning-effort override and the peer reports a different value on load, startup restores the model and mode but never applies the saved effort. Using the checked-in load fixtures, a saved `high` resumed as `default` in OpenCode and `medium` in Kimi. Reapply the saved effort after restoring the model when the peer advertises a compatible option, using the [startup config setter](docs/superpowers/plans/2026-12-11-mobile-companion/04-driver-acp.md#L39).

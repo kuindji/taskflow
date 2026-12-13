@@ -1,0 +1,21 @@
+The ACP driver can drop requested sandbox protections and bypass Taskflow's workspace-scoped approval policy. All 18 focused tests, backend type-checking, and lint passed, but additional fake-peer checks reproduced prompt, transcript, and resume defects; no live provider sessions were run.
+
+Full review comments:
+
+- [P1] Honor Antigravity's terminal sandbox setting in SDK mode — /Users/kuindji/Projects/taskflow/.worktrees/mobile-companion-app-plan/packages/backend/src/services/sdk/acp-driver.ts:1307-1314
+  An Antigravity SDK launch with `sandbox: true` starts `agy acp` without enabling the requested terminal sandbox. The launch code applies model, effort, and mode but ignores `sandbox`, so commands run under the CLI's own defaults instead of the restrictions the user selected. Apply the setting or reject the launch if ACP cannot honor it; the [existing launch path](packages/backend/src/services/internal-agent-skill.ts#L410-L414) explicitly handles both values.
+
+- [P1] Keep Antigravity auto mode behind the workspace guard — /Users/kuindji/Projects/taskflow/.worktrees/mobile-companion-app-plan/packages/backend/src/services/sdk/acp-driver.ts:1310-1313
+  Taskflow treats Antigravity's `auto` launch mode as workspace-scoped approval, but it also enables the agent's native `auto` mode. The checked-in fixture says that mode approves safe commands itself, so those commands can proceed without a `session/request_permission` callback or a verified target path. Keep native approval interactive when Taskflow is enforcing the [workspace-scoped approval rule](docs/superpowers/plans/2026-12-11-mobile-companion/04-driver-acp.md#L44-L46), including when mode changes at runtime.
+
+- [P2] Acknowledge ACP prompts without waiting for the whole turn — /Users/kuindji/Projects/taskflow/.worktrees/mobile-companion-app-plan/packages/backend/src/services/sdk/acp-driver.ts:1512-1515
+  The first prompt in an idle ACP session waits for `dispatchTurn()` to finish, and the `SDK_SESSION_PROMPT` handler waits for that promise before replying. A turn that runs or waits for approval beyond the desktop transport's 30-second timeout therefore looks like a failed submission even though the agent accepted it and is still working. Acknowledge dispatch or queueing and deliver completion or failure through the turn stream.
+
+- [P2] Emit final ACP turn events before suppressing output — /Users/kuindji/Projects/taskflow/.worktrees/mobile-companion-app-plan/packages/backend/src/services/sdk/acp-driver.ts:1677-1681
+  Closing an ACP session during a turn sets `closed` before settling the turn, so `emitEvent` drops the final item updates and `turn.completed`. A fake-peer check confirmed that a running tool received no final update on close. During graceful shutdown the transcript is retained; restore marks the turn interrupted but does not settle the tool, so the resumed transcript can still show it as running. Allow terminal events through teardown so they reach [transcript persistence](docs/superpowers/specs/2026-12-11-mobile-companion-design.md#L105-L107).
+
+- [P2] Preserve separate ACP messages within a turn — /Users/kuindji/Projects/taskflow/.worktrees/mobile-companion-app-plan/packages/backend/src/services/sdk/acp-driver.ts:736-741
+  When a peer sends chunks for two distinct `messageId`s in one turn, the second message's chunks are appended to the first item. If a full update then arrives for the second message, its text is duplicated and the first item remains marked as streaming. A fake-peer check reproduced this; track assistant and reasoning items by message ID and settle all of them at turn end.
+
+- [P2] Inject Taskflow context on the first prompt after an empty resume — /Users/kuindji/Projects/taskflow/.worktrees/mobile-companion-app-plan/packages/backend/src/services/sdk/acp-driver.ts:1258-1259
+  If a Kimi session is restored before any prompt was sent, the resume path unconditionally marks the system prompt as injected. Kimi relies on the [first-prompt context fallback](docs/superpowers/plans/2026-12-11-mobile-companion/04-driver-acp.md#L29-L31), so after a successful `session/load` the first real prompt goes out without Taskflow's instructions. Leave the fallback armed when `resumeHasPriorTurns` is false and no native injection was used.

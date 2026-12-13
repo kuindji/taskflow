@@ -1,0 +1,15 @@
+Changes required: custom OpenCode agents can bypass Taskflow approval, and the patch has concrete resume and form-handling defects. Backend type-checking passed; 30 focused tests passed, and the read-only sandbox blocked seven filesystem-dependent tests.
+
+Full review comments:
+
+- [P1] Enforce Taskflow approvals for custom OpenCode agents — /Users/kuindji/Projects/taskflow/.worktrees/mobile-companion-app-plan/packages/backend/src/services/sdk/acp-driver.ts:610-614
+  If a project selects a custom OpenCode primary agent with its own shell or edit permissions, OpenCode 2.0.29 applies those rules after the global defaults. This override covers only `build`, so the custom agent can execute an allowed operation without sending `session/request_permission`, bypassing both Manual approval and the workspace guard. Make the SDK policy authoritative for every selectable agent, or reject configurations that cannot honor it. [ACP approval contract](docs/superpowers/specs/2026-12-11-mobile-companion-design.md#L179-L180)
+
+- [P2] Preserve first-prompt context after a slash-only resume — /Users/kuindji/Projects/taskflow/.worktrees/mobile-companion-app-plan/packages/backend/src/services/sdk/acp-driver.ts:1818-1822
+  If a user starts Kimi with `/help`, closes the session, then resumes and sends their first model prompt, the persisted help turn makes `resumeHasPriorTurns` true even though `/help` never received the Taskflow instructions. A fake-peer check using `hasPriorSdkTurns` confirmed that neither prompt carried the context. Track whether the context was actually sent rather than treating any prior turn as proof. [First-prompt fallback](docs/superpowers/plans/2026-12-11-mobile-companion/04-driver-acp.md#L31)
+
+- [P2] Reject invalid answers to optional ACP form fields — /Users/kuindji/Projects/taskflow/.worktrees/mobile-companion-app-plan/packages/backend/src/services/sdk/acp-elicitation.ts:360-375
+  When a user fills an optional field with an invalid value, such as `5` for an integer capped at `3`, the serializer drops the answer and the driver accepts and closes the form. A direct check returned `{}` for that submission, so the user cannot correct the value and the agent may proceed as if the field was left blank. Distinguish an omitted answer from a supplied answer that failed validation. [Interactive-input contract](docs/superpowers/specs/2026-12-11-mobile-companion-design.md#L21)
+
+- [P2] Honor advertised legacy load in mixed ACP handshakes — /Users/kuindji/Projects/taskflow/.worktrees/mobile-companion-app-plan/packages/backend/src/services/sdk/acp-protocol.ts:152-154
+  When a peer returns v2 `info` but advertises only the legacy `agentCapabilities.loadSession` capability, the parser returns `supportsLoadSession: false`. The driver then rejects resume instead of calling `session/load`. Keep legacy load support independent of the detected wire generation so the documented fallback works. [ACP resume contract](docs/superpowers/plans/2026-12-11-mobile-companion/04-driver-acp.md#L35-L38)

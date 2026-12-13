@@ -1,0 +1,9 @@
+In-memory checks reproduced a search card left running after turn completion and incorrect cumulative usage in the first resume snapshot. Backend typechecking passed; 67 focused ACP tests passed, and three were blocked by the read-only sandbox.
+
+Full review comments:
+
+- [P2] Settle search output cards displaced during turn finalization — /Users/kuindji/Projects/taskflow/.worktrees/mobile-companion-app-plan/packages/backend/src/services/sdk/acp-driver.ts:1489-1491
+  If a streamed search publishes a raw-output card while a path is incomplete, later chunks can make the output fully parseable. When ACP v2 then goes idle without a final tool update, `finalizeActiveTurn` replaces the tracked item list and drops the already-published output card before settling it. A fake-peer check reproduced a completed search next to a card still marked `running` with partial output. Preserve and settle displaced cards during the final rebuild, consistent with the [streamed-card reconciliation decision](docs/superpowers/plans/2026-12-11-mobile-companion/reviews/impl-4-triage.md#L307).
+
+- [P3] Publish recovered usage when an ACP session resumes — /Users/kuindji/Projects/taskflow/.worktrees/mobile-companion-app-plan/packages/backend/src/services/sdk/acp-driver.ts:3237-3242
+  When an interrupted log ends with `turn.completed` but lacks the following `session.usage`, the lifecycle correctly reconstructs cumulative usage, but `AcpDriver.start` only publishes config. The manager hydrates its snapshot from the last turn’s usage instead. An in-memory resume check displayed 5 input tokens instead of the recovered 110 and omitted the cumulative cost. Publish the recovered totals at startup so they are correct before another turn runs, as intended by the [usage recovery decision](docs/superpowers/plans/2026-12-11-mobile-companion/reviews/impl-4-triage.md#L218).

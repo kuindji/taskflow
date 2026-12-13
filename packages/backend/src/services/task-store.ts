@@ -18,6 +18,11 @@ import { ConflictError, NotFoundError } from "./errors";
 import { acquireFileMutationLock } from "./file-mutation-lock";
 import { ownerKey } from "./session-owner";
 import {
+    advanceSearchGroupState,
+    isSearchGroupMatchLine,
+    type SearchGroupTrackState,
+} from "./sdk/acp-protocol";
+import {
     defaultFileOperations,
     type FileOperations,
     isPermissionError,
@@ -1002,7 +1007,7 @@ export class TaskStore {
         const raw = await readFile(logPath);
         if (raw.byteLength <= keepBytes) return raw.byteLength;
         if (logPath.endsWith(".sdk.jsonl")) {
-            const compacted = this.compactSdkLogBuffer(raw, keepBytes);
+            const compacted = TaskStore.compactSdkLogBuffer(raw, keepBytes);
             await writeFileAtomic(logPath, compacted.toString("utf-8"));
             return compacted.byteLength;
         }
@@ -1039,11 +1044,11 @@ export class TaskStore {
     }
 
     /**
-     * Compact an `.sdk.jsonl` buffer to `keepBytes` while prepending bounded
-     * metadata-only `item.upsert` (and `turn.started`) checkpoints for any
-     * retained `item.delta` records whose original `item.upsert` was trimmed away.
+     * Compact an `.sdk.jsonl` buffer to `keepBytes` while prepending pinned
+     * `session.config` / `session.usage` state checkpoints plus bounded metadata-only
+     * `item.upsert` (and `turn.started`) checkpoints for any retained `item.delta` records.
      */
-    private compactSdkLogBuffer(raw: Buffer, keepBytes: number): Buffer {
+    static compactSdkLogBuffer(raw: Buffer, keepBytes: number): Buffer {
         const allLines: Buffer[] = [];
         let start = 0;
         while (start < raw.byteLength) {
@@ -1078,7 +1083,14 @@ export class TaskStore {
 
         const buildBoundedItemMetadataCheckpoint = (
             rawLine: Buffer,
-        ): { itemId: string; line: Buffer } | null => {
+        ): {
+            itemId: string;
+            kind: string;
+            turnId: string;
+            seq: number;
+            timestamp: string;
+            line: Buffer;
+        } | null => {
             try {
                 const parsed = JSON.parse(rawLine.toString("utf-8")) as {
                     seq?: number;
@@ -1145,15 +1157,34 @@ export class TaskStore {
                         base.streaming = Boolean(item.streaming);
                         base.status = typeof item.status === "string" ? item.status : "proposed";
                         break;
+                    case "file_search":
+                        base.query = capMetaString(item.query, 4096) ?? "";
+                        if (typeof item.pattern === "string") {
+                            base.pattern = capMetaString(item.pattern, 4096);
+                        }
+                        if (typeof item.totalMatches === "number") {
+                            base.totalMatches = item.totalMatches;
+                        }
+                        base.status = typeof item.status === "string" ? item.status : "running";
+                        break;
                     default:
                         return null;
                 }
+                const seq = typeof parsed.seq === "number" ? parsed.seq : 0;
+                const timestamp = parsed.timestamp ?? new Date().toISOString();
                 const checkpoint = JSON.stringify({
-                    seq: typeof parsed.seq === "number" ? parsed.seq : 0,
-                    timestamp: parsed.timestamp ?? new Date().toISOString(),
+                    seq,
+                    timestamp,
                     event: { type: "item.upsert", item: base },
                 });
-                return { itemId: item.id, line: Buffer.from(checkpoint, "utf-8") };
+                return {
+                    itemId: item.id,
+                    kind: item.kind,
+                    turnId: typeof base.turnId === "string" ? base.turnId : "",
+                    seq,
+                    timestamp,
+                    line: Buffer.from(checkpoint, "utf-8"),
+                };
             } catch {
                 return null;
             }
@@ -1163,6 +1194,7 @@ export class TaskStore {
         // and any turns referenced in the retained suffix without a retained `turn.started`.
         const definedItemIds = new Set<string>();
         const orphanedItemIds = new Set<string>();
+        const retainedDeltaCounts = new Map<string, number>();
         const definedTurnIds = new Set<string>();
         const referencedTurnIds = new Set<string>();
         for (const line of retainedLines) {
@@ -1170,7 +1202,8 @@ export class TaskStore {
             if (
                 !text.includes('"item.delta"') &&
                 !text.includes('"item.upsert"') &&
-                !text.includes('"turn.started"')
+                !text.includes('"turn.started"') &&
+                !text.includes('"turn.completed"')
             ) {
                 continue;
             }
@@ -1187,11 +1220,17 @@ export class TaskStore {
                 if (!ev) continue;
                 if (ev.type === "turn.started" && typeof ev.turnId === "string") {
                     definedTurnIds.add(ev.turnId);
+                } else if (ev.type === "turn.completed" && typeof ev.turnId === "string") {
+                    referencedTurnIds.add(ev.turnId);
                 } else if (ev.type === "item.upsert" && typeof ev.item?.id === "string") {
                     definedItemIds.add(ev.item.id);
                     if (typeof ev.item.turnId === "string") referencedTurnIds.add(ev.item.turnId);
                 } else if (ev.type === "item.delta" && typeof ev.itemId === "string") {
                     if (typeof ev.turnId === "string") referencedTurnIds.add(ev.turnId);
+                    retainedDeltaCounts.set(
+                        ev.itemId,
+                        (retainedDeltaCounts.get(ev.itemId) ?? 0) + 1,
+                    );
                     if (!definedItemIds.has(ev.itemId)) {
                         orphanedItemIds.add(ev.itemId);
                     }
@@ -1208,18 +1247,99 @@ export class TaskStore {
 
         const turnCheckpoints = new Map<string, Buffer>();
         const itemCheckpoints = new Map<string, Buffer>();
+        const orphanedFileSearchMeta = new Map<
+            string,
+            { turnId: string; seq: number; timestamp: string }
+        >();
+        const discardedSearchGroupStates = new Map<string, SearchGroupTrackState>();
+        const trackDiscardedSearchDelta = (rawLine: Buffer): string | undefined => {
+            if (orphanedFileSearchMeta.size === 0 || !rawLine.includes('"item.delta"')) {
+                return undefined;
+            }
+            try {
+                const parsed = JSON.parse(rawLine.toString("utf-8")) as {
+                    event?: {
+                        type?: unknown;
+                        itemId?: unknown;
+                        field?: unknown;
+                        delta?: unknown;
+                    };
+                };
+                const ev = parsed.event;
+                if (
+                    ev?.type === "item.delta" &&
+                    ev.field === "output" &&
+                    typeof ev.itemId === "string" &&
+                    typeof ev.delta === "string" &&
+                    orphanedFileSearchMeta.has(ev.itemId)
+                ) {
+                    const nextState = advanceSearchGroupState(
+                        discardedSearchGroupStates.get(ev.itemId),
+                        ev.delta,
+                    );
+                    if (
+                        nextState.activeGroup !== undefined ||
+                        nextState.pendingGroup !== undefined ||
+                        nextState.partialLine.length > 0 ||
+                        nextState.partialLineOversized
+                    ) {
+                        discardedSearchGroupStates.set(ev.itemId, nextState);
+                    } else {
+                        discardedSearchGroupStates.delete(ev.itemId);
+                    }
+                    return ev.itemId;
+                }
+            } catch {
+                // Ignore malformed discarded lines
+            }
+            return undefined;
+        };
+        const buildSearchGroupHeaderDelta = (itemId: string, groupPath: string): Buffer | null => {
+            const meta = orphanedFileSearchMeta.get(itemId);
+            if (!meta) return null;
+            const cappedPath = capMetaString(groupPath, 2048);
+            if (!cappedPath) return null;
+            return Buffer.from(
+                JSON.stringify({
+                    seq: meta.seq,
+                    timestamp: meta.timestamp,
+                    event: {
+                        type: "item.delta",
+                        turnId: meta.turnId,
+                        itemId,
+                        field: "output",
+                        delta: `${cappedPath}:\n`,
+                    },
+                }),
+                "utf-8",
+            );
+        };
         if (orphanedItemIds.size > 0 || missingTurnIds.size > 0) {
             for (let i = 0; i < allLines.length; i += 1) {
                 if (retainedSet.has(i)) continue;
                 const line = allLines[i];
                 const hasUpsert = line.includes('"item.upsert"');
                 const hasTurnStart = line.includes('"turn.started"');
-                if (!hasUpsert && !hasTurnStart) continue;
+                const hasDelta = orphanedFileSearchMeta.size > 0 && line.includes('"item.delta"');
+                if (!hasUpsert && !hasTurnStart && !hasDelta) continue;
                 if (hasUpsert && orphanedItemIds.size > 0) {
                     const cp = buildBoundedItemMetadataCheckpoint(line);
                     if (cp && orphanedItemIds.has(cp.itemId)) {
                         itemCheckpoints.set(cp.itemId, cp.line);
+                        if (cp.kind === "file_search") {
+                            orphanedFileSearchMeta.set(cp.itemId, {
+                                turnId: cp.turnId,
+                                seq: cp.seq,
+                                timestamp: cp.timestamp,
+                            });
+                            discardedSearchGroupStates.delete(cp.itemId);
+                        } else {
+                            orphanedFileSearchMeta.delete(cp.itemId);
+                            discardedSearchGroupStates.delete(cp.itemId);
+                        }
                     }
+                } else if (hasDelta) {
+                    trackDiscardedSearchDelta(line);
                 } else if (hasTurnStart && missingTurnIds.size > 0) {
                     try {
                         const parsed = JSON.parse(line.toString("utf-8")) as {
@@ -1240,43 +1360,797 @@ export class TaskStore {
             }
         }
 
-        const maxPrefixBytes = Math.floor(keepBytes / 4);
-        const prefixLines: Buffer[] = [];
-        let prefixBytes = 0;
-        for (const cp of [...turnCheckpoints.values(), ...itemCheckpoints.values()]) {
-            if (prefixBytes + cp.byteLength + 1 > maxPrefixBytes) break;
-            prefixLines.push(cp);
-            prefixBytes += cp.byteLength + 1;
+        // Preserve the latest effective `session.config` (policy/mode/model/effort) and
+        // cumulative `session.usage` from any discarded prefix lines so compaction can never
+        // revert a mid-session approval-policy change or drop cumulative usage on resume.
+        let discardedConfig: Map<string, string> | undefined;
+        let discardedContextDelivered: boolean | undefined;
+        let discardedDefaultModel: string | undefined;
+        let discardedDefaultEffort: string | undefined;
+        let discardedConfigMeta: { seq: number; timestamp: string } | undefined;
+        const discardedActiveTurnIds = new Set<string>();
+        const discardedTurnStartLines = new Map<string, Buffer>();
+        const discardedCompletedTurnLines = new Map<string, Buffer>();
+        let discardedSessionUsage: Record<string, unknown> | undefined;
+        let discardedLiveSessionUsage: Record<string, unknown> | undefined;
+        let discardedPendingTurnUsage: Record<string, unknown> | undefined;
+        let discardedSettledUsageMeta: { seq: number; timestamp: string } | undefined;
+        let discardedLiveUsageMeta: { seq: number; timestamp: string } | undefined;
+
+        const addUsageRecords = (
+            base: Record<string, unknown> | undefined,
+            delta: Record<string, unknown>,
+        ): Record<string, unknown> => {
+            const next: Record<string, unknown> = { ...(base ?? {}), ...delta };
+            for (const key of [
+                "inputTokens",
+                "outputTokens",
+                "cacheReadTokens",
+                "cacheWriteTokens",
+                "totalCostUsd",
+            ] as const) {
+                const a = base?.[key];
+                const b = delta[key];
+                const numA = typeof a === "number" && Number.isFinite(a) ? a : undefined;
+                const numB = typeof b === "number" && Number.isFinite(b) ? b : undefined;
+                if (numA !== undefined || numB !== undefined) {
+                    next[key] = (numA ?? 0) + (numB ?? 0);
+                }
+            }
+            return next;
+        };
+
+        const absorbDiscardedSessionState = (rawLine: Buffer): void => {
+            const hasConfig = rawLine.includes('"session.config"');
+            const hasUsage =
+                rawLine.includes('"session.usage"') ||
+                rawLine.includes('"turn.started"') ||
+                rawLine.includes('"turn.completed"');
+            if (!hasConfig && !hasUsage) return;
+            try {
+                const parsed = JSON.parse(rawLine.toString("utf-8")) as {
+                    seq?: unknown;
+                    timestamp?: unknown;
+                    event?: {
+                        type?: unknown;
+                        turnId?: unknown;
+                        config?: unknown;
+                        usage?: unknown;
+                    };
+                };
+                const ev = parsed.event;
+                if (!ev) return;
+                const seq = typeof parsed.seq === "number" ? parsed.seq : 0;
+                const timestamp =
+                    typeof parsed.timestamp === "string"
+                        ? parsed.timestamp
+                        : new Date().toISOString();
+                if (ev.type === "turn.started" && typeof ev.turnId === "string") {
+                    if (discardedActiveTurnIds.size > 0) {
+                        // A new turn starting supersedes any crashed turn lacking `turn.completed`.
+                        if (discardedLiveSessionUsage !== undefined) {
+                            discardedSessionUsage = {
+                                ...(discardedSessionUsage ?? {}),
+                                ...discardedLiveSessionUsage,
+                            };
+                            discardedPendingTurnUsage = undefined;
+                            discardedLiveSessionUsage = undefined;
+                            discardedSettledUsageMeta = discardedLiveUsageMeta ?? {
+                                seq,
+                                timestamp,
+                            };
+                            discardedLiveUsageMeta = undefined;
+                        }
+                        discardedActiveTurnIds.clear();
+                        discardedTurnStartLines.clear();
+                    }
+                    discardedActiveTurnIds.add(ev.turnId);
+                    if (rawLine.byteLength <= 4096) {
+                        discardedTurnStartLines.set(ev.turnId, rawLine);
+                    }
+                    return;
+                }
+                if (
+                    ev.type === "session.config" &&
+                    typeof ev.config === "object" &&
+                    ev.config !== null &&
+                    !Array.isArray(ev.config)
+                ) {
+                    const cfg = ev.config as Record<string, unknown>;
+                    const next = new Map<string, string>(discardedConfig ?? []);
+                    for (const key of [
+                        "model",
+                        "effort",
+                        "mode",
+                        "permissionMode",
+                        "approvalPolicy",
+                        "sandbox",
+                    ] as const) {
+                        const val = cfg[key];
+                        if (val === "") {
+                            if (key === "effort") {
+                                // Preserve explicit effort reset/clear sentinel across compaction.
+                                next.set(key, "");
+                            } else {
+                                next.delete(key);
+                            }
+                        } else if (typeof val === "string") {
+                            const capped = capMetaString(val, 256);
+                            if (capped !== undefined) next.set(key, capped);
+                        }
+                    }
+                    const rawOpts = cfg.options;
+                    if (
+                        typeof rawOpts === "object" &&
+                        rawOpts !== null &&
+                        !Array.isArray(rawOpts)
+                    ) {
+                        const optsRec = rawOpts as Record<string, unknown>;
+                        if (typeof optsRec.taskflowContextDelivered === "boolean") {
+                            discardedContextDelivered = optsRec.taskflowContextDelivered;
+                        }
+                        if (optsRec.taskflowDefaultModel === "") {
+                            discardedDefaultModel = undefined;
+                        } else if (typeof optsRec.taskflowDefaultModel === "string") {
+                            const capped = capMetaString(optsRec.taskflowDefaultModel, 256);
+                            if (capped !== undefined) discardedDefaultModel = capped;
+                        }
+                        if (optsRec.taskflowDefaultEffort === "") {
+                            discardedDefaultEffort = undefined;
+                        } else if (typeof optsRec.taskflowDefaultEffort === "string") {
+                            const capped = capMetaString(optsRec.taskflowDefaultEffort, 256);
+                            if (capped !== undefined) discardedDefaultEffort = capped;
+                        }
+                    }
+                    discardedConfig = next;
+                    discardedConfigMeta = { seq, timestamp };
+                } else if (
+                    ev.type === "session.usage" &&
+                    typeof ev.usage === "object" &&
+                    ev.usage !== null &&
+                    !Array.isArray(ev.usage)
+                ) {
+                    const usageRec = ev.usage as Record<string, unknown>;
+                    if (discardedActiveTurnIds.size > 0) {
+                        discardedLiveSessionUsage = {
+                            ...(discardedLiveSessionUsage ?? {}),
+                            ...usageRec,
+                        };
+                        discardedLiveUsageMeta = { seq, timestamp };
+                    } else {
+                        discardedSessionUsage = {
+                            ...(discardedSessionUsage ?? {}),
+                            ...usageRec,
+                        };
+                        discardedPendingTurnUsage = undefined;
+                        discardedLiveSessionUsage = undefined;
+                        discardedLiveUsageMeta = undefined;
+                        discardedSettledUsageMeta = { seq, timestamp };
+                    }
+                } else if (ev.type === "turn.completed") {
+                    if (typeof ev.turnId === "string") {
+                        discardedActiveTurnIds.delete(ev.turnId);
+                        discardedTurnStartLines.delete(ev.turnId);
+                        const status =
+                            typeof (ev as Record<string, unknown>).status === "string"
+                                ? ((ev as Record<string, unknown>).status as string)
+                                : "completed";
+                        const finishedAt =
+                            typeof (ev as Record<string, unknown>).finishedAt === "string"
+                                ? ((ev as Record<string, unknown>).finishedAt as string)
+                                : timestamp;
+                        discardedCompletedTurnLines.set(
+                            ev.turnId,
+                            Buffer.from(
+                                JSON.stringify({
+                                    seq,
+                                    timestamp,
+                                    event: {
+                                        type: "turn.completed",
+                                        turnId: ev.turnId,
+                                        status,
+                                        finishedAt,
+                                    },
+                                }),
+                                "utf-8",
+                            ),
+                        );
+                    }
+                    if (
+                        typeof ev.usage === "object" &&
+                        ev.usage !== null &&
+                        !Array.isArray(ev.usage)
+                    ) {
+                        const usageRec = ev.usage as Record<string, unknown>;
+                        if (
+                            usageRec.totalCostUsd === undefined &&
+                            discardedLiveSessionUsage?.totalCostUsd !== undefined
+                        ) {
+                            discardedSessionUsage = {
+                                ...(discardedSessionUsage ?? {}),
+                                totalCostUsd: discardedLiveSessionUsage.totalCostUsd,
+                            };
+                        }
+                        discardedPendingTurnUsage = addUsageRecords(
+                            discardedPendingTurnUsage,
+                            usageRec,
+                        );
+                        discardedLiveSessionUsage = undefined;
+                        discardedLiveUsageMeta = undefined;
+                        discardedSettledUsageMeta = { seq, timestamp };
+                    } else if (discardedLiveSessionUsage !== undefined) {
+                        discardedSessionUsage = {
+                            ...(discardedSessionUsage ?? {}),
+                            ...discardedLiveSessionUsage,
+                        };
+                        discardedLiveSessionUsage = undefined;
+                        discardedLiveUsageMeta = undefined;
+                        discardedSettledUsageMeta = { seq, timestamp };
+                    }
+                }
+            } catch {
+                // Ignore malformed discarded lines
+            }
+        };
+
+        for (let i = 0; i < allLines.length; i += 1) {
+            if (!retainedSet.has(i)) {
+                absorbDiscardedSessionState(allLines[i]);
+            }
         }
 
-        // Trim oldest retained lines if prepending metadata checkpoints pushed total over keepBytes.
+        const buildPinnedStateLines = (): { lines: Buffer[]; pinnedTurnIds: Set<string> } => {
+            const pinned: Buffer[] = [];
+            const pinnedTurnIds = new Set<string>();
+            if (
+                ((discardedConfig && discardedConfig.size > 0) ||
+                    discardedContextDelivered !== undefined ||
+                    discardedDefaultModel !== undefined ||
+                    discardedDefaultEffort !== undefined) &&
+                discardedConfigMeta
+            ) {
+                const pinnedConfig: Record<string, unknown> = discardedConfig
+                    ? Object.fromEntries(discardedConfig)
+                    : {};
+                const pinnedOptions: Record<string, unknown> = {};
+                if (discardedContextDelivered !== undefined) {
+                    pinnedOptions.taskflowContextDelivered = discardedContextDelivered;
+                }
+                if (discardedDefaultModel !== undefined) {
+                    pinnedOptions.taskflowDefaultModel = discardedDefaultModel;
+                }
+                if (discardedDefaultEffort !== undefined) {
+                    pinnedOptions.taskflowDefaultEffort = discardedDefaultEffort;
+                }
+                if (Object.keys(pinnedOptions).length > 0) {
+                    pinnedConfig.options = pinnedOptions;
+                }
+                pinned.push(
+                    Buffer.from(
+                        JSON.stringify({
+                            seq: discardedConfigMeta.seq,
+                            timestamp: discardedConfigMeta.timestamp,
+                            event: {
+                                type: "session.config",
+                                config: pinnedConfig,
+                            },
+                        }),
+                        "utf-8",
+                    ),
+                );
+            }
+            const reconciledSettledUsage =
+                discardedPendingTurnUsage !== undefined
+                    ? discardedSessionUsage !== undefined
+                        ? addUsageRecords(discardedSessionUsage, discardedPendingTurnUsage)
+                        : discardedPendingTurnUsage
+                    : discardedSessionUsage;
+            // Always emit settled pre-turn usage BEFORE any active `turn.started` checkpoint, and
+            // emit live in-turn usage AFTER `turn.started` so recovery retains live cumulative cost
+            // when a turn completes in the tail without ever double-counting active-turn tokens.
+            if (
+                reconciledSettledUsage &&
+                Object.keys(reconciledSettledUsage).length > 0 &&
+                discardedSettledUsageMeta
+            ) {
+                pinned.push(
+                    Buffer.from(
+                        JSON.stringify({
+                            seq: discardedSettledUsageMeta.seq,
+                            timestamp: discardedSettledUsageMeta.timestamp,
+                            event: { type: "session.usage", usage: reconciledSettledUsage },
+                        }),
+                        "utf-8",
+                    ),
+                );
+            }
+            if (discardedActiveTurnIds.size > 0) {
+                for (const turnId of discardedActiveTurnIds) {
+                    const turnStartBuf = discardedTurnStartLines.get(turnId);
+                    if (turnStartBuf) {
+                        pinned.push(turnStartBuf);
+                        pinnedTurnIds.add(turnId);
+                    }
+                }
+                if (
+                    pinnedTurnIds.size > 0 &&
+                    discardedLiveSessionUsage &&
+                    Object.keys(discardedLiveSessionUsage).length > 0 &&
+                    discardedLiveUsageMeta
+                ) {
+                    const liveUsage = {
+                        ...(reconciledSettledUsage ?? {}),
+                        ...discardedLiveSessionUsage,
+                    };
+                    pinned.push(
+                        Buffer.from(
+                            JSON.stringify({
+                                seq: discardedLiveUsageMeta.seq,
+                                timestamp: discardedLiveUsageMeta.timestamp,
+                                event: { type: "session.usage", usage: liveUsage },
+                            }),
+                            "utf-8",
+                        ),
+                    );
+                }
+            }
+            return { lines: pinned, pinnedTurnIds };
+        };
+
+        const maxPrefixBytes = Math.floor(keepBytes / 4);
+        let pinnedState = buildPinnedStateLines();
+        let pinnedStateLines = pinnedState.lines;
+        let pinnedStateBytes = pinnedStateLines.reduce((sum, buf) => sum + buf.byteLength + 1, 0);
+        // Historical turn checkpoints MUST precede `pinnedStateLines` (and close completed turns
+        // without replaying usage) so they can never be parsed as a new turn after active live usage.
+        const historicalTurnLines: Buffer[] = [];
+        let historicalTurnBytes = 0;
+        for (const [turnId, cp] of turnCheckpoints.entries()) {
+            if (pinnedState.pinnedTurnIds.has(turnId)) continue;
+            const completionBuf = discardedCompletedTurnLines.get(turnId);
+            const needed = cp.byteLength + 1 + (completionBuf ? completionBuf.byteLength + 1 : 0);
+            if (pinnedStateBytes + historicalTurnBytes + needed > maxPrefixBytes) break;
+            historicalTurnLines.push(cp);
+            if (completionBuf) historicalTurnLines.push(completionBuf);
+            historicalTurnBytes += needed;
+        }
+        const itemPrefixLines: Buffer[] = [];
+        const presentItemCheckpoints = new Map<string, Buffer>();
+        const itemCheckpointPrefixIndex = new Map<string, number>();
+        const searchHeaderPrefixIndex = new Map<string, number>();
+        let itemPrefixBytes = 0;
+        for (const [itemId, cp] of itemCheckpoints.entries()) {
+            const groupPath = discardedSearchGroupStates.get(itemId)?.activeGroup;
+            const headerDelta =
+                groupPath !== undefined ? buildSearchGroupHeaderDelta(itemId, groupPath) : null;
+            const needed = cp.byteLength + 1 + (headerDelta ? headerDelta.byteLength + 1 : 0);
+            if (
+                pinnedStateBytes + historicalTurnBytes + itemPrefixBytes + needed >
+                maxPrefixBytes
+            ) {
+                break;
+            }
+            itemCheckpointPrefixIndex.set(itemId, itemPrefixLines.length);
+            itemPrefixLines.push(cp);
+            presentItemCheckpoints.set(itemId, cp);
+            itemPrefixBytes += cp.byteLength + 1;
+            if (headerDelta) {
+                searchHeaderPrefixIndex.set(itemId, itemPrefixLines.length);
+                itemPrefixLines.push(headerDelta);
+                itemPrefixBytes += headerDelta.byteLength + 1;
+            }
+        }
+
+        const syncSearchHeaderDelta = (itemId: string, enforceKeepBytes = false): void => {
+            const groupPath = discardedSearchGroupStates.get(itemId)?.activeGroup;
+            const existingIdx = searchHeaderPrefixIndex.get(itemId);
+            const nextBuf =
+                groupPath !== undefined ? buildSearchGroupHeaderDelta(itemId, groupPath) : null;
+            if (existingIdx !== undefined) {
+                const prevBuf = itemPrefixLines[existingIdx];
+                const growth = nextBuf ? nextBuf.byteLength - prevBuf.byteLength : 0;
+                if (
+                    nextBuf &&
+                    (growth <= 0 ||
+                        (pinnedStateBytes + historicalTurnBytes + itemPrefixBytes + growth <=
+                            maxPrefixBytes &&
+                            (!enforceKeepBytes ||
+                                pinnedStateBytes +
+                                    historicalTurnBytes +
+                                    itemPrefixBytes +
+                                    growth +
+                                    retainedBytes <=
+                                    keepBytes)))
+                ) {
+                    itemPrefixBytes += growth;
+                    itemPrefixLines[existingIdx] = nextBuf;
+                } else {
+                    itemPrefixBytes -= prevBuf.byteLength + 1;
+                    itemPrefixLines.splice(existingIdx, 1);
+                    searchHeaderPrefixIndex.delete(itemId);
+                    for (const [key, idx] of searchHeaderPrefixIndex.entries()) {
+                        if (idx > existingIdx) searchHeaderPrefixIndex.set(key, idx - 1);
+                    }
+                    for (const [key, idx] of itemCheckpointPrefixIndex.entries()) {
+                        if (idx > existingIdx) itemCheckpointPrefixIndex.set(key, idx - 1);
+                    }
+                }
+            } else if (
+                nextBuf &&
+                presentItemCheckpoints.has(itemId) &&
+                pinnedStateBytes + historicalTurnBytes + itemPrefixBytes + nextBuf.byteLength + 1 <=
+                    maxPrefixBytes &&
+                (!enforceKeepBytes ||
+                    pinnedStateBytes +
+                        historicalTurnBytes +
+                        itemPrefixBytes +
+                        nextBuf.byteLength +
+                        1 +
+                        retainedBytes <=
+                        keepBytes)
+            ) {
+                searchHeaderPrefixIndex.set(itemId, itemPrefixLines.length);
+                itemPrefixLines.push(nextBuf);
+                itemPrefixBytes += nextBuf.byteLength + 1;
+            }
+        };
+
+        const reservedHeaderGrowthBytes = (): number => {
+            let reserve = 0;
+            for (const [itemId, st] of discardedSearchGroupStates.entries()) {
+                if (
+                    presentItemCheckpoints.has(itemId) &&
+                    (st.partialLine.length > 0 ||
+                        st.partialLineOversized ||
+                        st.pendingGroup !== undefined ||
+                        (st.activeGroup !== undefined && !searchHeaderPrefixIndex.has(itemId)))
+                ) {
+                    reserve += 2560;
+                }
+            }
+            return reserve;
+        };
+
+        // Trim oldest retained lines if prepending checkpoints pushed total over keepBytes.
         let tailStart = 0;
-        while (prefixBytes + retainedBytes > keepBytes && tailStart < retainedLines.length - 1) {
+        while (
+            pinnedStateBytes +
+                historicalTurnBytes +
+                itemPrefixBytes +
+                reservedHeaderGrowthBytes() +
+                retainedBytes >
+                keepBytes &&
+            tailStart < retainedLines.length - 1
+        ) {
             const dropped = retainedLines[tailStart];
             tailStart += 1;
             retainedBytes -= dropped.byteLength + 1;
-            // If we just dropped an `item.upsert` whose item still has deltas in the remaining tail,
-            // keep its bounded metadata checkpoint if it fits.
+            absorbDiscardedSessionState(dropped);
+            pinnedState = buildPinnedStateLines();
+            pinnedStateLines = pinnedState.lines;
+            pinnedStateBytes = pinnedStateLines.reduce((sum, buf) => sum + buf.byteLength + 1, 0);
+            // If we just dropped an `item.upsert` whose item still has deltas in the remaining tail
+            // (or already has an older checkpoint in `itemPrefixLines`), keep or replace its bounded
+            // metadata checkpoint with the latest discarded upsert so kind/status upgrades survive.
             if (dropped.includes('"item.upsert"')) {
                 const cp = buildBoundedItemMetadataCheckpoint(dropped);
-                if (
-                    cp &&
-                    !itemCheckpoints.has(cp.itemId) &&
-                    cp.line.byteLength < dropped.byteLength &&
-                    prefixBytes + cp.line.byteLength + 1 <= maxPrefixBytes
-                ) {
-                    itemCheckpoints.set(cp.itemId, cp.line);
-                    prefixLines.push(cp.line);
-                    prefixBytes += cp.line.byteLength + 1;
+                if (cp) {
+                    const existingIdx = itemCheckpointPrefixIndex.get(cp.itemId);
+                    const updateSearchCheckpointMeta = (): void => {
+                        if (cp.kind === "file_search") {
+                            orphanedFileSearchMeta.set(cp.itemId, {
+                                turnId: cp.turnId,
+                                seq: cp.seq,
+                                timestamp: cp.timestamp,
+                            });
+                        } else {
+                            orphanedFileSearchMeta.delete(cp.itemId);
+                        }
+                        discardedSearchGroupStates.delete(cp.itemId);
+                        syncSearchHeaderDelta(cp.itemId);
+                    };
+                    if (existingIdx !== undefined) {
+                        const prevBuf = itemPrefixLines[existingIdx];
+                        const deltaBytes = cp.line.byteLength - prevBuf.byteLength;
+                        if (
+                            pinnedStateBytes + historicalTurnBytes + itemPrefixBytes + deltaBytes <=
+                            maxPrefixBytes
+                        ) {
+                            itemCheckpoints.set(cp.itemId, cp.line);
+                            presentItemCheckpoints.set(cp.itemId, cp.line);
+                            itemPrefixLines[existingIdx] = cp.line;
+                            itemPrefixBytes += deltaBytes;
+                            updateSearchCheckpointMeta();
+                        }
+                    } else if (
+                        (retainedDeltaCounts.get(cp.itemId) ?? 0) > 0 &&
+                        pinnedStateBytes +
+                            historicalTurnBytes +
+                            itemPrefixBytes +
+                            cp.line.byteLength +
+                            1 <=
+                            maxPrefixBytes
+                    ) {
+                        itemCheckpoints.set(cp.itemId, cp.line);
+                        presentItemCheckpoints.set(cp.itemId, cp.line);
+                        itemCheckpointPrefixIndex.set(cp.itemId, itemPrefixLines.length);
+                        itemPrefixLines.push(cp.line);
+                        itemPrefixBytes += cp.line.byteLength + 1;
+                        updateSearchCheckpointMeta();
+                    }
+                }
+            } else if (dropped.includes('"item.delta"')) {
+                try {
+                    const parsed = JSON.parse(dropped.toString("utf-8")) as {
+                        event?: { type?: unknown; itemId?: unknown };
+                    };
+                    if (
+                        parsed.event?.type === "item.delta" &&
+                        typeof parsed.event.itemId === "string"
+                    ) {
+                        const remaining = (retainedDeltaCounts.get(parsed.event.itemId) ?? 0) - 1;
+                        if (remaining > 0) {
+                            retainedDeltaCounts.set(parsed.event.itemId, remaining);
+                        } else {
+                            retainedDeltaCounts.delete(parsed.event.itemId);
+                        }
+                    }
+                } catch {
+                    // Ignore malformed line
+                }
+                const updatedSearchId = trackDiscardedSearchDelta(dropped);
+                if (updatedSearchId !== undefined) {
+                    syncSearchHeaderDelta(updatedSearchId);
                 }
             }
         }
-        while (prefixBytes + retainedBytes > keepBytes && prefixLines.length > 0) {
-            const dropped = prefixLines.shift();
-            if (dropped) prefixBytes -= dropped.byteLength + 1;
+        while (
+            pinnedStateBytes + historicalTurnBytes + itemPrefixBytes + retainedBytes > keepBytes &&
+            itemPrefixLines.length > 0
+        ) {
+            const dropped = itemPrefixLines.shift();
+            if (dropped) {
+                itemPrefixBytes -= dropped.byteLength + 1;
+                for (const [itemId, cpBuf] of presentItemCheckpoints.entries()) {
+                    if (cpBuf === dropped) {
+                        presentItemCheckpoints.delete(itemId);
+                        break;
+                    }
+                }
+            }
+            for (const [key, idx] of [...searchHeaderPrefixIndex.entries()]) {
+                if (idx === 0) searchHeaderPrefixIndex.delete(key);
+                else searchHeaderPrefixIndex.set(key, idx - 1);
+            }
+            for (const [key, idx] of [...itemCheckpointPrefixIndex.entries()]) {
+                if (idx === 0) itemCheckpointPrefixIndex.delete(key);
+                else itemCheckpointPrefixIndex.set(key, idx - 1);
+            }
+        }
+        while (
+            pinnedStateBytes + historicalTurnBytes + itemPrefixBytes + retainedBytes > keepBytes &&
+            historicalTurnLines.length > 0
+        ) {
+            const dropped = historicalTurnLines.shift();
+            if (dropped) historicalTurnBytes -= dropped.byteLength + 1;
+        }
+        while (pinnedStateBytes + retainedBytes > keepBytes && tailStart < retainedLines.length) {
+            const dropped = retainedLines[tailStart];
+            tailStart += 1;
+            retainedBytes -= dropped.byteLength + 1;
+            absorbDiscardedSessionState(dropped);
+            pinnedState = buildPinnedStateLines();
+            pinnedStateLines = pinnedState.lines;
+            pinnedStateBytes = pinnedStateLines.reduce((sum, buf) => sum + buf.byteLength + 1, 0);
         }
 
-        const finalLines = [...prefixLines, ...retainedLines.slice(tailStart)];
+        // Retry any active search group header that was deferred while the tail was still trimming.
+        for (const [itemId, st] of discardedSearchGroupStates.entries()) {
+            if (
+                presentItemCheckpoints.has(itemId) &&
+                st.activeGroup !== undefined &&
+                !searchHeaderPrefixIndex.has(itemId)
+            ) {
+                syncSearchHeaderDelta(itemId, true);
+            }
+        }
+
+        const midLineTrimStates = new Map<string, SearchGroupTrackState>();
+        for (const [itemId, st] of discardedSearchGroupStates.entries()) {
+            if (
+                presentItemCheckpoints.has(itemId) &&
+                (st.partialLine.length > 0 || st.partialLineOversized)
+            ) {
+                midLineTrimStates.set(itemId, st);
+            }
+        }
+        const rawTail = retainedLines.slice(tailStart);
+        let finalTail = rawTail;
+        if (midLineTrimStates.size > 0) {
+            finalTail = [];
+            for (const line of rawTail) {
+                if (midLineTrimStates.size === 0) {
+                    finalTail.push(line);
+                    continue;
+                }
+                if (!line.includes('"item.delta"') && !line.includes('"item.upsert"')) {
+                    finalTail.push(line);
+                    continue;
+                }
+                try {
+                    const parsed = JSON.parse(line.toString("utf-8")) as {
+                        event?: {
+                            type?: unknown;
+                            itemId?: unknown;
+                            field?: unknown;
+                            delta?: unknown;
+                            item?: { id?: unknown };
+                        };
+                    };
+                    const ev = parsed.event;
+                    if (
+                        ev?.type === "item.upsert" &&
+                        typeof ev.item?.id === "string" &&
+                        midLineTrimStates.has(ev.item.id)
+                    ) {
+                        midLineTrimStates.delete(ev.item.id);
+                        finalTail.push(line);
+                        continue;
+                    }
+                    if (
+                        ev?.type === "item.delta" &&
+                        ev.field === "output" &&
+                        typeof ev.itemId === "string" &&
+                        typeof ev.delta === "string" &&
+                        midLineTrimStates.has(ev.itemId)
+                    ) {
+                        const prevSt = midLineTrimStates.get(ev.itemId);
+                        const nlIdx = ev.delta.indexOf("\n");
+                        if (nlIdx === -1) {
+                            midLineTrimStates.set(
+                                ev.itemId,
+                                advanceSearchGroupState(prevSt, ev.delta),
+                            );
+                            continue;
+                        }
+                        // Reassemble the split line across the compaction boundary before trimming
+                        // it so a split filename header (e.g. `src/ne` + `w.ts:\n`) updates the
+                        // active group header instead of leaving the previous file's header active.
+                        const nextSt = advanceSearchGroupState(
+                            prevSt,
+                            ev.delta.slice(0, nlIdx + 1),
+                        );
+                        midLineTrimStates.delete(ev.itemId);
+                        if (nextSt.activeGroup !== undefined || nextSt.pendingGroup !== undefined) {
+                            discardedSearchGroupStates.set(ev.itemId, nextSt);
+                        } else {
+                            discardedSearchGroupStates.delete(ev.itemId);
+                        }
+                        syncSearchHeaderDelta(ev.itemId, true);
+                        const trimmed = ev.delta.slice(nlIdx + 1);
+                        if (trimmed.length > 0) {
+                            ev.delta = trimmed;
+                            finalTail.push(Buffer.from(JSON.stringify(parsed), "utf-8"));
+                        }
+                        continue;
+                    }
+                } catch {
+                    // Keep unparseable line as-is
+                }
+                finalTail.push(line);
+            }
+        }
+
+        // Resolve any extensionless header candidate (e.g. `Dockerfile:`) whose confirming
+        // `Line N:` row starts inside `finalTail` without modifying `finalTail` lines.
+        const pendingGroupProbes = new Map<
+            string,
+            { candidate: string; partialLine: string; partialLineOversized: boolean }
+        >();
+        for (const [itemId, st] of discardedSearchGroupStates.entries()) {
+            if (presentItemCheckpoints.has(itemId) && st.pendingGroup !== undefined) {
+                pendingGroupProbes.set(itemId, {
+                    candidate: st.pendingGroup,
+                    partialLine: "",
+                    partialLineOversized: false,
+                });
+            }
+        }
+        if (pendingGroupProbes.size > 0) {
+            const settlePendingGroup = (itemId: string, candidate: string, firstLine: string) => {
+                pendingGroupProbes.delete(itemId);
+                if (isSearchGroupMatchLine(firstLine)) {
+                    discardedSearchGroupStates.set(itemId, {
+                        activeGroup: candidate,
+                        partialLine: "",
+                        partialLineOversized: false,
+                    });
+                } else {
+                    discardedSearchGroupStates.delete(itemId);
+                }
+                syncSearchHeaderDelta(itemId, true);
+            };
+            for (const line of finalTail) {
+                if (pendingGroupProbes.size === 0) break;
+                if (!line.includes('"item.delta"') && !line.includes('"item.upsert"')) {
+                    continue;
+                }
+                try {
+                    const parsed = JSON.parse(line.toString("utf-8")) as {
+                        event?: {
+                            type?: unknown;
+                            itemId?: unknown;
+                            field?: unknown;
+                            delta?: unknown;
+                            item?: { id?: unknown };
+                        };
+                    };
+                    const ev = parsed.event;
+                    if (
+                        ev?.type === "item.upsert" &&
+                        typeof ev.item?.id === "string" &&
+                        pendingGroupProbes.has(ev.item.id)
+                    ) {
+                        pendingGroupProbes.delete(ev.item.id);
+                        continue;
+                    }
+                    if (
+                        ev?.type === "item.delta" &&
+                        ev.field === "output" &&
+                        typeof ev.itemId === "string" &&
+                        typeof ev.delta === "string" &&
+                        pendingGroupProbes.has(ev.itemId)
+                    ) {
+                        const probe = pendingGroupProbes.get(ev.itemId);
+                        if (!probe) continue;
+                        let pos = 0;
+                        const text = ev.delta;
+                        const len = text.length;
+                        while (pos < len) {
+                            const nl = text.indexOf("\n", pos);
+                            if (nl === -1) {
+                                const tail = text.slice(pos);
+                                if (!probe.partialLineOversized) {
+                                    if (probe.partialLine.length + tail.length <= 4096) {
+                                        probe.partialLine += tail;
+                                    } else {
+                                        probe.partialLine = (probe.partialLine + tail).slice(0, 64);
+                                        probe.partialLineOversized = true;
+                                    }
+                                }
+                                break;
+                            }
+                            const seg = text.slice(pos, nl);
+                            pos = nl + 1;
+                            const fullLine = probe.partialLineOversized
+                                ? probe.partialLine
+                                : probe.partialLine + seg;
+                            probe.partialLine = "";
+                            probe.partialLineOversized = false;
+                            const trimmed = fullLine.trim();
+                            if (trimmed.length === 0 || trimmed === "--") continue;
+                            settlePendingGroup(ev.itemId, probe.candidate, trimmed);
+                            break;
+                        }
+                    }
+                } catch {
+                    continue;
+                }
+            }
+            for (const [itemId, probe] of pendingGroupProbes.entries()) {
+                const trimmed = probe.partialLine.trim();
+                if (trimmed.length > 0 && trimmed !== "--") {
+                    settlePendingGroup(itemId, probe.candidate, trimmed);
+                }
+            }
+        }
+
+        const finalLines = [
+            ...historicalTurnLines,
+            ...pinnedStateLines,
+            ...itemPrefixLines,
+            ...finalTail,
+        ];
         if (finalLines.length === 0) return Buffer.alloc(0);
         const nl = Buffer.from("\n");
         const parts: Buffer[] = [];

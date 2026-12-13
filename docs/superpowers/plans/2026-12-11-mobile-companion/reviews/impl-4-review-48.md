@@ -1,0 +1,9 @@
+Usage recovery can lose checkpointed totals across restarts, and ACP config updates can report success without applying the requested effort. Backend typechecking and 73 focused tests passed; 19 filesystem-dependent tests were blocked by the read-only sandbox.
+
+Full review comments:
+
+- [P2] Close interrupted turns in persisted usage history on resume — /Users/kuindji/Projects/taskflow/.worktrees/mobile-companion-app-plan/packages/backend/src/services/session-lifecycle.ts:368-375
+  If the backend crashes during an ACP turn, the manager marks that turn interrupted only in memory. On the next resume, its persisted `turn.started` still makes later `session.usage` checkpoints look like live estimates. In an in-memory replay, a session resumed at 150 tokens, checkpointed 170, then completed another 30-token turn before the backend stopped; recovery returned 150 instead of 200. Persist the interruption or another resume boundary that both recovery and compaction recognize. [Usage recovery decision](docs/superpowers/plans/2026-12-11-mobile-companion/reviews/impl-4-triage.md#L142)
+
+- [P2] Report when ACP cannot apply the requested effort — /Users/kuindji/Projects/taskflow/.worktrees/mobile-companion-app-plan/packages/backend/src/services/sdk/acp-driver.ts:3877-3882
+  When a config patch switches OpenCode to a model that omits `thought_level` and also requests an effort, the model change succeeds but the effort setter returns `false`. The driver ignores that result, so `SDK_SESSION_SET_CONFIG` reports success for the whole patch. A fake-peer check confirmed that only the model RPC was sent and the published config cleared effort. Report that effort could not be applied while still publishing the successful model change. [ACP config contract](docs/superpowers/plans/2026-12-11-mobile-companion/04-driver-acp.md#L39)

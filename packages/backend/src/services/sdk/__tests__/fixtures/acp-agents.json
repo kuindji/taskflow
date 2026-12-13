@@ -1,0 +1,1245 @@
+{
+  "capturedAt": "2026-12-12",
+  "agents": {
+    "opencode": {
+      "cliVersion": "opencode v2.0.29",
+      "initializeResult": {
+        "protocolVersion": 1,
+        "agentCapabilities": {
+          "loadSession": true,
+          "mcpCapabilities": {
+            "http": true,
+            "sse": false
+          },
+          "promptCapabilities": {
+            "embeddedContext": true,
+            "image": true
+          },
+          "sessionCapabilities": {
+            "additionalDirectories": {},
+            "close": {},
+            "delete": {},
+            "fork": {},
+            "list": {},
+            "resume": {}
+          },
+          "_meta": {
+            "opencode/child-session-updates": true
+          }
+        },
+        "authMethods": [
+          {
+            "description": "Run `opencode auth login` in the terminal",
+            "name": "Login with opencode",
+            "id": "opencode-login"
+          }
+        ],
+        "agentInfo": {
+          "name": "OpenCode",
+          "version": "2.0.29"
+        }
+      },
+      "newSessionResult": {
+        "sessionId": "ses_d958a0541ffecM5e65Tnzw7TlS",
+        "configOptions": [
+          {
+            "id": "model",
+            "name": "Model",
+            "category": "model",
+            "type": "select",
+            "currentValue": "openrouter/qwen/qwen4-35b-a3b",
+            "options": [
+              {
+                "value": "anthropic/claude-fable-5",
+                "name": "anthropic/Claude Fable 5"
+              },
+              {
+                "value": "anthropic/claude-fable-5-1",
+                "name": "anthropic/Claude Fable 5.1"
+              },
+              {
+                "value": "anthropic/claude-fable-5-2",
+                "name": "anthropic/Claude Fable 5.2"
+              },
+              {
+                "value": "anthropic/claude-fable-5-2-fast",
+                "name": "anthropic/Claude Fable 5.2 Fast"
+              },
+              {
+                "value": "anthropic/claude-haiku-4-5-20251001",
+                "name": "anthropic/Claude Haiku 4.5"
+              },
+              {
+                "value": "anthropic/claude-haiku-4-5",
+                "name": "anthropic/Claude Haiku 4.5 (latest)"
+              }
+            ]
+          },
+          {
+            "id": "effort",
+            "name": "Effort",
+            "description": "Available effort levels for this model",
+            "category": "thought_level",
+            "type": "select",
+            "currentValue": "default",
+            "options": [
+              {
+                "value": "none",
+                "name": "None"
+              },
+              {
+                "value": "low",
+                "name": "Low"
+              },
+              {
+                "value": "high",
+                "name": "High"
+              },
+              {
+                "value": "xhigh",
+                "name": "Xhigh"
+              },
+              {
+                "value": "default",
+                "name": "Default"
+              }
+            ]
+          },
+          {
+            "id": "mode",
+            "name": "Session Mode",
+            "category": "mode",
+            "type": "select",
+            "currentValue": "build",
+            "options": [
+              {
+                "value": "build",
+                "name": "Build",
+                "description": "The default agent. Executes tools based on configured permissions."
+              },
+              {
+                "value": "plan",
+                "name": "Plan",
+                "description": "Read-only agent for exploring the codebase and planning work before implementation."
+              }
+            ]
+          }
+        ]
+      },
+      "loadSessionResult": {
+        "configOptions": [
+          {
+            "id": "model",
+            "name": "Model",
+            "category": "model",
+            "type": "select",
+            "currentValue": "openrouter/openai/gpt-6.3-astra",
+            "options": [
+              {
+                "value": "anthropic/claude-fable-5",
+                "name": "anthropic/Claude Fable 5"
+              },
+              {
+                "value": "anthropic/claude-fable-5-1",
+                "name": "anthropic/Claude Fable 5.1"
+              },
+              {
+                "value": "anthropic/claude-fable-5-2",
+                "name": "anthropic/Claude Fable 5.2"
+              }
+            ]
+          },
+          {
+            "id": "effort",
+            "name": "Effort",
+            "description": "Available effort levels for this model",
+            "category": "thought_level",
+            "type": "select",
+            "currentValue": "default",
+            "options": [
+              {
+                "value": "low",
+                "name": "Low"
+              },
+              {
+                "value": "medium",
+                "name": "Medium"
+              },
+              {
+                "value": "high",
+                "name": "High"
+              }
+            ]
+          },
+          {
+            "id": "mode",
+            "name": "Session Mode",
+            "category": "mode",
+            "type": "select",
+            "currentValue": "build",
+            "options": [
+              {
+                "value": "build",
+                "name": "Build",
+                "description": "The default agent. Executes tools based on configured permissions."
+              },
+              {
+                "value": "plan",
+                "name": "Plan",
+                "description": "Read-only agent for exploring the codebase and planning work before implementation."
+              }
+            ]
+          }
+        ]
+      },
+      "resumeSessionResult": {
+        "configOptions": [
+          {
+            "id": "model",
+            "name": "Model",
+            "category": "model",
+            "type": "select",
+            "currentValue": "openrouter/openai/gpt-6.3-astra",
+            "options": [
+              {
+                "value": "anthropic/claude-fable-5",
+                "name": "anthropic/Claude Fable 5"
+              },
+              {
+                "value": "anthropic/claude-fable-5-1",
+                "name": "anthropic/Claude Fable 5.1"
+              },
+              {
+                "value": "anthropic/claude-fable-5-2",
+                "name": "anthropic/Claude Fable 5.2"
+              }
+            ]
+          },
+          {
+            "id": "effort",
+            "name": "Effort",
+            "description": "Available effort levels for this model",
+            "category": "thought_level",
+            "type": "select",
+            "currentValue": "default",
+            "options": [
+              {
+                "value": "low",
+                "name": "Low"
+              },
+              {
+                "value": "medium",
+                "name": "Medium"
+              },
+              {
+                "value": "high",
+                "name": "High"
+              }
+            ]
+          },
+          {
+            "id": "mode",
+            "name": "Session Mode",
+            "category": "mode",
+            "type": "select",
+            "currentValue": "build",
+            "options": [
+              {
+                "value": "build",
+                "name": "Build",
+                "description": "The default agent. Executes tools based on configured permissions."
+              },
+              {
+                "value": "plan",
+                "name": "Plan",
+                "description": "Read-only agent for exploring the codebase and planning work before implementation."
+              }
+            ]
+          }
+        ]
+      },
+      "permissionRequestSample": {
+        "sessionId": "ses_d958a0541ffecM5e65Tnzw7TlS",
+        "toolCall": {
+          "toolCallId": "tc-opencode-1",
+          "title": "Edit src/app.ts",
+          "kind": "edit",
+          "status": "pending",
+          "locations": [
+            {
+              "path": "src/app.ts"
+            }
+          ]
+        },
+        "options": [
+          {
+            "optionId": "once",
+            "name": "Allow once",
+            "kind": "allow_once"
+          },
+          {
+            "optionId": "always",
+            "name": "Always allow",
+            "kind": "allow_always"
+          },
+          {
+            "optionId": "reject",
+            "name": "Reject",
+            "kind": "reject_once"
+          }
+        ]
+      }
+    },
+    "kimi": {
+      "cliVersion": "0.29.2",
+      "initializeResult": {
+        "protocolVersion": 1,
+        "agentCapabilities": {
+          "loadSession": true,
+          "promptCapabilities": {
+            "image": true,
+            "audio": false,
+            "embeddedContext": true
+          },
+          "mcpCapabilities": {
+            "http": true,
+            "sse": true
+          },
+          "sessionCapabilities": {
+            "list": {},
+            "resume": {}
+          }
+        },
+        "authMethods": [
+          {
+            "id": "login",
+            "type": "terminal",
+            "name": "Login with Kimi account",
+            "description": "Open the device-code login flow in a terminal.",
+            "args": [
+              "--login"
+            ],
+            "env": {},
+            "_meta": {
+              "terminal-auth": {
+                "type": "terminal",
+                "label": "Login with Kimi account",
+                "command": "kimi",
+                "args": [
+                  "login"
+                ],
+                "env": {}
+              }
+            }
+          }
+        ],
+        "agentInfo": {
+          "name": "Kimi Code CLI",
+          "version": "0.29.2"
+        }
+      },
+      "newSessionErrorWhenUnauthenticated": {
+        "code": -32000,
+        "message": "Authentication required"
+      },
+      "newSessionResult": {
+        "sessionId": "session_kimi_1",
+        "configOptions": [
+          {
+            "type": "select",
+            "id": "model",
+            "name": "Model",
+            "category": "model",
+            "currentValue": "kimi-code/k3",
+            "options": [
+              {
+                "value": "kimi-code/k3",
+                "name": "K3"
+              },
+              {
+                "value": "kimi-code/k2.5",
+                "name": "K2.5"
+              }
+            ]
+          },
+          {
+            "type": "select",
+            "id": "thinking",
+            "name": "Thinking",
+            "category": "thought_level",
+            "currentValue": "medium",
+            "options": [
+              {
+                "value": "off",
+                "name": "Off"
+              },
+              {
+                "value": "low",
+                "name": "Low"
+              },
+              {
+                "value": "medium",
+                "name": "Medium"
+              },
+              {
+                "value": "high",
+                "name": "High"
+              }
+            ]
+          },
+          {
+            "type": "select",
+            "id": "mode",
+            "name": "Mode",
+            "category": "mode",
+            "currentValue": "default",
+            "options": [
+              {
+                "value": "default",
+                "name": "Default",
+                "description": "Manual approvals; tools execute normally."
+              },
+              {
+                "value": "plan",
+                "name": "Plan",
+                "description": "Read-only planning; no tool execution."
+              },
+              {
+                "value": "auto",
+                "name": "Auto",
+                "description": "Fully autonomous — agent decides everything without asking."
+              },
+              {
+                "value": "yolo",
+                "name": "YOLO",
+                "description": "Auto-approve tool actions, but the agent may still ask questions."
+              }
+            ]
+          }
+        ]
+      },
+      "loadSessionResult": {
+        "configOptions": [
+          {
+            "type": "select",
+            "id": "model",
+            "name": "Model",
+            "category": "model",
+            "currentValue": "kimi-code/k3",
+            "options": [
+              {
+                "value": "kimi-code/k3",
+                "name": "K3"
+              },
+              {
+                "value": "kimi-code/k2.5",
+                "name": "K2.5"
+              }
+            ]
+          },
+          {
+            "type": "select",
+            "id": "thinking",
+            "name": "Thinking",
+            "category": "thought_level",
+            "currentValue": "medium",
+            "options": [
+              {
+                "value": "off",
+                "name": "Off"
+              },
+              {
+                "value": "low",
+                "name": "Low"
+              },
+              {
+                "value": "medium",
+                "name": "Medium"
+              },
+              {
+                "value": "high",
+                "name": "High"
+              }
+            ]
+          },
+          {
+            "type": "select",
+            "id": "mode",
+            "name": "Mode",
+            "category": "mode",
+            "currentValue": "default",
+            "options": [
+              {
+                "value": "default",
+                "name": "Default",
+                "description": "Manual approvals; tools execute normally."
+              },
+              {
+                "value": "plan",
+                "name": "Plan",
+                "description": "Read-only planning; no tool execution."
+              },
+              {
+                "value": "auto",
+                "name": "Auto",
+                "description": "Fully autonomous — agent decides everything without asking."
+              },
+              {
+                "value": "yolo",
+                "name": "YOLO",
+                "description": "Auto-approve tool actions, but the agent may still ask questions."
+              }
+            ]
+          }
+        ]
+      },
+      "resumeSessionResult": {
+        "configOptions": [
+          {
+            "type": "select",
+            "id": "model",
+            "name": "Model",
+            "category": "model",
+            "currentValue": "kimi-code/k3",
+            "options": [
+              {
+                "value": "kimi-code/k3",
+                "name": "K3"
+              },
+              {
+                "value": "kimi-code/k2.5",
+                "name": "K2.5"
+              }
+            ]
+          },
+          {
+            "type": "select",
+            "id": "thinking",
+            "name": "Thinking",
+            "category": "thought_level",
+            "currentValue": "medium",
+            "options": [
+              {
+                "value": "off",
+                "name": "Off"
+              },
+              {
+                "value": "low",
+                "name": "Low"
+              },
+              {
+                "value": "medium",
+                "name": "Medium"
+              },
+              {
+                "value": "high",
+                "name": "High"
+              }
+            ]
+          },
+          {
+            "type": "select",
+            "id": "mode",
+            "name": "Mode",
+            "category": "mode",
+            "currentValue": "default",
+            "options": [
+              {
+                "value": "default",
+                "name": "Default",
+                "description": "Manual approvals; tools execute normally."
+              },
+              {
+                "value": "plan",
+                "name": "Plan",
+                "description": "Read-only planning; no tool execution."
+              },
+              {
+                "value": "auto",
+                "name": "Auto",
+                "description": "Fully autonomous — agent decides everything without asking."
+              },
+              {
+                "value": "yolo",
+                "name": "YOLO",
+                "description": "Auto-approve tool actions, but the agent may still ask questions."
+              }
+            ]
+          }
+        ]
+      },
+      "permissionRequestSample": {
+        "sessionId": "session_kimi_1",
+        "toolCall": {
+          "toolCallId": "tc-kimi-1",
+          "title": "Write README.md",
+          "kind": "edit",
+          "status": "pending",
+          "rawInput": {
+            "file_path": "README.md"
+          }
+        },
+        "options": [
+          {
+            "optionId": "approve_once",
+            "name": "Approve once",
+            "kind": "allow_once"
+          },
+          {
+            "optionId": "approve_always",
+            "name": "Approve for this session",
+            "kind": "allow_always"
+          },
+          {
+            "optionId": "reject",
+            "name": "Reject",
+            "kind": "reject_once"
+          }
+        ]
+      },
+      "askUserQuestionRequestSample": {
+        "sessionId": "session_kimi_1",
+        "toolCall": {
+          "toolCallId": "turn1:ask-user",
+          "title": "AskUserQuestion",
+          "content": [
+            {
+              "type": "content",
+              "content": {
+                "type": "text",
+                "text": "Which database should we use?"
+              }
+            }
+          ]
+        },
+        "options": [
+          {
+            "optionId": "q0_opt_0",
+            "name": "SQLite",
+            "kind": "allow_once"
+          },
+          {
+            "optionId": "q0_opt_1",
+            "name": "Postgres",
+            "kind": "allow_once"
+          },
+          {
+            "optionId": "q0_skip",
+            "name": "Skip",
+            "kind": "reject_once"
+          }
+        ]
+      }
+    },
+    "antigravity": {
+      "cliVersion": "1.5.30",
+      "initializeResult": {
+        "protocolVersion": 1,
+        "agentCapabilities": {
+          "loadSession": true,
+          "load_session": true,
+          "promptCapabilities": {
+            "image": true,
+            "audio": true,
+            "embeddedContext": true
+          },
+          "sessionCapabilities": {
+            "resume": {},
+            "close": {},
+            "load": {},
+            "list": {},
+            "additionalDirectories": {},
+            "fork": {}
+          },
+          "session_capabilities": {
+            "resume": {},
+            "close": {},
+            "load": {},
+            "list": {},
+            "additionalDirectories": {},
+            "fork": {}
+          },
+          "mcpCapabilities": {
+            "http": true
+          },
+          "mcp_capabilities": {
+            "http": true
+          },
+          "auth": {
+            "logout": {}
+          },
+          "_meta": {
+            "antigravity": {
+              "tier": true,
+              "systemPrompt": {
+                "append": true
+              },
+              "autoReview": true,
+              "turnUsage": true
+            }
+          }
+        },
+        "agentInfo": {
+          "name": "Antigravity ACP Server",
+          "version": "1.5.30"
+        },
+        "authMethods": [
+          {
+            "id": "oauth-personal",
+            "name": "Continue with Google",
+            "description": "Log in with your Google account"
+          },
+          {
+            "id": "gemini-api-key",
+            "name": "Gemini API key",
+            "description": "Use an API key with Gemini Developer API"
+          },
+          {
+            "id": "agent-platform",
+            "name": "Gemini Enterprise Agent Platform",
+            "description": "Use Gemini Enterprise Agent Platform (formerly Vertex AI) with Application Default Credentials"
+          }
+        ]
+      },
+      "newSessionResult": {
+        "sessionId": "cdeeb32f-5b97-4e78-b80e-bb53a4046d8b",
+        "models": {
+          "currentModelId": "gemini-4-neon-high",
+          "availableModels": [
+            {
+              "modelId": "gemini-4-neon-high",
+              "name": "Gemini 4 Neon (High)"
+            },
+            {
+              "modelId": "gemini-4-neon-xhigh",
+              "name": "Gemini 4 Neon (XHigh)"
+            },
+            {
+              "modelId": "gemini-4-neon-medium",
+              "name": "Gemini 4 Neon (Medium)"
+            },
+            {
+              "modelId": "gemini-4-neon-low",
+              "name": "Gemini 4 Neon (Low)"
+            },
+            {
+              "modelId": "gemini-4-carbon-medium",
+              "name": "Gemini 4 Carbon (Medium)"
+            },
+            {
+              "modelId": "gemini-4-carbon-high",
+              "name": "Gemini 4 Carbon (High)"
+            }
+          ]
+        },
+        "modes": {
+          "currentModeId": "default",
+          "availableModes": [
+            {
+              "id": "default",
+              "name": "Default",
+              "description": "Ask before edits and commands, per your permission settings."
+            },
+            {
+              "id": "accept-edits",
+              "name": "Accept edits",
+              "description": "Approve file edits in the workspace without asking."
+            },
+            {
+              "id": "auto",
+              "name": "Auto",
+              "description": "Approve edits and safe commands; ask before irreversible actions."
+            },
+            {
+              "id": "plan",
+              "name": "Plan",
+              "description": "Plan carefully before executing a task."
+            }
+          ]
+        },
+        "configOptions": [
+          {
+            "id": "model",
+            "name": "Model",
+            "category": "model",
+            "type": "select",
+            "currentValue": "gemini-4-neon",
+            "options": [
+              {
+                "value": "gemini-4-neon",
+                "name": "Gemini 4 Neon"
+              },
+              {
+                "value": "gemini-4-carbon",
+                "name": "Gemini 4 Carbon"
+              },
+              {
+                "value": "gemini-4-hydrogen",
+                "name": "Gemini 4 Hydrogen"
+              },
+              {
+                "value": "gemini-pro-orchestrator-neon",
+                "name": "Orchestrator (Neon)"
+              },
+              {
+                "value": "gemini-pro-orchestrator",
+                "name": "Orchestrator (Carbon)"
+              },
+              {
+                "value": "gemini-pro-orchestrator-argon",
+                "name": "Orchestrator (Argon)"
+              }
+            ]
+          },
+          {
+            "id": "thought_level",
+            "name": "Thinking Level",
+            "category": "thought_level",
+            "type": "select",
+            "currentValue": "high",
+            "options": [
+              {
+                "value": "low",
+                "name": "Low"
+              },
+              {
+                "value": "medium",
+                "name": "Medium"
+              },
+              {
+                "value": "high",
+                "name": "High"
+              },
+              {
+                "value": "xhigh",
+                "name": "Extra"
+              }
+            ]
+          },
+          {
+            "id": "mode",
+            "name": "Mode",
+            "category": "mode",
+            "type": "select",
+            "currentValue": "default",
+            "options": [
+              {
+                "value": "default",
+                "name": "Default",
+                "description": "Ask before edits and commands, per your permission settings."
+              },
+              {
+                "value": "accept-edits",
+                "name": "Accept edits",
+                "description": "Approve file edits in the workspace without asking."
+              },
+              {
+                "value": "auto",
+                "name": "Auto",
+                "description": "Approve edits and safe commands; ask before irreversible actions."
+              },
+              {
+                "value": "plan",
+                "name": "Plan",
+                "description": "Plan carefully before executing a task."
+              }
+            ]
+          }
+        ],
+        "_meta": {
+          "antigravity": {
+            "tier": {
+              "name": "Google AI Ultra",
+              "id": "g1-ultra-lite-tier",
+              "upgradeUri": "https://antigravity.google/g1-upgrade"
+            }
+          }
+        }
+      },
+      "loadSessionResult": {
+        "sessionId": "bfe4bd95-a843-45ee-a790-c22848250916",
+        "models": {
+          "currentModelId": "gemini-4-neon-high",
+          "availableModels": [
+            {
+              "modelId": "gemini-4-neon-high",
+              "name": "Gemini 4 Neon (High)"
+            },
+            {
+              "modelId": "gemini-4-neon-xhigh",
+              "name": "Gemini 4 Neon (XHigh)"
+            },
+            {
+              "modelId": "gemini-4-neon-medium",
+              "name": "Gemini 4 Neon (Medium)"
+            }
+          ]
+        },
+        "modes": {
+          "currentModeId": "default",
+          "availableModes": [
+            {
+              "id": "default",
+              "name": "Default",
+              "description": "Ask before edits and commands, per your permission settings."
+            },
+            {
+              "id": "accept-edits",
+              "name": "Accept edits",
+              "description": "Approve file edits in the workspace without asking."
+            },
+            {
+              "id": "auto",
+              "name": "Auto",
+              "description": "Approve edits and safe commands; ask before irreversible actions."
+            },
+            {
+              "id": "plan",
+              "name": "Plan",
+              "description": "Plan carefully before executing a task."
+            }
+          ]
+        },
+        "configOptions": [
+          {
+            "id": "model",
+            "name": "Model",
+            "category": "model",
+            "type": "select",
+            "currentValue": "gemini-4-neon",
+            "options": [
+              {
+                "value": "gemini-4-neon",
+                "name": "Gemini 4 Neon"
+              },
+              {
+                "value": "gemini-4-carbon",
+                "name": "Gemini 4 Carbon"
+              },
+              {
+                "value": "gemini-4-hydrogen",
+                "name": "Gemini 4 Hydrogen"
+              }
+            ]
+          },
+          {
+            "id": "thought_level",
+            "name": "Thinking Level",
+            "category": "thought_level",
+            "type": "select",
+            "currentValue": "high",
+            "options": [
+              {
+                "value": "low",
+                "name": "Low"
+              },
+              {
+                "value": "medium",
+                "name": "Medium"
+              },
+              {
+                "value": "high",
+                "name": "High"
+              }
+            ]
+          },
+          {
+            "id": "mode",
+            "name": "Mode",
+            "category": "mode",
+            "type": "select",
+            "currentValue": "default",
+            "options": [
+              {
+                "value": "default",
+                "name": "Default",
+                "description": "Ask before edits and commands, per your permission settings."
+              },
+              {
+                "value": "accept-edits",
+                "name": "Accept edits",
+                "description": "Approve file edits in the workspace without asking."
+              },
+              {
+                "value": "auto",
+                "name": "Auto",
+                "description": "Approve edits and safe commands; ask before irreversible actions."
+              }
+            ]
+          }
+        ],
+        "_meta": {
+          "antigravity": {
+            "tier": {
+              "name": "Google AI Ultra",
+              "id": "g1-ultra-lite-tier",
+              "upgradeUri": "https://antigravity.google/g1-upgrade"
+            }
+          }
+        }
+      },
+      "resumeSessionResult": {
+        "sessionId": "bfe4bd95-a843-45ee-a790-c22848250916",
+        "models": {
+          "currentModelId": "gemini-4-neon-high",
+          "availableModels": [
+            {
+              "modelId": "gemini-4-neon-high",
+              "name": "Gemini 4 Neon (High)"
+            },
+            {
+              "modelId": "gemini-4-neon-xhigh",
+              "name": "Gemini 4 Neon (XHigh)"
+            },
+            {
+              "modelId": "gemini-4-neon-medium",
+              "name": "Gemini 4 Neon (Medium)"
+            }
+          ]
+        },
+        "modes": {
+          "currentModeId": "default",
+          "availableModes": [
+            {
+              "id": "default",
+              "name": "Default",
+              "description": "Ask before edits and commands, per your permission settings."
+            },
+            {
+              "id": "accept-edits",
+              "name": "Accept edits",
+              "description": "Approve file edits in the workspace without asking."
+            },
+            {
+              "id": "auto",
+              "name": "Auto",
+              "description": "Approve edits and safe commands; ask before irreversible actions."
+            },
+            {
+              "id": "plan",
+              "name": "Plan",
+              "description": "Plan carefully before executing a task."
+            }
+          ]
+        },
+        "configOptions": [
+          {
+            "id": "model",
+            "name": "Model",
+            "category": "model",
+            "type": "select",
+            "currentValue": "gemini-4-neon",
+            "options": [
+              {
+                "value": "gemini-4-neon",
+                "name": "Gemini 4 Neon"
+              },
+              {
+                "value": "gemini-4-carbon",
+                "name": "Gemini 4 Carbon"
+              },
+              {
+                "value": "gemini-4-hydrogen",
+                "name": "Gemini 4 Hydrogen"
+              }
+            ]
+          },
+          {
+            "id": "thought_level",
+            "name": "Thinking Level",
+            "category": "thought_level",
+            "type": "select",
+            "currentValue": "high",
+            "options": [
+              {
+                "value": "low",
+                "name": "Low"
+              },
+              {
+                "value": "medium",
+                "name": "Medium"
+              },
+              {
+                "value": "high",
+                "name": "High"
+              }
+            ]
+          },
+          {
+            "id": "mode",
+            "name": "Mode",
+            "category": "mode",
+            "type": "select",
+            "currentValue": "default",
+            "options": [
+              {
+                "value": "default",
+                "name": "Default",
+                "description": "Ask before edits and commands, per your permission settings."
+              },
+              {
+                "value": "accept-edits",
+                "name": "Accept edits",
+                "description": "Approve file edits in the workspace without asking."
+              },
+              {
+                "value": "auto",
+                "name": "Auto",
+                "description": "Approve edits and safe commands; ask before irreversible actions."
+              }
+            ]
+          }
+        ],
+        "_meta": {
+          "antigravity": {
+            "tier": {
+              "name": "Google AI Ultra",
+              "id": "g1-ultra-lite-tier",
+              "upgradeUri": "https://antigravity.google/g1-upgrade"
+            }
+          }
+        }
+      },
+      "permissionRequestSample": {
+        "sessionId": "cdeeb32f-5b97-4e78-b80e-bb53a4046d8b",
+        "toolCall": {
+          "toolCallId": "tc-agy-1",
+          "title": "Run bun test",
+          "kind": "execute",
+          "status": "pending",
+          "rawInput": {
+            "CommandLine": "bun test"
+          }
+        },
+        "options": [
+          {
+            "optionId": "allow_once",
+            "name": "Allow once",
+            "kind": "allow_once"
+          },
+          {
+            "optionId": "allow_always",
+            "name": "Always allow",
+            "kind": "allow_always"
+          },
+          {
+            "optionId": "reject_once",
+            "name": "Deny once",
+            "kind": "reject_once"
+          },
+          {
+            "optionId": "reject_always",
+            "name": "Always deny",
+            "kind": "reject_always"
+          }
+        ]
+      }
+    }
+  },
+  "acpV2": {
+    "initializeResult": {
+      "protocolVersion": 2,
+      "info": {
+        "name": "Synthetic ACP v2 Agent",
+        "version": "2.0.0"
+      },
+      "capabilities": {
+        "session": {
+          "prompt": {
+            "image": {},
+            "embeddedContext": {}
+          },
+          "fork": {},
+          "delete": {}
+        }
+      }
+    },
+    "newSessionResult": {
+      "sessionId": "v2-session-1",
+      "configOptions": [
+        {
+          "configId": "model",
+          "name": "Model",
+          "category": "model",
+          "type": "select",
+          "currentValue": "v2-model-default",
+          "options": [
+            {
+              "value": "v2-model-default",
+              "name": "Default"
+            },
+            {
+              "value": "v2-model-pro",
+              "name": "Pro"
+            }
+          ]
+        },
+        {
+          "configId": "thinking",
+          "name": "Thinking",
+          "category": "thinking",
+          "type": "select",
+          "currentValue": "medium",
+          "options": [
+            {
+              "value": "low",
+              "name": "Low"
+            },
+            {
+              "value": "medium",
+              "name": "Medium"
+            },
+            {
+              "value": "high",
+              "name": "High"
+            }
+          ]
+        },
+        {
+          "configId": "mode",
+          "name": "Mode",
+          "category": "mode",
+          "type": "select",
+          "currentValue": "default",
+          "options": [
+            {
+              "value": "default",
+              "name": "Default"
+            },
+            {
+              "value": "plan",
+              "name": "Plan"
+            }
+          ]
+        }
+      ]
+    },
+    "permissionRequestSample": {
+      "sessionId": "v2-session-1",
+      "title": "Run git status",
+      "description": "Inspect repository status",
+      "subject": {
+        "type": "command",
+        "command": "git status",
+        "toolCallId": "tc-v2-cmd-1"
+      },
+      "options": [
+        {
+          "optionId": "v2-opt-once",
+          "name": "Allow once",
+          "kind": "allow_once"
+        },
+        {
+          "optionId": "v2-opt-always",
+          "name": "Always allow",
+          "kind": "allow_always"
+        },
+        {
+          "optionId": "v2-opt-reject",
+          "name": "Reject once",
+          "kind": "reject_once"
+        }
+      ]
+    }
+  }
+}

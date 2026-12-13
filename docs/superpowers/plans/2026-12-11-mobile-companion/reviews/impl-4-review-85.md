@@ -1,0 +1,9 @@
+Targeted replays reproduced an unverified Antigravity approval-mode transition and loss of streamed search output on restart. Backend typechecking, lint, and all 120 focused tests passed; the full backend suite could not initialize because the sandbox blocked temporary-directory creation.
+
+Full review comments:
+
+- [P1] Verify Antigravity enters guarded mode before publishing — /Users/kuindji/Projects/taskflow/.worktrees/mobile-companion-app-plan/packages/backend/src/services/sdk/acp-driver.ts:4617-4622
+  If an ACP v2 Antigravity session resumes in native `auto` without an advertised mode setter, `applyConfigSetter()` returns `false`, but startup only checks that result when entering Plan mode. A fake-peer replay confirmed that a session saved as `accept-edits` was published in that mode without sending a mode-change RPC. Taskflow can only enforce the workspace policy on permission requests the peer forwards, so reject startup unless the peer is already in `default` or confirms the switch. See the [ACP workspace-approval contract](docs/superpowers/plans/2026-12-11-mobile-companion/04-driver-acp.md#L44-L46).
+
+- [P2] Checkpoint long search matches before the next newline — /Users/kuindji/Projects/taskflow/.worktrees/mobile-companion-app-plan/packages/backend/src/services/sdk/acp-driver.ts:2943-2950
+  When an ACP search streams a long match in chunks without a newline, this branch buffers the continuation without emitting a persistence event until it reaches the size of the output already seen. In a fake-peer replay through the session manager, a 128 KiB match prefix followed by 64 KiB of continuation produced no delta records; restoring from the persisted records lost all 64 KiB. Preserve the partial line in append-only checkpoints so long matches still meet the [4 KiB streaming checkpoint contract](docs/superpowers/specs/2026-12-11-mobile-companion-design.md#L107).

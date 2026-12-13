@@ -2208,4 +2208,1564 @@ describe("SdkSessionManager", () => {
         await signalBudgetManager.stopAllSessions(30);
         expect(allDescendantsSignaled).toBe(true);
     });
+
+    test("getItemDetail retrieves full file_search matches even when snapshot budget truncates them", async () => {
+        owners.set("s-search-detail", { taskId: "t1" });
+        const reg = manager.registerLiveSession({
+            sessionId: "s-search-detail",
+            agentType: "opencode",
+            handle: new FakeHandle(),
+        });
+        const matches = Array.from({ length: 180 }, (_, idx) => ({
+            path: `src/module-${idx + 1}/file.ts`,
+            line: idx + 1,
+            preview: `match-${idx + 1}-${"p".repeat(180)}`,
+        }));
+        reg.onEvent({
+            type: "item.upsert",
+            item: {
+                id: "search-180",
+                turnId: "turn-1",
+                createdAt: "2026-12-12T10:00:00.000Z",
+                kind: "file_search",
+                query: "match-",
+                matches,
+                totalMatches: 180,
+                status: "completed",
+            },
+        });
+        // Append large assistant messages (~1005 KiB combined) so the reconnect snapshot only has
+        // ~18 KiB of remaining byte budget for `search-180` (~45 KiB), truncating its match list.
+        for (let i = 0; i < 15; i += 1) {
+            reg.onEvent({
+                type: "item.upsert",
+                item: {
+                    id: `filler-${i}`,
+                    turnId: "turn-1",
+                    createdAt: "2026-12-12T10:00:01.000Z",
+                    kind: "assistant_message",
+                    text: "F".repeat(64 * 1024),
+                    streaming: false,
+                },
+            });
+        }
+        reg.onEvent({
+            type: "item.upsert",
+            item: {
+                id: "filler-tail",
+                turnId: "turn-1",
+                createdAt: "2026-12-12T10:00:02.000Z",
+                kind: "assistant_message",
+                text: "F".repeat(45 * 1024),
+                streaming: false,
+            },
+        });
+        const sub = await manager.subscribe("c-search-snap", "s-search-detail");
+        expect(sub.kind).toBe("snapshot");
+        if (sub.kind === "snapshot") {
+            const snapSearch = sub.snapshot.items.find((i) => i.id === "search-180");
+            expect(snapSearch?.kind).toBe("file_search");
+            if (snapSearch?.kind === "file_search") {
+                expect(snapSearch.totalMatches).toBe(180);
+                expect((snapSearch.matches ?? []).length).toBeLessThan(180);
+            }
+        }
+        let fullOutput = "";
+        let offset: number | null = 0;
+        while (offset !== null) {
+            const detail = await manager.getItemDetail(
+                "s-search-detail",
+                "search-180",
+                "output",
+                offset,
+                8192,
+            );
+            fullOutput += detail.chunk;
+            offset = detail.nextOffset;
+        }
+        const lines = fullOutput.split("\n");
+        expect(lines).toHaveLength(180);
+        expect(lines[0]).toContain("src/module-1/file.ts:1:match-1-");
+        expect(lines[179]).toContain("src/module-180/file.ts:180:match-180-");
+    });
+
+    test("persists turn.completed(interrupted) on resume publish for turns left running before a crash", async () => {
+        owners.set("s-crashed-turn", { taskId: "t1" });
+        const crashedLine = JSON.stringify({
+            v: 1,
+            timestamp: "2026-12-12T10:00:00.000Z",
+            event: {
+                type: "turn.started",
+                turnId: "turn-crashed",
+                startedAt: "2026-12-12T10:00:00.000Z",
+            },
+        });
+        const reg = manager.registerLiveSession({
+            sessionId: "s-crashed-turn",
+            agentType: "antigravity",
+            handle: new FakeHandle(),
+            initialRecords: [crashedLine],
+            requirePublish: true,
+        });
+        await queue.drain();
+        // Pre-publish must leave durable journal untouched
+        expect(await store.readSdkSessionEvents("t1", "s-crashed-turn")).toEqual([]);
+
+        reg.markPublished();
+        await queue.drain();
+        const persisted = await store.readSdkSessionEvents("t1", "s-crashed-turn");
+        expect(persisted).toHaveLength(1);
+        const parsed = JSON.parse(persisted[0]) as {
+            event?: { type?: string; turnId?: string; status?: string };
+        };
+        expect(parsed.event?.type).toBe("turn.completed");
+        expect(parsed.event?.turnId).toBe("turn-crashed");
+        expect(parsed.event?.status).toBe("interrupted");
+    });
+
+    test("splits oversized >4 MiB file_search items for persistence and restores full getItemDetail output after resume", async () => {
+        owners.set("s-huge-search", { taskId: "t1" });
+        const reg = manager.registerLiveSession({
+            sessionId: "s-huge-search",
+            agentType: "opencode",
+            handle: new FakeHandle(),
+        });
+        // 25,000 structured matches (~5.3 MiB serialized JSON, > 4 MiB single-record cap)
+        const hugeMatches = Array.from({ length: 25_000 }, (_, idx) => ({
+            path: `src/pkg-${idx % 50}/file-${idx + 1}.ts`,
+            line: idx + 1,
+            preview: `const hit_${idx + 1} = "${"v".repeat(120)}";`,
+        }));
+        reg.onEvent({
+            type: "item.upsert",
+            item: {
+                id: "search-25k",
+                turnId: "turn-1",
+                createdAt: "2026-12-12T10:00:00.000Z",
+                kind: "file_search",
+                query: "hit_",
+                matches: hugeMatches,
+                totalMatches: 25_000,
+                status: "completed",
+            },
+        });
+        await queue.drain();
+        const persistedLines = await store.readSdkSessionEvents("t1", "s-huge-search");
+        expect(persistedLines.length).toBeGreaterThanOrEqual(4);
+        for (const line of persistedLines) {
+            expect(Buffer.byteLength(line, "utf-8")).toBeLessThanOrEqual(4 * 1024 * 1024);
+        }
+
+        owners.set("s-huge-search-resumed", { taskId: "t1" });
+        manager.registerLiveSession({
+            sessionId: "s-huge-search-resumed",
+            agentType: "opencode",
+            handle: new FakeHandle(),
+            initialRecords: persistedLines,
+        });
+        let reconstructed = "";
+        let offset: number | null = 0;
+        while (offset !== null) {
+            const detail = await manager.getItemDetail(
+                "s-huge-search-resumed",
+                "search-25k",
+                "output",
+                offset,
+                128 * 1024,
+            );
+            reconstructed += detail.chunk;
+            offset = detail.nextOffset;
+        }
+        const lines = reconstructed.split("\n");
+        expect(lines).toHaveLength(25_000);
+        expect(lines[0]).toContain("file-1.ts:1:const hit_1 =");
+        expect(lines[24_999]).toContain("file-25000.ts:25000:const hit_25000 =");
+    });
+
+    test("restores bounded match previews for checkpointed search streams and preserves existing matches before append-only deltas", async () => {
+        // 1. Streamed `file_search` with 257 matches (>4 KiB) crashes before final upsert ->
+        // resumed snapshot displays bounded 200-match preview + totalMatches while getItemDetail
+        // serves all checkpointed output.
+        owners.set("s-search-crash", { taskId: "t1" });
+        const crashReg = manager.registerLiveSession({
+            sessionId: "s-search-crash",
+            agentType: "opencode",
+            handle: new FakeHandle(),
+        });
+        crashReg.onEvent({
+            type: "turn.started",
+            turnId: "turn-1",
+            startedAt: "2026-12-12T10:00:00.000Z",
+        });
+        crashReg.onEvent({
+            type: "item.upsert",
+            item: {
+                id: "search-stream",
+                turnId: "turn-1",
+                createdAt: "2026-12-12T10:00:00.000Z",
+                kind: "file_search",
+                query: "needle",
+                status: "running",
+            },
+        });
+        for (let i = 1; i <= 257; i += 1) {
+            crashReg.onEvent({
+                type: "item.delta",
+                turnId: "turn-1",
+                itemId: "search-stream",
+                field: "output",
+                delta: `src/f-${i}.ts:${i}:match_${i}_${"x".repeat(32)}\n`,
+            });
+        }
+        await queue.drain();
+        const crashPersisted = await store.readSdkSessionEvents("t1", "s-search-crash");
+        expect(crashPersisted.length).toBeGreaterThanOrEqual(4);
+
+        owners.set("s-search-crash-resumed", { taskId: "t1" });
+        manager.registerLiveSession({
+            sessionId: "s-search-crash-resumed",
+            agentType: "opencode",
+            handle: new FakeHandle(),
+            initialRecords: crashPersisted,
+        });
+        const crashSub = await manager.subscribe("c-crash-sub", "s-search-crash-resumed");
+        expect(crashSub.kind).toBe("snapshot");
+        if (crashSub.kind === "snapshot") {
+            const restored = crashSub.snapshot.items.find((i) => i.id === "search-stream");
+            expect(restored?.kind).toBe("file_search");
+            if (restored?.kind === "file_search") {
+                expect(restored.matches?.length).toBe(200);
+                expect(restored.totalMatches).toBeGreaterThan(200);
+                expect(restored.matches?.[0]).toEqual({
+                    path: "src/f-1.ts",
+                    line: 1,
+                    preview: `match_1_${"x".repeat(32)}`,
+                });
+            }
+        }
+        const crashDetail = await manager.getItemDetail(
+            "s-search-crash-resumed",
+            "search-stream",
+            "output",
+        );
+        expect(crashDetail.chunk).toContain("src/f-1.ts:1:match_1_");
+
+        // 2. Append-only delta after an initial `file_search` upsert preserves the upsert's
+        // matches in both live and resumed `getItemDetail` and in the resumed snapshot preview.
+        owners.set("s-search-prefix", { taskId: "t1" });
+        const prefixReg = manager.registerLiveSession({
+            sessionId: "s-search-prefix",
+            agentType: "opencode",
+            handle: new FakeHandle(),
+        });
+        prefixReg.onEvent({
+            type: "turn.started",
+            turnId: "turn-2",
+            startedAt: "2026-12-12T10:05:00.000Z",
+        });
+        prefixReg.onEvent({
+            type: "item.upsert",
+            item: {
+                id: "search-prefixed",
+                turnId: "turn-2",
+                createdAt: "2026-12-12T10:05:00.000Z",
+                kind: "file_search",
+                query: "hit",
+                matches: [{ path: "src/first.ts", line: 10, preview: "first hit" }],
+                totalMatches: 1,
+                status: "running",
+            },
+        });
+        prefixReg.onEvent({
+            type: "item.delta",
+            turnId: "turn-2",
+            itemId: "search-prefixed",
+            field: "output",
+            delta: `src/second.ts:20:second hit ${"y".repeat(4200)}\n`,
+        });
+        const liveDetail = await manager.getItemDetail(
+            "s-search-prefix",
+            "search-prefixed",
+            "output",
+        );
+        expect(liveDetail.chunk).toContain("src/first.ts:10:first hit");
+        expect(liveDetail.chunk).toContain("src/second.ts:20:second hit");
+
+        await queue.drain();
+        const prefixPersisted = await store.readSdkSessionEvents("t1", "s-search-prefix");
+        owners.set("s-search-prefix-resumed", { taskId: "t1" });
+        manager.registerLiveSession({
+            sessionId: "s-search-prefix-resumed",
+            agentType: "opencode",
+            handle: new FakeHandle(),
+            initialRecords: prefixPersisted,
+        });
+        const resumedDetail = await manager.getItemDetail(
+            "s-search-prefix-resumed",
+            "search-prefixed",
+            "output",
+        );
+        expect(resumedDetail.chunk).toContain("src/first.ts:10:first hit");
+        expect(resumedDetail.chunk).toContain("src/second.ts:20:second hit");
+
+        const prefixSub = await manager.subscribe("c-prefix-sub", "s-search-prefix-resumed");
+        expect(prefixSub.kind).toBe("snapshot");
+        if (prefixSub.kind === "snapshot") {
+            const restored = prefixSub.snapshot.items.find((i) => i.id === "search-prefixed");
+            expect(restored?.kind).toBe("file_search");
+            if (restored?.kind === "file_search") {
+                expect(restored.totalMatches).toBe(2);
+                expect(restored.matches?.map((m) => m.path)).toEqual([
+                    "src/first.ts",
+                    "src/second.ts",
+                ]);
+            }
+        }
+
+        // 3. Grouped grep continuation lines (`Line N: ...`) streamed after an upsert with the
+        // first match for a file inherit the file path on crash-restart snapshot recovery.
+        owners.set("s-search-grouped", { taskId: "t1" });
+        const groupedReg = manager.registerLiveSession({
+            sessionId: "s-search-grouped",
+            agentType: "opencode",
+            handle: new FakeHandle(),
+        });
+        groupedReg.onEvent({
+            type: "turn.started",
+            turnId: "turn-3",
+            startedAt: "2026-12-12T10:10:00.000Z",
+        });
+        groupedReg.onEvent({
+            type: "item.upsert",
+            item: {
+                id: "search-grouped",
+                turnId: "turn-3",
+                createdAt: "2026-12-12T10:10:00.000Z",
+                kind: "file_search",
+                query: "token",
+                matches: [{ path: "src/grouped.ts", line: 10 }],
+                totalMatches: 1,
+                status: "running",
+            },
+        });
+        groupedReg.onEvent({
+            type: "item.delta",
+            turnId: "turn-3",
+            itemId: "search-grouped",
+            field: "output",
+            delta: `  Line 20: second token ${"z".repeat(4200)}\n`,
+        });
+        await queue.drain();
+        const groupedPersisted = await store.readSdkSessionEvents("t1", "s-search-grouped");
+        owners.set("s-search-grouped-resumed", { taskId: "t1" });
+        manager.registerLiveSession({
+            sessionId: "s-search-grouped-resumed",
+            agentType: "opencode",
+            handle: new FakeHandle(),
+            initialRecords: groupedPersisted,
+        });
+        const groupedSub = await manager.subscribe("c-grouped-sub", "s-search-grouped-resumed");
+        expect(groupedSub.kind).toBe("snapshot");
+        if (groupedSub.kind === "snapshot") {
+            const restored = groupedSub.snapshot.items.find((i) => i.id === "search-grouped");
+            expect(restored?.kind).toBe("file_search");
+            if (restored?.kind === "file_search") {
+                expect(restored.totalMatches).toBe(2);
+                expect(restored.matches?.map((m) => [m.path, m.line])).toEqual([
+                    ["src/grouped.ts", 10],
+                    ["src/grouped.ts", 20],
+                ]);
+                expect(restored.matches?.[0]?.preview).toBeUndefined();
+            }
+        }
+
+        // 4. Compacted oversized `file_search` metadata checkpoint (omitting `matches` while
+        // keeping `totalMatches: 8000`) followed by retained `replaceFileSearchOutput: true`
+        // chunks rebuilds a bounded 200-match preview while preserving `totalMatches: 8000`.
+        const compactedOutputChunk = Array.from(
+            { length: 240 },
+            (_, idx) => `src/compacted-${idx + 1}.ts:${idx + 1}:match_${idx + 1}`,
+        ).join("\n");
+        const compactedRecords = [
+            JSON.stringify({
+                v: 1,
+                timestamp: "2026-12-12T10:15:00.000Z",
+                event: {
+                    type: "item.upsert",
+                    item: {
+                        id: "search-compacted",
+                        turnId: "turn-4",
+                        createdAt: "2026-12-12T10:15:00.000Z",
+                        kind: "file_search",
+                        query: "match_",
+                        totalMatches: 8000,
+                        status: "completed",
+                    },
+                },
+            }),
+            JSON.stringify({
+                v: 1,
+                timestamp: "2026-12-12T10:15:00.000Z",
+                event: {
+                    type: "item.delta",
+                    turnId: "turn-4",
+                    itemId: "search-compacted",
+                    field: "output",
+                    delta: compactedOutputChunk,
+                },
+                replaceFileSearchOutput: true,
+            }),
+        ];
+        owners.set("s-search-compacted", { taskId: "t1" });
+        manager.registerLiveSession({
+            sessionId: "s-search-compacted",
+            agentType: "opencode",
+            handle: new FakeHandle(),
+            initialRecords: compactedRecords,
+        });
+        const compactedSub = await manager.subscribe("c-compacted-sub", "s-search-compacted");
+        expect(compactedSub.kind).toBe("snapshot");
+        if (compactedSub.kind === "snapshot") {
+            const restored = compactedSub.snapshot.items.find((i) => i.id === "search-compacted");
+            expect(restored?.kind).toBe("file_search");
+            if (restored?.kind === "file_search") {
+                expect(restored.totalMatches).toBe(8000);
+                expect(restored.matches?.length).toBe(200);
+                expect(restored.matches?.[0]).toEqual({
+                    path: "src/compacted-1.ts",
+                    line: 1,
+                    preview: "match_1",
+                });
+            }
+        }
+
+        // 5. Transition from oversized `replaceFileSearchOutput: true` chunks to a subsequent
+        // appended streaming delta preserves the line break so the two matches never fuse.
+        const splitFollowedByAppendRecords = [
+            JSON.stringify({
+                v: 1,
+                timestamp: "2026-12-12T10:20:00.000Z",
+                event: {
+                    type: "item.upsert",
+                    item: {
+                        id: "search-split-then-append",
+                        turnId: "turn-5",
+                        createdAt: "2026-12-12T10:20:00.000Z",
+                        kind: "file_search",
+                        query: "hit",
+                        matches: [{ path: "src/prev.ts", line: 10, preview: "prev hit" }],
+                        totalMatches: 1,
+                        status: "running",
+                    },
+                },
+            }),
+            JSON.stringify({
+                v: 1,
+                timestamp: "2026-12-12T10:20:00.000Z",
+                event: {
+                    type: "item.delta",
+                    turnId: "turn-5",
+                    itemId: "search-split-then-append",
+                    field: "output",
+                    delta: "src/prev.ts:10:prev hit",
+                },
+                replaceFileSearchOutput: true,
+            }),
+            JSON.stringify({
+                v: 1,
+                timestamp: "2026-12-12T10:20:01.000Z",
+                event: {
+                    type: "item.delta",
+                    turnId: "turn-5",
+                    itemId: "search-split-then-append",
+                    field: "output",
+                    delta: "src/appended.ts:20:appended hit\n",
+                },
+            }),
+        ];
+        owners.set("s-search-split-append", { taskId: "t1" });
+        manager.registerLiveSession({
+            sessionId: "s-search-split-append",
+            agentType: "opencode",
+            handle: new FakeHandle(),
+            initialRecords: splitFollowedByAppendRecords,
+        });
+        const splitAppendDetail = await manager.getItemDetail(
+            "s-search-split-append",
+            "search-split-then-append",
+            "output",
+        );
+        expect(splitAppendDetail.chunk).toBe(
+            "src/prev.ts:10:prev hit\nsrc/appended.ts:20:appended hit\n",
+        );
+        const splitAppendSub = await manager.subscribe("c-split-append", "s-search-split-append");
+        expect(splitAppendSub.kind).toBe("snapshot");
+        if (splitAppendSub.kind === "snapshot") {
+            const restored = splitAppendSub.snapshot.items.find(
+                (i) => i.id === "search-split-then-append",
+            );
+            expect(restored?.kind).toBe("file_search");
+            if (restored?.kind === "file_search") {
+                expect(restored.totalMatches).toBe(2);
+                expect(restored.matches).toEqual([
+                    { path: "src/prev.ts", line: 10, preview: "prev hit" },
+                    { path: "src/appended.ts", line: 20, preview: "appended hit" },
+                ]);
+            }
+        }
+
+        // 6. Log compaction cutting into the middle of a streamed grouped-grep file section
+        // preserves the active file header right before retained `Line N:` deltas so restart
+        // recovery restores structured matches instead of an empty search card.
+        const rawGroupedLines: string[] = [
+            JSON.stringify({
+                v: 1,
+                timestamp: "2026-12-12T10:30:00.000Z",
+                event: {
+                    type: "turn.started",
+                    turnId: "turn-6",
+                    startedAt: "2026-12-12T10:30:00.000Z",
+                },
+            }),
+            JSON.stringify({
+                v: 1,
+                timestamp: "2026-12-12T10:30:00.000Z",
+                event: {
+                    type: "item.upsert",
+                    item: {
+                        id: "search-compacted-group",
+                        turnId: "turn-6",
+                        createdAt: "2026-12-12T10:30:00.000Z",
+                        kind: "file_search",
+                        query: "needle",
+                        status: "running",
+                    },
+                },
+            }),
+            JSON.stringify({
+                v: 1,
+                timestamp: "2026-12-12T10:30:00.000Z",
+                event: {
+                    type: "item.delta",
+                    turnId: "turn-6",
+                    itemId: "search-compacted-group",
+                    field: "output",
+                    delta: `Found 50 matches\nsrc/large-group.ts:\n  Line 1: first ${"a".repeat(2048)}\n`,
+                },
+            }),
+        ];
+        for (let i = 2; i <= 50; i += 1) {
+            rawGroupedLines.push(
+                JSON.stringify({
+                    v: 1,
+                    timestamp: "2026-12-12T10:30:01.000Z",
+                    event: {
+                        type: "item.delta",
+                        turnId: "turn-6",
+                        itemId: "search-compacted-group",
+                        field: "output",
+                        delta: `  Line ${i}: hit ${i} ${"b".repeat(2048)}\n`,
+                    },
+                }),
+            );
+        }
+        const compactedGroupedBuf = TaskStore.compactSdkLogBuffer(
+            Buffer.from(`${rawGroupedLines.join("\n")}\n`, "utf-8"),
+            32 * 1024,
+        );
+        const compactedGroupedRecords = compactedGroupedBuf
+            .toString("utf-8")
+            .split("\n")
+            .filter((l) => l.length > 0);
+        owners.set("s-search-compacted-group", { taskId: "t1" });
+        manager.registerLiveSession({
+            sessionId: "s-search-compacted-group",
+            agentType: "opencode",
+            handle: new FakeHandle(),
+            initialRecords: compactedGroupedRecords,
+        });
+        const compactedGroupedSub = await manager.subscribe(
+            "c-compacted-group",
+            "s-search-compacted-group",
+        );
+        expect(compactedGroupedSub.kind).toBe("snapshot");
+        if (compactedGroupedSub.kind === "snapshot") {
+            const restored = compactedGroupedSub.snapshot.items.find(
+                (i) => i.id === "search-compacted-group",
+            );
+            expect(restored?.kind).toBe("file_search");
+            if (restored?.kind === "file_search") {
+                expect((restored.matches ?? []).length).toBeGreaterThan(5);
+                expect(restored.totalMatches).toBeGreaterThan(5);
+                expect((restored.matches ?? []).every((m) => m.path === "src/large-group.ts")).toBe(
+                    true,
+                );
+            }
+        }
+
+        // 7. Log compaction cutting through 4 KiB checkpoints that split grouped-grep `Line N:`
+        // rows across deltas carries the partial line across discarded checkpoints and skips the
+        // leading orphaned partial fragment so retained `Line N:` matches restore cleanly.
+        const splitGroupedLines: string[] = [
+            JSON.stringify({
+                v: 1,
+                timestamp: "2026-12-12T10:35:00.000Z",
+                event: {
+                    type: "turn.started",
+                    turnId: "turn-7",
+                    startedAt: "2026-12-12T10:35:00.000Z",
+                },
+            }),
+            JSON.stringify({
+                v: 1,
+                timestamp: "2026-12-12T10:35:00.000Z",
+                event: {
+                    type: "item.upsert",
+                    item: {
+                        id: "search-split-checkpoints",
+                        turnId: "turn-7",
+                        createdAt: "2026-12-12T10:35:00.000Z",
+                        kind: "file_search",
+                        query: "needle",
+                        status: "running",
+                    },
+                },
+            }),
+        ];
+        // Build a single stream of 60 long grouped-grep lines (~2.5 KiB each), then slice into
+        // exact 4 KiB chunks so almost every checkpoint boundary splits mid-`Line N:` row!
+        const fullGroupedStream =
+            "Found 60 matches\nsrc/split-group.ts:\n" +
+            Array.from(
+                { length: 60 },
+                (_, idx) => `  Line ${idx + 1}: match_${idx + 1}_${"q".repeat(2500)}\n`,
+            ).join("");
+        for (let off = 0; off < fullGroupedStream.length; off += 4096) {
+            splitGroupedLines.push(
+                JSON.stringify({
+                    v: 1,
+                    timestamp: "2026-12-12T10:35:01.000Z",
+                    event: {
+                        type: "item.delta",
+                        turnId: "turn-7",
+                        itemId: "search-split-checkpoints",
+                        field: "output",
+                        delta: fullGroupedStream.slice(off, off + 4096),
+                    },
+                }),
+            );
+        }
+        const compactedSplitBuf = TaskStore.compactSdkLogBuffer(
+            Buffer.from(`${splitGroupedLines.join("\n")}\n`, "utf-8"),
+            40 * 1024,
+        );
+        const compactedSplitRecords = compactedSplitBuf
+            .toString("utf-8")
+            .split("\n")
+            .filter((l) => l.length > 0);
+        owners.set("s-search-split-checkpoints", { taskId: "t1" });
+        manager.registerLiveSession({
+            sessionId: "s-search-split-checkpoints",
+            agentType: "opencode",
+            handle: new FakeHandle(),
+            initialRecords: compactedSplitRecords,
+        });
+        const compactedSplitSub = await manager.subscribe(
+            "c-split-checkpoints",
+            "s-search-split-checkpoints",
+        );
+        expect(compactedSplitSub.kind).toBe("snapshot");
+        if (compactedSplitSub.kind === "snapshot") {
+            const restored = compactedSplitSub.snapshot.items.find(
+                (i) => i.id === "search-split-checkpoints",
+            );
+            expect(restored?.kind).toBe("file_search");
+            if (restored?.kind === "file_search") {
+                expect((restored.matches ?? []).length).toBeGreaterThan(5);
+                expect(restored.totalMatches).toBeGreaterThan(5);
+                expect((restored.matches ?? []).every((m) => m.path === "src/split-group.ts")).toBe(
+                    true,
+                );
+            }
+        }
+
+        // 8. Compaction boundary falling right inside a filename header (`src/ne` + `w.ts:\n`)
+        // reassembles the split header and updates the checkpoint header to `src/new.ts` rather
+        // than attributing `src/new.ts` matches to `src/old.ts`.
+        const splitHeaderLines: string[] = [
+            JSON.stringify({
+                v: 1,
+                timestamp: "2026-12-12T10:40:00.000Z",
+                event: {
+                    type: "turn.started",
+                    turnId: "turn-8",
+                    startedAt: "2026-12-12T10:40:00.000Z",
+                },
+            }),
+            JSON.stringify({
+                v: 1,
+                timestamp: "2026-12-12T10:40:00.000Z",
+                event: {
+                    type: "item.upsert",
+                    item: {
+                        id: "search-split-header",
+                        turnId: "turn-8",
+                        createdAt: "2026-12-12T10:40:00.000Z",
+                        kind: "file_search",
+                        query: "hit",
+                        status: "running",
+                    },
+                },
+            }),
+            JSON.stringify({
+                v: 1,
+                timestamp: "2026-12-12T10:40:00.000Z",
+                event: {
+                    type: "item.delta",
+                    turnId: "turn-8",
+                    itemId: "search-split-header",
+                    field: "output",
+                    delta: `Found 4 matches\nsrc/old.ts:\n  Line 1: old ${"o".repeat(5000)}\nsrc/ne`,
+                },
+            }),
+            JSON.stringify({
+                v: 1,
+                timestamp: "2026-12-12T10:40:01.000Z",
+                event: {
+                    type: "item.delta",
+                    turnId: "turn-8",
+                    itemId: "search-split-header",
+                    field: "output",
+                    delta: `w.ts:\n  Line 10: new first ${"n".repeat(4000)}\n  Line 20: new second ${"m".repeat(4000)}\n`,
+                },
+            }),
+        ];
+        // Keep ~10 KiB so the first delta (ending mid-header `src/ne`) is discarded while the
+        // second delta (`w.ts:\n  Line 10...`) is retained.
+        const compactedSplitHeaderBuf = TaskStore.compactSdkLogBuffer(
+            Buffer.from(`${splitHeaderLines.join("\n")}\n`, "utf-8"),
+            10 * 1024,
+        );
+        const compactedSplitHeaderRecords = compactedSplitHeaderBuf
+            .toString("utf-8")
+            .split("\n")
+            .filter((l) => l.length > 0);
+        owners.set("s-search-split-header", { taskId: "t1" });
+        manager.registerLiveSession({
+            sessionId: "s-search-split-header",
+            agentType: "opencode",
+            handle: new FakeHandle(),
+            initialRecords: compactedSplitHeaderRecords,
+        });
+        const splitHeaderSub = await manager.subscribe("c-split-header", "s-search-split-header");
+        expect(splitHeaderSub.kind).toBe("snapshot");
+        if (splitHeaderSub.kind === "snapshot") {
+            const restored = splitHeaderSub.snapshot.items.find(
+                (i) => i.id === "search-split-header",
+            );
+            expect(restored?.kind).toBe("file_search");
+            if (restored?.kind === "file_search") {
+                expect(restored.totalMatches).toBe(2);
+                expect(restored.matches?.map((m) => [m.path, m.line])).toEqual([
+                    ["src/new.ts", 10],
+                    ["src/new.ts", 20],
+                ]);
+            }
+        }
+
+        // 9. Compaction boundary falling inside the VERY FIRST filename header (no prior active
+        // group: `Found 2 matches\nsrc/ne` + `w.ts:\n  Line 10...`) still reassembles the split
+        // header so matches restore under `src/new.ts` rather than `w.ts`.
+        const splitFirstHeaderLines: string[] = [
+            JSON.stringify({
+                v: 1,
+                timestamp: "2026-12-12T10:45:00.000Z",
+                event: {
+                    type: "turn.started",
+                    turnId: "turn-9",
+                    startedAt: "2026-12-12T10:45:00.000Z",
+                },
+            }),
+            JSON.stringify({
+                v: 1,
+                timestamp: "2026-12-12T10:45:00.000Z",
+                event: {
+                    type: "item.upsert",
+                    item: {
+                        id: "search-split-first-header",
+                        turnId: "turn-9",
+                        createdAt: "2026-12-12T10:45:00.000Z",
+                        kind: "file_search",
+                        query: "hit",
+                        status: "running",
+                    },
+                },
+            }),
+            JSON.stringify({
+                v: 1,
+                timestamp: "2026-12-12T10:45:00.000Z",
+                event: {
+                    type: "item.delta",
+                    turnId: "turn-9",
+                    itemId: "search-split-first-header",
+                    field: "output",
+                    delta: `${" ".repeat(5000)}\nFound 2 matches\nsrc/ne`,
+                },
+            }),
+            JSON.stringify({
+                v: 1,
+                timestamp: "2026-12-12T10:45:01.000Z",
+                event: {
+                    type: "item.delta",
+                    turnId: "turn-9",
+                    itemId: "search-split-first-header",
+                    field: "output",
+                    delta: `w.ts:\n  Line 10: first ${"f".repeat(4000)}\n  Line 20: second ${"s".repeat(4000)}\n`,
+                },
+            }),
+        ];
+        const compactedFirstHeaderBuf = TaskStore.compactSdkLogBuffer(
+            Buffer.from(`${splitFirstHeaderLines.join("\n")}\n`, "utf-8"),
+            10 * 1024,
+        );
+        const compactedFirstHeaderRecords = compactedFirstHeaderBuf
+            .toString("utf-8")
+            .split("\n")
+            .filter((l) => l.length > 0);
+        owners.set("s-search-split-first-header", { taskId: "t1" });
+        manager.registerLiveSession({
+            sessionId: "s-search-split-first-header",
+            agentType: "opencode",
+            handle: new FakeHandle(),
+            initialRecords: compactedFirstHeaderRecords,
+        });
+        const firstHeaderSub = await manager.subscribe(
+            "c-split-first-header",
+            "s-search-split-first-header",
+        );
+        expect(firstHeaderSub.kind).toBe("snapshot");
+        if (firstHeaderSub.kind === "snapshot") {
+            const restored = firstHeaderSub.snapshot.items.find(
+                (i) => i.id === "search-split-first-header",
+            );
+            expect(restored?.kind).toBe("file_search");
+            if (restored?.kind === "file_search") {
+                expect(restored.totalMatches).toBe(2);
+                expect(restored.matches?.map((m) => [m.path, m.line])).toEqual([
+                    ["src/new.ts", 10],
+                    ["src/new.ts", 20],
+                ]);
+            }
+        }
+
+        // 10. When pinned `session.config` pushes an already-compact running `file_search` shell
+        // upsert out of the retained tail during compaction, its metadata checkpoint is still
+        // preserved so surviving output deltas restore as a `file_search` card (not `command_execution`).
+        const searchShellLine = JSON.stringify({
+            v: 1,
+            timestamp: "2026-12-12T10:50:00.000Z",
+            event: {
+                type: "item.upsert",
+                item: {
+                    id: "search-pushed-by-pinned",
+                    turnId: "turn-10",
+                    createdAt: "2026-12-12T10:50:00.000Z",
+                    kind: "file_search",
+                    query: "findme",
+                    status: "running",
+                },
+            },
+        });
+        const searchDelta1 = JSON.stringify({
+            v: 1,
+            timestamp: "2026-12-12T10:50:01.000Z",
+            event: {
+                type: "item.delta",
+                turnId: "turn-10",
+                itemId: "search-pushed-by-pinned",
+                field: "output",
+                delta: `src/a.ts:1:findme ${"a".repeat(2000)}\n`,
+            },
+        });
+        const searchDelta2 = JSON.stringify({
+            v: 1,
+            timestamp: "2026-12-12T10:50:02.000Z",
+            event: {
+                type: "item.delta",
+                turnId: "turn-10",
+                itemId: "search-pushed-by-pinned",
+                field: "output",
+                delta: `src/b.ts:2:findme ${"b".repeat(2000)}\n`,
+            },
+        });
+        const pinnedConfigLine = JSON.stringify({
+            v: 1,
+            timestamp: "2026-12-12T10:49:00.000Z",
+            event: {
+                type: "session.config",
+                config: { mode: "plan", permissionMode: "manual", model: "model-x" },
+            },
+        });
+        const fillerLine = JSON.stringify({
+            v: 1,
+            timestamp: "2026-12-12T10:49:30.000Z",
+            event: {
+                type: "item.upsert",
+                item: {
+                    id: "old-filler",
+                    turnId: "turn-old",
+                    createdAt: "2026-12-12T10:49:30.000Z",
+                    kind: "assistant_message",
+                    text: "x".repeat(4000),
+                    streaming: false,
+                },
+            },
+        });
+        const pushedTailBudget =
+            Buffer.byteLength(searchShellLine, "utf-8") +
+            1 +
+            Buffer.byteLength(searchDelta1, "utf-8") +
+            1 +
+            Buffer.byteLength(searchDelta2, "utf-8") +
+            1;
+        // Exact budget fits `[searchShellLine, searchDelta1, searchDelta2]` initially, so
+        // prepending `pinnedConfigLine` forces the tail loop to drop `searchShellLine`!
+        const pushedCompactedBuf = TaskStore.compactSdkLogBuffer(
+            Buffer.from(
+                `${[pinnedConfigLine, fillerLine, searchShellLine, searchDelta1, searchDelta2].join("\n")}\n`,
+                "utf-8",
+            ),
+            pushedTailBudget,
+        );
+        const pushedCompactedRecords = pushedCompactedBuf
+            .toString("utf-8")
+            .split("\n")
+            .filter((l) => l.length > 0);
+        owners.set("s-search-pushed", { taskId: "t1" });
+        manager.registerLiveSession({
+            sessionId: "s-search-pushed",
+            agentType: "opencode",
+            handle: new FakeHandle(),
+            initialRecords: pushedCompactedRecords,
+        });
+        const pushedSub = await manager.subscribe("c-pushed", "s-search-pushed");
+        expect(pushedSub.kind).toBe("snapshot");
+        if (pushedSub.kind === "snapshot") {
+            const restored = pushedSub.snapshot.items.find(
+                (i) => i.id === "search-pushed-by-pinned",
+            );
+            expect(restored?.kind).toBe("file_search");
+            if (restored?.kind === "file_search") {
+                expect(restored.query).toBe("findme");
+                expect(restored.status).toBe("failed");
+                expect(restored.totalMatches).toBeGreaterThanOrEqual(1);
+                expect(restored.matches?.some((m) => m.path === "src/b.ts")).toBe(true);
+            }
+        }
+
+        // 11. Interrupted turns settle running `file_search` (and other running tool) cards to
+        // `failed` during hydration while preserving recovered matches and `totalMatches`.
+        const interruptedSearchRecords = [
+            JSON.stringify({
+                v: 1,
+                timestamp: "2026-12-12T10:55:00.000Z",
+                event: {
+                    type: "turn.started",
+                    turnId: "turn-11",
+                    startedAt: "2026-12-12T10:55:00.000Z",
+                },
+            }),
+            JSON.stringify({
+                v: 1,
+                timestamp: "2026-12-12T10:55:00.000Z",
+                event: {
+                    type: "item.upsert",
+                    item: {
+                        id: "search-interrupted",
+                        turnId: "turn-11",
+                        createdAt: "2026-12-12T10:55:00.000Z",
+                        kind: "file_search",
+                        query: "FROM",
+                        status: "running",
+                    },
+                },
+            }),
+            JSON.stringify({
+                v: 1,
+                timestamp: "2026-12-12T10:55:01.000Z",
+                event: {
+                    type: "item.delta",
+                    turnId: "turn-11",
+                    itemId: "search-interrupted",
+                    field: "output",
+                    delta: "Dockerfile:\n  Line 1: FROM node:22\n  Line 2: RUN bun install\n",
+                },
+            }),
+        ];
+        owners.set("s-search-interrupted", { taskId: "t1" });
+        manager.registerLiveSession({
+            sessionId: "s-search-interrupted",
+            agentType: "opencode",
+            handle: new FakeHandle(),
+            initialRecords: interruptedSearchRecords,
+        });
+        const interruptedSub = await manager.subscribe("c-interrupted", "s-search-interrupted");
+        expect(interruptedSub.kind).toBe("snapshot");
+        if (interruptedSub.kind === "snapshot") {
+            expect(interruptedSub.snapshot.turns[0]?.status).toBe("interrupted");
+            const restored = interruptedSub.snapshot.items.find(
+                (i) => i.id === "search-interrupted",
+            );
+            expect(restored?.kind).toBe("file_search");
+            if (restored?.kind === "file_search") {
+                expect(restored.status).toBe("failed");
+                expect(restored.totalMatches).toBe(2);
+                expect(restored.matches?.map((m) => [m.path, m.line])).toEqual([
+                    ["Dockerfile", 1],
+                    ["Dockerfile", 2],
+                ]);
+            }
+        }
+
+        // 12. Extensionless grouped-grep headers (`Dockerfile:`) survive compaction splits whether
+        // the cut lands (a) mid-`Line N:` after `Dockerfile:\n`, (b) cleanly after `Dockerfile:\n`,
+        // or (c) mid-`Dockerfile:` (`Dock` + `erfile:\n`), while non-match `Summary:\n` headers
+        // are not emitted spuriously.
+        const extlessCases: Array<{
+            id: string;
+            discardedDelta: string;
+            retainedDelta: string;
+            expectedMatches: Array<[string, number]>;
+        }> = [
+            {
+                id: "extless-mid-line",
+                discardedDelta: `Found 4 matches\nsrc/old.ts:\n  Line 1: old ${"o".repeat(5000)}\nDockerfile:\n  Lin`,
+                retainedDelta: `e 1: FROM node ${"f".repeat(4000)}\n  Line 2: RUN bun ${"r".repeat(4000)}\n`,
+                expectedMatches: [["Dockerfile", 2]],
+            },
+            {
+                id: "extless-after-header",
+                discardedDelta: `Found 4 matches\nsrc/old.ts:\n  Line 1: old ${"o".repeat(5000)}\nDockerfile:\n`,
+                retainedDelta: `  Line 1: FROM node ${"f".repeat(4000)}\nsrc/app.ts:\n  Line 5: ok ${"a".repeat(4000)}\n`,
+                expectedMatches: [
+                    ["Dockerfile", 1],
+                    ["src/app.ts", 5],
+                ],
+            },
+            {
+                id: "extless-mid-header",
+                discardedDelta: `Found 4 matches\nsrc/old.ts:\n  Line 1: old ${"o".repeat(5000)}\nDock`,
+                retainedDelta: `erfile:\n  Line 1: FROM node ${"f".repeat(4000)}\n  Line 2: RUN bun ${"r".repeat(4000)}\n`,
+                expectedMatches: [
+                    ["Dockerfile", 1],
+                    ["Dockerfile", 2],
+                ],
+            },
+            {
+                id: "extless-non-match-rejected",
+                discardedDelta: `Found 4 matches\nSummary: ${"o".repeat(5000)}\nNotes:\n`,
+                retainedDelta: `src/app.ts:\n  Line 5: ok ${"a".repeat(4000)}\n`,
+                expectedMatches: [["src/app.ts", 5]],
+            },
+        ];
+        for (const tc of extlessCases) {
+            const rawCaseLines = [
+                JSON.stringify({
+                    v: 1,
+                    timestamp: "2026-12-12T11:00:00.000Z",
+                    event: {
+                        type: "turn.started",
+                        turnId: `turn-${tc.id}`,
+                        startedAt: "2026-12-12T11:00:00.000Z",
+                    },
+                }),
+                JSON.stringify({
+                    v: 1,
+                    timestamp: "2026-12-12T11:00:00.000Z",
+                    event: {
+                        type: "item.upsert",
+                        item: {
+                            id: `search-${tc.id}`,
+                            turnId: `turn-${tc.id}`,
+                            createdAt: "2026-12-12T11:00:00.000Z",
+                            kind: "file_search",
+                            query: "FROM",
+                            status: "running",
+                        },
+                    },
+                }),
+                JSON.stringify({
+                    v: 1,
+                    timestamp: "2026-12-12T11:00:00.000Z",
+                    event: {
+                        type: "item.delta",
+                        turnId: `turn-${tc.id}`,
+                        itemId: `search-${tc.id}`,
+                        field: "output",
+                        delta: tc.discardedDelta,
+                    },
+                }),
+                JSON.stringify({
+                    v: 1,
+                    timestamp: "2026-12-12T11:00:01.000Z",
+                    event: {
+                        type: "item.delta",
+                        turnId: `turn-${tc.id}`,
+                        itemId: `search-${tc.id}`,
+                        field: "output",
+                        delta: tc.retainedDelta,
+                    },
+                }),
+            ];
+            const budget = Buffer.byteLength(rawCaseLines[3], "utf-8") + 3500;
+            const compacted = TaskStore.compactSdkLogBuffer(
+                Buffer.from(`${rawCaseLines.join("\n")}\n`, "utf-8"),
+                budget,
+            );
+            expect(compacted.byteLength).toBeLessThanOrEqual(budget);
+            const records = compacted
+                .toString("utf-8")
+                .split("\n")
+                .filter((l) => l.length > 0);
+            if (tc.id === "extless-non-match-rejected") {
+                expect(records.some((r) => r.includes('"Notes:\\n"'))).toBe(false);
+            }
+            const sid = `s-${tc.id}`;
+            owners.set(sid, { taskId: "t1" });
+            manager.registerLiveSession({
+                sessionId: sid,
+                agentType: "opencode",
+                handle: new FakeHandle(),
+                initialRecords: records,
+            });
+            const sub = await manager.subscribe(`c-${tc.id}`, sid);
+            expect(sub.kind).toBe("snapshot");
+            if (sub.kind === "snapshot") {
+                const restored = sub.snapshot.items.find((i) => i.id === `search-${tc.id}`);
+                expect(restored?.kind).toBe("file_search");
+                if (restored?.kind === "file_search") {
+                    expect(restored.status).toBe("failed");
+                    expect(restored.matches?.map((m) => [m.path, m.line])).toEqual(
+                        tc.expectedMatches,
+                    );
+                }
+            }
+        }
+
+        // 13. When a streamed grep starts as a generic `tool_call` (already checkpointed from the
+        // discarded prefix because an early delta survived initially) and finishes as an oversized
+        // `file_search` upsert whose replacement output deltas survive after the tail loop drops
+        // the `file_search` upsert, compaction MUST replace the stale `tool_call` checkpoint with
+        // the latest `file_search` metadata checkpoint so structured matches still hydrate.
+        const staleToolCallUpsert = JSON.stringify({
+            v: 1,
+            timestamp: "2026-12-12T11:10:00.000Z",
+            event: {
+                type: "item.upsert",
+                item: {
+                    id: "search-upgrade-kind",
+                    turnId: "turn-13",
+                    createdAt: "2026-12-12T11:10:00.000Z",
+                    kind: "tool_call",
+                    toolName: "Grep",
+                    status: "running",
+                    output: "",
+                },
+            },
+        });
+        const upgradeConfigLine = JSON.stringify({
+            v: 1,
+            timestamp: "2026-12-12T11:09:59.000Z",
+            event: {
+                type: "session.config",
+                config: { mode: "default", permissionMode: "manual", model: "model-upgrade" },
+            },
+        });
+        const upgradeFillerLine = JSON.stringify({
+            v: 1,
+            timestamp: "2026-12-12T11:10:01.000Z",
+            event: {
+                type: "item.upsert",
+                item: {
+                    id: "upgrade-filler",
+                    turnId: "turn-old-13",
+                    createdAt: "2026-12-12T11:10:01.000Z",
+                    kind: "assistant_message",
+                    text: "f".repeat(4000),
+                    streaming: false,
+                },
+            },
+        });
+        const earlyToolDelta = JSON.stringify({
+            v: 1,
+            timestamp: "2026-12-12T11:10:02.000Z",
+            event: {
+                type: "item.delta",
+                turnId: "turn-13",
+                itemId: "search-upgrade-kind",
+                field: "output",
+                delta: "preliminary\n",
+            },
+        });
+        const finalSearchUpsert = JSON.stringify({
+            v: 1,
+            timestamp: "2026-12-12T11:10:03.000Z",
+            event: {
+                type: "item.upsert",
+                item: {
+                    id: "search-upgrade-kind",
+                    turnId: "turn-13",
+                    createdAt: "2026-12-12T11:10:00.000Z",
+                    kind: "file_search",
+                    query: "needle",
+                    totalMatches: 50,
+                    status: "completed",
+                },
+            },
+        });
+        const replaceChunk1 = JSON.stringify({
+            v: 1,
+            timestamp: "2026-12-12T11:10:03.000Z",
+            replaceFileSearchOutput: true,
+            event: {
+                type: "item.delta",
+                turnId: "turn-13",
+                itemId: "search-upgrade-kind",
+                field: "output",
+                delta: `src/one.ts:10:needle ${"a".repeat(2000)}\n`,
+            },
+        });
+        const replaceChunk2 = JSON.stringify({
+            v: 1,
+            timestamp: "2026-12-12T11:10:03.000Z",
+            replaceFileSearchOutput: true,
+            event: {
+                type: "item.delta",
+                turnId: "turn-13",
+                itemId: "search-upgrade-kind",
+                field: "output",
+                delta: `src/two.ts:20:needle ${"b".repeat(2000)}\n`,
+            },
+        });
+        // Budget fits `[earlyToolDelta, finalSearchUpsert, replaceChunk1, replaceChunk2]` initially
+        // (so `search-upgrade-kind` is marked orphaned and gets the stale `tool_call` checkpoint),
+        // then prepending `upgradeConfigLine` + the checkpoint pushes `earlyToolDelta` AND
+        // `finalSearchUpsert` out of the tail while `replaceChunk1` + `replaceChunk2` survive.
+        const upgradeBudget =
+            Buffer.byteLength(earlyToolDelta, "utf-8") +
+            1 +
+            Buffer.byteLength(finalSearchUpsert, "utf-8") +
+            1 +
+            Buffer.byteLength(replaceChunk1, "utf-8") +
+            1 +
+            Buffer.byteLength(replaceChunk2, "utf-8") +
+            1 +
+            100;
+        const upgradedBuf = TaskStore.compactSdkLogBuffer(
+            Buffer.from(
+                `${[
+                    upgradeConfigLine,
+                    staleToolCallUpsert,
+                    upgradeFillerLine,
+                    earlyToolDelta,
+                    finalSearchUpsert,
+                    replaceChunk1,
+                    replaceChunk2,
+                ].join("\n")}\n`,
+                "utf-8",
+            ),
+            upgradeBudget,
+        );
+        expect(upgradedBuf.byteLength).toBeLessThanOrEqual(upgradeBudget);
+        const upgradedRecords = upgradedBuf
+            .toString("utf-8")
+            .split("\n")
+            .filter((l) => l.length > 0);
+        owners.set("s-search-upgrade-kind", { taskId: "t1" });
+        manager.registerLiveSession({
+            sessionId: "s-search-upgrade-kind",
+            agentType: "opencode",
+            handle: new FakeHandle(),
+            initialRecords: upgradedRecords,
+        });
+        const upgradedSub = await manager.subscribe("c-upgrade-kind", "s-search-upgrade-kind");
+        expect(upgradedSub.kind).toBe("snapshot");
+        if (upgradedSub.kind === "snapshot") {
+            const restored = upgradedSub.snapshot.items.find((i) => i.id === "search-upgrade-kind");
+            expect(restored?.kind).toBe("file_search");
+            if (restored?.kind === "file_search") {
+                expect(restored.query).toBe("needle");
+                expect(restored.status).toBe("completed");
+                expect(restored.totalMatches).toBe(50);
+                expect(restored.matches?.map((m) => [m.path, m.line])).toEqual([
+                    ["src/one.ts", 10],
+                    ["src/two.ts", 20],
+                ]);
+            }
+        }
+
+        // 14. When compaction trims a grouped grep header delta while the tail still fills the
+        // byte budget and the next trimmed line belongs to a different item, the grouped grep
+        // header MUST still be emitted once trimming finishes so surviving `Line N:` rows hydrate.
+        const deferredConfigLine = JSON.stringify({
+            v: 1,
+            timestamp: "2026-12-12T11:20:00.000Z",
+            event: {
+                type: "session.config",
+                config: { mode: "default", permissionMode: "manual", model: "model-deferred" },
+            },
+        });
+        const deferredFillerLine = JSON.stringify({
+            v: 1,
+            timestamp: "2026-12-12T11:20:00.500Z",
+            event: {
+                type: "item.upsert",
+                item: {
+                    id: "deferred-filler",
+                    turnId: "turn-old-14",
+                    createdAt: "2026-12-12T11:20:00.500Z",
+                    kind: "assistant_message",
+                    text: "z".repeat(4000),
+                    streaming: false,
+                },
+            },
+        });
+        const deferredSearchShell = JSON.stringify({
+            v: 1,
+            timestamp: "2026-12-12T11:20:01.000Z",
+            event: {
+                type: "item.upsert",
+                item: {
+                    id: "search-deferred-header",
+                    turnId: "turn-14",
+                    createdAt: "2026-12-12T11:20:01.000Z",
+                    kind: "file_search",
+                    query: "token",
+                    status: "running",
+                },
+            },
+        });
+        const deferredHeaderDelta = JSON.stringify({
+            v: 1,
+            timestamp: "2026-12-12T11:20:02.000Z",
+            event: {
+                type: "item.delta",
+                turnId: "turn-14",
+                itemId: "search-deferred-header",
+                field: "output",
+                delta: "src/deferred.ts:\n",
+            },
+        });
+        const otherItemInterleaved = JSON.stringify({
+            v: 1,
+            timestamp: "2026-12-12T11:20:02.500Z",
+            event: {
+                type: "item.upsert",
+                item: {
+                    id: "other-item-14",
+                    turnId: "turn-14",
+                    createdAt: "2026-12-12T11:20:02.500Z",
+                    kind: "assistant_message",
+                    text: "m".repeat(1200),
+                    streaming: false,
+                },
+            },
+        });
+        const deferredLinesDelta = JSON.stringify({
+            v: 1,
+            timestamp: "2026-12-12T11:20:03.000Z",
+            event: {
+                type: "item.delta",
+                turnId: "turn-14",
+                itemId: "search-deferred-header",
+                field: "output",
+                delta: `  Line 42: token ${"t".repeat(1500)}\n  Line 43: token ${"u".repeat(1500)}\n`,
+            },
+        });
+        const deferredBudget =
+            Buffer.byteLength(deferredSearchShell, "utf-8") +
+            1 +
+            Buffer.byteLength(deferredHeaderDelta, "utf-8") +
+            1 +
+            Buffer.byteLength(otherItemInterleaved, "utf-8") +
+            1 +
+            Buffer.byteLength(deferredLinesDelta, "utf-8") +
+            1;
+        const deferredBuf = TaskStore.compactSdkLogBuffer(
+            Buffer.from(
+                `${[
+                    deferredConfigLine,
+                    deferredFillerLine,
+                    deferredSearchShell,
+                    deferredHeaderDelta,
+                    otherItemInterleaved,
+                    deferredLinesDelta,
+                ].join("\n")}\n`,
+                "utf-8",
+            ),
+            deferredBudget,
+        );
+        expect(deferredBuf.byteLength).toBeLessThanOrEqual(deferredBudget);
+        const deferredRecords = deferredBuf
+            .toString("utf-8")
+            .split("\n")
+            .filter((l) => l.length > 0);
+        owners.set("s-search-deferred-header", { taskId: "t1" });
+        manager.registerLiveSession({
+            sessionId: "s-search-deferred-header",
+            agentType: "opencode",
+            handle: new FakeHandle(),
+            initialRecords: deferredRecords,
+        });
+        const deferredSub = await manager.subscribe(
+            "c-deferred-header",
+            "s-search-deferred-header",
+        );
+        expect(deferredSub.kind).toBe("snapshot");
+        if (deferredSub.kind === "snapshot") {
+            const restored = deferredSub.snapshot.items.find(
+                (i) => i.id === "search-deferred-header",
+            );
+            expect(restored?.kind).toBe("file_search");
+            if (restored?.kind === "file_search") {
+                expect(restored.matches?.map((m) => [m.path, m.line])).toEqual([
+                    ["src/deferred.ts", 42],
+                    ["src/deferred.ts", 43],
+                ]);
+            }
+        }
+
+        // 15. An unresolved Claude background command whose parent turn already completed MUST
+        // stay `running` on restore until Claude reconciles its actual outcome via task_notification.
+        const claudeBgRecords = [
+            JSON.stringify({
+                v: 1,
+                timestamp: "2026-12-12T11:30:00.000Z",
+                event: {
+                    type: "turn.started",
+                    turnId: "turn-15",
+                    startedAt: "2026-12-12T11:30:00.000Z",
+                },
+            }),
+            JSON.stringify({
+                v: 1,
+                timestamp: "2026-12-12T11:30:01.000Z",
+                event: {
+                    type: "item.upsert",
+                    item: {
+                        id: "bg-cmd-15",
+                        turnId: "turn-15",
+                        createdAt: "2026-12-12T11:30:01.000Z",
+                        kind: "command_execution",
+                        command: "bun test --watch",
+                        status: "running",
+                        output: "starting...",
+                    },
+                },
+            }),
+            JSON.stringify({
+                v: 1,
+                timestamp: "2026-12-12T11:30:02.000Z",
+                event: {
+                    type: "turn.completed",
+                    turnId: "turn-15",
+                    status: "completed",
+                    finishedAt: "2026-12-12T11:30:02.000Z",
+                },
+            }),
+        ];
+        owners.set("s-claude-bg-restore", { taskId: "t1" });
+        manager.registerLiveSession({
+            sessionId: "s-claude-bg-restore",
+            agentType: "claude",
+            handle: new FakeHandle(),
+            initialRecords: claudeBgRecords,
+        });
+        const claudeBgSub = await manager.subscribe("c-claude-bg", "s-claude-bg-restore");
+        expect(claudeBgSub.kind).toBe("snapshot");
+        if (claudeBgSub.kind === "snapshot") {
+            expect(claudeBgSub.snapshot.turns[0]?.status).toBe("completed");
+            const cmd = claudeBgSub.snapshot.items.find((i) => i.id === "bg-cmd-15");
+            expect(cmd?.kind).toBe("command_execution");
+            if (cmd?.kind === "command_execution") {
+                expect(cmd.status).toBe("running");
+            }
+        }
+
+        // 16. Stopping while Kimi is awaiting an `ExitPlanMode` decision settles the abandoned
+        // `proposed_plan` card to `rejected` on resume (since its pending request is cleared and
+        // cannot be answered) while preserving the plan markdown.
+        const kimiPlanCrashRecords = [
+            JSON.stringify({
+                v: 1,
+                timestamp: "2026-12-12T11:35:00.000Z",
+                event: {
+                    type: "turn.started",
+                    turnId: "turn-16",
+                    startedAt: "2026-12-12T11:35:00.000Z",
+                },
+            }),
+            JSON.stringify({
+                v: 1,
+                timestamp: "2026-12-12T11:35:01.000Z",
+                event: {
+                    type: "item.upsert",
+                    item: {
+                        id: "turn-16:plan:tc-exit-plan",
+                        turnId: "turn-16",
+                        createdAt: "2026-12-12T11:35:01.000Z",
+                        kind: "proposed_plan",
+                        markdown: "# Rollout Plan\n1. Ship safely",
+                        streaming: false,
+                        status: "proposed",
+                    },
+                },
+            }),
+            JSON.stringify({
+                v: 1,
+                timestamp: "2026-12-12T11:35:01.500Z",
+                event: {
+                    type: "request.opened",
+                    request: {
+                        requestId: "req-plan-16",
+                        sessionId: "s-kimi-plan-crash",
+                        turnId: "turn-16",
+                        kind: "user_input",
+                        createdAt: "2026-12-12T11:35:01.500Z",
+                        questions: [
+                            {
+                                id: "decision",
+                                question: "Approve plan?",
+                                options: [
+                                    { label: "Approve", value: "approve" },
+                                    { label: "Reject", value: "reject" },
+                                ],
+                            },
+                        ],
+                    },
+                },
+            }),
+        ];
+        owners.set("s-kimi-plan-crash", { taskId: "t1" });
+        manager.registerLiveSession({
+            sessionId: "s-kimi-plan-crash",
+            agentType: "kimi",
+            handle: new FakeHandle(),
+            initialRecords: kimiPlanCrashRecords,
+        });
+        const kimiPlanSub = await manager.subscribe("c-kimi-plan", "s-kimi-plan-crash");
+        expect(kimiPlanSub.kind).toBe("snapshot");
+        if (kimiPlanSub.kind === "snapshot") {
+            expect(kimiPlanSub.snapshot.turns[0]?.status).toBe("interrupted");
+            expect(kimiPlanSub.snapshot.pendingRequests).toHaveLength(0);
+            const plan = kimiPlanSub.snapshot.items.find(
+                (i) => i.id === "turn-16:plan:tc-exit-plan",
+            );
+            expect(plan?.kind).toBe("proposed_plan");
+            if (plan?.kind === "proposed_plan") {
+                expect(plan.status).toBe("rejected");
+                expect(plan.markdown).toBe("# Rollout Plan\n1. Ship safely");
+            }
+        }
+    });
 });

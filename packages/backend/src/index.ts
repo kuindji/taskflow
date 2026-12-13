@@ -66,6 +66,7 @@ import { createSessionLifecycle } from "./services/session-lifecycle";
 import { SdkSessionManager } from "./services/sdk/sdk-session-manager";
 import { ClaudeSdkDriver } from "./services/sdk/claude-driver";
 import { CodexAppServerDriver } from "./services/sdk/codex-driver";
+import { AcpDriver } from "./services/sdk/acp-driver";
 import { KeyedQueue } from "./services/keyed-queue";
 import { registerFlowHandlers } from "./handlers/flow";
 import { registerBuiltinActionHandlers } from "./handlers/builtin-action";
@@ -232,7 +233,13 @@ async function main() {
                 sessionLifecycle.getLiveOrStartingOwner(sessionId),
             isSessionMobileEligible: (sessionId) =>
                 sessionLifecycle.isSessionMobileEligible(sessionId),
-            drivers: [new ClaudeSdkDriver(), new CodexAppServerDriver()],
+            drivers: [
+                new ClaudeSdkDriver(),
+                new CodexAppServerDriver(),
+                new AcpDriver("opencode"),
+                new AcpDriver("kimi"),
+                new AcpDriver("antigravity"),
+            ],
         });
         sessionLifecycle.setSdkSessionManager(sdkSessionManager);
         agentTokenVerifier.current = (token) => sdkSessionManager.verifyAgentToken(token);

@@ -1,0 +1,12 @@
+Fixture-backed checks reproduced a stale approval card and inconsistent Plan-exit and resume behavior. Backend typechecking and 56 focused tests passed; seven filesystem-dependent tests were blocked by the read-only sandbox.
+
+Full review comments:
+
+- [P1] Refresh approval cards when diffs reveal new targets — /Users/kuindji/Projects/taskflow/.worktrees/mobile-companion-app-plan/packages/backend/src/services/sdk/acp-protocol.ts:1656-1658
+  When an ACP v2 move starts with only its source known and later reports the destination in a diff chunk, `changedPaths` stays `unknown` and the approval detail lists only `locations`. A fixture-backed check confirmed that the destination never appeared and the original approval stayed open. Keep known diff paths separate from the completeness flag so the card can show newly discovered targets and require fresh confirmation, as specified in the [approval refresh rule](docs/superpowers/plans/2026-12-11-mobile-companion/reviews/impl-4-triage.md#L236).
+
+- [P2] Restore Antigravity's approval policy when the peer exits Plan — /Users/kuindji/Projects/taskflow/.worktrees/mobile-companion-app-plan/packages/backend/src/services/sdk/acp-driver.ts:1363-1368
+  When Antigravity reports a native transition from `plan` to `default`, the notification handler updates the displayed mode but leaves the effective approval policy on Manual. A fake-peer check confirmed that a session with saved Auto still opened a confirmation for an in-workspace edit after the transition. Restore the saved policy on peer-driven exits, as required by the [Plan-mode decision](docs/superpowers/plans/2026-12-11-mobile-companion/reviews/impl-4-triage.md#L225).
+
+- [P2] Retry Taskflow context after a failed first prompt on resume — /Users/kuindji/Projects/taskflow/.worktrees/mobile-companion-app-plan/packages/backend/src/services/session-lifecycle.ts:409-418
+  If Kimi streams reasoning and then the first prompt fails, the live driver keeps `<taskflow-context>` armed, but `hasPriorNonSlashUserPrompt` counts the reasoning item as acceptance regardless of the final `failed` status. A fake-peer check confirmed the live retry includes context while the same persisted history disables it on resume. Make resume use the same completion rule as the live driver, consistent with the [context retry decision](docs/superpowers/plans/2026-12-11-mobile-companion/reviews/impl-4-triage.md#L86).

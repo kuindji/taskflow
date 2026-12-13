@@ -1,0 +1,12 @@
+Changes are required: in-memory checks reproduced mislabeled file changes, truncated tool output, and inflated usage after compaction and resume. Backend typechecking and all 91 focused tests passed; the broader backend suite could not start because its preload needs a writable temporary directory.
+
+Full review comments:
+
+- [P2] Match patch operations to the exact workspace path — /Users/kuindji/Projects/taskflow/.worktrees/mobile-companion-app-plan/packages/backend/src/services/sdk/acp-protocol.ts:1083-1088
+  When an OpenCode patch deletes `index.ts` and edits `src/index.ts`, the first suffix match applies the root file’s `delete` operation to both absolute diff paths. An in-memory check reproduced two deletion entries even though the nested file was only edited. Match the full workspace-relative path so each file-change card preserves its own operation, as required by the [patch review decision](docs/superpowers/plans/2026-12-11-mobile-companion/reviews/impl-4-triage.md#L192).
+
+- [P2] Preserve ACP tool output for detail paging — /Users/kuindji/Projects/taskflow/.worktrees/mobile-companion-app-plan/packages/backend/src/services/sdk/acp-protocol.ts:538-540
+  When an ACP tool sends more than four million characters in one text block, normalization silently drops the tail before `getItemDetail` can page through it. An in-memory check lost the final summary from a 4.62-million-character build result, even with the complete output also present in `rawOutput`. Preserve the full tool output through normalization and let the manager apply its preview and persistence budgets, as specified in the [output retention decision](docs/superpowers/plans/2026-12-11-mobile-companion/reviews/impl-4-triage.md#L33).
+
+- [P2] Preserve the distinction between live and settled usage — /Users/kuindji/Projects/taskflow/.worktrees/mobile-companion-app-plan/packages/backend/src/services/taskflow/.worktrees/mobile-companion-app-plan/packages/backend/src/services/task-store.ts:1470-1475
+  When the log compacts during a turn, it can write the live cumulative usage before the reconstructed `turn.started`, making recovery treat it as a settled checkpoint. If the backend stops after persisting `turn.completed` but before the final `session.usage`, resume adds that turn again. An in-memory replay at the production compaction limit recovered 220 tokens instead of 160. Preserve the live checkpoint’s turn association through compaction, as required by the [usage recovery decision](docs/superpowers/plans/2026-12-11-mobile-companion/reviews/impl-4-triage.md#L383).

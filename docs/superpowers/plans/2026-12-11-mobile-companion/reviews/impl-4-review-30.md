@@ -1,0 +1,12 @@
+Changes required: an approval can omit a newly disclosed source path, and resume can restore the wrong approval state. Backend typechecking passed, and 57 focused ACP tests passed with the global preload disabled; the read-only sandbox blocked seven tests that require temporary directories.
+
+Full review comments:
+
+- [P1] Refresh move approvals when the source path becomes known — /Users/kuindji/Projects/taskflow/.worktrees/mobile-companion-app-plan/packages/backend/src/services/sdk/acp-protocol.ts:1663-1665
+  If an ACP v2 move initially reports only its destination, a later diff can reveal the source via `oldPath` without changing the approval card. The containment parser sees both endpoints, but the incomplete-scope display only collects `diff.path`. An in-memory check confirmed that the approval detail stayed unchanged, so the original approval remains usable without showing the source. Preserve both endpoints for display and reconfirmation, as required by the [approval refresh rule](docs/superpowers/plans/2026-12-11-mobile-companion/reviews/impl-4-triage.md#L258).
+
+- [P2] Ignore replayed ACP mode changes after startup — /Users/kuindji/Projects/taskflow/.worktrees/mobile-companion-app-plan/packages/backend/src/services/sdk/acp-driver.ts:1351-1356
+  A delayed ACP v2 notification marked as replay still reaches the mode and config handlers before the replay check. A fake-peer check resumed Antigravity in Plan with Auto saved as its non-Plan policy, then sent a replayed historical `default` update. Taskflow published Auto without a live mode change, and the next resume would apply that incorrect mode. Keep historical updates from overwriting live state once startup has completed, consistent with the [ACP resume contract](docs/superpowers/plans/2026-12-11-mobile-companion/04-driver-acp.md#L35-L36).
+
+- [P2] Keep resumed approvals manual when policy history is missing — /Users/kuindji/Projects/taskflow/.worktrees/mobile-companion-app-plan/packages/backend/src/services/sdk/acp-driver.ts:931-936
+  If the backend stops after an append pushes the SDK log past 32 MiB but before compaction replaces it, `TaskStore.readSdkSessionEvents` reads only the tail. That can omit a saved Manual override, causing a session originally launched with Auto or YOLO to resume under that less restrictive policy. Recover the saved policy outside the transcript tail or default to Manual when it cannot be verified, consistent with the [policy preservation requirement](docs/superpowers/plans/2026-12-11-mobile-companion/reviews/impl-4-triage.md#L167).

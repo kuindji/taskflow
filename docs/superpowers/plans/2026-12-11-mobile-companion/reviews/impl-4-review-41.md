@@ -1,0 +1,12 @@
+The ACP driver can show stale approval commands, report mode changes the peer never applied, and make some search results inaccessible. Backend typechecking and 66 focused tests passed; seven filesystem-dependent tests were blocked by the read-only sandbox.
+
+Full review comments:
+
+- [P1] Preserve the latest explicit command on approval cards — /Users/kuindji/Projects/taskflow/.worktrees/mobile-companion-app-plan/packages/backend/src/services/sdk/acp-driver.ts:714-715
+  If a tool update changes the command on an open approval and a later update supplies `rawInput` without a command, `mergeAcpToolCall` replaces the raw input while leaving the command revision unchanged. The approval normalizer then falls back to the original request command, so the refreshed card can authorize a command other than the latest one reported by the peer. Keep the last explicit command separately from raw input, consistent with the [approval refresh rule](docs/superpowers/plans/2026-12-11-mobile-companion/reviews/impl-4-triage.md#L314-L315).
+
+- [P2] Reject OpenCode mode changes the peer cannot apply — /Users/kuindji/Projects/taskflow/.worktrees/mobile-companion-app-plan/packages/backend/src/services/sdk/acp-driver.ts:3853-3857
+  When an ACP v2 OpenCode peer does not advertise a mode config option, `applyConfigSetter` returns `false` without sending an RPC. The Plan branch ignores that result, reports success, and persists `mode: "plan"` while the peer keeps running in its original mode. An in-memory peer reproduced this with no mode RPC sent. Reject the unsupported change rather than publishing it as applied, per the [capability-driven setter contract](docs/superpowers/plans/2026-12-11-mobile-companion/04-driver-acp.md#L39).
+
+- [P2] Keep ACP search results retrievable after preview truncation — /Users/kuindji/Projects/taskflow/.worktrees/mobile-companion-app-plan/packages/backend/src/services/sdk/acp-driver.ts:567-569
+  The pageable fallback requires raw output and more than 200 matches. In an in-memory driver-to-history run, a search returning 201 locations exposed only 200, and a one-hit search lost the end of a 1,100-character preview. Neither produced a pageable item. Preserve full output whenever the history preview can truncate it, synthesizing a path list for location-only results, so clients can retrieve the rest through the [item-detail endpoint](docs/superpowers/specs/2026-12-11-mobile-companion-design.md#L128).

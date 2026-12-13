@@ -1,0 +1,12 @@
+Search checkpoints can restore empty cards or incomplete paged output, and a mode change can report success while the peer remains in Plan. Backend typechecking, lint, and all 119 focused tests passed; targeted reproductions exposed these gaps.
+
+Full review comments:
+
+- [P2] Restore checkpointed search matches in transcript snapshots — /Users/kuindji/Projects/taskflow/.worktrees/mobile-companion-app-plan/packages/backend/src/services/sdk/sdk-session-manager.ts:1255-1258
+  If the backend restarts after a search has checkpointed results but before its final upsert, replay stores the output separately without updating the search card. A reproduction persisted 257 matches and restored all 6,721 bytes through `getItemDetail`, but the resumed snapshot still showed an empty search card. Include a bounded match preview in the restored snapshot so the results are visible without guessing that item detail exists ([streaming checkpoint contract](docs/superpowers/specs/2026-12-11-mobile-companion-design.md#L107)).
+
+- [P2] Preserve existing search matches in paged output — /Users/kuindji/Projects/taskflow/.worktrees/mobile-companion-app-plan/packages/backend/src/services/sdk/sdk-session-manager.ts:1989-1993
+  When streamed output first becomes a `file_search` upsert and later chunks arrive as deltas, `getItemDetail` returns only the deltas instead of the upsert's matches plus the new output. A fake peer split the first match across frames and then streamed a second match; after restoring the checkpoint, paged output started at the second match. Distinguish append-only deltas from the full replacement text used for oversized upserts so neither format drops the prefix ([item detail contract](docs/superpowers/specs/2026-12-11-mobile-companion-design.md#L128)).
+
+- [P2] Verify that the ACP peer actually left Plan mode — /Users/kuindji/Projects/taskflow/.worktrees/mobile-companion-app-plan/packages/backend/src/services/sdk/acp-driver.ts:5472-5479
+  If a mode setter acknowledges a switch out of Plan but returns config that still reports `plan`, the driver treats the acknowledgment as success and overwrites the effective mode. A fake Kimi peer reproduced a successful switch to `default` with `options.mode` and the native mode both still `plan`. Check the returned native mode before publishing the switch or restoring non-Plan approvals, just as the driver already checks entry into Plan ([ACP config contract](docs/superpowers/plans/2026-12-11-mobile-companion/04-driver-acp.md#L39)).

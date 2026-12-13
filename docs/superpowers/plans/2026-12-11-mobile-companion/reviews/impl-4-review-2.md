@@ -1,0 +1,21 @@
+Changes required: the ACP driver can bypass workspace-scoped approval and misreport or lose session state. Backend type-checking and 16 focused tests passed; the read-only sandbox prevented the filesystem-dependent tests from running.
+
+Full review comments:
+
+- [P1] Apply Antigravity's approval guard to custom mode changes — /Users/kuindji/Projects/taskflow/.worktrees/mobile-companion-app-plan/packages/backend/src/services/sdk/acp-driver.ts:1769-1774
+  When a client changes Antigravity’s advertised mode through `setConfig.options`, the custom setter forwards the value directly to the agent. That bypasses the normalization used by `setConfig.mode`, so native auto mode can approve commands without calling Taskflow’s workspace guard. Route the advertised mode option through the same policy handling as the top-level field. [ACP approval rule](docs/superpowers/plans/2026-12-11-mobile-companion/04-driver-acp.md#L44-L46)
+
+- [P2] Include streamed diff paths in workspace approval checks — /Users/kuindji/Projects/taskflow/.worktrees/mobile-companion-app-plan/packages/backend/src/services/sdk/acp-driver.ts:974-982
+  When an ACP peer streams additional diff paths before requesting permission, the driver adds those diffs to the displayed tool item but leaves its `changedPaths` unchanged. If the initial tool call names an in-workspace file and a later diff names an outside file, the approval check can approve the whole operation using only the initial path. Merge the streamed paths into the approval state and treat unparseable diffs as unknown. [ACP approval rule](docs/superpowers/plans/2026-12-11-mobile-companion/04-driver-acp.md#L44-L46)
+
+- [P2] Require confirmation before granting persistent ACP approval — /Users/kuindji/Projects/taskflow/.worktrees/mobile-companion-app-plan/packages/backend/src/services/sdk/acp-driver.ts:1094-1099
+  If a peer offers `allow_always` but no `allow_once`, workspace auto-approval selects the persistent grant after checking only the current operation. The agent can then apply that grant to later operations without another containment check. Use only a one-time option for workspace auto-approval; otherwise show the request so the user can decide whether to grant persistent access. [ACP permission scope](docs/superpowers/specs/2026-12-11-mobile-companion-design.md#L180)
+
+- [P2] Scope ACP plan item IDs to their turn — /Users/kuindji/Projects/taskflow/.worktrees/mobile-companion-app-plan/packages/backend/src/services/sdk/acp-driver.ts:1009-1012
+  Every ACP v1 plan normalizes to `plan-legacy`. A fake-peer check confirmed that two turns emitting plans produce the same item ID, so `SdkSessionManager` replaces the earlier turn’s plan in snapshots and when replaying the transcript. Include the turn ID in the canonical plan item ID while keeping it stable for updates within that turn. [Canonical turn items](docs/superpowers/specs/2026-12-11-mobile-companion-design.md#L76-L91)
+
+- [P2] Retain ACP config announced during resume — /Users/kuindji/Projects/taskflow/.worktrees/mobile-companion-app-plan/packages/backend/src/services/sdk/acp-driver.ts:1323-1327
+  When a v2 peer sends `config_option_update` during resume and omits `configOptions` from the RPC response, this assignment discards the advertised option IDs. A fake-peer check confirmed that the resumed session still displays the announced model, but `setConfig({ model })` returns without sending a setter RPC. Preserve notification-supplied options unless the response explicitly replaces them. [ACP config contract](docs/superpowers/plans/2026-12-11-mobile-companion/04-driver-acp.md#L34-L39)
+
+- [P2] Record cancelled ACP v2 turns as interrupted — /Users/kuindji/Projects/taskflow/.worktrees/mobile-companion-app-plan/packages/backend/src/services/sdk/acp-driver.ts:783-789
+  When a v2 peer answers `session/cancel` by reporting `idle` without the optional `stopReason`, the driver substitutes `end_turn` and records the cancelled turn as completed. A fake-peer check reproduced this. Track the cancellation on the active turn and use it to interpret an idle update without a reason, while preserving any explicit outcome from the peer. [ACP turn and cancellation contract](docs/superpowers/plans/2026-12-11-mobile-companion/04-driver-acp.md#L40-L43)

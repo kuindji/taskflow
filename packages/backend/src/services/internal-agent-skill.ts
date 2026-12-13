@@ -4,6 +4,7 @@ import { tmpdir } from "os";
 import { dirname, join } from "path";
 import cliScript from "./taskflow-cli.sh" with { type: "text" };
 import { isWindows } from "./platform";
+import { writeFileAtomic } from "./write-file-atomic";
 import skillMarkdown from "./taskflow-cli-skill.md" with { type: "text" };
 import taskCommandsMd from "./taskflow-cli-task-commands.md" with { type: "text" };
 import projectCommandsMd from "./taskflow-cli-project-commands.md" with { type: "text" };
@@ -209,6 +210,37 @@ export function buildProjectContextBlock(context: ProjectContext): string | unde
     return parts.length > 0 ? parts.join("\n\n") : undefined;
 }
 
+export function resolveAgentInstructionFileSpec(
+    prefix: string,
+    content: string,
+    opts?: { dir?: string; filename?: string },
+): { path: string; content: string } {
+    const normalizedContent = `${content.trim()}\n`;
+    const hash = createHash("sha256").update(normalizedContent).digest("hex").slice(0, 16);
+    const baseDir =
+        opts?.dir ??
+        (resolvedSkillDir ? dirname(resolvedSkillDir) : join(tmpdir(), "taskflow-agent-skills"));
+    const targetPath = opts?.filename
+        ? join(baseDir, `${prefix}${hash}`, opts.filename)
+        : join(baseDir, `${prefix}${hash}.md`);
+    return { path: targetPath, content: normalizedContent };
+}
+
+/**
+ * Pure instruction-file writer decoupled from CLI permission overrides so SDK/ACP drivers
+ * can pass Taskflow's system prompt without bypassing `session/request_permission`.
+ */
+export async function writeAgentInstructionFile(
+    prefix: string,
+    content: string,
+    opts?: { dir?: string; filename?: string },
+): Promise<string> {
+    const spec = resolveAgentInstructionFileSpec(prefix, content, opts);
+    await mkdir(dirname(spec.path), { recursive: true });
+    await writeFileAtomic(spec.path, spec.content);
+    return spec.path;
+}
+
 export function buildAgentLaunchSpec(
     type: AgentType,
     prompt: string | undefined,
@@ -278,11 +310,13 @@ export function buildAgentLaunchSpec(
     }
 
     if (type === "opencode") {
-        const content = `${systemPrompt.trim()}\n`;
-        const hash = createHash("sha256").update(content).digest("hex").slice(0, 16);
-        const promptPath = join(dirname(skillPath), `${AGENT_PROMPT_FILE_PREFIX}${hash}.md`);
+        const instructionFile = resolveAgentInstructionFileSpec(
+            AGENT_PROMPT_FILE_PREFIX,
+            systemPrompt,
+            { dir: dirname(skillPath) },
+        );
         const config: Record<string, unknown> = {
-            instructions: [promptPath, skillPath],
+            instructions: [instructionFile.path, skillPath],
         };
         if (agentOptions?.type === "opencode" && agentOptions.autoApprove) {
             config.permission = { edit: "allow", bash: "allow", write: "allow" };
@@ -301,7 +335,7 @@ export function buildAgentLaunchSpec(
             command: "opencode",
             args,
             env: { OPENCODE_CONFIG_CONTENT: JSON.stringify(config) },
-            instructionFile: { path: promptPath, content },
+            instructionFile,
         };
     }
 
@@ -349,10 +383,12 @@ export function buildAgentLaunchSpec(
     }
 
     if (type === "antigravity") {
-        const content = `${systemPrompt.trim()}\n`;
-        const hash = createHash("sha256").update(content).digest("hex").slice(0, 16);
-        const promptDir = join(dirname(skillPath), `${AGENT_PROMPT_FILE_PREFIX}agy-${hash}`);
-        const promptPath = join(promptDir, "AGENTS.md");
+        const instructionFile = resolveAgentInstructionFileSpec(
+            `${AGENT_PROMPT_FILE_PREFIX}agy-`,
+            systemPrompt,
+            { dir: dirname(skillPath), filename: "AGENTS.md" },
+        );
+        const promptDir = dirname(instructionFile.path);
         const optionArgs: string[] = [];
         const sessionSettings: Record<string, unknown> = {};
         if (agentOptions?.type === "antigravity") {
@@ -397,7 +433,7 @@ export function buildAgentLaunchSpec(
                     : []),
                 ...(prompt ? [`--prompt-interactive=${prompt}`] : []),
             ],
-            instructionFile: { path: promptPath, content },
+            instructionFile,
         };
     }
 

@@ -1,0 +1,12 @@
+Live config updates can apply the wrong approval policy or persist settings that differ from the agent's actual state. Backend typechecking and lint passed, as did 54 focused ACP tests; three ACP tests could not run because the read-only sandbox blocked temporary-directory creation.
+
+Full review comments:
+
+- [P2] Keep Antigravity approvals manual while Plan mode is active — /Users/kuindji/Projects/taskflow/.worktrees/mobile-companion-app-plan/packages/backend/src/services/sdk/acp-driver.ts:3324-3336
+  A live config update can leave Antigravity in Plan mode while changing its effective approval policy to Auto. The `permissionMode` branch overwrites the Manual policy set by `applyModePatch`, so a workspace edit can be approved without confirmation. The same saved configuration enforces Manual after reopening. Keep the non-Plan preference separate from the effective policy, as specified in the [Plan-mode decision](docs/superpowers/plans/2026-12-11-mobile-companion/reviews/impl-4-triage.md#L225).
+
+- [P2] Do not save a Kimi approval policy after its setter fails — /Users/kuindji/Projects/taskflow/.worktrees/mobile-companion-app-plan/packages/backend/src/services/sdk/acp-driver.ts:3320-3323
+  If Kimi rejects a switch from Manual to Auto, this branch has already updated `currentPermissionMode`, and `applyModePatch` has already updated `logicalGuardedMode`. A fixture-backed check confirmed that a subsequent effort-only change publishes Auto even though Manual remains in effect. Reopening then restores Auto from that event. Commit both fields only after the mode setter succeeds so resume restores the [effective policy](docs/superpowers/plans/2026-12-11-mobile-companion/reviews/impl-4-triage.md#L122).
+
+- [P2] Publish Antigravity's model if the effort setter fails — /Users/kuindji/Projects/taskflow/.worktrees/mobile-companion-app-plan/packages/backend/src/services/sdk/acp-driver.ts:2268-2275
+  When Antigravity accepts the base model from a combined model-and-effort ID but rejects the effort setter, `applyConfigSetter` throws before the caller marks the config as changed. A fixture-backed check confirmed that the peer switches models while the last `session.config` still names the old model, which can be reapplied on reopening. Record the successful model change before sending the effort request, consistent with the [partial-update decision](docs/superpowers/plans/2026-12-11-mobile-companion/reviews/impl-4-triage.md#L243).

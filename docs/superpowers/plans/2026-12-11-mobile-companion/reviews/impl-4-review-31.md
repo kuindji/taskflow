@@ -1,0 +1,15 @@
+ACP resume can leave native approval behavior out of sync with Taskflow, and a shell approval can omit the actual command even after the agent supplies it. Backend typechecking and 58 focused tests passed; seven filesystem-dependent tests could not run in the read-only sandbox.
+
+Full review comments:
+
+- [P1] Force interactive mode when Antigravity resumes without saved mode — /Users/kuindji/Projects/taskflow/.worktrees/mobile-companion-app-plan/packages/backend/src/services/sdk/acp-driver.ts:2685-2687
+  If the transcript has no saved mode and `session/load` reports native Auto, this branch leaves Auto active while publishing `permissionMode: "manual"`. A fixture-based replay confirmed startup sends no mode setter in that case. Taskflow can only enforce Manual on requests the peer forwards, so reset the native mode to interactive Default before publishing the resumed session, as required by the [workspace approval contract](docs/superpowers/plans/2026-12-11-mobile-companion/04-driver-acp.md#L44-L46).
+
+- [P1] Refresh shell approvals when the actual command arrives — /Users/kuindji/Projects/taskflow/.worktrees/mobile-companion-app-plan/packages/backend/src/services/sdk/acp-protocol.ts:1654-1657
+  When a permission request initially contains only a generic execute title and a later `tool_call_update` supplies the actual command, the title-derived `parsedToolCall.command` takes precedence over the tracked command. I reproduced that the normalized approval stays unchanged, so the user can approve without seeing what will run. Prefer explicit command data over the title fallback so the existing approval refresh can show the command before confirmation ([approval contract](docs/superpowers/specs/2026-12-11-mobile-companion-design.md#L96-L99)).
+
+- [P2] Honor an explicit switch from Plan to Manual — /Users/kuindji/Projects/taskflow/.worktrees/mobile-companion-app-plan/packages/backend/src/services/sdk/acp-driver.ts:1013-1025
+  In both Kimi and Antigravity, switching from Auto to Plan and then explicitly selecting Default restores the old logical Auto mode when the setter echoes native `default`. The setter then records Manual as the permission policy but leaves the logical mode as Auto. I reproduced a published config of `mode: "auto", permissionMode: "manual"` for both agents. Restore the pre-Plan mode only on peer-driven exits, not when the user has explicitly selected a replacement.
+
+- [P2] Keep Antigravity resumable when the mode setter rejects Plan — /Users/kuindji/Projects/taskflow/.worktrees/mobile-companion-app-plan/packages/backend/src/services/sdk/acp-driver.ts:2675-2681
+  The captured Antigravity 1.5.30 `session/load` response lists Plan in `availableModes` but omits it from the [mode config option's accepted values](packages/backend/src/services/sdk/__tests__/fixtures/acp-agents.json#L946-L968). Resuming a session saved in Plan nevertheless sends `plan` through `session/set_config_option` and aborts startup if that setter rejects it; a fake peer enforcing the captured choices reproduced the failure. Use a supported mode-setting path or resume in interactive Default without granting automatic approvals.

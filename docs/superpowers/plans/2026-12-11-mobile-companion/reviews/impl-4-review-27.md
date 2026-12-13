@@ -1,0 +1,9 @@
+Fixture-backed checks reproduced two approval-policy inconsistencies: a failed live update can leave the saved policy stale, and Antigravity can silently override an explicit launch setting. Backend typechecking, lint, and 196 SDK tests passed; the separate TaskStore log suite was blocked by the read-only sandbox.
+
+Full review comments:
+
+- [P2] Persist config changes that succeed before a later setter fails — /Users/kuindji/Projects/taskflow/.worktrees/mobile-companion-app-plan/packages/backend/src/services/sdk/acp-driver.ts:3351-3362
+  When a live config update changes the approval policy and a later option is rejected by the agent, `setConfig` leaves the new policy active but never emits `session.config`. A fixture-backed check confirmed that switching from Auto to Manual alongside a rejected effort option leaves Auto in the last published config, so reopening the session restores Auto. Either roll back the applied changes or publish the effective state before returning the error, as required by the [resume contract](docs/superpowers/plans/2026-12-11-mobile-companion/reviews/impl-4-triage.md#L122).
+
+- [P2] Reject unsupported Antigravity approval settings at launch — /Users/kuindji/Projects/taskflow/.worktrees/mobile-companion-app-plan/packages/backend/src/services/sdk/acp-driver.ts:2613-2620
+  Antigravity startup silently overrides an explicit `dangerouslySkipPermissions` selection whenever the launch mode is Manual, Auto, or Accept Edits. This affects the normal launch path because `session-lifecycle.ts` always supplies the configured mode, which defaults to Manual. A fixture-backed launch with the flag enabled and default settings still published Manual, so an unattended session can stop waiting for confirmation instead of reporting that the selected setting is unsupported.

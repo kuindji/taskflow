@@ -1,0 +1,15 @@
+Changes required: resuming can silently restore a more permissive approval policy, and ACP turn and configuration state can diverge from the peer. Backend typechecking and 187 SDK tests passed, but targeted checks reproduced the reported failures. The separate internal-agent-skill suite could not start because the sandbox blocked its temporary-directory setup.
+
+Full review comments:
+
+- [P1] Preserve the effective approval policy through log compaction — /Users/kuindji/Projects/taskflow/.worktrees/mobile-companion-app-plan/packages/backend/src/services/session-lifecycle.ts:1323-1323
+  If a Kimi session starts in YOLO, switches to Manual, and then generates enough output for its transcript to be compacted, resuming can silently re-enable YOLO. `resumeConfig` is read only from the retained transcript, and [SDK log compaction](packages/backend/src/services/task-store.ts#L1059-L1072) can discard the last `session.config` record. I reproduced the loss of the Manual setting with the actual compactor; the driver then falls back to the original launch policy. Persist the effective approval policy independently of the transcript tail.
+
+- [P2] Do not discard the first foreground idle after ACP v2 resume — /Users/kuindji/Projects/taskflow/.worktrees/mobile-companion-app-plan/packages/backend/src/services/sdk/acp-driver.ts:1159-1163
+  When a v2 peer resumes without a separate state-sync notification and its first prompt completes with a bare `idle`, this branch discards the only completion signal. A fake peer reproduced the turn staying open and the next prompt remaining queued. Distinguish resume sync from foreground completion without requiring output or a `stopReason`, which the [ACP turn contract](docs/superpowers/plans/2026-12-11-mobile-companion/04-driver-acp.md#L40-L42) makes optional.
+
+- [P2] Persist Kimi's mode when plan review exits Plan mode — /Users/kuindji/Projects/taskflow/.worktrees/mobile-companion-app-plan/packages/backend/src/services/sdk/acp-driver.ts:2726-2731
+  If a user enters Kimi Plan mode and approves the plan, Kimi 0.29.2 exits Plan mode without sending a config update. Taskflow records the plan as approved but leaves `mode: "plan"` in the transcript, so startup reapplies Plan mode on resume and blocks implementation of the approved plan. Record the mode transition when Kimi confirms it exited; choosing Revise should leave Plan mode active.
+
+- [P2] Inject Taskflow context into Kimi prompts that start with routes — /Users/kuindji/Projects/taskflow/.worktrees/mobile-companion-app-plan/packages/backend/src/services/sdk/acp-driver.ts:2393-2396
+  A first prompt such as `/api/users/:id is returning 404` is ordinary model input to Kimi 0.29.2: its ACP parser rejects command names containing a second slash, even when they contain a colon. Taskflow instead treats the route as a possible command and omits its [first-prompt context](docs/superpowers/plans/2026-12-11-mobile-companion/04-driver-acp.md#L31). A fake-peer check confirmed that the prompt is sent without context and that resume then assumes the instructions were already delivered.

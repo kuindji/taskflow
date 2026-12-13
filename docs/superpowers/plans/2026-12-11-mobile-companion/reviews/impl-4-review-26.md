@@ -1,0 +1,12 @@
+Changes required: the patch can restore a less restrictive approval policy, accept an approval after its displayed scope has changed, and reopen a Kimi session in Plan mode after the user exited it. Backend typechecking and lint passed; 53 focused tests passed, and the read-only sandbox blocked seven tests that require temporary directories.
+
+Full review comments:
+
+- [P1] Restore Antigravity's saved approval policy on resume — /Users/kuindji/Projects/taskflow/.worktrees/mobile-companion-app-plan/packages/backend/src/services/sdk/acp-driver.ts:2578-2583
+  If an Antigravity session starts in Auto and the user later sets approvals to Manual, the saved config can contain `mode: "auto"` alongside `permissionMode: "manual"`. Startup reads Manual, then overwrites it with Workspace Auto, so resumed edits can proceed without the confirmation the user requested. A fixture-backed check reproduced the policy change. Honor the saved permission policy independently of the native mode, as required by the [resume policy](docs/superpowers/plans/2026-12-11-mobile-companion/reviews/impl-4-triage.md#L122).
+
+- [P1] Refresh open approvals when new target paths become known — /Users/kuindji/Projects/taskflow/.worktrees/mobile-companion-app-plan/packages/backend/src/services/sdk/acp-driver.ts:223-228
+  When an open approval has an incomplete target list, a later tool update can add a known path without making the list complete. Both versions get the same `unknown` scope key, even though the refreshed approval would show another file. The original card stays open and its approval is accepted without showing the new target. Include the known paths in the comparison even when the full scope remains unknown, so the [reconfirmation rule](docs/superpowers/plans/2026-12-11-mobile-companion/reviews/impl-4-triage.md#L206) still applies.
+
+- [P2] Keep Kimi out of Plan mode after model or effort changes — /Users/kuindji/Projects/taskflow/.worktrees/mobile-companion-app-plan/packages/backend/src/services/sdk/acp-driver.ts:1015-1020
+  After Kimi's `ExitPlanMode` succeeds, Taskflow updates its local mode, but Kimi 0.29.2's ACP adapter still reports its last explicitly set mode. A subsequent model or effort change can return `plan` in the config options; this code then persists it, and reopening the session actively puts Kimi back into Plan. Synchronize the adapter mode after the exit or account for its stale value so the [approved Plan exit](docs/superpowers/plans/2026-12-11-mobile-companion/reviews/impl-4-triage.md#L169) survives later config changes.

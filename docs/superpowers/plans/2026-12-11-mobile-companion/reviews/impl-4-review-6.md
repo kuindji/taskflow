@@ -1,0 +1,12 @@
+Changes required: OpenCode can execute commands without Taskflow's intended confirmation and drops structured questions, while Kimi's session-scoped grant is mislabeled. Backend type-checking and lint passed; the broader SDK test run was blocked by the sandbox's temporary-directory permissions.
+
+Full review comments:
+
+- [P1] Route OpenCode shell approvals through Taskflow — /Users/kuindji/Projects/taskflow/.worktrees/mobile-companion-app-plan/packages/backend/src/services/sdk/acp-driver.ts:571-575
+  With OpenCode 2.0.29's default Build configuration, native permission rules allow shell commands without sending `session/request_permission`. Omitting the `permission` field therefore does not route those commands through Taskflow: they run without confirmation both when Auto-approve is off and when it is meant to be workspace-scoped. Establish a native ask policy for the operations Taskflow is meant to gate, separately from system-prompt injection. [ACP approval contract](docs/superpowers/specs/2026-12-11-mobile-companion-design.md#L179-L180)
+
+- [P2] Surface OpenCode's interactive questions — /Users/kuindji/Projects/taskflow/.worktrees/mobile-companion-app-plan/packages/backend/src/services/sdk/acp-driver.ts:1409-1415
+  When OpenCode 2.0.29 asks a structured question, its ACP adapter uses `elicitation/create` and only sends it to clients that advertise form support. Taskflow advertises neither that capability nor a handler, so OpenCode cancels the form and the user never sees the choices. Bridge supported forms to the existing `user_input` flow and advertise the capability once the reply can round-trip. [Mobile interactive-input contract](docs/superpowers/specs/2026-12-11-mobile-companion-design.md#L21)
+
+- [P2] Label Kimi's session-only approval accurately — /Users/kuindji/Projects/taskflow/.worktrees/mobile-companion-app-plan/packages/backend/src/services/sdk/acp-protocol.ts:1250-1251
+  Kimi 0.29.2 labels `approve_always` “Approve for this session” and installs only a session-scoped rule, but the codec exposes it as `allow_always`. That makes the client present a persistent grant where the agent offers a session-only one. Map the verified Kimi option to `allow_session` while returning the same opaque `approve_always` ID. [Kimi fixture](packages/backend/src/services/sdk/__tests__/fixtures/acp-agents.json#L588-L591) · [Approval scope contract](docs/superpowers/specs/2026-12-11-mobile-companion-design.md#L98)

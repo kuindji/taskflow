@@ -10,7 +10,9 @@ import type {
     AgentType,
     AppSettings,
     SdkAgentType,
+    SdkSessionConfig,
     SdkStreamEvent,
+    SdkUsageTotals,
     SessionMode,
     SessionOwnerRef,
     SessionRef,
@@ -41,6 +43,7 @@ import { normalizePiLaunchOptions } from "./pi-options";
 import { normalizeCodexLaunchOptions } from "./codex-options";
 import type { fetchCodexModels, fetchPiModels } from "./runtime-detector";
 import { normalizeClaudeLaunchOptions } from "./claude-options";
+import { KIMI_LOCAL_BUILTIN_COMMANDS, parseKimiSlashCommand } from "./sdk/acp-protocol";
 import {
     acquireNativeSessionLaunchLock,
     captureNativeSessionIds,
@@ -59,7 +62,7 @@ import { normalizeOwner, ownerIdOf, ownerKey, sameOwner } from "./session-owner"
 import { buildShellPath } from "./shell-path";
 import type { ClientContext } from "../ws/router";
 import type { SdkSessionManager } from "./sdk/sdk-session-manager";
-import type { SdkDriverHandle } from "./sdk/types";
+import type { SdkDriverHandle, SdkResumedProposedPlan } from "./sdk/types";
 
 type SessionOwner = SessionOwnerRef;
 
@@ -267,6 +270,360 @@ function collectDrainSessionIds(
         if (handle.sessionId) merged.add(handle.sessionId);
     }
     return [...merged];
+}
+
+function extractLastSdkSessionConfig(records: readonly string[]): SdkSessionConfig | undefined {
+    let merged: SdkSessionConfig | undefined;
+    for (const line of records) {
+        try {
+            const parsed = JSON.parse(line) as {
+                event?: {
+                    type?: unknown;
+                    config?: unknown;
+                };
+            };
+            const event = parsed?.event;
+            if (
+                event?.type === "session.config" &&
+                typeof event.config === "object" &&
+                event.config !== null &&
+                !Array.isArray(event.config)
+            ) {
+                const cfg = event.config as SdkSessionConfig;
+                const next: SdkSessionConfig = {
+                    ...merged,
+                    ...cfg,
+                    ...(merged?.options || cfg.options
+                        ? {
+                              options: {
+                                  ...(merged?.options ?? {}),
+                                  ...(cfg.options ?? {}),
+                              },
+                          }
+                        : {}),
+                };
+                if (next.model === "") delete next.model;
+                // Preserve `effort: ""` as an explicit clear sentinel so resuming an ACP session
+                // does not fall back to the original launch `effort` after the user reset it.
+                if (next.permissionMode === "") delete next.permissionMode;
+                if (next.approvalPolicy === "") delete next.approvalPolicy;
+                if (next.sandbox === "") delete next.sandbox;
+                if (next.options) {
+                    if (next.options.taskflowDefaultModel === "") {
+                        delete next.options.taskflowDefaultModel;
+                    }
+                    if (next.options.taskflowDefaultEffort === "") {
+                        delete next.options.taskflowDefaultEffort;
+                    }
+                    if (Object.keys(next.options).length === 0) {
+                        delete next.options;
+                    }
+                }
+                merged = next;
+            }
+        } catch {
+            // Ignore malformed lines; corrupt trailing lines are repaired by the store.
+        }
+    }
+    return merged;
+}
+
+function addUsageTotals(base: SdkUsageTotals | undefined, delta: SdkUsageTotals): SdkUsageTotals {
+    const sumOpt = (a: number | undefined, b: number | undefined): number | undefined =>
+        a !== undefined || b !== undefined ? (a ?? 0) + (b ?? 0) : undefined;
+    const inputTokens = sumOpt(base?.inputTokens, delta.inputTokens);
+    const outputTokens = sumOpt(base?.outputTokens, delta.outputTokens);
+    const cacheReadTokens = sumOpt(base?.cacheReadTokens, delta.cacheReadTokens);
+    const cacheWriteTokens = sumOpt(base?.cacheWriteTokens, delta.cacheWriteTokens);
+    const totalCostUsd = sumOpt(base?.totalCostUsd, delta.totalCostUsd);
+    return {
+        ...base,
+        ...delta,
+        ...(inputTokens !== undefined ? { inputTokens } : {}),
+        ...(outputTokens !== undefined ? { outputTokens } : {}),
+        ...(cacheReadTokens !== undefined ? { cacheReadTokens } : {}),
+        ...(cacheWriteTokens !== undefined ? { cacheWriteTokens } : {}),
+        ...(totalCostUsd !== undefined ? { totalCostUsd } : {}),
+    };
+}
+
+function extractLastSdkSessionUsage(records: readonly string[]): SdkUsageTotals | undefined {
+    const activeTurnIds = new Set<string>();
+    let settledSessionUsage: SdkUsageTotals | undefined;
+    let liveSessionUsage: SdkUsageTotals | undefined;
+    let pendingTurnUsage: SdkUsageTotals | undefined;
+
+    for (const line of records) {
+        try {
+            const parsed = JSON.parse(line) as {
+                event?: {
+                    type?: unknown;
+                    turnId?: unknown;
+                    usage?: unknown;
+                };
+            };
+            const event = parsed?.event;
+            if (!event) continue;
+
+            if (event.type === "turn.started" && typeof event.turnId === "string") {
+                if (activeTurnIds.size > 0) {
+                    // An SDK session runs one active turn at a time; a new `turn.started` while an
+                    // older turn lacks `turn.completed` means the earlier turn ended on a crash.
+                    if (liveSessionUsage !== undefined) {
+                        settledSessionUsage = { ...settledSessionUsage, ...liveSessionUsage };
+                        pendingTurnUsage = undefined;
+                        liveSessionUsage = undefined;
+                    }
+                    activeTurnIds.clear();
+                }
+                activeTurnIds.add(event.turnId);
+                continue;
+            }
+
+            const usage =
+                typeof event.usage === "object" &&
+                event.usage !== null &&
+                !Array.isArray(event.usage)
+                    ? (event.usage as SdkUsageTotals)
+                    : undefined;
+
+            if (event.type === "session.usage" && usage) {
+                if (activeTurnIds.size > 0) {
+                    // Live mid-turn `session.usage` snapshots already include the active turn's
+                    // streamed usage; keep them separate from settled post-turn checkpoints so a
+                    // crash between `turn.completed` and the final `session.usage` never double-counts.
+                    liveSessionUsage = { ...liveSessionUsage, ...usage };
+                } else {
+                    settledSessionUsage = { ...settledSessionUsage, ...usage };
+                    pendingTurnUsage = undefined;
+                    liveSessionUsage = undefined;
+                }
+            } else if (event.type === "turn.completed") {
+                if (typeof event.turnId === "string") {
+                    activeTurnIds.delete(event.turnId);
+                }
+                if (usage) {
+                    if (
+                        usage.totalCostUsd === undefined &&
+                        liveSessionUsage?.totalCostUsd !== undefined
+                    ) {
+                        settledSessionUsage = {
+                            ...settledSessionUsage,
+                            totalCostUsd: liveSessionUsage.totalCostUsd,
+                        };
+                    }
+                    pendingTurnUsage = addUsageTotals(pendingTurnUsage, usage);
+                    liveSessionUsage = undefined;
+                } else if (liveSessionUsage !== undefined) {
+                    settledSessionUsage = { ...settledSessionUsage, ...liveSessionUsage };
+                    liveSessionUsage = undefined;
+                }
+            }
+        } catch {
+            // Ignore malformed lines; corrupt trailing lines are repaired by the store.
+        }
+    }
+
+    const reconciledSettled =
+        pendingTurnUsage !== undefined
+            ? settledSessionUsage !== undefined
+                ? addUsageTotals(settledSessionUsage, pendingTurnUsage)
+                : pendingTurnUsage
+            : settledSessionUsage;
+
+    if (activeTurnIds.size > 0 && liveSessionUsage !== undefined) {
+        return { ...reconciledSettled, ...liveSessionUsage };
+    }
+    return reconciledSettled;
+}
+
+function extractOpenSdkProposedPlans(records: readonly string[]): SdkResumedProposedPlan[] {
+    const openByPlanId = new Map<string, SdkResumedProposedPlan>();
+    const planIdByItemId = new Map<string, string>();
+
+    for (const line of records) {
+        try {
+            const parsed = JSON.parse(line) as {
+                event?: {
+                    type?: unknown;
+                    itemId?: unknown;
+                    field?: unknown;
+                    delta?: unknown;
+                    item?: {
+                        id?: unknown;
+                        turnId?: unknown;
+                        createdAt?: unknown;
+                        kind?: unknown;
+                        markdown?: unknown;
+                        status?: unknown;
+                        items?: unknown;
+                    };
+                };
+            };
+            const event = parsed?.event;
+            if (!event) continue;
+
+            if (
+                event.type === "item.upsert" &&
+                (event.item?.kind === "proposed_plan" || event.item?.kind === "todo_list")
+            ) {
+                const itemId = typeof event.item.id === "string" ? event.item.id : undefined;
+                const turnId =
+                    typeof event.item.turnId === "string" ? event.item.turnId : undefined;
+                const createdAt =
+                    typeof event.item.createdAt === "string" ? event.item.createdAt : undefined;
+                if (!itemId || !turnId || !createdAt) continue;
+                const prefix = `${turnId}:plan:`;
+                if (!itemId.startsWith(prefix)) continue;
+                const planId = itemId.slice(prefix.length);
+                if (planId.length === 0) continue;
+
+                if (event.item.kind === "proposed_plan") {
+                    const markdown =
+                        typeof event.item.markdown === "string" ? event.item.markdown : undefined;
+                    const status =
+                        typeof event.item.status === "string" ? event.item.status : undefined;
+                    if (markdown === undefined) continue;
+                    if (status === "proposed") {
+                        openByPlanId.set(planId, {
+                            kind: "proposed_plan",
+                            planId,
+                            itemId,
+                            turnId,
+                            createdAt,
+                            markdown,
+                        });
+                        planIdByItemId.set(itemId, planId);
+                    } else if (openByPlanId.get(planId)?.itemId === itemId) {
+                        openByPlanId.delete(planId);
+                    }
+                } else if (planId !== "legacy") {
+                    const entries = Array.isArray(event.item.items) ? event.item.items : [];
+                    if (entries.length > 0) {
+                        openByPlanId.set(planId, {
+                            kind: "todo_list",
+                            planId,
+                            itemId,
+                            turnId,
+                            createdAt,
+                        });
+                        planIdByItemId.set(itemId, planId);
+                    } else if (openByPlanId.get(planId)?.itemId === itemId) {
+                        openByPlanId.delete(planId);
+                    }
+                }
+            } else if (
+                event.type === "item.delta" &&
+                event.field === "markdown" &&
+                typeof event.itemId === "string" &&
+                typeof event.delta === "string"
+            ) {
+                const planId = planIdByItemId.get(event.itemId);
+                if (!planId) continue;
+                const entry = openByPlanId.get(planId);
+                if (entry && entry.kind !== "todo_list" && entry.itemId === event.itemId) {
+                    entry.markdown += event.delta;
+                }
+            }
+        } catch {
+            // Ignore malformed lines; corrupt trailing lines are repaired by the store.
+        }
+    }
+
+    return [...openByPlanId.values()];
+}
+
+function hasPriorNonSlashUserPrompt(records: readonly string[]): boolean {
+    const userPromptByTurn = new Map<string, string>();
+    const agentEvidenceTurnIds = new Set<string>();
+    const turnStatusById = new Map<string, string>();
+    const unknownCommandTurnIds = new Set<string>();
+    let explicitContextDelivered: boolean | undefined;
+
+    for (const line of records) {
+        try {
+            const parsed = JSON.parse(line) as {
+                event?: {
+                    type?: unknown;
+                    turnId?: unknown;
+                    status?: unknown;
+                    config?: { options?: { taskflowContextDelivered?: unknown } };
+                    item?: { kind?: unknown; text?: unknown; turnId?: unknown };
+                };
+            };
+            const event = parsed?.event;
+            if (!event) continue;
+
+            if (
+                event.type === "session.config" &&
+                typeof event.config?.options?.taskflowContextDelivered === "boolean"
+            ) {
+                explicitContextDelivered = event.config.options.taskflowContextDelivered;
+            } else if (event.type === "item.upsert" && event.item) {
+                const itemTurnId =
+                    typeof event.item.turnId === "string" ? event.item.turnId : undefined;
+                if (event.item.kind === "user_message" && typeof event.item.text === "string") {
+                    if (event.item.text.trim().length > 0 && itemTurnId) {
+                        userPromptByTurn.set(itemTurnId, event.item.text);
+                    }
+                } else if (
+                    itemTurnId &&
+                    event.item.kind !== "error" &&
+                    typeof event.item.kind === "string"
+                ) {
+                    if (
+                        event.item.kind === "assistant_message" &&
+                        typeof event.item.text === "string" &&
+                        event.item.text.startsWith("Unknown ACP command: /")
+                    ) {
+                        unknownCommandTurnIds.add(itemTurnId);
+                    } else {
+                        agentEvidenceTurnIds.add(itemTurnId);
+                    }
+                }
+            } else if (
+                event.type === "turn.completed" &&
+                typeof event.turnId === "string" &&
+                typeof event.status === "string"
+            ) {
+                turnStatusById.set(event.turnId, event.status);
+            }
+        } catch {
+            // Ignore malformed lines; corrupt trailing lines are repaired by the store.
+        }
+    }
+
+    if (explicitContextDelivered !== undefined) {
+        return explicitContextDelivered;
+    }
+
+    for (const [turnId, userText] of userPromptByTurn.entries()) {
+        if (unknownCommandTurnIds.has(turnId)) {
+            continue;
+        }
+        const status = turnStatusById.get(turnId);
+        // Match AcpDriver's live completion rule: failed turns never count as having delivered
+        // `<taskflow-context>`, even if reasoning or partial items streamed before failure.
+        const accepted =
+            status === "completed" ||
+            ((status === "interrupted" || status === undefined) &&
+                agentEvidenceTurnIds.has(turnId));
+        if (!accepted) {
+            continue;
+        }
+        // Use the exact same Kimi slash command parser as dispatch so `/ help` (space after `/`)
+        // is recognized as a local built-in command rather than a model prompt.
+        const parsedKimiCmd = parseKimiSlashCommand(userText);
+        if (!parsedKimiCmd) {
+            return true;
+        }
+        // Installed Kimi skill commands (e.g. `/deploy`, `/skill:deploy`) start a real model turn
+        // with `<taskflow-context>` in args, unlike Kimi's 6 local built-in commands.
+        if (!KIMI_LOCAL_BUILTIN_COMMANDS.has(parsedKimiCmd.commandName)) {
+            return true;
+        }
+    }
+    return false;
 }
 
 function hasPriorSdkTurns(records: readonly string[]): boolean {
@@ -1153,6 +1510,10 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
 
                 let handle: SdkDriverHandle;
                 try {
+                    const isAcpAgent =
+                        sdkAgentType === "opencode" ||
+                        sdkAgentType === "kimi" ||
+                        sdkAgentType === "antigravity";
                     const startPromise = driver.start(
                         {
                             sessionId,
@@ -1165,7 +1526,21 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
                             skillPath,
                             resumeNativeSessionId: opts.resumeSession?.nativeSessionId,
                             ...(opts.resumeSession
-                                ? { resumeHasPriorTurns: hasPriorSdkTurns(priorRecords) }
+                                ? isAcpAgent
+                                    ? {
+                                          resumeHasPriorTurns: hasPriorSdkTurns(priorRecords),
+                                          resumeHasPriorModelPrompt:
+                                              hasPriorNonSlashUserPrompt(priorRecords),
+                                          resumeConfig: extractLastSdkSessionConfig(priorRecords),
+                                          resumeUsage: extractLastSdkSessionUsage(priorRecords),
+                                          resumeProposedPlans:
+                                              extractOpenSdkProposedPlans(priorRecords),
+                                      }
+                                    : sdkAgentType === "codex"
+                                      ? {
+                                            resumeHasPriorTurns: hasPriorSdkTurns(priorRecords),
+                                        }
+                                      : {}
                                 : {}),
                             initialNativeSessionId: newNativeSessionId,
                             signal: startAbort.signal,
@@ -2862,5 +3237,13 @@ function shellName(shellPath: string): string {
     return file.replace(/\.exe$/i, "").toLowerCase();
 }
 
-export { createSessionLifecycle, collectDrainSessionIds, hasPriorSdkTurns };
+export {
+    createSessionLifecycle,
+    collectDrainSessionIds,
+    extractLastSdkSessionConfig,
+    extractLastSdkSessionUsage,
+    extractOpenSdkProposedPlans,
+    hasPriorSdkTurns,
+    hasPriorNonSlashUserPrompt,
+};
 export type { CreateSessionOpts, InFlightLaunch, SessionOwner, SessionLifecycleDeps };

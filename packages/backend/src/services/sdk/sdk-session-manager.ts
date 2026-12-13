@@ -2,6 +2,7 @@ import { randomBytes, randomUUID, timingSafeEqual } from "crypto";
 import {
     MSG,
     type SdkAgentType,
+    type SdkFileSearchMatch,
     type SdkItemDeltaField,
     type SdkPendingRequest,
     type SdkSessionConfig,
@@ -29,6 +30,7 @@ import type { KeyedQueue } from "../keyed-queue";
 import { ownerIdOf } from "../session-owner";
 import { createProcessStopper, type StopCallOptions, type StopProcess } from "../process-stopper";
 import { MAX_DELTA_CHUNK_BYTES, splitUtf8Chunks, TextDeltaCoalescer } from "./delta-coalescer";
+import { parseStructuredSearchOutputText } from "./acp-protocol";
 import type { SdkDriverHandle, SdkSessionDriver } from "./types";
 
 export const SDK_MAX_FIELD_BYTES = 64 * 1024;
@@ -76,6 +78,8 @@ interface LiveSdkSession {
     turns: SdkTurnSummary[];
     items: SdkTurnItem[];
     itemsById: Map<string, SdkTurnItem>;
+    fileSearchFullOutputByItemId: Map<string, string>;
+    fileSearchAwaitingAppendNewline: Set<string>;
     unpersistedDeltas: Map<string, PendingPersistDelta>;
     pendingRequests: Map<string, SdkPendingRequest>;
     ring: RingEntry[];
@@ -113,6 +117,7 @@ interface PersistedSdkRecord {
     v: 1;
     timestamp: string;
     event: SdkStreamEvent;
+    replaceFileSearchOutput?: boolean;
 }
 
 function jsonByteLength(value: unknown): number {
@@ -557,6 +562,18 @@ function budgetStreamEvent(event: SdkStreamEvent, maxEventBytes: number): SdkStr
     return event;
 }
 
+function formatFileSearchMatchesOutput(matches: readonly SdkFileSearchMatch[] | undefined): string {
+    if (!matches || matches.length === 0) return "";
+    return matches
+        .map((match) => {
+            if (match.line !== undefined) {
+                return `${match.path}:${match.line}:${match.preview ?? ""}`;
+            }
+            return match.preview !== undefined ? `${match.path}:${match.preview}` : match.path;
+        })
+        .join("\n");
+}
+
 function getItemFieldValue(item: SdkTurnItem, field: SdkItemDeltaField): string | undefined {
     switch (field) {
         case "text":
@@ -566,9 +583,13 @@ function getItemFieldValue(item: SdkTurnItem, field: SdkItemDeltaField): string 
                 ? item.text
                 : undefined;
         case "output":
-            return item.kind === "command_execution" || item.kind === "tool_call"
-                ? (item.output ?? "")
-                : undefined;
+            if (item.kind === "command_execution" || item.kind === "tool_call") {
+                return item.output ?? "";
+            }
+            if (item.kind === "file_search") {
+                return formatFileSearchMatchesOutput(item.matches);
+            }
+            return undefined;
         case "diff":
             return item.kind === "file_change" ? (item.diff ?? "") : undefined;
         case "content":
@@ -972,6 +993,8 @@ export class SdkSessionManager {
             turns: [],
             items: [],
             itemsById: new Map(),
+            fileSearchFullOutputByItemId: new Map(),
+            fileSearchAwaitingAppendNewline: new Set(),
             unpersistedDeltas: new Map(),
             pendingRequests: new Map(),
             ring: [],
@@ -985,12 +1008,34 @@ export class SdkSessionManager {
             ingestionClosed: false,
         };
 
-        if (params.initialRecords && params.initialRecords.length > 0) {
-            this.hydrateFromPersistedLines(session, params.initialRecords);
-        }
+        const interruptedTurnIds =
+            params.initialRecords && params.initialRecords.length > 0
+                ? this.hydrateFromPersistedLines(session, params.initialRecords)
+                : [];
+        let persistedInterruptedTurns = false;
+        const persistInterruptedTurns = (): void => {
+            if (persistedInterruptedTurns || interruptedTurnIds.length === 0) return;
+            persistedInterruptedTurns = true;
+            const finishedAt = new Date().toISOString();
+            for (const turnId of interruptedTurnIds) {
+                this.enqueuePersistRecord(
+                    session,
+                    {
+                        type: "turn.completed",
+                        turnId,
+                        status: "interrupted",
+                        finishedAt,
+                    },
+                    finishedAt,
+                );
+            }
+        };
 
         this.liveSessions.set(params.sessionId, session);
         this.startingSessionIds.delete(params.sessionId);
+        if (!params.requirePublish) {
+            persistInterruptedTurns();
+        }
 
         return {
             generation,
@@ -1001,41 +1046,111 @@ export class SdkSessionManager {
             },
             markPublished: () => {
                 session.published = true;
+                persistInterruptedTurns();
             },
         };
     }
 
-    private hydrateFromPersistedLines(session: LiveSdkSession, lines: string[]): void {
+    private hydrateFromPersistedLines(session: LiveSdkSession, lines: string[]): string[] {
+        const appendedFileSearchIds = new Set<string>();
         for (const line of lines) {
             try {
                 const parsed = JSON.parse(line) as Partial<PersistedSdkRecord> & {
                     event?: SdkStreamEvent;
                 };
                 if (!parsed.event || typeof parsed.event.type !== "string") continue;
+                const replaceFileSearchOutput = parsed.replaceFileSearchOutput === true;
+                if (
+                    parsed.event.type === "item.upsert" &&
+                    parsed.event.item.kind === "file_search"
+                ) {
+                    appendedFileSearchIds.delete(parsed.event.item.id);
+                } else if (
+                    parsed.event.type === "item.delta" &&
+                    parsed.event.field === "output" &&
+                    !replaceFileSearchOutput
+                ) {
+                    const existing = session.itemsById.get(parsed.event.itemId);
+                    if (existing?.kind === "file_search") {
+                        appendedFileSearchIds.add(parsed.event.itemId);
+                    }
+                }
                 this.applyEventToState(
                     session,
                     parsed.event,
                     parsed.timestamp ?? new Date().toISOString(),
                     true,
+                    replaceFileSearchOutput,
                 );
             } catch {
                 continue;
             }
         }
-        // Any turn left running before interruption is marked interrupted on restore.
+        // Populate bounded match previews on `file_search` cards that either received append-only
+        // streaming checkpoints before an abrupt restart OR lost their `matches` preview when log
+        // compaction synthesized a metadata-only checkpoint for retained split output chunks.
+        for (const [itemId, rawOutput] of session.fileSearchFullOutputByItemId.entries()) {
+            const item = session.itemsById.get(itemId);
+            if (item?.kind !== "file_search" || !rawOutput) continue;
+            const isAppended = appendedFileSearchIds.has(itemId);
+            const missingPreview = item.matches === undefined || item.matches.length === 0;
+            if (!isAppended && !missingPreview) continue;
+            const parsed = parseStructuredSearchOutputText(rawOutput, 200);
+            if (parsed.matches && parsed.matches.length > 0) {
+                item.matches = parsed.matches;
+                item.totalMatches = isAppended
+                    ? parsed.totalMatches
+                    : (item.totalMatches ?? parsed.totalMatches);
+            }
+        }
+        // Any turn left running before interruption is marked interrupted on restore. For ACP
+        // sessions (which do not reconcile pre-resume tool calls or abandoned plan reviews after
+        // restart), settle still-running cards to `failed` and abandoned plan reviews to `rejected`
+        // while leaving unresolved Claude background commands open for post-resume reconciliation.
+        const isAcpSession =
+            session.agentType === "opencode" ||
+            session.agentType === "kimi" ||
+            session.agentType === "antigravity";
+        const interruptedTurnIds: string[] = [];
+        const turnStatusById = new Map<string, string>();
         for (const turn of session.turns) {
             if (turn.status === "running") {
                 turn.status = "interrupted";
+                interruptedTurnIds.push(turn.turnId);
+            }
+            turnStatusById.set(turn.turnId, turn.status);
+        }
+        const abandonedPlanRequestTurnIds = new Set<string>();
+        for (const req of session.pendingRequests.values()) {
+            if (
+                (req.kind === "approval" && req.requestKind === "plan") ||
+                (session.agentType === "kimi" && req.kind === "user_input")
+            ) {
+                abandonedPlanRequestTurnIds.add(req.turnId);
             }
         }
         for (const item of session.items) {
             if ("streaming" in item && item.streaming) {
                 item.streaming = false;
             }
+            if (isAcpSession && "status" in item && item.status === "running") {
+                item.status = "failed";
+            }
+            if (
+                isAcpSession &&
+                item.kind === "proposed_plan" &&
+                item.status === "proposed" &&
+                (abandonedPlanRequestTurnIds.has(item.turnId) ||
+                    (session.agentType === "kimi" &&
+                        turnStatusById.get(item.turnId) !== "completed"))
+            ) {
+                item.status = "rejected";
+            }
         }
         session.activeTurnId = null;
         session.pendingRequests.clear();
         session.status = "idle";
+        return interruptedTurnIds;
     }
 
     private flushUnpersistedDeltas(session: LiveSdkSession, timestamp: string): void {
@@ -1195,6 +1310,7 @@ export class SdkSessionManager {
         session: LiveSdkSession,
         event: Extract<SdkStreamEvent, { type: "item.delta" }>,
         timestamp: string,
+        replaceFileSearchOutput = false,
     ): SdkTurnItem {
         let item = session.itemsById.get(event.itemId);
         if (!item) {
@@ -1209,6 +1325,29 @@ export class SdkSessionManager {
             session.itemsById.set(item.id, item);
             return item;
         }
+        if (item.kind === "file_search" && event.field === "output") {
+            let prev = session.fileSearchFullOutputByItemId.get(item.id);
+            if (replaceFileSearchOutput) {
+                session.fileSearchFullOutputByItemId.set(item.id, (prev ?? "") + event.delta);
+                session.fileSearchAwaitingAppendNewline.add(item.id);
+                return item;
+            }
+            if (prev === undefined) {
+                const existingFormatted = formatFileSearchMatchesOutput(item.matches);
+                prev =
+                    existingFormatted.length > 0 &&
+                    !existingFormatted.endsWith("\n") &&
+                    !event.delta.startsWith("\n")
+                        ? `${existingFormatted}\n`
+                        : existingFormatted;
+            } else if (session.fileSearchAwaitingAppendNewline.delete(item.id)) {
+                if (prev.length > 0 && !prev.endsWith("\n") && !event.delta.startsWith("\n")) {
+                    prev = `${prev}\n`;
+                }
+            }
+            session.fileSearchFullOutputByItemId.set(item.id, prev + event.delta);
+            return item;
+        }
         appendItemFieldDelta(item, event.field, event.delta);
         return item;
     }
@@ -1218,6 +1357,7 @@ export class SdkSessionManager {
         event: SdkStreamEvent,
         timestamp: string,
         replaying: boolean,
+        replaceFileSearchOutput = false,
     ): void {
         switch (event.type) {
             case "turn.started": {
@@ -1277,6 +1417,10 @@ export class SdkSessionManager {
                     session.items.push(copy);
                 }
                 session.itemsById.set(copy.id, copy);
+                if (copy.kind === "file_search") {
+                    session.fileSearchFullOutputByItemId.delete(copy.id);
+                    session.fileSearchAwaitingAppendNewline.delete(copy.id);
+                }
                 for (const key of [...session.unpersistedDeltas.keys()]) {
                     if (key.startsWith(`${copy.id}::`)) {
                         session.unpersistedDeltas.delete(key);
@@ -1285,7 +1429,7 @@ export class SdkSessionManager {
                 break;
             }
             case "item.delta": {
-                this.applyDeltaToState(session, event, timestamp);
+                this.applyDeltaToState(session, event, timestamp, replaceFileSearchOutput);
                 break;
             }
             case "request.opened": {
@@ -1341,7 +1485,7 @@ export class SdkSessionManager {
 
     private splitOversizedUpsertForPersist(
         event: Extract<SdkStreamEvent, { type: "item.upsert" }>,
-    ): SdkStreamEvent[] | null {
+    ): Array<{ event: SdkStreamEvent; replaceFileSearchOutput?: boolean }> | null {
         const item = event.item;
         let field: SdkItemDeltaField | null = null;
         let value: string | undefined;
@@ -1385,6 +1529,27 @@ export class SdkSessionManager {
                 value = item.markdown;
                 strippedItem = { ...item, markdown: "" };
                 break;
+            case "file_search": {
+                const fullOutput = formatFileSearchMatchesOutput(item.matches);
+                if (fullOutput.length === 0) return null;
+                const previewItem = fitItemToBudget(item, SDK_MAX_LIVE_EVENT_BYTES);
+                const chunks = splitUtf8Chunks(fullOutput, 1024 * 1024);
+                const records: Array<{ event: SdkStreamEvent; replaceFileSearchOutput?: boolean }> =
+                    [{ event: { type: "item.upsert", item: previewItem } }];
+                for (const chunk of chunks) {
+                    records.push({
+                        event: {
+                            type: "item.delta",
+                            turnId: item.turnId,
+                            itemId: item.id,
+                            field: "output",
+                            delta: chunk,
+                        },
+                        replaceFileSearchOutput: true,
+                    });
+                }
+                return records;
+            }
             default:
                 return null;
         }
@@ -1394,17 +1559,21 @@ export class SdkSessionManager {
             return null;
         }
         const chunks = splitUtf8Chunks(value, persistChunkCap);
-        const events: SdkStreamEvent[] = [{ type: "item.upsert", item: strippedItem }];
+        const records: Array<{ event: SdkStreamEvent; replaceFileSearchOutput?: boolean }> = [
+            { event: { type: "item.upsert", item: strippedItem } },
+        ];
         for (const chunk of chunks) {
-            events.push({
-                type: "item.delta",
-                turnId: item.turnId,
-                itemId: item.id,
-                field,
-                delta: chunk,
+            records.push({
+                event: {
+                    type: "item.delta",
+                    turnId: item.turnId,
+                    itemId: item.id,
+                    field,
+                    delta: chunk,
+                },
             });
         }
-        return events;
+        return records;
     }
 
     private enqueuePersistRecord(
@@ -1420,28 +1589,40 @@ export class SdkSessionManager {
         } else {
             // Preserve large item detail fields and streamed deltas across resume by
             // chunking them into <= 1 MiB delta records instead of truncating them to live preview limits.
-            const split =
+            const split: Array<{
+                event: SdkStreamEvent;
+                replaceFileSearchOutput?: boolean;
+            }> | null =
                 event.type === "item.upsert"
                     ? this.splitOversizedUpsertForPersist(event)
                     : event.type === "item.delta"
-                      ? splitUtf8Chunks(event.delta, 1024 * 1024).map((chunk): SdkStreamEvent => ({
-                            type: "item.delta",
-                            turnId: event.turnId,
-                            itemId: event.itemId,
-                            field: event.field,
-                            delta: chunk,
+                      ? splitUtf8Chunks(event.delta, 1024 * 1024).map((chunk) => ({
+                            event: {
+                                type: "item.delta" as const,
+                                turnId: event.turnId,
+                                itemId: event.itemId,
+                                field: event.field,
+                                delta: chunk,
+                            },
                         }))
                       : null;
             if (split) {
                 lines = split.map((part) => {
-                    const partLine = JSON.stringify({ v: 1, timestamp, event: part });
+                    const partRecord: PersistedSdkRecord = {
+                        v: 1,
+                        timestamp,
+                        event: part.event,
+                        ...(part.replaceFileSearchOutput ? { replaceFileSearchOutput: true } : {}),
+                    };
+                    const partLine = JSON.stringify(partRecord);
                     if (Buffer.byteLength(partLine, "utf-8") <= SDK_MAX_PERSIST_RECORD_BYTES) {
                         return partLine;
                     }
                     return JSON.stringify({
                         v: 1,
                         timestamp,
-                        event: budgetStreamEvent(part, SDK_MAX_PERSIST_RECORD_BYTES - 256),
+                        event: budgetStreamEvent(part.event, SDK_MAX_PERSIST_RECORD_BYTES - 256),
+                        ...(part.replaceFileSearchOutput ? { replaceFileSearchOutput: true } : {}),
                     });
                 });
             } else {
@@ -1918,7 +2099,11 @@ export class SdkSessionManager {
         if (!item) {
             throw new Error(`SDK item not found: ${itemId}`);
         }
-        const value = getItemFieldValue(item, field);
+        const value =
+            item.kind === "file_search" && field === "output"
+                ? (session.fileSearchFullOutputByItemId.get(item.id) ??
+                  getItemFieldValue(item, field))
+                : getItemFieldValue(item, field);
         if (value === undefined) {
             throw new Error(`Field "${field}" is not available on item kind "${item.kind}"`);
         }

@@ -1,10 +1,29 @@
 import type {
     AgentLaunchOptions,
     SdkAgentType,
+    SdkSessionConfig,
     SdkSessionRespondRequestPayload,
     SdkSessionSetConfigPayload,
     SdkStreamEvent,
+    SdkUsageTotals,
 } from "@taskflow/shared";
+
+export type SdkResumedProposedPlan =
+    | {
+          kind?: "proposed_plan";
+          planId: string;
+          itemId: string;
+          turnId: string;
+          createdAt: string;
+          markdown: string;
+      }
+    | {
+          kind: "todo_list";
+          planId: string;
+          itemId: string;
+          turnId: string;
+          createdAt: string;
+      };
 
 export interface SdkDriverStartContext {
     sessionId: string;
@@ -23,6 +42,31 @@ export interface SdkDriverStartContext {
      * turn (e.g. Codex) may recover from a missing native rollout by starting a fresh thread.
      */
     resumeHasPriorTurns?: boolean;
+    /**
+     * When resuming an existing SDK session, indicates whether Taskflow's persisted
+     * `.sdk.jsonl` transcript contains at least one prior non-slash `user_message`
+     * sent to the model. Drivers that rely on a first-prompt `<taskflow-context>`
+     * fallback keep the fallback armed when this is `false` (e.g. slash-only history).
+     */
+    resumeHasPriorModelPrompt?: boolean;
+    /**
+     * When resuming an existing SDK session, the last effective `SdkSessionConfig`
+     * observed in `.sdk.jsonl` so drivers restore mid-session policy/mode/model overrides
+     * rather than silently reverting to initial launch options.
+     */
+    resumeConfig?: SdkSessionConfig;
+    /**
+     * When resuming an existing SDK session, the last cumulative `SdkUsageTotals`
+     * observed in `.sdk.jsonl` so drivers seed their session-usage accumulator rather
+     * than resetting session token totals to zero on resumed turns.
+     */
+    resumeUsage?: SdkUsageTotals;
+    /**
+     * When resuming an existing SDK session, open (`status: "proposed"`) plan items
+     * recovered from retained `.sdk.jsonl` records so subsequent protocol withdrawal
+     * notifications (e.g. ACP v2 `plan_removed`) update the existing card in place.
+     */
+    resumeProposedPlans?: SdkResumedProposedPlan[];
     initialNativeSessionId?: string;
     /** Aborted when owner removal or shutdown cancels startup before `start()` resolves. */
     signal?: AbortSignal;

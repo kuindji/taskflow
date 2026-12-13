@@ -1,0 +1,18 @@
+Changes required: the OpenCode driver does not preserve the approval guarantees for delegated actions or Plan mode. Backend type checking passed, but the focused test suite could not run because its preload requires temporary-directory writes that the read-only sandbox blocks.
+
+Full review comments:
+
+- [P1] Enforce ACP approvals for OpenCode subagents — /Users/kuindji/Projects/taskflow/.worktrees/mobile-companion-app-plan/packages/backend/src/services/sdk/acp-driver.ts:614-624
+  OpenCode 2.0.29 evaluates a delegated tool call against the selected subagent’s permissions, not the parent’s. Taskflow forces confirmation for `build` and `plan`, but leaves subagent-specific rules intact. If a project defines a subagent with native shell or edit grants, its actions can run without Taskflow confirmation even in a manual SDK session. Apply the confirmation policy to delegated agents too, or disable delegation when that policy cannot be enforced. [ACP permission contract](docs/superpowers/specs/2026-12-11-mobile-companion-design.md#L179-L180)
+
+- [P1] Preserve OpenCode Plan mode’s read-only restrictions — /Users/kuindji/Projects/taskflow/.worktrees/mobile-companion-app-plan/packages/backend/src/services/sdk/acp-driver.ts:622-624
+  OpenCode 2.0.29’s built-in Plan agent denies edits outside its plan directory, but this per-agent `edit: "ask"` rule overrides that denial. If a user switches an OpenCode SDK session with workspace auto-approval enabled to Plan, Taskflow can automatically approve repository edits that OpenCode would otherwise deny. Preserve the native denial for non-plan files rather than applying the Build permission table to Plan. [OpenCode Plan fixture](packages/backend/src/services/sdk/__tests__/fixtures/acp-agents.json#L120-L124)
+
+- [P2] Retry Taskflow context after a cancelled first prompt — /Users/kuindji/Projects/taskflow/.worktrees/mobile-companion-app-plan/packages/backend/src/services/sdk/acp-driver.ts:2097-2105
+  Kimi 0.29.2 can return `stopReason: "cancelled"` before submitting the prompt to the model. This branch still marks the context as injected, and `hasPriorNonSlashUserPrompt` also counts the persisted interrupted turn as accepted. A fake-peer check reproduced the next prompt going out without Taskflow context. Keep the fallback armed when an interrupted turn has no evidence that it reached the model, both live and after resume. [First-prompt context contract](docs/superpowers/plans/2026-12-11-mobile-companion/04-driver-acp.md#L29-L31)
+
+- [P2] Publish shared OpenCode instruction files atomically — /Users/kuindji/Projects/taskflow/.worktrees/mobile-companion-app-plan/packages/backend/src/services/internal-agent-skill.ts:237-240
+  OpenCode sessions with identical instructions share the same content-hashed file. Starting a second session truncates that file before rewriting it, so an already-running session that reads it for a prompt during the write can receive empty or partial instructions. Reuse `writeFileAtomic`, which the CLI launch path already uses for instruction files.
+
+- [P2] Keep OpenCode context usage separate from input tokens — /Users/kuindji/Projects/taskflow/.worktrees/mobile-companion-app-plan/packages/backend/src/services/sdk/acp-protocol.ts:830-834
+  OpenCode 2.0.29’s `usage_update.used` is context occupancy: it includes output, reasoning, and cache tokens as well as input. Treating it as `inputTokens` gives subscribers an inflated input count, and if `session/prompt` omits exact usage, the driver persists that count on the completed turn. Preserve the cost from `usage_update`, but populate input tokens only from fields that actually report input.

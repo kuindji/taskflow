@@ -1,0 +1,12 @@
+Manual approvals can omit a newly discovered target, and ACP v2 can leave finished turns running or show patches under the wrong file. Backend typechecking and 74 focused tests passed, but those tests did not cover these outcomes.
+
+Full review comments:
+
+- [P1] Show every current target before asking for approval — /Users/kuindji/Projects/taskflow/.worktrees/mobile-companion-app-plan/packages/backend/src/services/sdk/acp-driver.ts:1801-1804
+  If an ACP peer streams an out-of-workspace target while Taskflow is checking the original targets, the guard correctly falls back to manual approval, but the approval prompt still uses the original `normalized.detail` and `normalized.filePath`. It can show only the in-workspace file while asking the user to authorize an operation that also touches an outside file. Build the prompt from the latest target set and explicitly indicate when that set is unknown, so the user can make the confirmation required by the [ACP approval contract](docs/superpowers/plans/2026-12-11-mobile-companion/04-driver-acp.md#L44-L46).
+
+- [P2] Complete ACP v2 turns when the idle update arrives — /Users/kuindji/Projects/taskflow/.worktrees/mobile-companion-app-plan/packages/backend/src/services/sdk/acp-driver.ts:2597-2599
+  When an ACP v2 peer sends terminal `idle` before acknowledging `session/prompt`, the driver records the update but cannot emit `turn.completed` until the prompt RPC resolves. I reproduced this with a delayed acknowledgment: the turn was still running after `idle` and completed only after the ack. The prompt RPC has no timeout, so a missing ack also blocks queued prompts indefinitely. Use `idle` to settle v2 turns as specified in the [ACP turn contract](docs/superpowers/plans/2026-12-11-mobile-companion/04-driver-acp.md#L40-L43).
+
+- [P2] Keep aggregate patches out of individual file diffs — /Users/kuindji/Projects/taskflow/.worktrees/mobile-companion-app-plan/packages/backend/src/services/sdk/acp-protocol.ts:655-661
+  When an ACP v2 diff supplies one patch for multiple `changes`, the decoder attaches the entire patch to the first file and leaves later files without a diff. I verified that a two-file update emits both files' hunks under the first path and none under the second, so per-file detail returns the wrong content. Split the patch by file, or display it once as a separate aggregate rather than attributing it to the first file.
