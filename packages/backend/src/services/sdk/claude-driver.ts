@@ -2042,6 +2042,8 @@ export class ClaudeSdkDriver implements SdkSessionDriver {
                     requestKind: "plan",
                     title: callbackOptions.title ?? "Approve implementation plan",
                     ...(planMarkdown ? { detail: planMarkdown } : {}),
+                    planItemId,
+                    supportsFeedback: true,
                     createdAt,
                     options,
                 };
@@ -2112,6 +2114,7 @@ export class ClaudeSdkDriver implements SdkSessionDriver {
                 ...(classified.detail ? { detail: classified.detail } : {}),
                 ...(classified.command ? { command: classified.command } : {}),
                 ...(classified.filePath ? { filePath: classified.filePath } : {}),
+                supportsFeedback: true,
                 createdAt,
                 options: approvalOptions,
             };

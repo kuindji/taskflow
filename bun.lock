@@ -42,6 +42,31 @@
         "yaml": "^2.8.2",
       },
     },
+    "packages/session-ui": {
+      "name": "@taskflow/session-ui",
+      "version": "0.1.0",
+      "dependencies": {
+        "@taskflow/shared": "workspace:*",
+        "clsx": "^2.1.1",
+        "katex": "^0.16.11",
+        "radix-ui": "^1.4.3",
+        "react": "^19.0.0",
+        "react-dom": "^19.0.0",
+        "react-markdown": "^10.1.0",
+        "react-syntax-highlighter": "^16.1.1",
+        "rehype-katex": "^7.0.1",
+        "remark-gfm": "^4.0.1",
+        "remark-math": "^6.0.0",
+        "tailwind-merge": "^3.5.0",
+        "zustand": "^5.0.0",
+      },
+      "devDependencies": {
+        "@types/react": "^19.0.0",
+        "@types/react-dom": "^19.0.0",
+        "@types/react-syntax-highlighter": "^15.5.13",
+        "typescript": "^5.7.0",
+      },
+    },
     "packages/shared": {
       "name": "@taskflow/shared",
       "version": "0.1.0",
@@ -652,6 +677,8 @@
     "@tailwindcss/vite": ["@tailwindcss/vite@4.2.1", "", { "dependencies": { "@tailwindcss/node": "4.2.1", "@tailwindcss/oxide": "4.2.1", "tailwindcss": "4.2.1" }, "peerDependencies": { "vite": "^5.2.0 || ^6 || ^7" } }, "sha512-TBf2sJjYeb28jD2U/OhwdW0bbOsxkWPwQ7SrqGf9sVcoYwZj7rkXljroBO9wKBut9XnmQLXanuDUeqQK0lGg/w=="],
 
     "@taskflow/backend": ["@taskflow/backend@workspace:packages/backend"],
+
+    "@taskflow/session-ui": ["@taskflow/session-ui@workspace:packages/session-ui"],
 
     "@taskflow/shared": ["@taskflow/shared@workspace:packages/shared"],
 

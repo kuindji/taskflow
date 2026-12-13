@@ -407,6 +407,9 @@ export function parseAcpElicitationForm(
         const field = fields.get(id);
         const kind = field?.kind;
         const allowFreeText = kind === "text" || kind === "number" || companions.has(id);
+        const allowEmpty =
+            (field?.kind === "text" && field.allowsEmpty) ||
+            (field?.kind === "multiChoice" && field.minItems === 0);
         questions.push({
             id,
             header: nonEmptyTrimmed(property.title) ?? `Question ${questions.length + 1}`,
@@ -414,6 +417,8 @@ export function parseAcpElicitationForm(
             ...(options.length > 0 ? { options } : {}),
             ...(kind === "multiChoice" ? { multiSelect: true } : { multiSelect: false }),
             allowFreeText,
+            required: required.has(id),
+            ...(allowEmpty ? { allowEmpty: true } : {}),
         });
     }
 

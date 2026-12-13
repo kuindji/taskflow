@@ -1,0 +1,1363 @@
+import { create } from "zustand";
+import {
+    MSG,
+    type SdkAgentType,
+    type SdkItemDeltaField,
+    type SdkPendingRequest,
+    type SdkSessionConfig,
+    type SdkSessionHistoryPagePayload,
+    type SdkSessionHistoryPageResponse,
+    type SdkSessionInterruptPayload,
+    type SdkSessionItemDetailPayload,
+    type SdkSessionItemDetailResponse,
+    type SdkSessionPromptPayload,
+    type SdkSessionRespondRequestPayload,
+    type SdkSessionResyncEvent,
+    type SdkSessionSetConfigPayload,
+    type SdkSessionSnapshot,
+    type SdkSessionSubscribePayload,
+    type SdkSessionSubscribeResponse,
+    type SdkSessionUnsubscribePayload,
+    type SdkStreamEnvelope,
+    type SdkStreamEvent,
+    type SdkTurnItem,
+    type SdkTurnStatus,
+    type WsEvent,
+} from "@taskflow/shared";
+import type { SdkSessionMeta, SdkTransport } from "../types";
+
+export const SDK_ITEM_DETAIL_CHUNK_LIMIT = 128 * 1024;
+
+export type SdkConnectionState = "loading" | "ready" | "error";
+
+export interface SdkSessionState {
+    backendId: string;
+    sessionId: string;
+    connectionState: SdkConnectionState;
+    error?: string;
+    generation: string | null;
+    snapshotEpoch: number;
+    lastSequence: number;
+    hasMoreHistory: boolean;
+    historyCursor?: string;
+    loadingHistory: boolean;
+    snapshotMeta: SdkSessionMeta;
+    itemOrder: string[];
+    itemsById: Record<string, SdkTurnItem>;
+    itemDetailLoading: Record<string, boolean>;
+    fileSearchFullOutputByItemId: Record<string, string>;
+    fileSearchStreamOutputByItemId: Record<string, string>;
+    pendingRequests: SdkPendingRequest[];
+}
+
+export interface SdkSubscribeOptions {
+    agentType?: SdkAgentType;
+}
+
+export interface SdkSessionStoreState {
+    sessions: Record<string, SdkSessionState>;
+    draftsBySession: Record<string, string>;
+    draftRevisionsBySession: Record<string, number>;
+    setDraft: (key: string, text: string) => void;
+    clearDraftIfRevision: (key: string, expectedRevision: number) => void;
+    subscribe: (
+        backendId: string,
+        sessionId: string,
+        transport: SdkTransport,
+        options?: SdkSubscribeOptions,
+    ) => Promise<void>;
+    unsubscribe: (key: string, transport?: SdkTransport, sessionId?: string) => void;
+    clearBackend: (backendId: string) => void;
+    loadOlderHistory: (key: string, transport: SdkTransport, sessionId: string) => Promise<void>;
+    sendPrompt: (transport: SdkTransport, sessionId: string, text: string) => Promise<void>;
+    interrupt: (transport: SdkTransport, sessionId: string, force?: boolean) => Promise<void>;
+    respondRequest: (
+        transport: SdkTransport,
+        payload: SdkSessionRespondRequestPayload,
+    ) => Promise<void>;
+    setConfig: (transport: SdkTransport, payload: SdkSessionSetConfigPayload) => Promise<void>;
+    loadItemDetail: (
+        key: string,
+        transport: SdkTransport,
+        sessionId: string,
+        itemId: string,
+        field: SdkItemDeltaField,
+    ) => Promise<void>;
+}
+
+interface SessionRuntime {
+    key: string;
+    backendId: string;
+    sessionId: string;
+    transport: SdkTransport;
+    syncing: boolean;
+    syncEpoch: number;
+    pendingBuffer: SdkStreamEnvelope[];
+    disposed: boolean;
+    inFlightSubscribe?: Promise<void>;
+    unsubscribeEvents: () => void;
+    unsubscribeReconnect?: () => void;
+}
+
+const runtimes = new Map<string, SessionRuntime>();
+let nextDetailLoadToken = 0;
+const activeDetailLoadTokens = new Map<string, number>();
+
+export function makeSdkSessionKey(backendId: string, sessionId: string): string {
+    return `${backendId}:${sessionId}`;
+}
+
+function makeDetailTokenKey(sessionKey: string, loadKey: string): string {
+    return `${sessionKey}\u0000${loadKey}`;
+}
+
+function makeDetailLoadingKey(itemId: string, field: SdkItemDeltaField): string {
+    return `${itemId}:${field}`;
+}
+
+function omitRecordKey<T>(record: Record<string, T>, keyToOmit: string): Record<string, T> {
+    const next: Record<string, T> = {};
+    for (const [k, v] of Object.entries(record)) {
+        if (k !== keyToOmit) {
+            next[k] = v;
+        }
+    }
+    return next;
+}
+
+function deriveTurnStatus(snapshot: SdkSessionSnapshot): SdkTurnStatus | null {
+    if (snapshot.activeTurnId) return "running";
+    const lastTurn = snapshot.turns[snapshot.turns.length - 1];
+    return lastTurn ? lastTurn.status : null;
+}
+
+function isItemActivelyStreaming(item: SdkTurnItem): boolean {
+    if (
+        item.kind === "assistant_message" ||
+        item.kind === "reasoning" ||
+        item.kind === "proposed_plan"
+    ) {
+        return item.streaming;
+    }
+    if (
+        item.kind === "command_execution" ||
+        item.kind === "file_change" ||
+        item.kind === "file_read" ||
+        item.kind === "file_search" ||
+        item.kind === "tool_call"
+    ) {
+        return item.status === "running";
+    }
+    return false;
+}
+
+function buildSnapshotMeta(snapshot: SdkSessionSnapshot, agentType?: SdkAgentType): SdkSessionMeta {
+    const config = snapshot.config;
+    const lastTurn = snapshot.turns[snapshot.turns.length - 1];
+    const derivedError =
+        snapshot.error ?? (lastTurn?.status === "failed" ? lastTurn.error : undefined);
+    return {
+        agentType,
+        state: snapshot.status,
+        turnStatus: deriveTurnStatus(snapshot),
+        activeTurnId: snapshot.activeTurnId,
+        model: config?.model,
+        effort: config?.effort,
+        permissionMode: config?.permissionMode,
+        approvalPolicy: config?.approvalPolicy,
+        sandbox: config?.sandbox,
+        mode: config?.mode,
+        config,
+        usage: snapshot.usage,
+        error: derivedError,
+    };
+}
+
+function createInitialSessionState(
+    backendId: string,
+    sessionId: string,
+    agentType?: SdkAgentType,
+): SdkSessionState {
+    return {
+        backendId,
+        sessionId,
+        connectionState: "loading",
+        generation: null,
+        snapshotEpoch: 0,
+        lastSequence: 0,
+        hasMoreHistory: false,
+        loadingHistory: false,
+        snapshotMeta: {
+            agentType,
+            state: "initializing",
+            turnStatus: null,
+            activeTurnId: null,
+        },
+        itemOrder: [],
+        itemsById: {},
+        itemDetailLoading: {},
+        fileSearchFullOutputByItemId: {},
+        fileSearchStreamOutputByItemId: {},
+        pendingRequests: [],
+    };
+}
+
+function applySnapshotToState(
+    prev: SdkSessionState | undefined,
+    backendId: string,
+    snapshot: SdkSessionSnapshot,
+    agentType?: SdkAgentType,
+): SdkSessionState {
+    const itemOrder: string[] = [];
+    const itemsById: Record<string, SdkTurnItem> = {};
+    for (const item of snapshot.items) {
+        if (!(item.id in itemsById)) {
+            itemOrder.push(item.id);
+        }
+        itemsById[item.id] = item;
+    }
+
+    return {
+        backendId,
+        sessionId: snapshot.sessionId,
+        connectionState: "ready",
+        error: undefined,
+        generation: snapshot.generation,
+        snapshotEpoch: (prev?.snapshotEpoch ?? 0) + 1,
+        lastSequence: snapshot.lastSequence,
+        hasMoreHistory: snapshot.hasMoreHistory,
+        historyCursor: snapshot.historyCursor,
+        loadingHistory: false,
+        snapshotMeta: buildSnapshotMeta(snapshot, agentType ?? prev?.snapshotMeta.agentType),
+        itemOrder,
+        itemsById,
+        itemDetailLoading: {},
+        fileSearchFullOutputByItemId: {},
+        fileSearchStreamOutputByItemId: {},
+        pendingRequests: [...snapshot.pendingRequests],
+    };
+}
+
+function createPlaceholderItemForDelta(
+    turnId: string,
+    itemId: string,
+    field: SdkItemDeltaField,
+    delta: string,
+    timestamp: string,
+): SdkTurnItem {
+    switch (field) {
+        case "text":
+            return {
+                id: itemId,
+                turnId,
+                createdAt: timestamp,
+                kind: "assistant_message",
+                text: delta,
+                streaming: true,
+            };
+        case "output":
+            return {
+                id: itemId,
+                turnId,
+                createdAt: timestamp,
+                kind: "command_execution",
+                command: "",
+                status: "running",
+                output: delta,
+            };
+        case "diff":
+            return {
+                id: itemId,
+                turnId,
+                createdAt: timestamp,
+                kind: "file_change",
+                path: "",
+                operation: "edit",
+                diff: delta,
+                status: "running",
+            };
+        case "content":
+            return {
+                id: itemId,
+                turnId,
+                createdAt: timestamp,
+                kind: "file_read",
+                path: "",
+                content: delta,
+                status: "running",
+            };
+        case "markdown":
+            return {
+                id: itemId,
+                turnId,
+                createdAt: timestamp,
+                kind: "proposed_plan",
+                markdown: delta,
+                streaming: true,
+                status: "proposed",
+            };
+    }
+}
+
+function appendDeltaToItem(
+    item: SdkTurnItem,
+    field: SdkItemDeltaField,
+    delta: string,
+): SdkTurnItem {
+    // Never splice live deltas directly onto a prefix that was already truncated by a
+    // snapshot/upsert budget; the delta starts after the backend's full value, so appending
+    // here would join text across a missing region. Keep the truncated prefix intact until
+    // the full field is loaded via SDK_SESSION_ITEM_DETAIL.
+    switch (field) {
+        case "text":
+            if (
+                item.kind === "user_message" ||
+                item.kind === "assistant_message" ||
+                item.kind === "reasoning"
+            ) {
+                if (item.textTruncated) return item;
+                return { ...item, text: item.text + delta };
+            }
+            return item;
+        case "output":
+            if (item.kind === "command_execution") {
+                if (item.outputTruncated) return item;
+                return { ...item, output: item.output + delta };
+            }
+            if (item.kind === "tool_call") {
+                if (item.outputTruncated) return item;
+                return { ...item, output: (item.output ?? "") + delta };
+            }
+            return item;
+        case "diff":
+            if (item.kind === "file_change") {
+                if (item.diffTruncated) return item;
+                return { ...item, diff: (item.diff ?? "") + delta };
+            }
+            return item;
+        case "content":
+            if (item.kind === "file_read") {
+                if (item.contentTruncated) return item;
+                return { ...item, content: (item.content ?? "") + delta };
+            }
+            return item;
+        case "markdown":
+            if (item.kind === "proposed_plan") {
+                if (item.markdownTruncated) return item;
+                return { ...item, markdown: item.markdown + delta };
+            }
+            return item;
+    }
+}
+
+function patchFullFieldOnItem(
+    item: SdkTurnItem,
+    field: SdkItemDeltaField,
+    fullValue: string,
+): SdkTurnItem {
+    switch (field) {
+        case "text":
+            if (
+                item.kind === "user_message" ||
+                item.kind === "assistant_message" ||
+                item.kind === "reasoning"
+            ) {
+                return { ...item, text: fullValue, textTruncated: false };
+            }
+            return item;
+        case "output":
+            if (item.kind === "command_execution" || item.kind === "tool_call") {
+                return { ...item, output: fullValue, outputTruncated: false };
+            }
+            return item;
+        case "diff":
+            if (item.kind === "file_change") {
+                return { ...item, diff: fullValue, diffTruncated: false };
+            }
+            return item;
+        case "content":
+            if (item.kind === "file_read") {
+                return { ...item, content: fullValue, contentTruncated: false };
+            }
+            return item;
+        case "markdown":
+            if (item.kind === "proposed_plan") {
+                return { ...item, markdown: fullValue, markdownTruncated: false };
+            }
+            return item;
+    }
+}
+
+function pruneClearedConfig(config: SdkSessionConfig): SdkSessionConfig {
+    const cleaned: SdkSessionConfig = {};
+    if (config.model !== undefined && config.model !== "") cleaned.model = config.model;
+    if (config.effort !== undefined && config.effort !== "") cleaned.effort = config.effort;
+    if (config.permissionMode !== undefined && config.permissionMode !== "") {
+        cleaned.permissionMode = config.permissionMode;
+    }
+    if (config.approvalPolicy !== undefined && config.approvalPolicy !== "") {
+        cleaned.approvalPolicy = config.approvalPolicy;
+    }
+    if (config.sandbox !== undefined && config.sandbox !== "") cleaned.sandbox = config.sandbox;
+    if (config.mode !== undefined && config.mode !== "") cleaned.mode = config.mode;
+    if (config.options !== undefined) cleaned.options = config.options;
+    return cleaned;
+}
+
+function mergeConfigIntoMeta(meta: SdkSessionMeta, config: SdkSessionConfig): SdkSessionMeta {
+    const mergedConfig = pruneClearedConfig({
+        ...meta.config,
+        ...config,
+    });
+    return {
+        ...meta,
+        config: mergedConfig,
+        model: mergedConfig.model,
+        effort: mergedConfig.effort,
+        permissionMode: mergedConfig.permissionMode,
+        approvalPolicy: mergedConfig.approvalPolicy,
+        sandbox: mergedConfig.sandbox,
+        mode: mergedConfig.mode,
+    };
+}
+
+function applyStreamEvent(
+    state: SdkSessionState,
+    event: SdkStreamEvent,
+    sequence: number,
+    timestamp: string,
+): SdkSessionState {
+    switch (event.type) {
+        case "turn.started":
+            return {
+                ...state,
+                lastSequence: sequence,
+                snapshotMeta: {
+                    ...state.snapshotMeta,
+                    activeTurnId: event.turnId,
+                    turnStatus: "running",
+                    state: "working",
+                    error: undefined,
+                },
+            };
+        case "turn.completed": {
+            const nextActiveTurnId =
+                state.snapshotMeta.activeTurnId === event.turnId
+                    ? null
+                    : state.snapshotMeta.activeTurnId;
+            const nextStatus =
+                event.status === "failed"
+                    ? "error"
+                    : state.pendingRequests.length > 0
+                      ? "attention"
+                      : nextActiveTurnId !== null
+                        ? "working"
+                        : "idle";
+            return {
+                ...state,
+                lastSequence: sequence,
+                snapshotMeta: {
+                    ...state.snapshotMeta,
+                    state: nextStatus,
+                    activeTurnId: nextActiveTurnId,
+                    turnStatus: event.status,
+                    usage: event.usage ? { ...event.usage } : state.snapshotMeta.usage,
+                    error: event.error ?? state.snapshotMeta.error,
+                },
+            };
+        }
+        case "item.upsert": {
+            const exists = event.item.id in state.itemsById;
+            const nextFileSearchOutput =
+                event.item.id in state.fileSearchFullOutputByItemId
+                    ? omitRecordKey(state.fileSearchFullOutputByItemId, event.item.id)
+                    : state.fileSearchFullOutputByItemId;
+            const nextFileSearchStream =
+                event.item.id in state.fileSearchStreamOutputByItemId
+                    ? omitRecordKey(state.fileSearchStreamOutputByItemId, event.item.id)
+                    : state.fileSearchStreamOutputByItemId;
+            return {
+                ...state,
+                lastSequence: sequence,
+                itemOrder: exists ? state.itemOrder : [...state.itemOrder, event.item.id],
+                itemsById: {
+                    ...state.itemsById,
+                    [event.item.id]: event.item,
+                },
+                fileSearchFullOutputByItemId: nextFileSearchOutput,
+                fileSearchStreamOutputByItemId: nextFileSearchStream,
+            };
+        }
+        case "item.delta": {
+            const existing = state.itemsById[event.itemId];
+            if (existing) {
+                if (existing.kind === "file_search" && event.field === "output") {
+                    if (existing.outputTruncated) {
+                        return {
+                            ...state,
+                            lastSequence: sequence,
+                        };
+                    }
+                    const prevStream = state.fileSearchStreamOutputByItemId[event.itemId] ?? "";
+                    return {
+                        ...state,
+                        lastSequence: sequence,
+                        fileSearchStreamOutputByItemId: {
+                            ...state.fileSearchStreamOutputByItemId,
+                            [event.itemId]: prevStream + event.delta,
+                        },
+                    };
+                }
+                const updated = appendDeltaToItem(existing, event.field, event.delta);
+                return {
+                    ...state,
+                    lastSequence: sequence,
+                    itemsById: {
+                        ...state.itemsById,
+                        [event.itemId]: updated,
+                    },
+                };
+            }
+            const placeholder = createPlaceholderItemForDelta(
+                event.turnId,
+                event.itemId,
+                event.field,
+                event.delta,
+                timestamp,
+            );
+            return {
+                ...state,
+                lastSequence: sequence,
+                itemOrder: [...state.itemOrder, event.itemId],
+                itemsById: {
+                    ...state.itemsById,
+                    [event.itemId]: placeholder,
+                },
+            };
+        }
+        case "request.opened": {
+            const filtered = state.pendingRequests.filter(
+                (req) => req.requestId !== event.request.requestId,
+            );
+            return {
+                ...state,
+                lastSequence: sequence,
+                snapshotMeta: {
+                    ...state.snapshotMeta,
+                    state: "attention",
+                },
+                pendingRequests: [...filtered, event.request],
+            };
+        }
+        case "request.resolved": {
+            const remaining = state.pendingRequests.filter(
+                (req) => req.requestId !== event.requestId,
+            );
+            const nextStatus =
+                remaining.length > 0
+                    ? "attention"
+                    : state.snapshotMeta.activeTurnId !== null
+                      ? "working"
+                      : "idle";
+            return {
+                ...state,
+                lastSequence: sequence,
+                snapshotMeta: {
+                    ...state.snapshotMeta,
+                    state: nextStatus,
+                },
+                pendingRequests: remaining,
+            };
+        }
+        case "session.status":
+            return {
+                ...state,
+                lastSequence: sequence,
+                snapshotMeta: {
+                    ...state.snapshotMeta,
+                    state: event.status,
+                    error: event.error,
+                },
+            };
+        case "session.config":
+            return {
+                ...state,
+                lastSequence: sequence,
+                snapshotMeta: mergeConfigIntoMeta(state.snapshotMeta, event.config),
+            };
+        case "session.usage":
+            return {
+                ...state,
+                lastSequence: sequence,
+                snapshotMeta: {
+                    ...state.snapshotMeta,
+                    usage: { ...state.snapshotMeta.usage, ...event.usage },
+                },
+            };
+    }
+}
+
+function isStreamEnvelope(payload: unknown): payload is SdkStreamEnvelope {
+    if (!payload || typeof payload !== "object") return false;
+    const candidate = payload as Partial<SdkStreamEnvelope>;
+    return (
+        typeof candidate.sessionId === "string" &&
+        typeof candidate.generation === "string" &&
+        typeof candidate.sequence === "number" &&
+        typeof candidate.timestamp === "string" &&
+        Boolean(candidate.event && typeof candidate.event === "object")
+    );
+}
+
+function isResyncEvent(payload: unknown): payload is SdkSessionResyncEvent {
+    if (!payload || typeof payload !== "object") return false;
+    const candidate = payload as Partial<SdkSessionResyncEvent>;
+    return Array.isArray(candidate.sessionIds);
+}
+
+function disposeRuntime(key: string): SessionRuntime | undefined {
+    const existing = runtimes.get(key);
+    if (!existing) return undefined;
+    existing.disposed = true;
+    existing.syncEpoch += 1;
+    existing.pendingBuffer = [];
+    existing.unsubscribeEvents();
+    existing.unsubscribeReconnect?.();
+    runtimes.delete(key);
+    return existing;
+}
+
+export const useSdkSessionStore = create<SdkSessionStoreState>((set, get) => {
+    const runSync = async (
+        runtime: SessionRuntime,
+        options: { forceFullSnapshot: boolean; agentType?: SdkAgentType },
+    ): Promise<void> => {
+        if (runtime.disposed) return;
+
+        const epoch = runtime.syncEpoch + 1;
+        runtime.syncEpoch = epoch;
+        runtime.syncing = true;
+        runtime.pendingBuffer = [];
+
+        const prevSession = get().sessions[runtime.key];
+        const prevGeneration = prevSession?.generation ?? null;
+        const canResumeDelta =
+            !options.forceFullSnapshot &&
+            prevSession !== undefined &&
+            prevSession.connectionState === "ready" &&
+            prevGeneration !== null;
+
+        if (!prevSession) {
+            set((state) => ({
+                sessions: {
+                    ...state.sessions,
+                    [runtime.key]: createInitialSessionState(
+                        runtime.backendId,
+                        runtime.sessionId,
+                        options.agentType,
+                    ),
+                },
+            }));
+        } else if (options.agentType && prevSession.snapshotMeta.agentType !== options.agentType) {
+            set((state) => {
+                const current = state.sessions[runtime.key];
+                if (!current) return state;
+                return {
+                    sessions: {
+                        ...state.sessions,
+                        [runtime.key]: {
+                            ...current,
+                            snapshotMeta: {
+                                ...current.snapshotMeta,
+                                agentType: options.agentType,
+                            },
+                        },
+                    },
+                };
+            });
+        }
+
+        const payload: SdkSessionSubscribePayload = canResumeDelta
+            ? {
+                  sessionId: runtime.sessionId,
+                  afterGeneration: prevGeneration,
+                  afterSequence: prevSession.lastSequence,
+              }
+            : {
+                  sessionId: runtime.sessionId,
+              };
+
+        let response: SdkSessionSubscribeResponse;
+        const rpcPromise = runtime.transport.sendRequest<SdkSessionSubscribeResponse>(
+            MSG.SDK_SESSION_SUBSCRIBE,
+            payload,
+        );
+        const settledSignal = rpcPromise.then(
+            () => undefined,
+            () => undefined,
+        );
+        runtime.inFlightSubscribe = settledSignal;
+        try {
+            response = await rpcPromise;
+        } catch (err) {
+            if (runtime.inFlightSubscribe === settledSignal) {
+                runtime.inFlightSubscribe = undefined;
+            }
+            if (runtime.disposed || runtime.syncEpoch !== epoch) return;
+            runtime.syncing = false;
+            runtime.pendingBuffer = [];
+            const message = err instanceof Error ? err.message : String(err);
+            set((state) => {
+                const current =
+                    state.sessions[runtime.key] ??
+                    createInitialSessionState(
+                        runtime.backendId,
+                        runtime.sessionId,
+                        options.agentType,
+                    );
+                return {
+                    sessions: {
+                        ...state.sessions,
+                        [runtime.key]: {
+                            ...current,
+                            connectionState: "error",
+                            error: message,
+                        },
+                    },
+                };
+            });
+            return;
+        }
+
+        if (runtime.inFlightSubscribe === settledSignal) {
+            runtime.inFlightSubscribe = undefined;
+        }
+        if (runtime.disposed || runtime.syncEpoch !== epoch) return;
+
+        let nextSession: SdkSessionState;
+        let gapDetected = false;
+
+        if (response.kind === "snapshot") {
+            const current = get().sessions[runtime.key];
+            nextSession = applySnapshotToState(
+                current,
+                runtime.backendId,
+                response.snapshot,
+                options.agentType,
+            );
+        } else {
+            const current = get().sessions[runtime.key];
+            if (!current || current.generation !== response.generation) {
+                runtime.pendingBuffer = [];
+                await runSync(runtime, { forceFullSnapshot: true, agentType: options.agentType });
+                return;
+            }
+            nextSession = {
+                ...current,
+                connectionState: "ready",
+                error: undefined,
+            };
+            const sortedDelta = [...response.events].sort((a, b) => a.sequence - b.sequence);
+            for (const envelope of sortedDelta) {
+                if (envelope.generation !== response.generation) {
+                    gapDetected = true;
+                    break;
+                }
+                if (envelope.sequence <= nextSession.lastSequence) {
+                    continue;
+                }
+                if (envelope.sequence === nextSession.lastSequence + 1) {
+                    nextSession = applyStreamEvent(
+                        nextSession,
+                        envelope.event,
+                        envelope.sequence,
+                        envelope.timestamp,
+                    );
+                } else {
+                    gapDetected = true;
+                    break;
+                }
+            }
+            if (!gapDetected && nextSession.lastSequence < response.lastSequence) {
+                gapDetected = true;
+            }
+        }
+
+        if (gapDetected) {
+            runtime.pendingBuffer = [];
+            await runSync(runtime, { forceFullSnapshot: true, agentType: options.agentType });
+            return;
+        }
+
+        // Drain buffered events strictly in contiguous sequence order.
+        const buffered = runtime.pendingBuffer;
+        runtime.pendingBuffer = [];
+
+        const matchingGen: SdkStreamEnvelope[] = [];
+        let foreignGenerationDetected = false;
+
+        for (const envelope of buffered) {
+            if (envelope.generation === nextSession.generation) {
+                matchingGen.push(envelope);
+            } else if (prevGeneration !== null && envelope.generation === prevGeneration) {
+                // Event belonged to the superseded generation prior to this snapshot.
+                continue;
+            } else {
+                foreignGenerationDetected = true;
+            }
+        }
+
+        if (foreignGenerationDetected) {
+            set((state) => ({
+                sessions: {
+                    ...state.sessions,
+                    [runtime.key]: nextSession,
+                },
+            }));
+            await runSync(runtime, { forceFullSnapshot: true, agentType: options.agentType });
+            return;
+        }
+
+        matchingGen.sort((a, b) => a.sequence - b.sequence);
+        for (const envelope of matchingGen) {
+            if (envelope.sequence <= nextSession.lastSequence) {
+                continue;
+            }
+            if (envelope.sequence === nextSession.lastSequence + 1) {
+                nextSession = applyStreamEvent(
+                    nextSession,
+                    envelope.event,
+                    envelope.sequence,
+                    envelope.timestamp,
+                );
+            } else {
+                gapDetected = true;
+                break;
+            }
+        }
+
+        set((state) => ({
+            sessions: {
+                ...state.sessions,
+                [runtime.key]: nextSession,
+            },
+        }));
+
+        if (gapDetected) {
+            await runSync(runtime, { forceFullSnapshot: true, agentType: options.agentType });
+            return;
+        }
+
+        runtime.syncing = false;
+    };
+
+    const handleLiveEvent = (runtime: SessionRuntime, wsEvent: WsEvent): void => {
+        if (runtime.disposed) return;
+
+        if (wsEvent.type === MSG.SDK_SESSION_RESYNC && isResyncEvent(wsEvent.payload)) {
+            if (wsEvent.payload.sessionIds.includes(runtime.sessionId)) {
+                runtime.pendingBuffer = [];
+                void runSync(runtime, { forceFullSnapshot: true });
+            }
+            return;
+        }
+
+        if (wsEvent.type !== MSG.SDK_SESSION_EVENT || !isStreamEnvelope(wsEvent.payload)) {
+            return;
+        }
+
+        const envelope = wsEvent.payload;
+        if (envelope.sessionId !== runtime.sessionId) {
+            return;
+        }
+
+        if (runtime.syncing) {
+            runtime.pendingBuffer.push(envelope);
+            return;
+        }
+
+        const current = get().sessions[runtime.key];
+        if (!current || current.connectionState === "error") {
+            return;
+        }
+        if (current.generation === null) {
+            runtime.pendingBuffer.push(envelope);
+            return;
+        }
+
+        if (envelope.generation !== current.generation) {
+            runtime.pendingBuffer = [];
+            void runSync(runtime, { forceFullSnapshot: true });
+            return;
+        }
+
+        if (envelope.sequence <= current.lastSequence) {
+            return;
+        }
+
+        if (envelope.sequence > current.lastSequence + 1) {
+            // Sequence gap detected: do NOT advance lastSequence. Request fresh full snapshot.
+            void runSync(runtime, { forceFullSnapshot: true });
+            return;
+        }
+
+        const updated = applyStreamEvent(
+            current,
+            envelope.event,
+            envelope.sequence,
+            envelope.timestamp,
+        );
+        set((state) => ({
+            sessions: {
+                ...state.sessions,
+                [runtime.key]: updated,
+            },
+        }));
+    };
+
+    return {
+        sessions: {},
+        draftsBySession: {},
+        draftRevisionsBySession: {},
+
+        setDraft(key, text) {
+            set((state) => {
+                if ((state.draftsBySession[key] ?? "") === text) return state;
+                const nextRevision = (state.draftRevisionsBySession[key] ?? 0) + 1;
+                const nextRevisions = {
+                    ...state.draftRevisionsBySession,
+                    [key]: nextRevision,
+                };
+                if (text.length === 0) {
+                    return {
+                        draftsBySession: omitRecordKey(state.draftsBySession, key),
+                        draftRevisionsBySession: nextRevisions,
+                    };
+                }
+                return {
+                    draftsBySession: {
+                        ...state.draftsBySession,
+                        [key]: text,
+                    },
+                    draftRevisionsBySession: nextRevisions,
+                };
+            });
+        },
+
+        clearDraftIfRevision(key, expectedRevision) {
+            set((state) => {
+                if ((state.draftRevisionsBySession[key] ?? 0) !== expectedRevision) {
+                    return state;
+                }
+                if (!(key in state.draftsBySession)) {
+                    return state;
+                }
+                return {
+                    draftsBySession: omitRecordKey(state.draftsBySession, key),
+                    draftRevisionsBySession: {
+                        ...state.draftRevisionsBySession,
+                        [key]: expectedRevision + 1,
+                    },
+                };
+            });
+        },
+
+        async subscribe(backendId, sessionId, transport, options) {
+            const key = makeSdkSessionKey(backendId, sessionId);
+            disposeRuntime(key);
+
+            const runtime: SessionRuntime = {
+                key,
+                backendId,
+                sessionId,
+                transport,
+                syncing: true,
+                syncEpoch: 0,
+                pendingBuffer: [],
+                disposed: false,
+                unsubscribeEvents: () => {},
+            };
+            runtimes.set(key, runtime);
+
+            // Attach event listener BEFORE calling MSG.SDK_SESSION_SUBSCRIBE so live
+            // events arriving while the subscribe RPC is in flight are buffered and merged.
+            runtime.unsubscribeEvents = transport.subscribeEvents((event) => {
+                handleLiveEvent(runtime, event);
+            });
+
+            if (transport.onReconnect) {
+                runtime.unsubscribeReconnect = transport.onReconnect(() => {
+                    if (runtime.disposed) return;
+                    void runSync(runtime, {
+                        forceFullSnapshot: false,
+                        agentType: options?.agentType,
+                    });
+                });
+            }
+
+            await runSync(runtime, {
+                forceFullSnapshot: false,
+                agentType: options?.agentType,
+            });
+        },
+
+        unsubscribe(key, transport, sessionId) {
+            const removed = disposeRuntime(key);
+            const targetTransport = transport ?? removed?.transport;
+            const targetSessionId = sessionId ?? removed?.sessionId;
+            if (!targetTransport || !targetSessionId) return;
+
+            const sendUnsubscribeIfUnused = () => {
+                const active = runtimes.get(key);
+                if (active && !active.disposed && active.transport === targetTransport) {
+                    return;
+                }
+                const payload: SdkSessionUnsubscribePayload = { sessionId: targetSessionId };
+                void targetTransport
+                    .sendRequest(MSG.SDK_SESSION_UNSUBSCRIBE, payload)
+                    .catch(() => {});
+            };
+
+            if (removed?.inFlightSubscribe) {
+                void removed.inFlightSubscribe.finally(sendUnsubscribeIfUnused);
+            } else {
+                sendUnsubscribeIfUnused();
+            }
+        },
+
+        clearBackend(backendId) {
+            for (const [key, runtime] of [...runtimes.entries()]) {
+                if (runtime.backendId === backendId) {
+                    disposeRuntime(key);
+                }
+            }
+            const evictedKeys = new Set<string>();
+            set((state) => {
+                const nextSessions: Record<string, SdkSessionState> = {};
+                let sessionsChanged = false;
+                for (const [key, session] of Object.entries(state.sessions)) {
+                    if (session.backendId === backendId) {
+                        sessionsChanged = true;
+                        evictedKeys.add(key);
+                        continue;
+                    }
+                    nextSessions[key] = session;
+                }
+                const nextDrafts: Record<string, string> = {};
+                let draftsChanged = false;
+                for (const [key, draft] of Object.entries(state.draftsBySession)) {
+                    const lastColon = key.lastIndexOf(":");
+                    const draftBackendId = lastColon > 0 ? key.slice(0, lastColon) : "";
+                    if (evictedKeys.has(key) || draftBackendId === backendId) {
+                        draftsChanged = true;
+                        continue;
+                    }
+                    nextDrafts[key] = draft;
+                }
+                const nextRevisions: Record<string, number> = {};
+                let revisionsChanged = false;
+                for (const [key, rev] of Object.entries(state.draftRevisionsBySession)) {
+                    const lastColon = key.lastIndexOf(":");
+                    const revBackendId = lastColon > 0 ? key.slice(0, lastColon) : "";
+                    if (evictedKeys.has(key) || revBackendId === backendId) {
+                        revisionsChanged = true;
+                        continue;
+                    }
+                    nextRevisions[key] = rev;
+                }
+                if (!sessionsChanged && !draftsChanged && !revisionsChanged) return state;
+                return {
+                    ...(sessionsChanged ? { sessions: nextSessions } : {}),
+                    ...(draftsChanged ? { draftsBySession: nextDrafts } : {}),
+                    ...(revisionsChanged ? { draftRevisionsBySession: nextRevisions } : {}),
+                };
+            });
+            for (const tokenKey of [...activeDetailLoadTokens.keys()]) {
+                const sepIdx = tokenKey.indexOf("\u0000");
+                const sessionKey = sepIdx >= 0 ? tokenKey.slice(0, sepIdx) : tokenKey;
+                if (evictedKeys.has(sessionKey)) {
+                    activeDetailLoadTokens.delete(tokenKey);
+                }
+            }
+        },
+
+        async loadOlderHistory(key, transport, sessionId) {
+            const current = get().sessions[key];
+            if (
+                !current ||
+                !current.hasMoreHistory ||
+                !current.historyCursor ||
+                current.loadingHistory
+            ) {
+                return;
+            }
+            const expectedGeneration = current.generation;
+            const expectedSnapshotEpoch = current.snapshotEpoch;
+            const cursor = current.historyCursor;
+
+            set((state) => {
+                const target = state.sessions[key];
+                if (!target) return state;
+                return {
+                    sessions: {
+                        ...state.sessions,
+                        [key]: {
+                            ...target,
+                            loadingHistory: true,
+                        },
+                    },
+                };
+            });
+
+            try {
+                const payload: SdkSessionHistoryPagePayload = { sessionId, cursor };
+                const response = await transport.sendRequest<SdkSessionHistoryPageResponse>(
+                    MSG.SDK_SESSION_HISTORY_PAGE,
+                    payload,
+                );
+
+                set((state) => {
+                    const target = state.sessions[key];
+                    if (
+                        !target ||
+                        target.generation !== expectedGeneration ||
+                        target.snapshotEpoch !== expectedSnapshotEpoch ||
+                        target.historyCursor !== cursor ||
+                        !target.loadingHistory
+                    ) {
+                        return state;
+                    }
+                    const pageIds: string[] = [];
+                    const pageIdSet = new Set<string>();
+                    let nextItemsById = target.itemsById;
+
+                    for (const item of response.items) {
+                        if (!pageIdSet.has(item.id)) {
+                            pageIdSet.add(item.id);
+                            pageIds.push(item.id);
+                        }
+                        if (!(item.id in target.itemsById)) {
+                            if (nextItemsById === target.itemsById) {
+                                nextItemsById = { ...target.itemsById };
+                            }
+                            nextItemsById[item.id] = item;
+                        }
+                    }
+
+                    const nextItemOrder =
+                        pageIds.length > 0
+                            ? [...pageIds, ...target.itemOrder.filter((id) => !pageIdSet.has(id))]
+                            : target.itemOrder;
+
+                    return {
+                        sessions: {
+                            ...state.sessions,
+                            [key]: {
+                                ...target,
+                                itemOrder: nextItemOrder,
+                                itemsById: nextItemsById,
+                                hasMoreHistory: response.hasMore,
+                                historyCursor: response.nextCursor ?? undefined,
+                                loadingHistory: false,
+                            },
+                        },
+                    };
+                });
+            } catch (error) {
+                set((state) => {
+                    const target = state.sessions[key];
+                    if (
+                        !target ||
+                        target.generation !== expectedGeneration ||
+                        target.snapshotEpoch !== expectedSnapshotEpoch ||
+                        target.historyCursor !== cursor
+                    ) {
+                        return state;
+                    }
+                    return {
+                        sessions: {
+                            ...state.sessions,
+                            [key]: {
+                                ...target,
+                                loadingHistory: false,
+                            },
+                        },
+                    };
+                });
+                throw error;
+            }
+        },
+
+        async sendPrompt(transport, sessionId, text) {
+            const payload: SdkSessionPromptPayload = { sessionId, text };
+            await transport.sendRequest(MSG.SDK_SESSION_PROMPT, payload);
+        },
+
+        async interrupt(transport, sessionId, force) {
+            const payload: SdkSessionInterruptPayload =
+                force !== undefined ? { sessionId, force } : { sessionId };
+            await transport.sendRequest(MSG.SDK_SESSION_INTERRUPT, payload);
+        },
+
+        async respondRequest(transport, payload) {
+            await transport.sendRequest(MSG.SDK_SESSION_RESPOND_REQUEST, payload);
+        },
+
+        async setConfig(transport, payload) {
+            await transport.sendRequest(MSG.SDK_SESSION_SET_CONFIG, payload);
+        },
+
+        async loadItemDetail(key, transport, sessionId, itemId, field) {
+            const current = get().sessions[key];
+            const initialItem = current?.itemsById[itemId];
+            if (!current || !initialItem || isItemActivelyStreaming(initialItem)) {
+                return;
+            }
+            const loadKey = makeDetailLoadingKey(itemId, field);
+            if (current.itemDetailLoading[loadKey]) {
+                return;
+            }
+            const expectedGeneration = current.generation;
+            const expectedSnapshotEpoch = current.snapshotEpoch;
+            const tokenKey = makeDetailTokenKey(key, loadKey);
+            const myToken = ++nextDetailLoadToken;
+            activeDetailLoadTokens.set(tokenKey, myToken);
+
+            const isStillCurrent = (): boolean => {
+                const live = get().sessions[key];
+                return (
+                    live !== undefined &&
+                    live.generation === expectedGeneration &&
+                    live.snapshotEpoch === expectedSnapshotEpoch &&
+                    activeDetailLoadTokens.get(tokenKey) === myToken
+                );
+            };
+
+            set((state) => {
+                const target = state.sessions[key];
+                if (!target) return state;
+                return {
+                    sessions: {
+                        ...state.sessions,
+                        [key]: {
+                            ...target,
+                            itemDetailLoading: {
+                                ...target.itemDetailLoading,
+                                [loadKey]: true,
+                            },
+                        },
+                    },
+                };
+            });
+
+            try {
+                let offset = 0;
+                const chunks: string[] = [];
+                while (true) {
+                    if (!isStillCurrent()) return;
+                    const payload: SdkSessionItemDetailPayload = {
+                        sessionId,
+                        itemId,
+                        field,
+                        offset,
+                        limit: SDK_ITEM_DETAIL_CHUNK_LIMIT,
+                    };
+                    const response = await transport.sendRequest<SdkSessionItemDetailResponse>(
+                        MSG.SDK_SESSION_ITEM_DETAIL,
+                        payload,
+                    );
+                    if (!isStillCurrent()) return;
+                    chunks.push(response.chunk);
+                    if (response.nextOffset === null || response.nextOffset <= offset) {
+                        break;
+                    }
+                    offset = response.nextOffset;
+                }
+
+                const fullValue = chunks.join("");
+                set((state) => {
+                    const target = state.sessions[key];
+                    if (
+                        !target ||
+                        target.generation !== expectedGeneration ||
+                        target.snapshotEpoch !== expectedSnapshotEpoch ||
+                        activeDetailLoadTokens.get(tokenKey) !== myToken
+                    ) {
+                        return state;
+                    }
+                    const nextLoading = omitRecordKey(target.itemDetailLoading, loadKey);
+                    const existingItem = target.itemsById[itemId];
+                    if (!existingItem || isItemActivelyStreaming(existingItem)) {
+                        return {
+                            sessions: {
+                                ...state.sessions,
+                                [key]: {
+                                    ...target,
+                                    itemDetailLoading: nextLoading,
+                                },
+                            },
+                        };
+                    }
+
+                    if (existingItem.kind === "file_search" && field === "output") {
+                        return {
+                            sessions: {
+                                ...state.sessions,
+                                [key]: {
+                                    ...target,
+                                    itemDetailLoading: nextLoading,
+                                    fileSearchFullOutputByItemId: {
+                                        ...target.fileSearchFullOutputByItemId,
+                                        [itemId]: fullValue,
+                                    },
+                                },
+                            },
+                        };
+                    }
+
+                    const patchedItem = patchFullFieldOnItem(existingItem, field, fullValue);
+                    return {
+                        sessions: {
+                            ...state.sessions,
+                            [key]: {
+                                ...target,
+                                itemDetailLoading: nextLoading,
+                                itemsById: {
+                                    ...target.itemsById,
+                                    [itemId]: patchedItem,
+                                },
+                            },
+                        },
+                    };
+                });
+            } catch (error) {
+                set((state) => {
+                    const target = state.sessions[key];
+                    if (
+                        !target ||
+                        target.generation !== expectedGeneration ||
+                        target.snapshotEpoch !== expectedSnapshotEpoch ||
+                        activeDetailLoadTokens.get(tokenKey) !== myToken
+                    ) {
+                        return state;
+                    }
+                    const nextLoading = omitRecordKey(target.itemDetailLoading, loadKey);
+                    return {
+                        sessions: {
+                            ...state.sessions,
+                            [key]: {
+                                ...target,
+                                itemDetailLoading: nextLoading,
+                            },
+                        },
+                    };
+                });
+                throw error;
+            } finally {
+                if (activeDetailLoadTokens.get(tokenKey) === myToken) {
+                    activeDetailLoadTokens.delete(tokenKey);
+                }
+            }
+        },
+    };
+});

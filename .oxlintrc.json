@@ -205,12 +205,22 @@
             "env": { "node": true }
         },
         {
-            "files": ["packages/ui/src/**/*.ts", "packages/ui/src/**/*.tsx"],
+            "files": [
+                "packages/ui/src/**/*.ts",
+                "packages/ui/src/**/*.tsx",
+                "packages/session-ui/src/**/*.ts",
+                "packages/session-ui/src/**/*.tsx"
+            ],
             "env": { "browser": true }
         },
         {
             // UI: react-hooks v7 recommended (React Compiler rules) + react-refresh.
-            "files": ["packages/ui/src/**/*.ts", "packages/ui/src/**/*.tsx"],
+            "files": [
+                "packages/ui/src/**/*.ts",
+                "packages/ui/src/**/*.tsx",
+                "packages/session-ui/src/**/*.ts",
+                "packages/session-ui/src/**/*.tsx"
+            ],
             "rules": {
                 "react/rules-of-hooks": "error",
                 "react/exhaustive-deps": "warn",

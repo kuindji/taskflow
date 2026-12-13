@@ -1,0 +1,285 @@
+import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import type { SdkSessionConfig, SdkSessionSetConfigPayload } from "@taskflow/shared";
+import type { SdkComposerConfigOptions, SdkConfigOption } from "../types";
+import { cn } from "../utils/cn";
+
+const DEFAULT_FORCE_STOP_DELAY_MS = 10_000;
+
+export type SdkConfigPatch = Omit<SdkSessionSetConfigPayload, "sessionId">;
+
+export interface SdkComposerProps {
+    isRunning: boolean;
+    activeTurnId?: string | null;
+    disabled?: boolean;
+    config?: SdkSessionConfig;
+    configOptions?: SdkComposerConfigOptions;
+    forceStopDelayMs?: number;
+    placeholder?: string;
+    value?: string;
+    onValueChange?: (value: string) => void;
+    clearDraftOnSend?: boolean;
+    onSendPrompt: (text: string) => Promise<void> | void;
+    onInterrupt: (force?: boolean) => Promise<void> | void;
+    onSetConfig?: (patch: SdkConfigPatch) => Promise<void> | void;
+    className?: string;
+}
+
+function ensureOptionPresent(
+    options: readonly SdkConfigOption[] | undefined,
+    currentValue: string | undefined,
+): SdkConfigOption[] {
+    const list = options ? [...options] : [];
+    if (currentValue && !list.some((opt) => opt.value === currentValue)) {
+        list.unshift({ value: currentValue, label: currentValue });
+    }
+    return list;
+}
+
+export const SdkComposer = memo(function SdkComposer({
+    isRunning,
+    activeTurnId = null,
+    disabled = false,
+    config,
+    configOptions,
+    forceStopDelayMs = DEFAULT_FORCE_STOP_DELAY_MS,
+    placeholder = "Message the agent…",
+    value,
+    onValueChange,
+    clearDraftOnSend = true,
+    onSendPrompt,
+    onInterrupt,
+    onSetConfig,
+    className,
+}: SdkComposerProps) {
+    const [uncontrolledText, setUncontrolledText] = useState("");
+    const uncontrolledRevRef = useRef(0);
+    const text = value ?? uncontrolledText;
+    const updateText = useCallback(
+        (next: string) => {
+            if (onValueChange) {
+                onValueChange(next);
+            } else {
+                uncontrolledRevRef.current += 1;
+                setUncontrolledText(next);
+            }
+        },
+        [onValueChange],
+    );
+    const [sending, setSending] = useState(false);
+    const [interruptedTurnKey, setInterruptedTurnKey] = useState<string | null>(null);
+    const [forceReadyTurnKey, setForceReadyTurnKey] = useState<string | null>(null);
+    const textareaRef = useRef<HTMLTextAreaElement>(null);
+
+    const turnKey = isRunning ? (activeTurnId ?? "running") : null;
+    const interruptInProgress = turnKey !== null && interruptedTurnKey === turnKey;
+    const showForceStop = turnKey !== null && forceReadyTurnKey === turnKey;
+
+    useEffect(() => {
+        if (!interruptInProgress || turnKey === null) return;
+        const timer = setTimeout(() => {
+            setForceReadyTurnKey(turnKey);
+        }, forceStopDelayMs);
+        return () => clearTimeout(timer);
+    }, [interruptInProgress, turnKey, forceStopDelayMs]);
+
+    useLayoutEffect(() => {
+        const textarea = textareaRef.current;
+        if (!textarea) return;
+        textarea.style.height = "auto";
+        const nextHeight = Math.min(textarea.scrollHeight, 160);
+        if (nextHeight > 0) {
+            textarea.style.height = `${nextHeight}px`;
+        }
+    }, [text]);
+
+    const handleSend = useCallback(async () => {
+        const trimmed = text.trim();
+        if (!trimmed || disabled || sending) return;
+        const submittedRev = uncontrolledRevRef.current;
+        setSending(true);
+        try {
+            await onSendPrompt(trimmed);
+            if (clearDraftOnSend) {
+                if (onValueChange) {
+                    onValueChange("");
+                } else if (uncontrolledRevRef.current === submittedRev) {
+                    uncontrolledRevRef.current += 1;
+                    setUncontrolledText("");
+                }
+            }
+        } catch {
+            // Preserve draft text; parent handles surfacing the error.
+        } finally {
+            setSending(false);
+        }
+    }, [text, disabled, sending, onSendPrompt, clearDraftOnSend, onValueChange]);
+
+    const handleKeyDown = (event: React.KeyboardEvent<HTMLTextAreaElement>) => {
+        if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
+            event.preventDefault();
+            void handleSend();
+        }
+    };
+
+    const handleInterruptClick = () => {
+        if (disabled || !isRunning || turnKey === null) return;
+        if (showForceStop) {
+            void onInterrupt(true);
+            return;
+        }
+        setInterruptedTurnKey(turnKey);
+        void onInterrupt(false);
+    };
+
+    const permissionField = configOptions?.permissionField ?? "permissionMode";
+    const currentPermissionValue =
+        permissionField === "approvalPolicy"
+            ? config?.approvalPolicy
+            : permissionField === "mode"
+              ? config?.mode
+              : config?.permissionMode;
+
+    const modelOptions = ensureOptionPresent(configOptions?.models, config?.model);
+    const effortOptions = ensureOptionPresent(configOptions?.efforts, config?.effort);
+    const permissionOptions = ensureOptionPresent(
+        configOptions?.permissionModes,
+        currentPermissionValue,
+    );
+
+    const hasConfigBar =
+        onSetConfig !== undefined &&
+        (modelOptions.length > 0 || effortOptions.length > 0 || permissionOptions.length > 0);
+
+    return (
+        <div
+            className={cn(
+                "border-border/80 bg-card/90 border-t px-3 pt-2.5 pb-3 sm:px-4",
+                className,
+            )}>
+            <div className="mx-auto flex w-full max-w-3xl flex-col gap-2">
+                {hasConfigBar ? (
+                    <div className="flex flex-wrap items-center gap-1.5">
+                        {modelOptions.length > 0 ? (
+                            <select
+                                aria-label="Model"
+                                disabled={disabled}
+                                value={config?.model ?? ""}
+                                onChange={(event) => {
+                                    if (event.target.value) {
+                                        void onSetConfig({ model: event.target.value });
+                                    }
+                                }}
+                                className="border-border bg-secondary/60 text-foreground focus-visible:ring-ring min-h-9 max-w-[180px] truncate rounded-lg border px-2 py-1 text-xs focus-visible:ring-2 focus-visible:outline-none disabled:opacity-50">
+                                {!config?.model ? (
+                                    <option value="" disabled>
+                                        Model (default)
+                                    </option>
+                                ) : null}
+                                {modelOptions.map((opt) => (
+                                    <option key={opt.value} value={opt.value}>
+                                        {opt.label}
+                                    </option>
+                                ))}
+                            </select>
+                        ) : null}
+
+                        {effortOptions.length > 0 ? (
+                            <select
+                                aria-label="Effort"
+                                disabled={disabled}
+                                value={config?.effort ?? ""}
+                                onChange={(event) => {
+                                    if (event.target.value) {
+                                        void onSetConfig({ effort: event.target.value });
+                                    }
+                                }}
+                                className="border-border bg-secondary/60 text-foreground focus-visible:ring-ring min-h-9 rounded-lg border px-2 py-1 text-xs focus-visible:ring-2 focus-visible:outline-none disabled:opacity-50">
+                                {!config?.effort ? (
+                                    <option value="" disabled>
+                                        Effort (default)
+                                    </option>
+                                ) : null}
+                                {effortOptions.map((opt) => (
+                                    <option key={opt.value} value={opt.value}>
+                                        {opt.label}
+                                    </option>
+                                ))}
+                            </select>
+                        ) : null}
+
+                        {permissionOptions.length > 0 ? (
+                            <select
+                                aria-label="Permission mode"
+                                disabled={disabled}
+                                value={currentPermissionValue ?? ""}
+                                onChange={(event) => {
+                                    const value = event.target.value;
+                                    if (!value) return;
+                                    if (permissionField === "approvalPolicy") {
+                                        void onSetConfig({ approvalPolicy: value });
+                                    } else if (permissionField === "mode") {
+                                        void onSetConfig({ mode: value });
+                                    } else {
+                                        void onSetConfig({ permissionMode: value });
+                                    }
+                                }}
+                                className="border-border bg-secondary/60 text-foreground focus-visible:ring-ring min-h-9 rounded-lg border px-2 py-1 text-xs focus-visible:ring-2 focus-visible:outline-none disabled:opacity-50">
+                                {!currentPermissionValue ? (
+                                    <option value="" disabled>
+                                        Permissions (default)
+                                    </option>
+                                ) : null}
+                                {permissionOptions.map((opt) => (
+                                    <option key={opt.value} value={opt.value}>
+                                        {opt.label}
+                                    </option>
+                                ))}
+                            </select>
+                        ) : null}
+                    </div>
+                ) : null}
+
+                <div className="flex items-end gap-2">
+                    <textarea
+                        ref={textareaRef}
+                        rows={1}
+                        value={text}
+                        disabled={disabled || sending}
+                        onChange={(event) => updateText(event.target.value)}
+                        onKeyDown={handleKeyDown}
+                        placeholder={placeholder}
+                        aria-label="Prompt input"
+                        className="border-border bg-background text-foreground placeholder:text-muted-foreground focus-visible:ring-ring max-h-40 min-h-[44px] flex-1 resize-none rounded-xl border px-3 py-2.5 text-base leading-snug focus-visible:ring-2 focus-visible:outline-none disabled:opacity-50 sm:text-sm"
+                    />
+
+                    {isRunning ? (
+                        <button
+                            type="button"
+                            disabled={disabled}
+                            onClick={handleInterruptClick}
+                            className={cn(
+                                "focus-visible:ring-ring inline-flex min-h-[44px] shrink-0 items-center justify-center rounded-xl px-3.5 py-2 text-sm font-medium transition-colors focus-visible:ring-2 focus-visible:outline-none disabled:opacity-50",
+                                showForceStop
+                                    ? "bg-destructive text-destructive-foreground hover:bg-destructive/90"
+                                    : "border-warning/50 bg-warning/15 text-warning hover:bg-warning/25 border",
+                            )}>
+                            {showForceStop
+                                ? "Force Stop"
+                                : interruptInProgress
+                                  ? "Stopping…"
+                                  : "Interrupt"}
+                        </button>
+                    ) : null}
+
+                    <button
+                        type="button"
+                        disabled={disabled || sending || text.trim().length === 0}
+                        onClick={() => void handleSend()}
+                        className="bg-accent text-accent-foreground hover:bg-accent/90 focus-visible:ring-ring inline-flex min-h-[44px] shrink-0 items-center justify-center rounded-xl px-4 py-2 text-sm font-medium transition-colors focus-visible:ring-2 focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-50">
+                        Send
+                    </button>
+                </div>
+            </div>
+        </div>
+    );
+});

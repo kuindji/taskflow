@@ -1,0 +1,191 @@
+// Adapted from t3code (MIT, https://github.com/pingdotgg/t3code, 33ee8713): apps/web/src/components/chat/WorkLog.tsx
+import {
+    createContext,
+    use,
+    useId,
+    useLayoutEffect,
+    useRef,
+    type ComponentProps,
+    type ReactNode,
+} from "react";
+import { cn } from "../utils/cn";
+
+const GroupedRows = createContext(false);
+
+/** Groups may span timeline items. Each part owns its trailing space. */
+export function WorkLogBlock({
+    layout = "standalone",
+    continues = false,
+    children,
+}: {
+    layout?: "standalone" | "group-header" | "group-content";
+    continues?: boolean;
+    children: ReactNode;
+}) {
+    return (
+        <div
+            className={
+                continues || layout === "group-header"
+                    ? "pb-0"
+                    : layout === "group-content"
+                      ? "pb-1"
+                      : "pb-2"
+            }>
+            {children}
+        </div>
+    );
+}
+
+export function WorkLogList({ children }: { children: ReactNode }) {
+    return (
+        <GroupedRows value>
+            <div className="flex min-w-0 flex-col">{children}</div>
+        </GroupedRows>
+    );
+}
+
+interface RowContent {
+    icon?: ReactNode;
+    label: ReactNode;
+    trailing?: ReactNode;
+    wrapLabel?: boolean;
+}
+
+const focusRingClassName =
+    "rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70";
+
+type LineProps = Omit<ComponentProps<"div">, "className" | "style" | "children">;
+
+function WorkLogLine({ icon, label, trailing, wrapLabel, ...lineProps }: RowContent & LineProps) {
+    return (
+        <div
+            {...lineProps}
+            className={cn(
+                "flex min-h-7 min-w-0 gap-1.5 text-sm leading-relaxed select-none [&_*]:select-none",
+                wrapLabel ? "items-start" : "items-center",
+                lineProps.role === "button" && focusRingClassName,
+            )}>
+            <div className="flex min-w-0 flex-1 items-baseline gap-1.5">
+                {icon ? (
+                    <span className="relative w-5 shrink-0 leading-none">
+                        <span className="inline-flex size-5 items-center justify-center align-middle">
+                            {icon}
+                        </span>
+                    </span>
+                ) : null}
+                <div
+                    className={cn(
+                        "text-secondary-foreground min-w-0 flex-1",
+                        !wrapLabel && "truncate [&_*]:whitespace-nowrap",
+                    )}>
+                    {label}
+                </div>
+            </div>
+            {trailing}
+        </div>
+    );
+}
+
+function useRowClassName(interactive: boolean, focusable = interactive): string {
+    const grouped = use(GroupedRows);
+    return cn(
+        "group/timeline-row relative w-full min-w-0 rounded-md px-1 text-left transition-colors",
+        grouped ? "py-0.5" : "py-1",
+        interactive && "hover:bg-secondary/40 cursor-pointer",
+        focusable && focusRingClassName,
+    );
+}
+
+export function WorkLogButton({
+    icon,
+    label,
+    trailing,
+    wrapLabel = false,
+    ...buttonProps
+}: RowContent & Omit<ComponentProps<"button">, "className" | "style" | "children">) {
+    const className = useRowClassName(true);
+    return (
+        <button {...buttonProps} type="button" className={className}>
+            <WorkLogLine icon={icon} label={label} trailing={trailing} wrapLabel={wrapLabel} />
+        </button>
+    );
+}
+
+type RowProps = Omit<ComponentProps<"div">, "className" | "style"> & {
+    toggle?: LineProps;
+};
+
+/**
+ * Div disclosure permits selectable detail and nested actions. `toggle` goes on
+ * the header line only: assistive tech hides a button's children.
+ */
+export function WorkLogRow({
+    icon,
+    label,
+    trailing,
+    wrapLabel = false,
+    toggle,
+    children,
+    ...rowProps
+}: RowContent & RowProps) {
+    const className = useRowClassName(rowProps.onClick !== undefined, false);
+    const detailsId = useId();
+    return (
+        <div {...rowProps} className={className}>
+            <WorkLogLine
+                aria-controls={toggle ? detailsId : undefined}
+                {...toggle}
+                icon={icon}
+                label={label}
+                trailing={trailing}
+                wrapLabel={wrapLabel}
+            />
+            {toggle ? <div id={detailsId}>{children}</div> : children}
+        </div>
+    );
+}
+
+const LIVE_EDGE_PX = 4;
+
+export function WorkLogDetails({
+    children,
+    kind = "text",
+    followLive = false,
+}: {
+    children: ReactNode;
+    kind?: "text" | "panel" | "compact-panel" | "media";
+    followLive?: boolean;
+}) {
+    const scrollerRef = useRef<HTMLDivElement>(null);
+    const atLiveEdgeRef = useRef(true);
+
+    useLayoutEffect(() => {
+        const scroller = scrollerRef.current;
+        if (followLive && atLiveEdgeRef.current && scroller) {
+            scroller.scrollTop = scroller.scrollHeight;
+        }
+    }, [followLive, children]);
+
+    return (
+        <div
+            ref={scrollerRef}
+            onScroll={(event) => {
+                const { scrollHeight, scrollTop, clientHeight } = event.currentTarget;
+                atLiveEdgeRef.current = scrollHeight - scrollTop - clientHeight <= LIVE_EDGE_PX;
+            }}
+            className={cn(
+                "cursor-auto",
+                kind === "text"
+                    ? "ms-6 flex max-h-96 flex-col gap-2 overflow-auto px-0.5 py-1 select-text"
+                    : kind === "panel"
+                      ? "ms-1 mt-1 mb-1.5 pb-1"
+                      : kind === "compact-panel"
+                        ? "ms-1 my-0.5"
+                        : "ms-1 mt-1",
+            )}
+            onClick={(event) => event.stopPropagation()}
+            onPointerDown={(event) => event.stopPropagation()}>
+            {children}
+        </div>
+    );
+}

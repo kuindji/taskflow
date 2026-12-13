@@ -42,3 +42,4 @@ export { backendBanner } from "./utils/backend-banner";
 export * from "./utils/terminal-snapshot";
 export * from "./utils/chrome-user-agent";
 export * from "./utils/pi-thinking";
+export * from "./utils/sdk-search-output";

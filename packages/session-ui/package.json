@@ -1,0 +1,33 @@
+{
+    "name": "@taskflow/session-ui",
+    "version": "0.1.0",
+    "private": true,
+    "type": "module",
+    "exports": {
+        ".": "./src/index.ts"
+    },
+    "scripts": {
+        "typecheck": "bun check"
+    },
+    "dependencies": {
+        "@taskflow/shared": "workspace:*",
+        "clsx": "^2.1.1",
+        "katex": "^0.16.11",
+        "radix-ui": "^1.4.3",
+        "react": "^19.0.0",
+        "react-dom": "^19.0.0",
+        "react-markdown": "^10.1.0",
+        "react-syntax-highlighter": "^16.1.1",
+        "rehype-katex": "^7.0.1",
+        "remark-gfm": "^4.0.1",
+        "remark-math": "^6.0.0",
+        "tailwind-merge": "^3.5.0",
+        "zustand": "^5.0.0"
+    },
+    "devDependencies": {
+        "@types/react": "^19.0.0",
+        "@types/react-dom": "^19.0.0",
+        "@types/react-syntax-highlighter": "^15.5.13",
+        "typescript": "^5.7.0"
+    }
+}

@@ -12,6 +12,16 @@ This document lists third-party open-source code adapted into Taskflow and distr
   - `packages/backend/src/services/sdk/claude-executable.ts` (adapted from `apps/server/src/provider/Layers/ClaudeExecutable.ts`)
   - `packages/backend/src/services/tailscale-serve.ts` (adapted from `packages/tailscale/src/tailscale.ts`)
   - `packages/ui/src/lib/qr-svg.ts` (adapted from `packages/shared/src/qrCode.ts` and `apps/web/src/components/ui/qr-code.tsx`, which vendor Project Nayuki's MIT QR Code generator)
+  - `packages/session-ui/src/markdown/markdownFragments.ts` (adapted from `apps/web/src/components/chat/markdownFragments.ts` and `markdownHast.logic.ts`)
+  - `packages/session-ui/src/markdown/markdownStreamBlocks.ts` (adapted from `apps/web/src/components/chat/markdownStreamBlocks.ts`)
+  - `packages/session-ui/src/components/WorkLog.tsx` (adapted from `apps/web/src/components/chat/WorkLog.tsx`)
+  - `packages/session-ui/src/components/DiffStatLabel.tsx` (adapted from `apps/web/src/components/chat/DiffStatLabel.tsx`)
+  - `packages/session-ui/src/components/CommandOutputPanel.tsx` (adapted from `apps/web/src/components/chat/CommandOutputPanel.tsx`)
+  - `packages/session-ui/src/components/FileReadResult.tsx` (adapted from `apps/web/src/components/chat/FileReadResult.tsx`)
+  - `packages/session-ui/src/components/FileSearchResults.tsx` (adapted from `apps/web/src/components/chat/FileSearchResults.tsx`)
+  - `packages/session-ui/src/components/SdkPendingApprovalCard.tsx` (adapted from `apps/web/src/components/chat/ComposerPendingApprovalActions.tsx`)
+  - `packages/session-ui/src/components/SdkPendingUserInputCard.tsx` (adapted from `apps/web/src/components/chat/ComposerPendingUserInputPanel.tsx`)
+  - `packages/session-ui/src/components/SdkProposedPlanCard.tsx` (adapted from `apps/web/src/components/chat/ProposedPlanCard.tsx`)
 
 ```text
 MIT License

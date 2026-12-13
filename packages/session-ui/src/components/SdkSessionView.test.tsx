@@ -1,0 +1,1076 @@
+import { afterEach, describe, expect, test } from "bun:test";
+import { act } from "react";
+import { createRoot } from "react-dom/client";
+import {
+    MSG,
+    type SdkSessionHistoryPageResponse,
+    type SdkSessionItemDetailResponse,
+    type SdkSessionSnapshot,
+    type SdkSessionSubscribeResponse,
+    type SdkStreamEnvelope,
+    type WsEvent,
+} from "@taskflow/shared";
+import { useSdkSessionStore } from "../store/sdk-session-store";
+import type { SdkTransport } from "../types";
+import { SdkSessionView } from "./SdkSessionView";
+
+// @ts-expect-error react act env flag
+globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+
+const cleanups: (() => void)[] = [];
+
+afterEach(() => {
+    cleanups.splice(0).forEach((fn) => fn());
+    document.body.innerHTML = "";
+    const state = useSdkSessionStore.getState();
+    const backends = new Set(Object.values(state.sessions).map((s) => s.backendId));
+    for (const backendId of backends) {
+        state.clearBackend(backendId);
+    }
+});
+
+function createFakeTransport(handler: (type: string, payload: unknown) => unknown) {
+    const requests: Array<{ type: string; payload: unknown }> = [];
+    const listeners = new Set<(event: WsEvent) => void>();
+
+    const transport: SdkTransport = {
+        async sendRequest<TRes>(type: string, payload: unknown): Promise<TRes> {
+            requests.push({ type, payload });
+            return (await handler(type, payload)) as TRes;
+        },
+        subscribeEvents(listener) {
+            listeners.add(listener);
+            return () => {
+                listeners.delete(listener);
+            };
+        },
+    };
+
+    return {
+        transport,
+        requests,
+        emit(type: string, payload: unknown) {
+            for (const listener of [...listeners]) {
+                listener({ type, payload });
+            }
+        },
+    };
+}
+
+function makeEnvelope(
+    sequence: number,
+    event: SdkStreamEnvelope["event"],
+    generation = "gen-1",
+): SdkStreamEnvelope {
+    return {
+        sessionId: "sess-1",
+        generation,
+        sequence,
+        timestamp: "2026-12-13T00:00:05.000Z",
+        event,
+    };
+}
+
+function makeBaseSnapshot(overrides?: Partial<SdkSessionSnapshot>): SdkSessionSnapshot {
+    return {
+        sessionId: "sess-1",
+        generation: "gen-1",
+        lastSequence: 2,
+        status: "working",
+        activeTurnId: "turn-1",
+        turns: [
+            {
+                turnId: "turn-1",
+                status: "running",
+                startedAt: "2026-12-13T00:00:00.000Z",
+            },
+        ],
+        items: [
+            {
+                id: "u-1",
+                turnId: "turn-1",
+                createdAt: "2026-12-13T00:00:01.000Z",
+                kind: "user_message",
+                text: "Check the build",
+            },
+            {
+                id: "cmd-1",
+                turnId: "turn-1",
+                createdAt: "2026-12-13T00:00:02.000Z",
+                kind: "command_execution",
+                command: "bun test",
+                status: "running",
+                output: "Running...",
+                outputTruncated: true,
+            },
+        ],
+        pendingRequests: [],
+        hasMoreHistory: true,
+        historyCursor: "1",
+        config: {
+            model: "claude-opus-4-6",
+            effort: "high",
+            permissionMode: "acceptEdits",
+        },
+        ...overrides,
+    };
+}
+
+async function flushMicrotasks() {
+    await act(async () => {
+        await Promise.resolve();
+        await Promise.resolve();
+    });
+}
+
+describe("SdkSessionView", () => {
+    test("renders snapshot, streams deltas, collapses work log on assistant reply, loads older history, paginates item detail, handles SDK_SESSION_RESYNC, and updates config", async () => {
+        let subscribeCalls = 0;
+        const fake = createFakeTransport((type, payload) => {
+            if (type === MSG.SDK_SESSION_SUBSCRIBE) {
+                subscribeCalls += 1;
+                if (subscribeCalls === 1) {
+                    return {
+                        kind: "snapshot",
+                        snapshot: makeBaseSnapshot(),
+                    } satisfies SdkSessionSubscribeResponse;
+                }
+                return {
+                    kind: "snapshot",
+                    snapshot: makeBaseSnapshot({
+                        lastSequence: 10,
+                        status: "idle",
+                        activeTurnId: null,
+                        items: [
+                            {
+                                id: "a-resync",
+                                turnId: "turn-1",
+                                createdAt: "2026-12-13T00:01:00.000Z",
+                                kind: "assistant_message",
+                                text: "Recovered after resync",
+                                streaming: false,
+                            },
+                        ],
+                    }),
+                } satisfies SdkSessionSubscribeResponse;
+            }
+            if (type === MSG.SDK_SESSION_HISTORY_PAGE) {
+                return {
+                    items: [
+                        {
+                            id: "u-0",
+                            turnId: "turn-0",
+                            createdAt: "2026-12-13T00:00:00.000Z",
+                            kind: "user_message",
+                            text: "Earlier prompt from history",
+                        },
+                    ],
+                    nextCursor: null,
+                    hasMore: false,
+                } satisfies SdkSessionHistoryPageResponse;
+            }
+            if (type === MSG.SDK_SESSION_ITEM_DETAIL) {
+                const req = payload as { offset?: number };
+                if ((req.offset ?? 0) === 0) {
+                    return {
+                        chunk: "FULL-PART-1-",
+                        nextOffset: 12,
+                        totalBytes: 23,
+                    } satisfies SdkSessionItemDetailResponse;
+                }
+                return {
+                    chunk: "FULL-PART-2",
+                    nextOffset: null,
+                    totalBytes: 23,
+                } satisfies SdkSessionItemDetailResponse;
+            }
+            return { success: true };
+        });
+
+        const container = document.createElement("div");
+        document.body.appendChild(container);
+        const root = createRoot(container);
+
+        await act(async () => {
+            root.render(
+                <SdkSessionView
+                    backendId="local"
+                    sessionId="sess-1"
+                    transport={fake.transport}
+                    agentType="claude"
+                    forceStopDelayMs={15}
+                    configOptions={{
+                        models: [
+                            { value: "claude-opus-4-6", label: "Opus 4.6" },
+                            { value: "claude-sonnet-4-6", label: "Sonnet 4.6" },
+                        ],
+                        efforts: [
+                            { value: "medium", label: "Medium" },
+                            { value: "high", label: "High" },
+                        ],
+                        permissionModes: [
+                            { value: "manual", label: "Manual" },
+                            { value: "acceptEdits", label: "Accept Edits" },
+                        ],
+                    }}
+                />,
+            );
+        });
+        cleanups.push(() => {
+            act(() => root.unmount());
+            container.remove();
+        });
+        await flushMicrotasks();
+
+        // 1. Initial snapshot rendered; WorkLog is auto-expanded while running.
+        expect(container.textContent).toContain("Check the build");
+        expect(container.textContent).toContain("Working · 1 step");
+        expect(container.textContent).toContain("bun test");
+
+        // Expand running command card: full output load is deferred until the command settles.
+        const cmdToggle = Array.from(container.querySelectorAll("[role='button']")).find((el) =>
+            el.textContent?.includes("bun test"),
+        );
+        act(() => {
+            cmdToggle?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+        });
+        expect(container.textContent).toContain("full output available once finished");
+        expect(container.textContent).not.toContain("Load full output");
+
+        // 2. Load older history page.
+        const loadOlderBtn = Array.from(container.querySelectorAll("button")).find(
+            (b) => b.textContent?.trim() === "Load older messages",
+        );
+        expect(loadOlderBtn).toBeDefined();
+        await act(async () => {
+            loadOlderBtn?.click();
+            await Promise.resolve();
+            await Promise.resolve();
+        });
+        expect(container.textContent).toContain("Earlier prompt from history");
+        expect(
+            Array.from(container.querySelectorAll("button")).find(
+                (b) => b.textContent?.trim() === "Load older messages",
+            ),
+        ).toBeUndefined();
+
+        // 3. Complete command (still truncated) -> Load full output is now available and paginates chunks.
+        act(() => {
+            fake.emit(
+                MSG.SDK_SESSION_EVENT,
+                makeEnvelope(3, {
+                    type: "item.upsert",
+                    item: {
+                        id: "cmd-1",
+                        turnId: "turn-1",
+                        createdAt: "2026-12-13T00:00:02.000Z",
+                        kind: "command_execution",
+                        command: "bun test",
+                        status: "completed",
+                        output: "truncated-preview",
+                        outputTruncated: true,
+                        exitCode: 0,
+                    },
+                }),
+            );
+        });
+        expect(container.textContent).toContain("Load full output");
+
+        const loadFullBtn = Array.from(container.querySelectorAll("button")).find(
+            (b) => b.textContent?.trim() === "Load full output",
+        );
+        await act(async () => {
+            loadFullBtn?.click();
+            await Promise.resolve();
+            await Promise.resolve();
+        });
+        expect(container.textContent).toContain("FULL-PART-1-FULL-PART-2");
+        expect(container.textContent).not.toContain("Load full output");
+
+        // 4. Stream assistant response -> WorkLog auto-collapses.
+        act(() => {
+            fake.emit(
+                MSG.SDK_SESSION_EVENT,
+                makeEnvelope(4, {
+                    type: "item.upsert",
+                    item: {
+                        id: "a-1",
+                        turnId: "turn-1",
+                        createdAt: "2026-12-13T00:00:03.000Z",
+                        kind: "assistant_message",
+                        text: "All tests ",
+                        streaming: true,
+                    },
+                }),
+            );
+            fake.emit(
+                MSG.SDK_SESSION_EVENT,
+                makeEnvelope(5, {
+                    type: "item.delta",
+                    turnId: "turn-1",
+                    itemId: "a-1",
+                    field: "text",
+                    delta: "passed!",
+                }),
+            );
+        });
+
+        expect(container.textContent).toContain("All tests passed!");
+        expect(container.textContent).toContain("Worked through 1 step");
+        // Collapsed once assistant message followed -> Show toggle is shown.
+        const workLogBtn = Array.from(container.querySelectorAll("button")).find((b) =>
+            b.textContent?.includes("Worked through 1 step"),
+        );
+        expect(workLogBtn?.getAttribute("aria-expanded")).toBe("false");
+
+        // 4. Composer setConfig selector sends MSG.SDK_SESSION_SET_CONFIG.
+        const modelSelect = container.querySelector<HTMLSelectElement>(
+            "select[aria-label='Model']",
+        );
+        expect(modelSelect).toBeTruthy();
+        await act(async () => {
+            if (!modelSelect) return;
+            modelSelect.value = "claude-sonnet-4-6";
+            modelSelect.dispatchEvent(new Event("change", { bubbles: true }));
+            await Promise.resolve();
+        });
+        expect(fake.requests.find((r) => r.type === MSG.SDK_SESSION_SET_CONFIG)?.payload).toEqual({
+            sessionId: "sess-1",
+            model: "claude-sonnet-4-6",
+        });
+
+        // 5. Interrupt -> Force Stop escalation after delay.
+        const interruptBtn = Array.from(container.querySelectorAll("button")).find(
+            (b) => b.textContent?.trim() === "Interrupt",
+        );
+        expect(interruptBtn).toBeDefined();
+        act(() => {
+            interruptBtn?.click();
+        });
+        expect(fake.requests.find((r) => r.type === MSG.SDK_SESSION_INTERRUPT)?.payload).toEqual({
+            sessionId: "sess-1",
+            force: false,
+        });
+
+        await act(async () => {
+            await new Promise((resolve) => setTimeout(resolve, 25));
+        });
+        const forceStopBtn = Array.from(container.querySelectorAll("button")).find(
+            (b) => b.textContent?.trim() === "Force Stop",
+        );
+        expect(forceStopBtn).toBeDefined();
+        act(() => {
+            forceStopBtn?.click();
+        });
+        const interruptReqs = fake.requests.filter((r) => r.type === MSG.SDK_SESSION_INTERRUPT);
+        expect(interruptReqs[1]?.payload).toEqual({ sessionId: "sess-1", force: true });
+
+        // 6. Server emits SDK_SESSION_RESYNC -> refreshes full snapshot cleanly.
+        await act(async () => {
+            fake.emit(MSG.SDK_SESSION_RESYNC, { sessionIds: ["sess-1"] });
+            await Promise.resolve();
+            await Promise.resolve();
+        });
+        expect(subscribeCalls).toBe(2);
+        expect(container.textContent).toContain("Recovered after resync");
+    });
+
+    test("sanitizes unsafe markdown links, parses path:line:col & Windows paths, handles empty truncated previews, and keeps historical approved plans from stealing dock approvals", async () => {
+        const openedFiles: Array<{ path: string; line?: number }> = [];
+        const fake = createFakeTransport((type) => {
+            if (type === MSG.SDK_SESSION_SUBSCRIBE) {
+                return {
+                    kind: "snapshot",
+                    snapshot: makeBaseSnapshot({
+                        status: "attention",
+                        activeTurnId: "turn-2",
+                        hasMoreHistory: false,
+                        historyCursor: undefined,
+                        items: [
+                            {
+                                id: "a-links",
+                                turnId: "turn-1",
+                                createdAt: "2026-12-13T00:00:01.000Z",
+                                kind: "assistant_message",
+                                text: "Check [bad](javascript:alert(1)), [proto](//evil.example/x), [loc](src/app.ts:42:10), [win](C:/repo/main.ts:12), and [ext](https://example.com).",
+                                streaming: false,
+                            },
+                            {
+                                id: "cmd-empty-trunc",
+                                turnId: "turn-1",
+                                createdAt: "2026-12-13T00:00:02.000Z",
+                                kind: "command_execution",
+                                command: "giant-cmd",
+                                status: "completed",
+                                output: "",
+                                outputTruncated: true,
+                                exitCode: 0,
+                            },
+                            {
+                                id: "plan-old",
+                                turnId: "turn-1",
+                                createdAt: "2026-12-13T00:00:03.000Z",
+                                kind: "proposed_plan",
+                                markdown: "# Old Approved Plan\n\nAlready done.",
+                                streaming: false,
+                                status: "approved",
+                            },
+                        ],
+                        pendingRequests: [
+                            {
+                                requestId: "req-plan-turn2",
+                                sessionId: "sess-1",
+                                turnId: "turn-2",
+                                kind: "approval",
+                                requestKind: "plan",
+                                title: "Approve Turn 2 plan",
+                                createdAt: "2026-12-13T00:00:04.000Z",
+                                options: ["allow_once", "deny"],
+                            },
+                        ],
+                    }),
+                } satisfies SdkSessionSubscribeResponse;
+            }
+            if (type === MSG.SDK_SESSION_PROMPT) {
+                return Promise.reject(new Error("Session busy"));
+            }
+            return { success: true };
+        });
+
+        const container = document.createElement("div");
+        document.body.appendChild(container);
+        const root = createRoot(container);
+
+        await act(async () => {
+            root.render(
+                <SdkSessionView
+                    backendId="local"
+                    sessionId="sess-1"
+                    transport={fake.transport}
+                    callbacks={{
+                        onOpenFile: (path, line) => openedFiles.push({ path, line }),
+                    }}
+                />,
+            );
+        });
+        cleanups.push(() => {
+            act(() => root.unmount());
+            container.remove();
+        });
+        await flushMicrotasks();
+
+        // Unsafe javascript: and protocol-relative // links do not render as <a>.
+        const anchors = Array.from(container.querySelectorAll("a"));
+        expect(anchors.map((a) => a.textContent)).toEqual(["loc", "win", "ext"]);
+        const locLink = anchors.find((a) => a.textContent === "loc");
+        const winLink = anchors.find((a) => a.textContent === "win");
+        act(() => {
+            locLink?.click();
+            winLink?.click();
+        });
+        expect(openedFiles).toEqual([
+            { path: "src/app.ts", line: 42 },
+            { path: "C:/repo/main.ts", line: 12 },
+        ]);
+
+        // Historical approved plan does NOT steal Turn 2's plan approval from the dock.
+        const dock = container.querySelector("[data-testid='sdk-pending-requests-dock']");
+        expect(dock?.textContent).toContain("Approve Turn 2 plan");
+
+        // Empty truncated command still exposes Load full output when expanded.
+        const workLogBtn = Array.from(container.querySelectorAll("button")).find((b) =>
+            b.textContent?.includes("Worked through 1 step"),
+        );
+        act(() => {
+            workLogBtn?.click();
+        });
+        const cmdToggle = Array.from(container.querySelectorAll("[role='button']")).find((el) =>
+            el.textContent?.includes("giant-cmd"),
+        );
+        act(() => {
+            cmdToggle?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+        });
+        expect(container.textContent).toContain("Load full output");
+
+        // Failed prompt shows error banner, preserves draft text, and does not cause unhandled rejection.
+        const textarea = container.querySelector<HTMLTextAreaElement>(
+            "textarea[aria-label='Prompt input']",
+        );
+        act(() => {
+            if (!textarea) return;
+            const setter = Object.getOwnPropertyDescriptor(
+                window.HTMLTextAreaElement.prototype,
+                "value",
+            )?.set;
+            setter?.call(textarea, "Keep my draft");
+            textarea.dispatchEvent(new Event("input", { bubbles: true }));
+        });
+        const sendBtn = Array.from(container.querySelectorAll("button")).find(
+            (b) => b.textContent?.trim() === "Send",
+        );
+        await act(async () => {
+            sendBtn?.click();
+            await Promise.resolve();
+            await Promise.resolve();
+        });
+        expect(container.textContent).toContain("Session busy");
+        expect(textarea?.value).toBe("Keep my draft");
+    });
+
+    test("keeps unmatched cross-turn plan approvals in dock, renders failed-turn errors from snapshot.turns, preserves Windows search paths, and allows selecting first unset config option", async () => {
+        const openedFiles: Array<{ path: string; line?: number }> = [];
+        const fake = createFakeTransport((type) => {
+            if (type === MSG.SDK_SESSION_SUBSCRIBE) {
+                return {
+                    kind: "snapshot",
+                    snapshot: makeBaseSnapshot({
+                        status: "error",
+                        activeTurnId: null,
+                        hasMoreHistory: false,
+                        historyCursor: undefined,
+                        config: {},
+                        turns: [
+                            {
+                                turnId: "turn-1",
+                                status: "failed",
+                                startedAt: "2026-12-13T00:00:00.000Z",
+                                finishedAt: "2026-12-13T00:00:05.000Z",
+                                error: "Rate limit exceeded on provider",
+                            },
+                        ],
+                        items: [
+                            {
+                                id: "plan-turn1",
+                                turnId: "turn-1",
+                                createdAt: "2026-12-13T00:00:01.000Z",
+                                kind: "proposed_plan",
+                                markdown: "# Turn 1 Plan\n\nOld turn plan.",
+                                streaming: false,
+                                status: "proposed",
+                            },
+                            {
+                                id: "search-win",
+                                turnId: "turn-1",
+                                createdAt: "2026-12-13T00:00:02.000Z",
+                                kind: "file_search",
+                                query: "foo",
+                                matches: [],
+                                totalMatches: 2,
+                                status: "completed",
+                            },
+                        ],
+                        pendingRequests: [
+                            {
+                                requestId: "req-plan-turn2",
+                                sessionId: "sess-1",
+                                turnId: "turn-2",
+                                kind: "approval",
+                                requestKind: "plan",
+                                title: "Approve Turn 2 plan",
+                                createdAt: "2026-12-13T00:00:04.000Z",
+                                options: ["allow_once", "deny"],
+                            },
+                        ],
+                    }),
+                } satisfies SdkSessionSubscribeResponse;
+            }
+            if (type === MSG.SDK_SESSION_ITEM_DETAIL) {
+                return {
+                    chunk: "C:\\repo\\foo.ts\nC:\\repo\\bar.ts:15:const x = 1",
+                    nextOffset: null,
+                    totalBytes: 42,
+                } satisfies SdkSessionItemDetailResponse;
+            }
+            return { success: true };
+        });
+
+        const container = document.createElement("div");
+        document.body.appendChild(container);
+        const root = createRoot(container);
+
+        await act(async () => {
+            root.render(
+                <SdkSessionView
+                    backendId="local"
+                    sessionId="sess-1"
+                    transport={fake.transport}
+                    callbacks={{
+                        onOpenFile: (path, line) => openedFiles.push({ path, line }),
+                    }}
+                    configOptions={{
+                        efforts: [
+                            { value: "medium", label: "Medium" },
+                            { value: "high", label: "High" },
+                        ],
+                    }}
+                />,
+            );
+        });
+        cleanups.push(() => {
+            act(() => root.unmount());
+            container.remove();
+        });
+        await flushMicrotasks();
+
+        // 1. Cross-turn still-proposed plan from turn-1 must NOT steal turn-2's plan approval from dock.
+        const dock = container.querySelector("[data-testid='sdk-pending-requests-dock']");
+        expect(dock?.textContent).toContain("Approve Turn 2 plan");
+
+        // 2. Failed turn error from snapshot.turns renders in alert banner even without an error item.
+        const errBanner = container.querySelector("[data-testid='sdk-session-error']");
+        expect(errBanner?.textContent).toContain("Rate limit exceeded on provider");
+
+        // 3. Unset effort starts at "" default placeholder and selecting the first option ("medium") fires setConfig.
+        const effortSelect = container.querySelector<HTMLSelectElement>(
+            "select[aria-label='Effort']",
+        );
+        expect(effortSelect?.value).toBe("");
+        await act(async () => {
+            if (!effortSelect) return;
+            effortSelect.value = "medium";
+            effortSelect.dispatchEvent(new Event("change", { bubbles: true }));
+            await Promise.resolve();
+        });
+        expect(fake.requests.find((r) => r.type === MSG.SDK_SESSION_SET_CONFIG)?.payload).toEqual({
+            sessionId: "sess-1",
+            effort: "medium",
+        });
+
+        // 4. Windows paths in recovered search detail remain drive-qualified and clickable.
+        const workLogBtn = Array.from(container.querySelectorAll("button")).find((b) =>
+            b.textContent?.includes("Worked through 1 step"),
+        );
+        act(() => {
+            workLogBtn?.click();
+        });
+        const searchToggle = Array.from(container.querySelectorAll("[role='button']")).find((el) =>
+            el.textContent?.includes("foo"),
+        );
+        act(() => {
+            searchToggle?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+        });
+        const loadFullBtn = Array.from(container.querySelectorAll("button")).find(
+            (b) => b.textContent?.trim() === "Load full output",
+        );
+        await act(async () => {
+            loadFullBtn?.click();
+            await Promise.resolve();
+            await Promise.resolve();
+        });
+
+        const winPathBtn = Array.from(container.querySelectorAll("button")).find(
+            (b) => b.textContent?.trim() === "C:\\repo\\foo.ts",
+        );
+        expect(winPathBtn).toBeDefined();
+        act(() => {
+            winPathBtn?.click();
+        });
+        expect(openedFiles).toContainEqual({ path: "C:\\repo\\foo.ts", line: undefined });
+    });
+
+    test("links same-turn plan approvals strictly by planItemId, preserves composer draft across resync error + retry, and parses OpenCode grouped grep output", async () => {
+        let subscribeCalls = 0;
+        const openedFiles: Array<{ path: string; line?: number }> = [];
+        const fake = createFakeTransport((type) => {
+            if (type === MSG.SDK_SESSION_SUBSCRIBE) {
+                subscribeCalls += 1;
+                if (subscribeCalls === 2) {
+                    return Promise.reject(new Error("Temporary disconnect"));
+                }
+                return {
+                    kind: "snapshot",
+                    snapshot: makeBaseSnapshot({
+                        status: "attention",
+                        activeTurnId: "turn-1",
+                        hasMoreHistory: false,
+                        historyCursor: undefined,
+                        items: [
+                            {
+                                id: "plan-a",
+                                turnId: "turn-1",
+                                createdAt: "2026-12-13T00:00:01.000Z",
+                                kind: "proposed_plan",
+                                markdown: "# Plan A\n\nFirst proposal.",
+                                streaming: false,
+                                status: "proposed",
+                            },
+                            {
+                                id: "plan-b",
+                                turnId: "turn-1",
+                                createdAt: "2026-12-13T00:00:02.000Z",
+                                kind: "proposed_plan",
+                                markdown: "# Plan B\n\nSecond proposal.",
+                                streaming: false,
+                                status: "proposed",
+                            },
+                            {
+                                id: "search-grouped",
+                                turnId: "turn-1",
+                                createdAt: "2026-12-13T00:00:03.000Z",
+                                kind: "file_search",
+                                query: "needle",
+                                matches: [],
+                                totalMatches: 2,
+                                status: "completed",
+                            },
+                        ],
+                        pendingRequests: [
+                            {
+                                requestId: "req-plan-a",
+                                sessionId: "sess-1",
+                                turnId: "turn-1",
+                                kind: "approval",
+                                requestKind: "plan",
+                                title: "Approve Plan A",
+                                planItemId: "plan-a",
+                                createdAt: "2026-12-13T00:00:04.000Z",
+                                options: ["allow_once", "deny"],
+                            },
+                            {
+                                requestId: "req-plan-unlinked",
+                                sessionId: "sess-1",
+                                turnId: "turn-1",
+                                kind: "approval",
+                                requestKind: "plan",
+                                title: "Unlinked Plan Approval",
+                                createdAt: "2026-12-13T00:00:05.000Z",
+                                options: ["allow_once", "deny"],
+                            },
+                        ],
+                    }),
+                } satisfies SdkSessionSubscribeResponse;
+            }
+            if (type === MSG.SDK_SESSION_ITEM_DETAIL) {
+                return {
+                    chunk: "Found 2 matches\nsrc/grouped.ts:\n  Line 10: const needle = 1;\n  Line 20: return needle;",
+                    nextOffset: null,
+                    totalBytes: 80,
+                } satisfies SdkSessionItemDetailResponse;
+            }
+            return { success: true };
+        });
+
+        const container = document.createElement("div");
+        document.body.appendChild(container);
+        const root = createRoot(container);
+
+        await act(async () => {
+            root.render(
+                <SdkSessionView
+                    backendId="local"
+                    sessionId="sess-1"
+                    transport={fake.transport}
+                    callbacks={{
+                        onOpenFile: (path, line) => openedFiles.push({ path, line }),
+                    }}
+                />,
+            );
+        });
+        cleanups.push(() => {
+            act(() => root.unmount());
+            container.remove();
+        });
+        await flushMicrotasks();
+
+        // 1. Plan A receives req-plan-a (by planItemId); Plan B does NOT receive req-plan-unlinked; unlinked stays in dock.
+        const planASection = container.querySelector("section[aria-label='Plan A']");
+        const planBSection = container.querySelector("section[aria-label='Plan B']");
+        const dock = container.querySelector("[data-testid='sdk-pending-requests-dock']");
+        expect(planASection?.textContent).toContain("Approve & implement");
+        expect(planBSection?.textContent).not.toContain("Approve & implement");
+        expect(dock?.textContent).toContain("Unlinked Plan Approval");
+
+        // 2. OpenCode grouped grep output parses cleanly with file path and clickable line numbers.
+        const workLogBtn = Array.from(container.querySelectorAll("button")).find((b) =>
+            b.textContent?.includes("Working · 1 step"),
+        );
+        if (workLogBtn?.getAttribute("aria-expanded") === "false") {
+            act(() => {
+                workLogBtn.click();
+            });
+        }
+        const searchToggle = Array.from(container.querySelectorAll("[role='button']")).find((el) =>
+            el.textContent?.includes("needle"),
+        );
+        act(() => {
+            searchToggle?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+        });
+        const loadFullBtn = Array.from(container.querySelectorAll("button")).find(
+            (b) => b.textContent?.trim() === "Load full output",
+        );
+        await act(async () => {
+            loadFullBtn?.click();
+            await Promise.resolve();
+            await Promise.resolve();
+        });
+        expect(container.textContent).toContain("src/grouped.ts");
+        const line20Btn = Array.from(container.querySelectorAll("button")).find(
+            (b) => b.textContent?.trim() === "20",
+        );
+        expect(line20Btn).toBeDefined();
+        act(() => {
+            line20Btn?.click();
+        });
+        expect(openedFiles).toContainEqual({ path: "src/grouped.ts", line: 20 });
+
+        // 3. Unsent composer draft survives resync failure (error screen) + Retry.
+        const textarea = container.querySelector<HTMLTextAreaElement>(
+            "textarea[aria-label='Prompt input']",
+        );
+        act(() => {
+            if (!textarea) return;
+            const setter = Object.getOwnPropertyDescriptor(
+                window.HTMLTextAreaElement.prototype,
+                "value",
+            )?.set;
+            setter?.call(textarea, "Unsent draft before disconnect");
+            textarea.dispatchEvent(new Event("input", { bubbles: true }));
+        });
+
+        await act(async () => {
+            fake.emit(MSG.SDK_SESSION_RESYNC, { sessionIds: ["sess-1"] });
+            await Promise.resolve();
+            await Promise.resolve();
+        });
+        expect(container.textContent).toContain("Failed to connect to session");
+
+        const retryBtn = Array.from(container.querySelectorAll("button")).find(
+            (b) => b.textContent?.trim() === "Retry",
+        );
+        await act(async () => {
+            retryBtn?.click();
+            await Promise.resolve();
+            await Promise.resolve();
+        });
+        const recoveredTextarea = container.querySelector<HTMLTextAreaElement>(
+            "textarea[aria-label='Prompt input']",
+        );
+        expect(recoveredTextarea?.value).toBe("Unsent draft before disconnect");
+    });
+
+    test("preserves newer draft after remount when earlier prompt RPC resolves and exposes full search output when match preview is clipped", async () => {
+        let resolvePrompt!: () => void;
+        const fake = createFakeTransport((type) => {
+            if (type === MSG.SDK_SESSION_SUBSCRIBE) {
+                return {
+                    kind: "snapshot",
+                    snapshot: makeBaseSnapshot({
+                        status: "idle",
+                        activeTurnId: null,
+                        hasMoreHistory: false,
+                        historyCursor: undefined,
+                        items: [
+                            {
+                                id: "search-clipped",
+                                turnId: "turn-1",
+                                createdAt: "2026-12-13T00:00:01.000Z",
+                                kind: "file_search",
+                                query: "longline",
+                                matches: [
+                                    {
+                                        path: "src/long.ts",
+                                        line: 7,
+                                        preview: "clipped preview...",
+                                    },
+                                ],
+                                totalMatches: 1,
+                                outputTruncated: true,
+                                status: "completed",
+                            },
+                        ],
+                    }),
+                } satisfies SdkSessionSubscribeResponse;
+            }
+            if (type === MSG.SDK_SESSION_PROMPT) {
+                return new Promise<void>((res) => {
+                    resolvePrompt = res;
+                });
+            }
+            return { success: true };
+        });
+
+        const container = document.createElement("div");
+        document.body.appendChild(container);
+        let root = createRoot(container);
+
+        await act(async () => {
+            root.render(
+                <SdkSessionView backendId="local" sessionId="sess-1" transport={fake.transport} />,
+            );
+        });
+        await flushMicrotasks();
+
+        // Clipped preview with totalMatches === matches.length still exposes Load full output.
+        const workLogBtn = Array.from(container.querySelectorAll("button")).find((b) =>
+            b.textContent?.includes("Worked through 1 step"),
+        );
+        act(() => {
+            workLogBtn?.click();
+        });
+        const searchToggle = Array.from(container.querySelectorAll("[role='button']")).find((el) =>
+            el.textContent?.includes("longline"),
+        );
+        act(() => {
+            searchToggle?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+        });
+        expect(container.textContent).toContain("Load full output");
+
+        // Submit first prompt, unmount + remount before it resolves, type newer draft, then resolve first prompt.
+        const setTextarea = (el: HTMLTextAreaElement, value: string) => {
+            const setter = Object.getOwnPropertyDescriptor(
+                window.HTMLTextAreaElement.prototype,
+                "value",
+            )?.set;
+            setter?.call(el, value);
+            el.dispatchEvent(new Event("input", { bubbles: true }));
+        };
+
+        const textarea1 = container.querySelector<HTMLTextAreaElement>(
+            "textarea[aria-label='Prompt input']",
+        );
+        act(() => {
+            if (textarea1) setTextarea(textarea1, "First message");
+        });
+        const sendBtn1 = Array.from(container.querySelectorAll("button")).find(
+            (b) => b.textContent?.trim() === "Send",
+        );
+        act(() => {
+            sendBtn1?.click();
+        });
+
+        // Unmount and remount while first prompt RPC is still pending.
+        act(() => root.unmount());
+        root = createRoot(container);
+        await act(async () => {
+            root.render(
+                <SdkSessionView backendId="local" sessionId="sess-1" transport={fake.transport} />,
+            );
+        });
+        cleanups.push(() => {
+            act(() => root.unmount());
+            container.remove();
+        });
+        await flushMicrotasks();
+
+        const textarea2 = container.querySelector<HTMLTextAreaElement>(
+            "textarea[aria-label='Prompt input']",
+        );
+        act(() => {
+            if (textarea2) setTextarea(textarea2, "Newer draft after remount");
+        });
+
+        await act(async () => {
+            resolvePrompt();
+            await Promise.resolve();
+            await Promise.resolve();
+        });
+
+        expect(textarea2?.value).toBe("Newer draft after remount");
+    });
+
+    test("streams live file_search deltas and removes line-clamp after loading full output", async () => {
+        const fake = createFakeTransport((type) => {
+            if (type === MSG.SDK_SESSION_SUBSCRIBE) {
+                return {
+                    kind: "snapshot",
+                    snapshot: makeBaseSnapshot({
+                        lastSequence: 1,
+                        status: "working",
+                        activeTurnId: "turn-1",
+                        hasMoreHistory: false,
+                        historyCursor: undefined,
+                        items: [
+                            {
+                                id: "search-live",
+                                turnId: "turn-1",
+                                createdAt: "2026-12-13T00:00:01.000Z",
+                                kind: "file_search",
+                                query: "token",
+                                status: "running",
+                            },
+                        ],
+                    }),
+                } satisfies SdkSessionSubscribeResponse;
+            }
+            if (type === MSG.SDK_SESSION_ITEM_DETAIL) {
+                return {
+                    chunk: "src/live.ts:12:very long full line content without clamp",
+                    nextOffset: null,
+                    totalBytes: 56,
+                } satisfies SdkSessionItemDetailResponse;
+            }
+            return { success: true };
+        });
+
+        const container = document.createElement("div");
+        document.body.appendChild(container);
+        const root = createRoot(container);
+
+        await act(async () => {
+            root.render(
+                <SdkSessionView backendId="local" sessionId="sess-1" transport={fake.transport} />,
+            );
+        });
+        cleanups.push(() => {
+            act(() => root.unmount());
+            container.remove();
+        });
+        await flushMicrotasks();
+
+        const searchToggle = Array.from(container.querySelectorAll("[role='button']")).find((el) =>
+            el.textContent?.includes("token"),
+        );
+        act(() => {
+            searchToggle?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+        });
+        expect(container.textContent).toContain("Searching…");
+
+        act(() => {
+            fake.emit(
+                MSG.SDK_SESSION_EVENT,
+                makeEnvelope(2, {
+                    type: "item.delta",
+                    turnId: "turn-1",
+                    itemId: "search-live",
+                    field: "output",
+                    delta: "src/live.ts:12:streamed match\n",
+                }),
+            );
+        });
+        expect(container.textContent).toContain("src/live.ts");
+        expect(container.textContent).toContain("streamed match");
+
+        act(() => {
+            fake.emit(
+                MSG.SDK_SESSION_EVENT,
+                makeEnvelope(3, {
+                    type: "item.upsert",
+                    item: {
+                        id: "search-live",
+                        turnId: "turn-1",
+                        createdAt: "2026-12-13T00:00:01.000Z",
+                        kind: "file_search",
+                        query: "token",
+                        matches: [{ path: "src/live.ts", line: 12, preview: "clipped..." }],
+                        totalMatches: 1,
+                        outputTruncated: true,
+                        status: "completed",
+                    },
+                }),
+            );
+        });
+        const loadFullBtn = Array.from(container.querySelectorAll("button")).find(
+            (b) => b.textContent?.trim() === "Load full output",
+        );
+        await act(async () => {
+            loadFullBtn?.click();
+            await Promise.resolve();
+            await Promise.resolve();
+        });
+        const matchSpan = Array.from(container.querySelectorAll("span")).find((el) =>
+            el.textContent?.includes("very long full line content without clamp"),
+        );
+        expect(matchSpan).toBeDefined();
+        expect(matchSpan?.className).not.toContain("line-clamp-3");
+    });
+});

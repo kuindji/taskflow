@@ -215,13 +215,21 @@ function budgetItemFields(item: SdkTurnItem, fieldCap: number): SdkTurnItem {
                     : undefined;
             const pathCap = Math.min(cap, 1024);
             const previewCap = Math.min(cap, 1024);
-            const matches = item.matches?.slice(0, 200).map((m) => ({
-                ...m,
-                path: truncateUtf8(m.path, pathCap).value,
-                ...(m.preview !== undefined
-                    ? { preview: truncateUtf8(m.preview, previewCap).value }
-                    : {}),
-            }));
+            let outputTruncated =
+                Boolean(item.outputTruncated) ||
+                (item.matches !== undefined && item.matches.length > 200);
+            const matches = item.matches?.slice(0, 200).map((m) => {
+                const pathRes = truncateUtf8(m.path, pathCap);
+                if (pathRes.truncated) outputTruncated = true;
+                const previewRes =
+                    m.preview !== undefined ? truncateUtf8(m.preview, previewCap) : undefined;
+                if (previewRes?.truncated) outputTruncated = true;
+                return {
+                    ...m,
+                    path: pathRes.value,
+                    ...(previewRes !== undefined ? { preview: previewRes.value } : {}),
+                };
+            });
             return {
                 ...item,
                 query: queryRes.value,
@@ -232,6 +240,7 @@ function budgetItemFields(item: SdkTurnItem, fieldCap: number): SdkTurnItem {
                     : item.matches !== undefined
                       ? { totalMatches: item.matches.length }
                       : {}),
+                ...(outputTruncated ? { outputTruncated: true } : {}),
             };
         }
         case "todo_list": {
@@ -271,7 +280,11 @@ function fitCollectionItemToBudget(item: SdkTurnItem, maxBytes: number): SdkTurn
                 break;
             }
         }
-        return { ...base, matches: kept };
+        return {
+            ...base,
+            matches: kept,
+            ...(kept.length < item.matches.length ? { outputTruncated: true } : {}),
+        };
     }
     if (item.kind === "todo_list" && item.items.length > 0) {
         const base: SdkTurnItem & { kind: "todo_list" } = { ...item, items: [] };

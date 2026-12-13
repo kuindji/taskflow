@@ -1,0 +1,21 @@
+Changes required: approval controls can authorize a different plan than the one displayed, and reconnect and history flows can lose drafts or misrepresent transcript content. The package typecheck and all 23 focused tests passed when run with the UI preload; separate targeted checks reproduced the reported failures.
+
+Full review comments:
+
+- [P1] Link each approval to the exact plan it authorizes — /Users/kuindji/Projects/taskflow/.worktrees/mobile-companion-app-plan/packages/session-ui/src/components/plan-approval-link.ts:62-68
+  When two plan reviews are pending in the same turn, the matcher gives the first request to the last proposed plan, so clicking **Approve & implement** on one plan can authorize the other. A plan approval without its own plan item can also attach to an unrelated proposal in that turn. Use an explicit plan item ID and leave unlinked requests in the dock, where their own details remain visible. [Section 7: linked plan approvals](docs/superpowers/plans/2026-12-11-mobile-companion/07-session-ui-package.md#L70)
+
+- [P2] Preserve unsent drafts when resubscription fails — /Users/kuindji/Projects/taskflow/.worktrees/mobile-companion-app-plan/packages/session-ui/src/components/SdkSessionView.tsx:265-266
+  If a resync or reconnect request fails while the user is drafting a prompt, the error screen unmounts `SdkComposer`, which owns the draft. I reproduced this by typing a prompt, rejecting a resync, and clicking Retry: the connection recovered, but the composer was empty. Keep the draft in session-keyed state that survives this error screen.
+
+- [P2] Keep live deltas separate from truncated snapshot text — /Users/kuindji/Projects/taskflow/.worktrees/mobile-companion-app-plan/packages/session-ui/src/store/sdk-session-store.ts:300-314
+  When a fresh snapshot truncates an in-progress reply or command output, the next delta begins after the server's full value, not after the visible prefix. Appending it directly joins text from opposite sides of the missing region; for an assistant reply this can even change how the Markdown renders, with no truncation notice while it streams. Keep the prefix intact or render later deltas after an explicit gap until the full field can be loaded. [SDK frame budgets](docs/superpowers/specs/2026-12-11-mobile-companion-design.md#L126-L128)
+
+- [P2] Unsubscribe after an in-flight subscribe settles — /Users/kuindji/Projects/taskflow/.worktrees/mobile-companion-app-plan/packages/session-ui/src/store/sdk-session-store.ts:908-916
+  If the user leaves a mobile session while its subscribe RPC is still checking eligibility, the cleanup RPC can run before `SdkSessionManager.subscribe` registers the client. The store then discards the late response, but the backend keeps sending transcript events to that socket until it disconnects. Order the final unsubscribe after the in-flight subscribe settles, and skip it if the same socket is already subscribing to that session again.
+
+- [P2] Restore historical item positions when paging — /Users/kuindji/Projects/taskflow/.worktrees/mobile-companion-app-plan/packages/session-ui/src/store/sdk-session-store.ts:999-1006
+  When ACP retires an older plan outside the current snapshot, its live `item.upsert` appends that plan to the end of the visible transcript. Loading the page that contains it does not fix the order: the ID already exists, so the merge skips it. Use the page's order to reposition overlapping IDs while retaining their newer live data. [Section 7: history paging](docs/superpowers/plans/2026-12-11-mobile-companion/07-session-ui-package.md#L42)
+
+- [P2] Preserve file and line links in full grouped grep output — /Users/kuindji/Projects/taskflow/.worktrees/mobile-companion-app-plan/packages/session-ui/src/components/FileSearchResults.tsx:120-126
+  After resuming a session with checkpointed OpenCode grep output, `SDK_SESSION_ITEM_DETAIL` can return raw `path:` groups with indented `Line N:` entries. **Load full output** replaces the correct structured preview with this parser's output, turning the summary and line labels into file links and losing the real line targets. Reuse the backend's grouped grep parsing or show the raw output without inventing file links. [Section 7: tool detail loading](docs/superpowers/plans/2026-12-11-mobile-companion/07-session-ui-package.md#L59)

@@ -76,6 +76,7 @@ export interface SdkFileSearchItem extends SdkTurnItemBase {
     pattern?: string;
     matches?: SdkFileSearchMatch[];
     totalMatches?: number;
+    outputTruncated?: boolean;
     status: SdkItemStatus;
 }
 
@@ -143,6 +144,8 @@ export interface SdkPendingApprovalRequest {
     detailTruncated?: boolean;
     command?: string;
     filePath?: string;
+    planItemId?: string;
+    supportsFeedback?: boolean;
     createdAt: string;
     options: SdkApprovalDecision[];
 }
@@ -161,6 +164,8 @@ export interface SdkUserInputQuestion {
     options?: SdkUserInputOption[];
     allowFreeText?: boolean;
     isSecret?: boolean;
+    required?: boolean;
+    allowEmpty?: boolean;
 }
 
 export interface SdkPendingUserInputRequest {

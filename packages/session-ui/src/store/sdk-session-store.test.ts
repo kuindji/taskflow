@@ -1,0 +1,806 @@
+import { afterEach, describe, expect, test } from "bun:test";
+import {
+    MSG,
+    type SdkPendingApprovalRequest,
+    type SdkSessionHistoryPageResponse,
+    type SdkSessionItemDetailResponse,
+    type SdkSessionSnapshot,
+    type SdkSessionSubscribePayload,
+    type SdkSessionSubscribeResponse,
+    type SdkStreamEnvelope,
+    type SdkTurnItem,
+    type WsEvent,
+} from "@taskflow/shared";
+import type { SdkTransport } from "../types";
+import {
+    SDK_ITEM_DETAIL_CHUNK_LIMIT,
+    makeSdkSessionKey,
+    useSdkSessionStore,
+} from "./sdk-session-store";
+
+interface RecordedRequest {
+    type: string;
+    payload: unknown;
+}
+
+function createDeferred<T>() {
+    let resolve!: (value: T) => void;
+    let reject!: (reason?: unknown) => void;
+    const promise = new Promise<T>((res, rej) => {
+        resolve = res;
+        reject = rej;
+    });
+    return { promise, resolve, reject };
+}
+
+function createFakeTransport(handler: (type: string, payload: unknown) => unknown) {
+    const requests: RecordedRequest[] = [];
+    const eventListeners = new Set<(event: WsEvent) => void>();
+    const reconnectListeners = new Set<() => void>();
+
+    const transport: SdkTransport = {
+        async sendRequest<TRes>(type: string, payload: unknown): Promise<TRes> {
+            requests.push({ type, payload });
+            return (await handler(type, payload)) as TRes;
+        },
+        subscribeEvents(listener) {
+            eventListeners.add(listener);
+            return () => {
+                eventListeners.delete(listener);
+            };
+        },
+        onReconnect(listener) {
+            reconnectListeners.add(listener);
+            return () => {
+                reconnectListeners.delete(listener);
+            };
+        },
+    };
+
+    return {
+        transport,
+        requests,
+        emitEvent(type: string, payload: unknown) {
+            for (const listener of [...eventListeners]) {
+                listener({ type, payload });
+            }
+        },
+        triggerReconnect() {
+            for (const listener of [...reconnectListeners]) {
+                listener();
+            }
+        },
+        listenerCount() {
+            return eventListeners.size;
+        },
+    };
+}
+
+function makeSnapshot(overrides?: Partial<SdkSessionSnapshot>): SdkSessionSnapshot {
+    return {
+        sessionId: "sess-1",
+        generation: "gen-1",
+        lastSequence: 4,
+        status: "working",
+        activeTurnId: "turn-1",
+        turns: [
+            {
+                turnId: "turn-1",
+                status: "running",
+                startedAt: "2026-12-13T00:00:00.000Z",
+            },
+        ],
+        items: [
+            {
+                id: "item-1",
+                turnId: "turn-1",
+                createdAt: "2026-12-13T00:00:01.000Z",
+                kind: "assistant_message",
+                text: "Hello",
+                streaming: true,
+            },
+        ],
+        pendingRequests: [],
+        hasMoreHistory: false,
+        config: {
+            model: "claude-opus-4-6",
+            effort: "high",
+            permissionMode: "acceptEdits",
+        },
+        ...overrides,
+    };
+}
+
+function makeApproval(requestId = "req-1"): SdkPendingApprovalRequest {
+    return {
+        requestId,
+        sessionId: "sess-1",
+        turnId: "turn-1",
+        kind: "approval",
+        requestKind: "command",
+        title: "Run tests",
+        command: "bun test",
+        createdAt: "2026-12-13T00:00:02.000Z",
+        options: ["allow_once", "allow_session", "deny"],
+    };
+}
+
+function makeEnvelope(
+    sequence: number,
+    event: SdkStreamEnvelope["event"],
+    overrides?: Partial<SdkStreamEnvelope>,
+): SdkStreamEnvelope {
+    return {
+        sessionId: "sess-1",
+        generation: "gen-1",
+        sequence,
+        timestamp: "2026-12-13T00:00:03.000Z",
+        event,
+        ...overrides,
+    };
+}
+
+afterEach(() => {
+    const state = useSdkSessionStore.getState();
+    const backends = new Set(Object.values(state.sessions).map((s) => s.backendId));
+    for (const backendId of backends) {
+        state.clearBackend(backendId);
+    }
+});
+
+describe("useSdkSessionStore", () => {
+    test("buffers live approval arriving before SDK_SESSION_SUBSCRIBE resolves and merges without loss or duplication", async () => {
+        const subscribeDeferred = createDeferred<SdkSessionSubscribeResponse>();
+        const fake = createFakeTransport((type) => {
+            if (type === MSG.SDK_SESSION_SUBSCRIBE) {
+                return subscribeDeferred.promise;
+            }
+            return { success: true };
+        });
+
+        const subscribePromise = useSdkSessionStore
+            .getState()
+            .subscribe("local", "sess-1", fake.transport, { agentType: "claude" });
+
+        // Listener is attached before subscribe resolves.
+        expect(fake.listenerCount()).toBe(1);
+
+        // Emit a duplicate <= lastSequence (4) AND a new approval at seq 5 while RPC is in flight.
+        fake.emitEvent(
+            MSG.SDK_SESSION_EVENT,
+            makeEnvelope(4, {
+                type: "item.delta",
+                turnId: "turn-1",
+                itemId: "item-1",
+                field: "text",
+                delta: " DUPLICATE",
+            }),
+        );
+        const approval = makeApproval("req-live");
+        fake.emitEvent(
+            MSG.SDK_SESSION_EVENT,
+            makeEnvelope(5, {
+                type: "request.opened",
+                request: approval,
+            }),
+        );
+
+        subscribeDeferred.resolve({
+            kind: "snapshot",
+            snapshot: makeSnapshot({ lastSequence: 4 }),
+        });
+
+        await subscribePromise;
+
+        const key = makeSdkSessionKey("local", "sess-1");
+        const session = useSdkSessionStore.getState().sessions[key];
+        expect(session).toBeDefined();
+        expect(session?.connectionState).toBe("ready");
+        expect(session?.lastSequence).toBe(5);
+        expect(session?.pendingRequests).toHaveLength(1);
+        expect(session?.pendingRequests[0]?.requestId).toBe("req-live");
+        const item1 = session?.itemsById["item-1"];
+        expect(item1?.kind).toBe("assistant_message");
+        if (item1?.kind === "assistant_message") {
+            expect(item1.text).toBe("Hello");
+        }
+    });
+
+    test("detects sequence gap (dropped request.opened at seq 5, seq 6 delivered), does not advance lastSequence to 6, and requests a fresh full snapshot", async () => {
+        const approval = makeApproval("req-missed");
+        const recoveryDeferred = createDeferred<SdkSessionSubscribeResponse>();
+        let subscribeCalls = 0;
+
+        const fake = createFakeTransport((type) => {
+            if (type === MSG.SDK_SESSION_SUBSCRIBE) {
+                subscribeCalls += 1;
+                if (subscribeCalls === 1) {
+                    return {
+                        kind: "snapshot",
+                        snapshot: makeSnapshot({ lastSequence: 4 }),
+                    } satisfies SdkSessionSubscribeResponse;
+                }
+                return recoveryDeferred.promise;
+            }
+            return { success: true };
+        });
+
+        await useSdkSessionStore.getState().subscribe("local", "sess-1", fake.transport);
+
+        const key = makeSdkSessionKey("local", "sess-1");
+        expect(useSdkSessionStore.getState().sessions[key]?.lastSequence).toBe(4);
+
+        // Deliver seq 6 directly (seq 5 request.opened was dropped!).
+        fake.emitEvent(
+            MSG.SDK_SESSION_EVENT,
+            makeEnvelope(6, {
+                type: "item.delta",
+                turnId: "turn-1",
+                itemId: "item-1",
+                field: "text",
+                delta: " world",
+            }),
+        );
+
+        // Must NOT advance lastSequence to 6 before recovery snapshot resolves.
+        expect(useSdkSessionStore.getState().sessions[key]?.lastSequence).toBe(4);
+        expect(subscribeCalls).toBe(2);
+
+        // Second subscribe MUST omit afterSequence / afterGeneration (fresh full snapshot).
+        const secondReq = fake.requests.filter((r) => r.type === MSG.SDK_SESSION_SUBSCRIBE)[1];
+        const secondPayload = secondReq?.payload as SdkSessionSubscribePayload;
+        expect(secondPayload.sessionId).toBe("sess-1");
+        expect(secondPayload.afterSequence).toBeUndefined();
+        expect(secondPayload.afterGeneration).toBeUndefined();
+
+        recoveryDeferred.resolve({
+            kind: "snapshot",
+            snapshot: makeSnapshot({
+                lastSequence: 6,
+                items: [
+                    {
+                        id: "item-1",
+                        turnId: "turn-1",
+                        createdAt: "2026-12-13T00:00:01.000Z",
+                        kind: "assistant_message",
+                        text: "Hello world",
+                        streaming: true,
+                    },
+                ],
+                pendingRequests: [approval],
+            }),
+        });
+        await Promise.resolve();
+        await Promise.resolve();
+
+        const recovered = useSdkSessionStore.getState().sessions[key];
+        expect(recovered?.lastSequence).toBe(6);
+        expect(recovered?.pendingRequests).toHaveLength(1);
+        expect(recovered?.pendingRequests[0]?.requestId).toBe("req-missed");
+    });
+
+    test("handles delta resume on reconnect, generation mismatch forcing snapshot, and SDK_SESSION_RESYNC forcing full snapshot", async () => {
+        let mode: "initial" | "delta" | "new-gen" | "resync" = "initial";
+
+        const fake = createFakeTransport((type) => {
+            if (type !== MSG.SDK_SESSION_SUBSCRIBE) return { success: true };
+            if (mode === "initial") {
+                return {
+                    kind: "snapshot",
+                    snapshot: makeSnapshot({ generation: "gen-1", lastSequence: 4 }),
+                } satisfies SdkSessionSubscribeResponse;
+            }
+            if (mode === "delta") {
+                return {
+                    kind: "delta",
+                    sessionId: "sess-1",
+                    generation: "gen-1",
+                    lastSequence: 5,
+                    events: [
+                        makeEnvelope(5, {
+                            type: "item.delta",
+                            turnId: "turn-1",
+                            itemId: "item-1",
+                            field: "text",
+                            delta: " delta",
+                        }),
+                    ],
+                } satisfies SdkSessionSubscribeResponse;
+            }
+            if (mode === "new-gen") {
+                return {
+                    kind: "snapshot",
+                    snapshot: makeSnapshot({
+                        generation: "gen-2",
+                        lastSequence: 1,
+                        items: [
+                            {
+                                id: "item-2",
+                                turnId: "turn-2",
+                                createdAt: "2026-12-13T00:01:00.000Z",
+                                kind: "assistant_message",
+                                text: "Fresh generation",
+                                streaming: false,
+                            },
+                        ],
+                    }),
+                } satisfies SdkSessionSubscribeResponse;
+            }
+            return {
+                kind: "snapshot",
+                snapshot: makeSnapshot({
+                    generation: "gen-2",
+                    lastSequence: 3,
+                    status: "idle",
+                    activeTurnId: null,
+                }),
+            } satisfies SdkSessionSubscribeResponse;
+        });
+
+        await useSdkSessionStore.getState().subscribe("local", "sess-1", fake.transport);
+        const key = makeSdkSessionKey("local", "sess-1");
+
+        // 1. Reconnect with delta resume.
+        mode = "delta";
+        fake.triggerReconnect();
+        await Promise.resolve();
+        await Promise.resolve();
+
+        const deltaReq = fake.requests.filter((r) => r.type === MSG.SDK_SESSION_SUBSCRIBE)[1];
+        expect(deltaReq?.payload).toEqual({
+            sessionId: "sess-1",
+            afterGeneration: "gen-1",
+            afterSequence: 4,
+        });
+        expect(useSdkSessionStore.getState().sessions[key]?.lastSequence).toBe(5);
+        const afterDelta = useSdkSessionStore.getState().sessions[key]?.itemsById["item-1"];
+        expect(afterDelta?.kind === "assistant_message" ? afterDelta.text : "").toBe("Hello delta");
+
+        // 2. Reconnect where backend generation changed -> server returns full snapshot.
+        mode = "new-gen";
+        fake.triggerReconnect();
+        await Promise.resolve();
+        await Promise.resolve();
+
+        expect(useSdkSessionStore.getState().sessions[key]?.generation).toBe("gen-2");
+        expect(useSdkSessionStore.getState().sessions[key]?.itemOrder).toEqual(["item-2"]);
+
+        // 3. Server emits SDK_SESSION_RESYNC -> client forces full snapshot omitting afterSequence.
+        mode = "resync";
+        fake.emitEvent(MSG.SDK_SESSION_RESYNC, { sessionIds: ["sess-1"] });
+        await Promise.resolve();
+        await Promise.resolve();
+
+        const resyncReq = fake.requests.filter((r) => r.type === MSG.SDK_SESSION_SUBSCRIBE)[3];
+        expect(resyncReq?.payload).toEqual({ sessionId: "sess-1" });
+        expect(useSdkSessionStore.getState().sessions[key]?.lastSequence).toBe(3);
+        expect(useSdkSessionStore.getState().sessions[key]?.snapshotMeta.state).toBe("idle");
+    });
+
+    test("loadOlderHistory calls SDK_SESSION_HISTORY_PAGE and prepends older items without duplicates", async () => {
+        const olderItems: SdkTurnItem[] = [
+            {
+                id: "item-0a",
+                turnId: "turn-0",
+                createdAt: "2026-12-13T00:00:00.100Z",
+                kind: "user_message",
+                text: "Old question",
+            },
+            {
+                id: "item-0b",
+                turnId: "turn-0",
+                createdAt: "2026-12-13T00:00:00.200Z",
+                kind: "assistant_message",
+                text: "Old answer",
+                streaming: false,
+            },
+            // Duplicate of existing item-1 to verify deduplication.
+            {
+                id: "item-1",
+                turnId: "turn-1",
+                createdAt: "2026-12-13T00:00:01.000Z",
+                kind: "assistant_message",
+                text: "Duplicate should be ignored",
+                streaming: false,
+            },
+        ];
+
+        const fake = createFakeTransport((type) => {
+            if (type === MSG.SDK_SESSION_SUBSCRIBE) {
+                return {
+                    kind: "snapshot",
+                    snapshot: makeSnapshot({
+                        hasMoreHistory: true,
+                        historyCursor: "2",
+                    }),
+                } satisfies SdkSessionSubscribeResponse;
+            }
+            if (type === MSG.SDK_SESSION_HISTORY_PAGE) {
+                return {
+                    items: olderItems,
+                    nextCursor: null,
+                    hasMore: false,
+                } satisfies SdkSessionHistoryPageResponse;
+            }
+            return { success: true };
+        });
+
+        await useSdkSessionStore.getState().subscribe("local", "sess-1", fake.transport);
+        const key = makeSdkSessionKey("local", "sess-1");
+
+        await useSdkSessionStore.getState().loadOlderHistory(key, fake.transport, "sess-1");
+
+        const historyReq = fake.requests.find((r) => r.type === MSG.SDK_SESSION_HISTORY_PAGE);
+        expect(historyReq?.payload).toEqual({ sessionId: "sess-1", cursor: "2" });
+
+        const session = useSdkSessionStore.getState().sessions[key];
+        expect(session?.itemOrder).toEqual(["item-0a", "item-0b", "item-1"]);
+        expect(session?.hasMoreHistory).toBe(false);
+        expect(session?.historyCursor).toBeUndefined();
+        expect(session?.loadingHistory).toBe(false);
+        const item1 = session?.itemsById["item-1"];
+        expect(item1?.kind === "assistant_message" ? item1.text : "").toBe("Hello");
+    });
+
+    test("item.delta keeps itemOrder referentially unchanged, loadItemDetail paginates chunks, and clearBackend disposes subscriptions", async () => {
+        const fake = createFakeTransport((type, payload) => {
+            if (type === MSG.SDK_SESSION_SUBSCRIBE) {
+                return {
+                    kind: "snapshot",
+                    snapshot: makeSnapshot({
+                        items: [
+                            {
+                                id: "item-1",
+                                turnId: "turn-1",
+                                createdAt: "2026-12-13T00:00:01.000Z",
+                                kind: "assistant_message",
+                                text: "Hello",
+                                streaming: true,
+                            },
+                            {
+                                id: "cmd-1",
+                                turnId: "turn-1",
+                                createdAt: "2026-12-13T00:00:02.000Z",
+                                kind: "command_execution",
+                                command: "cat big.log",
+                                status: "completed",
+                                output: "part1",
+                                outputTruncated: true,
+                                exitCode: 0,
+                            },
+                        ],
+                    }),
+                } satisfies SdkSessionSubscribeResponse;
+            }
+            if (type === MSG.SDK_SESSION_ITEM_DETAIL) {
+                const req = payload as { offset?: number; limit?: number };
+                if ((req.offset ?? 0) === 0) {
+                    return {
+                        chunk: "CHUNK-1-",
+                        nextOffset: 8,
+                        totalBytes: 15,
+                    } satisfies SdkSessionItemDetailResponse;
+                }
+                return {
+                    chunk: "CHUNK-2",
+                    nextOffset: null,
+                    totalBytes: 15,
+                } satisfies SdkSessionItemDetailResponse;
+            }
+            return { success: true };
+        });
+
+        await useSdkSessionStore.getState().subscribe("backend-a", "sess-1", fake.transport);
+        const key = makeSdkSessionKey("backend-a", "sess-1");
+        const initialOrderRef = useSdkSessionStore.getState().sessions[key]?.itemOrder;
+
+        fake.emitEvent(
+            MSG.SDK_SESSION_EVENT,
+            makeEnvelope(5, {
+                type: "item.delta",
+                turnId: "turn-1",
+                itemId: "item-1",
+                field: "text",
+                delta: " streaming",
+            }),
+        );
+
+        const afterDeltaOrderRef = useSdkSessionStore.getState().sessions[key]?.itemOrder;
+        expect(afterDeltaOrderRef).toBe(initialOrderRef);
+
+        await useSdkSessionStore
+            .getState()
+            .loadItemDetail(key, fake.transport, "sess-1", "cmd-1", "output");
+
+        const detailReqs = fake.requests.filter((r) => r.type === MSG.SDK_SESSION_ITEM_DETAIL);
+        expect(detailReqs).toEqual([
+            {
+                type: MSG.SDK_SESSION_ITEM_DETAIL,
+                payload: {
+                    sessionId: "sess-1",
+                    itemId: "cmd-1",
+                    field: "output",
+                    offset: 0,
+                    limit: SDK_ITEM_DETAIL_CHUNK_LIMIT,
+                },
+            },
+            {
+                type: MSG.SDK_SESSION_ITEM_DETAIL,
+                payload: {
+                    sessionId: "sess-1",
+                    itemId: "cmd-1",
+                    field: "output",
+                    offset: 8,
+                    limit: SDK_ITEM_DETAIL_CHUNK_LIMIT,
+                },
+            },
+        ]);
+
+        const cmdItem = useSdkSessionStore.getState().sessions[key]?.itemsById["cmd-1"];
+        expect(cmdItem?.kind).toBe("command_execution");
+        if (cmdItem?.kind === "command_execution") {
+            expect(cmdItem.output).toBe("CHUNK-1-CHUNK-2");
+            expect(cmdItem.outputTruncated).toBe(false);
+        }
+        expect(useSdkSessionStore.getState().sessions[key]?.itemOrder).toBe(initialOrderRef);
+
+        // clearBackend removes sessions strictly matching backendId and cleans up event listeners.
+        await useSdkSessionStore.getState().subscribe("backend-a:extra", "sess-2", fake.transport);
+        useSdkSessionStore.getState().clearBackend("backend-a");
+        expect(useSdkSessionStore.getState().sessions[key]).toBeUndefined();
+        expect(
+            useSdkSessionStore.getState().sessions[makeSdkSessionKey("backend-a:extra", "sess-2")],
+        ).toBeDefined();
+        useSdkSessionStore.getState().clearBackend("backend-a:extra");
+        expect(fake.listenerCount()).toBe(0);
+    });
+
+    test("mirrors backend status transitions on request.opened, request.resolved, turn.completed, merges usage, and prunes empty config values", async () => {
+        const fake = createFakeTransport((type) => {
+            if (type === MSG.SDK_SESSION_SUBSCRIBE) {
+                return {
+                    kind: "snapshot",
+                    snapshot: makeSnapshot({
+                        lastSequence: 4,
+                        status: "working",
+                        activeTurnId: "turn-1",
+                        usage: { inputTokens: 100 },
+                    }),
+                } satisfies SdkSessionSubscribeResponse;
+            }
+            return { success: true };
+        });
+
+        await useSdkSessionStore.getState().subscribe("local", "sess-1", fake.transport);
+        const key = makeSdkSessionKey("local", "sess-1");
+
+        fake.emitEvent(
+            MSG.SDK_SESSION_EVENT,
+            makeEnvelope(5, { type: "request.opened", request: makeApproval("req-a") }),
+        );
+        expect(useSdkSessionStore.getState().sessions[key]?.snapshotMeta.state).toBe("attention");
+
+        fake.emitEvent(
+            MSG.SDK_SESSION_EVENT,
+            makeEnvelope(6, {
+                type: "request.resolved",
+                requestId: "req-a",
+                decision: "allow_once",
+            }),
+        );
+        expect(useSdkSessionStore.getState().sessions[key]?.snapshotMeta.state).toBe("working");
+
+        fake.emitEvent(
+            MSG.SDK_SESSION_EVENT,
+            makeEnvelope(7, { type: "session.usage", usage: { outputTokens: 50 } }),
+        );
+        expect(useSdkSessionStore.getState().sessions[key]?.snapshotMeta.usage).toEqual({
+            inputTokens: 100,
+            outputTokens: 50,
+        });
+
+        fake.emitEvent(
+            MSG.SDK_SESSION_EVENT,
+            makeEnvelope(8, { type: "session.config", config: { effort: "" } }),
+        );
+        expect(useSdkSessionStore.getState().sessions[key]?.snapshotMeta.effort).toBeUndefined();
+
+        fake.emitEvent(
+            MSG.SDK_SESSION_EVENT,
+            makeEnvelope(9, {
+                type: "turn.completed",
+                turnId: "turn-1",
+                status: "completed",
+                finishedAt: "2026-12-13T00:00:10.000Z",
+            }),
+        );
+        expect(useSdkSessionStore.getState().sessions[key]?.snapshotMeta.state).toBe("idle");
+        expect(useSdkSessionStore.getState().sessions[key]?.snapshotMeta.activeTurnId).toBeNull();
+    });
+
+    test("ignores stale loadOlderHistory response after same-generation resync snapshot shifts historyCursor", async () => {
+        const historyDeferred = createDeferred<SdkSessionHistoryPageResponse>();
+        let subscribeCalls = 0;
+
+        const fake = createFakeTransport((type) => {
+            if (type === MSG.SDK_SESSION_SUBSCRIBE) {
+                subscribeCalls += 1;
+                if (subscribeCalls === 1) {
+                    return {
+                        kind: "snapshot",
+                        snapshot: makeSnapshot({
+                            generation: "gen-1",
+                            lastSequence: 10,
+                            hasMoreHistory: true,
+                            historyCursor: "50",
+                        }),
+                    } satisfies SdkSessionSubscribeResponse;
+                }
+                return {
+                    kind: "snapshot",
+                    snapshot: makeSnapshot({
+                        generation: "gen-1",
+                        lastSequence: 20,
+                        hasMoreHistory: true,
+                        historyCursor: "80",
+                        items: [
+                            {
+                                id: "item-80",
+                                turnId: "turn-2",
+                                createdAt: "2026-12-13T00:01:00.000Z",
+                                kind: "assistant_message",
+                                text: "Newer window",
+                                streaming: false,
+                            },
+                        ],
+                    }),
+                } satisfies SdkSessionSubscribeResponse;
+            }
+            if (type === MSG.SDK_SESSION_HISTORY_PAGE) {
+                return historyDeferred.promise;
+            }
+            return { success: true };
+        });
+
+        await useSdkSessionStore.getState().subscribe("local", "sess-1", fake.transport);
+        const key = makeSdkSessionKey("local", "sess-1");
+
+        const staleHistoryPromise = useSdkSessionStore
+            .getState()
+            .loadOlderHistory(key, fake.transport, "sess-1");
+
+        // Same-generation resync shifts snapshot window to cursor "80".
+        fake.emitEvent(MSG.SDK_SESSION_RESYNC, { sessionIds: ["sess-1"] });
+        await Promise.resolve();
+        await Promise.resolve();
+
+        expect(useSdkSessionStore.getState().sessions[key]?.historyCursor).toBe("80");
+
+        // Now stale history page resolves for cursor "50".
+        historyDeferred.resolve({
+            items: [
+                {
+                    id: "item-20",
+                    turnId: "turn-0",
+                    createdAt: "2026-12-13T00:00:00.000Z",
+                    kind: "user_message",
+                    text: "Stale item that would cause a gap",
+                },
+            ],
+            nextCursor: "20",
+            hasMore: true,
+        });
+        await staleHistoryPromise;
+
+        const session = useSdkSessionStore.getState().sessions[key];
+        expect(session?.historyCursor).toBe("80");
+        expect(session?.itemOrder).toEqual(["item-80"]);
+    });
+
+    test("keeps truncated prefix intact when live deltas arrive, repositions overlapping items on history page, and orders unsubscribe after in-flight subscribe", async () => {
+        const subscribeDeferred = createDeferred<SdkSessionSubscribeResponse>();
+        const fake = createFakeTransport((type) => {
+            if (type === MSG.SDK_SESSION_SUBSCRIBE) {
+                return subscribeDeferred.promise;
+            }
+            if (type === MSG.SDK_SESSION_HISTORY_PAGE) {
+                return {
+                    items: [
+                        {
+                            id: "item-0",
+                            turnId: "turn-0",
+                            createdAt: "2026-12-13T00:00:00.000Z",
+                            kind: "user_message",
+                            text: "Older message",
+                        },
+                        {
+                            id: "plan-old",
+                            turnId: "turn-0",
+                            createdAt: "2026-12-13T00:00:00.500Z",
+                            kind: "proposed_plan",
+                            markdown: "# Old plan",
+                            streaming: false,
+                            status: "proposed",
+                        },
+                    ],
+                    nextCursor: null,
+                    hasMore: false,
+                } satisfies SdkSessionHistoryPageResponse;
+            }
+            return { success: true };
+        });
+
+        const key = makeSdkSessionKey("local", "sess-1");
+
+        // 1. Unsubscribe while subscribe is in flight -> unsubscribe waits for subscribe to settle.
+        const sub1 = useSdkSessionStore.getState().subscribe("local", "sess-1", fake.transport);
+        useSdkSessionStore.getState().unsubscribe(key, fake.transport, "sess-1");
+        expect(fake.requests.filter((r) => r.type === MSG.SDK_SESSION_UNSUBSCRIBE)).toHaveLength(0);
+
+        subscribeDeferred.resolve({
+            kind: "snapshot",
+            snapshot: makeSnapshot({
+                lastSequence: 4,
+                hasMoreHistory: true,
+                historyCursor: "2",
+                items: [
+                    {
+                        id: "item-1",
+                        turnId: "turn-1",
+                        createdAt: "2026-12-13T00:00:01.000Z",
+                        kind: "assistant_message",
+                        text: "TRUNCATED-PREFIX",
+                        textTruncated: true,
+                        streaming: true,
+                    },
+                ],
+            }),
+        });
+        await sub1;
+        await Promise.resolve();
+        await Promise.resolve();
+        expect(fake.requests.filter((r) => r.type === MSG.SDK_SESSION_UNSUBSCRIBE)).toHaveLength(1);
+
+        // 2. Re-subscribe cleanly and verify live delta does NOT splice onto truncated prefix.
+        await useSdkSessionStore.getState().subscribe("local", "sess-1", fake.transport);
+        fake.emitEvent(
+            MSG.SDK_SESSION_EVENT,
+            makeEnvelope(5, {
+                type: "item.delta",
+                turnId: "turn-1",
+                itemId: "item-1",
+                field: "text",
+                delta: "LATER-DELTA",
+            }),
+        );
+        const item1 = useSdkSessionStore.getState().sessions[key]?.itemsById["item-1"];
+        expect(item1?.kind === "assistant_message" ? item1.text : "").toBe("TRUNCATED-PREFIX");
+
+        // 3. Live upsert of older plan-old appends it at tail; history page repositions it while keeping live "rejected" status.
+        fake.emitEvent(
+            MSG.SDK_SESSION_EVENT,
+            makeEnvelope(6, {
+                type: "item.upsert",
+                item: {
+                    id: "plan-old",
+                    turnId: "turn-0",
+                    createdAt: "2026-12-13T00:00:00.500Z",
+                    kind: "proposed_plan",
+                    markdown: "# Old plan",
+                    streaming: false,
+                    status: "rejected",
+                },
+            }),
+        );
+        expect(useSdkSessionStore.getState().sessions[key]?.itemOrder).toEqual([
+            "item-1",
+            "plan-old",
+        ]);
+
+        await useSdkSessionStore.getState().loadOlderHistory(key, fake.transport, "sess-1");
+        const afterPage = useSdkSessionStore.getState().sessions[key];
+        expect(afterPage?.itemOrder).toEqual(["item-0", "plan-old", "item-1"]);
+        const planOld = afterPage?.itemsById["plan-old"];
+        expect(planOld?.kind === "proposed_plan" ? planOld.status : "").toBe("rejected");
+    });
+});

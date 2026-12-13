@@ -2176,6 +2176,9 @@ export class AcpDriver implements SdkSessionDriver {
                 ...(detailTruncated ? { detailTruncated: true } : {}),
                 ...(refreshed.command !== undefined ? { command: refreshed.command } : {}),
                 ...(refreshed.filePath !== undefined ? { filePath: refreshed.filePath } : {}),
+                ...(entry.proposedPlan !== undefined
+                    ? { planItemId: entry.proposedPlan.itemId }
+                    : {}),
                 createdAt: new Date().toISOString(),
                 options: awaitingExplicitCommand || detailTruncated ? ["deny"] : entry.decisions,
             };
@@ -3775,6 +3778,7 @@ export class AcpDriver implements SdkSessionDriver {
                 ...(latestNormalized.filePath !== undefined
                     ? { filePath: latestNormalized.filePath }
                     : {}),
+                ...(proposedPlan !== undefined ? { planItemId: proposedPlan.itemId } : {}),
                 createdAt: new Date().toISOString(),
                 options: awaitingExplicitCommand || detailTruncated ? ["deny"] : presentedDecisions,
             };
