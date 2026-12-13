@@ -6,7 +6,7 @@ Plan index: `../2026-12-11-mobile-companion.md`. Spec: `docs/superpowers/specs/2
 
 ## Next step
 
-**Implement Section 4** (`04-driver-acp.md`): Capability-driven ACP v1/v2 driver (`opencode`, `kimi`, `antigravity`) reusing `JsonRpcStdioClient`, adapting `t3code/packages/effect-acp` as much as possible, capturing CLI fixtures from all three installed CLIs, decoupled instruction-file helper, workspace-guarded permissions, tests, and driver registration.
+**Implement Section 5** (`05-desktop-tui-minimal-sdk.md`): Minimal Desktop UI & TUI SDK listing (list SDK sessions in task/master UI, show non-interactive placeholder/status with ability to close, and keep desktop/TUI behavior consistent with SDK session lifecycle).
 
 ## Status
 
@@ -17,7 +17,7 @@ Plan index: `../2026-12-11-mobile-companion.md`. Spec: `docs/superpowers/specs/2
 | 1 | SDK session core, scoped agent tokens, flat persistence & lock-safe teardown | done | 42c3cd18 |
 | 2 | Claude Agent SDK driver | done | 08b27816 |
 | 3 | Shared stdio JSON-RPC & Codex app-server driver | done | c88d83c6 |
-| 4 | ACP v1/v2 driver (OpenCode, Kimi, Antigravity) | pending | |
+| 4 | ACP v1/v2 driver (OpenCode, Kimi, Antigravity) | done | 552dd177 |
 | 5 | Minimal Desktop UI & TUI SDK listing | pending | |
 | 6 | Tailscale HTTPS, origin-bound mobile auth, principal allowlists & Settings UI | pending | |
 | 7 | Shared `@taskflow/session-ui` package | pending | |
@@ -35,6 +35,7 @@ Plan index: `../2026-12-11-mobile-companion.md`. Spec: `docs/superpowers/specs/2
 - 2026-12-11 (owner chat): Plan approved; start chaining implementation from Section 1.
 - 2026-12-12 (owner chat): Owner reiterated wanting to see mobile app previews to provide corrections before/during mobile UI work (covered by Section 8 Task 0 preview gate).
 - 2026-12-12 (owner chat): Use as much `t3code` (`33ee8713bd5d177395588e7016f64c027e4b4c8c`) code as possible (ACP, Tailscale, `@taskflow/session-ui`, mobile/desktop session UI) because it is well-tested and heavily used in production; preserve MIT attribution comments and `THIRD_PARTY_LICENSES.md` / `/mobile/THIRD_PARTY_LICENSES.txt`.
+- 2026-12-13 (owner chat): Do not run endless Codex implementation review loops (Section 4 hit 95 rounds); cap review rounds once remaining issues hit diminishing returns.
 
 ## Facts for the next step
 
@@ -46,6 +47,7 @@ Plan index: `../2026-12-11-mobile-companion.md`. Spec: `docs/superpowers/specs/2
 - Section 2 (`08b27816`): pinned `@anthropic-ai/claude-agent-sdk@0.3.341`; added `claude-executable.ts` + `claude-driver.ts` and registered `ClaudeSdkDriver` in `packages/backend/src/index.ts`; added root `THIRD_PARTY_LICENSES.md` (t3code MIT notice) and bundled it in `electron/package.json` `build.extraResources` (`/mobile/THIRD_PARTY_LICENSES.txt` remains for Section 8).
 - Process-tree and shutdown contracts available for Sections 3-4: `SdkSessionDriver.managesProcessTree` / `hasPendingSignals?()`, `SdkDriverHandle.managesProcessTree` / `waitForPendingSignals?()`, `SdkDriverCallbacks.onProcessExit?()` (revokes `sdk-agent` token immediately on crash before deferred `onExit`), `StopCallOptions` (`onTreeCaptured`, `onSignalStart`, `onSignaled`, `escalateSignal`, `isolatedProcessGroup`, `scanOrphansOnExit`) in `packages/backend/src/services/process-stopper.ts`, and `POST /api/system/shutdown` `{ signaling }` extension in `electron/src/backend-shutdown.ts`.
 - Section 3 (`c88d83c6`): added reusable `JsonRpcStdioClient` (`packages/backend/src/services/sdk/jsonrpc-stdio.ts`, supports `includeJsonRpcHeader: boolean`, `captureDescendants`, `hasPendingSignals`, `waitForPendingSignals`, `close({ force })`, `onProcessExit`, `onExit`) and `CodexAppServerDriver` (`packages/backend/src/services/sdk/codex-driver.ts`, registered in `packages/backend/src/index.ts`) validated against `codex-schemas.json` (`codex-cli 0.177.1`). Section 4 reuses `JsonRpcStdioClient` with `includeJsonRpcHeader: true`.
+- Section 4 (`552dd177`): added capability-driven ACP v1/v2 driver (`acp-driver.ts`, `acp-protocol.ts`, `acp-elicitation.ts`, `workspace-guard.ts`, fixtures `acp-agents.json`, registered for `opencode`, `kimi`, `antigravity` in `packages/backend/src/index.ts`), `writeAgentInstructionFile` (`internal-agent-skill.ts`), OpenCode `permission.hook("evaluate")` approval plugin, ACP-gated transcript resume scans (`session-lifecycle.ts`), lossless byte-0 `file_search` delta streaming with 4 KiB checkpointing, `SdkSessionManager` `file_search` `getItemDetail` paging + `replaceFileSearchOutput` >4 MiB splitting + bounded preview reconstruction/ACP settlement on restart, and `TaskStore.compactSdkLogBuffer` pinned checkpoints + grouped-grep header recovery. All 5 SDK drivers (`claude`, `codex`, `opencode`, `kimi`, `antigravity`) are now registered.
 
 ## Deviations from the spec
 
