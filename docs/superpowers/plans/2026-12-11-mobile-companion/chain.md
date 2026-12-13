@@ -9,7 +9,7 @@ This plan runs as a chain of fresh Antigravity Neon sessions (`gemini-4-neon-hig
 3. Record the base commit (`git rev-parse HEAD`) before making edits.
 4. Before handing off:
    - Run the section's tests, workspace typechecks, `bun run lint`, and `bun fmt <changed files>`.
-   - Run a section diff review with Codex `gpt-6.2-sol` (Mode A: `R=docs/superpowers/plans/2026-12-11-mobile-companion/reviews && codex exec review --base <base> -m gpt-6.2-sol -c sandbox_mode=read-only > "$R/impl-K-review.md" 2> "$R/impl-K-review.log"`). Verify every finding yourself, write `$R/impl-K-triage.md`, and fix confirmed findings test-first.
+   - Run a section diff review with Codex `gpt-6.2-sol` (Mode A: `R=docs/superpowers/plans/2026-12-11-mobile-companion/reviews && codex exec review --base <base> -m gpt-6.2-sol -c sandbox_mode=read-only > "$R/impl-K-review.md" 2> "$R/impl-K-review.log"`). Verify every finding yourself, write `$R/impl-K-triage.md`, and fix confirmed findings test-first. Cap implementation reviews at **2 rounds** (3 only if a confirmed P0/P1 blocker remains); do not loop endlessly on P2/P3 edge cases.
    - Commit your work with no `Co-Authored-By` or other trailers. Never push.
    - Update `handoff.md` (status row, commits, facts for next step, deviations, new **Next step**) and commit it.
    - Log progress in TaskTray (`task-tray log add TSK-11 --type info "..."`, `task-tray handoff set TSK-11 "..."`) and in `taskflow-cli`.
