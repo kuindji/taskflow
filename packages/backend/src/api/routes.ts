@@ -33,6 +33,8 @@ import { registerDevServerRoutes } from "./routes/dev-server-routes";
 import { registerBrowserRoutes } from "./routes/browser-routes";
 import { registerAttributeRoutes } from "./routes/attribute-routes";
 import { registerFileRoutes } from "./routes/file-routes";
+import { registerMobileRoutes } from "./routes/mobile-routes";
+import type { MobileAuthService } from "../services/mobile-auth";
 
 interface ApiRouteDeps {
     apiRouter: ApiRouter;
@@ -70,6 +72,8 @@ interface ApiRouteDeps {
     withProjectRemoval?: <T>(projectId: string, work: () => Promise<T>) => Promise<T>;
     requestShutdown?: () => void;
     isShutdownSignaling?: () => boolean;
+    mobileAuth?: MobileAuthService;
+    connectedMobileSessionIds?: () => ReadonlySet<string>;
 }
 
 function registerApiRoutes(deps: ApiRouteDeps): void {
@@ -84,6 +88,7 @@ function registerApiRoutes(deps: ApiRouteDeps): void {
     registerDevServerRoutes(deps);
     registerBrowserRoutes(deps);
     registerFileRoutes(deps);
+    registerMobileRoutes(deps);
 }
 
 export { registerApiRoutes };

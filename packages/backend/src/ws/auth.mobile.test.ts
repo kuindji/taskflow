@@ -1,0 +1,1967 @@
+import { afterEach, describe, expect, test } from "bun:test";
+import { expectRejects } from "../../tests/expect-rejects";
+import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from "fs/promises";
+import { tmpdir } from "os";
+import { join } from "path";
+import {
+    backendBanner,
+    MSG,
+    WS_CLOSE_UNAUTHORIZED,
+    type Project,
+    type SessionCreateResponse,
+    type SessionRef,
+    type Task,
+    type WsEvent,
+    type WsResponse,
+} from "@taskflow/shared";
+import { config } from "../config";
+import { TaskStore } from "../services/task-store";
+import { SettingsStore } from "../services/settings-store";
+import { TrayStateTracker } from "../services/tray-state-tracker";
+import { KeyedQueue } from "../services/keyed-queue";
+import { createSessionLifecycle } from "../services/session-lifecycle";
+import { SdkSessionManager } from "../services/sdk/sdk-session-manager";
+import type {
+    SdkDriverCallbacks,
+    SdkDriverHandle,
+    SdkDriverStartContext,
+    SdkSessionDriver,
+} from "../services/sdk/types";
+import { MobileAuthService } from "../services/mobile-auth";
+import {
+    TailscaleServeService,
+    type TailscaleAuthority,
+    type TailscaleProvisionalAuthority,
+} from "../services/tailscale-serve";
+import { registerSessionHandlers } from "../handlers/session";
+import { registerTaskHandlers } from "../handlers/task";
+import { registerProjectHandlers } from "../handlers/project";
+import { registerMobileHandlers } from "../handlers/mobile";
+import { registerApiRoutes } from "../api/routes";
+import { ApiRouter } from "../api/router";
+import { Router } from "./router";
+import { createServer } from "./server";
+import {
+    cdpKey,
+    checkRequest,
+    offersUnansweredToken,
+    parseUiOrigins,
+    type AuthContext,
+} from "./auth";
+import { createMobileBroadcastFilter, createMobileWsGuard } from "./mobile-policy";
+import { MOBILE_CSP, serveMobileStatic } from "./mobile-static";
+import type { PtyManager } from "../services/pty-manager";
+import type { GitService } from "../services/git-service";
+import type { FlowStore } from "../services/flow-store";
+import type { FlowRunner } from "../services/flow-runner";
+import type { SchedulerService } from "../services/scheduler-service";
+import type { NotificationStore } from "../services/notification-store";
+import type { DevServerService } from "../services/dev-server-service";
+import type { BrowserTabService } from "../services/browser-tab-service";
+import type { CdpGateway } from "../services/cdp/cdp-gateway";
+import type { ScheduleStore } from "../services/schedule-store";
+import type { RemoteAgentService } from "../services/remote-agent-service";
+
+const BunWebSocket = WebSocket as typeof WebSocket & {
+    new (url: string, options?: string | string[] | Bun.WebSocketOptions): WebSocket;
+};
+
+const MASTER_TOKEN = "M".repeat(43);
+const MAGIC_DNS = "mac.tail9999.ts.net";
+const IDENTITY = { instanceId: config.instanceId, backendUid: "uid-mobile-test-0123456789abcdef" };
+
+class FakePtyManager {
+    private sessions = new Map<string, { onExit: (code: number) => void }>();
+    spawn(opts: { id: string; onExit: (code: number) => void }): string {
+        this.sessions.set(opts.id, opts);
+        return opts.id;
+    }
+    write(): void {}
+    resize(): void {}
+    has(id: string): boolean {
+        return this.sessions.has(id);
+    }
+    list(): string[] {
+        return [...this.sessions.keys()];
+    }
+    close(id: string): void {
+        const s = this.sessions.get(id);
+        this.sessions.delete(id);
+        s?.onExit(0);
+    }
+    closeAll(): void {
+        for (const id of [...this.sessions.keys()]) this.close(id);
+    }
+    async getSnapshot() {
+        return {
+            snapshot: null,
+            lastSequence: 0,
+            cursorHidden: false,
+            kittyStack: [],
+            mouseEncoding: "x10" as const,
+        };
+    }
+}
+
+class FakeSdkHandle implements SdkDriverHandle {
+    prompts: string[] = [];
+    closed = false;
+    closeGate: Promise<void> | null = null;
+    async sendPrompt(text: string): Promise<void> {
+        this.prompts.push(text);
+    }
+    async interrupt(): Promise<void> {}
+    async respondRequest(): Promise<void> {}
+    async setConfig(): Promise<void> {}
+    async close(): Promise<void> {
+        if (this.closeGate) await this.closeGate;
+        this.closed = true;
+    }
+}
+
+class FakeSdkDriver implements SdkSessionDriver {
+    readonly supportedAgents = ["claude", "codex", "opencode", "kimi", "antigravity"] as const;
+    instances: Array<{
+        ctx: SdkDriverStartContext;
+        callbacks: SdkDriverCallbacks;
+        handle: FakeSdkHandle;
+    }> = [];
+    beforeStart:
+        ((ctx: SdkDriverStartContext, callbacks: SdkDriverCallbacks) => Promise<void>) | null =
+        null;
+    configureHandle: ((handle: FakeSdkHandle) => void) | null = null;
+
+    async start(
+        ctx: SdkDriverStartContext,
+        callbacks: SdkDriverCallbacks,
+    ): Promise<SdkDriverHandle> {
+        if (this.beforeStart) await this.beforeStart(ctx, callbacks);
+        const handle = new FakeSdkHandle();
+        this.configureHandle?.(handle);
+        this.instances.push({ ctx, callbacks, handle });
+        return handle;
+    }
+
+    last() {
+        const inst = this.instances.at(-1);
+        if (!inst) throw new Error("No fake SDK driver instance");
+        return inst;
+    }
+}
+
+function deferred<T = undefined>() {
+    let resolve!: (value: T | PromiseLike<T>) => void;
+    let reject!: (reason?: unknown) => void;
+    const promise = new Promise<T>((res, rej) => {
+        resolve = res;
+        reject = rej;
+    });
+    return { promise, resolve, reject };
+}
+
+function deferredSignal() {
+    let resolve!: () => void;
+    const promise = new Promise<void>((res) => {
+        resolve = res;
+    });
+    return { promise, resolve };
+}
+
+interface TestHarness {
+    tempDir: string;
+    mobileDir: string;
+    projectPath: string;
+    projectId: string;
+    port: number;
+    store: TaskStore;
+    mobileAuth: MobileAuthService;
+    sdkManager: SdkSessionManager;
+    lifecycle: ReturnType<typeof createSessionLifecycle>;
+    driver: FakeSdkDriver;
+    router: Router;
+    server: ReturnType<typeof createServer>;
+    auth: AuthContext;
+    setActiveAuthority: (next: TailscaleAuthority | null) => void;
+    setProvisionalAuthority: (next: TailscaleProvisionalAuthority | null) => void;
+    setNow: (nextNow: number) => void;
+    pairDevice: (deviceName?: string) => Promise<{ token: string; mobileSessionId: string }>;
+    openMobileWs: (
+        token: string,
+        origin?: string,
+        host?: string,
+    ) => Promise<{
+        ws: WebSocket;
+        events: WsEvent[];
+        request: <T = unknown>(type: string, payload?: unknown) => Promise<T>;
+        closed: Promise<{ code: number; reason: string }>;
+    }>;
+    openLocalWs: () => Promise<{
+        ws: WebSocket;
+        events: WsEvent[];
+        request: <T = unknown>(type: string, payload?: unknown) => Promise<T>;
+    }>;
+    cleanup: () => Promise<void>;
+}
+
+async function createHarness(opts?: {
+    servePort?: number;
+    devMobileLoopbackEnabled?: boolean;
+}): Promise<TestHarness> {
+    const tempDir = await realpath(await mkdtemp(join(tmpdir(), "taskflow-mobile-e2e-")));
+    const mobileDir = join(tempDir, "mobile-dist");
+    const projectPath = join(tempDir, "project");
+    await mkdir(join(mobileDir, "assets"), { recursive: true });
+    await mkdir(projectPath, { recursive: true });
+    await writeFile(join(mobileDir, "index.html"), "<!doctype html><div id=root>mobile</div>");
+    await writeFile(join(mobileDir, "assets", "app.js"), "console.log('ok');");
+    await writeFile(join(tempDir, "secret.txt"), "top-secret");
+
+    const store = new TaskStore({
+        projectsFile: join(tempDir, "projects.json"),
+        tasksDir: join(tempDir, "tasks"),
+        archiveDir: join(tempDir, "archive"),
+        sessionLogsDir: join(tempDir, "session-logs"),
+        taskLogsDir: join(tempDir, "task-logs"),
+        masterSessionsFile: join(tempDir, "master.json"),
+    });
+    await store.init();
+    const project = await store.addProject({
+        name: "Demo",
+        path: projectPath,
+        defaultInitCommand: "bun install",
+    });
+
+    const settingsStore = new SettingsStore(join(tempDir, "settings.json"));
+    const ptyManager = new FakePtyManager();
+    const tray = new TrayStateTracker({ activityTimeoutMs: 20 });
+    const queue = new KeyedQueue();
+    const driver = new FakeSdkDriver();
+
+    const servePort = opts?.servePort ?? 443;
+    let activeAuthority: TailscaleAuthority | null = {
+        magicDnsName: MAGIC_DNS,
+        servePort,
+        authority: servePort === 443 ? MAGIC_DNS : `${MAGIC_DNS}:${servePort}`,
+        origin: servePort === 443 ? `https://${MAGIC_DNS}` : `https://${MAGIC_DNS}:${servePort}`,
+        url:
+            servePort === 443
+                ? `https://${MAGIC_DNS}/mobile/`
+                : `https://${MAGIC_DNS}:${servePort}/mobile/`,
+    };
+    let provisionalAuthority: TailscaleProvisionalAuthority | null = null;
+    let currentNow = Date.now();
+    const devMobileLoopbackEnabled = opts?.devMobileLoopbackEnabled ?? false;
+
+    const router = new Router();
+    const apiRouter = new ApiRouter();
+    apiRouter.setTaskProjectResolver(
+        async (taskId) => (await store.getTask(taskId))?.projectId ?? null,
+    );
+
+    const refs: {
+        server?: ReturnType<typeof createServer>;
+        sdkManager?: SdkSessionManager;
+        lifecycle?: ReturnType<typeof createSessionLifecycle>;
+        mobileAuth?: MobileAuthService;
+    } = {};
+
+    const isMobileEnabled = () => activeAuthority !== null || devMobileLoopbackEnabled;
+
+    const mobileAuth = new MobileAuthService({
+        sessionsFile: join(tempDir, "mobile-sessions.json"),
+        now: () => currentNow,
+        onRevokeDevice: (id) => {
+            refs.sdkManager?.revokeAgentTokensForMobileSession(id);
+            refs.server?.disconnectByMobileSession(id);
+        },
+        onRevokeAll: () => {
+            refs.sdkManager?.revokeAllMobileAgentTokens();
+            refs.server?.disconnectAllMobileSessions();
+        },
+    });
+    await mobileAuth.init();
+    refs.mobileAuth = mobileAuth;
+
+    const auth: AuthContext = {
+        token: MASTER_TOKEN,
+        allowedOrigins: parseUiOrigins("http://localhost:5173"),
+        verifyAgentToken: (t) => refs.sdkManager?.verifyAgentToken(t) ?? null,
+        tailscale: {
+            getActiveAuthority: () => activeAuthority,
+            getProvisionalProbeAuthority: () => provisionalAuthority,
+        },
+        verifyMobileToken: (t) => mobileAuth.verifyBearerToken(t),
+        devMobileLoopbackEnabled,
+    };
+
+    const server = createServer(router, 0, apiRouter, undefined, auth, IDENTITY, {
+        getMobileDir: () => mobileDir,
+        shouldBroadcastToMobile: createMobileBroadcastFilter((sessionId) =>
+            Boolean(refs.lifecycle?.isSessionVisibleToMobileBroadcast(sessionId)),
+        ),
+        isMobileSessionDispatchAllowed: (mobileSessionId) =>
+            isMobileEnabled() && mobileAuth.isSessionActive(mobileSessionId),
+    });
+    refs.server = server;
+
+    let boundPort = 0;
+    const lifecycle = createSessionLifecycle({
+        apiToken: MASTER_TOKEN,
+        ptyManager: ptyManager as unknown as PtyManager,
+        taskStore: store,
+        settingsStore,
+        broadcast: server.broadcast,
+        getPort: () => boundPort,
+        detectedEditors: [],
+        trayStateTracker: tray,
+        sessionQueue: queue,
+        isMobileSessionActive: (id) => mobileAuth.isSessionActive(id),
+    });
+    refs.lifecycle = lifecycle;
+
+    const sdkManager = new SdkSessionManager({
+        taskStore: store,
+        trayStateTracker: tray,
+        broadcast: server.broadcast,
+        sendToClient: server.sendToClient,
+        sessionQueue: queue,
+        getLiveOrStartingOwner: (id) => lifecycle.getLiveOrStartingOwner(id),
+        isMobileSessionActive: (id) => mobileAuth.isSessionActive(id),
+        isSessionMobileEligible: (id) => lifecycle.isSessionMobileEligible(id),
+        drivers: [driver],
+        coalesceWindowMs: 5,
+    });
+    refs.sdkManager = sdkManager;
+    lifecycle.setSdkSessionManager(sdkManager);
+    server.onDisconnect((clientId) => sdkManager.releaseClient(clientId));
+
+    router.setPrincipalGuard(
+        createMobileWsGuard({
+            taskStore: store,
+            isMobileEnabled,
+            isMobileSessionActive: (id) => mobileAuth.isSessionActive(id),
+            isSessionMobileEligible: (id) => lifecycle.isSessionMobileEligible(id),
+        }),
+    );
+
+    const browserTabService = {
+        closeForOwner: async () => {},
+        list: () => [],
+        open: async () => ({ id: "t1", url: "https://example.com", title: "" }),
+        close: async () => {},
+        setHostUrl: () => {},
+    } as unknown as BrowserTabService;
+    const fakeGit = {
+        getBranch: async () => "main",
+        removeWorktree: async () => {},
+        deleteBranch: async () => {},
+    } as unknown as GitService;
+
+    registerSessionHandlers({
+        router,
+        ptyManager: ptyManager as unknown as PtyManager,
+        taskStore: store,
+        sessionLifecycle: lifecycle,
+        sdkSessionManager: sdkManager,
+    });
+    registerTaskHandlers({
+        router,
+        store,
+        browserTabService,
+        gitService: fakeGit,
+        broadcast: server.broadcast,
+        closeSession: (id) => ptyManager.close(id),
+        withTaskCascadeRemoval: (id, work, o) => lifecycle.withTaskCascadeRemoval(id, work, o),
+    });
+    registerProjectHandlers(
+        router,
+        store,
+        fakeGit,
+        browserTabService,
+        (id) => ptyManager.close(id),
+        undefined,
+        server.broadcast,
+        (id, work) => lifecycle.withProjectRemoval(id, work),
+    );
+    const tailscaleStub = new TailscaleServeService({
+        ownershipFile: join(tempDir, "ts-own.json"),
+        identity: IDENTITY,
+        getLocalPort: () => boundPort,
+    });
+    registerMobileHandlers({
+        router,
+        tailscaleServe: tailscaleStub,
+        mobileAuth,
+        connectedMobileSessionIds: () => server.connectedMobileSessionIds(),
+        getLocalPort: () => boundPort,
+        devMobileLoopbackEnabled,
+    });
+
+    registerApiRoutes({
+        apiRouter,
+        taskStore: store,
+        ptyManager: ptyManager as unknown as PtyManager,
+        broadcast: server.broadcast,
+        settingsStore,
+        flowStore: {} as FlowStore,
+        flowRunner: {} as FlowRunner,
+        gitService: fakeGit,
+        agents: [{ type: "claude", available: true, path: "/usr/bin/claude", version: "2.1.0" }],
+        sessionLifecycle: lifecycle,
+        schedulerService: {} as SchedulerService,
+        trayStateTracker: tray,
+        notificationStore: {} as NotificationStore,
+        devServerService: { list: () => [] } as unknown as DevServerService,
+        browserTabService,
+        cdpGateway: {} as CdpGateway,
+        cdpKeyFor: (tabId) => cdpKey(MASTER_TOKEN, tabId),
+        scheduleStore: {} as ScheduleStore,
+        shells: [],
+        systemShellPath: null,
+        runtimes: [],
+        editors: [],
+        generateScheduleName: async () => "sched",
+        remoteAgentService: {} as RemoteAgentService,
+        mobileAuth,
+        connectedMobileSessionIds: () => server.connectedMobileSessionIds(),
+    });
+
+    const started = await server.start();
+    boundPort = started.port;
+
+    const openSockets: WebSocket[] = [];
+    let corrSeq = 1;
+
+    function wrapWs(ws: WebSocket) {
+        openSockets.push(ws);
+        const events: WsEvent[] = [];
+        const pending = new Map<
+            string,
+            { resolve: (v: unknown) => void; reject: (e: Error) => void }
+        >();
+        const closedD = deferred<{ code: number; reason: string }>();
+
+        ws.onmessage = (ev: MessageEvent) => {
+            const data = JSON.parse(String(ev.data)) as WsResponse & WsEvent;
+            if (data.correlationId) {
+                const entry = pending.get(data.correlationId);
+                if (entry) {
+                    pending.delete(data.correlationId);
+                    if (data.error) entry.reject(new Error(data.error));
+                    else entry.resolve(data.payload);
+                    return;
+                }
+            }
+            if (data.type) {
+                events.push(data);
+            }
+        };
+        ws.onclose = (ev: CloseEvent) => {
+            closedD.resolve({ code: ev.code, reason: ev.reason });
+            for (const entry of pending.values()) {
+                entry.reject(new Error(`Socket closed (${ev.code})`));
+            }
+            pending.clear();
+        };
+
+        return {
+            ws,
+            events,
+            closed: closedD.promise,
+            request<T = unknown>(type: string, payload: unknown = {}): Promise<T> {
+                const correlationId = `req-${corrSeq++}`;
+                return new Promise<T>((resolve, reject) => {
+                    pending.set(correlationId, {
+                        resolve: resolve as (v: unknown) => void,
+                        reject,
+                    });
+                    ws.send(JSON.stringify({ type, payload, correlationId }));
+                });
+            },
+        };
+    }
+
+    async function pairDevice(deviceName = "Owner iPhone") {
+        const pair = mobileAuth.createPairingCode(
+            activeAuthority?.origin ?? `http://127.0.0.1:${boundPort}`,
+        );
+        const host = activeAuthority?.authority ?? `127.0.0.1:${boundPort}`;
+        const origin = activeAuthority?.origin ?? `http://127.0.0.1:${boundPort}`;
+        const res = await fetch(`http://127.0.0.1:${boundPort}/api/mobile/pair/exchange`, {
+            method: "POST",
+            headers: {
+                Host: host,
+                Origin: origin,
+                "Content-Type": "application/json",
+            },
+            body: JSON.stringify({ code: pair.code, deviceName }),
+        });
+        expect(res.status).toBe(200);
+        expect(res.headers.get("set-cookie")).toBeNull();
+        const body = (await res.json()) as {
+            ok: boolean;
+            token: string;
+            device: { id: string };
+        };
+        expect(body.ok).toBe(true);
+        return { token: body.token, mobileSessionId: body.device.id };
+    }
+
+    async function openMobileWs(token: string, origin?: string, host?: string) {
+        const useHost = host ?? activeAuthority?.authority ?? `127.0.0.1:${boundPort}`;
+        const useOrigin = origin ?? activeAuthority?.origin ?? `http://127.0.0.1:${boundPort}`;
+        const ws = await new Promise<WebSocket>((resolve, reject) => {
+            const socket = new BunWebSocket(`ws://127.0.0.1:${boundPort}/`, {
+                protocols: ["taskflow", `taskflow.mobile.${token}`],
+                headers: {
+                    Host: useHost,
+                    Origin: useOrigin,
+                },
+            });
+            socket.onopen = () => resolve(socket);
+            socket.onerror = () => reject(new Error("mobile ws open failed"));
+        });
+        expect(ws.protocol).toBe("taskflow");
+        return wrapWs(ws);
+    }
+
+    async function openLocalWs() {
+        const ws = await new Promise<WebSocket>((resolve, reject) => {
+            const socket = new BunWebSocket(`ws://127.0.0.1:${boundPort}/`, {
+                headers: { Authorization: `Bearer ${MASTER_TOKEN}` },
+            });
+            socket.onopen = () => resolve(socket);
+            socket.onerror = () => reject(new Error("local ws open failed"));
+        });
+        return wrapWs(ws);
+    }
+
+    return {
+        tempDir,
+        mobileDir,
+        projectPath,
+        projectId: project.id,
+        port: boundPort,
+        store,
+        mobileAuth,
+        sdkManager,
+        lifecycle,
+        driver,
+        router,
+        server,
+        auth,
+        setActiveAuthority: (next) => {
+            activeAuthority = next;
+        },
+        setProvisionalAuthority: (next) => {
+            provisionalAuthority = next;
+        },
+        setNow: (nextNow) => {
+            currentNow = nextNow;
+        },
+        pairDevice,
+        openMobileWs,
+        openLocalWs,
+        cleanup: async () => {
+            for (const ws of openSockets) {
+                try {
+                    ws.close();
+                } catch {
+                    // ignore
+                }
+            }
+            await sdkManager.stopAllSessions(1000);
+            started.stop();
+            await mobileAuth.flush();
+            await rm(tempDir, { recursive: true, force: true });
+        },
+    };
+}
+
+describe("Mobile auth, authority checks, static hosting, and principal allowlists", () => {
+    let h: TestHarness | null = null;
+    const originalHost = process.env.TASKFLOW_HOST;
+
+    afterEach(async () => {
+        if (originalHost === undefined) delete process.env.TASKFLOW_HOST;
+        else process.env.TASKFLOW_HOST = originalHost;
+        if (h) {
+            await h.cleanup();
+            h = null;
+        }
+    });
+
+    test("exact host:port match vs wrong port 403, IPv6 [::1] loopback, provisional probe GET / only, Origin file:///null rejection, subprotocol without taskflow rejected", async () => {
+        h = await createHarness({ servePort: 8443 });
+        const { token } = await h.pairDevice("iPhone");
+
+        // Exact host:port on 8443 succeeds for GET /mobile/ and /api/mobile/auth/status
+        const okMobile = await fetch(`http://127.0.0.1:${h.port}/api/mobile/auth/status`, {
+            headers: {
+                Host: `${MAGIC_DNS}:8443`,
+                Origin: `https://${MAGIC_DNS}:8443`,
+                Authorization: `Bearer ${token}`,
+            },
+        });
+        expect(okMobile.status).toBe(200);
+
+        // Wrong port (443 or omitted) gets 403 Forbidden
+        for (const badHost of [MAGIC_DNS, `${MAGIC_DNS}:443`, `${MAGIC_DNS}:9443`]) {
+            const res = await fetch(`http://127.0.0.1:${h.port}/api/mobile/auth/status`, {
+                headers: {
+                    Host: badHost,
+                    Authorization: `Bearer ${token}`,
+                },
+            });
+            expect(res.status).toBe(403);
+        }
+
+        // Origin file:// and null rejected for mobile auth on BOTH tailnet AND loopback
+        for (const badOrigin of [
+            "file://",
+            "null",
+            `https://${MAGIC_DNS}`,
+            "https://evil.example",
+        ]) {
+            const onTailnet = await fetch(`http://127.0.0.1:${h.port}/api/mobile/auth/status`, {
+                headers: {
+                    Host: `${MAGIC_DNS}:8443`,
+                    Origin: badOrigin,
+                    Authorization: `Bearer ${token}`,
+                },
+            });
+            expect(onTailnet.status).toBe(403);
+
+            const onLoopback = await fetch(`http://127.0.0.1:${h.port}/api/mobile/auth/status`, {
+                headers: {
+                    Host: `127.0.0.1:${h.port}`,
+                    Origin: badOrigin,
+                    Authorization: `Bearer ${token}`,
+                },
+            });
+            expect(onLoopback.status).toBe(403);
+        }
+
+        // IPv6 [::1] loopback Host check passes for identity probe and local auth
+        const ipv6Probe = checkRequest(
+            new Request(`http://[::1]:${h.port}/`, { headers: { Host: `[::1]:${h.port}` } }),
+            new URL(`http://[::1]:${h.port}/`),
+            h.auth,
+        );
+        expect(ipv6Probe).toEqual({ ok: true, kind: "identity-probe" });
+
+        // Mobile subprotocol without `taskflow` rejected by offersUnansweredToken and returns 401
+        const badProtoReq = new Request(`http://127.0.0.1:${h.port}/`, {
+            headers: {
+                Host: `${MAGIC_DNS}:8443`,
+                Upgrade: "websocket",
+                "Sec-WebSocket-Protocol": `taskflow.mobile.${token}`,
+            },
+        });
+        expect(offersUnansweredToken(badProtoReq)).toBe(true);
+        const badProtoRes = await fetch(`http://127.0.0.1:${h.port}/`, {
+            headers: {
+                Host: `${MAGIC_DNS}:8443`,
+                Upgrade: "websocket",
+                "Sec-WebSocket-Protocol": `taskflow.mobile.${token}`,
+            },
+        });
+        expect(badProtoRes.status).toBe(401);
+
+        // Provisional probe admits ONLY non-upgrade GET / on exact host:port
+        h.setActiveAuthority(null);
+        h.setProvisionalAuthority({
+            magicDnsName: MAGIC_DNS,
+            servePort: 8443,
+            authority: `${MAGIC_DNS}:8443`,
+        });
+
+        const probeRoot = await fetch(`http://127.0.0.1:${h.port}/`, {
+            headers: { Host: `${MAGIC_DNS}:8443` },
+        });
+        expect(probeRoot.status).toBe(200);
+        expect(await probeRoot.text()).toBe(backendBanner(IDENTITY));
+
+        const probeMobile = await fetch(`http://127.0.0.1:${h.port}/mobile/`, {
+            headers: { Host: `${MAGIC_DNS}:8443` },
+        });
+        expect(probeMobile.status).toBe(403);
+
+        const probeWrongPort = await fetch(`http://127.0.0.1:${h.port}/`, {
+            headers: { Host: MAGIC_DNS },
+        });
+        expect(probeWrongPort.status).toBe(403);
+
+        const probeUpgrade = checkRequest(
+            new Request(`http://127.0.0.1:${h.port}/`, {
+                headers: { Host: `${MAGIC_DNS}:8443`, Upgrade: "websocket" },
+            }),
+            new URL(`http://127.0.0.1:${h.port}/`),
+            h.auth,
+        );
+        expect(probeUpgrade).toEqual({ ok: false, reason: "host" });
+    });
+
+    test("mobile HTTP allowlist blocks /cdp/*, /api/browser/tabs, /api/file/raw, /api/settings, /api/sessions, /api/system/*; allows auth status & logout", async () => {
+        h = await createHarness({ servePort: 443 });
+        const { token, mobileSessionId } = await h.pairDevice("iPhone");
+        const headers = {
+            Host: MAGIC_DNS,
+            Origin: `https://${MAGIC_DNS}`,
+            Authorization: `Bearer ${token}`,
+        };
+
+        const blocked: Array<[string, string]> = [
+            ["GET", `/cdp/tab-1/${cdpKey(MASTER_TOKEN, "tab-1")}/json/version`],
+            ["GET", "/api/browser/tabs"],
+            ["POST", "/api/browser/tabs"],
+            ["GET", "/api/file/raw?path=/etc/passwd"],
+            ["GET", "/api/settings"],
+            ["PATCH", "/api/settings"],
+            ["POST", "/api/sessions"],
+            ["POST", "/api/system/shutdown"],
+            ["GET", "/api/projects"],
+            ["GET", "/api/tasks"],
+        ];
+
+        for (const [method, path] of blocked) {
+            const res = await fetch(`http://127.0.0.1:${h.port}${path}`, {
+                method,
+                headers,
+                ...(method === "POST" || method === "PATCH"
+                    ? { body: JSON.stringify({ url: "https://example.com" }) }
+                    : {}),
+            });
+            expect(res.status).toBe(403);
+        }
+
+        // Raw-file ?token=<mobileToken> is rejected (401/403, never 200)
+        const rawQueryRes = await fetch(
+            `http://127.0.0.1:${h.port}/api/file/raw?path=/etc/hosts&token=${encodeURIComponent(token)}`,
+            { headers: { Host: MAGIC_DNS } },
+        );
+        expect([401, 403]).toContain(rawQueryRes.status);
+
+        // Allowed: GET /api/mobile/auth/status & POST /api/mobile/auth/logout
+        const statusRes = await fetch(`http://127.0.0.1:${h.port}/api/mobile/auth/status`, {
+            headers,
+        });
+        expect(statusRes.status).toBe(200);
+        const statusBody = (await statusRes.json()) as {
+            authenticated: boolean;
+            device: { id: string };
+        };
+        expect(statusBody.authenticated).toBe(true);
+        expect(statusBody.device.id).toBe(mobileSessionId);
+
+        const logoutRes = await fetch(`http://127.0.0.1:${h.port}/api/mobile/auth/logout`, {
+            method: "POST",
+            headers,
+        });
+        expect(logoutRes.status).toBe(200);
+        expect(h.mobileAuth.isSessionActive(mobileSessionId)).toBe(false);
+
+        // Subsequent status check returns 401
+        const afterLogout = await fetch(`http://127.0.0.1:${h.port}/api/mobile/auth/status`, {
+            headers,
+        });
+        expect(afterLogout.status).toBe(401);
+
+        // Non-object JSON bodies on unauthenticated pair/exchange return 400 (never 500)
+        for (const badBody of ["null", "42", '"hello"', "[1,2]"]) {
+            const badRes = await fetch(`http://127.0.0.1:${h.port}/api/mobile/pair/exchange`, {
+                method: "POST",
+                headers: {
+                    Host: MAGIC_DNS,
+                    Origin: `https://${MAGIC_DNS}`,
+                    "Content-Type": "application/json",
+                },
+                body: badBody,
+            });
+            expect(badRes.status).toBe(400);
+        }
+    });
+
+    test("devMobileLoopbackEnabled isolates http://localhost:5174 to mobile only, and disables /mobile/* & pair/exchange when both Tailscale and dev loopback are inactive", async () => {
+        h = await createHarness({ servePort: 443, devMobileLoopbackEnabled: true });
+        h.setActiveAuthority(null);
+
+        // Under TASKFLOW_DEV=1 loopback: http://localhost:5174 is allowed for /mobile/ & pair exchange...
+        const devMobileRes = await fetch(`http://127.0.0.1:${h.port}/mobile/`, {
+            headers: {
+                Host: `127.0.0.1:${h.port}`,
+                Origin: "http://localhost:5174",
+            },
+        });
+        expect(devMobileRes.status).toBe(200);
+
+        // ...but rejected (403) for local master desktop API token!
+        const devLocalRes = await fetch(`http://127.0.0.1:${h.port}/api/settings`, {
+            headers: {
+                Host: `127.0.0.1:${h.port}`,
+                Origin: "http://localhost:5174",
+                Authorization: `Bearer ${MASTER_TOKEN}`,
+            },
+        });
+        expect(devLocalRes.status).toBe(403);
+
+        await h.cleanup();
+
+        // When BOTH Tailscale and devMobileLoopbackEnabled are inactive, /mobile/* and pair/exchange are denied!
+        h = await createHarness({ servePort: 443, devMobileLoopbackEnabled: false });
+        h.setActiveAuthority(null);
+        const disabledStatic = await fetch(`http://127.0.0.1:${h.port}/mobile/`, {
+            headers: { Host: `127.0.0.1:${h.port}` },
+        });
+        expect(disabledStatic.status).toBe(401);
+        const disabledExchange = await fetch(
+            `http://127.0.0.1:${h.port}/api/mobile/pair/exchange`,
+            {
+                method: "POST",
+                headers: {
+                    Host: `127.0.0.1:${h.port}`,
+                    "Content-Type": "application/json",
+                },
+                body: JSON.stringify({ code: "abc" }),
+            },
+        );
+        expect(disabledExchange.status).toBe(401);
+    });
+
+    test("/mobile/* static hosting sets strict CSP, immutable asset cache, SPA fallback, and rejects path traversal and symlink escapes", async () => {
+        h = await createHarness({ servePort: 443 });
+        await symlink(join(h.tempDir, "secret.txt"), join(h.mobileDir, "leak.txt"));
+
+        const headers = { Host: MAGIC_DNS };
+
+        const indexRes = await fetch(`http://127.0.0.1:${h.port}/mobile/`, { headers });
+        expect(indexRes.status).toBe(200);
+        expect(indexRes.headers.get("content-security-policy")).toBe(MOBILE_CSP);
+        expect(indexRes.headers.get("cache-control")).toBe("no-cache");
+        expect(await indexRes.text()).toContain("mobile");
+
+        const assetRes = await fetch(`http://127.0.0.1:${h.port}/mobile/assets/app.js`, {
+            headers,
+        });
+        expect(assetRes.status).toBe(200);
+        expect(assetRes.headers.get("content-security-policy")).toBe(MOBILE_CSP);
+        expect(assetRes.headers.get("cache-control")).toBe("public, max-age=31536000, immutable");
+        expect(assetRes.headers.get("content-type")).toContain("application/javascript");
+
+        // Extensionless SPA route falls back to index.html
+        const spaRes = await fetch(`http://127.0.0.1:${h.port}/mobile/tasks/abc123`, { headers });
+        expect(spaRes.status).toBe(200);
+        expect(spaRes.headers.get("content-security-policy")).toBe(MOBILE_CSP);
+        expect(await spaRes.text()).toContain("mobile");
+
+        // Missing file with extension returns 404 (not index.html)
+        const missingAsset = await fetch(`http://127.0.0.1:${h.port}/mobile/assets/nope.js`, {
+            headers,
+        });
+        expect(missingAsset.status).toBe(404);
+        expect(missingAsset.headers.get("content-security-policy")).toBe(MOBILE_CSP);
+
+        // Encoded slash/dot traversal rejected with 403 over HTTP AND directly on serveMobileStatic
+        const traversalRes = await fetch(`http://127.0.0.1:${h.port}/mobile/..%2fsecret.txt`, {
+            headers,
+        });
+        expect(traversalRes.status).toBe(403);
+        expect(traversalRes.headers.get("content-security-policy")).toBe(MOBILE_CSP);
+
+        const directTraversal = await serveMobileStatic(
+            new Request("https://mac.tail9999.ts.net/mobile/..%2fsecret.txt"),
+            new URL("https://mac.tail9999.ts.net/mobile/..%2fsecret.txt"),
+            h.mobileDir,
+        );
+        expect(directTraversal.status).toBe(403);
+        expect(directTraversal.headers.get("content-security-policy")).toBe(MOBILE_CSP);
+
+        // Symlink escape returns 404 (never serves secret.txt)
+        const symlinkRes = await fetch(`http://127.0.0.1:${h.port}/mobile/leak.txt`, { headers });
+        expect(symlinkRes.status).toBe(404);
+        expect(await symlinkRes.text()).not.toContain("top-secret");
+    });
+
+    test("mobile WS allowlist enforces TASK_CREATE, TASK_DISABLE_FAILED_WORKTREE, SESSION_CREATE, and rejects admin/master/CLI RPCs", async () => {
+        h = await createHarness({ servePort: 443 });
+        const { token } = await h.pairDevice("iPhone");
+        const mobile = await h.openMobileWs(token);
+
+        // TASK_CREATE rejects caller-supplied initCommand
+        await expectRejects(
+            mobile.request(MSG.TASK_CREATE, {
+                projectId: h.projectId,
+                title: "Bad",
+                description: "desc",
+                worktree: true,
+                initCommand: "rm -rf /",
+            }),
+            /initCommand/i,
+        );
+
+        // TASK_CREATE without initCommand succeeds and derives project.defaultInitCommand
+        const createdTask = await mobile.request<Task>(MSG.TASK_CREATE, {
+            projectId: h.projectId,
+            title: "Good",
+            description: "desc",
+            worktree: true,
+        });
+        expect(createdTask.initCommand).toBe("bun install");
+
+        // TASK_DISABLE_FAILED_WORKTREE: rejected on pending, ready, and fully disabled;
+        // accepted on Failed root AND on Disabled root with Failed active/archived subtask!
+        // 1. Pending (createdTask has worktree.enabled=true, path=null, no setupError)
+        await expectRejects(
+            mobile.request(MSG.TASK_DISABLE_FAILED_WORKTREE, { taskId: createdTask.id }),
+            /failed worktree/i,
+        );
+
+        // 2. Ready
+        const readyTask = await h.store.createTask({
+            projectId: h.projectId,
+            title: "Ready",
+            description: "d",
+            worktree: { enabled: true, path: h.projectPath, branch: "feat/x", pr: null },
+        });
+        await expectRejects(
+            mobile.request(MSG.TASK_DISABLE_FAILED_WORKTREE, { taskId: readyTask.id }),
+            /failed worktree/i,
+        );
+
+        // 3. Fully disabled
+        const disabledTask = await h.store.createTask({
+            projectId: h.projectId,
+            title: "Disabled",
+            description: "d",
+            worktree: { enabled: false, path: null, branch: null, pr: null },
+        });
+        await expectRejects(
+            mobile.request(MSG.TASK_DISABLE_FAILED_WORKTREE, { taskId: disabledTask.id }),
+            /failed worktree/i,
+        );
+
+        // 4. Failed root -> accepted
+        const failedRoot = await h.store.createTask({
+            projectId: h.projectId,
+            title: "Failed Root",
+            description: "d",
+            worktree: {
+                enabled: true,
+                path: null,
+                branch: null,
+                pr: null,
+                setupError: "init exited 1",
+            },
+        });
+        const recoveredRoot = await mobile.request<Task>(MSG.TASK_DISABLE_FAILED_WORKTREE, {
+            taskId: failedRoot.id,
+        });
+        expect(recoveredRoot.worktree.enabled).toBe(false);
+        expect(recoveredRoot.worktree.setupError).toBeUndefined();
+
+        // 5. Partial retry: root already Disabled, archived subtask still Failed -> accepted!
+        const partialRoot = await h.store.createTask({
+            projectId: h.projectId,
+            title: "Partial Root",
+            description: "d",
+            worktree: { enabled: false, path: null, branch: null, pr: null },
+        });
+        const failedArchivedChild = await h.store.createTask({
+            projectId: h.projectId,
+            parentId: partialRoot.id,
+            title: "Stale Child",
+            description: "d",
+            worktree: {
+                enabled: true,
+                path: null,
+                branch: null,
+                pr: null,
+                setupError: "partial write",
+            },
+        });
+        await h.store.archiveTask(failedArchivedChild.id);
+        await mobile.request(MSG.TASK_DISABLE_FAILED_WORKTREE, { taskId: partialRoot.id });
+        const archivedAfter = await h.store.getArchived(failedArchivedChild.id);
+        expect(archivedAfter?.worktree.enabled).toBe(false);
+        expect(archivedAfter?.worktree.setupError).toBeUndefined();
+
+        // SESSION_CREATE rejects cwd, shell, editorId, filePath, line, master, cli, and unsupported agent (pi)
+        const activeTask = await h.store.createTask({
+            projectId: h.projectId,
+            title: "Active",
+            description: "d",
+        });
+        const badSessionCreates: Array<Record<string, unknown>> = [
+            { taskId: activeTask.id, type: "claude", mode: "sdk", cwd: "/tmp" },
+            { taskId: activeTask.id, type: "claude", mode: "sdk", shell: "/bin/sh" },
+            { taskId: activeTask.id, type: "claude", mode: "sdk", editorId: "nvim" },
+            { taskId: activeTask.id, type: "claude", mode: "sdk", filePath: "/etc/passwd" },
+            { taskId: activeTask.id, type: "claude", mode: "sdk", line: 10 },
+            { master: true, type: "claude", mode: "sdk" },
+            { taskId: activeTask.id, type: "claude", mode: "cli" },
+            { taskId: activeTask.id, type: "pi", mode: "sdk" },
+        ];
+        for (const payload of badSessionCreates) {
+            await expectRejects(mobile.request(MSG.SESSION_CREATE, payload));
+        }
+
+        // Denied desktop admin / pairing / master RPCs
+        for (const deniedType of [
+            MSG.SETTINGS_UPDATE,
+            MSG.MOBILE_STATUS,
+            MSG.MOBILE_PAIR_CREATE,
+            MSG.MOBILE_DEVICES_LIST,
+            MSG.MOBILE_DEVICE_REVOKE,
+            MSG.MOBILE_DEVICES_REVOKE_ALL,
+            MSG.BROWSER_TABS_LIST,
+            MSG.DEV_SERVER_LIST,
+            MSG.TASK_DELETE,
+            MSG.TASK_ARCHIVE,
+            MSG.PROJECT_ADD,
+            MSG.MASTER_SESSIONS_LIST,
+            MSG.SESSION_INPUT,
+        ]) {
+            await expectRejects(mobile.request(deniedType, {}), /not permitted/i);
+        }
+
+        // Mobile SDK RPCs reject master SDK sessions and CLI sessions
+        const local = await h.openLocalWs();
+        const masterSdk = await local.request<SessionCreateResponse>(MSG.SESSION_CREATE, {
+            master: true,
+            type: "claude",
+            mode: "sdk",
+        });
+        const cliSession = await local.request<SessionCreateResponse>(MSG.SESSION_CREATE, {
+            taskId: activeTask.id,
+            type: "claude",
+            mode: "cli",
+        });
+        for (const forbiddenId of [masterSdk.sessionId, cliSession.sessionId]) {
+            await expectRejects(
+                mobile.request(MSG.SDK_SESSION_SUBSCRIBE, { sessionId: forbiddenId }),
+                /not accessible from mobile/i,
+            );
+            await expectRejects(
+                mobile.request(MSG.SESSION_RENAME, { sessionId: forbiddenId, label: "x" }),
+                /not accessible from mobile/i,
+            );
+            await expectRejects(
+                mobile.request(MSG.SESSION_CLOSE, { sessionId: forbiddenId }),
+                /not accessible from mobile/i,
+            );
+        }
+    });
+
+    test("move-during-request regression: moving active SDK session to master rejects in-flight rename/history, stops direct transcript delivery, and hides from SDK_PENDING_REQUESTS_LIST", async () => {
+        h = await createHarness({ servePort: 443 });
+        const { token } = await h.pairDevice("iPhone");
+        const mobile = await h.openMobileWs(token);
+        const local = await h.openLocalWs();
+
+        const task = await h.store.createTask({
+            projectId: h.projectId,
+            title: "Move Race",
+            description: "d",
+        });
+        const created = await mobile.request<SessionCreateResponse>(MSG.SESSION_CREATE, {
+            taskId: task.id,
+            type: "claude",
+            mode: "sdk",
+        });
+        const sessionId = created.sessionId;
+        const driverInst = h.driver.last();
+
+        // Subscribe mobile and open a pending request so SDK_PENDING_REQUESTS_LIST includes it
+        await mobile.request(MSG.SDK_SESSION_SUBSCRIBE, { sessionId });
+        driverInst.callbacks.onEvent({
+            type: "turn.started",
+            turnId: "t1",
+            startedAt: new Date().toISOString(),
+        });
+        driverInst.callbacks.onEvent({
+            type: "item.upsert",
+            item: {
+                id: "item-1",
+                turnId: "t1",
+                createdAt: new Date().toISOString(),
+                kind: "assistant_message",
+                text: "hello before move",
+                streaming: false,
+            },
+        });
+        driverInst.callbacks.onEvent({
+            type: "request.opened",
+            request: {
+                requestId: "req-1",
+                sessionId,
+                turnId: "t1",
+                kind: "approval",
+                requestKind: "command",
+                title: "Run cmd",
+                createdAt: new Date().toISOString(),
+                options: ["allow_once", "deny"],
+            },
+        });
+
+        const pendingBefore = await mobile.request<{ counts: Record<string, number> }>(
+            MSG.SDK_PENDING_REQUESTS_LIST,
+        );
+        expect(pendingBefore.counts[sessionId]).toBe(1);
+
+        // Hold sessionQueue with a blocker so moveSession is deterministically queued BEFORE mobile's rename
+        const releaseQueue = deferredSignal();
+        const blockerEntered = deferredSignal();
+        const blockerPromise = h.lifecycle.sessionQueue.run(sessionId, async () => {
+            blockerEntered.resolve();
+            await releaseQueue.promise;
+        });
+        await blockerEntered.promise;
+
+        // Enqueue moveSession directly on sessionQueue first (synchronously queued behind blocker)
+        const movePromise = h.lifecycle.moveSession(sessionId, { master: true });
+
+        // Dispatch mobile rename and wait for its mobile-policy eligibility check to complete
+        // (so renameSession is queued behind moveSession on sessionQueue) BEFORE installing the history hook!
+        const origGetTask = h.store.getTask.bind(h.store);
+        const renamePolicyDone = deferredSignal();
+        h.store.getTask = async (id) => {
+            const res = await origGetTask(id);
+            if (id === task.id) {
+                renamePolicyDone.resolve();
+            }
+            return res;
+        };
+        const renameRejected = expectRejects(
+            mobile.request(MSG.SESSION_RENAME, {
+                sessionId,
+                label: "Stolen Rename",
+            }),
+            /not accessible from mobile/i,
+        );
+        await renamePolicyDone.promise;
+        // Let renameSession enqueue onto sessionQueue right after mobile-policy resolves
+        await Bun.sleep(10);
+
+        // Now start an in-flight SDK_SESSION_HISTORY_PAGE while still owned by task, suspended
+        // inside getHistoryPage's post-build eligibility re-check until AFTER moveSession commits!
+        let historyCalls = 0;
+        const historyMidFlight = deferredSignal();
+        const releaseHistory = deferredSignal();
+        h.store.getTask = async (id) => {
+            if (id === task.id) {
+                historyCalls += 1;
+                // Call 1: mobile-policy dispatch check, Call 2: pre-read assertMobileReadEligible,
+                // Call 3: post-read assertMobileReadEligible right before returning payload!
+                if (historyCalls === 3) {
+                    historyMidFlight.resolve();
+                    await releaseHistory.promise;
+                }
+            }
+            return origGetTask(id);
+        };
+        const historyRejected = expectRejects(
+            mobile.request(MSG.SDK_SESSION_HISTORY_PAGE, {
+                sessionId,
+                cursor: "1",
+            }),
+            /not accessible from mobile/i,
+        );
+        await historyMidFlight.promise;
+        h.store.getTask = origGetTask;
+
+        releaseQueue.resolve();
+        await blockerPromise;
+        await movePromise;
+        releaseHistory.resolve();
+        await Promise.all([renameRejected, historyRejected]);
+
+        // Post-move history read also fails
+        await expectRejects(
+            mobile.request(MSG.SDK_SESSION_HISTORY_PAGE, { sessionId, cursor: "1" }),
+            /not accessible from mobile/i,
+        );
+
+        // Hidden from mobile's SDK_PENDING_REQUESTS_LIST (while still visible to local)
+        const pendingAfterMobile = await mobile.request<{ counts: Record<string, number> }>(
+            MSG.SDK_PENDING_REQUESTS_LIST,
+        );
+        expect(pendingAfterMobile.counts[sessionId]).toBeUndefined();
+        const pendingAfterLocal = await local.request<{ counts: Record<string, number> }>(
+            MSG.SDK_PENDING_REQUESTS_LIST,
+        );
+        expect(pendingAfterLocal.counts[sessionId]).toBe(1);
+
+        // Direct transcript events MUST NOT be delivered to mobile after move to master
+        mobile.events.length = 0;
+        driverInst.callbacks.onEvent({
+            type: "item.upsert",
+            item: {
+                id: "item-secret",
+                turnId: "t1",
+                createdAt: new Date().toISOString(),
+                kind: "assistant_message",
+                text: "master secret message",
+                streaming: false,
+            },
+        });
+        await Bun.sleep(30);
+        expect(
+            mobile.events.some(
+                (e) =>
+                    e.type === MSG.SDK_SESSION_EVENT &&
+                    JSON.stringify(e.payload).includes("master secret message"),
+            ),
+        ).toBe(false);
+    });
+
+    test("broadcast filtering suppresses master/CLI/internal events from mobile while delivering active task SDK status/exit", async () => {
+        h = await createHarness({ servePort: 443 });
+        const { token } = await h.pairDevice("iPhone");
+        const mobile = await h.openMobileWs(token);
+        const local = await h.openLocalWs();
+
+        const task = await h.store.createTask({
+            projectId: h.projectId,
+            title: "Broadcasts",
+            description: "d",
+        });
+        const masterSdk = await local.request<SessionCreateResponse>(MSG.SESSION_CREATE, {
+            master: true,
+            type: "claude",
+            mode: "sdk",
+        });
+        const masterDriver = h.driver.last();
+        const taskSdk = await local.request<SessionCreateResponse>(MSG.SESSION_CREATE, {
+            taskId: task.id,
+            type: "claude",
+            mode: "sdk",
+        });
+        const taskDriver = h.driver.last();
+
+        await Bun.sleep(30);
+        mobile.events.length = 0;
+        local.events.length = 0;
+
+        // Emit disallowed broadcasts + master SDK status
+        h.server.broadcast({
+            type: MSG.TERMINAL_OUTPUT,
+            payload: { sessionId: "pty-1", data: "secret", sequence: 1 },
+        });
+        h.server.broadcast({ type: MSG.BROWSER_TABS_LIST, payload: { tabs: [] } });
+        h.server.broadcast({ type: MSG.DEV_SERVER_LIST, payload: { servers: [] } });
+        h.server.broadcast({ type: MSG.SYSTEM_CLIENTS, payload: { count: 2 } });
+        masterDriver.callbacks.onEvent({
+            type: "turn.started",
+            turnId: "m-t1",
+            startedAt: new Date().toISOString(),
+        });
+        taskDriver.callbacks.onEvent({
+            type: "turn.started",
+            turnId: "t-t1",
+            startedAt: new Date().toISOString(),
+        });
+
+        await Bun.sleep(40);
+
+        const mobileTypes = mobile.events.map((e) => e.type);
+        expect(mobileTypes).not.toContain(MSG.TERMINAL_OUTPUT);
+        expect(mobileTypes).not.toContain(MSG.BROWSER_TABS_LIST);
+        expect(mobileTypes).not.toContain(MSG.DEV_SERVER_LIST);
+        expect(mobileTypes).not.toContain(MSG.SYSTEM_CLIENTS);
+
+        const mobileStatuses = mobile.events
+            .filter((e) => e.type === MSG.SESSION_STATUS)
+            .map((e) => (e.payload as { sessionId: string }).sessionId);
+        expect(mobileStatuses).toContain(taskSdk.sessionId);
+        expect(mobileStatuses).not.toContain(masterSdk.sessionId);
+
+        // Local DOES see master SDK status
+        const localStatuses = local.events
+            .filter((e) => e.type === MSG.SESSION_STATUS)
+            .map((e) => (e.payload as { sessionId: string }).sessionId);
+        expect(localStatuses).toContain(masterSdk.sessionId);
+
+        // Closing master session MUST NOT broadcast SESSION_EXITED to mobile;
+        // closing task SDK session DOES broadcast SESSION_EXITED to mobile
+        mobile.events.length = 0;
+        await local.request(MSG.SESSION_CLOSE, { sessionId: masterSdk.sessionId });
+        await local.request(MSG.SESSION_CLOSE, { sessionId: taskSdk.sessionId });
+        await Bun.sleep(40);
+        const mobileExited = mobile.events
+            .filter((e) => e.type === MSG.SESSION_EXITED)
+            .map((e) => (e.payload as { sessionId: string }).sessionId);
+        expect(mobileExited).toContain(taskSdk.sessionId);
+        expect(mobileExited).not.toContain(masterSdk.sessionId);
+    });
+
+    test("dispatch-time revocation & immediate 4401 close on revoke, expiry, and disable", async () => {
+        h = await createHarness({ servePort: 443 });
+
+        // 1. Revoke closes immediately with 4401
+        const p1 = await h.pairDevice("Phone 1");
+        const ws1 = await h.openMobileWs(p1.token);
+        await h.mobileAuth.revokeDevice(p1.mobileSessionId);
+        expect((await ws1.closed).code).toBe(WS_CLOSE_UNAUTHORIZED);
+
+        // 2. Expiry detected synchronously at dispatch closes with 4401 and refuses handler
+        const p2 = await h.pairDevice("Phone 2");
+        const ws2 = await h.openMobileWs(p2.token);
+        h.setNow(Date.now() + 91 * 24 * 60 * 60 * 1000);
+        const req2 = ws2.request(MSG.TASK_LIST, {});
+        await expectRejects(req2);
+        expect((await ws2.closed).code).toBe(WS_CLOSE_UNAUTHORIZED);
+
+        // Reset clock & test disablement
+        h.setNow(Date.now());
+        const p3 = await h.pairDevice("Phone 3");
+        const ws3 = await h.openMobileWs(p3.token);
+        h.setActiveAuthority(null);
+        const req3 = ws3.request(MSG.TASK_LIST, {});
+        await expectRejects(req3);
+        expect((await ws3.closed).code).toBe(WS_CLOSE_UNAUTHORIZED);
+    });
+});
+
+describe("Revocation regression suite (queued control, pre-mint, post-mint/pre-live HTTP, paused lists, live revocation)", () => {
+    let h: TestHarness | null = null;
+
+    afterEach(async () => {
+        if (h) {
+            await h.cleanup();
+            h = null;
+        }
+    });
+
+    test("(a) revoking pairing while first mobile control (prompt) on desktop-started session is queued aborts before driver invocation", async () => {
+        h = await createHarness({ servePort: 443 });
+        const { mobileSessionId } = await h.pairDevice("iPhone");
+        const local = await h.openLocalWs();
+        const task = await h.store.createTask({
+            projectId: h.projectId,
+            title: "Desktop Started",
+            description: "d",
+        });
+        const created = await local.request<SessionCreateResponse>(MSG.SESSION_CREATE, {
+            taskId: task.id,
+            type: "claude",
+            mode: "sdk",
+        });
+        const driverInst = h.driver.last();
+
+        // Suspend async eligibility lookup inside sendPrompt so we can revoke mid-flight
+        const origGetTask = h.store.getTask.bind(h.store);
+        const entered = deferredSignal();
+        const release = deferredSignal();
+        let intercept = true;
+        h.store.getTask = async (id) => {
+            if (intercept && id === task.id) {
+                intercept = false;
+                entered.resolve();
+                await release.promise;
+            }
+            return origGetTask(id);
+        };
+
+        const promptPromise = h.sdkManager.sendPrompt(created.sessionId, "should abort", {
+            clientId: "mob-c1",
+            principal: "mobile",
+            mobileSessionId,
+        });
+        await entered.promise;
+        await h.mobileAuth.revokeDevice(mobileSessionId);
+        release.resolve();
+
+        await expectRejects(promptPromise, /revoked/i);
+        expect(driverInst.handle.prompts).toEqual([]);
+    });
+
+    test("(b) pre-mint revocation during mobile launch prevents sdk-agent token issuance altogether", async () => {
+        const harness = (h = await createHarness({ servePort: 443 }));
+        const { mobileSessionId } = await harness.pairDevice("iPhone");
+        const task = await harness.store.createTask({
+            projectId: harness.projectId,
+            title: "Pre-mint",
+            description: "d",
+        });
+
+        // Revoke during pre-mint owner validation before token minting
+        const origGetProject = harness.store.getProject.bind(harness.store);
+        let revoked = false;
+        harness.store.getProject = async (id) => {
+            if (!revoked && id === harness.projectId) {
+                revoked = true;
+                await harness.mobileAuth.revokeDevice(mobileSessionId);
+            }
+            return origGetProject(id);
+        };
+
+        await expectRejects(
+            harness.lifecycle.createSessionWithMeta({
+                owner: { taskId: task.id },
+                type: "claude",
+                mode: "sdk",
+                callerCtx: { clientId: "m1", principal: "mobile", mobileSessionId },
+            }),
+            /revoked/i,
+        );
+        expect(harness.driver.instances).toHaveLength(0);
+
+        // Also test pre-mint revocation during mobile SESSION_RESUME!
+        const resumeId = "sdk-premint-resume-1";
+        await harness.store.updateTask(task.id, {
+            sessions: [
+                {
+                    id: resumeId,
+                    type: "claude",
+                    mode: "sdk",
+                    label: "Resumable",
+                    createdAt: new Date().toISOString(),
+                    instance: config.instanceId,
+                    bootId: "old",
+                    state: "interrupted",
+                    cwd: harness.projectPath,
+                    nativeSessionId: "nat-premint",
+                },
+            ],
+        });
+        const pairResume = await harness.pairDevice("iPhone Resume Pre-mint");
+        let revokedResume = false;
+        harness.store.getProject = async (id) => {
+            if (!revokedResume && id === harness.projectId) {
+                revokedResume = true;
+                await harness.mobileAuth.revokeDevice(pairResume.mobileSessionId);
+            }
+            return origGetProject(id);
+        };
+        await expectRejects(
+            harness.lifecycle.resumeSession(resumeId, undefined, undefined, {
+                clientId: "m2",
+                principal: "mobile",
+                mobileSessionId: pairResume.mobileSessionId,
+            }),
+            /revoked/i,
+        );
+        expect(harness.driver.instances).toHaveLength(0);
+    });
+
+    for (const withPrompt of [false, true]) {
+        test(`(c1) post-mint / pre-live revocation on fresh mobile SESSION_CREATE (${withPrompt ? "with" : "without"} prompt) tested through real HTTP boundary`, async () => {
+            h = await createHarness({ servePort: 443 });
+            const { mobileSessionId } = await h.pairDevice("iPhone");
+            const local = await h.openLocalWs();
+            const task = await h.store.createTask({
+                projectId: h.projectId,
+                title: `Fresh Create ${withPrompt}`,
+                description: "d",
+            });
+
+            const writeEntered = deferredSignal();
+            const releaseWrite = deferredSignal();
+            const origUpdateTask = h.store.updateTask.bind(h.store);
+            let interceptOnce = true;
+            h.store.updateTask = async (id, updates) => {
+                const res = await origUpdateTask(id, updates);
+                if (
+                    interceptOnce &&
+                    id === task.id &&
+                    (typeof updates === "function" || "sessions" in updates)
+                ) {
+                    interceptOnce = false;
+                    writeEntered.resolve();
+                    await releaseWrite.promise;
+                }
+                return res;
+            };
+
+            const launchPromise = h.lifecycle.createSessionWithMeta({
+                owner: { taskId: task.id },
+                type: "claude",
+                mode: "sdk",
+                ...(withPrompt ? { prompt: "initial prompt" } : {}),
+                callerCtx: { clientId: "m1", principal: "mobile", mobileSessionId },
+            });
+
+            await writeEntered.promise;
+            const inst = h.driver.last();
+            const agentToken = inst.ctx.env.TASKFLOW_API_TOKEN;
+            expect(agentToken).toBeTruthy();
+            expect(agentToken).not.toBe(MASTER_TOKEN);
+
+            // While write is suspended (uncommitted fresh ref on disk):
+            // 1. TASK_LIST MUST omit uncommitted fresh ref!
+            const listDuring = await local.request<{ tasks: Task[] }>(MSG.TASK_LIST, {});
+            expect(listDuring.tasks.find((t) => t.id === task.id)?.sessions).toEqual([]);
+
+            // 2. Before revocation: minted sdk-agent token succeeds (200) on owner lookup & task log!
+            const ownerBefore = await fetch(
+                `http://127.0.0.1:${h.port}/api/sessions/${inst.ctx.sessionId}/owner`,
+                { headers: { Authorization: `Bearer ${agentToken}` } },
+            );
+            expect(ownerBefore.status).toBe(200);
+            expect(await ownerBefore.json()).toEqual({
+                taskId: task.id,
+                projectId: h.projectId,
+            });
+
+            const logBefore = await fetch(`http://127.0.0.1:${h.port}/api/tasks/${task.id}/log`, {
+                method: "POST",
+                headers: {
+                    Authorization: `Bearer ${agentToken}`,
+                    "Content-Type": "application/json",
+                },
+                body: JSON.stringify({
+                    sessionId: inst.ctx.sessionId,
+                    type: "info",
+                    message: "pre-revoke ok",
+                }),
+            });
+            expect(logBefore.status).toBe(201);
+
+            // sdk-agent token must NEVER be allowed to fetch GET /mobile/*
+            const agentMobileStatic = await fetch(`http://127.0.0.1:${h.port}/mobile/`, {
+                headers: { Authorization: `Bearer ${agentToken}` },
+            });
+            expect(agentMobileStatic.status).toBe(403);
+
+            // Unpublished/starting session must NOT appear in mobile pending requests or broadcasts
+            expect(h.lifecycle.isSessionVisibleToMobileBroadcast(inst.ctx.sessionId)).toBe(false);
+            expect(
+                h.sdkManager.getPendingRequestCounts("mobile")[inst.ctx.sessionId],
+            ).toBeUndefined();
+
+            // Track driver teardown outside sessionQueue: make close() wait on a gate and verify
+            // sessionQueue is NOT blocked while handle.close() is pending!
+            const closeGate = deferredSignal();
+            inst.handle.closeGate = closeGate.promise;
+
+            local.events.length = 0;
+
+            // 3. Revoke pairing while owner write is suspended
+            await h.mobileAuth.revokeDevice(mobileSessionId);
+
+            // Immediately returns 401 on HTTP boundary
+            const ownerAfter = await fetch(
+                `http://127.0.0.1:${h.port}/api/sessions/${inst.ctx.sessionId}/owner`,
+                { headers: { Authorization: `Bearer ${agentToken}` } },
+            );
+            expect(ownerAfter.status).toBe(401);
+
+            const logAfter = await fetch(`http://127.0.0.1:${h.port}/api/tasks/${task.id}/log`, {
+                method: "POST",
+                headers: {
+                    Authorization: `Bearer ${agentToken}`,
+                    "Content-Type": "application/json",
+                },
+                body: JSON.stringify({
+                    sessionId: inst.ctx.sessionId,
+                    type: "info",
+                    message: "post-revoke denied",
+                }),
+            });
+            expect(logAfter.status).toBe(401);
+
+            // Release owner write -> rollback runs inside sessionQueue, then handle.close() outside sessionQueue
+            releaseWrite.resolve();
+
+            // Verify sessionQueue is free while handle.close() is still blocked (no KeyedQueue deadlock!)
+            let queueRanWhileClosing = false;
+            await h.lifecycle.sessionQueue.run(inst.ctx.sessionId, async () => {
+                queueRanWhileClosing = true;
+            });
+            expect(queueRanWhileClosing).toBe(true);
+
+            closeGate.resolve();
+            await expectRejects(launchPromise, /revoked/i);
+
+            // No ref remains on disk, omitted from TASK_LIST, no live broadcast emitted, zero prompts invoked
+            const taskAfter = await h.store.getTask(task.id);
+            expect(taskAfter?.sessions).toEqual([]);
+            const listAfter = await local.request<{ tasks: Task[] }>(MSG.TASK_LIST, {});
+            expect(listAfter.tasks.find((t) => t.id === task.id)?.sessions).toEqual([]);
+            expect(
+                local.events.some(
+                    (e) =>
+                        e.type === MSG.TASK_UPDATED &&
+                        (e.payload as Task).sessions.some((s) => s.state === "live"),
+                ),
+            ).toBe(false);
+            expect(inst.handle.closed).toBe(true);
+            expect(inst.handle.prompts).toEqual([]);
+        });
+    }
+
+    test("(c2) post-mint / pre-live revocation on task-owned mobile SESSION_RESUME with mid-write driver exit and isolated paused-TASK_LIST generation & ownerKey assertions", async () => {
+        h = await createHarness({ servePort: 443 });
+        const local = await h.openLocalWs();
+        const taskA = await h.store.createTask({
+            projectId: h.projectId,
+            title: "Task A",
+            description: "d",
+        });
+        const taskB = await h.store.createTask({
+            projectId: h.projectId,
+            title: "Task B",
+            description: "d",
+        });
+
+        // Seed an interrupted task-owned SDK session + .sdk.jsonl transcript
+        const sessionId = "sdk-task-resume-1";
+        const interruptedRef: SessionRef = {
+            id: sessionId,
+            type: "claude",
+            mode: "sdk",
+            label: "Claude",
+            createdAt: new Date().toISOString(),
+            instance: config.instanceId,
+            bootId: "prior-boot",
+            state: "interrupted",
+            cwd: h.projectPath,
+            nativeSessionId: "native-task-1",
+        };
+        await h.store.updateTask(taskA.id, { sessions: [interruptedRef] });
+        await h.store.appendSdkSessionEvents(taskA.id, sessionId, [
+            JSON.stringify({
+                v: 1,
+                timestamp: new Date().toISOString(),
+                event: {
+                    type: "item.upsert",
+                    item: {
+                        id: "prior-1",
+                        turnId: "prior-t1",
+                        createdAt: new Date().toISOString(),
+                        kind: "user_message",
+                        text: "preserved transcript",
+                    },
+                },
+            }),
+        ]);
+
+        const pair1 = await h.pairDevice("Phone 1");
+        const writeEntered = deferredSignal();
+        const releaseWrite = deferredSignal();
+        const origUpdateTask = h.store.updateTask.bind(h.store);
+        let interceptResumeWrite = true;
+        h.store.updateTask = async (id, updates) => {
+            const res = await origUpdateTask(id, updates);
+            if (
+                interceptResumeWrite &&
+                id === taskA.id &&
+                (typeof updates === "function" || "sessions" in updates)
+            ) {
+                interceptResumeWrite = false;
+                writeEntered.resolve();
+                await releaseWrite.promise;
+            }
+            return res;
+        };
+
+        const resume1Promise = h.lifecycle.resumeSession(sessionId, undefined, undefined, {
+            clientId: "m1",
+            principal: "mobile",
+            mobileSessionId: pair1.mobileSessionId,
+        });
+        await writeEntered.promise;
+        const attempt1 = h.driver.last();
+        const attempt1Token = attempt1.ctx.env.TASKFLOW_API_TOKEN;
+
+        // Capture a paused TASK_LIST read that reads attempt #1's on-disk live ref BEFORE rollback!
+        const origListTasks = h.store.listTasks.bind(h.store);
+        const list1Captured = deferredSignal();
+        const releaseList1 = deferredSignal();
+        h.store.listTasks = async (pid) => {
+            const tasks = await origListTasks(pid);
+            list1Captured.resolve();
+            await releaseList1.promise;
+            return tasks;
+        };
+        const pausedList1Promise = local.request<{ tasks: Task[] }>(MSG.TASK_LIST, {});
+        await list1Captured.promise;
+        h.store.listTasks = origListTasks;
+
+        // Before revocation: owner lookup ({ taskId, projectId }) and task log succeed (200/201)
+        const ownerBefore = await fetch(
+            `http://127.0.0.1:${h.port}/api/sessions/${sessionId}/owner`,
+            { headers: { Authorization: `Bearer ${attempt1Token}` } },
+        );
+        expect(ownerBefore.status).toBe(200);
+        expect(await ownerBefore.json()).toEqual({ taskId: taskA.id, projectId: h.projectId });
+
+        const logBefore = await fetch(`http://127.0.0.1:${h.port}/api/tasks/${taskA.id}/log`, {
+            method: "POST",
+            headers: {
+                Authorization: `Bearer ${attempt1Token}`,
+                "Content-Type": "application/json",
+            },
+            body: JSON.stringify({ sessionId, type: "info", message: "resume pre-revoke" }),
+        });
+        expect(logBefore.status).toBe(201);
+
+        // Revoke pairing AND trigger driver onExit during the suspended write!
+        await h.mobileAuth.revokeDevice(pair1.mobileSessionId);
+        attempt1.callbacks.onExit(1);
+
+        // Token immediately returns 401
+        const ownerAfter = await fetch(
+            `http://127.0.0.1:${h.port}/api/sessions/${sessionId}/owner`,
+            { headers: { Authorization: `Bearer ${attempt1Token}` } },
+        );
+        expect(ownerAfter.status).toBe(401);
+
+        releaseWrite.resolve();
+        await expectRejects(resume1Promise);
+
+        // Drain sessionQueue so queued onExit runs and sees launch.aborted -> preserves interrupted ref & .sdk.jsonl!
+        await h.lifecycle.sessionQueue.drain();
+        const taskAfterAbort = await h.store.getTask(taskA.id);
+        expect(taskAfterAbort?.sessions).toHaveLength(1);
+        expect(taskAfterAbort?.sessions[0].state).toBe("interrupted");
+        const transcriptAfterAbort = await h.store.readSdkSessionEvents(taskA.id, sessionId);
+        expect(transcriptAfterAbort.join("\n")).toContain("preserved transcript");
+
+        // Retry #2 succeeds with a fresh valid mobile pairing under the SAME task A!
+        const pair2 = await h.pairDevice("Phone 2");
+        const resumed2 = await h.lifecycle.resumeSession(sessionId, undefined, undefined, {
+            clientId: "m2",
+            principal: "mobile",
+            mobileSessionId: pair2.mobileSessionId,
+        });
+        expect(resumed2).toBe(sessionId);
+
+        // (i) Release pausedList1 (which captured attempt #1's stale generation on disk) AFTER retry #2
+        // under the SAME task -> isolates `generation` matching! Attempt #1's stale live ref MUST NOT surface as live.
+        releaseList1.resolve();
+        const list1Result = await pausedList1Promise;
+        const list1TaskA = list1Result.tasks.find((t) => t.id === taskA.id);
+        expect(list1TaskA?.sessions.some((s) => s.state === "live")).toBe(false);
+
+        // (ii) Capture retry #2's published ref BEFORE a move, then move to taskB, then release -> isolates `ownerKey` matching!
+        const list2Captured = deferredSignal();
+        const releaseList2 = deferredSignal();
+        h.store.listTasks = async (pid) => {
+            const tasks = await origListTasks(pid);
+            list2Captured.resolve();
+            await releaseList2.promise;
+            return tasks;
+        };
+        const pausedList2Promise = local.request<{ tasks: Task[] }>(MSG.TASK_LIST, {});
+        await list2Captured.promise;
+        h.store.listTasks = origListTasks;
+
+        await local.request(MSG.SESSION_MOVE, { sessionId, taskId: taskB.id });
+        releaseList2.resolve();
+        const list2Result = await pausedList2Promise;
+        const list2TaskA = list2Result.tasks.find((t) => t.id === taskA.id);
+        // Attempt #2's ref captured under taskA before the move MUST NOT surface under taskA after moving to taskB!
+        expect(list2TaskA?.sessions.some((s) => s.id === sessionId && s.state === "live")).toBe(
+            false,
+        );
+        // Fresh read shows it ONLY under taskB
+        const freshList = await local.request<{ tasks: Task[] }>(MSG.TASK_LIST, {});
+        expect(freshList.tasks.find((t) => t.id === taskA.id)?.sessions).toEqual([]);
+        expect(freshList.tasks.find((t) => t.id === taskB.id)?.sessions.map((s) => s.id)).toEqual([
+            sessionId,
+        ]);
+    });
+
+    test("(c3) post-mint / pre-live revocation on project-owned mobile SESSION_RESUME with isolated paused-PROJECT_LIST generation & ownerKey assertions", async () => {
+        h = await createHarness({ servePort: 443 });
+        const local = await h.openLocalWs();
+        const projectBPath = join(h.tempDir, "project-b");
+        await mkdir(projectBPath, { recursive: true });
+        const projectB = await h.store.addProject({ name: "Project B", path: projectBPath });
+
+        const sessionId = "sdk-proj-resume-1";
+        const interruptedRef: SessionRef = {
+            id: sessionId,
+            type: "claude",
+            mode: "sdk",
+            label: "Claude Project",
+            createdAt: new Date().toISOString(),
+            instance: config.instanceId,
+            bootId: "prior-boot",
+            state: "interrupted",
+            cwd: h.projectPath,
+            nativeSessionId: "native-proj-1",
+        };
+        await h.store.updateProject(h.projectId, { sessions: [interruptedRef] });
+
+        const pair1 = await h.pairDevice("Phone 1");
+        const writeEntered = deferredSignal();
+        const releaseWrite = deferredSignal();
+        const projId = h.projectId;
+        const origUpdateProject = h.store.updateProject.bind(h.store);
+        let interceptWrite = true;
+        h.store.updateProject = async (id, updates) => {
+            const res = await origUpdateProject(id, updates);
+            if (
+                interceptWrite &&
+                id === projId &&
+                (typeof updates === "function" || "sessions" in updates)
+            ) {
+                interceptWrite = false;
+                writeEntered.resolve();
+                await releaseWrite.promise;
+            }
+            return res;
+        };
+
+        const resume1Promise = h.lifecycle.resumeSession(sessionId, undefined, undefined, {
+            clientId: "m1",
+            principal: "mobile",
+            mobileSessionId: pair1.mobileSessionId,
+        });
+        await writeEntered.promise;
+        const attempt1 = h.driver.last();
+        const attempt1Token = attempt1.ctx.env.TASKFLOW_API_TOKEN;
+
+        // Capture paused PROJECT_LIST holding attempt #1's on-disk live ref
+        const origListProjects = h.store.listProjects.bind(h.store);
+        const list1Captured = deferredSignal();
+        const releaseList1 = deferredSignal();
+        h.store.listProjects = async () => {
+            const projects = await origListProjects();
+            list1Captured.resolve();
+            await releaseList1.promise;
+            return projects;
+        };
+        const pausedProj1Promise = local.request<{ projects: Project[] }>(MSG.PROJECT_LIST, {});
+        await list1Captured.promise;
+        h.store.listProjects = origListProjects;
+
+        // Before revocation: { projectId } owner lookup returns 200
+        const ownerBefore = await fetch(
+            `http://127.0.0.1:${h.port}/api/sessions/${sessionId}/owner`,
+            { headers: { Authorization: `Bearer ${attempt1Token}` } },
+        );
+        expect(ownerBefore.status).toBe(200);
+        expect(await ownerBefore.json()).toEqual({ projectId: h.projectId });
+
+        // Revoke -> returns 401
+        await h.mobileAuth.revokeDevice(pair1.mobileSessionId);
+        const ownerAfter = await fetch(
+            `http://127.0.0.1:${h.port}/api/sessions/${sessionId}/owner`,
+            { headers: { Authorization: `Bearer ${attempt1Token}` } },
+        );
+        expect(ownerAfter.status).toBe(401);
+
+        releaseWrite.resolve();
+        await expectRejects(resume1Promise, /revoked/i);
+
+        // Retry #2 succeeds on same project
+        const pair2 = await h.pairDevice("Phone 2");
+        await h.lifecycle.resumeSession(sessionId, undefined, undefined, {
+            clientId: "m2",
+            principal: "mobile",
+            mobileSessionId: pair2.mobileSessionId,
+        });
+
+        // (i) Release paused PROJECT_LIST #1 after retry #2 on SAME project (isolates generation check)
+        releaseList1.resolve();
+        const proj1Res = await pausedProj1Promise;
+        const projA1 = proj1Res.projects.find((p) => p.id === projId);
+        expect(projA1?.sessions.some((s) => s.state === "live")).toBe(false);
+
+        // (ii) Capture retry #2's published ref BEFORE move, release AFTER moving to projectB (isolates ownerKey check)
+        const list2Captured = deferredSignal();
+        const releaseList2 = deferredSignal();
+        h.store.listProjects = async () => {
+            const projects = await origListProjects();
+            list2Captured.resolve();
+            await releaseList2.promise;
+            return projects;
+        };
+        const pausedProj2Promise = local.request<{ projects: Project[] }>(MSG.PROJECT_LIST, {});
+        await list2Captured.promise;
+        h.store.listProjects = origListProjects;
+
+        await local.request(MSG.SESSION_MOVE, { sessionId, projectId: projectB.id });
+        releaseList2.resolve();
+        const proj2Res = await pausedProj2Promise;
+        const projA2 = proj2Res.projects.find((p) => p.id === projId);
+        expect(projA2?.sessions.some((s) => s.id === sessionId && s.state === "live")).toBe(false);
+
+        const freshProjects = await local.request<{ projects: Project[] }>(MSG.PROJECT_LIST, {});
+        expect(freshProjects.projects.find((p) => p.id === projId)?.sessions).toEqual([]);
+        expect(
+            freshProjects.projects.find((p) => p.id === projectB.id)?.sessions.map((s) => s.id),
+        ).toEqual([sessionId]);
+    });
+
+    test("(d) live revocation returns 401 on task-log across mobile launch, mobile resume, and desktop-started-then-mobile-controlled sessions", async () => {
+        h = await createHarness({ servePort: 443 });
+        const local = await h.openLocalWs();
+        const task = await h.store.createTask({
+            projectId: h.projectId,
+            title: "Live Revocation",
+            description: "d",
+        });
+
+        const port = h.port;
+        async function postLog(token: string, sessionId: string) {
+            return fetch(`http://127.0.0.1:${port}/api/tasks/${task.id}/log`, {
+                method: "POST",
+                headers: {
+                    Authorization: `Bearer ${token}`,
+                    "Content-Type": "application/json",
+                },
+                body: JSON.stringify({ sessionId, type: "info", message: "ping" }),
+            });
+        }
+
+        // 1. Mobile launch
+        const p1 = await h.pairDevice("Phone Launch");
+        const m1 = await h.openMobileWs(p1.token);
+        const s1 = await m1.request<SessionCreateResponse>(MSG.SESSION_CREATE, {
+            taskId: task.id,
+            type: "claude",
+            mode: "sdk",
+        });
+        const tok1 = h.driver.last().ctx.env.TASKFLOW_API_TOKEN;
+        expect((await postLog(tok1, s1.sessionId)).status).toBe(201);
+        await h.mobileAuth.revokeDevice(p1.mobileSessionId);
+        expect((await postLog(tok1, s1.sessionId)).status).toBe(401);
+
+        // 2. Mobile resume
+        const resumeId = "sdk-live-revoke-resume";
+        const currentTask = await h.store.getTask(task.id);
+        expect(currentTask).not.toBeNull();
+        await h.store.updateTask(task.id, {
+            sessions: [
+                ...(currentTask?.sessions ?? []),
+                {
+                    id: resumeId,
+                    type: "claude",
+                    mode: "sdk",
+                    label: "Resumable",
+                    createdAt: new Date().toISOString(),
+                    instance: config.instanceId,
+                    bootId: "old",
+                    state: "interrupted",
+                    cwd: h.projectPath,
+                    nativeSessionId: "nat-2",
+                },
+            ],
+        });
+        const p2 = await h.pairDevice("Phone Resume");
+        const m2 = await h.openMobileWs(p2.token);
+        await m2.request(MSG.SESSION_RESUME, { sessionId: resumeId });
+        const tok2 = h.driver.last().ctx.env.TASKFLOW_API_TOKEN;
+        expect((await postLog(tok2, resumeId)).status).toBe(201);
+        await h.mobileAuth.revokeDevice(p2.mobileSessionId);
+        expect((await postLog(tok2, resumeId)).status).toBe(401);
+
+        // 3. Desktop-started then mobile-controlled
+        const s3 = await local.request<SessionCreateResponse>(MSG.SESSION_CREATE, {
+            taskId: task.id,
+            type: "claude",
+            mode: "sdk",
+        });
+        const tok3 = h.driver.last().ctx.env.TASKFLOW_API_TOKEN;
+        const p3 = await h.pairDevice("Phone Control");
+        const m3 = await h.openMobileWs(p3.token);
+        await m3.request(MSG.SDK_SESSION_PROMPT, { sessionId: s3.sessionId, text: "hi" });
+        expect((await postLog(tok3, s3.sessionId)).status).toBe(201);
+        await h.mobileAuth.revokeDevice(p3.mobileSessionId);
+        expect((await postLog(tok3, s3.sessionId)).status).toBe(401);
+    });
+});

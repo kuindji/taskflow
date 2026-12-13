@@ -127,6 +127,11 @@ export interface NetworkSettings {
     displayName: string;
 }
 
+export interface MobileAccessSettings {
+    enabled: boolean;
+    tailscalePort: number;
+}
+
 export interface AppSettings {
     general: GeneralSettings;
     terminal: TerminalSettings;
@@ -141,6 +146,7 @@ export interface AppSettings {
     appearance: AppearanceSettings;
     remoteAgent: RemoteAgentSettings;
     network: NetworkSettings;
+    mobileAccess: MobileAccessSettings;
 }
 
 type NullablePartial<T> = { [K in keyof T]?: T[K] | null };
@@ -178,4 +184,5 @@ export interface SettingsUpdatePayload {
     appearance?: NullablePartial<AppearanceSettings>;
     remoteAgent?: NullablePartial<RemoteAgentSettings>;
     network?: NullablePartial<NetworkSettings>;
+    mobileAccess?: NullablePartial<MobileAccessSettings>;
 }

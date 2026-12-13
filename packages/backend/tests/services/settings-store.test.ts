@@ -78,6 +78,11 @@ const DEFAULT_REMOTE_AGENT = {
     permissionMode: "default" as const,
 };
 
+const DEFAULT_MOBILE_ACCESS = {
+    enabled: false,
+    tailscalePort: 443,
+};
+
 describe("SettingsStore network settings", () => {
     let tempDir: string;
     let store: SettingsStore;
@@ -117,6 +122,24 @@ describe("SettingsStore network settings", () => {
             JSON.stringify({ network: { discoverable: "no", displayName: 5 } }),
         );
         expect((await store.get()).network).toEqual(DEFAULT_NETWORK);
+    });
+
+    it("normalizes and persists mobileAccess settings", async () => {
+        await writeFile(
+            join(tempDir, "settings.json"),
+            JSON.stringify({ mobileAccess: { enabled: "yes", tailscalePort: 99999 } }),
+        );
+        expect((await store.get()).mobileAccess).toEqual(DEFAULT_MOBILE_ACCESS);
+
+        const updated = await store.update({
+            mobileAccess: { enabled: true, tailscalePort: 8443 },
+        });
+        expect(updated.mobileAccess).toEqual({ enabled: true, tailscalePort: 8443 });
+
+        const invalidPort = await store.update({
+            mobileAccess: { tailscalePort: 0 },
+        });
+        expect(invalidPort.mobileAccess).toEqual({ enabled: true, tailscalePort: 443 });
     });
 });
 
@@ -169,6 +192,7 @@ describe("SettingsStore", () => {
             appearance: DEFAULT_APPEARANCE,
             remoteAgent: DEFAULT_REMOTE_AGENT,
             network: DEFAULT_NETWORK,
+            mobileAccess: DEFAULT_MOBILE_ACCESS,
         });
 
         first.editor.fontSize = 20;
@@ -205,6 +229,7 @@ describe("SettingsStore", () => {
             appearance: DEFAULT_APPEARANCE,
             remoteAgent: DEFAULT_REMOTE_AGENT,
             network: DEFAULT_NETWORK,
+            mobileAccess: DEFAULT_MOBILE_ACCESS,
         });
     });
 
@@ -249,6 +274,7 @@ describe("SettingsStore", () => {
             appearance: DEFAULT_APPEARANCE,
             remoteAgent: DEFAULT_REMOTE_AGENT,
             network: DEFAULT_NETWORK,
+            mobileAccess: DEFAULT_MOBILE_ACCESS,
         });
 
         expect(await store.update({ editor: { fontSize: 16 } })).toEqual({
@@ -283,6 +309,7 @@ describe("SettingsStore", () => {
             appearance: DEFAULT_APPEARANCE,
             remoteAgent: DEFAULT_REMOTE_AGENT,
             network: DEFAULT_NETWORK,
+            mobileAccess: DEFAULT_MOBILE_ACCESS,
         });
     });
 

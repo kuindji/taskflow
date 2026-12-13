@@ -11,6 +11,7 @@ export * from "./types/git";
 export * from "./types/system";
 export * from "./types/backend";
 export * from "./types/settings";
+export * from "./types/mobile";
 export * from "./types/agent";
 export * from "./types/flow";
 export * from "./types/builtin-action";

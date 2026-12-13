@@ -65,6 +65,7 @@ function settings(): AppSettings {
         appearance: { theme: "default" },
         remoteAgent: { autoStart: false, appName: "", headless: false, permissionMode: "default" },
         network: { discoverable: true, displayName: "" },
+        mobileAccess: { enabled: false, tailscalePort: 443 },
     };
 }
 

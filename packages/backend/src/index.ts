@@ -12,7 +12,11 @@ import { ensureDirectories, config } from "./config";
 import { Router } from "./ws/router";
 import { createServer } from "./ws/server";
 import { cdpKey, parseUiOrigins } from "./ws/auth";
+import { createMobileBroadcastFilter, createMobileWsGuard } from "./ws/mobile-policy";
 import { createCdpGateway } from "./services/cdp/cdp-gateway";
+import { MobileAuthService } from "./services/mobile-auth";
+import { TailscaleServeService } from "./services/tailscale-serve";
+import { registerMobileHandlers } from "./handlers/mobile";
 import { TaskStore } from "./services/task-store";
 import { PtyManager } from "./services/pty-manager";
 import { GitService } from "./services/git-service";
@@ -189,6 +193,18 @@ async function main() {
                 token: string,
             ) => { sessionId: string; owner: import("@taskflow/shared").SessionOwnerRef } | null;
         } = {};
+        const devMobileLoopbackEnabled = process.env.TASKFLOW_DEV === "1";
+        const mobileRefs: {
+            tailscaleServe?: TailscaleServeService;
+            mobileAuth?: MobileAuthService;
+            sdkSessionManager?: SdkSessionManager;
+            sessionLifecycle?: ReturnType<typeof createSessionLifecycle>;
+        } = {};
+        const isMobileEnabled = () =>
+            Boolean(mobileRefs.tailscaleServe?.isActive()) || devMobileLoopbackEnabled;
+        const mobileBroadcastFilter = createMobileBroadcastFilter((sessionId) =>
+            Boolean(mobileRefs.sessionLifecycle?.isSessionVisibleToMobileBroadcast(sessionId)),
+        );
         const server = createServer(
             router,
             config.port,
@@ -198,8 +214,24 @@ async function main() {
                 token: apiToken,
                 allowedOrigins: parseUiOrigins(process.env.TASKFLOW_UI_ORIGINS),
                 verifyAgentToken: (token) => agentTokenVerifier.current?.(token) ?? null,
+                tailscale: {
+                    getActiveAuthority: () =>
+                        mobileRefs.tailscaleServe?.getActiveAuthority() ?? null,
+                    getProvisionalProbeAuthority: () =>
+                        mobileRefs.tailscaleServe?.getProvisionalProbeAuthority() ?? null,
+                },
+                verifyMobileToken: (token) =>
+                    mobileRefs.mobileAuth?.verifyBearerToken(token) ?? null,
+                devMobileLoopbackEnabled,
             },
             { instanceId: config.instanceId, backendUid: config.backendUid },
+            {
+                getMobileDir: () => config.mobileDir,
+                shouldBroadcastToMobile: mobileBroadcastFilter,
+                isMobileSessionDispatchAllowed: (mobileSessionId) =>
+                    isMobileEnabled() &&
+                    Boolean(mobileRefs.mobileAuth?.isSessionActive(mobileSessionId)),
+            },
         );
         const changeTracker = new ChangeTracker(gitService, server.broadcast);
         const wikiIndex = new WikiIndexService({
@@ -210,6 +242,33 @@ async function main() {
             void fileWatcher.releaseClient(clientId);
         });
         let serverPort = config.port;
+
+        const mobileAuth = new MobileAuthService({
+            sessionsFile: config.mobileSessionsFile,
+            onRevokeDevice: (mobileSessionId) => {
+                mobileRefs.sdkSessionManager?.revokeAgentTokensForMobileSession(mobileSessionId);
+                server.disconnectByMobileSession(mobileSessionId);
+            },
+            onRevokeAll: () => {
+                mobileRefs.sdkSessionManager?.revokeAllMobileAgentTokens();
+                server.disconnectAllMobileSessions();
+            },
+        });
+        await mobileAuth.init();
+        mobileRefs.mobileAuth = mobileAuth;
+
+        const tailscaleServe = new TailscaleServeService({
+            ownershipFile: config.tailscaleOwnershipFile,
+            identity: { instanceId: config.instanceId, backendUid: config.backendUid },
+            getLocalPort: () => serverPort,
+            onStatusChange: (status) => {
+                server.broadcast({ type: MSG.MOBILE_STATUS_CHANGED, payload: status });
+            },
+            onDeactivated: () => {
+                server.disconnectAllMobileSessions();
+            },
+        });
+        mobileRefs.tailscaleServe = tailscaleServe;
 
         const sessionQueue = new KeyedQueue();
         const sessionLifecycle = createSessionLifecycle({
@@ -222,7 +281,9 @@ async function main() {
             detectedEditors: editors,
             trayStateTracker,
             sessionQueue,
+            isMobileSessionActive: (mobileSessionId) => mobileAuth.isSessionActive(mobileSessionId),
         });
+        mobileRefs.sessionLifecycle = sessionLifecycle;
         const sdkSessionManager = new SdkSessionManager({
             taskStore: store,
             trayStateTracker,
@@ -231,6 +292,7 @@ async function main() {
             sessionQueue,
             getLiveOrStartingOwner: (sessionId) =>
                 sessionLifecycle.getLiveOrStartingOwner(sessionId),
+            isMobileSessionActive: (mobileSessionId) => mobileAuth.isSessionActive(mobileSessionId),
             isSessionMobileEligible: (sessionId) =>
                 sessionLifecycle.isSessionMobileEligible(sessionId),
             drivers: [
@@ -241,8 +303,19 @@ async function main() {
                 new AcpDriver("antigravity"),
             ],
         });
+        mobileRefs.sdkSessionManager = sdkSessionManager;
         sessionLifecycle.setSdkSessionManager(sdkSessionManager);
         agentTokenVerifier.current = (token) => sdkSessionManager.verifyAgentToken(token);
+        router.setPrincipalGuard(
+            createMobileWsGuard({
+                taskStore: store,
+                isMobileEnabled,
+                isMobileSessionActive: (mobileSessionId) =>
+                    mobileAuth.isSessionActive(mobileSessionId),
+                isSessionMobileEligible: (sessionId) =>
+                    sessionLifecycle.isSessionMobileEligible(sessionId),
+            }),
+        );
         server.onDisconnect((clientId) => {
             sdkSessionManager.releaseClient(clientId);
         });
@@ -552,6 +625,14 @@ async function main() {
             isOnline: () => connectivityService.isOnline,
         });
         registerRemoteAgentHandlers({ router, remoteAgentService });
+        registerMobileHandlers({
+            router,
+            tailscaleServe,
+            mobileAuth,
+            connectedMobileSessionIds: () => server.connectedMobileSessionIds(),
+            getLocalPort: () => serverPort,
+            devMobileLoopbackEnabled,
+        });
 
         const runtimes = await detectRuntimes();
 
@@ -589,6 +670,8 @@ async function main() {
                 sessionLifecycle.withProjectRemoval(projectId, work),
             requestShutdown: () => requestShutdown(),
             isShutdownSignaling: () => sessionLifecycle.isShutdownSignaling(),
+            mobileAuth,
+            connectedMobileSessionIds: () => server.connectedMobileSessionIds(),
         });
 
         registerSystemHandlers({
@@ -675,7 +758,8 @@ async function main() {
         console.log(`Taskflow backend running on port ${startedServer.port}`);
         console.log(`Detected editors: ${editors.map((e) => e.name).join(", ") || "none"}`);
 
-        let network = (await settingsStore.get()).network;
+        const initialSettings = await settingsStore.get();
+        let network = initialSettings.network;
 
         const advertiser = createAdvertiser({
             payload: () => ({
@@ -710,13 +794,24 @@ async function main() {
         }
 
         await applyNetworkSettings(network);
-        settingsStore.onUpdated((settings) => void applyNetworkSettings(settings.network));
+        // Reconcile Tailscale Serve strictly AFTER server.start() binds serverPort.
+        void tailscaleServe.reconcile(initialSettings.mobileAccess, startedServer.port);
+        settingsStore.onUpdated((settings) => {
+            void applyNetworkSettings(settings.network);
+            void tailscaleServe.reconcile(settings.mobileAccess, serverPort);
+        });
 
         // Installed before the connectivity wait, which can outlast a quit.
         let shuttingDown = false;
         const shutdown = async (exitCode = 0) => {
             if (shuttingDown) return;
             shuttingDown = true;
+            // Immediately clear Tailscale authority & disconnect mobile WebSockets synchronously,
+            // and run bounded Serve teardown in parallel with session shutdown so a hung tailscaled
+            // never blocks Electron's 5s graceful quit deadline.
+            const tailscaleShutdown = tailscaleServe.shutdown(1_500).catch((error: unknown) => {
+                console.error("Failed to shut down Tailscale Serve:", error);
+            });
             try {
                 await sessionLifecycle.prepareForShutdown();
             } catch (error) {
@@ -727,7 +822,12 @@ async function main() {
             changeTracker.dispose();
             ptyManager.closeAll();
             await sessionLifecycle.drainSessionOutput();
-            await Promise.allSettled([fileWatcher.stopAll(), wikiIndex.stopAll()]);
+            await Promise.allSettled([
+                tailscaleShutdown,
+                fileWatcher.stopAll(),
+                wikiIndex.stopAll(),
+                mobileAuth.flush(),
+            ]);
             advertiser.stop();
             await releaseInstancePort(config.instancePortFile, startedServer.port, stop);
             process.exit(exitCode);

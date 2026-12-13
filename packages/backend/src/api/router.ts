@@ -1,11 +1,13 @@
 import type { SessionOwnerRef } from "@taskflow/shared";
 import { errorResponse } from "./routes/response-helpers";
+import { isMobileHttpRouteAllowed } from "../ws/mobile-policy";
 
-export type ApiPrincipal = "local" | "mobile" | "sdk-agent";
+export type ApiPrincipal = "local" | "mobile" | "mobile-public" | "sdk-agent";
 
 export type ApiRequestContext =
     | { principal: "local" }
     | { principal: "mobile"; mobileSessionId: string }
+    | { principal: "mobile-public" }
     | {
           principal: "sdk-agent";
           sessionId: string;
@@ -183,6 +185,12 @@ export class ApiRouter {
     ): Promise<Response | null> {
         const url = new URL(req.url);
         const method = req.method.toUpperCase();
+
+        if (ctx.principal === "mobile" || ctx.principal === "mobile-public") {
+            if (!isMobileHttpRouteAllowed(method, url.pathname, ctx.principal)) {
+                return errorResponse("Forbidden", 403);
+            }
+        }
 
         if (ctx.principal === "sdk-agent") {
             const allowed = await isSdkAgentRouteAllowed(

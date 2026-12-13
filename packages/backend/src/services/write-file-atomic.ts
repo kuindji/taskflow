@@ -1,7 +1,7 @@
-import { rename, unlink, writeFile } from "fs/promises";
+import { chmod, mkdir, rename, unlink, writeFile } from "fs/promises";
 import { randomUUID } from "crypto";
 import { homedir } from "os";
-import { join, resolve, sep } from "path";
+import { dirname, join, resolve, sep } from "path";
 
 interface FileOperations {
     writeFile(filePath: string, data: string): Promise<unknown>;
@@ -75,6 +75,22 @@ async function writeJsonAtomic(
     await writeFileAtomic(filePath, JSON.stringify(value, null, 2), operations);
 }
 
+/**
+ * Atomically persists a private JSON state file with mode `0o600` (owner read/write only).
+ * Creates parent directories if missing and tightens permissions on POSIX filesystems.
+ */
+async function writePrivateJsonAtomic(filePath: string, value: unknown): Promise<void> {
+    await mkdir(dirname(filePath), { recursive: true });
+    await writeJsonAtomic(filePath, value, {
+        writeFile: (path, data) => writeFile(path, data, { mode: 0o600 }),
+        rename,
+        unlink,
+    });
+    if (process.platform !== "win32") {
+        await chmod(filePath, 0o600).catch(() => undefined);
+    }
+}
+
 async function removeFileOrWrite(
     filePath: string,
     fallbackData: string,
@@ -114,4 +130,5 @@ export {
     removeFileOrWriteJson,
     writeFileAtomic,
     writeJsonAtomic,
+    writePrivateJsonAtomic,
 };

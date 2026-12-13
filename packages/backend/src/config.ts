@@ -1,6 +1,15 @@
 import { BACKEND_RESTARTABLE_ENV, isApiToken } from "@taskflow/shared";
 import { execFileSync } from "child_process";
-import { linkSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "fs";
+import {
+    existsSync,
+    linkSync,
+    mkdirSync,
+    readFileSync,
+    renameSync,
+    rmSync,
+    statSync,
+    writeFileSync,
+} from "fs";
 import { mkdir, writeFile, access } from "fs/promises";
 import { dirname, join } from "path";
 import { tmpdir } from "os";
@@ -186,6 +195,13 @@ function withFileLock<T>(file: string, run: () => T): T {
     }
 }
 
+function resolveMobileDir(): string | undefined {
+    const envDir = process.env.TASKFLOW_MOBILE_DIR?.trim();
+    if (envDir) return envDir;
+    const devFallback = join(import.meta.dir, "..", "..", "mobile", "dist");
+    return existsSync(devFallback) ? devFallback : undefined;
+}
+
 let backendUid: string | undefined;
 let apiToken: string | undefined;
 
@@ -204,6 +220,11 @@ export const config = {
      */
     devServersFile: join(BASE_DIR, `dev-servers-${instanceId}.json`),
     browserTabsFile: join(BASE_DIR, `browser-tabs-${instanceId}.json`),
+    tailscaleOwnershipFile: join(BASE_DIR, `tailscale-serve-${instanceId}.json`),
+    mobileSessionsFile: join(BASE_DIR, `mobile-sessions-${instanceId}.json`),
+    get mobileDir(): string | undefined {
+        return resolveMobileDir();
+    },
     /**
      * Stable backend identity. See readOrCreateBackendUid. Minted on first read,
      * not at import, so the many modules and tests that import config write

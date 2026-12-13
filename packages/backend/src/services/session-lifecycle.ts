@@ -765,6 +765,7 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
     // Authoritative generation-scoped publication gate for SDK live refs.
     const publishedLiveGenerations = new Map<string, { generation: string; ownerKey: string }>();
     const priorInterruptedRefs = new Map<string, { ref: SessionRef; ownerKey: string }>();
+    const exitingMobileEligibleSessionIds = new Set<string>();
 
     function isPublishedGeneration(sessionId: string, generation: string): boolean {
         const entry = publishedLiveGenerations.get(sessionId);
@@ -1640,11 +1641,23 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
                                         );
                                     });
                                 if (launch.published && !opts.internal) {
+                                    const exitingOwner = ownerNow();
+                                    const mobileVisible =
+                                        !exitingOwner.master &&
+                                        Boolean(exitingOwner.taskId || exitingOwner.projectId) &&
+                                        !isOwnerRemoving(ownerKey(exitingOwner));
                                     trayStateTracker.clearSession(sessionId);
-                                    broadcast({
-                                        type: MSG.SESSION_EXITED,
-                                        payload: { sessionId, exitCode },
-                                    });
+                                    if (mobileVisible) {
+                                        exitingMobileEligibleSessionIds.add(sessionId);
+                                    }
+                                    try {
+                                        broadcast({
+                                            type: MSG.SESSION_EXITED,
+                                            payload: { sessionId, exitCode },
+                                        });
+                                    } finally {
+                                        exitingMobileEligibleSessionIds.delete(sessionId);
+                                    }
                                     onSessionExited?.(sessionId, exitCode);
                                 }
                             },
@@ -2508,14 +2521,28 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
     }
 
     async function isSessionMobileEligible(sessionId: string): Promise<boolean> {
+        if (ptyManager.has(sessionId)) return false;
         const liveOwner = getLiveOrStartingOwner(sessionId);
         if (liveOwner) {
             if (liveOwner.master) return false;
+            if (!sdkSessionManager?.has(sessionId) && !(await isSdkSession(sessionId))) {
+                return false;
+            }
             return isOwnerActiveForMobile(liveOwner);
         }
         const found = await findSession(sessionId);
         if (!found || found.session.mode !== "sdk") return false;
         return isOwnerActiveForMobile(found.owner);
+    }
+
+    function isSessionVisibleToMobileBroadcast(sessionId: string): boolean {
+        if (exitingMobileEligibleSessionIds.has(sessionId)) return true;
+        if (!publishedLiveGenerations.has(sessionId)) return false;
+        const owner = currentOwnerOf(sessionId);
+        if (!owner || owner.master) return false;
+        if (!owner.taskId && !owner.projectId) return false;
+        if (isOwnerRemoving(ownerKey(owner))) return false;
+        return Boolean(sdkSessionManager?.has(sessionId));
     }
 
     /**
@@ -3013,8 +3040,12 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
         await sdkSessionManager?.stopSession(sessionId);
 
         // Phase 3 (inside sessionQueue): remove SessionRef, delete `.sdk.jsonl`, clear closing, broadcast.
+        let closedOwner: SessionOwner | undefined;
+        let wasPublished = false;
         await sessionQueue.run(sessionId, async () => {
             const owner = currentOwnerOf(sessionId) ?? phase1.owner;
+            closedOwner = owner;
+            wasPublished = publishedLiveGenerations.has(sessionId);
             owners.delete(sessionId);
             startingOwners.delete(sessionId);
             publishedLiveGenerations.delete(sessionId);
@@ -3025,10 +3056,23 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
             }
             sdkSessionManager?.clearClosing(sessionId);
         });
-        broadcast({
-            type: MSG.SESSION_EXITED,
-            payload: { sessionId, exitCode: 0 },
-        });
+        const mobileVisible =
+            wasPublished &&
+            closedOwner !== undefined &&
+            !closedOwner.master &&
+            Boolean(closedOwner.taskId || closedOwner.projectId) &&
+            !isOwnerRemoving(ownerKey(closedOwner));
+        if (mobileVisible) {
+            exitingMobileEligibleSessionIds.add(sessionId);
+        }
+        try {
+            broadcast({
+                type: MSG.SESSION_EXITED,
+                payload: { sessionId, exitCode: 0 },
+            });
+        } finally {
+            exitingMobileEligibleSessionIds.delete(sessionId);
+        }
     }
 
     async function findOwnedSessionRef(
@@ -3232,6 +3276,7 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
         getLiveOrStartingOwner,
         isSdkSession,
         isSessionMobileEligible,
+        isSessionVisibleToMobileBroadcast,
         unresolvedStartupTeardownCount: () => failedStartupTeardowns.size,
         recheckUnresolvedStartupTeardowns,
         isShutdownSignaling,

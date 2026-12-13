@@ -1,0 +1,86 @@
+import {
+    backendHttpOrigin,
+    MSG,
+    type MobileAccessStatus,
+    type MobileDeviceRevokePayload,
+    type MobileDevicesListResponse,
+    type MobilePairCreateResponse,
+} from "@taskflow/shared";
+import type { Router } from "../ws/router";
+import type { TailscaleServeService } from "../services/tailscale-serve";
+import type { MobileAuthService } from "../services/mobile-auth";
+
+export interface MobileHandlerDeps {
+    router: Router;
+    tailscaleServe: TailscaleServeService;
+    mobileAuth: MobileAuthService;
+    connectedMobileSessionIds: () => ReadonlySet<string>;
+    getLocalPort?: () => number;
+    devMobileLoopbackEnabled?: boolean;
+}
+
+export function registerMobileHandlers(deps: MobileHandlerDeps): void {
+    const {
+        router,
+        tailscaleServe,
+        mobileAuth,
+        connectedMobileSessionIds,
+        getLocalPort,
+        devMobileLoopbackEnabled,
+    } = deps;
+
+    function assertLocal(principal: string | undefined): void {
+        if (principal === "mobile") {
+            throw new Error("Mobile pairing administration requires a local desktop session");
+        }
+    }
+
+    router.register(MSG.MOBILE_STATUS, async (_payload, ctx): Promise<MobileAccessStatus> => {
+        assertLocal(ctx.principal);
+        return tailscaleServe.getStatus();
+    });
+
+    router.register(
+        MSG.MOBILE_PAIR_CREATE,
+        async (_payload, ctx): Promise<MobilePairCreateResponse> => {
+            assertLocal(ctx.principal);
+            const active = tailscaleServe.getActiveAuthority();
+            if (active) {
+                return mobileAuth.createPairingCode(active.origin);
+            }
+            if (devMobileLoopbackEnabled && getLocalPort) {
+                const port = getLocalPort();
+                if (port > 0) {
+                    return mobileAuth.createPairingCode(backendHttpOrigin(port));
+                }
+            }
+            throw new Error("Enable Tailscale HTTPS Mobile Access before pairing a device");
+        },
+    );
+
+    router.register(
+        MSG.MOBILE_DEVICES_LIST,
+        async (_payload, ctx): Promise<MobileDevicesListResponse> => {
+            assertLocal(ctx.principal);
+            return {
+                devices: mobileAuth.listDevices(connectedMobileSessionIds()),
+            };
+        },
+    );
+
+    router.register(MSG.MOBILE_DEVICE_REVOKE, async (payload, ctx) => {
+        assertLocal(ctx.principal);
+        const { id } = (payload ?? {}) as Partial<MobileDeviceRevokePayload>;
+        if (typeof id !== "string" || !id.trim()) {
+            throw new Error('Field "id" is required');
+        }
+        const revoked = await mobileAuth.revokeDevice(id.trim());
+        return { revoked };
+    });
+
+    router.register(MSG.MOBILE_DEVICES_REVOKE_ALL, async (_payload, ctx) => {
+        assertLocal(ctx.principal);
+        const revoked = await mobileAuth.revokeAll();
+        return { revoked };
+    });
+}

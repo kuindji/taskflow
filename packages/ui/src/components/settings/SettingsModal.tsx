@@ -52,6 +52,7 @@ import { KimiSection } from "./sections/KimiSection";
 import { AntigravitySection } from "./sections/AntigravitySection";
 import { ClaudeOptions } from "@/components/shared/ClaudeOptions";
 import { RemoteSection } from "./sections/RemoteSection";
+import { MobileAccessSection } from "./sections/MobileAccessSection";
 
 type SectionKey =
     | "general"
@@ -62,7 +63,8 @@ type SectionKey =
     | "pi"
     | "kimi"
     | "antigravity"
-    | "remote-agent";
+    | "remote-agent"
+    | "mobile-access";
 
 function SettingsModal() {
     const open = useUIStore((s) => s.settingsOpen);
@@ -493,6 +495,19 @@ function SettingsModal() {
         [updateSettings],
     );
 
+    const handleMobileAccessUpdate = useCallback(
+        (partial: Partial<{ enabled: boolean; tailscalePort: number }>) => {
+            void updateSettings({ mobileAccess: partial });
+        },
+        [updateSettings],
+    );
+
+    useEffect(() => {
+        if (!primaryIsLocal && section === "mobile-access") {
+            setSection("general");
+        }
+    }, [primaryIsLocal, section]);
+
     if (!settings) return null;
 
     const navItems: { key: SectionKey; label: string }[] = [
@@ -505,6 +520,7 @@ function SettingsModal() {
         { key: "kimi", label: "Kimi" },
         { key: "antigravity", label: "Antigravity" },
         ...(claudeAvailable ? [{ key: "remote-agent" as const, label: "Remote Agent" }] : []),
+        ...(primaryIsLocal ? [{ key: "mobile-access" as const, label: "Mobile Access" }] : []),
     ];
 
     return (
@@ -693,6 +709,16 @@ function SettingsModal() {
                                     settings={settings.remoteAgent}
                                     remoteAgent={remoteAgent}
                                     onUpdate={handleRemoteUpdate}
+                                />
+                            </div>
+                        )}
+
+                        {section === "mobile-access" && primaryIsLocal && (
+                            <div className="flex h-full flex-col gap-3 overflow-y-auto p-3">
+                                <MobileAccessSection
+                                    backendId={primaryId}
+                                    settings={settings.mobileAccess}
+                                    onUpdate={handleMobileAccessUpdate}
                                 />
                             </div>
                         )}

@@ -27,6 +27,14 @@ import {
 import type { CdpGateway, CdpSocketData } from "../services/cdp/cdp-gateway";
 
 import { createTerminalBroadcaster, type BroadcastOptions } from "./terminal-broadcaster";
+import { serveMobileStatic } from "./mobile-static";
+import { createMobileBroadcastFilter, MobileSessionRevokedError } from "./mobile-policy";
+
+export interface CreateServerOptions {
+    getMobileDir?: () => string | undefined;
+    shouldBroadcastToMobile?: (event: WsEvent) => boolean;
+    isMobileSessionDispatchAllowed?: (mobileSessionId: string) => boolean;
+}
 
 const SDK_BACKPRESSURE_THRESHOLD = 1_048_576;
 
@@ -109,6 +117,7 @@ export function createServer(
     /** Named in the anonymous `GET /` answer, so a client's readiness probe can
      *  tell this backend from another instance on a port it remembered. */
     identity: Pick<BeaconAnnounce, "instanceId" | "backendUid">,
+    options?: CreateServerOptions,
 ): {
     start(): Promise<{ port: number; stop(): void }>;
     broadcast(event: WsEvent, opts?: BroadcastOptions): void;
@@ -117,6 +126,7 @@ export function createServer(
     onDisconnect(callback: (clientId: string) => void): void;
     disconnectByMobileSession(mobileSessionId: string): void;
     disconnectAllMobileSessions(): void;
+    connectedMobileSessionIds(): Set<string>;
     clientCount(): number;
 } {
     type AppSocketData = {
@@ -129,7 +139,24 @@ export function createServer(
     let server: Server<SocketData>;
     const clients = new Set<ServerWebSocket<SocketData>>();
     const clientsById = new Map<string, ServerWebSocket<AppSocketData>>();
-    const broadcaster = createTerminalBroadcaster(clients);
+    const defaultMobileBroadcastFilter = createMobileBroadcastFilter(() => false);
+    const broadcaster = createTerminalBroadcaster(clients, (client, event) => {
+        if (client.data.kind !== "app") return false;
+        if (client.data.principal === "mobile") {
+            const mobileId = client.data.mobileSessionId;
+            if (
+                !mobileId ||
+                (options?.isMobileSessionDispatchAllowed &&
+                    !options.isMobileSessionDispatchAllowed(mobileId))
+            ) {
+                return false;
+            }
+            return options?.shouldBroadcastToMobile
+                ? options.shouldBroadcastToMobile(event)
+                : defaultMobileBroadcastFilter(event);
+        }
+        return true;
+    });
     const sdkUnicast = createSdkUnicast((clientId) => clientsById.get(clientId));
     let connectCallback: (() => void) | null = null;
     const disconnectCallbacks = new Set<(clientId: string) => void>();
@@ -167,6 +194,16 @@ export function createServer(
         }
     }
 
+    function connectedMobileSessionIds(): Set<string> {
+        const ids = new Set<string>();
+        for (const ws of clientsById.values()) {
+            if (ws.data.principal === "mobile" && ws.data.mobileSessionId) {
+                ids.add(ws.data.mobileSessionId);
+            }
+        }
+        return ids;
+    }
+
     const broadcast = broadcaster.broadcast;
 
     /**
@@ -202,6 +239,26 @@ export function createServer(
                 }
                 if (verdict.ok && verdict.kind === "identity-probe")
                     return new Response(banner, { status: 200 });
+                if (verdict.ok && verdict.kind === "mobile-public") {
+                    const mobilePath = url.pathname;
+                    if (
+                        req.method === "GET" &&
+                        (mobilePath === "/mobile" || mobilePath.startsWith("/mobile/"))
+                    ) {
+                        return serveMobileStatic(req, url, options?.getMobileDir?.());
+                    }
+                    if (
+                        req.method === "POST" &&
+                        mobilePath === "/api/mobile/pair/exchange" &&
+                        apiRouter
+                    ) {
+                        const response = await apiRouter.handle(req, {
+                            principal: "mobile-public",
+                        });
+                        if (response) return response;
+                    }
+                    return errorResponse("Forbidden", 403);
+                }
                 if (isUpgradeRequest(req) && offersUnansweredToken(req))
                     return errorResponse("Unauthorized", 401);
                 if (unauthorized) {
@@ -231,9 +288,22 @@ export function createServer(
                                           ? () => auth.verifyAgentToken?.(rawBearer)?.owner ?? null
                                           : undefined,
                               }
-                            : { principal: "local" }
+                            : verdict.principal === "mobile"
+                              ? {
+                                    principal: "mobile",
+                                    mobileSessionId: verdict.mobileSessionId,
+                                }
+                              : { principal: "local" }
                         : { principal: "local" };
                 const path = url.pathname;
+                if (
+                    authCtx.principal !== "sdk-agent" &&
+                    req.method === "GET" &&
+                    !isUpgradeRequest(req) &&
+                    (path === "/mobile" || path.startsWith("/mobile/"))
+                ) {
+                    return serveMobileStatic(req, url, options?.getMobileDir?.());
+                }
                 if (path.startsWith("/cdp/")) {
                     if (authCtx.principal !== "local") return errorResponse("Forbidden", 403);
                     const match = /^\/cdp\/([^/]+)\/[^/]+\/devtools\/browser$/.exec(path);
@@ -259,9 +329,22 @@ export function createServer(
                 }
                 if (isUpgradeRequest(req)) {
                     if (authCtx.principal === "sdk-agent") return errorResponse("Forbidden", 403);
+                    const wsData: AppSocketData =
+                        authCtx.principal === "mobile"
+                            ? {
+                                  kind: "app",
+                                  clientId: randomUUID(),
+                                  principal: "mobile",
+                                  mobileSessionId: authCtx.mobileSessionId,
+                              }
+                            : {
+                                  kind: "app",
+                                  clientId: randomUUID(),
+                                  principal: "local",
+                              };
                     if (
                         server.upgrade(req, {
-                            data: { kind: "app", clientId: randomUUID(), principal: "local" },
+                            data: wsData,
                             headers: upgradeHeaders(req),
                         })
                     )
@@ -322,6 +405,17 @@ export function createServer(
                         cdpGateway?.message(ws as ServerWebSocket<CdpSocketData>, raw);
                         return;
                     }
+                    if (ws.data.principal === "mobile") {
+                        const mobileId = ws.data.mobileSessionId;
+                        if (
+                            !mobileId ||
+                            (options?.isMobileSessionDispatchAllowed &&
+                                !options.isMobileSessionDispatchAllowed(mobileId))
+                        ) {
+                            ws.close(WS_CLOSE_UNAUTHORIZED, "revoked");
+                            return;
+                        }
+                    }
                     let request: WsRequest;
                     try {
                         request = JSON.parse(raw) as WsRequest;
@@ -344,6 +438,13 @@ export function createServer(
                         };
                         ws.send(JSON.stringify(response));
                     } catch (err) {
+                        if (
+                            ws.data.principal === "mobile" &&
+                            err instanceof MobileSessionRevokedError
+                        ) {
+                            ws.close(WS_CLOSE_UNAUTHORIZED, "revoked");
+                            return;
+                        }
                         if (!request.correlationId) return;
                         const response: WsResponse = {
                             correlationId: request.correlationId,
@@ -381,6 +482,7 @@ export function createServer(
         onDisconnect,
         disconnectByMobileSession,
         disconnectAllMobileSessions,
+        connectedMobileSessionIds,
         clientCount,
     };
 }

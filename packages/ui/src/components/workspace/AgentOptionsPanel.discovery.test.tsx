@@ -102,6 +102,7 @@ function seed() {
         appearance: { theme: "dark" },
         remoteAgent: { autoStart: false, appName: "", headless: false, permissionMode: "default" },
         network: { discoverable: false, displayName: "" },
+        mobileAccess: { enabled: false, tailscalePort: 443 },
     };
     useSettingsStore.setState({
         settings: { ...config, codex: { ...config.codex, accounts: [] } },

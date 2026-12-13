@@ -11,6 +11,7 @@ export const PROTOCOL_VERSION = 3;
 // Task deletion waits for worktree cleanup.
 export const TASK_DELETE_TIMEOUT_MS = 300_000;
 export const WS_CLOSE_UNAUTHORIZED = 4401;
+export const DEFAULT_TAILSCALE_SERVE_PORT = 443;
 /**
  * Set to "1" by the desktop app on the backend it spawns. Only such a backend
  * may change its data folder: it exits with BACKEND_RESTART_EXIT_CODE and the
@@ -260,6 +261,14 @@ export const MSG = {
     CONNECTIVITY_STATUS: "connectivity:status",
     CONNECTIVITY_RECHECK: "connectivity:recheck",
     CONNECTIVITY_STATUS_CHANGED: "connectivity:status-changed",
+
+    // Mobile access & pairing
+    MOBILE_STATUS: "mobile:status",
+    MOBILE_STATUS_CHANGED: "mobile:status-changed",
+    MOBILE_PAIR_CREATE: "mobile:pair-create",
+    MOBILE_DEVICES_LIST: "mobile:devices-list",
+    MOBILE_DEVICE_REVOKE: "mobile:device-revoke",
+    MOBILE_DEVICES_REVOKE_ALL: "mobile:devices-revoke-all",
 
     // System
     SYSTEM_INFO: "system:info",

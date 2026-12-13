@@ -1706,7 +1706,7 @@ export class SdkSessionManager {
         for (const [clientId, subscriber] of [...session.subscribers.entries()]) {
             if (subscriber.principal === "mobile") {
                 const pairingOk =
-                    !subscriber.mobileSessionId ||
+                    subscriber.mobileSessionId !== undefined &&
                     this.isMobilePairingActive(subscriber.mobileSessionId);
                 if (!pairingOk || !this.isMobileOwnerEligibleSync(session.sessionId)) {
                     session.subscribers.delete(clientId);
@@ -2119,6 +2119,9 @@ export class SdkSessionManager {
     getPendingRequestCounts(principal: WsPrincipal = "local"): Record<string, number> {
         const counts: Record<string, number> = {};
         for (const [sessionId, session] of this.liveSessions) {
+            if (!session.published || session.closed || this.closingSessionIds.has(sessionId)) {
+                continue;
+            }
             if (session.pendingRequests.size === 0) continue;
             if (principal === "mobile" && !this.isMobileOwnerEligibleSync(sessionId)) continue;
             counts[sessionId] = session.pendingRequests.size;

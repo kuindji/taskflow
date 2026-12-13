@@ -1,22 +1,46 @@
 import { createHmac, timingSafeEqual } from "crypto";
-import { isLoopback, type SessionOwnerRef } from "@taskflow/shared";
+import { DEFAULT_TAILSCALE_SERVE_PORT, isLoopback, type SessionOwnerRef } from "@taskflow/shared";
 
 export interface VerifiedAgentToken {
     sessionId: string;
     owner: SessionOwnerRef;
 }
 
+export interface VerifiedMobileToken {
+    mobileSessionId: string;
+}
+
+export interface TailscaleAuthAccess {
+    getActiveAuthority(): {
+        authority: string;
+        origin: string;
+        magicDnsName: string;
+        servePort: number;
+    } | null;
+    getProvisionalProbeAuthority(): {
+        authority: string;
+        magicDnsName: string;
+        servePort: number;
+    } | null;
+}
+
 export interface AuthContext {
     token: string;
     allowedOrigins: ReadonlySet<string>;
     verifyAgentToken?: (token: string) => VerifiedAgentToken | null;
+    tailscale?: TailscaleAuthAccess;
+    verifyMobileToken?: (token: string) => VerifiedMobileToken | null;
+    devMobileLoopbackEnabled?: boolean;
+    devMobileOrigins?: ReadonlySet<string>;
 }
 
 export type AuthReason = "host" | "origin" | "credential" | "forbidden";
 
 export type AuthVerdict =
     | { ok: true; kind: "identity-probe" }
+    | { ok: true; kind: "mobile-public" }
     | { ok: true; kind: "authenticated"; principal: "local" }
+    | { ok: true; kind: "authenticated"; principal: "mobile"; mobileSessionId: string }
     | {
           ok: true;
           kind: "authenticated";
@@ -25,6 +49,8 @@ export type AuthVerdict =
           owner: SessionOwnerRef;
       }
     | { ok: false; reason: AuthReason };
+
+const DEFAULT_DEV_MOBILE_ORIGINS = new Set(["http://localhost:5174", "http://127.0.0.1:5174"]);
 
 export function parseUiOrigins(raw: string | undefined): Set<string> {
     const origins = new Set(["file://", "null"]);
@@ -74,7 +100,10 @@ export function offersUnansweredToken(req: Request): boolean {
     const protocols = offeredProtocols(req);
     return (
         !protocols.includes("taskflow") &&
-        protocols.some((protocol) => protocol.startsWith("taskflow.auth."))
+        protocols.some(
+            (protocol) =>
+                protocol.startsWith("taskflow.auth.") || protocol.startsWith("taskflow.mobile."),
+        )
     );
 }
 
@@ -84,63 +113,262 @@ export function upgradeHeaders(req: Request): Record<string, string> | undefined
         : undefined;
 }
 
-export function checkRequest(req: Request, url: URL, ctx: AuthContext): AuthVerdict {
-    const host = req.headers.get("host");
-    if (!host) return { ok: false, reason: "host" };
+function parseStrictHost(
+    hostHeader: string,
+    defaultPort: number,
+): { hostname: string; port: number } | null {
+    const trimmed = hostHeader.trim();
+    if (!trimmed || /[\s/@?#]/.test(trimmed)) return null;
     try {
-        const hostname = new URL(`http://${host}`).hostname.replace(/^\[|\]$/g, "");
-        if (!isLoopback(hostname)) return { ok: false, reason: "host" };
+        const scheme = defaultPort === 443 ? "https" : "http";
+        const parsed = new URL(`${scheme}://${trimmed}`);
+        if (
+            parsed.username !== "" ||
+            parsed.password !== "" ||
+            parsed.pathname !== "/" ||
+            parsed.search !== "" ||
+            parsed.hash !== ""
+        ) {
+            return null;
+        }
+        const hostname = parsed.hostname.replace(/^\[|\]$/g, "").toLowerCase();
+        const port = parsed.port === "" ? defaultPort : Number(parsed.port);
+        if (!Number.isInteger(port) || port < 1 || port > 65535) return null;
+        return { hostname, port };
     } catch {
-        return { ok: false, reason: "host" };
+        return null;
     }
+}
 
-    const origin = req.headers.get("origin");
-    if (origin !== null && !ctx.allowedOrigins.has(origin)) return { ok: false, reason: "origin" };
-    if (req.method === "GET" && url.pathname === "/" && !req.headers.has("upgrade"))
-        return { ok: true, kind: "identity-probe" };
+function matchesTailscaleAuthority(
+    hostHeader: string,
+    target: { magicDnsName: string; servePort: number },
+): boolean {
+    const parsed = parseStrictHost(hostHeader, DEFAULT_TAILSCALE_SERVE_PORT);
+    if (!parsed) return false;
+    const expectedHost = target.magicDnsName.trim().replace(/\.$/u, "").toLowerCase();
+    return parsed.hostname === expectedHost && parsed.port === target.servePort;
+}
 
+function isAllowedMobileOrigin(
+    origin: string | null,
+    hostHeader: string,
+    activeTailnet: { origin: string } | null,
+    ctx: AuthContext,
+): boolean {
+    if (origin === null) return true;
+    if (origin === "file://" || origin === "null") return false;
+    if (activeTailnet && origin.toLowerCase() === activeTailnet.origin.toLowerCase()) {
+        return true;
+    }
+    if (ctx.devMobileLoopbackEnabled) {
+        const devOrigins = ctx.devMobileOrigins ?? DEFAULT_DEV_MOBILE_ORIGINS;
+        if (devOrigins.has(origin)) return true;
+        try {
+            const originUrl = new URL(origin);
+            const hostUrl = new URL(`http://${hostHeader.trim()}`);
+            if (originUrl.protocol === "http:" && origin === hostUrl.origin) {
+                return true;
+            }
+        } catch {
+            return false;
+        }
+    }
+    return false;
+}
+
+function isMobilePublicRequest(req: Request, url: URL): boolean {
+    if (req.headers.has("upgrade")) return false;
+    if (
+        req.method === "GET" &&
+        (url.pathname === "/mobile" || url.pathname.startsWith("/mobile/"))
+    ) {
+        return true;
+    }
+    if (req.method === "POST" && url.pathname === "/api/mobile/pair/exchange") {
+        return true;
+    }
+    return false;
+}
+
+function extractMobileTokenCandidates(req: Request): string[] {
     const candidates: string[] = [];
     const bearer = /^Bearer (.+)$/i.exec(req.headers.get("authorization") ?? "");
-    if (bearer) candidates.push(bearer[1]);
+    if (bearer) candidates.push(bearer[1].trim());
     if (isUpgradeRequest(req)) {
         const protocols = offeredProtocols(req);
         if (protocols.includes("taskflow")) {
             for (const protocol of protocols) {
-                if (protocol.startsWith("taskflow.auth."))
-                    candidates.push(protocol.slice("taskflow.auth.".length));
+                if (protocol.startsWith("taskflow.mobile.")) {
+                    candidates.push(protocol.slice("taskflow.mobile.".length));
+                }
             }
         }
     }
-    if (
-        req.method === "GET" &&
-        (url.pathname === "/api/file/raw" ||
-            /^\/api\/flow\/artifact\/[^/]+\/[^/]+\/[^/]+\/raw$/.test(url.pathname))
-    ) {
-        const token = url.searchParams.get("token");
-        if (token !== null) candidates.push(token);
-    }
-    const cdpPath = /^\/cdp\/([^/]+)\/([^/]+)(?:\/|$)/.exec(url.pathname);
-    if (
-        candidates.some((candidate) => tokensEqual(candidate, ctx.token)) ||
-        (cdpPath !== null && tokensEqual(cdpPath[2], cdpKey(ctx.token, cdpPath[1])))
-    ) {
-        return { ok: true, kind: "authenticated", principal: "local" };
+    return candidates;
+}
+
+export function checkRequest(req: Request, url: URL, ctx: AuthContext): AuthVerdict {
+    const host = req.headers.get("host");
+    if (!host) return { ok: false, reason: "host" };
+
+    const parsedLoopback = parseStrictHost(host, 80);
+    const isLoopbackHost = parsedLoopback !== null && isLoopback(parsedLoopback.hostname);
+
+    const activeTailnet = ctx.tailscale?.getActiveAuthority() ?? null;
+    const isActiveTailnetHost =
+        activeTailnet !== null && matchesTailscaleAuthority(host, activeTailnet);
+
+    const provisionalProbe = ctx.tailscale?.getProvisionalProbeAuthority() ?? null;
+    const isProvisionalProbeHost =
+        !isActiveTailnetHost &&
+        provisionalProbe !== null &&
+        matchesTailscaleAuthority(host, provisionalProbe);
+
+    if (!isLoopbackHost && !isActiveTailnetHost && !isProvisionalProbeHost) {
+        return { ok: false, reason: "host" };
     }
 
-    if (bearer && ctx.verifyAgentToken) {
-        const verified = ctx.verifyAgentToken(bearer[1]);
-        if (verified) {
-            // Scoped sdk-agent tokens may never upgrade to WebSocket or access /cdp/*.
-            if (isUpgradeRequest(req) || url.pathname.startsWith("/cdp/")) {
-                return { ok: false, reason: "forbidden" };
+    const origin = req.headers.get("origin");
+
+    // Provisional probe host admits ONLY non-upgrade GET / on that exact host:port.
+    if (isProvisionalProbeHost && !isLoopbackHost) {
+        if (origin !== null) return { ok: false, reason: "origin" };
+        if (req.method === "GET" && url.pathname === "/" && !req.headers.has("upgrade")) {
+            return { ok: true, kind: "identity-probe" };
+        }
+        return { ok: false, reason: "host" };
+    }
+
+    // Active Tailscale host accepts ONLY exact tailnet origin, identity-probe, public mobile
+    // assets/pair-exchange, and mobile bearer/subprotocol credentials (never desktop/agent tokens).
+    if (isActiveTailnetHost && !isLoopbackHost) {
+        if (origin !== null && origin.toLowerCase() !== activeTailnet.origin.toLowerCase()) {
+            return { ok: false, reason: "origin" };
+        }
+        if (req.method === "GET" && url.pathname === "/" && !req.headers.has("upgrade")) {
+            return { ok: true, kind: "identity-probe" };
+        }
+        if (url.pathname.startsWith("/cdp/")) {
+            return { ok: false, reason: "forbidden" };
+        }
+        if (isMobilePublicRequest(req, url)) {
+            return { ok: true, kind: "mobile-public" };
+        }
+        if (ctx.verifyMobileToken) {
+            for (const candidate of extractMobileTokenCandidates(req)) {
+                const verified = ctx.verifyMobileToken(candidate);
+                if (verified) {
+                    return {
+                        ok: true,
+                        kind: "authenticated",
+                        principal: "mobile",
+                        mobileSessionId: verified.mobileSessionId,
+                    };
+                }
             }
-            return {
-                ok: true,
-                kind: "authenticated",
-                principal: "sdk-agent",
-                sessionId: verified.sessionId,
-                owner: verified.owner,
-            };
+        }
+        // Reject local desktop / sdk-agent credentials on active Tailscale host with credential failure.
+        return { ok: false, reason: "credential" };
+    }
+
+    // Loopback host: supports local desktop/CLI/TUI/CDP, sdk-agent, and (when enabled) mobile dev/testing.
+    const mobileEnabled = activeTailnet !== null || ctx.devMobileLoopbackEnabled === true;
+    const localOriginOk = origin === null || ctx.allowedOrigins.has(origin);
+    const mobileOriginOk = isAllowedMobileOrigin(origin, host, activeTailnet, ctx);
+
+    if (!localOriginOk && !(mobileEnabled && mobileOriginOk)) {
+        return { ok: false, reason: "origin" };
+    }
+
+    if (req.method === "GET" && url.pathname === "/" && !req.headers.has("upgrade")) {
+        return { ok: true, kind: "identity-probe" };
+    }
+
+    // Local master credentials & sdk-agent tokens require a local-allowed origin.
+    const bearer = /^Bearer (.+)$/i.exec(req.headers.get("authorization") ?? "");
+    if (localOriginOk) {
+        const localCandidates: string[] = [];
+        if (bearer) localCandidates.push(bearer[1]);
+        if (isUpgradeRequest(req)) {
+            const protocols = offeredProtocols(req);
+            if (protocols.includes("taskflow")) {
+                for (const protocol of protocols) {
+                    if (protocol.startsWith("taskflow.auth.")) {
+                        localCandidates.push(protocol.slice("taskflow.auth.".length));
+                    }
+                }
+            }
+        }
+        if (
+            req.method === "GET" &&
+            (url.pathname === "/api/file/raw" ||
+                /^\/api\/flow\/artifact\/[^/]+\/[^/]+\/[^/]+\/raw$/.test(url.pathname))
+        ) {
+            const token = url.searchParams.get("token");
+            if (token !== null) localCandidates.push(token);
+        }
+        const cdpPath = /^\/cdp\/([^/]+)\/([^/]+)(?:\/|$)/.exec(url.pathname);
+        if (
+            localCandidates.some((candidate) => tokensEqual(candidate, ctx.token)) ||
+            (cdpPath !== null && tokensEqual(cdpPath[2], cdpKey(ctx.token, cdpPath[1])))
+        ) {
+            return { ok: true, kind: "authenticated", principal: "local" };
+        }
+
+        if (bearer && ctx.verifyAgentToken) {
+            const verified = ctx.verifyAgentToken(bearer[1]);
+            if (verified) {
+                // Scoped sdk-agent tokens may never upgrade to WebSocket or access /cdp/*.
+                if (isUpgradeRequest(req) || url.pathname.startsWith("/cdp/")) {
+                    return { ok: false, reason: "forbidden" };
+                }
+                return {
+                    ok: true,
+                    kind: "authenticated",
+                    principal: "sdk-agent",
+                    sessionId: verified.sessionId,
+                    owner: verified.owner,
+                };
+            }
+        }
+    }
+
+    // Public mobile routes on loopback (only when mobile access or dev mobile loopback is enabled).
+    if (mobileEnabled && isMobilePublicRequest(req, url)) {
+        if (!mobileOriginOk) return { ok: false, reason: "origin" };
+        return { ok: true, kind: "mobile-public" };
+    }
+
+    // Mobile credentials on loopback (strictly checked against mobile origins & never allowed on /cdp/*).
+    if (ctx.verifyMobileToken) {
+        const mobileCandidates = extractMobileTokenCandidates(req);
+        for (const candidate of mobileCandidates) {
+            const verified = ctx.verifyMobileToken(candidate);
+            if (verified) {
+                if (url.pathname.startsWith("/cdp/")) {
+                    return { ok: false, reason: "forbidden" };
+                }
+                if (!mobileOriginOk) {
+                    return { ok: false, reason: "origin" };
+                }
+                if (!mobileEnabled) {
+                    return { ok: false, reason: "forbidden" };
+                }
+                return {
+                    ok: true,
+                    kind: "authenticated",
+                    principal: "mobile",
+                    mobileSessionId: verified.mobileSessionId,
+                };
+            }
+        }
+    }
+
+    // Reject local desktop / sdk-agent credentials presented from mobile-only dev origins with 403.
+    if (!localOriginOk && bearer) {
+        if (tokensEqual(bearer[1], ctx.token) || ctx.verifyAgentToken?.(bearer[1])) {
+            return { ok: false, reason: "origin" };
         }
     }
 

@@ -63,5 +63,6 @@ export function settingsWith(internalEditor: string): AppSettings {
         appearance: { theme: "" },
         remoteAgent: { autoStart: false, appName: "", headless: false, permissionMode: "default" },
         network: { discoverable: false, displayName: "" },
+        mobileAccess: { enabled: false, tailscalePort: 443 },
     };
 }

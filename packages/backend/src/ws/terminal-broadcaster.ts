@@ -13,6 +13,7 @@ export function createTerminalBroadcaster<
     },
 >(
     clients: Iterable<T>,
+    shouldDeliver?: (client: T, event: WsEvent) => boolean,
 ): {
     broadcast(event: WsEvent, opts?: BroadcastOptions): void;
     drain(client: T): void;
@@ -22,8 +23,11 @@ export function createTerminalBroadcaster<
     const dirty = new Map<T, Set<string>>();
     return {
         broadcast(event, opts) {
-            const data = JSON.stringify(event);
+            let data: string | null = null;
             for (const client of clients) {
+                if (shouldDeliver && !shouldDeliver(client, event)) {
+                    continue;
+                }
                 if (
                     opts?.dropOnBackpressure &&
                     client.getBufferedAmount() > BACKPRESSURE_THRESHOLD
@@ -35,6 +39,7 @@ export function createTerminalBroadcaster<
                     }
                     continue;
                 }
+                data ??= JSON.stringify(event);
                 client.send(data);
             }
         },

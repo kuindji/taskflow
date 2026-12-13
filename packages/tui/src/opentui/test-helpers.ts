@@ -143,6 +143,7 @@ function fullSettings(panels: Partial<AppSettings["layout"]["panels"]> = {}): Ap
             permissionMode: "default",
         },
         network: { discoverable: true, displayName: "" },
+        mobileAccess: { enabled: false, tailscalePort: 443 },
     };
 }
 

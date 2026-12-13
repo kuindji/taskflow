@@ -1,0 +1,404 @@
+import { createHash, randomBytes, timingSafeEqual } from "crypto";
+import { readFile } from "fs/promises";
+import type { MobileDeviceSummary, MobilePairCreateResponse } from "@taskflow/shared";
+import { writePrivateJsonAtomic } from "./write-file-atomic";
+
+const PAIRING_CODE_TTL_MS = 5 * 60 * 1000;
+const MAX_ACTIVE_PAIRING_CODES = 5;
+const EXCHANGE_RATE_LIMIT_WINDOW_MS = 60 * 1000;
+const EXCHANGE_RATE_LIMIT_MAX_ATTEMPTS = 10;
+const MOBILE_SESSION_TTL_MS = 90 * 24 * 60 * 60 * 1000;
+const LAST_SEEN_PERSIST_INTERVAL_MS = 60 * 1000;
+const MAX_DEVICE_NAME_LENGTH = 64;
+
+interface StoredMobileSession {
+    id: string;
+    deviceName: string;
+    tokenHash: string;
+    createdAt: string;
+    lastSeenAt: string;
+    expiresAt: string;
+}
+
+interface StoredMobileSessionsFile {
+    version: 1;
+    sessions: StoredMobileSession[];
+}
+
+interface PendingPairingCode {
+    hashHex: string;
+    hashBuf: Buffer;
+    createdAtMs: number;
+    expiresAtMs: number;
+    expiresAt: string;
+}
+
+export interface VerifiedMobileSession {
+    mobileSessionId: string;
+    deviceName: string;
+    expiresAt: string;
+}
+
+export type MobilePairExchangeResult =
+    | { ok: true; token: string; device: MobileDeviceSummary }
+    | { ok: false; reason: "rate-limited" | "invalid-code" };
+
+export interface MobileAuthServiceDeps {
+    sessionsFile: string;
+    now?: () => number;
+    onRevokeDevice?: (mobileSessionId: string) => void;
+    onRevokeAll?: () => void;
+}
+
+function sha256Buffer(value: string): Buffer {
+    return createHash("sha256").update(value, "utf-8").digest();
+}
+
+function sanitizeDeviceName(raw: unknown): string {
+    if (typeof raw !== "string") return "Mobile Device";
+    const trimmed = raw.trim().replace(/\s+/g, " ");
+    if (!trimmed) return "Mobile Device";
+    return trimmed.slice(0, MAX_DEVICE_NAME_LENGTH);
+}
+
+function parseToken(rawToken: string): { id: string; secret: string } | null {
+    const dot = rawToken.indexOf(".");
+    if (dot <= 0 || dot === rawToken.length - 1) return null;
+    if (rawToken.indexOf(".", dot + 1) !== -1) return null;
+    const id = rawToken.slice(0, dot);
+    const secret = rawToken.slice(dot + 1);
+    if (!/^[A-Za-z0-9_-]{8,64}$/.test(id)) return null;
+    if (!/^[A-Za-z0-9_-]{16,128}$/.test(secret)) return null;
+    return { id, secret };
+}
+
+function isStoredSession(value: unknown): value is StoredMobileSession {
+    if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
+    const rec = value as Record<string, unknown>;
+    return (
+        typeof rec.id === "string" &&
+        rec.id.length > 0 &&
+        typeof rec.deviceName === "string" &&
+        typeof rec.tokenHash === "string" &&
+        /^[0-9a-f]{64}$/i.test(rec.tokenHash) &&
+        typeof rec.createdAt === "string" &&
+        typeof rec.lastSeenAt === "string" &&
+        typeof rec.expiresAt === "string"
+    );
+}
+
+export class MobileAuthService {
+    private readonly sessionsFile: string;
+    private readonly now: () => number;
+    private readonly onRevokeDevice?: (mobileSessionId: string) => void;
+    private readonly onRevokeAll?: () => void;
+
+    private readonly sessions = new Map<string, StoredMobileSession>();
+    private readonly pairingCodes = new Map<string, PendingPairingCode>();
+    private exchangeAttempts: number[] = [];
+    private persistQueue: Promise<void> = Promise.resolve();
+    private lastSeenPersistedAt = new Map<string, number>();
+
+    constructor(deps: MobileAuthServiceDeps) {
+        this.sessionsFile = deps.sessionsFile;
+        this.now = deps.now ?? (() => Date.now());
+        this.onRevokeDevice = deps.onRevokeDevice;
+        this.onRevokeAll = deps.onRevokeAll;
+    }
+
+    async init(): Promise<void> {
+        let parsed: unknown;
+        try {
+            const raw = await readFile(this.sessionsFile, "utf-8");
+            parsed = JSON.parse(raw);
+        } catch {
+            return;
+        }
+        if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return;
+        const file = parsed as Partial<StoredMobileSessionsFile>;
+        if (!Array.isArray(file.sessions)) return;
+
+        const nowMs = this.now();
+        let droppedExpired = false;
+        this.sessions.clear();
+        for (const entry of file.sessions) {
+            if (!isStoredSession(entry)) {
+                droppedExpired = true;
+                continue;
+            }
+            const expiresMs = Date.parse(entry.expiresAt);
+            if (!Number.isFinite(expiresMs) || expiresMs <= nowMs) {
+                droppedExpired = true;
+                continue;
+            }
+            this.sessions.set(entry.id, { ...entry });
+        }
+        if (droppedExpired) {
+            await this.persistNow();
+        }
+    }
+
+    private pruneExpiredCodes(nowMs: number): void {
+        for (const [key, entry] of this.pairingCodes) {
+            if (entry.expiresAtMs <= nowMs) {
+                this.pairingCodes.delete(key);
+            }
+        }
+    }
+
+    private isExpired(session: StoredMobileSession, nowMs: number): boolean {
+        const expiresMs = Date.parse(session.expiresAt);
+        return !Number.isFinite(expiresMs) || expiresMs <= nowMs;
+    }
+
+    private schedulePersist(): Promise<void> {
+        const run = async (): Promise<void> => {
+            const payload: StoredMobileSessionsFile = {
+                version: 1,
+                sessions: [...this.sessions.values()],
+            };
+            await writePrivateJsonAtomic(this.sessionsFile, payload);
+        };
+        const next = this.persistQueue.then(run, run);
+        this.persistQueue = next.then(
+            () => undefined,
+            () => undefined,
+        );
+        return next;
+    }
+
+    private persistNow(): Promise<void> {
+        return this.schedulePersist();
+    }
+
+    async flush(): Promise<void> {
+        await this.persistQueue;
+    }
+
+    createPairingCode(origin: string): MobilePairCreateResponse {
+        const nowMs = this.now();
+        this.pruneExpiredCodes(nowMs);
+
+        // Enforce max 5 active pairing codes by evicting oldest.
+        while (this.pairingCodes.size >= MAX_ACTIVE_PAIRING_CODES) {
+            let oldestKey: string | null = null;
+            let oldestCreated = Infinity;
+            for (const [key, entry] of this.pairingCodes) {
+                if (entry.createdAtMs < oldestCreated) {
+                    oldestCreated = entry.createdAtMs;
+                    oldestKey = key;
+                }
+            }
+            if (oldestKey === null) break;
+            this.pairingCodes.delete(oldestKey);
+        }
+
+        const code = randomBytes(32).toString("base64url");
+        const hashBuf = sha256Buffer(code);
+        const hashHex = hashBuf.toString("hex");
+        const expiresAtMs = nowMs + PAIRING_CODE_TTL_MS;
+        const expiresAt = new Date(expiresAtMs).toISOString();
+
+        this.pairingCodes.set(hashHex, {
+            hashHex,
+            hashBuf,
+            createdAtMs: nowMs,
+            expiresAtMs,
+            expiresAt,
+        });
+
+        const normalizedOrigin = origin.replace(/\/+$/u, "");
+        return {
+            code,
+            url: `${normalizedOrigin}/mobile/pair#code=${code}`,
+            expiresAt,
+        };
+    }
+
+    async exchangeCode(code: string, deviceName?: string): Promise<MobilePairExchangeResult> {
+        const nowMs = this.now();
+
+        // Sliding-window rate limit (10 attempts/min).
+        this.exchangeAttempts = this.exchangeAttempts.filter(
+            (ts) => nowMs - ts < EXCHANGE_RATE_LIMIT_WINDOW_MS,
+        );
+        if (this.exchangeAttempts.length >= EXCHANGE_RATE_LIMIT_MAX_ATTEMPTS) {
+            return { ok: false, reason: "rate-limited" };
+        }
+        this.exchangeAttempts.push(nowMs);
+
+        if (typeof code !== "string" || code.length === 0 || code.length > 256) {
+            return { ok: false, reason: "invalid-code" };
+        }
+
+        this.pruneExpiredCodes(nowMs);
+
+        // Constant-time match across active codes, then atomically consume BEFORE minting.
+        const candidateHash = sha256Buffer(code);
+        let matchedKey: string | null = null;
+        for (const [key, entry] of this.pairingCodes) {
+            if (
+                entry.hashBuf.length === candidateHash.length &&
+                timingSafeEqual(entry.hashBuf, candidateHash)
+            ) {
+                matchedKey = key;
+            }
+        }
+        if (matchedKey === null) {
+            return { ok: false, reason: "invalid-code" };
+        }
+
+        // Single-use atomic consume (synchronous before any await).
+        this.pairingCodes.delete(matchedKey);
+
+        const id = randomBytes(12).toString("base64url");
+        const secret = randomBytes(32).toString("base64url");
+        const token = `${id}.${secret}`;
+        const tokenHash = sha256Buffer(secret).toString("hex");
+        const createdAt = new Date(nowMs).toISOString();
+        const expiresAt = new Date(nowMs + MOBILE_SESSION_TTL_MS).toISOString();
+
+        const record: StoredMobileSession = {
+            id,
+            deviceName: sanitizeDeviceName(deviceName),
+            tokenHash,
+            createdAt,
+            lastSeenAt: createdAt,
+            expiresAt,
+        };
+        this.sessions.set(id, record);
+        this.lastSeenPersistedAt.set(id, nowMs);
+
+        await this.persistNow();
+
+        return {
+            ok: true,
+            token,
+            device: {
+                id: record.id,
+                deviceName: record.deviceName,
+                createdAt: record.createdAt,
+                lastSeenAt: record.lastSeenAt,
+                expiresAt: record.expiresAt,
+                connected: false,
+            },
+        };
+    }
+
+    verifyBearerToken(rawToken: string): VerifiedMobileSession | null {
+        const parsed = parseToken(rawToken);
+        if (!parsed) return null;
+
+        const record = this.sessions.get(parsed.id);
+        if (!record) return null;
+
+        const nowMs = this.now();
+        if (this.isExpired(record, nowMs)) {
+            this.sessions.delete(parsed.id);
+            this.lastSeenPersistedAt.delete(parsed.id);
+            this.onRevokeDevice?.(parsed.id);
+            void this.persistNow().catch(() => undefined);
+            return null;
+        }
+
+        const expectedBuf = Buffer.from(record.tokenHash, "hex");
+        const actualBuf = sha256Buffer(parsed.secret);
+        if (expectedBuf.length !== actualBuf.length || !timingSafeEqual(expectedBuf, actualBuf)) {
+            return null;
+        }
+
+        record.lastSeenAt = new Date(nowMs).toISOString();
+        const lastPersisted = this.lastSeenPersistedAt.get(record.id) ?? 0;
+        if (nowMs - lastPersisted >= LAST_SEEN_PERSIST_INTERVAL_MS) {
+            this.lastSeenPersistedAt.set(record.id, nowMs);
+            void this.persistNow().catch(() => undefined);
+        }
+
+        return {
+            mobileSessionId: record.id,
+            deviceName: record.deviceName,
+            expiresAt: record.expiresAt,
+        };
+    }
+
+    isSessionActive(mobileSessionId: string): boolean {
+        const record = this.sessions.get(mobileSessionId);
+        if (!record) return false;
+        const nowMs = this.now();
+        if (this.isExpired(record, nowMs)) {
+            this.sessions.delete(mobileSessionId);
+            this.lastSeenPersistedAt.delete(mobileSessionId);
+            this.onRevokeDevice?.(mobileSessionId);
+            void this.persistNow().catch(() => undefined);
+            return false;
+        }
+        return true;
+    }
+
+    getDeviceSummary(
+        mobileSessionId: string,
+        connectedIds?: ReadonlySet<string>,
+    ): MobileDeviceSummary | null {
+        if (!this.isSessionActive(mobileSessionId)) return null;
+        const record = this.sessions.get(mobileSessionId);
+        if (!record) return null;
+        return {
+            id: record.id,
+            deviceName: record.deviceName,
+            createdAt: record.createdAt,
+            lastSeenAt: record.lastSeenAt,
+            expiresAt: record.expiresAt,
+            connected: connectedIds?.has(record.id) ?? false,
+        };
+    }
+
+    listDevices(connectedIds?: ReadonlySet<string>): MobileDeviceSummary[] {
+        const nowMs = this.now();
+        let expiredAny = false;
+        const result: MobileDeviceSummary[] = [];
+        for (const [id, record] of [...this.sessions.entries()]) {
+            if (this.isExpired(record, nowMs)) {
+                this.sessions.delete(id);
+                this.lastSeenPersistedAt.delete(id);
+                this.onRevokeDevice?.(id);
+                expiredAny = true;
+                continue;
+            }
+            result.push({
+                id: record.id,
+                deviceName: record.deviceName,
+                createdAt: record.createdAt,
+                lastSeenAt: record.lastSeenAt,
+                expiresAt: record.expiresAt,
+                connected: connectedIds?.has(record.id) ?? false,
+            });
+        }
+        if (expiredAny) {
+            void this.persistNow().catch(() => undefined);
+        }
+        return result.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+    }
+
+    async revokeDevice(id: string): Promise<boolean> {
+        const existed = this.sessions.delete(id);
+        this.lastSeenPersistedAt.delete(id);
+        // Always fire revocation callbacks synchronously before persisting so active
+        // agent tokens and WebSockets are torn down immediately even if the session
+        // was already removed from memory.
+        this.onRevokeDevice?.(id);
+        if (existed) {
+            await this.persistNow();
+        }
+        return existed;
+    }
+
+    async revokeAll(): Promise<number> {
+        const count = this.sessions.size;
+        this.sessions.clear();
+        this.lastSeenPersistedAt.clear();
+        this.pairingCodes.clear();
+        this.onRevokeAll?.();
+        await this.persistNow();
+        return count;
+    }
+}

@@ -18,6 +18,7 @@ import {
     DEFAULT_EDITOR_WORD_WRAP,
     DEFAULT_GENERAL_FONT_FAMILY,
     DEFAULT_GENERAL_FONT_SIZE,
+    DEFAULT_TAILSCALE_SERVE_PORT,
     DEFAULT_TERMINAL_FONT_FAMILY,
     DEFAULT_TERMINAL_FONT_SIZE,
     DEFAULT_TERMINAL_SHELL,
@@ -32,6 +33,7 @@ import type {
     ClaudeSettings,
     CodexSettings,
     EditorSettings,
+    MobileAccessSettings,
     NetworkSettings,
     GeneralSettings,
     OpenCodeSettings,
@@ -124,6 +126,10 @@ const DEFAULTS: AppSettings = {
         discoverable: true,
         displayName: "",
     },
+    mobileAccess: {
+        enabled: false,
+        tailscalePort: DEFAULT_TAILSCALE_SERVE_PORT,
+    },
 };
 
 function createDefaultSettings(): AppSettings {
@@ -144,6 +150,7 @@ function createDefaultSettings(): AppSettings {
         appearance: { ...DEFAULTS.appearance },
         remoteAgent: { ...DEFAULTS.remoteAgent },
         network: { ...DEFAULTS.network },
+        mobileAccess: { ...DEFAULTS.mobileAccess },
     };
 }
 
@@ -394,6 +401,27 @@ function normalizeNetworkSettings(settings: NetworkSettings, defaults: NetworkSe
     return changed;
 }
 
+function normalizeMobileAccessSettings(
+    settings: MobileAccessSettings,
+    defaults: MobileAccessSettings,
+): boolean {
+    let changed = false;
+    if (typeof settings.enabled !== "boolean") {
+        settings.enabled = defaults.enabled;
+        changed = true;
+    }
+    if (
+        typeof settings.tailscalePort !== "number" ||
+        !Number.isInteger(settings.tailscalePort) ||
+        settings.tailscalePort < 1 ||
+        settings.tailscalePort > 65535
+    ) {
+        settings.tailscalePort = defaults.tailscalePort;
+        changed = true;
+    }
+    return changed;
+}
+
 export class SettingsStore {
     private updateListeners = new Set<(settings: AppSettings) => void>();
     // update() is read-modify-write: overlapping calls (two clients, or the
@@ -464,6 +492,7 @@ export class SettingsStore {
                 appearance: { ...defaults.appearance, ...parsed.appearance },
                 remoteAgent: { ...defaults.remoteAgent, ...parsed.remoteAgent },
                 network: { ...defaults.network, ...parsed.network },
+                mobileAccess: { ...defaults.mobileAccess, ...parsed.mobileAccess },
             };
 
             // Tolerate agent values written by newer builds: drop unknown
@@ -494,6 +523,9 @@ export class SettingsStore {
                 needsMigration;
             needsMigration =
                 normalizeNetworkSettings(result.network, defaults.network) || needsMigration;
+            needsMigration =
+                normalizeMobileAccessSettings(result.mobileAccess, defaults.mobileAccess) ||
+                needsMigration;
 
             return { settings: result, needsMigration };
         } catch {
@@ -557,6 +589,10 @@ export class SettingsStore {
         }
         if (partial.network) {
             applyNullable(current.network, partial.network);
+        }
+        if (partial.mobileAccess) {
+            applyNullable(current.mobileAccess, partial.mobileAccess);
+            normalizeMobileAccessSettings(current.mobileAccess, DEFAULTS.mobileAccess);
         }
         // Persist without null keys so defaults fill in on next get()
         await writeJsonAtomic(this.filePath, current);
