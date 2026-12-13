@@ -61,6 +61,13 @@ function resolveRgPathForBackend(): string | undefined {
     return undefined;
 }
 
+function resolveMobileDirForBackend(): string {
+    if (app.isPackaged) {
+        return join(process.resourcesPath, "mobile");
+    }
+    return join(__dirname, "..", "..", "packages", "mobile", "dist");
+}
+
 function getBackendPath(): { binary: string; args: string[] } {
     if (UI_DEV_SERVER_URL) {
         const entry = join(__dirname, "..", "..", "packages", "backend", "src", "index.ts");
@@ -119,6 +126,7 @@ async function startBackend(
 
     const { binary, args } = getBackendPath();
     const rgPath = resolveRgPathForBackend();
+    const mobileDir = resolveMobileDirForBackend();
 
     const { CLAUDECODE: _cc, CLAUDE_CODE_ENTRYPOINT: _cce, ...safeEnv } = process.env;
 
@@ -137,6 +145,7 @@ async function startBackend(
                   }
                 : {}),
             TASKFLOW_PORT_FILE: backendPortFile,
+            TASKFLOW_MOBILE_DIR: mobileDir,
             [BACKEND_RESTARTABLE_ENV]: "1",
             ...(devBranch ? { TASKFLOW_DEV_BRANCH: devBranch } : {}),
             ...(rgPath ? { TASKFLOW_RG_PATH: rgPath } : {}),

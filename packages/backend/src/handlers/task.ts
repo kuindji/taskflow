@@ -159,13 +159,16 @@ export function registerTaskHandlers(deps: TaskHandlerDeps): void {
             // Title was provided so generateTitle won't run — trigger worktree creation directly
             createWorktree?.(task.id, title, task.initCommand);
         }
+        broadcast?.({ type: MSG.TASK_CREATED, payload: task });
         return task;
     });
 
     router.register(MSG.TASK_UPDATE, async (payload) => {
         const { id, ...updates } = payload as TaskUpdatePayload;
         const updated = await store.updateTask(id, updates);
-        return filterTaskSessions(updated, config.instanceId);
+        const filtered = filterTaskSessions(updated, config.instanceId);
+        broadcast?.({ type: MSG.TASK_UPDATED, payload: filtered });
+        return filtered;
     });
 
     router.register(MSG.TASK_ARCHIVE, async (payload) => {
@@ -176,12 +179,14 @@ export function registerTaskHandlers(deps: TaskHandlerDeps): void {
                 const task = await store.getTask(id);
                 if (!task) throw new Error(`Task not found: ${id}`);
 
+                const archivedSubtasks: Task[] = [];
                 // Cascade: stop sessions and archive subtasks before parent
                 if (!task.parentId) {
                     const subtasks = await store.getSubtasks(id);
                     for (const subtask of subtasks) {
                         await stopTaskSessions(subtask, true);
-                        await store.archiveTask(subtask.id);
+                        const archivedSubtask = await store.archiveTask(subtask.id);
+                        archivedSubtasks.push(archivedSubtask);
                         await browserTabService.closeForOwner({ taskId: subtask.id });
                     }
                 }
@@ -190,7 +195,17 @@ export function registerTaskHandlers(deps: TaskHandlerDeps): void {
                 const archived = await store.archiveTask(id);
                 changeTracker?.untrack(id);
                 await browserTabService.closeForOwner({ taskId: id });
-                return filterTaskSessions(archived, config.instanceId);
+                const filtered = filterTaskSessions(archived, config.instanceId);
+                // Broadcast parent first so desktop's live-list cascade removes subtasks
+                // before individual subtask archive updates arrive.
+                broadcast?.({ type: MSG.TASK_UPDATED, payload: filtered });
+                for (const archivedSubtask of archivedSubtasks) {
+                    broadcast?.({
+                        type: MSG.TASK_UPDATED,
+                        payload: filterTaskSessions(archivedSubtask, config.instanceId),
+                    });
+                }
+                return filtered;
             },
             () => failActiveFlows(id),
         );
@@ -217,7 +232,9 @@ export function registerTaskHandlers(deps: TaskHandlerDeps): void {
             changeTracker?.track(task.id, task.worktree.path);
         }
 
-        return filterTaskSessions(task, config.instanceId);
+        const filtered = filterTaskSessions(task, config.instanceId);
+        broadcast?.({ type: MSG.TASK_UPDATED, payload: filtered });
+        return filtered;
     });
 
     router.register(MSG.TASK_DELETE, async (payload) => {
@@ -228,6 +245,7 @@ export function registerTaskHandlers(deps: TaskHandlerDeps): void {
                 const task = (await store.getTask(id)) ?? (await store.getArchived(id));
                 if (!task) throw new Error(`Task not found: ${id}`);
 
+                const deletedSubtaskIds: string[] = [];
                 // Cascade: delete all subtasks for top-level tasks
                 if (!task.parentId) {
                     const [subtasks, archivedSubtasks] = await Promise.all([
@@ -237,10 +255,12 @@ export function registerTaskHandlers(deps: TaskHandlerDeps): void {
                     for (const subtask of subtasks) {
                         await stopTaskSessions(subtask, false);
                         await store.deleteTask(subtask.id);
+                        deletedSubtaskIds.push(subtask.id);
                         await browserTabService.closeForOwner({ taskId: subtask.id });
                     }
                     for (const subtask of archivedSubtasks) {
                         await store.deleteArchived(subtask.id);
+                        deletedSubtaskIds.push(subtask.id);
                         await browserTabService.closeForOwner({ taskId: subtask.id });
                     }
                 }
@@ -253,6 +273,11 @@ export function registerTaskHandlers(deps: TaskHandlerDeps): void {
                 }
                 changeTracker?.untrack(id);
                 await browserTabService.closeForOwner({ taskId: id });
+
+                for (const subtaskId of deletedSubtaskIds) {
+                    broadcast?.({ type: MSG.TASK_DELETED, payload: { id: subtaskId } });
+                }
+                broadcast?.({ type: MSG.TASK_DELETED, payload: { id } });
 
                 const cleanupError = await cleanupTaskWorktree(task, deleteWorktree === true, {
                     store,

@@ -58,7 +58,9 @@ export function registerProjectHandlers(
         }
         const project = await store.addProject({ name: resolvedName, path });
         changeTracker?.track(project.id, project.path);
-        return project;
+        const filtered = filterProjectSessions(project, config.instanceId);
+        broadcast?.({ type: MSG.PROJECT_CREATED, payload: filtered });
+        return filtered;
     });
 
     router.register(MSG.PROJECT_REMOVE, async (payload) => {
@@ -78,6 +80,7 @@ export function registerProjectHandlers(
             await browserTabService.closeForOwner({ projectId: id });
             for (const task of tasks) await browserTabService.closeForOwner({ taskId: task.id });
             changeTracker?.untrack(id);
+            broadcast?.({ type: MSG.PROJECT_REMOVED, payload: { id } });
             return { success: true };
         });
     });
@@ -154,7 +157,9 @@ export function registerProjectHandlers(
             changeTracker?.untrack(id);
             changeTracker?.track(id, path);
         }
-        return filterProjectSessions(updated, config.instanceId);
+        const filtered = filterProjectSessions(updated, config.instanceId);
+        broadcast?.({ type: MSG.PROJECT_UPDATED, payload: filtered });
+        return filtered;
     });
 
     router.register(MSG.PROJECT_REORDER, async (payload) => {
@@ -214,7 +219,9 @@ export function registerProjectHandlers(
 
         const newProject = await store.addProject({ name: newName, path: targetPath });
         changeTracker?.track(newProject.id, newProject.path);
+        const filtered = filterProjectSessions(newProject, config.instanceId);
+        broadcast?.({ type: MSG.PROJECT_CREATED, payload: filtered });
 
-        return { project: newProject, targetPath, branch };
+        return { project: filtered, targetPath, branch };
     });
 }
