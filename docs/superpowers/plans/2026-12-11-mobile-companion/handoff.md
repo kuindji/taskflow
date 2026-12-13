@@ -35,7 +35,7 @@ Plan index: `../2026-12-11-mobile-companion.md`. Spec: `docs/superpowers/specs/2
 - 2026-12-11 (owner chat): Plan approved; start chaining implementation from Section 1.
 - 2026-12-12 (owner chat): Owner reiterated wanting to see mobile app previews to provide corrections before/during mobile UI work (covered by Section 8 Task 0 preview gate).
 - 2026-12-12 (owner chat): Use as much `t3code` (`33ee8713bd5d177395588e7016f64c027e4b4c8c`) code as possible (ACP, Tailscale, `@taskflow/session-ui`, mobile/desktop session UI) because it is well-tested and heavily used in production; preserve MIT attribution comments and `THIRD_PARTY_LICENSES.md` / `/mobile/THIRD_PARTY_LICENSES.txt`.
-- 2026-12-13 (owner chat): Do not run endless Codex implementation review loops (Section 4 hit 95 rounds); cap review rounds once remaining issues hit diminishing returns.
+- 2026-12-13 (owner chat): Do not go down Codex review rabbit holes (Section 4 hit 95 rounds); 2 rounds can be too little for larger sections, but approaching round 8–10 should raise an eyebrow and trigger stopping unless a confirmed P0/P1 blocker remains.
 
 ## Facts for the next step
 
