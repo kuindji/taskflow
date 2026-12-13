@@ -25,6 +25,7 @@ import { useBrowserTabStore } from "./browser-tab-store";
 import { useDevServerStore } from "./dev-server-store";
 import { useProjectStore } from "./project-store";
 import { useScheduleStore } from "./schedule-store";
+import { useSessionStore } from "./session-store";
 import { useSettingsStore } from "./settings-store";
 import { resetBackend } from "./store-reset";
 import { useTaskStore } from "./task-store";
@@ -641,6 +642,7 @@ export const useBackendStore = create<BackendStore>((_set, get) => ({
             useScheduleStore.getState().fetchSchedules(id),
             useFlowStore.getState().fetchFlows(id),
             useFlowStore.getState().fetchActions(id),
+            useSessionStore.getState().fetchPendingRequests(id),
             useSettingsStore.getState().fetchSettings(id),
         ]);
         const legs = await Promise.allSettled([

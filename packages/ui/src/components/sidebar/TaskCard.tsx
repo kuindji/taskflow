@@ -361,7 +361,7 @@ export function TaskCard({
                         </Tooltip>
                     )}
                     {displaySessions.map((session) => (
-                        <SessionBadge key={session.id} session={session} />
+                        <SessionBadge key={session.id} session={session} mode={session.mode} />
                     ))}
                 </div>
             )}

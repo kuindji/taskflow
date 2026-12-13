@@ -23,6 +23,7 @@ class ActionRunner {
             return this.controller.create(owner, {
                 ...ownerRequest(owner),
                 type: action.sessionType,
+                mode: "cli",
                 label: action.name,
                 prompt: action.prompt,
                 agentOptions: action.agentOptions,
@@ -38,6 +39,7 @@ class ActionRunner {
         const sessionId = await this.controller.create(owner, {
             ...ownerRequest(owner),
             type: "shell",
+            mode: "cli",
             label: action.name,
             shell,
         });

@@ -110,6 +110,7 @@ describe("session creation model", () => {
         expect(payload).toEqual({
             taskId: "t",
             type: "codex",
+            mode: "cli",
             agentOptions: {
                 type: "codex",
                 model: "gpt-5",
@@ -158,6 +159,13 @@ describe("session creation model", () => {
                 cols: 80,
                 rows: 24,
             }),
-        ).toEqual({ master: true, type: "shell", shell: "/bin/zsh", cols: 80, rows: 24 });
+        ).toEqual({
+            master: true,
+            type: "shell",
+            mode: "cli",
+            shell: "/bin/zsh",
+            cols: 80,
+            rows: 24,
+        });
     });
 });

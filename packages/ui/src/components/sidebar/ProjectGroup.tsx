@@ -348,7 +348,7 @@ export function ProjectGroup({
                     title={project.name}>
                     <div className="flex min-w-0 flex-wrap gap-1">
                         {project.sessions.map((session) => (
-                            <SessionBadge key={session.id} session={session} />
+                            <SessionBadge key={session.id} session={session} mode={session.mode} />
                         ))}
                     </div>
                 </button>

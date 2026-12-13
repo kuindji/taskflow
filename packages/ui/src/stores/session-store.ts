@@ -2,6 +2,8 @@ import { create } from "zustand";
 import { arrayMove } from "@dnd-kit/sortable";
 import type {
     AgentLaunchOptions,
+    SdkPendingRequestsListResponse,
+    SessionMode,
     SessionRef,
     Task,
     SessionStatus,
@@ -35,6 +37,7 @@ import {
 import { syncOwnerTabs, syncPaneTabs } from "./session-sync";
 import type { Tab } from "./session-helpers";
 import {
+    clearActivityTimer,
     forgetSession,
     markInteraction,
     noteSessionBackend,
@@ -56,6 +59,16 @@ const pendingSessionCreates = new Set<string>();
 const workspaceKeysByBackend = new Map<string, Set<string>>();
 /** The machine whose master sessions the "master" workspace shows. */
 let masterBackendId: string | null = null;
+/** Monotonic counter per backend to ignore stale SDK pending-request list responses. */
+const pendingRequestsEpoch = new Map<string, number>();
+/** SDK session IDs whose status was last reported for each backend via SDK_PENDING_REQUESTS_LIST. */
+const sdkStatusSessionsByBackend = new Map<string, Set<string>>();
+
+function bumpPendingRequestsEpoch(backendId: string): number {
+    const next = (pendingRequestsEpoch.get(backendId) ?? 0) + 1;
+    pendingRequestsEpoch.set(backendId, next);
+    return next;
+}
 
 /**
  * The keys a sync for one machine may rebuild: the ones its previous list held,
@@ -122,6 +135,7 @@ interface SessionStore {
     tabsByWorkspace: Record<string, Tab[]>;
     activeTabByWorkspace: Record<string, string>;
     sessionStatus: Partial<Record<string, SessionStatus>>;
+    pendingRequestsBySession: Record<string, { backendId: string; count: number }>;
     lastTerminalSize: { cols: number; rows: number } | null;
     /**
      * `owner.backendId` names the owner's machine; without it the machine is
@@ -137,6 +151,7 @@ interface SessionStore {
         editorOpts?: { editorId: string; filePath: string; line?: number },
         cwd?: string,
         targetWorkspaceKey?: string,
+        mode?: SessionMode,
     ): Promise<string>;
     closeSession(sessionId: string): Promise<void>;
     resumeSession(sessionId: string, cols?: number, rows?: number): Promise<void>;
@@ -147,6 +162,8 @@ interface SessionStore {
     closeTab(workspaceKey: string, tabId: string): Promise<void>;
     setActiveTab(workspaceKey: string, tabId: string): void;
     setSessionStatus(sessionId: string, status?: SessionStatus): void;
+    setPendingRequestCount(backendId: string, sessionId: string, count: number): void;
+    fetchPendingRequests(backendId: string): Promise<void>;
     getTaskStatus(taskId: string): SessionStatus | undefined;
     renameTab(workspaceKey: string, tabId: string, newLabel: string): void;
     setTabMode(workspaceKey: string, tabId: string, mode: "preview" | "edit"): void;
@@ -174,6 +191,7 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
     tabsByWorkspace: {},
     activeTabByWorkspace: {},
     sessionStatus: {},
+    pendingRequestsBySession: {},
     lastTerminalSize: null,
     async createSession(
         owner,
@@ -185,6 +203,7 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
         editorOpts,
         cwd,
         targetWorkspaceKey,
+        mode,
     ) {
         const { backendId: ownerBackendId, ...ownerIds } = owner;
         const ownerId = owner.taskId ?? owner.projectId;
@@ -210,13 +229,15 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
 
         const lastTerminalSize = get().lastTerminalSize;
         let sessionId: string;
+        let createdMode: SessionMode | undefined;
         try {
-            ({ sessionId } = await sendRequest<SessionCreateResponse>(
+            ({ sessionId, mode: createdMode } = await sendRequest<SessionCreateResponse>(
                 backendId,
                 MSG.SESSION_CREATE,
                 {
                     ...ownerIds,
                     type,
+                    ...(mode && { mode }),
                     label,
                     prompt,
                     shell,
@@ -235,11 +256,13 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
             // A failed create must not keep syncs from placing the owner's sessions.
             if (pendingKey) pendingSessionCreates.delete(pendingKey);
         }
+        const effectiveMode = createdMode ?? mode;
         const tab: Tab = {
             id: sessionId,
             type,
             label: normalizeSessionLabel(type, label),
             sessionId,
+            ...(effectiveMode && { sessionMode: effectiveMode }),
             ...(type === "shell" && { autoTitle: true }),
             ...(isAgentType(type) && { movable: true }),
             ...(editorOpts && { filePath: editorOpts.filePath }),
@@ -370,10 +393,15 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
                     ? (tabs[tabs.length - 1]?.id ?? "")
                     : s.activeTabByWorkspace[workspaceKey];
             const { [tab?.sessionId ?? ""]: _, ...remainingStatus } = s.sessionStatus;
+            const { [tab?.sessionId ?? ""]: _pending, ...remainingPending } =
+                s.pendingRequestsBySession;
             return {
                 tabsByWorkspace: { ...s.tabsByWorkspace, [workspaceKey]: tabs },
                 activeTabByWorkspace: { ...s.activeTabByWorkspace, [workspaceKey]: activeId },
                 sessionStatus: tab?.sessionId ? remainingStatus : s.sessionStatus,
+                pendingRequestsBySession: tab?.sessionId
+                    ? remainingPending
+                    : s.pendingRequestsBySession,
             };
         });
     },
@@ -384,7 +412,9 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
             };
             const newTab = (s.tabsByWorkspace[workspaceKey] ?? []).find((tab) => tab.id === tabId);
             const sessionIdToClear =
-                newTab?.sessionId && s.sessionStatus[newTab.sessionId] === "attention"
+                newTab?.sessionId &&
+                newTab.sessionMode !== "sdk" &&
+                s.sessionStatus[newTab.sessionId] === "attention"
                     ? newTab.sessionId
                     : undefined;
 
@@ -406,6 +436,92 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
 
             return {
                 sessionStatus: { ...s.sessionStatus, [sessionId]: status },
+            };
+        });
+    },
+    setPendingRequestCount(backendId, sessionId, count) {
+        set((s) => {
+            const existing = s.pendingRequestsBySession[sessionId];
+            if (count <= 0) {
+                if (!existing) return s;
+                const { [sessionId]: _, ...rest } = s.pendingRequestsBySession;
+                return { pendingRequestsBySession: rest };
+            }
+            if (existing && existing.backendId === backendId && existing.count === count) {
+                return s;
+            }
+            return {
+                pendingRequestsBySession: {
+                    ...s.pendingRequestsBySession,
+                    [sessionId]: { backendId, count },
+                },
+            };
+        });
+    },
+    async fetchPendingRequests(backendId) {
+        const epoch = bumpPendingRequestsEpoch(backendId);
+        const response = await sendRequest<SdkPendingRequestsListResponse>(
+            backendId,
+            MSG.SDK_PENDING_REQUESTS_LIST,
+            {},
+        );
+        if (pendingRequestsEpoch.get(backendId) !== epoch) return;
+        const counts = response?.counts ?? {};
+        const statuses = response?.statuses;
+        set((s) => {
+            const nextPending: Record<string, { backendId: string; count: number }> = {};
+            for (const [sessionId, entry] of Object.entries(s.pendingRequestsBySession)) {
+                if (entry.backendId !== backendId) {
+                    nextPending[sessionId] = entry;
+                }
+            }
+            for (const [sessionId, count] of Object.entries(counts)) {
+                if (typeof count === "number" && count > 0) {
+                    noteSessionBackend(sessionId, backendId);
+                    nextPending[sessionId] = { backendId, count };
+                }
+            }
+
+            if (!statuses) {
+                return { pendingRequestsBySession: nextPending };
+            }
+
+            const ownedKeys = new Set(workspaceKeysByBackend.get(backendId) ?? []);
+            if (masterBackendId === backendId) ownedKeys.add("master");
+            const prevTracked = sdkStatusSessionsByBackend.get(backendId) ?? new Set<string>();
+            const backendSdkIds = new Set<string>(prevTracked);
+            for (const [key, tabs] of Object.entries(s.tabsByWorkspace)) {
+                if (!ownedKeys.has(baseWorkspaceKey(key))) continue;
+                for (const tab of tabs) {
+                    if (tab.sessionMode === "sdk" && tab.sessionId) {
+                        backendSdkIds.add(tab.sessionId);
+                    }
+                }
+            }
+
+            const staleIds = new Set<string>();
+            for (const sessionId of backendSdkIds) {
+                if (!(sessionId in statuses)) {
+                    clearActivityTimer(sessionId);
+                    staleIds.add(sessionId);
+                }
+            }
+            const nextStatus: Partial<Record<string, SessionStatus>> = Object.fromEntries(
+                Object.entries(s.sessionStatus).filter(([id]) => !staleIds.has(id)),
+            );
+            const nextTracked = new Set<string>();
+            for (const [sessionId, status] of Object.entries(statuses)) {
+                if (!status) continue;
+                noteSessionBackend(sessionId, backendId);
+                clearActivityTimer(sessionId);
+                nextStatus[sessionId] = status;
+                nextTracked.add(sessionId);
+            }
+            sdkStatusSessionsByBackend.set(backendId, nextTracked);
+
+            return {
+                pendingRequestsBySession: nextPending,
+                sessionStatus: nextStatus,
             };
         });
     },
@@ -736,6 +852,8 @@ export function findSessionTab(sessionId: string): { workspaceKey: string; tab: 
 initSessionSubscriptions(useSessionStore);
 
 registerBackendReset("session-store", (backendId) => {
+    bumpPendingRequestsEpoch(backendId);
+    sdkStatusSessionsByBackend.delete(backendId);
     const keys = workspaceKeysByBackend.get(backendId) ?? new Set<string>();
     workspaceKeysByBackend.delete(backendId);
     if (masterBackendId === backendId) {
@@ -769,6 +887,11 @@ registerBackendReset("session-store", (backendId) => {
         ),
         sessionStatus: Object.fromEntries(
             Object.entries(state.sessionStatus).filter(([sessionId]) => !sessions.has(sessionId)),
+        ),
+        pendingRequestsBySession: Object.fromEntries(
+            Object.entries(state.pendingRequestsBySession).filter(
+                ([sessionId, entry]) => entry.backendId !== backendId && !sessions.has(sessionId),
+            ),
         ),
     });
 });

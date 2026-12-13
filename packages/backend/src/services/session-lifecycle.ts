@@ -2637,10 +2637,17 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
 
     async function stopSession(sessionId: string): Promise<void> {
         if (sdkSessionManager?.has(sessionId)) {
+            const wasPublished = publishedLiveGenerations.has(sessionId);
             await sdkSessionManager.stopSession(sessionId);
             publishedLiveGenerations.delete(sessionId);
             owners.delete(sessionId);
             startingOwners.delete(sessionId);
+            if (wasPublished) {
+                broadcast({
+                    type: MSG.SESSION_EXITED,
+                    payload: { sessionId, exitCode: 0 },
+                });
+            }
             return;
         }
         publishedLiveGenerations.delete(sessionId);
@@ -3017,6 +3024,10 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
                 await taskStore.deleteSessionHistory(ownerIdOf(owner), sessionId);
             }
             sdkSessionManager?.clearClosing(sessionId);
+        });
+        broadcast({
+            type: MSG.SESSION_EXITED,
+            payload: { sessionId, exitCode: 0 },
         });
     }
 

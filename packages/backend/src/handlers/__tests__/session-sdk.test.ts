@@ -662,6 +662,13 @@ describe("SDK session handlers, lifecycle, worktree states, and teardown", () =>
         expect(resumedInst.handle.closed).toBe(true);
         expect((await store.getTask(task.id))?.sessions).toEqual([]);
         expect(await store.readSdkSessionEvents(task.id, created.sessionId)).toEqual([]);
+        expect(
+            broadcasts.some(
+                (ev) =>
+                    ev.type === MSG.SESSION_EXITED &&
+                    (ev.payload as { sessionId?: string }).sessionId === created.sessionId,
+            ),
+        ).toBe(true);
     });
 
     test("driver exit during suspended owner write on SESSION_RESUME keeps interrupted ref visible across task, project, and master owners and preserves .sdk.jsonl", async () => {

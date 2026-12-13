@@ -1,4 +1,4 @@
-import type { SessionRef } from "@taskflow/shared";
+import type { SessionMode, SessionRef } from "@taskflow/shared";
 import { isAgentType } from "@taskflow/shared";
 import { useTaskStore } from "./task-store";
 import { useUIStore } from "./ui-store";
@@ -21,6 +21,7 @@ interface Tab {
         | "markdown";
     label: string;
     sessionId?: string;
+    sessionMode?: SessionMode;
     filePath?: string;
     url?: string;
     browserTabId?: string;
@@ -90,6 +91,7 @@ function createSessionTab(session: SessionRef): Tab {
         type: session.type,
         label: normalizeSessionLabel(session.type, session.label),
         sessionId: session.id,
+        ...(session.mode && { sessionMode: session.mode }),
         sessionState: session.state,
         resumeAvailable: session.state === "interrupted" && Boolean(session.nativeSessionId),
         ...(session.type === "shell" && { autoTitle: true }),
@@ -171,7 +173,9 @@ function usesTerminalActivityStatus(
     sessionId: string,
     getSessionState: () => { tabsByWorkspace: Record<string, Tab[]> },
 ): boolean {
-    const type = getSessionTab(sessionId, getSessionState)?.type;
+    const tab = getSessionTab(sessionId, getSessionState);
+    if (!tab || tab.sessionMode === "sdk") return false;
+    const type = tab.type;
     return (
         type === "claude" ||
         type === "codex" ||

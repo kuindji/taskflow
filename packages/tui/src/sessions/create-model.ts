@@ -163,6 +163,7 @@ function buildSessionCreatePayload(inputs: CreatePayloadInputs): SessionCreatePa
     return {
         ...owner,
         type: inputs.item.type,
+        mode: "cli",
         ...(inputs.item.kind === "shell" ? { shell: inputs.item.path } : {}),
         ...(inputs.item.kind === "agent" ? { agentOptions: inputs.item.agentOptions } : {}),
         cols: inputs.cols,

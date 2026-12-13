@@ -91,6 +91,9 @@ async function openWorkspace(net: NetLike, context: WorkspaceContext): Promise<W
     );
     const controller = new SessionController({
         createBridge: (session, sessionOwner) => {
+            if (session.mode === "sdk") {
+                throw new Error("SDK sessions must not construct a PTY SessionBridge");
+            }
             const pane = app?.paneDimensions ?? {
                 cols: Math.max(
                     1,

@@ -1,5 +1,10 @@
 import { MSG } from "@taskflow/shared";
-import type { SessionCreatePayload, SessionCreateResponse, SessionRef } from "@taskflow/shared";
+import type {
+    SessionCreatePayload,
+    SessionCreateResponse,
+    SessionMode,
+    SessionRef,
+} from "@taskflow/shared";
 import type { SessionBridge } from "../opentui/session-bridge";
 import { ownerKey, type SessionOwner } from "./owner";
 
@@ -18,10 +23,11 @@ interface SessionTab {
     id: string;
     label: string;
     type: SessionRef["type"];
+    mode?: SessionMode;
     state: NonNullable<SessionRef["state"]>;
     nativeSessionId?: string;
     agentOptions?: SessionRef["agentOptions"];
-    bridge: ControllerBridge;
+    bridge: ControllerBridge | null;
 }
 
 interface SessionControllerDeps {
@@ -34,11 +40,12 @@ function supported(ref: SessionRef): boolean {
     return ref.type !== "editor";
 }
 
-function tabFrom(ref: SessionRef, bridge: ControllerBridge): SessionTab {
+function tabFrom(ref: SessionRef, bridge: ControllerBridge | null): SessionTab {
     return {
         id: ref.id,
         label: ref.label,
         type: ref.type,
+        mode: ref.mode,
         state: ref.state ?? "live",
         nativeSessionId: ref.nativeSessionId,
         agentOptions: ref.agentOptions,
@@ -73,7 +80,7 @@ class SessionController {
         if (ownerChanged) {
             for (const tab of previousTabs) {
                 this.pendingResumes.delete(tab.id);
-                tab.bridge.destroy();
+                tab.bridge?.destroy();
             }
             this.tabsValue = [];
         }
@@ -90,26 +97,40 @@ class SessionController {
                 this.pendingResumes.has(ref.id) && (ref.state ?? "live") === "interrupted"
                     ? { ...ref, state: "resuming" as const }
                     : ref;
+            const isSdk = effectiveRef.mode === "sdk";
             const current = existing.get(ref.id);
             if (current) {
                 existing.delete(ref.id);
-                const next = tabFrom(effectiveRef, current.bridge);
-                next.bridge.setInputEnabled(next.state === "live");
+                if (isSdk) {
+                    current.bridge?.destroy();
+                    nextTabs.push(tabFrom(effectiveRef, null));
+                    continue;
+                }
+                const bridge = current.bridge ?? this.deps.createBridge(effectiveRef, owner);
+                const next = tabFrom(effectiveRef, bridge);
+                bridge.setInputEnabled(next.state === "live");
                 nextTabs.push(next);
-                if (current.state !== "live" && next.state === "live") {
+                if (!current.bridge) {
+                    created.push(next);
+                } else if (current.state !== "live" && next.state === "live") {
                     this.pendingResumes.delete(next.id);
                     resumed.push(next);
                 }
                 continue;
             }
-            const tab = tabFrom(effectiveRef, this.deps.createBridge(effectiveRef, owner));
-            tab.bridge.setInputEnabled(tab.state === "live");
+            if (isSdk) {
+                nextTabs.push(tabFrom(effectiveRef, null));
+                continue;
+            }
+            const bridge = this.deps.createBridge(effectiveRef, owner);
+            const tab = tabFrom(effectiveRef, bridge);
+            bridge.setInputEnabled(tab.state === "live");
             nextTabs.push(tab);
             created.push(tab);
         }
         for (const removed of existing.values()) {
             this.pendingResumes.delete(removed.id);
-            removed.bridge.destroy();
+            removed.bridge?.destroy();
         }
         this.tabsValue = nextTabs;
 
@@ -126,8 +147,8 @@ class SessionController {
         if (nextTabs.length === 0) this.activeByOwner.delete(nextOwnerKey);
 
         this.deps.onChange(this.tabsValue, activeId);
-        for (const tab of created) void tab.bridge.attach().catch(() => undefined);
-        for (const tab of resumed) void tab.bridge.attach().catch(() => undefined);
+        for (const tab of created) void tab.bridge?.attach().catch(() => undefined);
+        for (const tab of resumed) void tab.bridge?.attach().catch(() => undefined);
     }
 
     select(sessionId: string): void {
@@ -146,10 +167,10 @@ class SessionController {
 
     async create(owner: SessionOwner, payload: SessionCreatePayload): Promise<string> {
         if (!this.deps.request) throw new Error("Session creation is not configured");
-        const response = await this.deps.request<SessionCreateResponse>(
-            MSG.SESSION_CREATE,
-            payload,
-        );
+        const response = await this.deps.request<SessionCreateResponse>(MSG.SESSION_CREATE, {
+            ...payload,
+            mode: "cli",
+        });
         const key = ownerKey(owner);
         this.activeByOwner.set(key, response.sessionId);
         if (
@@ -181,6 +202,7 @@ class SessionController {
         const tab = this.tabsValue.find((candidate) => candidate.id === sessionId);
         if (!tab) throw new Error("Session is no longer available");
         if (
+            tab.mode === "sdk" ||
             tab.state !== "interrupted" ||
             tab.type === "shell" ||
             tab.type === "editor" ||
@@ -190,7 +212,7 @@ class SessionController {
         }
         this.pendingResumes.add(sessionId);
         tab.state = "resuming";
-        tab.bridge.setInputEnabled(false);
+        tab.bridge?.setInputEnabled(false);
         this.deps.onChange(this.tabsValue, sessionId);
         try {
             await this.deps.request(MSG.SESSION_RESUME, { sessionId, cols, rows });
@@ -199,7 +221,7 @@ class SessionController {
             const current = this.tabsValue.find((candidate) => candidate.id === sessionId);
             if (current) {
                 current.state = "interrupted";
-                current.bridge.setInputEnabled(false);
+                current.bridge?.setInputEnabled(false);
                 this.deps.onChange(this.tabsValue, sessionId);
             }
             throw error;
@@ -207,12 +229,12 @@ class SessionController {
     }
 
     reattach(): void {
-        for (const tab of this.tabsValue) void tab.bridge.attach().catch(() => undefined);
+        for (const tab of this.tabsValue) void tab.bridge?.attach().catch(() => undefined);
     }
 
     /** Resend terminal sizes that may have been lost while the machine was unreachable. */
     resetResizes(): void {
-        for (const tab of this.tabsValue) tab.bridge.resetResize();
+        for (const tab of this.tabsValue) tab.bridge?.resetResize();
     }
 
     get tabs(): readonly SessionTab[] {
@@ -226,7 +248,7 @@ class SessionController {
     destroy(): void {
         if (this.destroyed) return;
         this.destroyed = true;
-        for (const tab of this.tabsValue) tab.bridge.destroy();
+        for (const tab of this.tabsValue) tab.bridge?.destroy();
         this.tabsValue = [];
         this.pendingCloses.clear();
         this.pendingResumes.clear();

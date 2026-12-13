@@ -36,6 +36,23 @@ function AgentMarker() {
     );
 }
 
+function SdkTabTags({ pendingCount }: { pendingCount: number }) {
+    return (
+        <>
+            <span className="border-border/70 bg-muted/80 text-muted-foreground rounded border px-1 text-[10px] leading-3.5 font-medium">
+                SDK
+            </span>
+            {pendingCount > 0 && (
+                <span
+                    className="bg-warning/20 text-warning rounded-full px-1 text-[10px] leading-3.5 font-semibold"
+                    aria-label={`${pendingCount} pending ${pendingCount === 1 ? "approval" : "approvals"}`}>
+                    {pendingCount}
+                </span>
+            )}
+        </>
+    );
+}
+
 /**
  * Static tab clone rendered inside DragOverlay (no sortable hooks).
  */
@@ -44,12 +61,16 @@ function TabItemOverlay({ tab, isActive }: { tab: Tab; isActive: boolean }) {
     const status = useSessionStore((s) =>
         tab.sessionId ? s.sessionStatus[tab.sessionId] : undefined,
     );
+    const pendingCount = useSessionStore((s) =>
+        tab.sessionId ? (s.pendingRequestsBySession[tab.sessionId]?.count ?? 0) : 0,
+    );
 
     return (
         <div className={classes}>
             {tab.sessionId && <StatusDot status={status} className="mr-1" />}
             {tab.agentConnected && <AgentMarker />}
             <span>{tab.label}</span>
+            {tab.sessionMode === "sdk" && <SdkTabTags pendingCount={pendingCount} />}
             <div className="ml-0.5 flex h-[18px] w-[18px] items-center justify-center">
                 <PenIcon name="close" className="size-3 opacity-50" />
             </div>
@@ -73,6 +94,9 @@ function TabItem({
     );
     const status = useSessionStore((s) =>
         tab.sessionId ? s.sessionStatus[tab.sessionId] : undefined,
+    );
+    const pendingCount = useSessionStore((s) =>
+        tab.sessionId ? (s.pendingRequestsBySession[tab.sessionId]?.count ?? 0) : 0,
     );
 
     const tooltipPath = useMemo(() => {
@@ -161,6 +185,7 @@ function TabItem({
                     {tab.label}
                 </span>
             )}
+            {tab.sessionMode === "sdk" && <SdkTabTags pendingCount={pendingCount} />}
             <div className="ml-0.5 flex h-[18px] w-[18px] items-center justify-center">
                 {cmdHeld && index < 9 ? (
                     <KeyBadge number={index + 1} />

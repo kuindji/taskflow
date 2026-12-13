@@ -61,6 +61,7 @@ describe("ActionRunner", () => {
             {
                 projectId: "p1",
                 type: "codex",
+                mode: "cli",
                 label: "Action",
                 prompt: "echo ok",
                 agentOptions: { type: "codex", reasoningEffort: "high" },
@@ -72,7 +73,7 @@ describe("ActionRunner", () => {
         const test = setup();
         await test.runner.run({ kind: "master" }, base);
         expect(test.creates).toEqual([
-            { master: true, type: "shell", label: "Action", shell: "/bin/zsh" },
+            { master: true, type: "shell", mode: "cli", label: "Action", shell: "/bin/zsh" },
         ]);
         expect(test.requests.at(-1)).toEqual({
             type: MSG.SESSION_INPUT,
@@ -84,7 +85,7 @@ describe("ActionRunner", () => {
         const test = setup("/bin/bash");
         await test.runner.run({ kind: "master" }, base);
         expect(test.creates).toEqual([
-            { master: true, type: "shell", label: "Action", shell: "/bin/bash" },
+            { master: true, type: "shell", mode: "cli", label: "Action", shell: "/bin/bash" },
         ]);
     });
 

@@ -22,7 +22,7 @@ function requestCloseTab(workspaceKey: string, tab: Tab): void {
             .closeTab(workspaceKey, tab.id)
             .then(
                 () => {
-                    if (tab.sessionId) destroyTerminal(tab.sessionId);
+                    if (tab.sessionId && tab.sessionMode !== "sdk") destroyTerminal(tab.sessionId);
                 },
                 (error: unknown) => console.warn("Close tab failed; the tab stays", error),
             );

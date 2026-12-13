@@ -7,6 +7,8 @@ import { ChangesPane } from "@/components/panes/ChangesPane";
 import { HistoryPane } from "@/components/panes/HistoryPane";
 import { BrowserPane } from "@/components/panes/BrowserPane";
 import { MarkdownPane } from "@/components/panes/MarkdownPane";
+import { SdkSessionPlaceholderPane } from "./SdkSessionPlaceholderPane";
+import { requestCloseTab } from "./close-tab";
 import { useActiveWorkspace } from "@/hooks/useActiveWorkspace";
 import { changeTargetId } from "@/stores/diff-store";
 import { cn } from "@/lib/utils";
@@ -22,6 +24,7 @@ interface TabContentProps {
 
 /** Tab types that stay mounted when inactive (never display:none) */
 function isAlwaysMounted(tab: Tab): boolean {
+    if (tab.sessionMode === "sdk") return false;
     if (tab.type === "editor" && tab.sessionId) return true;
     return (
         tab.type === "claude" ||
@@ -64,37 +67,28 @@ function TabContent({ tabs, activeTabId, workspaceKey, paneFocused }: TabContent
                 let pane: React.ReactNode;
                 let label: string;
 
-                switch (tab.type) {
-                    case "claude":
-                    case "codex":
-                    case "opencode":
-                    case "pi":
-                    case "kimi":
-                    case "antigravity":
-                    case "shell":
-                        label = `${tab.type} terminal`;
-                        pane = tab.sessionId ? (
-                            <TerminalPane
-                                taskId={workspace.task?.id}
-                                projectId={workspace.task ? undefined : workspace.project?.id}
-                                master={workspace.scope === "master" ? true : undefined}
-                                sessionId={tab.sessionId}
-                                sessionType={tab.type}
-                                sessionState={tab.sessionState}
-                                resumeAvailable={tab.resumeAvailable}
-                                visible={isActive}
-                                paneFocused={paneFocused}
-                            />
-                        ) : (
-                            <div className="text-muted-foreground p-3">Session not found</div>
-                        );
-                        break;
-
-                    case "editor":
-                        label = tab.filePath?.split("/").pop() ?? "Editor";
-                        if (tab.sessionId) {
-                            // CLI editor running in terminal
-                            pane = (
+                if (tab.sessionMode === "sdk") {
+                    if (!isActive) return null;
+                    label = `${tab.label} (SDK)`;
+                    pane = tab.sessionId ? (
+                        <SdkSessionPlaceholderPane
+                            tab={tab}
+                            onClose={() => requestCloseTab(workspaceKey, tab)}
+                        />
+                    ) : (
+                        <div className="text-muted-foreground p-3">Session not found</div>
+                    );
+                } else {
+                    switch (tab.type) {
+                        case "claude":
+                        case "codex":
+                        case "opencode":
+                        case "pi":
+                        case "kimi":
+                        case "antigravity":
+                        case "shell":
+                            label = `${tab.type} terminal`;
+                            pane = tab.sessionId ? (
                                 <TerminalPane
                                     taskId={workspace.task?.id}
                                     projectId={workspace.task ? undefined : workspace.project?.id}
@@ -106,79 +100,103 @@ function TabContent({ tabs, activeTabId, workspaceKey, paneFocused }: TabContent
                                     visible={isActive}
                                     paneFocused={paneFocused}
                                 />
+                            ) : (
+                                <div className="text-muted-foreground p-3">Session not found</div>
                             );
                             break;
-                        }
-                        // Monaco editor (no sessionId)
-                        if (!isActive) return null;
-                        pane = tab.filePath ? (
-                            <EditorPane filePath={tab.filePath} />
-                        ) : (
-                            <div className="text-muted-foreground p-3">No file specified</div>
-                        );
-                        break;
 
-                    case "changes":
-                        label = "Changes";
-                        if (!isActive) return null;
-                        pane = workspace.workingDir ? (
-                            <ChangesPane
-                                repoPath={workspace.workingDir}
-                                changeTarget={changeTargetId(workspace.task, workspace.project)}
-                            />
-                        ) : (
-                            <div className="text-muted-foreground p-3">
-                                Repository not available
-                            </div>
-                        );
-                        break;
+                        case "editor":
+                            label = tab.filePath?.split("/").pop() ?? "Editor";
+                            if (tab.sessionId) {
+                                // CLI editor running in terminal
+                                pane = (
+                                    <TerminalPane
+                                        taskId={workspace.task?.id}
+                                        projectId={
+                                            workspace.task ? undefined : workspace.project?.id
+                                        }
+                                        master={workspace.scope === "master" ? true : undefined}
+                                        sessionId={tab.sessionId}
+                                        sessionType={tab.type}
+                                        sessionState={tab.sessionState}
+                                        resumeAvailable={tab.resumeAvailable}
+                                        visible={isActive}
+                                        paneFocused={paneFocused}
+                                    />
+                                );
+                                break;
+                            }
+                            // Monaco editor (no sessionId)
+                            if (!isActive) return null;
+                            pane = tab.filePath ? (
+                                <EditorPane filePath={tab.filePath} />
+                            ) : (
+                                <div className="text-muted-foreground p-3">No file specified</div>
+                            );
+                            break;
 
-                    case "history":
-                        label = "History";
-                        if (!isActive) return null;
-                        pane = workspace.workingDir ? (
-                            <HistoryPane
-                                repoPath={workspace.workingDir}
-                                changeTarget={changeTargetId(workspace.task, workspace.project)}
-                            />
-                        ) : (
-                            <div className="text-muted-foreground p-3">
-                                Repository not available
-                            </div>
-                        );
-                        break;
+                        case "changes":
+                            label = "Changes";
+                            if (!isActive) return null;
+                            pane = workspace.workingDir ? (
+                                <ChangesPane
+                                    repoPath={workspace.workingDir}
+                                    changeTarget={changeTargetId(workspace.task, workspace.project)}
+                                />
+                            ) : (
+                                <div className="text-muted-foreground p-3">
+                                    Repository not available
+                                </div>
+                            );
+                            break;
 
-                    // Markdown tabs stay mounted off-screen (never display:none):
-                    // the preview's scrollTop is only preserved while the scroll
-                    // container keeps its layout box.
-                    case "markdown":
-                        label = tab.filePath?.split("/").pop() ?? "Preview";
-                        pane = tab.filePath ? (
-                            <MarkdownPane
-                                filePath={tab.filePath}
-                                mode={tab.mode ?? "preview"}
-                                tabId={tab.id}
-                                workspaceKey={workspaceKey}
-                            />
-                        ) : (
-                            <div className="text-muted-foreground p-3">No file specified</div>
-                        );
-                        break;
+                        case "history":
+                            label = "History";
+                            if (!isActive) return null;
+                            pane = workspace.workingDir ? (
+                                <HistoryPane
+                                    repoPath={workspace.workingDir}
+                                    changeTarget={changeTargetId(workspace.task, workspace.project)}
+                                />
+                            ) : (
+                                <div className="text-muted-foreground p-3">
+                                    Repository not available
+                                </div>
+                            );
+                            break;
 
-                    case "browser":
-                        label = "Browser";
-                        pane = (
-                            <BrowserPane
-                                initialUrl={tab.url ?? "about:blank"}
-                                tabId={tab.id}
-                                browserTabId={tab.browserTabId}
-                                workspaceKey={workspaceKey}
-                            />
-                        );
-                        break;
+                        // Markdown tabs stay mounted off-screen (never display:none):
+                        // the preview's scrollTop is only preserved while the scroll
+                        // container keeps its layout box.
+                        case "markdown":
+                            label = tab.filePath?.split("/").pop() ?? "Preview";
+                            pane = tab.filePath ? (
+                                <MarkdownPane
+                                    filePath={tab.filePath}
+                                    mode={tab.mode ?? "preview"}
+                                    tabId={tab.id}
+                                    workspaceKey={workspaceKey}
+                                />
+                            ) : (
+                                <div className="text-muted-foreground p-3">No file specified</div>
+                            );
+                            break;
 
-                    default:
-                        return null;
+                        case "browser":
+                            label = "Browser";
+                            pane = (
+                                <BrowserPane
+                                    initialUrl={tab.url ?? "about:blank"}
+                                    tabId={tab.id}
+                                    browserTabId={tab.browserTabId}
+                                    workspaceKey={workspaceKey}
+                                />
+                            );
+                            break;
+
+                        default:
+                            return null;
+                    }
                 }
 
                 // Always-mounted tabs (terminals, browser) use absolute positioning

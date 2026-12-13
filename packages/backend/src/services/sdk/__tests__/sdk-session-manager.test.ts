@@ -3768,4 +3768,62 @@ describe("SdkSessionManager", () => {
             }
         }
     });
+
+    test("getGlobalSessionStatuses returns published live session statuses scoped by principal and skips closing sessions", async () => {
+        owners.set("s-pub-work", { taskId: "t1" });
+        owners.set("s-pub-master", { master: true });
+        owners.set("s-unpub", { taskId: "t1" });
+
+        let releaseClose = () => {};
+        const workHandle = new FakeHandle();
+        workHandle.close = () =>
+            new Promise<void>((resolve) => {
+                releaseClose = resolve;
+            });
+        const regWork = manager.registerLiveSession({
+            sessionId: "s-pub-work",
+            agentType: "claude",
+            handle: workHandle,
+        });
+        regWork.onEvent({
+            type: "turn.started",
+            turnId: "turn-w1",
+            startedAt: "2026-12-13T00:00:00.000Z",
+        });
+
+        const regMaster = manager.registerLiveSession({
+            sessionId: "s-pub-master",
+            agentType: "codex",
+            handle: new FakeHandle(),
+        });
+        regMaster.onEvent({
+            type: "session.status",
+            status: "attention",
+        });
+
+        manager.registerLiveSession({
+            sessionId: "s-unpub",
+            agentType: "claude",
+            handle: new FakeHandle(),
+            requirePublish: true,
+        });
+
+        expect(manager.getGlobalSessionStatuses("local")).toEqual({
+            "s-pub-work": "working",
+            "s-pub-master": "attention",
+        });
+        expect(manager.getGlobalSessionStatuses("mobile")).toEqual({
+            "s-pub-work": "working",
+        });
+
+        // Once stopSession marks session.closed = true, getGlobalSessionStatuses omits it even while draining.
+        const stopPromise = manager.stopSession("s-pub-work");
+        expect(manager.getGlobalSessionStatuses("local")).toEqual({
+            "s-pub-master": "attention",
+        });
+        expect(manager.getGlobalSessionStatuses("mobile")).toEqual({});
+
+        releaseClose();
+        await stopPromise;
+    });
 });

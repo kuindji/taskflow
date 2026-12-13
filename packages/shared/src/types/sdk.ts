@@ -1,3 +1,5 @@
+import type { SessionStatus } from "./task";
+
 export type SdkTurnStatus = "running" | "completed" | "interrupted" | "failed";
 
 export type SdkItemStatus = "running" | "completed" | "failed";
@@ -366,4 +368,5 @@ export interface SdkPendingRequestsChangedEvent {
 
 export interface SdkPendingRequestsListResponse {
     counts: Record<string, number>;
+    statuses?: Record<string, SessionStatus>;
 }

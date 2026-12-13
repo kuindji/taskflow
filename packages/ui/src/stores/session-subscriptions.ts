@@ -1,12 +1,14 @@
 import type {
     BrowserTabScope,
     MasterSessionsListResponse,
+    SdkPendingRequestsChangedEvent,
     SessionStatusEvent,
     TerminalOutputEvent,
     SessionExitedEvent,
     SessionStatus,
 } from "@taskflow/shared";
 import { MSG } from "@taskflow/shared";
+import { onBackendReady } from "@/lib/backend-ready";
 import { getPrimary, onEvent, onPrimaryChange } from "@/lib/connection-registry";
 import { useTaskStore } from "./task-store";
 import { useUIStore } from "./ui-store";
@@ -38,7 +40,10 @@ interface SessionStoreApi {
         tabsByWorkspace: Record<string, Tab[]>;
         activeTabByWorkspace: Record<string, string>;
         sessionStatus: Partial<Record<string, SessionStatus>>;
+        pendingRequestsBySession?: Record<string, { backendId: string; count: number }>;
         setSessionStatus(sessionId: string, status?: SessionStatus): void;
+        setPendingRequestCount?(backendId: string, sessionId: string, count: number): void;
+        fetchPendingRequests?(backendId: string): Promise<void>;
         setActiveTab(workspaceKey: string, tabId: string): void;
         addTab(workspaceKey: string, tab: Tab): void;
         syncWithMasterSessions(
@@ -50,6 +55,7 @@ interface SessionStoreApi {
         partial:
             | Partial<{
                   sessionStatus: Partial<Record<string, SessionStatus>>;
+                  pendingRequestsBySession: Record<string, { backendId: string; count: number }>;
                   tabsByWorkspace: Record<string, Tab[]>;
                   activeTabByWorkspace: Record<string, string>;
               }>
@@ -98,10 +104,14 @@ function syncTrayState(
 function onWindowFocusChanged(focused: boolean, store: SessionStoreApi): void {
     setWindowFocused(focused);
     if (focused) {
-        // Re-settle all sessions: clears attention on the currently visible tab
+        // Re-settle all sessions: clears attention on the currently visible tab,
+        // except SDK sessions whose status is driven authoritatively by backend events.
         const state = store.getState();
         for (const sessionId of Object.keys(state.sessionStatus)) {
             if (state.sessionStatus[sessionId] === "attention") {
+                if (getSessionTab(sessionId, store.getState)?.sessionMode === "sdk") {
+                    continue;
+                }
                 settleInactiveSession(sessionId, store.getState);
             }
         }
@@ -157,16 +167,44 @@ function initSessionSubscriptions(store: SessionStoreApi): void {
             return;
         }
 
-        const { sessionId, status } = payload as SessionStatusEvent;
+        const { sessionId, status, mode } = payload as SessionStatusEvent;
         noteSessionBackend(sessionId, backendId);
         store.getState().setSessionStatus(sessionId, status);
 
-        if (status === "working") {
+        const isSdk =
+            mode === "sdk" || getSessionTab(sessionId, store.getState)?.sessionMode === "sdk";
+
+        if (!isSdk && status === "working") {
             scheduleActivityTimeout(sessionId, store.getState);
             return;
         }
 
         clearActivityTimer(sessionId);
+    });
+
+    const _unsubPendingRequests = onEvent(
+        MSG.SDK_PENDING_REQUESTS_CHANGED,
+        (payload, backendId) => {
+            if (
+                !payload ||
+                typeof payload !== "object" ||
+                !("sessionId" in payload) ||
+                !("count" in payload)
+            ) {
+                return;
+            }
+            const { sessionId, count } = payload as SdkPendingRequestsChangedEvent;
+            if (typeof sessionId !== "string" || typeof count !== "number") return;
+            noteSessionBackend(sessionId, backendId);
+            store.getState().setPendingRequestCount?.(backendId, sessionId, count);
+        },
+    );
+
+    const _unsubBackendReady = onBackendReady((backendId) => {
+        void store
+            .getState()
+            .fetchPendingRequests?.(backendId)
+            .catch(() => {});
     });
 
     // Clean up status when session exits
@@ -175,7 +213,16 @@ function initSessionSubscriptions(store: SessionStoreApi): void {
         const { sessionId } = payload as SessionExitedEvent;
         exitedSessions.add(sessionId);
         forgetSession(sessionId);
-        const { [sessionId]: _, ...remaining } = store.getState().sessionStatus;
+        const state = store.getState();
+        const { [sessionId]: _, ...remaining } = state.sessionStatus;
+        if (state.pendingRequestsBySession && sessionId in state.pendingRequestsBySession) {
+            const { [sessionId]: _pending, ...remainingPending } = state.pendingRequestsBySession;
+            store.setState({
+                sessionStatus: remaining,
+                pendingRequestsBySession: remainingPending,
+            });
+            return;
+        }
         store.setState({ sessionStatus: remaining });
     });
 
@@ -302,8 +349,11 @@ function initSessionSubscriptions(store: SessionStoreApi): void {
         import.meta.hot.dispose(() => {
             _unsubTerminalOutput();
             _unsubSessionStatus();
+            _unsubPendingRequests();
+            _unsubBackendReady();
             _unsubSessionExited();
             _unsubBrowserTabs();
+            _unsubPrimaryBrowserTabs();
             _unsubMasterSessions();
             _unsubActiveTask();
             _unsubActiveProject();

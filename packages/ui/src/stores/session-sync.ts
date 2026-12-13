@@ -55,6 +55,7 @@ function syncPaneTabs(existing: Tab[], sessionsById: Map<string, SessionRef>): T
         const movable = isMovableSession(session) ? true : undefined;
         const cwd = session.cwd;
         const shell = session.shell;
+        const sessionMode = session.mode;
         if (
             tab.type === session.type &&
             tab.label === label &&
@@ -62,7 +63,8 @@ function syncPaneTabs(existing: Tab[], sessionsById: Map<string, SessionRef>): T
             tab.resumeAvailable === resumeAvailable &&
             tab.movable === movable &&
             tab.cwd === cwd &&
-            tab.shell === shell
+            tab.shell === shell &&
+            tab.sessionMode === sessionMode
         ) {
             next.push(tab);
         } else {
@@ -75,6 +77,7 @@ function syncPaneTabs(existing: Tab[], sessionsById: Map<string, SessionRef>): T
                 movable,
                 cwd,
                 shell,
+                sessionMode,
                 ...(tab.autoTitle !== true && { label }),
             });
         }

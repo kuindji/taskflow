@@ -1079,6 +1079,7 @@ describe("OpenTuiApp", () => {
                 payload: {
                     taskId: "t1",
                     type: "codex",
+                    mode: "cli",
                     agentOptions: {
                         type: "codex",
                         sandbox: "workspace-write",

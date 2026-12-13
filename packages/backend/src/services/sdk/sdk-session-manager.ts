@@ -2126,6 +2126,18 @@ export class SdkSessionManager {
         return counts;
     }
 
+    getGlobalSessionStatuses(principal: WsPrincipal = "local"): Record<string, SessionStatus> {
+        const statuses: Record<string, SessionStatus> = {};
+        for (const [sessionId, session] of this.liveSessions) {
+            if (!session.published || session.closed || this.closingSessionIds.has(sessionId)) {
+                continue;
+            }
+            if (principal === "mobile" && !this.isMobileOwnerEligibleSync(sessionId)) continue;
+            statuses[sessionId] = this.getGlobalSessionStatus(sessionId);
+        }
+        return statuses;
+    }
+
     // --- Interactive session controls ---
 
     private requireMutableSession(sessionId: string): LiveSdkSession {

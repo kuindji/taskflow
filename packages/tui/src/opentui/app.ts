@@ -7,7 +7,7 @@ import {
     type KeyEvent,
     type MouseEvent,
 } from "@opentui/core";
-import { MSG } from "@taskflow/shared";
+import { AGENT_DISPLAY_NAMES, isAgentType, MSG } from "@taskflow/shared";
 import type {
     ActionDefinition,
     AgentListResponse,
@@ -17,6 +17,7 @@ import type {
     ResolvedAttribute,
     SessionCreatePayload,
     SessionCreateResponse,
+    SessionMode,
     SessionRef,
     SessionResumeResponse,
     ShellListResponse,
@@ -118,9 +119,10 @@ interface InjectedSession {
     id: string;
     label: string;
     type?: SessionRef["type"];
+    mode?: SessionMode;
     state?: NonNullable<SessionRef["state"]>;
     nativeSessionId?: string;
-    bridge: SessionBridgeLike;
+    bridge: SessionBridgeLike | null;
 }
 
 interface OpenTuiAppDeps {
@@ -333,6 +335,7 @@ class OpenTuiApp {
     private readonly footer: TextRenderable;
     private sessions: InjectedSession[];
     private readonly emptyState: TextRenderable;
+    private readonly sdkState: TextRenderable;
     private readonly statusNotice: TextRenderable;
     private readonly keyRouter = new KeyRouter();
     private readonly disposers: Array<() => void> = [];
@@ -455,6 +458,18 @@ class OpenTuiApp {
             height: 1,
             selectable: false,
         });
+        this.sdkState = new TextRenderable(deps.renderer, {
+            id: "sdk-session-state",
+            content: "",
+            position: "absolute",
+            top: 0,
+            left: 0,
+            width: "100%",
+            height: 2,
+            wrapMode: "word",
+            selectable: false,
+            visible: false,
+        });
         this.statusNotice = new TextRenderable(deps.renderer, {
             id: "session-status-notice",
             content: "",
@@ -488,8 +503,11 @@ class OpenTuiApp {
         this.root.add(this.panels);
         this.root.add(this.footer);
         deps.renderer.root.add(this.root);
-        for (const session of this.sessions) this.pane.add(session.bridge.renderable);
+        for (const session of this.sessions) {
+            if (session.bridge) this.pane.add(session.bridge.renderable);
+        }
         if (this.sessions.length === 0) this.pane.add(this.emptyState);
+        this.pane.add(this.sdkState);
         this.pane.add(this.statusNotice);
 
         const onKey = (event: KeyEvent) => this.handleKey(event);
@@ -526,7 +544,7 @@ class OpenTuiApp {
                 if (this.deps.onReconnect) this.deps.onReconnect();
                 else {
                     for (const session of this.sessions)
-                        void session.bridge.attach().catch(() => undefined);
+                        void session.bridge?.attach().catch(() => undefined);
                 }
             }),
         );
@@ -764,6 +782,8 @@ class OpenTuiApp {
             this.tabStrip.add(
                 new TextRenderable(this.deps.renderer, {
                     content: ` ${cleanLabel(session.label)}${
+                        session.mode === "sdk" ? " [sdk]" : ""
+                    }${
                         session.state === "interrupted"
                             ? " [interrupted]"
                             : session.state === "resuming"
@@ -844,7 +864,7 @@ class OpenTuiApp {
         if (index === this.activeSession && this.focusTarget === "session") return;
         this.activeSession = index;
         this.deps.onSessionSelect?.(this.sessions[index].id);
-        this.focusTarget = "session";
+        this.focusTarget = this.sessions[index].bridge ? "session" : "ui";
         this.rebuildTabs();
         this.updateSessionVisibility();
         this.updateStatusNotice();
@@ -972,7 +992,7 @@ class OpenTuiApp {
             return;
         }
         if (route.kind === "switch-focus") {
-            this.focusTarget = this.focusTarget === "ui" ? "session" : "ui";
+            this.focusTarget = this.focusTarget === "ui" && this.activeBridge() ? "session" : "ui";
             this.updateFocus();
             this.updateFooter();
             this.deps.renderer.requestRender();
@@ -1026,8 +1046,10 @@ class OpenTuiApp {
                 break;
             case "open":
                 if (this.sidebarMode === "active" && this.sessions.length > 0) {
-                    this.focusTarget = "session";
-                    this.updateFocus();
+                    if (this.activeBridge()) {
+                        this.focusTarget = "session";
+                        this.updateFocus();
+                    }
                 } else {
                     this.openTaskDetail();
                 }
@@ -1248,7 +1270,7 @@ class OpenTuiApp {
         this.mainView = "sessions";
         this.deps.taskStore?.selectTask(null);
         this.tabStrip.visible = true;
-        this.focusTarget = focusSession && this.sessions.length > 0 ? "session" : "ui";
+        this.focusTarget = focusSession && this.activeBridge() ? "session" : "ui";
         this.updateSessionVisibility();
         this.updateFooter();
         this.deps.renderer.requestRender();
@@ -2324,7 +2346,10 @@ class OpenTuiApp {
         const create = this.deps.onCreate
             ? this.deps.onCreate(owner, payload)
             : this.deps.net
-                  .request<SessionCreateResponse>(MSG.SESSION_CREATE, payload)
+                  .request<SessionCreateResponse>(MSG.SESSION_CREATE, {
+                      ...payload,
+                      mode: "cli",
+                  })
                   .then((response) => response.sessionId);
         void create.then(
             () => this.closeSessionPicker(view),
@@ -2421,6 +2446,7 @@ class OpenTuiApp {
 
     private canResume(session: InjectedSession): boolean {
         return (
+            session.mode !== "sdk" &&
             session.state === "interrupted" &&
             session.type !== undefined &&
             session.type !== "shell" &&
@@ -2431,7 +2457,11 @@ class OpenTuiApp {
 
     private updateStatusNotice(): void {
         const session = this.sessions[this.activeSession];
-        if (!session || (session.state !== "interrupted" && session.state !== "resuming")) {
+        if (
+            !session ||
+            session.mode === "sdk" ||
+            (session.state !== "interrupted" && session.state !== "resuming")
+        ) {
             this.statusNotice.visible = false;
             this.statusNotice.content = "";
             this.updateFooter();
@@ -2458,7 +2488,7 @@ class OpenTuiApp {
     }
 
     private activeBridge(): SessionBridgeLike | undefined {
-        return this.sessions[this.activeSession]?.bridge;
+        return this.sessions[this.activeSession]?.bridge ?? undefined;
     }
 
     private currentKeyHints(): string {
@@ -2499,8 +2529,8 @@ class OpenTuiApp {
             return ` ${hints.join("  ")}`;
         }
         const session = this.sessions[this.activeSession];
-        if (session) hint("open", "Focus");
-        else if (this.selectedOwnerState.kind === "task") hint("open", "Detail");
+        if (session?.bridge) hint("open", "Focus");
+        else if (!session && this.selectedOwnerState.kind === "task") hint("open", "Detail");
         if (this.sessions.length > 1) hint("select-tab");
         hint("create");
         if (this.selectedOwnerState.kind === "task") hint("task-detail");
@@ -2550,7 +2580,10 @@ class OpenTuiApp {
     }
 
     private updateFocus(): void {
-        for (const session of this.sessions) session.bridge.blur();
+        for (const session of this.sessions) session.bridge?.blur();
+        if (this.focusTarget === "session" && !this.activeBridge()) {
+            this.focusTarget = "ui";
+        }
         if (this.focusTarget === "session") this.activeBridge()?.focus();
         else this.deps.renderer.setCursorPosition(0, 0, false);
         this.updateFooter();
@@ -2559,11 +2592,31 @@ class OpenTuiApp {
     private updateSessionVisibility(): void {
         const { paneWidth, paneHeight } = this.paneSize();
         for (const [index, session] of this.sessions.entries()) {
-            session.bridge.setActive(
+            session.bridge?.setActive(
                 this.help === null && this.mainView === "sessions" && index === this.activeSession,
                 paneWidth,
                 paneHeight,
             );
+        }
+        const active = this.sessions[this.activeSession];
+        const showSdk =
+            this.help === null && this.mainView === "sessions" && active?.mode === "sdk";
+        if (showSdk && active) {
+            const agent =
+                active.type && isAgentType(active.type)
+                    ? AGENT_DISPLAY_NAMES[active.type]
+                    : (active.type ?? "agent");
+            const stateTag =
+                active.state === "interrupted"
+                    ? " [interrupted]"
+                    : active.state === "resuming"
+                      ? " [resuming]"
+                      : "";
+            this.sdkState.content = `SDK session (${agent})${stateTag} — managed from Mobile Companion. Press q to close.`;
+            this.sdkState.visible = true;
+        } else {
+            this.sdkState.visible = false;
+            this.sdkState.content = "";
         }
         this.updateFocus();
     }
@@ -2626,7 +2679,11 @@ class OpenTuiApp {
         const previousActiveIndex = this.activeSession;
         const nextIds = new Set(sessions.map((session) => session.id));
         for (const session of previous) {
-            if (!nextIds.has(session.id) && session.bridge.renderable.parent === this.pane) {
+            if (
+                !nextIds.has(session.id) &&
+                session.bridge &&
+                session.bridge.renderable.parent === this.pane
+            ) {
                 this.pane.remove(session.bridge.renderable);
             }
         }
@@ -2643,7 +2700,7 @@ class OpenTuiApp {
             this.closeConfirm(confirm.view);
         }
         for (const session of this.sessions) {
-            if (session.bridge.renderable.parent !== this.pane)
+            if (session.bridge && session.bridge.renderable.parent !== this.pane)
                 this.pane.add(session.bridge.renderable);
         }
         if (this.sessions.length === 0) {
@@ -2676,7 +2733,7 @@ class OpenTuiApp {
     }
 
     blurForEditor(): void {
-        for (const session of this.sessions) session.bridge.blur();
+        for (const session of this.sessions) session.bridge?.blur();
         this.deps.renderer.setCursorPosition(0, 0, false);
     }
 
@@ -2718,8 +2775,9 @@ class OpenTuiApp {
         }
         for (const dispose of this.disposers) dispose();
         this.disposers.length = 0;
-        for (const session of this.sessions) session.bridge.destroy();
+        for (const session of this.sessions) session.bridge?.destroy();
         if (!this.emptyState.isDestroyed) this.emptyState.destroy();
+        if (!this.sdkState.isDestroyed) this.sdkState.destroy();
         if (!this.statusNotice.isDestroyed) this.statusNotice.destroy();
         this.root.destroy();
     }

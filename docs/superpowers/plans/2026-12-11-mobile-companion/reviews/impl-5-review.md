@@ -1,0 +1,15 @@
+Desktop SDK status can become incorrect after tab selection, reconnection, or a close from another client. The focused SDK tests, all 529 TUI tests, both typechecks, and lint passed, but the new SDK store test caused a reproducible failure in an existing UI test when run together.
+
+Full review comments:
+
+- [P2] Preserve SDK attention status when opening the tab — /Users/kuindji/Projects/taskflow/.worktrees/mobile-companion-app-plan/packages/ui/src/stores/session-subscriptions.ts:166-174
+  When an SDK session is waiting for approval, opening its tab clears `attention` through `setActiveTab`; refocusing the window can do the same through `settleInactiveSession`. The new placeholder then says **Idle** while still showing a pending approval. I reproduced the store transition from `attention` to no status with the approval count unchanged. Keep SDK status driven by backend events rather than PTY focus rules, so the pane shows the [current status](docs/superpowers/plans/2026-12-11-mobile-companion/05-desktop-tui-minimal-sdk.md#L25-L26).
+
+- [P2] Clear desktop status when another client closes an SDK session — /Users/kuindji/Projects/taskflow/.worktrees/mobile-companion-app-plan/packages/ui/src/stores/session-subscriptions.ts:212-218
+  If Mobile Companion or the TUI closes a Claude SDK session while the desktop has a `working` or `attention` entry, the tab disappears but its status can keep the desktop tray lit. Claude's driver suppresses `onExit` during an explicit close, so the desktop gets the owner update without a `SESSION_EXITED` event. I verified that syncing away the tab leaves its status entry intact. Clear the entry when the close is confirmed, not only when `SESSION_EXITED` arrives.
+
+- [P2] Restore SDK status when the desktop connects — /Users/kuindji/Projects/taskflow/.worktrees/mobile-companion-app-plan/packages/ui/src/stores/session-subscriptions.ts:199-203
+  If the desktop opens while an SDK turn is already running, the ready handler fetches approval counts but not session status, so the placeholder reports **Idle** until the next status event. Likewise, if a turn finishes while the desktop is disconnected, it can keep showing **Working** after reconnect. Reconcile SDK status on attach and reconnect so the placeholder shows the [current status](docs/superpowers/plans/2026-12-11-mobile-companion/05-desktop-tui-minimal-sdk.md#L25-L26), not just the last event this renderer saw.
+
+- [P2] Keep Monaco's document listeners out of the SDK store test — /Users/kuindji/Projects/taskflow/.worktrees/mobile-companion-app-plan/packages/ui/src/stores/session-sync.sdk.test.ts:7-8
+  The close-tab import loads Monaco and leaves its document-level clipboard listener active for subsequent tests. I reproduced `ConnectionOverlay.test.tsx` passing on its own but failing with an unhandled Monaco `Canceled` error when run after `session-sync.sdk.test.ts`. Keep the store test free of the terminal UI import and cover the close behavior in the [isolated component test](docs/superpowers/plans/2026-12-11-mobile-companion/05-desktop-tui-minimal-sdk.md#L46-L47).
