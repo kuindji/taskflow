@@ -1,0 +1,2294 @@
+<!doctype html>
+<html lang="en" data-theme="oled-slate">
+    <head>
+        <meta charset="UTF-8" />
+        <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+        <title>Taskflow Mobile Companion UI Previews (TSK-11)</title>
+        <link rel="stylesheet" href="./styles.css" />
+    </head>
+    <body>
+        <header class="wb-bar">
+            <div class="wb-brand">
+                <svg class="wb-logo" viewBox="0 0 120 120" aria-hidden="true">
+                    <rect
+                        x="11.719"
+                        y="11.719"
+                        width="96.563"
+                        height="96.563"
+                        rx="21.727"
+                        fill="#141414"
+                        stroke="#333333"
+                        stroke-width="2" />
+                    <g transform="translate(60 60) scale(2.75) translate(-12 -12)">
+                        <path
+                            d="M1.59 13.57C2.3 12.1 3.5 10.6 4.8 10.32C6.2 10.05 7.4 13.0 9.93 17.16C11.9 14.5 14.8 11.1 18.22 8.73C19.8 7.6 21.4 6.5 22.33 5.94"
+                            fill="none"
+                            stroke="#F4F1EA"
+                            stroke-width="2.1"
+                            stroke-linecap="round"
+                            stroke-linejoin="round" />
+                    </g>
+                </svg>
+                <div>
+                    <h1 class="wb-title">Taskflow Mobile Companion previews</h1>
+                    <p class="wb-subtitle">
+                        390 × 844 iPhone viewport, Section 8 Task 0 approval gate
+                    </p>
+                </div>
+            </div>
+
+            <div class="wb-controls">
+                <div class="wb-segmented" role="group" aria-label="View filter">
+                    <button class="wb-seg-btn" data-view="all" aria-pressed="true" type="button">
+                        All 5 screens
+                    </button>
+                    <button class="wb-seg-btn" data-view="pair" aria-pressed="false" type="button">
+                        Pair
+                    </button>
+                    <button class="wb-seg-btn" data-view="home" aria-pressed="false" type="button">
+                        Home
+                    </button>
+                    <button class="wb-seg-btn" data-view="chat" aria-pressed="false" type="button">
+                        Workspace chat
+                    </button>
+                    <button
+                        class="wb-seg-btn"
+                        data-view="new-session"
+                        aria-pressed="false"
+                        type="button">
+                        New session
+                    </button>
+                    <button class="wb-seg-btn" data-view="git" aria-pressed="false" type="button">
+                        Git changes
+                    </button>
+                </div>
+
+                <div class="wb-segmented" role="group" aria-label="Surface palette">
+                    <button
+                        class="wb-seg-btn"
+                        data-theme-pick="oled-slate"
+                        aria-pressed="true"
+                        type="button">
+                        OLED Slate
+                    </button>
+                    <button
+                        class="wb-seg-btn"
+                        data-theme-pick="taskflow-mocha"
+                        aria-pressed="false"
+                        type="button">
+                        Taskflow Mocha
+                    </button>
+                </div>
+            </div>
+        </header>
+
+        <main class="wb-main">
+            <div class="wb-grid" id="wbGrid">
+                <!-- =========================================================
+                     SCREEN 1: PAIR
+                     ========================================================= -->
+                <section class="wb-stage" data-screen="pair">
+                    <div class="wb-stage-header">
+                        <div>
+                            <h2 class="wb-stage-name">Pair device</h2>
+                            <p class="wb-stage-hint">
+                                Auto-pair from QR hash, manual code fallback, expired error
+                            </p>
+                        </div>
+                        <button class="wb-focus-btn" data-focus="pair" type="button">Focus</button>
+                    </div>
+                    <div class="wb-stage-actions">
+                        <button
+                            class="wb-chip"
+                            data-pair-mode="auto"
+                            aria-pressed="true"
+                            type="button">
+                            Auto-pairing
+                        </button>
+                        <button
+                            class="wb-chip"
+                            data-pair-mode="manual"
+                            aria-pressed="false"
+                            type="button">
+                            Manual code
+                        </button>
+                        <button
+                            class="wb-chip"
+                            data-pair-mode="expired"
+                            aria-pressed="false"
+                            type="button">
+                            Expired code error
+                        </button>
+                    </div>
+
+                    <div class="phone-bezel">
+                        <div class="phone-viewport">
+                            <div class="ios-statusbar" aria-hidden="true">
+                                <span class="ios-time">9:41</span>
+                                <span class="ios-island"></span>
+                                <span class="ios-indicators">
+                                    <svg
+                                        width="16"
+                                        height="11"
+                                        viewBox="0 0 16 11"
+                                        fill="currentColor">
+                                        <rect x="0" y="7" width="2.5" height="4" rx="0.8" />
+                                        <rect x="4" y="5" width="2.5" height="6" rx="0.8" />
+                                        <rect x="8" y="2.5" width="2.5" height="8.5" rx="0.8" />
+                                        <rect x="12" y="0" width="2.5" height="11" rx="0.8" />
+                                    </svg>
+                                    <svg width="22" height="11" viewBox="0 0 22 11" fill="none">
+                                        <rect
+                                            x="0.7"
+                                            y="0.7"
+                                            width="18.6"
+                                            height="9.6"
+                                            rx="2.6"
+                                            stroke="currentColor"
+                                            stroke-width="1.2" />
+                                        <rect
+                                            x="2.6"
+                                            y="2.5"
+                                            width="13.5"
+                                            height="6"
+                                            rx="1.2"
+                                            fill="currentColor" />
+                                        <path
+                                            d="M20.6 3.7V7.3"
+                                            stroke="currentColor"
+                                            stroke-width="1.4"
+                                            stroke-linecap="round" />
+                                    </svg>
+                                </span>
+                            </div>
+
+                            <div class="tf-screen">
+                                <div class="pair-body">
+                                    <div>
+                                        <div class="pair-header">
+                                            <div class="pair-mark" aria-hidden="true">
+                                                <svg width="32" height="32" viewBox="0 0 24 24">
+                                                    <path
+                                                        d="M1.59 13.57C2.3 12.1 3.5 10.6 4.8 10.32C6.2 10.05 7.4 13.0 9.93 17.16C11.9 14.5 14.8 11.1 18.22 8.73C19.8 7.6 21.4 6.5 22.33 5.94"
+                                                        fill="none"
+                                                        stroke="#F4F1EA"
+                                                        stroke-width="2.2"
+                                                        stroke-linecap="round"
+                                                        stroke-linejoin="round" />
+                                                </svg>
+                                            </div>
+                                            <h3 class="pair-title">Connect to Taskflow</h3>
+                                            <p class="pair-lead">
+                                                Pair this iPhone directly with your desktop over
+                                                Tailscale HTTPS.
+                                            </p>
+                                            <div class="pair-host-pill">
+                                                <span class="tf-dot tf-dot-live"></span>
+                                                <span class="tf-truncate"
+                                                    >macbook-pro.tailnet.ts.net</span
+                                                >
+                                            </div>
+                                        </div>
+
+                                        <!-- Auto-pair state -->
+                                        <div class="pair-panel" id="pairAutoPanel">
+                                            <div class="pair-progress-row">
+                                                <span
+                                                    class="pair-spinner"
+                                                    aria-hidden="true"></span>
+                                                <div>
+                                                    <div style="font-weight: 600; font-size: 14px">
+                                                        Exchanging pairing code
+                                                    </div>
+                                                    <div
+                                                        style="
+                                                            font-size: 12.5px;
+                                                            color: var(--muted-foreground);
+                                                        ">
+                                                        Stripped secret from URL hash
+                                                    </div>
+                                                </div>
+                                            </div>
+                                            <ul class="pair-step-list">
+                                                <li>
+                                                    <span class="tool-glyph tool-glyph-ok">✓</span>
+                                                    <span>Tailscale HTTPS origin verified</span>
+                                                </li>
+                                                <li>
+                                                    <span class="tf-dot tf-dot-working"></span>
+                                                    <span>Registering "iPhone 15 Pro" token</span>
+                                                </li>
+                                            </ul>
+                                            <div style="margin-top: 16px">
+                                                <button
+                                                    type="button"
+                                                    class="tf-btn tf-btn-secondary"
+                                                    style="width: 100%"
+                                                    id="pairSwitchManualBtn">
+                                                    Enter code manually
+                                                </button>
+                                            </div>
+                                        </div>
+
+                                        <!-- Manual / Expired state -->
+                                        <form
+                                            class="pair-panel tf-hidden"
+                                            id="pairManualForm"
+                                            novalidate>
+                                            <div class="pair-error-box tf-hidden" id="pairErrorBox">
+                                                <div class="pair-error-title">
+                                                    Pairing code expired
+                                                </div>
+                                                <div>
+                                                    Codes are single-use and expire after 5 minutes.
+                                                    Open Settings on desktop to generate a new QR
+                                                    code.
+                                                </div>
+                                            </div>
+
+                                            <div
+                                                class="pair-success-banner tf-hidden"
+                                                id="pairSuccessBox"
+                                                style="margin-bottom: 14px">
+                                                Paired with macbook-pro. Connecting WebSocket...
+                                            </div>
+
+                                            <div class="pair-field">
+                                                <label for="pairCodeInput">Pairing code</label>
+                                                <input
+                                                    id="pairCodeInput"
+                                                    class="tf-input pair-code-input"
+                                                    type="text"
+                                                    autocomplete="off"
+                                                    spellcheck="false"
+                                                    placeholder="Paste code from desktop Settings"
+                                                    value="tfp_9xK4mQ2vR8nW7pL3" />
+                                            </div>
+
+                                            <div class="pair-field">
+                                                <label for="pairDeviceInput">Device name</label>
+                                                <input
+                                                    id="pairDeviceInput"
+                                                    class="tf-input"
+                                                    type="text"
+                                                    value="iPhone 15 Pro" />
+                                            </div>
+
+                                            <button
+                                                type="submit"
+                                                class="tf-btn tf-btn-accent"
+                                                style="width: 100%">
+                                                Pair device
+                                            </button>
+                                        </form>
+                                    </div>
+
+                                    <div class="pair-footer">
+                                        <span>
+                                            Token is stored only for this origin and can be revoked
+                                            anytime from desktop Settings.
+                                        </span>
+                                    </div>
+                                </div>
+                            </div>
+                            <div class="ios-home-indicator" aria-hidden="true"></div>
+                        </div>
+                    </div>
+                </section>
+
+                <!-- =========================================================
+                     SCREEN 2: HOME (+ NEW TASK SHEET)
+                     ========================================================= -->
+                <section class="wb-stage" data-screen="home">
+                    <div class="wb-stage-header">
+                        <div>
+                            <h2 class="wb-stage-name">Home and New task sheet</h2>
+                            <p class="wb-stage-hint">
+                                Live search, pending-approval badges, worktree failure recovery
+                            </p>
+                        </div>
+                        <button class="wb-focus-btn" data-focus="home" type="button">Focus</button>
+                    </div>
+                    <div class="wb-stage-actions">
+                        <button
+                            class="wb-chip"
+                            data-home-state="list"
+                            aria-pressed="true"
+                            type="button">
+                            Task list
+                        </button>
+                        <button
+                            class="wb-chip"
+                            data-home-state="new-task"
+                            aria-pressed="false"
+                            type="button">
+                            New task sheet
+                        </button>
+                        <button
+                            class="wb-chip"
+                            data-home-state="failed-wt"
+                            aria-pressed="false"
+                            type="button">
+                            Failed worktree banner
+                        </button>
+                        <button
+                            class="wb-chip"
+                            data-home-conn="toggle"
+                            aria-pressed="false"
+                            type="button">
+                            Toggle reconnecting
+                        </button>
+                    </div>
+
+                    <div class="phone-bezel">
+                        <div class="phone-viewport">
+                            <div class="ios-statusbar" aria-hidden="true">
+                                <span class="ios-time">9:41</span>
+                                <span class="ios-island"></span>
+                                <span class="ios-indicators">
+                                    <svg
+                                        width="16"
+                                        height="11"
+                                        viewBox="0 0 16 11"
+                                        fill="currentColor">
+                                        <rect x="0" y="7" width="2.5" height="4" rx="0.8" />
+                                        <rect x="4" y="5" width="2.5" height="6" rx="0.8" />
+                                        <rect x="8" y="2.5" width="2.5" height="8.5" rx="0.8" />
+                                        <rect x="12" y="0" width="2.5" height="11" rx="0.8" />
+                                    </svg>
+                                    <svg width="22" height="11" viewBox="0 0 22 11" fill="none">
+                                        <rect
+                                            x="0.7"
+                                            y="0.7"
+                                            width="18.6"
+                                            height="9.6"
+                                            rx="2.6"
+                                            stroke="currentColor"
+                                            stroke-width="1.2" />
+                                        <rect
+                                            x="2.6"
+                                            y="2.5"
+                                            width="13.5"
+                                            height="6"
+                                            rx="1.2"
+                                            fill="currentColor" />
+                                        <path
+                                            d="M20.6 3.7V7.3"
+                                            stroke="currentColor"
+                                            stroke-width="1.4"
+                                            stroke-linecap="round" />
+                                    </svg>
+                                </span>
+                            </div>
+
+                            <div class="tf-screen">
+                                <div class="tf-screen" id="homeBgContent">
+                                    <div class="home-topbar">
+                                        <div class="home-brand">
+                                            <svg
+                                                width="24"
+                                                height="24"
+                                                viewBox="0 0 120 120"
+                                                aria-hidden="true">
+                                                <rect
+                                                    x="11.7"
+                                                    y="11.7"
+                                                    width="96.6"
+                                                    height="96.6"
+                                                    rx="22"
+                                                    fill="#141414"
+                                                    stroke="#333"
+                                                    stroke-width="2" />
+                                                <g
+                                                    transform="translate(60 60) scale(2.75) translate(-12 -12)">
+                                                    <path
+                                                        d="M1.59 13.57C2.3 12.1 3.5 10.6 4.8 10.32C6.2 10.05 7.4 13.0 9.93 17.16C11.9 14.5 14.8 11.1 18.22 8.73C19.8 7.6 21.4 6.5 22.33 5.94"
+                                                        fill="none"
+                                                        stroke="#F4F1EA"
+                                                        stroke-width="2.1"
+                                                        stroke-linecap="round"
+                                                        stroke-linejoin="round" />
+                                                </g>
+                                            </svg>
+                                            <h3 class="home-brand-title">Taskflow</h3>
+                                        </div>
+                                        <button
+                                            type="button"
+                                            class="conn-pill"
+                                            id="homeConnPill"
+                                            title="Click to preview reconnecting state">
+                                            <span
+                                                class="tf-dot tf-dot-live"
+                                                id="homeConnDot"></span>
+                                            <span id="homeConnLabel">Connected</span>
+                                        </button>
+                                    </div>
+
+                                    <div class="home-search-wrap">
+                                        <div class="home-search-box">
+                                            <svg
+                                                class="home-search-icon"
+                                                width="16"
+                                                height="16"
+                                                viewBox="0 0 24 24"
+                                                fill="none"
+                                                stroke="currentColor"
+                                                stroke-width="2"
+                                                aria-hidden="true">
+                                                <circle cx="11" cy="11" r="7" />
+                                                <path d="M20 20L16.5 16.5" stroke-linecap="round" />
+                                            </svg>
+                                            <input
+                                                id="homeSearchInput"
+                                                class="tf-input home-search-input"
+                                                type="search"
+                                                placeholder="Filter projects and tasks"
+                                                aria-label="Filter projects and tasks" />
+                                        </div>
+                                        <button
+                                            type="button"
+                                            class="tf-btn tf-btn-accent home-new-btn"
+                                            id="openNewTaskBtn">
+                                            + New
+                                        </button>
+                                    </div>
+
+                                    <div class="tf-scroll">
+                                        <div class="home-content" id="homeListContainer">
+                                            <!-- Failed worktree alert (toggled via chip or New Task flow) -->
+                                            <div
+                                                class="home-banner-error tf-hidden"
+                                                id="homeFailedWorktreeBanner"
+                                                role="alert">
+                                                <div class="home-banner-error-title">
+                                                    Worktree setup failed for "Add push alerts"
+                                                </div>
+                                                <div class="home-banner-error-body">
+                                                    Init command exited with code 1 (bun install).
+                                                    Auto-start was cancelled so the session does not
+                                                    run in the wrong directory.
+                                                </div>
+                                                <div class="chat-banner-actions">
+                                                    <button
+                                                        type="button"
+                                                        class="tf-btn tf-btn-secondary"
+                                                        id="homeUseMainBtn">
+                                                        Use main checkout
+                                                    </button>
+                                                    <button
+                                                        type="button"
+                                                        class="tf-btn tf-btn-secondary"
+                                                        id="homeDismissWtBtn">
+                                                        Dismiss
+                                                    </button>
+                                                </div>
+                                            </div>
+
+                                            <!-- Pinned tasks -->
+                                            <div class="home-group" data-group="pinned">
+                                                <div class="home-group-header">
+                                                    <h4 class="home-group-title">Pinned</h4>
+                                                    <span class="home-group-meta">2 active</span>
+                                                </div>
+                                                <div class="home-list">
+                                                    <button
+                                                        type="button"
+                                                        class="home-row"
+                                                        data-search="mobile companion app plan taskflow task/mobile-companion"
+                                                        data-open-chat="true">
+                                                        <span
+                                                            class="tf-dot tf-dot-attention"></span>
+                                                        <span class="home-row-body">
+                                                            <span class="home-row-top">
+                                                                <span
+                                                                    class="home-row-title tf-truncate"
+                                                                    >Mobile Companion App</span
+                                                                >
+                                                            </span>
+                                                            <span class="home-row-meta">
+                                                                <span>taskflow</span>
+                                                                <span
+                                                                    class="home-branch tf-truncate"
+                                                                    >task/mobile-companion</span
+                                                                >
+                                                            </span>
+                                                        </span>
+                                                        <span class="home-row-right">
+                                                            <span class="approval-badge"
+                                                                >1 approval</span
+                                                            >
+                                                            <span class="session-count-pill"
+                                                                >2</span
+                                                            >
+                                                        </span>
+                                                    </button>
+
+                                                    <div
+                                                        class="home-row"
+                                                        style="cursor: default"
+                                                        data-search="tailscale reconnect backoff taskflow fix/ws-reconnect">
+                                                        <span class="tf-dot tf-dot-working"></span>
+                                                        <span class="home-row-body">
+                                                            <span class="home-row-top">
+                                                                <span
+                                                                    class="home-row-title tf-truncate"
+                                                                    >Reconnect heartbeat
+                                                                    backoff</span
+                                                                >
+                                                            </span>
+                                                            <span class="home-row-meta">
+                                                                <span>taskflow</span>
+                                                                <span
+                                                                    class="home-branch tf-truncate"
+                                                                    >fix/ws-reconnect</span
+                                                                >
+                                                            </span>
+                                                        </span>
+                                                        <span class="home-row-right">
+                                                            <span class="session-count-pill"
+                                                                >1</span
+                                                            >
+                                                        </span>
+                                                    </div>
+                                                </div>
+                                            </div>
+
+                                            <!-- Project 1 -->
+                                            <div class="home-group" data-group="taskflow">
+                                                <div class="home-group-header">
+                                                    <h4 class="home-group-title">taskflow</h4>
+                                                    <span class="home-group-meta">main</span>
+                                                </div>
+                                                <div class="home-list" id="homeListTaskflow">
+                                                    <div
+                                                        class="home-row"
+                                                        style="cursor: default"
+                                                        data-search="acp v2 replay cursor taskflow feat/acp-v2">
+                                                        <span class="tf-dot tf-dot-live"></span>
+                                                        <span class="home-row-body">
+                                                            <span class="home-row-top">
+                                                                <span
+                                                                    class="home-row-title tf-truncate"
+                                                                    >ACP v2 replay cursor
+                                                                    tests</span
+                                                                >
+                                                            </span>
+                                                            <span class="home-row-meta">
+                                                                <span
+                                                                    class="home-branch tf-truncate"
+                                                                    >feat/acp-v2</span
+                                                                >
+                                                                <span>Updated 4m ago</span>
+                                                            </span>
+                                                        </span>
+                                                        <span class="home-row-right">
+                                                            <span class="session-count-pill"
+                                                                >1</span
+                                                            >
+                                                        </span>
+                                                    </div>
+
+                                                    <div
+                                                        class="home-row"
+                                                        style="cursor: default"
+                                                        data-search="windows shutdown drain taskflow fix/win-shutdown">
+                                                        <span class="tf-dot tf-dot-idle"></span>
+                                                        <span class="home-row-body">
+                                                            <span class="home-row-top">
+                                                                <span
+                                                                    class="home-row-title tf-truncate"
+                                                                    >Windows quit drain
+                                                                    timeout</span
+                                                                >
+                                                            </span>
+                                                            <span class="home-row-meta">
+                                                                <span
+                                                                    class="home-branch tf-truncate"
+                                                                    >fix/win-shutdown</span
+                                                                >
+                                                                <span>Idle</span>
+                                                            </span>
+                                                        </span>
+                                                        <span class="home-row-right">
+                                                            <span class="session-count-pill"
+                                                                >1</span
+                                                            >
+                                                        </span>
+                                                    </div>
+                                                </div>
+                                            </div>
+
+                                            <!-- Project 2 -->
+                                            <div class="home-group" data-group="thefloorr-app">
+                                                <div class="home-group-header">
+                                                    <h4 class="home-group-title">thefloorr-app</h4>
+                                                    <span class="home-group-meta">develop</span>
+                                                </div>
+                                                <div class="home-list" id="homeListThefloorr">
+                                                    <div
+                                                        class="home-row"
+                                                        style="cursor: default"
+                                                        data-search="ipad canvas snapping thefloorr-app feat/snap-guides">
+                                                        <span
+                                                            class="tf-dot tf-dot-attention"></span>
+                                                        <span class="home-row-body">
+                                                            <span class="home-row-top">
+                                                                <span
+                                                                    class="home-row-title tf-truncate"
+                                                                    >iPad wall snap guides</span
+                                                                >
+                                                            </span>
+                                                            <span class="home-row-meta">
+                                                                <span
+                                                                    class="home-branch tf-truncate"
+                                                                    >feat/snap-guides</span
+                                                                >
+                                                            </span>
+                                                        </span>
+                                                        <span class="home-row-right">
+                                                            <span class="approval-badge"
+                                                                >Input</span
+                                                            >
+                                                            <span class="session-count-pill"
+                                                                >1</span
+                                                            >
+                                                        </span>
+                                                    </div>
+                                                </div>
+                                            </div>
+
+                                            <div class="home-footer">
+                                                <a
+                                                    class="home-footer-link"
+                                                    href="#licenses"
+                                                    id="homeLicensesLink">
+                                                    Third-party licenses
+                                                </a>
+                                                <button
+                                                    type="button"
+                                                    class="home-footer-link home-footer-signout"
+                                                    id="homeSignOutBtn">
+                                                    Sign out
+                                                </button>
+                                            </div>
+                                        </div>
+                                    </div>
+                                </div>
+
+                                <!-- New Task Bottom Sheet -->
+                                <div class="sheet-overlay tf-hidden" id="newTaskSheet">
+                                    <div class="sheet-surface" role="dialog" aria-label="New task">
+                                        <div class="sheet-handle-wrap">
+                                            <span class="sheet-handle"></span>
+                                        </div>
+                                        <div class="sheet-header">
+                                            <div>
+                                                <h4 class="sheet-title">New task</h4>
+                                            </div>
+                                            <button
+                                                type="button"
+                                                class="tf-icon-btn"
+                                                id="closeNewTaskBtn"
+                                                aria-label="Close new task sheet">
+                                                ✕
+                                            </button>
+                                        </div>
+                                        <form class="sheet-body" id="newTaskForm" novalidate>
+                                            <div class="form-field">
+                                                <label class="form-label" for="ntProject"
+                                                    >Project</label
+                                                >
+                                                <select id="ntProject" class="tf-select">
+                                                    <option value="taskflow">taskflow</option>
+                                                    <option value="thefloorr-app">
+                                                        thefloorr-app
+                                                    </option>
+                                                </select>
+                                            </div>
+
+                                            <div class="form-field">
+                                                <label class="form-label" for="ntTitle"
+                                                    >Task title</label
+                                                >
+                                                <input
+                                                    id="ntTitle"
+                                                    class="tf-input"
+                                                    type="text"
+                                                    placeholder="What should the agent work on?"
+                                                    value="Audit mobile CSP headers" />
+                                            </div>
+
+                                            <div class="form-field">
+                                                <label class="form-label" for="ntDesc"
+                                                    >Notes (optional)</label
+                                                >
+                                                <textarea
+                                                    id="ntDesc"
+                                                    class="tf-textarea"
+                                                    rows="2"
+                                                    placeholder="Extra context or constraints">
+Verify /mobile/* blocks inline scripts and frames.</textarea>
+                                            </div>
+
+                                            <button
+                                                type="button"
+                                                class="toggle-row"
+                                                id="ntWorktreeToggle">
+                                                <span class="toggle-copy">
+                                                    <span class="toggle-title"
+                                                        >Create git worktree</span
+                                                    >
+                                                    <span class="toggle-desc" id="ntWorktreeDesc">
+                                                        Wait for branch and project init before
+                                                        launching
+                                                    </span>
+                                                </span>
+                                                <span
+                                                    class="ios-switch"
+                                                    role="switch"
+                                                    aria-checked="true"
+                                                    id="ntWorktreeSwitch"></span>
+                                            </button>
+
+                                            <button
+                                                type="button"
+                                                class="toggle-row"
+                                                id="ntAutoStartToggle">
+                                                <span class="toggle-copy">
+                                                    <span class="toggle-title"
+                                                        >Start SDK session</span
+                                                    >
+                                                    <span class="toggle-desc">
+                                                        Launch agent once workspace is ready
+                                                    </span>
+                                                </span>
+                                                <span
+                                                    class="ios-switch"
+                                                    role="switch"
+                                                    aria-checked="true"
+                                                    id="ntAutoStartSwitch"></span>
+                                            </button>
+
+                                            <div class="form-field" id="ntAgentWrap">
+                                                <label class="form-label" for="ntAgent"
+                                                    >Agent</label
+                                                >
+                                                <select id="ntAgent" class="tf-select">
+                                                    <option value="claude">
+                                                        Claude (Agent SDK)
+                                                    </option>
+                                                    <option value="codex">
+                                                        Codex (app-server)
+                                                    </option>
+                                                    <option value="opencode">OpenCode (ACP)</option>
+                                                    <option value="kimi">Kimi (ACP)</option>
+                                                    <option value="antigravity">
+                                                        Antigravity (ACP)
+                                                    </option>
+                                                </select>
+                                            </div>
+                                        </form>
+                                        <div class="sheet-footer">
+                                            <button
+                                                type="submit"
+                                                form="newTaskForm"
+                                                class="tf-btn tf-btn-accent"
+                                                style="width: 100%">
+                                                Create task
+                                            </button>
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
+                            <div class="ios-home-indicator" aria-hidden="true"></div>
+                        </div>
+                    </div>
+                </section>
+
+                <!-- =========================================================
+                     SCREEN 3: WORKSPACE CHAT
+                     ========================================================= -->
+                <section class="wb-stage" data-screen="chat">
+                    <div class="wb-stage-header">
+                        <div>
+                            <h2 class="wb-stage-name">Workspace chat</h2>
+                            <p class="wb-stage-hint">
+                                Streaming markdown, WorkLog, tools, approvals, input, plan, composer
+                            </p>
+                        </div>
+                        <button class="wb-focus-btn" data-focus="chat" type="button">Focus</button>
+                    </div>
+                    <div class="wb-stage-actions">
+                        <button class="wb-chip" data-chat-jump="top" type="button">
+                            Markdown + WorkLog
+                        </button>
+                        <button class="wb-chip" data-chat-jump="approval" type="button">
+                            Approval card
+                        </button>
+                        <button class="wb-chip" data-chat-jump="user-input" type="button">
+                            User input card
+                        </button>
+                        <button class="wb-chip" data-chat-jump="plan" type="button">
+                            Proposed plan
+                        </button>
+                        <button
+                            class="wb-chip"
+                            data-chat-banner="interrupted"
+                            aria-pressed="false"
+                            type="button">
+                            Interrupted banner
+                        </button>
+                        <button
+                            class="wb-chip"
+                            data-chat-banner="failed-wt"
+                            aria-pressed="false"
+                            type="button">
+                            Failed worktree
+                        </button>
+                    </div>
+
+                    <div class="phone-bezel">
+                        <div class="phone-viewport">
+                            <div class="ios-statusbar" aria-hidden="true">
+                                <span class="ios-time">9:41</span>
+                                <span class="ios-island"></span>
+                                <span class="ios-indicators">
+                                    <svg
+                                        width="16"
+                                        height="11"
+                                        viewBox="0 0 16 11"
+                                        fill="currentColor">
+                                        <rect x="0" y="7" width="2.5" height="4" rx="0.8" />
+                                        <rect x="4" y="5" width="2.5" height="6" rx="0.8" />
+                                        <rect x="8" y="2.5" width="2.5" height="8.5" rx="0.8" />
+                                        <rect x="12" y="0" width="2.5" height="11" rx="0.8" />
+                                    </svg>
+                                    <svg width="22" height="11" viewBox="0 0 22 11" fill="none">
+                                        <rect
+                                            x="0.7"
+                                            y="0.7"
+                                            width="18.6"
+                                            height="9.6"
+                                            rx="2.6"
+                                            stroke="currentColor"
+                                            stroke-width="1.2" />
+                                        <rect
+                                            x="2.6"
+                                            y="2.5"
+                                            width="13.5"
+                                            height="6"
+                                            rx="1.2"
+                                            fill="currentColor" />
+                                        <path
+                                            d="M20.6 3.7V7.3"
+                                            stroke="currentColor"
+                                            stroke-width="1.4"
+                                            stroke-linecap="round" />
+                                    </svg>
+                                </span>
+                            </div>
+
+                            <div class="tf-screen">
+                                <!-- Chat header -->
+                                <header class="chat-header">
+                                    <div class="chat-header-top">
+                                        <button
+                                            type="button"
+                                            class="tf-icon-btn"
+                                            data-jump-screen="home"
+                                            aria-label="Back to Home">
+                                            <svg
+                                                width="20"
+                                                height="20"
+                                                viewBox="0 0 24 24"
+                                                fill="none"
+                                                stroke="currentColor"
+                                                stroke-width="2"
+                                                stroke-linecap="round"
+                                                stroke-linejoin="round">
+                                                <path d="M15 18L9 12L15 6" />
+                                            </svg>
+                                        </button>
+
+                                        <div class="chat-title-block">
+                                            <h3 class="chat-task-title tf-truncate">
+                                                Mobile Companion App
+                                            </h3>
+                                            <div class="chat-branch-row">
+                                                <span class="branch-chip tf-truncate">
+                                                    task/mobile-companion
+                                                </span>
+                                            </div>
+                                        </div>
+
+                                        <button
+                                            type="button"
+                                            class="changes-btn"
+                                            data-jump-screen="git">
+                                            <span>Changes</span>
+                                            <span class="changes-count">5</span>
+                                        </button>
+                                    </div>
+
+                                    <!-- Session switcher pills -->
+                                    <div class="session-strip" role="tablist" aria-label="Sessions">
+                                        <button
+                                            type="button"
+                                            class="session-pill"
+                                            role="tab"
+                                            aria-selected="true"
+                                            data-session-pill="claude">
+                                            <span class="tf-dot tf-dot-working"></span>
+                                            <span>Claude</span>
+                                        </button>
+                                        <button
+                                            type="button"
+                                            class="session-pill"
+                                            role="tab"
+                                            aria-selected="false"
+                                            data-session-pill="codex">
+                                            <span class="tf-dot tf-dot-live"></span>
+                                            <span>Codex</span>
+                                        </button>
+                                        <span
+                                            class="session-pill session-pill-cli"
+                                            title="Desktop CLI terminal session (read-only on mobile)">
+                                            <span class="tf-dot tf-dot-idle"></span>
+                                            <span>Pi</span>
+                                            <span class="session-pill-tag">CLI</span>
+                                        </span>
+                                        <button
+                                            type="button"
+                                            class="session-pill session-add-pill"
+                                            data-jump-screen="new-session"
+                                            aria-label="Start new SDK session">
+                                            +
+                                        </button>
+                                    </div>
+                                </header>
+
+                                <!-- Optional Interrupted Banner -->
+                                <div
+                                    class="chat-banner chat-banner-warning tf-hidden"
+                                    id="chatInterruptedBanner">
+                                    <div
+                                        style="
+                                            font-size: 13px;
+                                            font-weight: 600;
+                                            color: var(--warning);
+                                        ">
+                                        Session paused after desktop restart
+                                    </div>
+                                    <div
+                                        style="font-size: 12px; color: var(--secondary-foreground)">
+                                        Resume restores the original Claude options and thread
+                                        history.
+                                    </div>
+                                    <div class="chat-banner-actions">
+                                        <button
+                                            type="button"
+                                            class="tf-btn tf-btn-accent"
+                                            id="chatResumeBtn">
+                                            Resume session
+                                        </button>
+                                        <button
+                                            type="button"
+                                            class="tf-btn tf-btn-secondary"
+                                            id="chatCloseBannerBtn">
+                                            Close
+                                        </button>
+                                    </div>
+                                </div>
+
+                                <!-- Optional Failed Worktree Banner -->
+                                <div
+                                    class="chat-banner chat-banner-error tf-hidden"
+                                    id="chatFailedWtBanner">
+                                    <div
+                                        style="
+                                            font-size: 13px;
+                                            font-weight: 600;
+                                            color: var(--destructive);
+                                        ">
+                                        Worktree preparation failed
+                                    </div>
+                                    <div
+                                        style="font-size: 12px; color: var(--secondary-foreground)">
+                                        git worktree add timed out after 5 minutes. Switch this task
+                                        to the main checkout to start new sessions.
+                                    </div>
+                                    <div class="chat-banner-actions">
+                                        <button
+                                            type="button"
+                                            class="tf-btn tf-btn-secondary"
+                                            id="chatUseMainBtn">
+                                            Use main checkout
+                                        </button>
+                                    </div>
+                                </div>
+
+                                <!-- Scrollable Timeline -->
+                                <div class="tf-scroll" id="chatScroller">
+                                    <div class="chat-timeline" id="chatTimeline">
+                                        <!-- User message -->
+                                        <div class="msg-user-wrap">
+                                            <div class="msg-user">
+                                                Check why Safari disconnects when switching apps,
+                                                then tighten the reconnect probe before we run
+                                                tests.
+                                            </div>
+                                        </div>
+
+                                        <!-- Collapsed WorkLog group (interactive toggle) -->
+                                        <div class="worklog-box" data-worklog="collapsed">
+                                            <button
+                                                type="button"
+                                                class="worklog-trigger"
+                                                aria-expanded="false">
+                                                <span class="worklog-trigger-left">
+                                                    <span class="tool-glyph tool-glyph-think"
+                                                        >▸</span
+                                                    >
+                                                    <span class="worklog-title"
+                                                        >Worked through 3 steps</span
+                                                    >
+                                                    <span class="worklog-preview tf-truncate"
+                                                        >Read mobile-client.ts</span
+                                                    >
+                                                </span>
+                                                <span class="worklog-toggle-text">Show</span>
+                                            </button>
+                                            <div class="worklog-items tf-hidden">
+                                                <div class="tool-row">
+                                                    <div class="tool-head" style="cursor: default">
+                                                        <span class="tool-head-left">
+                                                            <span class="tool-glyph tool-glyph-ok"
+                                                                >✓</span
+                                                            >
+                                                            <span
+                                                                style="
+                                                                    color: var(--muted-foreground);
+                                                                "
+                                                                >Search</span
+                                                            >
+                                                            <span class="tf-mono tf-truncate"
+                                                                >visibilitychange</span
+                                                            >
+                                                        </span>
+                                                        <span
+                                                            class="tool-head-right"
+                                                            style="color: var(--muted-foreground)"
+                                                            >4 matches</span
+                                                        >
+                                                    </div>
+                                                </div>
+                                                <div class="tool-row">
+                                                    <div class="tool-head" style="cursor: default">
+                                                        <span class="tool-head-left">
+                                                            <span class="tool-glyph tool-glyph-ok"
+                                                                >✓</span
+                                                            >
+                                                            <span
+                                                                style="
+                                                                    color: var(--muted-foreground);
+                                                                "
+                                                                >Read</span
+                                                            >
+                                                            <span class="tf-mono tf-truncate"
+                                                                >packages/mobile/src/lib/mobile-client.ts</span
+                                                            >
+                                                        </span>
+                                                        <span
+                                                            class="tool-head-right tf-mono"
+                                                            style="color: var(--muted-foreground)"
+                                                            >L48-132</span
+                                                        >
+                                                    </div>
+                                                </div>
+                                                <div class="tool-row">
+                                                    <div class="tool-head" style="cursor: default">
+                                                        <span class="tool-head-left">
+                                                            <span class="tool-glyph tool-glyph-ok"
+                                                                >✓</span
+                                                            >
+                                                            <span
+                                                                style="
+                                                                    color: var(--muted-foreground);
+                                                                "
+                                                                >Read</span
+                                                            >
+                                                            <span class="tf-mono tf-truncate"
+                                                                >packages/backend/src/ws/auth.ts</span
+                                                            >
+                                                        </span>
+                                                        <span
+                                                            class="tool-head-right tf-mono"
+                                                            style="color: var(--muted-foreground)"
+                                                            >L110-165</span
+                                                        >
+                                                    </div>
+                                                </div>
+                                            </div>
+                                        </div>
+
+                                        <!-- Streaming Assistant Markdown -->
+                                        <div class="msg-assistant">
+                                            <p>
+                                                iOS Safari suspends timers in background tabs, so
+                                                the socket closes with code
+                                                <code class="msg-inline-code">1006</code> instead of
+                                                surfacing <code class="msg-inline-code">4401</code>
+                                                when a device was revoked while backgrounded.
+                                            </p>
+                                            <p>
+                                                I updated
+                                                <code class="msg-inline-code"
+                                                    >mobile-client.ts</code
+                                                >
+                                                to probe
+                                                <code class="msg-inline-code"
+                                                    >GET /api/mobile/auth/status</code
+                                                >
+                                                on abnormal close before retrying<span
+                                                    class="stream-cursor"
+                                                    aria-hidden="true"></span>
+                                            </p>
+
+                                            <div class="msg-code-block">
+                                                <div class="msg-code-head">
+                                                    <span>ts</span>
+                                                    <button
+                                                        type="button"
+                                                        class="msg-copy-btn"
+                                                        data-copy-code="true">
+                                                        Copy
+                                                    </button>
+                                                </div>
+                                                <pre class="msg-code-pre">
+const res = await fetch("/api/mobile/auth/status", {
+  headers: { Authorization: `Bearer ${token}` },
+});
+if (res.status === 401) return transition("unauthorized");</pre>
+                                            </div>
+                                        </div>
+
+                                        <!-- Expanded WorkLog group with thinking, command_execution, and file_change -->
+                                        <div class="worklog-box" data-worklog="expanded">
+                                            <button
+                                                type="button"
+                                                class="worklog-trigger"
+                                                aria-expanded="true">
+                                                <span class="worklog-trigger-left">
+                                                    <span class="tf-dot tf-dot-working"></span>
+                                                    <span class="worklog-title"
+                                                        >Working, 3 steps</span
+                                                    >
+                                                    <span class="worklog-preview tf-truncate"
+                                                        >Edited mobile-client.ts</span
+                                                    >
+                                                </span>
+                                                <span class="worklog-toggle-text">Hide</span>
+                                            </button>
+
+                                            <div class="worklog-items">
+                                                <!-- Reasoning row -->
+                                                <div class="tool-row" data-tool-toggle>
+                                                    <button
+                                                        type="button"
+                                                        class="tool-head"
+                                                        aria-expanded="true">
+                                                        <span class="tool-head-left">
+                                                            <span
+                                                                class="tool-glyph tool-glyph-think"
+                                                                >◦</span
+                                                            >
+                                                            <span
+                                                                style="
+                                                                    color: var(--muted-foreground);
+                                                                    font-style: italic;
+                                                                "
+                                                                >Thought process</span
+                                                            >
+                                                        </span>
+                                                        <span
+                                                            class="tool-head-right"
+                                                            style="color: var(--muted-foreground)"
+                                                            >▾</span
+                                                        >
+                                                    </button>
+                                                    <div class="tool-detail">
+                                                        <p class="tool-thought-text">
+                                                            Keep 5xx and offline errors in
+                                                            reconnecting state so brief elevator
+                                                            dropouts never wipe the paired bearer
+                                                            token.
+                                                        </p>
+                                                    </div>
+                                                </div>
+
+                                                <!-- command_execution card -->
+                                                <div class="tool-row" data-tool-toggle>
+                                                    <button
+                                                        type="button"
+                                                        class="tool-head"
+                                                        aria-expanded="true">
+                                                        <span class="tool-head-left">
+                                                            <span class="tool-glyph tool-glyph-ok"
+                                                                >✓</span
+                                                            >
+                                                            <span class="tf-mono tf-truncate"
+                                                                >$ bun test
+                                                                mobile-client.test.ts</span
+                                                            >
+                                                        </span>
+                                                        <span class="tool-head-right">
+                                                            <span class="exit-pill">exit 0</span>
+                                                            <span
+                                                                style="
+                                                                    color: var(--muted-foreground);
+                                                                "
+                                                                >▾</span
+                                                            >
+                                                        </span>
+                                                    </button>
+                                                    <div class="tool-detail">
+                                                        <pre class="tool-terminal">
+✓ handles 4401 close immediately (4ms)
+✓ probes /api/mobile/auth/status on 1006 (9ms)
+✓ keeps token on 503 network outage (6ms)
+ 3 pass, 0 fail [21ms]</pre>
+                                                    </div>
+                                                </div>
+
+                                                <!-- file_change card -->
+                                                <div class="tool-row" data-tool-toggle>
+                                                    <button
+                                                        type="button"
+                                                        class="tool-head"
+                                                        aria-expanded="true">
+                                                        <span class="tool-head-left">
+                                                            <span class="tool-glyph tool-glyph-ok"
+                                                                >✓</span
+                                                            >
+                                                            <span
+                                                                style="
+                                                                    color: var(--muted-foreground);
+                                                                "
+                                                                >Edited</span
+                                                            >
+                                                            <span class="tf-mono tf-truncate"
+                                                                >src/lib/mobile-client.ts</span
+                                                            >
+                                                        </span>
+                                                        <span class="tool-head-right">
+                                                            <span class="diff-stat">
+                                                                <span class="diff-add">+14</span>
+                                                                <span class="diff-del">-3</span>
+                                                            </span>
+                                                            <span
+                                                                style="
+                                                                    color: var(--muted-foreground);
+                                                                "
+                                                                >▾</span
+                                                            >
+                                                        </span>
+                                                    </button>
+                                                    <div class="tool-detail">
+                                                        <div
+                                                            class="diff-box"
+                                                            id="chatFileChangeDiff"></div>
+                                                    </div>
+                                                </div>
+                                            </div>
+                                        </div>
+
+                                        <!-- Pending Approval Card -->
+                                        <section
+                                            class="decision-card decision-card-approval"
+                                            id="chatApprovalCard"
+                                            aria-label="Command approval">
+                                            <div class="decision-card-head">
+                                                <span class="decision-badge decision-badge-warning"
+                                                    >Command approval</span
+                                                >
+                                                <button
+                                                    type="button"
+                                                    class="decision-link-btn"
+                                                    id="approvalReasonToggle">
+                                                    Add deny reason
+                                                </button>
+                                            </div>
+                                            <h4 class="decision-title">
+                                                Run mobile build and typecheck
+                                            </h4>
+
+                                            <pre class="decision-cmd">
+bun run build:mobile && bun run --filter @taskflow/mobile typecheck</pre>
+
+                                            <div class="tf-hidden" id="approvalReasonWrap">
+                                                <input
+                                                    type="text"
+                                                    class="tf-input"
+                                                    id="approvalReasonInput"
+                                                    placeholder="Optional reason when denying"
+                                                    aria-label="Deny reason" />
+                                            </div>
+
+                                            <div class="decision-actions" id="approvalActions">
+                                                <button
+                                                    type="button"
+                                                    class="tf-btn tf-btn-accent"
+                                                    data-approve-decision="Allowed once">
+                                                    Allow once
+                                                </button>
+                                                <button
+                                                    type="button"
+                                                    class="tf-btn tf-btn-secondary"
+                                                    data-approve-decision="Denied">
+                                                    Deny
+                                                </button>
+                                                <button
+                                                    type="button"
+                                                    class="tf-btn tf-btn-secondary decision-more-btn"
+                                                    id="approvalMoreBtn"
+                                                    aria-expanded="false"
+                                                    aria-label="More approval options">
+                                                    •••
+                                                </button>
+                                                <div
+                                                    class="decision-popover tf-hidden"
+                                                    id="approvalPopover"
+                                                    role="menu">
+                                                    <button
+                                                        type="button"
+                                                        class="decision-popover-item"
+                                                        role="menuitem"
+                                                        data-approve-decision="Allowed for session">
+                                                        Allow for session
+                                                    </button>
+                                                    <button
+                                                        type="button"
+                                                        class="decision-popover-item"
+                                                        role="menuitem"
+                                                        data-approve-decision="Always allowed">
+                                                        Always allow
+                                                    </button>
+                                                </div>
+                                            </div>
+
+                                            <div
+                                                class="decision-resolved tf-hidden"
+                                                id="approvalResolved">
+                                                <span id="approvalResolvedText">Allowed once</span>
+                                                <button
+                                                    type="button"
+                                                    class="decision-link-btn"
+                                                    id="approvalResetBtn">
+                                                    Reset preview
+                                                </button>
+                                            </div>
+                                        </section>
+
+                                        <!-- Pending User Input Card -->
+                                        <form
+                                            class="decision-card decision-card-input"
+                                            id="chatUserInputCard"
+                                            aria-label="Agent input request">
+                                            <div class="decision-card-head">
+                                                <span class="decision-badge decision-badge-accent"
+                                                    >Input requested</span
+                                                >
+                                                <span
+                                                    style="
+                                                        font-size: 11.5px;
+                                                        color: var(--muted-foreground);
+                                                    "
+                                                    >1 question</span
+                                                >
+                                            </div>
+
+                                            <p class="input-question-text">
+                                                Which surface tone should be the default on iPhone?
+                                            </p>
+
+                                            <div class="input-options" id="userInputOptions">
+                                                <button
+                                                    type="button"
+                                                    class="input-opt-btn"
+                                                    aria-pressed="true"
+                                                    data-input-opt="OLED Slate">
+                                                    <span class="input-opt-radio">●</span>
+                                                    <span>
+                                                        <span class="input-opt-label"
+                                                            >OLED Slate</span
+                                                        >
+                                                        <span class="input-opt-desc"
+                                                            >Deeper #141521 canvas with high
+                                                            contrast metadata</span
+                                                        >
+                                                    </span>
+                                                </button>
+                                                <button
+                                                    type="button"
+                                                    class="input-opt-btn"
+                                                    aria-pressed="false"
+                                                    data-input-opt="Taskflow Mocha">
+                                                    <span class="input-opt-radio"></span>
+                                                    <span>
+                                                        <span class="input-opt-label"
+                                                            >Taskflow Mocha</span
+                                                        >
+                                                        <span class="input-opt-desc"
+                                                            >Match desktop #1e1e2e surface
+                                                            directly</span
+                                                        >
+                                                    </span>
+                                                </button>
+                                            </div>
+
+                                            <input
+                                                type="text"
+                                                class="tf-input"
+                                                id="userInputCustom"
+                                                placeholder="Or type a custom answer"
+                                                aria-label="Custom answer" />
+
+                                            <div
+                                                style="display: flex; justify-content: flex-end"
+                                                id="userInputSubmitWrap">
+                                                <button type="submit" class="tf-btn tf-btn-accent">
+                                                    Submit
+                                                </button>
+                                            </div>
+
+                                            <div
+                                                class="decision-resolved tf-hidden"
+                                                id="userInputResolved">
+                                                <span id="userInputResolvedText">Submitted</span>
+                                                <button
+                                                    type="button"
+                                                    class="decision-link-btn"
+                                                    id="userInputResetBtn">
+                                                    Reset preview
+                                                </button>
+                                            </div>
+                                        </form>
+
+                                        <!-- Proposed Plan Card -->
+                                        <section
+                                            class="decision-card"
+                                            id="chatPlanCard"
+                                            aria-label="Proposed plan">
+                                            <div class="decision-card-head">
+                                                <div
+                                                    style="
+                                                        display: flex;
+                                                        align-items: center;
+                                                        gap: 7px;
+                                                        min-width: 0;
+                                                    ">
+                                                    <span
+                                                        class="decision-badge decision-badge-neutral"
+                                                        id="planStatusBadge"
+                                                        >Plan</span
+                                                    >
+                                                    <h4 class="decision-title tf-truncate">
+                                                        PWA packaging rollout
+                                                    </h4>
+                                                </div>
+                                                <button
+                                                    type="button"
+                                                    class="msg-copy-btn"
+                                                    id="planCopyBtn">
+                                                    Copy
+                                                </button>
+                                            </div>
+
+                                            <div class="plan-body is-collapsed" id="planBody">
+                                                <ol>
+                                                    <li>
+                                                        Scaffold
+                                                        <code class="msg-inline-code"
+                                                            >packages/mobile</code
+                                                        >
+                                                        with Vite
+                                                        <code class="msg-inline-code"
+                                                            >base: "/mobile/"</code
+                                                        >
+                                                        and Tailwind v4 tokens.
+                                                    </li>
+                                                    <li>
+                                                        Copy
+                                                        <code class="msg-inline-code"
+                                                            >THIRD_PARTY_LICENSES.md</code
+                                                        >
+                                                        to
+                                                        <code class="msg-inline-code"
+                                                            >dist/THIRD_PARTY_LICENSES.txt</code
+                                                        >
+                                                        on every build.
+                                                    </li>
+                                                    <li>
+                                                        Wire
+                                                        <code class="msg-inline-code"
+                                                            >build:mobile</code
+                                                        >
+                                                        into root and Electron packaging scripts,
+                                                        then verify packaged launch.
+                                                    </li>
+                                                </ol>
+                                                <div class="plan-fade" id="planFade"></div>
+                                            </div>
+
+                                            <div>
+                                                <button
+                                                    type="button"
+                                                    class="msg-copy-btn"
+                                                    id="planExpandBtn">
+                                                    Expand plan
+                                                </button>
+                                            </div>
+
+                                            <div class="tf-hidden" id="planFeedbackWrap">
+                                                <textarea
+                                                    class="tf-textarea"
+                                                    rows="2"
+                                                    id="planFeedbackInput"
+                                                    placeholder="Describe changes to this plan"
+                                                    aria-label="Plan feedback"></textarea>
+                                                <div
+                                                    style="
+                                                        display: flex;
+                                                        justify-content: flex-end;
+                                                        gap: 8px;
+                                                        margin-top: 8px;
+                                                    ">
+                                                    <button
+                                                        type="button"
+                                                        class="tf-btn tf-btn-secondary"
+                                                        id="planCancelFeedbackBtn">
+                                                        Cancel
+                                                    </button>
+                                                    <button
+                                                        type="button"
+                                                        class="tf-btn tf-btn-destructive"
+                                                        id="planSendFeedbackBtn">
+                                                        Send feedback
+                                                    </button>
+                                                </div>
+                                            </div>
+
+                                            <div class="decision-actions" id="planActions">
+                                                <button
+                                                    type="button"
+                                                    class="tf-btn tf-btn-accent"
+                                                    id="planApproveBtn">
+                                                    Approve &amp; implement
+                                                </button>
+                                                <button
+                                                    type="button"
+                                                    class="tf-btn tf-btn-secondary"
+                                                    id="planRejectBtn">
+                                                    Request changes
+                                                </button>
+                                            </div>
+                                        </section>
+                                    </div>
+
+                                    <!-- Secondary session timeline (Codex) -->
+                                    <div class="chat-timeline tf-hidden" id="chatTimelineCodex">
+                                        <div class="msg-user-wrap">
+                                            <div class="msg-user">
+                                                Run the backend mobile auth tests and verify 4401
+                                                revocation closes active WebSockets.
+                                            </div>
+                                        </div>
+
+                                        <div class="worklog-box" data-worklog="codex">
+                                            <button
+                                                type="button"
+                                                class="worklog-trigger"
+                                                aria-expanded="true">
+                                                <span class="worklog-trigger-left">
+                                                    <span class="tool-glyph tool-glyph-ok">✓</span>
+                                                    <span class="worklog-title"
+                                                        >Worked through 2 steps</span
+                                                    >
+                                                    <span class="worklog-preview tf-truncate"
+                                                        >bun test mobile-auth.test.ts</span
+                                                    >
+                                                </span>
+                                                <span class="worklog-toggle-text">Hide</span>
+                                            </button>
+                                            <div class="worklog-items">
+                                                <div class="tool-row" data-tool-toggle>
+                                                    <button
+                                                        type="button"
+                                                        class="tool-head"
+                                                        aria-expanded="true">
+                                                        <span class="tool-head-left">
+                                                            <span class="tool-glyph tool-glyph-ok"
+                                                                >✓</span
+                                                            >
+                                                            <span class="tf-mono tf-truncate"
+                                                                >$ bun test
+                                                                mobile-auth.test.ts</span
+                                                            >
+                                                        </span>
+                                                        <span class="tool-head-right">
+                                                            <span class="exit-pill">exit 0</span>
+                                                            <span
+                                                                style="
+                                                                    color: var(--muted-foreground);
+                                                                "
+                                                                >▾</span
+                                                            >
+                                                        </span>
+                                                    </button>
+                                                    <div class="tool-detail">
+                                                        <pre class="tool-terminal">
+✓ exchanges single-use pairing code (5ms)
+✓ revokes live mobile socket with 4401 (8ms)
+✓ rejects cross-origin WS upgrade (3ms)
+ 14 pass, 0 fail [38ms]</pre>
+                                                    </div>
+                                                </div>
+                                            </div>
+                                        </div>
+
+                                        <div class="msg-assistant">
+                                            <p>
+                                                All 14 tests in
+                                                <code class="msg-inline-code"
+                                                    >mobile-auth.test.ts</code
+                                                >
+                                                passed. Revoking a paired device immediately drops
+                                                its WebSocket with close code
+                                                <code class="msg-inline-code">4401</code> and blocks
+                                                subsequent Bearer requests.
+                                            </p>
+                                        </div>
+                                    </div>
+                                </div>
+
+                                <!-- Sticky Safe-Area Composer -->
+                                <div class="chat-composer">
+                                    <div class="composer-config-bar">
+                                        <select
+                                            class="composer-select"
+                                            id="chatComposerModel"
+                                            aria-label="Model">
+                                            <option value="claude-opus-4-6" selected>
+                                                Opus 4.6
+                                            </option>
+                                            <option value="claude-sonnet-4-6">Sonnet 4.6</option>
+                                        </select>
+                                        <select
+                                            class="composer-select"
+                                            id="chatComposerEffort"
+                                            aria-label="Effort">
+                                            <option value="high" selected>High effort</option>
+                                            <option value="medium">Medium effort</option>
+                                            <option value="low">Low effort</option>
+                                        </select>
+                                        <select
+                                            class="composer-select"
+                                            id="chatComposerPerm"
+                                            aria-label="Permission mode">
+                                            <option value="default" selected>Ask edits</option>
+                                            <option value="acceptEdits">Accept edits</option>
+                                            <option value="plan">Plan mode</option>
+                                        </select>
+                                    </div>
+
+                                    <div class="composer-input-row">
+                                        <textarea
+                                            id="chatComposerInput"
+                                            class="tf-textarea"
+                                            rows="1"
+                                            placeholder="Message Claude..."
+                                            aria-label="Prompt input"></textarea>
+                                        <button
+                                            type="button"
+                                            class="tf-btn tf-btn-warning composer-stop-btn"
+                                            id="chatInterruptBtn"
+                                            data-stop-stage="idle">
+                                            Interrupt
+                                        </button>
+                                        <button
+                                            type="button"
+                                            class="tf-btn tf-btn-accent composer-send-btn"
+                                            id="chatSendBtn">
+                                            Send
+                                        </button>
+                                    </div>
+                                </div>
+                            </div>
+                            <div class="ios-home-indicator" aria-hidden="true"></div>
+                        </div>
+                    </div>
+                </section>
+
+                <!-- =========================================================
+                     SCREEN 4: NEW SESSION BOTTOM SHEET
+                     ========================================================= -->
+                <section class="wb-stage" data-screen="new-session">
+                    <div class="wb-stage-header">
+                        <div>
+                            <h2 class="wb-stage-name">New session sheet</h2>
+                            <p class="wb-stage-hint">
+                                5 SDK agents with live model, effort, permission, and account
+                                options
+                            </p>
+                        </div>
+                        <button class="wb-focus-btn" data-focus="new-session" type="button">
+                            Focus
+                        </button>
+                    </div>
+                    <div class="wb-stage-actions">
+                        <button
+                            class="wb-chip"
+                            data-ns-wt="ready"
+                            aria-pressed="true"
+                            type="button">
+                            Worktree ready
+                        </button>
+                        <button
+                            class="wb-chip"
+                            data-ns-wt="pending"
+                            aria-pressed="false"
+                            type="button">
+                            Worktree preparing (disabled)
+                        </button>
+                    </div>
+
+                    <div class="phone-bezel">
+                        <div class="phone-viewport">
+                            <div class="ios-statusbar" aria-hidden="true">
+                                <span class="ios-time">9:41</span>
+                                <span class="ios-island"></span>
+                                <span class="ios-indicators">
+                                    <svg
+                                        width="16"
+                                        height="11"
+                                        viewBox="0 0 16 11"
+                                        fill="currentColor">
+                                        <rect x="0" y="7" width="2.5" height="4" rx="0.8" />
+                                        <rect x="4" y="5" width="2.5" height="6" rx="0.8" />
+                                        <rect x="8" y="2.5" width="2.5" height="8.5" rx="0.8" />
+                                        <rect x="12" y="0" width="2.5" height="11" rx="0.8" />
+                                    </svg>
+                                    <svg width="22" height="11" viewBox="0 0 22 11" fill="none">
+                                        <rect
+                                            x="0.7"
+                                            y="0.7"
+                                            width="18.6"
+                                            height="9.6"
+                                            rx="2.6"
+                                            stroke="currentColor"
+                                            stroke-width="1.2" />
+                                        <rect
+                                            x="2.6"
+                                            y="2.5"
+                                            width="13.5"
+                                            height="6"
+                                            rx="1.2"
+                                            fill="currentColor" />
+                                        <path
+                                            d="M20.6 3.7V7.3"
+                                            stroke="currentColor"
+                                            stroke-width="1.4"
+                                            stroke-linecap="round" />
+                                    </svg>
+                                </span>
+                            </div>
+
+                            <div class="tf-screen">
+                                <!-- Dimmed workspace backdrop -->
+                                <header class="chat-header" style="opacity: 0.45">
+                                    <div class="chat-header-top">
+                                        <div class="chat-title-block">
+                                            <h3 class="chat-task-title">Mobile Companion App</h3>
+                                            <div class="chat-branch-row">
+                                                <span class="branch-chip"
+                                                    >task/mobile-companion</span
+                                                >
+                                            </div>
+                                        </div>
+                                        <span class="changes-btn">Changes 5</span>
+                                    </div>
+                                </header>
+
+                                <div class="sheet-overlay" style="background: rgba(7, 8, 14, 0.62)">
+                                    <div
+                                        class="sheet-surface"
+                                        role="dialog"
+                                        aria-label="New SDK session">
+                                        <div class="sheet-handle-wrap">
+                                            <span class="sheet-handle"></span>
+                                        </div>
+                                        <div class="sheet-header">
+                                            <div>
+                                                <h4 class="sheet-title">New session</h4>
+                                                <p class="sheet-subtitle">
+                                                    task/mobile-companion (SDK mode)
+                                                </p>
+                                            </div>
+                                            <button
+                                                type="button"
+                                                class="tf-icon-btn"
+                                                data-jump-screen="chat"
+                                                aria-label="Close new session sheet">
+                                                ✕
+                                            </button>
+                                        </div>
+
+                                        <div class="sheet-body">
+                                            <div
+                                                class="home-banner-error tf-hidden"
+                                                id="nsPendingBanner">
+                                                <div
+                                                    class="home-banner-error-title"
+                                                    style="color: var(--warning)">
+                                                    Worktree is still being prepared
+                                                </div>
+                                                <div class="home-banner-error-body">
+                                                    Session launch unlocks automatically once git
+                                                    worktree setup completes.
+                                                </div>
+                                            </div>
+
+                                            <div class="form-field">
+                                                <span class="form-label">Agent</span>
+                                                <div class="agent-grid" id="nsAgentGrid">
+                                                    <button
+                                                        type="button"
+                                                        class="agent-card"
+                                                        aria-pressed="true"
+                                                        data-agent="claude">
+                                                        <span class="agent-avatar">Cl</span>
+                                                        <span>
+                                                            <span class="agent-name">Claude</span>
+                                                            <span class="agent-proto"
+                                                                >Agent SDK</span
+                                                            >
+                                                        </span>
+                                                    </button>
+                                                    <button
+                                                        type="button"
+                                                        class="agent-card"
+                                                        aria-pressed="false"
+                                                        data-agent="codex">
+                                                        <span class="agent-avatar">Cx</span>
+                                                        <span>
+                                                            <span class="agent-name">Codex</span>
+                                                            <span class="agent-proto"
+                                                                >app-server</span
+                                                            >
+                                                        </span>
+                                                    </button>
+                                                    <button
+                                                        type="button"
+                                                        class="agent-card"
+                                                        aria-pressed="false"
+                                                        data-agent="opencode">
+                                                        <span class="agent-avatar">Oc</span>
+                                                        <span>
+                                                            <span class="agent-name">OpenCode</span>
+                                                            <span class="agent-proto">ACP v1</span>
+                                                        </span>
+                                                    </button>
+                                                    <button
+                                                        type="button"
+                                                        class="agent-card"
+                                                        aria-pressed="false"
+                                                        data-agent="kimi">
+                                                        <span class="agent-avatar">Km</span>
+                                                        <span>
+                                                            <span class="agent-name">Kimi</span>
+                                                            <span class="agent-proto">ACP v1</span>
+                                                        </span>
+                                                    </button>
+                                                    <button
+                                                        type="button"
+                                                        class="agent-card"
+                                                        aria-pressed="false"
+                                                        data-agent="antigravity"
+                                                        style="grid-column: span 2">
+                                                        <span class="agent-avatar">Ag</span>
+                                                        <span>
+                                                            <span class="agent-name"
+                                                                >Antigravity</span
+                                                            >
+                                                            <span class="agent-proto"
+                                                                >ACP v2 (Neon / Gemini)</span
+                                                            >
+                                                        </span>
+                                                    </button>
+                                                </div>
+                                            </div>
+
+                                            <div class="form-field">
+                                                <label class="form-label" for="nsModel"
+                                                    >Model</label
+                                                >
+                                                <select id="nsModel" class="tf-select"></select>
+                                            </div>
+
+                                            <div class="form-field">
+                                                <span class="form-label">Effort / thinking</span>
+                                                <div class="effort-pills" id="nsEffortPills">
+                                                    <button
+                                                        type="button"
+                                                        class="effort-pill"
+                                                        aria-pressed="false"
+                                                        data-effort="low">
+                                                        Low
+                                                    </button>
+                                                    <button
+                                                        type="button"
+                                                        class="effort-pill"
+                                                        aria-pressed="false"
+                                                        data-effort="medium">
+                                                        Medium
+                                                    </button>
+                                                    <button
+                                                        type="button"
+                                                        class="effort-pill"
+                                                        aria-pressed="true"
+                                                        data-effort="high">
+                                                        High
+                                                    </button>
+                                                </div>
+                                            </div>
+
+                                            <div class="form-field">
+                                                <label class="form-label" for="nsPermission"
+                                                    >Permission mode</label
+                                                >
+                                                <select
+                                                    id="nsPermission"
+                                                    class="tf-select"></select>
+                                            </div>
+
+                                            <div class="form-field" id="nsAccountWrap">
+                                                <label class="form-label" for="nsAccount"
+                                                    >Account</label
+                                                >
+                                                <select id="nsAccount" class="tf-select"></select>
+                                            </div>
+                                        </div>
+
+                                        <div class="sheet-footer">
+                                            <div
+                                                class="git-toast tf-hidden"
+                                                id="nsLaunchToast"></div>
+                                            <button
+                                                type="button"
+                                                class="tf-btn tf-btn-accent"
+                                                style="width: 100%"
+                                                id="nsStartBtn">
+                                                Start Claude session
+                                            </button>
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
+                            <div class="ios-home-indicator" aria-hidden="true"></div>
+                        </div>
+                    </div>
+                </section>
+
+                <!-- =========================================================
+                     SCREEN 5: MOBILE GIT SHEET
+                     ========================================================= -->
+                <section class="wb-stage" data-screen="git">
+                    <div class="wb-stage-header">
+                        <div>
+                            <h2 class="wb-stage-name">Mobile Git sheet</h2>
+                            <p class="wb-stage-hint">
+                                Stage/unstage toggles, unified diff viewer, Commit staged &amp; Push
+                            </p>
+                        </div>
+                        <button class="wb-focus-btn" data-focus="git" type="button">Focus</button>
+                    </div>
+                    <div class="wb-stage-actions">
+                        <button
+                            class="wb-chip"
+                            data-git-tab="files"
+                            aria-pressed="true"
+                            type="button">
+                            Changed files
+                        </button>
+                        <button
+                            class="wb-chip"
+                            data-git-tab="diff"
+                            aria-pressed="false"
+                            type="button">
+                            Unified diff
+                        </button>
+                        <button
+                            class="wb-chip"
+                            data-git-tab="binary"
+                            aria-pressed="false"
+                            type="button">
+                            Binary / large state
+                        </button>
+                    </div>
+
+                    <div class="phone-bezel">
+                        <div class="phone-viewport">
+                            <div class="ios-statusbar" aria-hidden="true">
+                                <span class="ios-time">9:41</span>
+                                <span class="ios-island"></span>
+                                <span class="ios-indicators">
+                                    <svg
+                                        width="16"
+                                        height="11"
+                                        viewBox="0 0 16 11"
+                                        fill="currentColor">
+                                        <rect x="0" y="7" width="2.5" height="4" rx="0.8" />
+                                        <rect x="4" y="5" width="2.5" height="6" rx="0.8" />
+                                        <rect x="8" y="2.5" width="2.5" height="8.5" rx="0.8" />
+                                        <rect x="12" y="0" width="2.5" height="11" rx="0.8" />
+                                    </svg>
+                                    <svg width="22" height="11" viewBox="0 0 22 11" fill="none">
+                                        <rect
+                                            x="0.7"
+                                            y="0.7"
+                                            width="18.6"
+                                            height="9.6"
+                                            rx="2.6"
+                                            stroke="currentColor"
+                                            stroke-width="1.2" />
+                                        <rect
+                                            x="2.6"
+                                            y="2.5"
+                                            width="13.5"
+                                            height="6"
+                                            rx="1.2"
+                                            fill="currentColor" />
+                                        <path
+                                            d="M20.6 3.7V7.3"
+                                            stroke="currentColor"
+                                            stroke-width="1.4"
+                                            stroke-linecap="round" />
+                                    </svg>
+                                </span>
+                            </div>
+
+                            <div class="tf-screen">
+                                <div class="sheet-overlay" style="background: rgba(7, 8, 14, 0.55)">
+                                    <div
+                                        class="sheet-surface sheet-surface-full"
+                                        role="dialog"
+                                        aria-label="Git changes">
+                                        <div class="sheet-handle-wrap">
+                                            <span class="sheet-handle"></span>
+                                        </div>
+
+                                        <div class="sheet-header">
+                                            <div style="min-width: 0">
+                                                <h4 class="sheet-title">Changes</h4>
+                                                <p class="sheet-subtitle tf-truncate">
+                                                    task/mobile-companion (+148 -31)
+                                                </p>
+                                            </div>
+                                            <button
+                                                type="button"
+                                                class="tf-icon-btn"
+                                                data-jump-screen="chat"
+                                                aria-label="Close Git sheet">
+                                                ✕
+                                            </button>
+                                        </div>
+
+                                        <div class="git-tabs" role="tablist">
+                                            <button
+                                                type="button"
+                                                class="git-tab"
+                                                role="tab"
+                                                aria-selected="true"
+                                                id="gitFilesTab">
+                                                Files (5)
+                                            </button>
+                                            <button
+                                                type="button"
+                                                class="git-tab"
+                                                role="tab"
+                                                aria-selected="false"
+                                                id="gitDiffTab">
+                                                Diff preview
+                                            </button>
+                                        </div>
+
+                                        <!-- Files Panel -->
+                                        <div class="sheet-body" id="gitFilesPanel">
+                                            <div>
+                                                <div class="git-section-head">
+                                                    <span>Staged</span>
+                                                    <span class="tf-tabular" id="gitStagedCount"
+                                                        >2</span
+                                                    >
+                                                </div>
+                                                <div class="git-file-list" id="gitStagedList"></div>
+                                            </div>
+
+                                            <div>
+                                                <div class="git-section-head">
+                                                    <span>Unstaged</span>
+                                                    <span class="tf-tabular" id="gitUnstagedCount"
+                                                        >2</span
+                                                    >
+                                                </div>
+                                                <div
+                                                    class="git-file-list"
+                                                    id="gitUnstagedList"></div>
+                                            </div>
+
+                                            <div>
+                                                <div class="git-section-head">
+                                                    <span>Untracked</span>
+                                                    <span class="tf-tabular" id="gitUntrackedCount"
+                                                        >1</span
+                                                    >
+                                                </div>
+                                                <div
+                                                    class="git-file-list"
+                                                    id="gitUntrackedList"></div>
+                                            </div>
+                                        </div>
+
+                                        <!-- Diff Panel -->
+                                        <div class="sheet-body tf-hidden" id="gitDiffPanel">
+                                            <div class="git-diff-bar">
+                                                <span
+                                                    class="tf-mono tf-truncate"
+                                                    style="font-size: 12px"
+                                                    id="gitDiffFilePath"
+                                                    >packages/mobile/src/lib/mobile-client.ts</span
+                                                >
+                                                <span class="diff-stat" id="gitDiffStat">
+                                                    <span class="diff-add">+42</span>
+                                                    <span class="diff-del">-11</span>
+                                                </span>
+                                            </div>
+                                            <div class="diff-box" id="gitDiffContent"></div>
+                                        </div>
+
+                                        <!-- Commit & Push Footer -->
+                                        <div class="sheet-footer">
+                                            <div class="git-toast tf-hidden" id="gitToast"></div>
+
+                                            <input
+                                                type="text"
+                                                class="tf-input"
+                                                id="gitCommitMessage"
+                                                placeholder="Commit message"
+                                                value="fix(mobile): probe auth status on 1006 close"
+                                                aria-label="Commit message" />
+
+                                            <button
+                                                type="button"
+                                                class="toggle-row"
+                                                style="padding: 8px 11px"
+                                                id="gitStageAllToggle">
+                                                <span class="toggle-copy">
+                                                    <span
+                                                        class="toggle-title"
+                                                        style="font-size: 12.5px"
+                                                        >Stage all changes</span
+                                                    >
+                                                    <span
+                                                        class="toggle-desc"
+                                                        style="font-size: 11px"
+                                                        >Commits only staged files when off</span
+                                                    >
+                                                </span>
+                                                <span
+                                                    class="ios-switch"
+                                                    role="switch"
+                                                    aria-checked="false"
+                                                    id="gitStageAllSwitch"></span>
+                                            </button>
+
+                                            <div class="git-commit-row">
+                                                <button
+                                                    type="button"
+                                                    class="tf-btn tf-btn-accent"
+                                                    id="gitCommitBtn">
+                                                    Commit staged (2)
+                                                </button>
+                                                <button
+                                                    type="button"
+                                                    class="tf-btn tf-btn-secondary"
+                                                    id="gitPushBtn">
+                                                    Push ↑2
+                                                </button>
+                                            </div>
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
+                            <div class="ios-home-indicator" aria-hidden="true"></div>
+                        </div>
+                    </div>
+                </section>
+
+                <!-- Contextual design notes shown in Focus view -->
+                <aside class="wb-notes" id="wbNotes" aria-label="Design notes">
+                    <h3>Design notes</h3>
+                    <p>
+                        Every interactive control uses 44 px minimum touch targets and 16 px input
+                        font sizes so iOS Safari never auto-zooms. Semantic colors map 1:1 to
+                        <code>@theme inline</code> tokens in <code>@taskflow/session-ui</code>.
+                    </p>
+                    <ul>
+                        <li>
+                            <strong>Canvas vs cards:</strong> assistant prose sits directly on the
+                            canvas for full 390 px width; only decision cards (approvals, input,
+                            plans) and WorkLog boxes carry surface borders.
+                        </li>
+                        <li>
+                            <strong>Two surface presets:</strong> switch between
+                            <em>OLED Slate</em> (deeper mobile contrast) and
+                            <em>Taskflow Mocha</em> (desktop palette) in the top bar.
+                        </li>
+                        <li>
+                            <strong>Interactive preview:</strong> expand WorkLog groups, approve or
+                            deny commands, stage/unstage Git files, and switch all 5 SDK agents.
+                        </li>
+                    </ul>
+                    <div class="wb-swatch-row">
+                        <div class="wb-swatch">
+                            <i style="background: var(--background)"></i>
+                            <span>bg</span>
+                        </div>
+                        <div class="wb-swatch">
+                            <i style="background: var(--card)"></i>
+                            <span>card</span>
+                        </div>
+                        <div class="wb-swatch">
+                            <i style="background: var(--accent)"></i>
+                            <span>accent</span>
+                        </div>
+                        <div class="wb-swatch">
+                            <i style="background: var(--success)"></i>
+                            <span>ok</span>
+                        </div>
+                        <div class="wb-swatch">
+                            <i style="background: var(--warning)"></i>
+                            <span>warn</span>
+                        </div>
+                        <div class="wb-swatch">
+                            <i style="background: var(--destructive)"></i>
+                            <span>err</span>
+                        </div>
+                    </div>
+                </aside>
+            </div>
+        </main>
+
+        <script src="./app.js"></script>
+    </body>
+</html>
