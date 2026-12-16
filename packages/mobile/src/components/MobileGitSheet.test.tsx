@@ -555,4 +555,89 @@ describe("MobileGitSheet", () => {
             ).toContain("File contents changed externally");
         });
     }
+
+    test("staging from the sheet itself never trips the external-edit preflight", async () => {
+        let stagedAll = false;
+        const sent: Array<{ type: string; payload: unknown }> = [];
+        const transport: SdkTransport = {
+            async sendRequest<TRes>(type: string, payload: unknown): Promise<TRes> {
+                sent.push({ type, payload });
+                if (type === MSG.GIT_STATUS) {
+                    const file = { path: "src/index.ts", status: "modified" as const };
+                    return {
+                        status: {
+                            branch: "task/mobile",
+                            stagedFiles: [{ ...file, staged: true }],
+                            unstagedFiles: stagedAll ? [] : [{ ...file, staged: false }],
+                            ahead: 0,
+                            behind: 0,
+                        },
+                    } as TRes;
+                }
+                if (type === MSG.GIT_STAGE) {
+                    stagedAll = true;
+                    return {} as TRes;
+                }
+                if (type === MSG.GIT_DIFF_FILE) {
+                    return {
+                        staged: stagedAll ? "@@ -1 +1 @@\n+all-of-it" : "@@ -1 +1 @@\n+part",
+                        unstaged: stagedAll ? null : "@@ -1 +1 @@\n+rest",
+                    } as TRes;
+                }
+                if (type === MSG.GIT_DIFF_FILE_CONTENT) {
+                    return { staged: { original: "a", modified: "b" }, unstaged: null } as TRes;
+                }
+                if (type === MSG.GIT_COMMIT) {
+                    return { hash: "abcdef1234" } as TRes;
+                }
+                return {} as TRes;
+            },
+            subscribeEvents: () => () => {},
+        };
+
+        const container = document.createElement("div");
+        document.body.appendChild(container);
+        const root = createRoot(container);
+        cleanups.push(() => act(() => root.unmount()));
+        await act(async () => {
+            root.render(
+                <MobileGitSheet
+                    open
+                    onClose={() => {}}
+                    transport={transport}
+                    repoPath="/repo/wt"
+                />,
+            );
+            await flush();
+        });
+
+        const button = (match: (text: string) => boolean) => {
+            const found = [...container.querySelectorAll("button")].find((b) =>
+                match(b.textContent?.trim() ?? ""),
+            );
+            if (!found) throw new Error("Expected button");
+            return found;
+        };
+        await act(async () => {
+            button((t) => t.includes("src/index.ts")).click();
+            await flush();
+        });
+        act(() => button((t) => t === "Files").click());
+        await act(async () => {
+            button((t) => t === "Stage all").click();
+            await flush();
+        });
+
+        const msgInput = container.querySelector<HTMLTextAreaElement>(
+            'textarea[aria-label="Commit message"]',
+        );
+        if (!msgInput) throw new Error("Expected commit message");
+        act(() => setTextareaValue(msgInput, "Commit everything"));
+        await act(async () => {
+            button((t) => t.includes("Commit Staged")).click();
+            await flush();
+        });
+
+        expect(sent.filter((c) => c.type === MSG.GIT_COMMIT)).toHaveLength(1);
+    });
 });

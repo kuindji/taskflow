@@ -1,17 +1,13 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { MSG, type Task } from "@taskflow/shared";
-import { useSdkSessionStore, type SdkTransport } from "@taskflow/session-ui";
+import { useSdkSessionStore } from "@taskflow/session-ui";
 import {
     extractPairCodeFromHash,
     MobileClient,
     type MobileConnectionStatus,
 } from "./lib/mobile-client";
 import { useMobileStore } from "./store/mobile-store";
-import {
-    MOBILE_BACKEND_ID,
-    forgetExitedSdkSession,
-    pruneSdkSessions,
-} from "./lib/sdk-session-cache";
+import { MOBILE_BACKEND_ID, forgetExitedSdkSession } from "./lib/sdk-session-cache";
 import { PairScreen } from "./screens/PairScreen";
 import { HomeScreen } from "./screens/HomeScreen";
 import { WorkspaceScreen } from "./screens/WorkspaceScreen";
@@ -45,13 +41,6 @@ function routeToPath(route: MobileRoute): string {
 
 export interface AppProps {
     client?: MobileClient;
-}
-
-/** Loads tasks and projects, then drops cached transcripts of sessions that went away. */
-async function loadAndPrune(transport: SdkTransport): Promise<void> {
-    await useMobileStore.getState().loadInitialData(transport);
-    const { initialLoaded, loadError, tasks, projects } = useMobileStore.getState();
-    if (initialLoaded && !loadError) pruneSdkSessions(tasks, projects);
 }
 
 export function App({ client: injectedClient }: AppProps = {}) {
@@ -104,7 +93,7 @@ export function App({ client: injectedClient }: AppProps = {}) {
             }
         });
         const unsubReconnect = client.onReconnect(() => {
-            void loadAndPrune(client);
+            void useMobileStore.getState().loadInitialData(client);
         });
 
         if (!forcePairMode && client.getToken()) {
@@ -123,7 +112,7 @@ export function App({ client: injectedClient }: AppProps = {}) {
 
     useEffect(() => {
         if (connectionStatus === "connected" && !initialLoaded && !loading && !loadError) {
-            void loadAndPrune(client);
+            void useMobileStore.getState().loadInitialData(client);
         }
     }, [connectionStatus, initialLoaded, loading, loadError, client]);
 

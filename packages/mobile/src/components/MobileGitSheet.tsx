@@ -107,6 +107,17 @@ export function MobileGitSheet({
         activeRepoPathRef.current = repoPath;
     }, [repoPath]);
 
+    /** The sheet's own staging changes a file's patches; its earlier review no longer applies. */
+    const forgetReviews = (path?: string) => {
+        for (const reviewed of [
+            reviewedStagedPatchesRef.current,
+            reviewedUnstagedPatchesRef.current,
+        ]) {
+            if (path === undefined) reviewed.clear();
+            else reviewed.delete(path);
+        }
+    };
+
     const refreshStatus = useCallback(async () => {
         if (!repoPath) return;
         const targetPath = repoPath;
@@ -176,6 +187,7 @@ export function MobileGitSheet({
                     filePath: file.path,
                 });
             }
+            forgetReviews(file.path);
             if (activeRepoPathRef.current === targetPath) {
                 await refreshStatus();
             }
@@ -195,6 +207,7 @@ export function MobileGitSheet({
         setError(null);
         try {
             await transport.sendRequest(MSG.GIT_STAGE, { repoPath: targetPath });
+            forgetReviews();
             if (activeRepoPathRef.current === targetPath) {
                 await refreshStatus();
             }
@@ -214,6 +227,7 @@ export function MobileGitSheet({
         setError(null);
         try {
             await transport.sendRequest(MSG.GIT_UNSTAGE, { repoPath: targetPath });
+            forgetReviews();
             if (activeRepoPathRef.current === targetPath) {
                 await refreshStatus();
             }
