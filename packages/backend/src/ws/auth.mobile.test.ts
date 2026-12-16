@@ -6,6 +6,7 @@ import { join } from "path";
 import {
     backendBanner,
     MSG,
+    WS_CLOSE_SERVICE_RESTART,
     WS_CLOSE_UNAUTHORIZED,
     type Project,
     type SessionCreateResponse,
@@ -182,6 +183,7 @@ interface TestHarness {
     server: ReturnType<typeof createServer>;
     auth: AuthContext;
     setActiveAuthority: (next: TailscaleAuthority | null) => void;
+    getActiveAuthority: () => TailscaleAuthority | null;
     setProvisionalAuthority: (next: TailscaleProvisionalAuthority | null) => void;
     setNow: (nextNow: number) => void;
     pairDevice: (deviceName?: string) => Promise<{ token: string; mobileSessionId: string }>;
@@ -276,7 +278,7 @@ async function createHarness(opts?: {
         },
         onRevokeAll: () => {
             refs.sdkManager?.revokeAllMobileAgentTokens();
-            refs.server?.disconnectAllMobileSessions();
+            refs.server?.disconnectAllMobileSessions("revoked");
         },
     });
     await mobileAuth.init();
@@ -300,7 +302,8 @@ async function createHarness(opts?: {
             Boolean(refs.lifecycle?.isSessionVisibleToMobileBroadcast(sessionId)),
         ),
         isMobileSessionDispatchAllowed: (mobileSessionId) =>
-            isMobileEnabled() && mobileAuth.isSessionActive(mobileSessionId),
+            mobileAuth.isSessionActive(mobileSessionId),
+        isMobileAccessAvailable: isMobileEnabled,
     });
     refs.server = server;
 
@@ -554,6 +557,7 @@ async function createHarness(opts?: {
         setActiveAuthority: (next) => {
             activeAuthority = next;
         },
+        getActiveAuthority: () => activeAuthority,
         setProvisionalAuthority: (next) => {
             provisionalAuthority = next;
         },
@@ -1299,7 +1303,7 @@ describe("Mobile auth, authority checks, static hosting, and principal allowlist
         expect(mobileExited).not.toContain(masterSdk.sessionId);
     });
 
-    test("dispatch-time revocation & immediate 4401 close on revoke, expiry, and disable", async () => {
+    test("dispatch-time revocation closes with 4401 on revoke and expiry, and with a retryable close when access goes away", async () => {
         h = await createHarness({ servePort: 443 });
 
         // 1. Revoke closes immediately with 4401
@@ -1319,11 +1323,19 @@ describe("Mobile auth, authority checks, static hosting, and principal allowlist
         // Reset clock & test disablement
         h.setNow(Date.now());
         const p3 = await h.pairDevice("Phone 3");
+        const activeAuthority = h.getActiveAuthority();
         const ws3 = await h.openMobileWs(p3.token);
         h.setActiveAuthority(null);
         const req3 = ws3.request(MSG.TASK_LIST, {});
         await expectRejects(req3);
-        expect((await ws3.closed).code).toBe(WS_CLOSE_UNAUTHORIZED);
+        // Access went away but the pairing is still valid: retryable, not 4401.
+        expect((await ws3.closed).code).toBe(WS_CLOSE_SERVICE_RESTART);
+
+        // Tailscale deactivation (shutdown, disable, health loss) keeps pairings too.
+        h.setActiveAuthority(activeAuthority);
+        const ws4 = await h.openMobileWs(p3.token);
+        h.server.disconnectAllMobileSessions("unavailable");
+        expect((await ws4.closed).code).toBe(WS_CLOSE_SERVICE_RESTART);
     });
 });
 

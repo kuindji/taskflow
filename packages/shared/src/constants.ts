@@ -10,7 +10,10 @@ import type { EditorInfo } from "./types/system";
 export const PROTOCOL_VERSION = 3;
 // Task deletion waits for worktree cleanup.
 export const TASK_DELETE_TIMEOUT_MS = 300_000;
+/** Credentials are invalid, revoked, or expired: the client must pair again. */
 export const WS_CLOSE_UNAUTHORIZED = 4401;
+/** Access is temporarily unavailable (restart, Tailscale off): credentials stay valid. */
+export const WS_CLOSE_SERVICE_RESTART = 1012;
 export const DEFAULT_TAILSCALE_SERVE_PORT = 443;
 /**
  * Set to "1" by the desktop app on the backend it spawns. Only such a backend

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { MSG, WS_CLOSE_UNAUTHORIZED } from "@taskflow/shared";
+import { MSG, WS_CLOSE_SERVICE_RESTART, WS_CLOSE_UNAUTHORIZED } from "@taskflow/shared";
 import {
     MOBILE_TOKEN_STORAGE_KEY,
     MobileClient,
@@ -280,6 +280,39 @@ describe("MobileClient", () => {
             expect(storage.getItem(MOBILE_TOKEN_STORAGE_KEY)).toBeNull();
             expect(scheduler.pendingDelays).toEqual([]);
         }
+    });
+
+    test("a service-restart close or a 403 probe keeps the token and reconnects", async () => {
+        const storage = new MemoryStorage();
+        storage.setItem(MOBILE_TOKEN_STORAGE_KEY, "still-valid");
+        const sockets: FakeWebSocket[] = [];
+        const fetchImpl: FetchLike = async () =>
+            // Tailscale not yet active after a backend restart: Host is rejected.
+            new Response(JSON.stringify({ error: "Forbidden" }), { status: 403 });
+        const scheduler = new FakeScheduler();
+        const client = new MobileClient({
+            storage,
+            fetch: fetchImpl,
+            location: { protocol: "https:", host: "mac.tailnet.ts.net" },
+            createWebSocket: (url, protocols) => {
+                const ws = new FakeWebSocket(url, protocols);
+                sockets.push(ws);
+                return ws;
+            },
+            schedule: scheduler.schedule,
+            document: new FakeDocument(),
+            window: new FakeWindow(),
+            random: () => 0.5,
+        });
+
+        client.connect();
+        sockets[0].emitOpen();
+        sockets[0].emitClose(WS_CLOSE_SERVICE_RESTART, "unavailable");
+        await flushMicrotasks();
+
+        expect(client.status).toBe("reconnecting");
+        expect(storage.getItem(MOBILE_TOKEN_STORAGE_KEY)).toBe("still-valid");
+        expect(scheduler.pendingDelays.length).toBe(1);
     });
 
     test("abnormal handshake failure keeps reconnecting with backoff on network error and wakes immediately on visibilitychange", async () => {

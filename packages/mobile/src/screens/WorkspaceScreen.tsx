@@ -16,6 +16,7 @@ import { useMobileStore } from "../store/mobile-store";
 import { NewSessionSheet } from "../components/NewSessionSheet";
 import { MobileGitSheet } from "../components/MobileGitSheet";
 import { BottomSheet } from "../components/BottomSheet";
+import { MOBILE_BACKEND_ID } from "../lib/sdk-session-cache";
 
 export interface WorkspaceScreenProps {
     transport: SdkTransport;
@@ -474,7 +475,7 @@ export function WorkspaceScreen({
                         ) : null}
                         {/* One view across interrupted -> live keeps the transcript up while it resumes. */}
                         <SdkSessionView
-                            backendId="mobile"
+                            backendId={MOBILE_BACKEND_ID}
                             sessionId={activeSdkSession.id}
                             transport={transport}
                             agentType={activeAgentType}

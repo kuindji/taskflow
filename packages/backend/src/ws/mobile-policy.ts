@@ -10,6 +10,14 @@ export class MobileSessionRevokedError extends Error {
     }
 }
 
+/** Mobile access is off or unreachable for now; the pairing itself is still valid. */
+export class MobileAccessUnavailableError extends Error {
+    constructor(message = "Mobile access is unavailable") {
+        super(message);
+        this.name = "MobileAccessUnavailableError";
+    }
+}
+
 export class MobilePolicyForbiddenError extends Error {
     constructor(message = "Forbidden for mobile principal") {
         super(message);
@@ -115,12 +123,11 @@ export function createMobileWsGuard(
         if (ctx.principal !== "mobile") return;
 
         // Synchronous revocation / disablement check on every mobile dispatch.
-        if (
-            !deps.isMobileEnabled() ||
-            !ctx.mobileSessionId ||
-            !deps.isMobileSessionActive(ctx.mobileSessionId)
-        ) {
+        if (!ctx.mobileSessionId || !deps.isMobileSessionActive(ctx.mobileSessionId)) {
             throw new MobileSessionRevokedError();
+        }
+        if (!deps.isMobileEnabled()) {
+            throw new MobileAccessUnavailableError();
         }
 
         if (MOBILE_ALLOWED_READ_WS_TYPES.has(type) || MOBILE_ALLOWED_GIT_WRITE_WS_TYPES.has(type)) {

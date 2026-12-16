@@ -456,91 +456,103 @@ describe("MobileGitSheet", () => {
         );
     });
 
-    test("blocks Commit Staged when a reviewed staged file's patch changes externally while status paths stay identical", async () => {
-        let stagedPatch = "@@ -1 +1 @@\n+reviewed-version";
-        const sent: Array<{ type: string; payload: unknown }> = [];
-        const transport: SdkTransport = {
-            async sendRequest<TRes>(type: string, payload: unknown): Promise<TRes> {
-                sent.push({ type, payload });
-                if (type === MSG.GIT_STATUS) {
-                    return {
-                        status: {
-                            branch: "task/mobile",
-                            stagedFiles: [
-                                { path: "src/index.ts", status: "modified", staged: true },
-                            ],
-                            unstagedFiles: [],
-                            ahead: 0,
-                            behind: 0,
-                        },
-                    } as TRes;
-                }
-                if (type === MSG.GIT_DIFF_FILE) {
-                    return { staged: stagedPatch } as TRes;
-                }
-                if (type === MSG.GIT_DIFF_FILE_CONTENT) {
-                    return { staged: { original: "a", modified: "b" }, unstaged: null } as TRes;
-                }
-                return {} as TRes;
-            },
-            subscribeEvents: () => () => {},
-        };
+    for (const refreshFirst of [false, true]) {
+        test(`blocks Commit Staged when a reviewed staged file's patch changes externally while status paths stay identical${refreshFirst ? ", even after Refresh" : ""}`, async () => {
+            let stagedPatch = "@@ -1 +1 @@\n+reviewed-version";
+            const sent: Array<{ type: string; payload: unknown }> = [];
+            const transport: SdkTransport = {
+                async sendRequest<TRes>(type: string, payload: unknown): Promise<TRes> {
+                    sent.push({ type, payload });
+                    if (type === MSG.GIT_STATUS) {
+                        return {
+                            status: {
+                                branch: "task/mobile",
+                                stagedFiles: [
+                                    { path: "src/index.ts", status: "modified", staged: true },
+                                ],
+                                unstagedFiles: [],
+                                ahead: 0,
+                                behind: 0,
+                            },
+                        } as TRes;
+                    }
+                    if (type === MSG.GIT_DIFF_FILE) {
+                        return { staged: stagedPatch } as TRes;
+                    }
+                    if (type === MSG.GIT_DIFF_FILE_CONTENT) {
+                        return { staged: { original: "a", modified: "b" }, unstaged: null } as TRes;
+                    }
+                    return {} as TRes;
+                },
+                subscribeEvents: () => () => {},
+            };
 
-        const container = document.createElement("div");
-        document.body.appendChild(container);
-        const root = createRoot(container);
-        cleanups.push(() => act(() => root.unmount()));
+            const container = document.createElement("div");
+            document.body.appendChild(container);
+            const root = createRoot(container);
+            cleanups.push(() => act(() => root.unmount()));
 
-        await act(async () => {
-            root.render(
-                <MobileGitSheet
-                    open
-                    onClose={() => {}}
-                    transport={transport}
-                    repoPath="/repo/worktree"
-                />,
+            await act(async () => {
+                root.render(
+                    <MobileGitSheet
+                        open
+                        onClose={() => {}}
+                        transport={transport}
+                        repoPath="/repo/worktree"
+                    />,
+                );
+                await flush();
+            });
+
+            // Open diff for src/index.ts so its staged patch is recorded as reviewed
+            const fileBtn = [...container.querySelectorAll("button")].find((b) =>
+                b.textContent?.includes("src/index.ts"),
             );
-            await flush();
-        });
+            if (!fileBtn) throw new Error("Expected file row");
+            await act(async () => {
+                fileBtn.click();
+                await flush();
+            });
+            const filesBtn = [...container.querySelectorAll("button")].find(
+                (b) => b.textContent?.trim() === "Files",
+            );
+            if (!filesBtn) throw new Error("Expected Files button");
+            act(() => {
+                filesBtn.click();
+            });
 
-        // Open diff for src/index.ts so its staged patch is recorded as reviewed
-        const fileBtn = [...container.querySelectorAll("button")].find((b) =>
-            b.textContent?.includes("src/index.ts"),
-        );
-        if (!fileBtn) throw new Error("Expected file row");
-        await act(async () => {
-            fileBtn.click();
-            await flush();
-        });
-        const filesBtn = [...container.querySelectorAll("button")].find(
-            (b) => b.textContent?.trim() === "Files",
-        );
-        if (!filesBtn) throw new Error("Expected Files button");
-        act(() => {
-            filesBtn.click();
-        });
+            // Desktop re-stages different contents for the same file path
+            stagedPatch = "@@ -1 +1 @@\n+unexpected-external-edit";
+            if (refreshFirst) {
+                const refreshBtn = [...container.querySelectorAll("button")].find(
+                    (b) => b.textContent?.trim() === "Refresh",
+                );
+                if (!refreshBtn) throw new Error("Expected Refresh button");
+                await act(async () => {
+                    refreshBtn.click();
+                    await flush();
+                });
+            }
 
-        // Desktop re-stages different contents for the same file path
-        stagedPatch = "@@ -1 +1 @@\n+unexpected-external-edit";
+            const msgInput = container.querySelector<HTMLTextAreaElement>(
+                'textarea[aria-label="Commit message"]',
+            );
+            const commitBtn = [...container.querySelectorAll("button")].find((b) =>
+                b.textContent?.includes("Commit Staged"),
+            );
+            if (!msgInput || !commitBtn) throw new Error("Expected commit controls");
+            act(() => {
+                setTextareaValue(msgInput, "Commit reviewed change");
+            });
+            await act(async () => {
+                commitBtn.click();
+                await flush();
+            });
 
-        const msgInput = container.querySelector<HTMLTextAreaElement>(
-            'textarea[aria-label="Commit message"]',
-        );
-        const commitBtn = [...container.querySelectorAll("button")].find((b) =>
-            b.textContent?.includes("Commit Staged"),
-        );
-        if (!msgInput || !commitBtn) throw new Error("Expected commit controls");
-        act(() => {
-            setTextareaValue(msgInput, "Commit reviewed change");
+            expect(sent.filter((c) => c.type === MSG.GIT_COMMIT)).toHaveLength(0);
+            expect(
+                container.querySelector('[data-testid="git-sheet-error"]')?.textContent,
+            ).toContain("File contents changed externally");
         });
-        await act(async () => {
-            commitBtn.click();
-            await flush();
-        });
-
-        expect(sent.filter((c) => c.type === MSG.GIT_COMMIT)).toHaveLength(0);
-        expect(container.querySelector('[data-testid="git-sheet-error"]')?.textContent).toContain(
-            "File contents changed externally",
-        );
-    });
+    }
 });

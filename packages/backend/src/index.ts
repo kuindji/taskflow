@@ -229,8 +229,8 @@ async function main() {
                 getMobileDir: () => config.mobileDir,
                 shouldBroadcastToMobile: mobileBroadcastFilter,
                 isMobileSessionDispatchAllowed: (mobileSessionId) =>
-                    isMobileEnabled() &&
                     Boolean(mobileRefs.mobileAuth?.isSessionActive(mobileSessionId)),
+                isMobileAccessAvailable: isMobileEnabled,
             },
         );
         const changeTracker = new ChangeTracker(gitService, server.broadcast);
@@ -251,7 +251,7 @@ async function main() {
             },
             onRevokeAll: () => {
                 mobileRefs.sdkSessionManager?.revokeAllMobileAgentTokens();
-                server.disconnectAllMobileSessions();
+                server.disconnectAllMobileSessions("revoked");
             },
         });
         await mobileAuth.init();
@@ -265,7 +265,8 @@ async function main() {
                 server.broadcast({ type: MSG.MOBILE_STATUS_CHANGED, payload: status });
             },
             onDeactivated: () => {
-                server.disconnectAllMobileSessions();
+                // Shutdown or Tailscale loss: pairings stay valid, phones reconnect later.
+                server.disconnectAllMobileSessions("unavailable");
             },
         });
         mobileRefs.tailscaleServe = tailscaleServe;

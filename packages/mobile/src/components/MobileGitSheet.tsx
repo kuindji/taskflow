@@ -69,6 +69,14 @@ function renderUnifiedDiff(patch: string) {
     );
 }
 
+/** Drops reviewed patches for files no longer listed. */
+function keepReviewsFor(reviewed: Map<string, string>, files: readonly { path: string }[]): void {
+    const listed = new Set(files.map((file) => file.path));
+    for (const path of [...reviewed.keys()]) {
+        if (!listed.has(path)) reviewed.delete(path);
+    }
+}
+
 export function MobileGitSheet({
     open,
     onClose,
@@ -112,8 +120,10 @@ export function MobileGitSheet({
             if (gen !== statusRequestGenRef.current || activeRepoPathRef.current !== targetPath) {
                 return;
             }
-            reviewedStagedPatchesRef.current.clear();
-            reviewedUnstagedPatchesRef.current.clear();
+            // Keep reviews of files still listed on the same side so the commit preflight
+            // still catches contents that changed after the user looked at them.
+            keepReviewsFor(reviewedStagedPatchesRef.current, res.status.stagedFiles);
+            keepReviewsFor(reviewedUnstagedPatchesRef.current, res.status.unstagedFiles);
             setStatus(res.status);
             setStatusForRepoPath(targetPath);
         } catch (err) {

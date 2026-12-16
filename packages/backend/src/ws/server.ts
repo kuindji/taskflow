@@ -5,6 +5,7 @@ import {
     MSG,
     resolveBackendHost,
     TASK_DELETE_TIMEOUT_MS,
+    WS_CLOSE_SERVICE_RESTART,
     WS_CLOSE_UNAUTHORIZED,
 } from "@taskflow/shared";
 import type {
@@ -28,12 +29,19 @@ import type { CdpGateway, CdpSocketData } from "../services/cdp/cdp-gateway";
 
 import { createTerminalBroadcaster, type BroadcastOptions } from "./terminal-broadcaster";
 import { serveMobileStatic } from "./mobile-static";
-import { createMobileBroadcastFilter, MobileSessionRevokedError } from "./mobile-policy";
+import {
+    createMobileBroadcastFilter,
+    MobileAccessUnavailableError,
+    MobileSessionRevokedError,
+} from "./mobile-policy";
 
 export interface CreateServerOptions {
     getMobileDir?: () => string | undefined;
     shouldBroadcastToMobile?: (event: WsEvent) => boolean;
+    /** The pairing is still valid (not revoked or expired). */
     isMobileSessionDispatchAllowed?: (mobileSessionId: string) => boolean;
+    /** Mobile access is on and reachable right now; when false, pairings stay valid. */
+    isMobileAccessAvailable?: () => boolean;
 }
 
 const SDK_BACKPRESSURE_THRESHOLD = 1_048_576;
@@ -125,7 +133,7 @@ export function createServer(
     onConnect(callback: () => void): void;
     onDisconnect(callback: (clientId: string) => void): void;
     disconnectByMobileSession(mobileSessionId: string): void;
-    disconnectAllMobileSessions(): void;
+    disconnectAllMobileSessions(reason: "revoked" | "unavailable"): void;
     connectedMobileSessionIds(): Set<string>;
     clientCount(): number;
 } {
@@ -147,7 +155,8 @@ export function createServer(
             if (
                 !mobileId ||
                 (options?.isMobileSessionDispatchAllowed &&
-                    !options.isMobileSessionDispatchAllowed(mobileId))
+                    !options.isMobileSessionDispatchAllowed(mobileId)) ||
+                (options?.isMobileAccessAvailable && !options.isMobileAccessAvailable())
             ) {
                 return false;
             }
@@ -186,10 +195,15 @@ export function createServer(
         }
     }
 
-    function disconnectAllMobileSessions(): void {
+    /**
+     * `revoked` ends every pairing (clients must pair again); `unavailable` (Tailscale off,
+     * shutdown) keeps pairings valid so clients reconnect once access returns.
+     */
+    function disconnectAllMobileSessions(reason: "revoked" | "unavailable"): void {
+        const code = reason === "revoked" ? WS_CLOSE_UNAUTHORIZED : WS_CLOSE_SERVICE_RESTART;
         for (const ws of clientsById.values()) {
             if (ws.data.principal === "mobile") {
-                ws.close(WS_CLOSE_UNAUTHORIZED, "disabled");
+                ws.close(code, reason);
             }
         }
     }
@@ -415,6 +429,10 @@ export function createServer(
                             ws.close(WS_CLOSE_UNAUTHORIZED, "revoked");
                             return;
                         }
+                        if (options?.isMobileAccessAvailable && !options.isMobileAccessAvailable()) {
+                            ws.close(WS_CLOSE_SERVICE_RESTART, "unavailable");
+                            return;
+                        }
                     }
                     let request: WsRequest;
                     try {
@@ -438,12 +456,15 @@ export function createServer(
                         };
                         ws.send(JSON.stringify(response));
                     } catch (err) {
-                        if (
-                            ws.data.principal === "mobile" &&
-                            err instanceof MobileSessionRevokedError
-                        ) {
-                            ws.close(WS_CLOSE_UNAUTHORIZED, "revoked");
-                            return;
+                        if (ws.data.principal === "mobile") {
+                            if (err instanceof MobileSessionRevokedError) {
+                                ws.close(WS_CLOSE_UNAUTHORIZED, "revoked");
+                                return;
+                            }
+                            if (err instanceof MobileAccessUnavailableError) {
+                                ws.close(WS_CLOSE_SERVICE_RESTART, "unavailable");
+                                return;
+                            }
                         }
                         if (!request.correlationId) return;
                         const response: WsResponse = {

@@ -612,7 +612,9 @@ export class MobileClient implements SdkTransport {
             if (this.manualDisconnect || this.connectEpoch !== epoch) {
                 return false;
             }
-            if (res.status === 401 || res.status === 403) {
+            // Only 401 means the token is bad. 403 is a Host/Origin refusal, e.g. Tailscale
+            // not active yet after a backend restart; the pairing is still valid.
+            if (res.status === 401) {
                 return true;
             }
             if (res.ok) {

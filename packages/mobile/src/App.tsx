@@ -1,12 +1,17 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { MSG, type Task } from "@taskflow/shared";
-import { useSdkSessionStore } from "@taskflow/session-ui";
+import { useSdkSessionStore, type SdkTransport } from "@taskflow/session-ui";
 import {
     extractPairCodeFromHash,
     MobileClient,
     type MobileConnectionStatus,
 } from "./lib/mobile-client";
 import { useMobileStore } from "./store/mobile-store";
+import {
+    MOBILE_BACKEND_ID,
+    forgetExitedSdkSession,
+    pruneSdkSessions,
+} from "./lib/sdk-session-cache";
 import { PairScreen } from "./screens/PairScreen";
 import { HomeScreen } from "./screens/HomeScreen";
 import { WorkspaceScreen } from "./screens/WorkspaceScreen";
@@ -42,6 +47,13 @@ export interface AppProps {
     client?: MobileClient;
 }
 
+/** Loads tasks and projects, then drops cached transcripts of sessions that went away. */
+async function loadAndPrune(transport: SdkTransport): Promise<void> {
+    await useMobileStore.getState().loadInitialData(transport);
+    const { initialLoaded, loadError, tasks, projects } = useMobileStore.getState();
+    if (initialLoaded && !loadError) pruneSdkSessions(tasks, projects);
+}
+
 export function App({ client: injectedClient }: AppProps = {}) {
     const client = useMemo(() => injectedClient ?? new MobileClient(), [injectedClient]);
 
@@ -67,7 +79,7 @@ export function App({ client: injectedClient }: AppProps = {}) {
             setConnectionStatus(status);
             if (status === "unauthorized") {
                 useMobileStore.getState().reset();
-                useSdkSessionStore.getState().clearBackend("mobile");
+                useSdkSessionStore.getState().clearBackend(MOBILE_BACKEND_ID);
                 setRoute({ screen: "home" });
             }
         });
@@ -84,6 +96,7 @@ export function App({ client: injectedClient }: AppProps = {}) {
                 !store.tasks.some((t) => t.id === (event.payload as Task).id);
 
             store.applyEvent(event);
+            forgetExitedSdkSession(event);
 
             if (isUnseenActiveParentRestore) {
                 // Parent was restored from archive: fetch active tasks once to load restored subtasks.
@@ -91,7 +104,7 @@ export function App({ client: injectedClient }: AppProps = {}) {
             }
         });
         const unsubReconnect = client.onReconnect(() => {
-            void useMobileStore.getState().loadInitialData(client);
+            void loadAndPrune(client);
         });
 
         if (!forcePairMode && client.getToken()) {
@@ -110,7 +123,7 @@ export function App({ client: injectedClient }: AppProps = {}) {
 
     useEffect(() => {
         if (connectionStatus === "connected" && !initialLoaded && !loading && !loadError) {
-            void useMobileStore.getState().loadInitialData(client);
+            void loadAndPrune(client);
         }
     }, [connectionStatus, initialLoaded, loading, loadError, client]);
 
@@ -146,7 +159,7 @@ export function App({ client: injectedClient }: AppProps = {}) {
     const handleSignOut = useCallback(() => {
         void client.logout().then(() => {
             useMobileStore.getState().reset();
-            useSdkSessionStore.getState().clearBackend("mobile");
+            useSdkSessionStore.getState().clearBackend(MOBILE_BACKEND_ID);
             navigate({ screen: "home" });
         });
     }, [client, navigate]);
