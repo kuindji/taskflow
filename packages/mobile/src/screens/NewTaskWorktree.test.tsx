@@ -1066,6 +1066,74 @@ describe("WorkspaceScreen failed worktree recovery with archived subtask", () =>
     });
 });
 
+describe("NewSessionSheet retry after reconnect", () => {
+    test("keeps the chosen model across a reconnect so the retry reuses the launchId", async () => {
+        const task = makeTask({ id: "t-model" });
+        const created: string[] = [];
+        const backend = lostReplyBackend("sess-model");
+        const transport = new FakeTransport(async (type, payload) => {
+            if (type === MSG.SESSION_CREATE) return backend.handle(payload);
+            return {};
+        });
+        const container = document.createElement("div");
+        document.body.appendChild(container);
+        const root = createRoot(container);
+        cleanups.push(() => act(() => root.unmount()));
+        const render = (connectionStatus: "connected" | "reconnecting") =>
+            root.render(
+                <NewSessionSheet
+                    open
+                    onClose={() => {}}
+                    transport={transport}
+                    connectionStatus={connectionStatus}
+                    task={task}
+                    agents={agents}
+                    settings={null}
+                    onSessionCreated={(id) => created.push(id)}
+                />,
+            );
+
+        await act(async () => {
+            render("connected");
+            await flush();
+        });
+        const modelSelect = container.querySelector<HTMLSelectElement>(
+            'select[aria-label="Model"]',
+        );
+        const startBtn = container.querySelector<HTMLButtonElement>('button[type="submit"]');
+        if (!modelSelect || !startBtn) throw new Error("Expected model select and submit button");
+        const chosen = modelSelect.options[1]?.value;
+        if (!chosen) throw new Error("Expected a model option");
+        await act(async () => {
+            modelSelect.value = chosen;
+            modelSelect.dispatchEvent(new Event("change", { bubbles: true }));
+            await flush();
+        });
+
+        await act(async () => {
+            startBtn.click();
+            await flush();
+        });
+        // The reply was lost; the phone reconnects and reloads the model list.
+        await act(async () => {
+            render("reconnecting");
+            await flush();
+        });
+        await act(async () => {
+            render("connected");
+            await flush();
+        });
+        expect(modelSelect.value).toBe(chosen);
+
+        await act(async () => {
+            startBtn.click();
+            await flush();
+        });
+        expect(backend.created).toBe(1);
+        expect(created).toEqual(["sess-model-1"]);
+    });
+});
+
 describe("WorkspaceScreen interrupted SDK session", () => {
     test("shows Resume and Close above the read-only transcript", async () => {
         const task = makeTask({

@@ -2,36 +2,46 @@ interface LaunchEntry<T> {
     fingerprint: string;
     promise: Promise<T>;
     /** Set once the launch succeeds; in-flight entries have none and are never evicted. */
-    settledAt?: number;
+    settled?: { at: number; value: T };
 }
 
 /**
  * Remembers recent launches by a client-chosen key so a retry after a lost reply (or one sent
  * while the first attempt is still starting) gets the original result instead of a second launch.
- * Failed launches are forgotten at once so the retry can start fresh.
+ * Failed launches are forgotten at once so the retry can start fresh. A launch whose result
+ * `keep` still vouches for (e.g. its session is live) is never forgotten, so a retry long after
+ * the TTL still finds it.
  */
 export function createLaunchDedupe<T>(opts: {
     ttlMs: number;
+    /** Cap on remembered launches that are neither in flight nor kept. */
     maxEntries: number;
     now?: () => number;
+    keep?: (value: T) => boolean;
 }) {
     const now = opts.now ?? Date.now;
     const entries = new Map<string, LaunchEntry<T>>();
 
+    function evictable(entry: LaunchEntry<T>): entry is LaunchEntry<T> & {
+        settled: { at: number; value: T };
+    } {
+        return entry.settled !== undefined && !(opts.keep?.(entry.settled.value) ?? false);
+    }
+
     function prune(): void {
         const cutoff = now() - opts.ttlMs;
-        let settled = 0;
+        let remaining = 0;
         for (const [key, entry] of entries) {
-            if (entry.settledAt === undefined) continue;
-            if (entry.settledAt <= cutoff) entries.delete(key);
-            else settled += 1;
+            if (!evictable(entry)) continue;
+            if (entry.settled.at <= cutoff) entries.delete(key);
+            else remaining += 1;
         }
-        // Map iteration is insertion order, so the first settled entries are the oldest.
+        // Map iteration is insertion order, so the first evictable entries are the oldest.
         for (const [key, entry] of entries) {
-            if (settled <= opts.maxEntries) break;
-            if (entry.settledAt === undefined) continue;
+            if (remaining <= opts.maxEntries) break;
+            if (!evictable(entry)) continue;
             entries.delete(key);
-            settled -= 1;
+            remaining -= 1;
         }
     }
 
@@ -50,8 +60,8 @@ export function createLaunchDedupe<T>(opts: {
             const entry: LaunchEntry<T> = { fingerprint, promise: start() };
             entries.set(key, entry);
             entry.promise.then(
-                () => {
-                    entry.settledAt = now();
+                (value) => {
+                    entry.settled = { at: now(), value };
                     prune();
                 },
                 () => {

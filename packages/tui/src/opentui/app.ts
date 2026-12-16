@@ -1450,35 +1450,48 @@ class OpenTuiApp {
         }
     }
 
-    /** Same rules as the backend's TASK_DISABLE_FAILED_WORKTREE, from the live task lists. */
+    /**
+     * Same rules as the backend's TASK_DISABLE_FAILED_WORKTREE, over the live active tasks only.
+     * The archive cache is loaded on demand and not kept current, and an archived subtask cannot
+     * start sessions anyway; a restored one shows up here once it is active again.
+     */
     private failedWorktreeRecovery(taskId: string) {
         const task = this.deps.store.taskById(taskId);
         if (!task) return null;
-        return getFailedWorktreeRecovery(
-            task,
-            this.deps.store.tasks,
-            this.deps.archiveStore?.tasks() ?? [],
-        );
+        return getFailedWorktreeRecovery(task, this.deps.store.tasks, []);
     }
 
-    /** Agent launches on a failed worktree are refused until the task moves to the main checkout. */
-    private launchBlockedByFailedWorktree(taskId: string): boolean {
+    /**
+     * True when the backend refused an agent launch because of the task's failed worktree: it
+     * rejects with the worktree's setup error. Shell launches and other failures keep their error.
+     */
+    private launchBlockedByFailedWorktree(
+        taskId: string,
+        item: SessionPickerItem,
+        error: unknown,
+    ): boolean {
         const task = this.deps.store.taskById(taskId);
         return (
+            item.kind === "agent" &&
             task !== null &&
             getWorktreeState(task.worktree) === "failed" &&
+            error instanceof Error &&
+            error.message === task.worktree.setupError &&
             this.failedWorktreeRecovery(taskId) !== null
         );
     }
 
     private async useMainCheckout(view: TaskDetail, taskId: string): Promise<void> {
         if (this.productView !== view || !this.deps.taskStore) return;
-        const task = this.deps.store.taskById(taskId);
         const recovery = this.failedWorktreeRecovery(taskId);
-        if (!task || !recovery) return;
+        const root = recovery ? this.deps.store.taskById(recovery.rootTaskId) : null;
+        if (!recovery || !root) return;
+        // The backend switches the whole group: the root task and every subtask.
+        const hasSubtasks = this.deps.store.tasks.some((task) => task.parentId === root.id);
+        const scope = hasSubtasks ? `${root.title} and its subtasks` : root.title;
         const confirmed = await this.askProductConfirm(
             "Use main checkout",
-            `Stop using the failed worktree for ${task.title}? New sessions run in the project's main checkout; the failed checkout stays on disk.`,
+            `Stop using the failed worktree for ${scope}? New sessions run in the project's main checkout; the failed checkout stays on disk.`,
         );
         if (!confirmed || this.productView !== view) return;
         view.setPending(true);
@@ -2406,7 +2419,8 @@ class OpenTuiApp {
                 if (this.picker?.view !== view) return;
                 // The picker shows one line; the task detail has the full setup error.
                 const message =
-                    owner.kind === "task" && this.launchBlockedByFailedWorktree(owner.taskId)
+                    owner.kind === "task" &&
+                    this.launchBlockedByFailedWorktree(owner.taskId, item, error)
                         ? "Worktree failed. Use t, then m for main checkout."
                         : `Could not start session: ${this.errorMessage(error)}`;
                 view.setError(message);

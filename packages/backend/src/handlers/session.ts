@@ -53,6 +53,9 @@ export function registerSessionHandlers(deps: SessionHandlerDeps): void {
     const sessionLaunches = createLaunchDedupe<{ sessionId: string; mode: SessionMode }>({
         ttlMs: 10 * 60_000,
         maxEntries: 200,
+        // A retry long after a lost reply must still find a session that is running.
+        keep: ({ sessionId }) =>
+            (sdkSessionManager?.has(sessionId) ?? false) || ptyManager.has(sessionId),
     });
 
     function requireSdkManager(): SdkSessionManager {

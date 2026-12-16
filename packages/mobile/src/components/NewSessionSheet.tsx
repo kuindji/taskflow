@@ -87,6 +87,8 @@ export function NewSessionSheet({
     const [error, setError] = useState<string | null>(null);
     /** The last failed launch; a retry of the same request reuses its launchId. */
     const uncertainRetryRef = useRef<{ request: string; launchId: string } | null>(null);
+    /** Which agent/account the model list (and the chosen model) belongs to. */
+    const modelListKeyRef = useRef<string | null>(null);
 
     const resolvedProjectId = task?.projectId ?? projectId;
     const worktreeState = task ? getWorktreeState(task.worktree) : "disabled";
@@ -96,6 +98,7 @@ export function NewSessionSheet({
         if (!open) {
             setError(null);
             uncertainRetryRef.current = null;
+            modelListKeyRef.current = null;
             return;
         }
         if (installedSdkAgents.length > 0 && !installedSdkAgents.includes(agentType)) {
@@ -120,8 +123,14 @@ export function NewSessionSheet({
         if (!open || installedSdkAgents.length === 0 || connectionStatus !== "connected") return;
         let cancelled = false;
         setLoadingModels(true);
-        setModels([]);
-        setModel("");
+        // A reconnect reloads the same list: keep the user's choice, so a retry after a lost
+        // reply is the same request and reuses its launchId.
+        const listKey = JSON.stringify([agentType, modelAccountParam ?? null]);
+        if (modelListKeyRef.current !== listKey) {
+            modelListKeyRef.current = listKey;
+            setModels([]);
+            setModel("");
+        }
 
         void fetchAgentModels(transport, agentType, {
             projectId: resolvedProjectId,
@@ -130,6 +139,11 @@ export function NewSessionSheet({
             if (cancelled) return;
             if (res.ok) {
                 setModels(res.models);
+                setModel((current) =>
+                    current && !res.models.some((option) => option.value === current)
+                        ? ""
+                        : current,
+                );
             }
             setLoadingModels(false);
         });

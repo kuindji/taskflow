@@ -47,4 +47,32 @@ describe("createLaunchDedupe", () => {
         expect(await pending).toBe("pending");
         expect(pendingStarts).toBe(1);
     });
+
+    test("keeps a launch past the TTL while its result is still live", async () => {
+        let now = 0;
+        const live = new Set<number>();
+        const dedupe = createLaunchDedupe<number>({
+            ttlMs: 1000,
+            maxEntries: 1,
+            now: () => now,
+            keep: (value) => live.has(value),
+        });
+        let starts = 0;
+        const start = async () => {
+            starts += 1;
+            live.add(starts);
+            return starts;
+        };
+
+        expect(await dedupe.run("k", "f", start)).toBe(1);
+        // Other launches past maxEntries and TTL do not push out a live one.
+        await dedupe.run("other-1", "f", start);
+        await dedupe.run("other-2", "f", start);
+        now = 5000;
+        expect(await dedupe.run("k", "f", start)).toBe(1);
+
+        live.delete(1);
+        expect(await dedupe.run("k", "f", start)).toBe(starts);
+        expect(starts).toBe(4);
+    });
 });
