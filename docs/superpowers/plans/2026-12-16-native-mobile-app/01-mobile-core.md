@@ -160,6 +160,7 @@ export { getInstalledSdkAgents, fetchAgentModels, buildComposerConfigOptions } f
     - is retired after `HANDSHAKE_TIMEOUT_MS`, and a new attempt starts
     - a `"foreground-long"` or `"network-changed"` signal during the stall retires it at once and dials again, without waiting for the deadline
     - a late `open` from the retired socket changes nothing (status stays with the new attempt)
+  - **New:** with `target.origin = "https://studio.tail4c21.ts.net:8443"`, the auth probe fetches exactly `https://studio.tail4c21.ts.net:8443/api/mobile/auth/status` and `logout()` posts to `https://studio.tail4c21.ts.net:8443/api/mobile/auth/logout`, both with `Authorization: Bearer <token>`. The PWA used bare paths (`mobile-client.ts` ~lines 350 and 596), which only work in a browser.
   - Remove the localStorage, `location` and `visibilitychange` assertions.
 - [ ] **Step 3:** Run `bun test packages/mobile-core/src/mobile-client.test.ts`. Expected: FAIL.
 - [ ] **Step 4: Refactor `MobileClient` to `MobileClientOptions`.**
@@ -239,7 +240,7 @@ export { getInstalledSdkAgents, fetchAgentModels, buildComposerConfigOptions } f
   - `bun run typecheck`, `bun run lint` and `bun run build` all pass.
   - Run `MobileAccessSection.test.tsx` from the repo root on its own; it passes with `origin` shown.
   - `grep -rn "build:mobile\|mobileDir\|mobile-static\|TASKFLOW_MOBILE_DIR" --include=*.ts --include=*.tsx --include=*.json . | grep -v node_modules | grep -v docs/` prints nothing.
-  - `grep -rn '"/mobile/\|/mobile/"\|/mobile/pair#' --include=*.ts --include=*.tsx packages electron | grep -v node_modules` prints nothing (`/api/mobile/...` routes stay).
+  - The negative `GET /mobile/` test from Step 1 stays. The pairing URL (`/mobile/pair#code=`, `mobile-auth.ts` ~line 213) is Section 2 Task 2's to replace; don't touch it here.
 - [ ] **Step 5: Commit:** `chore: remove the mobile PWA and its serving and packaging`.
 
 ## Done when

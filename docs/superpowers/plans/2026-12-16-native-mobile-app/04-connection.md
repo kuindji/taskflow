@@ -52,6 +52,7 @@ export function wakeupOnActive(backgroundedAtMs: number | null, activeAtMs: numb
 export const LONG_BACKGROUND_AFTER_MS = 10_000;
 // lib/theme-pick.ts
 export function pickThemeRecord(themeId: string | undefined, records: readonly ThemeRecord[]): ThemeRecord; // falls back to DEFAULT_THEME_ID bundled theme
+export function needsThemeRefetch(themeId: string | undefined, records: readonly ThemeRecord[]): boolean; // a selected id that is neither bundled nor in records (just imported on the desktop)
 // lib/connection-controller.ts
 export type ConnectionState =
     | { kind: "no-machines" }
@@ -64,6 +65,8 @@ export interface ConnectionController {
     getState(): ConnectionState; subscribe(listener: (s: ConnectionState) => void): () => void;
     init(): Promise<void>;                                     // load list, connect to lastUsedId
     pair(origin: string, code: string): Promise<{ ok: true } | { ok: false; message: string }>;
+    // A second call with the same normalised origin and code while one is in flight returns the same promise
+    // (the camera reports one QR many times, and the backend spends the code on the first exchange).
     switchTo(id: string): Promise<void>;
     remove(id: string): Promise<void>;                         // logout() first when it is the connected one
     retry(): void;
@@ -138,6 +141,7 @@ export const UNREACHABLE_AFTER_MS = 8_000; // "reconnecting" this long becomes "
   - `init()` with a `lastUsedId` that names no saved machine → connects to the first saved machine, or `no-machines`.
   - `pair()`:
     - It normalises the code, saves the machine with the `label` from `SYSTEM_INFO.hostname` after the first connect, falling back to the MagicDNS first label, and connects.
+    - Two calls with the same QR values while a deferred exchange is pending → one exchange request; both resolve `{ ok: true }`.
     - A 401 exchange gives `{ ok: false, message: "That code didn't work. Codes last 5 minutes and work once." }`.
     - A 429 gives `"Too many tries. Wait a minute and try again."`.
   - **Switching (Review Focus 3):**
@@ -155,12 +159,13 @@ export const UNREACHABLE_AFTER_MS = 8_000; // "reconnecting" this long becomes "
   - An id from `bundledThemes` returns that record.
   - An id present only in `records` (imported) returns it.
   - An unknown or absent id returns the `DEFAULT_THEME_ID` bundled record.
+  - `needsThemeRefetch`: a bundled id → false; an id in `records` → false; an unknown id → true.
 - [ ] **Step 2:** Run it. Expected: FAIL, then implement `pickThemeRecord`, then PASS.
 - [ ] **Step 3: Implement `ConnectionProvider`.** Port the PWA's wiring order (`git show eac4827b:packages/mobile/src/App.tsx`, ~lines 66–105). It wires:
   - `createClient` → `new MobileClient({ target, createWebSocket: createNativeWebSocket, fetch: expoFetch, lifecycle, onUnauthorized })`, where `expoFetch` is `fetch` from `expo/fetch` (it honours `redirect: "manual"`); the exchange gets it too
   - `attach(scope)`, before dialing:
     - `client.subscribeEvents(e => { if (!scope.isCurrent()) return; store.applyEvent(e); forgetExitedSdkSession(e, scope.backendId); … })`, including the PWA's refresh when an unseen active parent task is restored
-    - `SETTINGS_UPDATED` re-picks the theme
+    - `SETTINGS_UPDATED` re-picks the theme. When `needsThemeRefetch` says the new id is missing (the owner just imported and selected it on the desktop), fetch `THEMES_LIST` again and apply the reply only if `isCurrent()` and the selected id hasn't changed since.
   - `handshake(scope)` → `SYSTEM_INFO`
   - `loadData(scope)` → `loadInitialData(scope.transport)`, then `THEMES_LIST` → `pickThemeRecord(settings.appearance.theme, themes)` → `buildMobileTheme(record.source)` → `ThemeProvider`. Each await is followed by an `isCurrent()` check. The store's own load generation (`mobile-store.ts` ~line 481) still guards its fetches.
   - `resetStores` → `useMobileStore.getState().reset()`, `useSdkSessionStore.getState().clearBackend(previous backendId)`, and a provider `resetKey` bump that remounts the navigator, so routes, sheets and selection start clean. Section 7 adds the alert detector's `dispose()` here.
@@ -175,7 +180,7 @@ export const UNREACHABLE_AFTER_MS = 8_000; // "reconnecting" this long becomes "
   - **`PairScreen`:**
     - `CameraView` with `barcodeScannerSettings={{ barcodeTypes: ["qr"] }}` and `useCameraPermissions`.
     - "Type the code instead" switches to an Address field (keyboard `url`, no autocapitalise) and a Code field (`autoCapitalize="characters"`, shown as `XXXX-XXXX`), with font size ≥ 16.
-    - A scanned value goes through `parsePairingLink(…, { allowLoopbackHttp: __DEV__ })`. The Address field goes through `parseMachineAddress(…, { allowLoopbackHttp: __DEV__ })`; an invalid one shows "Use the machine's Tailscale name, like studio.tail1234.ts.net." Then `controller.pair`.
+    - A scanned value goes through `parsePairingLink(…, { allowLoopbackHttp: __DEV__ })`. Scanning pauses (`onBarcodeScanned` set to `undefined`) and the Pair button disables while a pairing is in flight. The Address field goes through `parseMachineAddress(…, { allowLoopbackHttp: __DEV__ })`; an invalid one shows "Use the machine's Tailscale name, like studio.tail1234.ts.net." Then `controller.pair`.
     - Camera denied shows "Camera access is off. Type the code instead." with the manual form.
   - **`MachinesScreen`:** the list (check mark on the connected one, "Last connected …"), tap to `switchTo`, swipe or Edit to Remove with a confirmation that names the machine, and "Pair a machine".
   - **`RevokedScreen`:** "<label> removed this iPhone" (or iPad), "Pair again", "Switch machine".
@@ -189,7 +194,7 @@ export const UNREACHABLE_AFTER_MS = 8_000; // "reconnecting" this long becomes "
   2. Pairing by manual code typed as `ab12 cd34` works.
   3. Stopping the dev backend shows the unreachable notice after about 8 s, and restarting it reconnects with no tap.
   4. Revoking the device (`MOBILE_DEVICE_REVOKE` from a local-principal script, or Settings in a dev desktop) shows `RevokedScreen`.
-  5. Pairing a second sandbox on another port, then switching between the two, shows each one's projects with nothing mixed in.
+  5. Pairing a second sandbox on another port, then switching between the two, shows each one's projects with nothing mixed in. Then Remove the second machine in Machines: the sandbox's device list (`MOBILE_DEVICES_LIST` from a local-principal script) no longer shows it.
   6. **Redirect:** a throwaway bun server on `127.0.0.1:18890` answers `POST /api/mobile/pair/exchange` with `307` to `127.0.0.1:18891`, whose server logs every request. Pairing through a dev link for `http://127.0.0.1:18890` fails with the code error, and `18891` logged nothing. Stop both servers.
 
   Save screenshots under `docs/superpowers/plans/2026-12-16-native-mobile-app/reviews/s4/`, then shut the simulator down.

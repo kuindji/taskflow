@@ -82,6 +82,8 @@ export function isNativeWebSocketAvailable(): boolean;
   - In `packages/mobile`, create `package.json` with `expo@~58.0.26` and `expo-dev-client`.
   - Add packages with `bunx expo install`: `react-native`, `react`, `react-native-safe-area-context`, `react-native-screens`, `@react-navigation/native`, `@react-navigation/native-stack`, `expo-secure-store`, `expo-camera`, `expo-network`, `expo-haptics`, `expo-font`, `expo-build-properties`, `@legendapp/list`. `bunx expo install` picks the SDK-matched versions. Add `zustand` with `bun add`, at the version `@taskflow/session-ui` uses: the Metro resolver below pins it to this package.
   - Workspace deps: `@taskflow/shared`, `@taskflow/mobile-core`, `@taskflow/session-ui` (all `workspace:*`).
+  - Dev deps: `typescript` and the SDK-matched `@types/react` (`bunx expo install -- --dev @types/react`); the PWA's manifest that had them is gone.
+  - `"main": "./index.ts"`; `index.ts` imports the polyfills (Section 5 adds them) and calls `registerRootComponent(App)` from `expo` with `src/App`.
   - Scripts:
     - `"dev": "bunx expo start --dev-client"`
     - `"ios:sim": "bunx expo run:ios"`
@@ -109,7 +111,7 @@ export function isNativeWebSocketAvailable(): boolean;
   - `isNativeWebSocketAvailable()` (added by Task 2; red until then)
 - [ ] **Step 5: Verify on a simulator.**
   - Boot one iPhone simulator and run `bun run ios:sim` from `packages/mobile`.
-  - Expected: the build succeeds and GateScreen shows the first four checks green.
+  - Expected: the build succeeds and GateScreen shows the first four checks green. `bun run --cwd packages/mobile typecheck` passes after a clean `bun install`.
   - Also bundle for Release once (`bunx expo export --platform ios`), to prove Metro resolves `react` and `zustand` to one copy outside dev mode too.
   - Take a screenshot with `agent-device`.
   - If bun's isolated layout breaks a native build or Metro resolution, apply only the per-package fixes Expo documents for isolated installs, and record them in the handoff. If those aren't enough, **stop: gate**.

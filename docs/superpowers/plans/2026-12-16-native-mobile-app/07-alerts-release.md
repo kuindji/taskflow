@@ -84,7 +84,7 @@ export const ATTENTION_SETTLE_MS = 750;
   - With an approval still open, a broadcast `{ count: 2, kind: "approval", openedKind: "question" }` emits a `question` alert.
   - A broadcast without `openedKind` (a request resolved) emits nothing.
   - `SESSION_STATUS` working → attention with no pending emits `waiting` only after `ATTENTION_SETTLE_MS`.
-  - That status followed within the window by a pending count of 1 (`kind: "question"`) emits only the `question` alert.
+  - That status followed within the window by `{ count: 1, kind: "question", openedKind: "question" }` emits only the `question` alert; when the earlier waiting timer's time passes, nothing more is emitted.
   - A CLI session going working → attention emits `waiting`.
   - `SESSION_EXITED` for a known session emits `exited` with `target: "workspace"`. For an unknown id, nothing.
   - **Explicit close, in wire order:** a `TASK_UPDATED` that removes the session from its task, then `SESSION_EXITED`. The alert still says "<type> in <task title> exited".

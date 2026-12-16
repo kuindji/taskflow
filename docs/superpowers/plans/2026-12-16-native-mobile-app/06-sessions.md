@@ -23,6 +23,7 @@ The owner can start a new session in any workspace. Interrupted sessions show th
   - `feed-rows.ts` and `.test.ts`: store state → feed rows
   - `highlight.ts` and `.test.ts`: `prismjs` tokens → spans
   - `ansi.ts` and `.test.ts`: SGR colour codes → spans
+  - `command-output.ts` and `.test.ts`: which output actions a command row offers
   - `composer-state.ts` and `.test.ts`: Send / Interrupt / Force stop
   - `subscription-plan.ts` and `.test.ts`: what the session screen should hold (live subscription, transcript, nothing)
   - `hold-registry.ts` and `.test.ts`: reference counts per session key, so two mounted views of one session share one subscription
@@ -51,6 +52,14 @@ The owner can start a new session in any workspace. Interrupted sessions show th
 // lib/session-view.ts
 export type SessionView = "gone" | "cli" | "starting" | "chat" | "transcript";
 export function resolveSessionView(ref: SessionRef | undefined, status: PillStatus, sdk: SdkSessionState | undefined): SessionView;
+export function sessionErrorText(sdk: SdkSessionState | undefined): string | null; // state.error ?? snapshotMeta.error (a failed turn, e.g. Codex turn.completed.error, has no error item)
+export function shouldReloadTranscript(view: SessionView, sdk: SdkSessionState | undefined): boolean; // transcript view whose load failed
+
+// lib/command-output.ts
+export function outputActions(item: { status: string; outputTruncated?: boolean }, localLineCount: number, shownLines: number):
+    { expandLocal: boolean; fetchFull: boolean; note: string | null };
+// More local lines than shown -> expandLocal. outputTruncated and finished -> fetchFull ("Load full output").
+// outputTruncated and still running -> note "Full output once the command finishes"; no fetch (the store ignores detail loads for active items).
 
 // lib/feed-rows.ts
 export type FeedRow =
@@ -145,7 +154,8 @@ export function launchIdFor(request: LaunchRequest, lastFailed: { request: strin
 ### Task 1: Pure session logic
 
 - [ ] **Step 1: Write the tests.**
-  - `session-view.test.ts`: one case per branch in **Rules**, plus an SDK ref with a live store state and items → `chat`.
+  - `session-view.test.ts`: one case per branch in **Rules**, plus an SDK ref with a live store state and items → `chat`. `sessionErrorText` returns `snapshotMeta.error` for a failed turn with no error item. `shouldReloadTranscript` is true for a transcript view in `connectionState: "error"`.
+  - `command-output.test.ts`: a finished 201-line result → `expandLocal` only; a running, wire-truncated command → the note and no fetch; the same command finished → `fetchFull`.
   - `feed-rows.test.ts`:
     - The Section 1 segment fixture (`assistant_message`, `command_execution`, `file_change`, `assistant_message`) maps to `[assistant, work(count 2), assistant]`.
     - A trailing running group has `autoExpanded: true`; the same group followed by an assistant message has `false`.
@@ -177,7 +187,7 @@ export function launchIdFor(request: LaunchRequest, lastFailed: { request: strin
     - `multiSelect` merges the picks with the typed text, without duplicating it.
     - Typed text wins over a pick for a single choice.
 - [ ] **Step 2:** Run `bun test packages/mobile/src/lib packages/session-ui/src/requests`. Expected: FAIL.
-- [ ] **Step 3: Implement** the six app modules, then move the two `session-ui` helpers (see **Files**) and switch the desktop to them.
+- [ ] **Step 3: Implement** the app modules, then move the two `session-ui` helpers (see **Files**) and switch the desktop to them.
   - `highlight.ts` imports `prismjs` core and the language components it lists, and maps Prism token types to roles. Prism components register on the global `Prism`, so import `prismjs` first.
   - Map `AnsiColorName` onto `MobileTheme.ansi`.
 - [ ] **Step 4:** Run the tests. Expected: PASS.
@@ -200,7 +210,7 @@ export function launchIdFor(request: LaunchRequest, lastFailed: { request: strin
   - **`AssistantText`:** plain prose on the background, rendered by the Section 3 markdown choice. `CodeBlock` handles fenced code: `FONT_CODE` at 13 pt, a horizontal scroll, `highlightCode` spans and a Copy button (`expo-clipboard`). Inline code uses `FONT_CODE` on `muted`.
   - **`WorkGroup`:** a collapsed row with the preview and `+<count - 1> more`. It opens to `WorkItemRow`s and remembers a manual toggle per group key.
     - A command row shows `$ <command>` and its exit code, then `CommandOutput`.
-    - Output uses `parseAnsi` and shows the first 200 lines. "Show all" appears when there are more lines locally, or when `outputTruncated` is set; it expands the local text, and with `outputTruncated` it first calls `loadItemDetail(…, "output")`.
+    - Output uses `parseAnsi` and shows the first 200 lines. `outputActions` decides: "Show all" expands the local text; "Load full output" calls `loadItemDetail(…, "output")`; the note shows while a truncated command still runs.
     - A file row shows the operation and path in `FONT_CODE`; no diff.
   - **`ApprovalCard`:** `warningTint` background and the title.
     - Show `command` or `filePath` in `FONT_CODE`, and `detail`, clipped with "Show more".
@@ -214,7 +224,7 @@ export function launchIdFor(request: LaunchRequest, lastFailed: { request: strin
   - **`PlanCard`:** the plan item's markdown in a bordered block. With an approval: "Approve plan" (`allow_once`) and "Keep planning" (`deny`, with optional feedback), as in `SdkProposedPlanCard.tsx`. It follows the same `submitting` rule.
     - When `markdownTruncated` is set: while streaming, "Plan truncated while streaming — full plan available once finished"; after, "Load full plan" calls `loadItemDetail(…, "markdown")`, as the desktop card does (~line 172). "Approve plan" stays disabled until the full plan is loaded.
   - **Banners**, inline above the composer:
-    - the store's `connectionState === "error"` with its `error`
+    - `sessionErrorText(state)`: the store's error, or the failed turn's `snapshotMeta.error`, as desktop `SdkSessionView` (~line 334) shows it
     - "Reconnecting…" while the client reconnects
 - [ ] **Step 2: Build `Composer`.**
   - A `TextInput` (multiline, 16 pt, grows to 6 lines), with the mode button on the right driven by `composerMode(sessionTurnKey(meta), stop, now)`. It re-renders once a second only while the mode is `interrupting`.
@@ -222,7 +232,7 @@ export function launchIdFor(request: LaunchRequest, lastFailed: { request: strin
   - Respect the keyboard with `KeyboardAvoidingView` (iPhone) and the bottom safe area.
   - The permission-mode chip sits above the field only when the agent has one.
 - [ ] **Step 3: Build the other views.**
-  - **`TranscriptView`:** the feed read-only, with the bar "This session was interrupted." and "Resume" (`SESSION_RESUME`) and "Close" (`SESSION_CLOSE`, after a confirmation naming the session). After Resume the view moves to `starting`, then `chat`, on its own.
+  - **`TranscriptView`:** while `shouldReloadTranscript`, a "Couldn't load this transcript." strip with "Try again", and the screen reloads it by itself on the next `transport.onReconnect` (the gated one). Then the feed read-only, with the bar "This session was interrupted." and "Resume" (`SESSION_RESUME`) and "Close" (`SESSION_CLOSE`, after a confirmation naming the session). After Resume the view moves to `starting`, then `chat`, on its own.
   - **`StartingView`:** the dot, "Starting <agent>…", and nothing else.
   - **`CliSessionCard`:**
     - The heading "Running in a terminal on <machine label>".

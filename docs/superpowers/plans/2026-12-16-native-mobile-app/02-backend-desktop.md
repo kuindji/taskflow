@@ -68,7 +68,7 @@ export function pendingKindOf(request: SdkPendingRequest): SdkPendingAttentionKi
   - Hash `normalizePairCode(code)` on both create and exchange.
   - Build the URL with `formatPairingLink`.
   - The 256-character cap applies to the raw input, before normalising.
-- [ ] **Step 4:** Run them. Expected: PASS.
+- [ ] **Step 4:** Run them. Expected: PASS. `grep -rn "/mobile/pair#" packages --include=*.ts --include=*.tsx | grep -v node_modules` prints nothing.
 - [ ] **Step 5: Commit:** `feat(backend): 8-character pairing codes and a taskflow:// pairing link`.
 
 ### Task 3: Mobile allowlist and CLI status
