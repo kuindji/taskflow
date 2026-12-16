@@ -91,7 +91,7 @@ export class MobileClient implements SdkTransport {
     private hasConnectedBefore = false;
     private unauthorizedNotified = false;
     private backgrounded = false;
-    private wakeProbeSocket: MobileWebSocketLike | null = null;
+    private wakeProbe: { ws: MobileWebSocketLike; cancelTimeout: () => void } | null = null;
     private nextCorrelationId = 1;
     private readonly pendingRequests = new Map<string, PendingRpc>();
     private readonly eventHandlers = new Set<(event: WsEvent) => void>();
@@ -221,7 +221,7 @@ export class MobileClient implements SdkTransport {
         const ws = this.ws;
         // During the long-wake probe the socket is still the live one: requests go out on it and
         // fail with "connection lost" if the probe retires it.
-        const usable = this.status === "connected" || (ws !== null && this.wakeProbeSocket === ws);
+        const usable = this.status === "connected" || (ws !== null && this.wakeProbe?.ws === ws);
         if (!ws || ws.readyState !== WS_OPEN || !usable) {
             return Promise.reject(new Error("Not connected to Taskflow"));
         }
@@ -316,7 +316,7 @@ export class MobileClient implements SdkTransport {
         this.stopHeartbeat();
         this.cancelHandshakeTimer?.();
         this.cancelHandshakeTimer = null;
-        this.wakeProbeSocket = null;
+        this.stopWakeProbe();
         const ws = this.ws;
         this.ws = null;
         if (ws) {
@@ -439,7 +439,7 @@ export class MobileClient implements SdkTransport {
                 this.settleCurrentAttempt = null;
                 this.cancelHandshakeTimer?.();
                 this.cancelHandshakeTimer = null;
-                this.wakeProbeSocket = null;
+                this.stopWakeProbe();
                 this.ws = null;
                 this.stopHeartbeat();
                 this.rejectAllPending(CONNECTION_LOST);
@@ -643,35 +643,40 @@ export class MobileClient implements SdkTransport {
      * `reconnecting` and require a reply in FOREGROUND_PROBE_TIMEOUT_MS, or redial.
      */
     private probeAfterLongWake(ws: MobileWebSocketLike): void {
-        if (this.wakeProbeSocket === ws) return;
+        if (this.wakeProbe?.ws === ws) return;
+        this.stopWakeProbe();
         const epoch = this.connectEpoch;
         this.stopHeartbeat();
-        this.wakeProbeSocket = ws;
         this.setStatus("reconnecting");
 
-        let done = false;
-        const isCurrent = () =>
-            this.ws === ws &&
-            this.wakeProbeSocket === ws &&
-            !this.manualDisconnect &&
-            this.connectEpoch === epoch;
         const fail = () => {
-            if (done) return;
-            done = true;
-            cancelTimeout();
-            if (!isCurrent()) return;
+            if (this.wakeProbe !== probe) return;
+            this.stopWakeProbe();
+            if (this.ws !== ws || this.manualDisconnect || this.connectEpoch !== epoch) return;
             this.redialNow();
         };
-        const cancelTimeout = this.schedule(fail, FOREGROUND_PROBE_TIMEOUT_MS);
+        const probe = { ws, cancelTimeout: this.schedule(fail, FOREGROUND_PROBE_TIMEOUT_MS) };
+        this.wakeProbe = probe;
         this.requestOn(ws, MSG.SYSTEM_INFO, {}).then(() => {
-            if (done) return;
-            done = true;
-            cancelTimeout();
-            if (!isCurrent()) return;
-            this.wakeProbeSocket = null;
+            if (this.wakeProbe !== probe) return;
+            this.stopWakeProbe();
+            if (this.ws !== ws || this.manualDisconnect || this.connectEpoch !== epoch) return;
             this.setStatus("connected");
             this.scheduleNextHeartbeat();
         }, fail);
+    }
+
+    /** Drops the pending wake probe: its deadline and reply no longer count. */
+    private stopWakeProbe(): void {
+        this.wakeProbe?.cancelTimeout();
+        this.wakeProbe = null;
+    }
+
+    /** Restarts the backoff from its first step without touching the open socket. */
+    private resetBackoff(): void {
+        this.reconnectPolicy?.stop();
+        this.reconnectPolicy = this.createPolicy(this.connectEpoch);
+        this.reconnectPolicy.setConnected(true);
     }
 
     private readonly handleLifecycle = (signal: LifecycleSignal): void => {
@@ -680,6 +685,8 @@ export class MobileClient implements SdkTransport {
             case "background":
                 this.backgrounded = true;
                 this.stopHeartbeat();
+                // The next foreground signal probes again with a full deadline.
+                this.stopWakeProbe();
                 return;
             case "foreground-long": {
                 this.backgrounded = false;
@@ -692,17 +699,24 @@ export class MobileClient implements SdkTransport {
                 this.redialNow();
                 return;
             }
-            case "foreground-probe":
+            case "foreground-probe": {
                 this.backgrounded = false;
                 if (this.status === "connected") {
+                    this.resetBackoff();
                     void this.runHeartbeat();
                     return;
                 }
-                // Reconnecting: dial now with a reset backoff, replacing a handshake in flight.
-                if (this.status === "reconnecting" && this.wakeProbeSocket === null) {
-                    this.redialNow();
+                if (this.status !== "reconnecting" || this.wakeProbe !== null) return;
+                const ws = this.ws;
+                // An open socket whose wake probe was dropped by a background: probe it again.
+                if (ws && this.settleCurrentAttempt === null && ws.readyState === WS_OPEN) {
+                    this.probeAfterLongWake(ws);
+                    return;
                 }
+                // Dial now with a reset backoff, replacing a handshake in flight.
+                this.redialNow();
                 return;
+            }
             case "network-changed":
                 this.redialNow();
                 return;

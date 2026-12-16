@@ -780,6 +780,56 @@ describe("MobileClient", () => {
         expect(scheduler.clientDelays).toEqual([2000]);
     });
 
+    test("foreground-probe on an open socket resets the backoff from earlier failures", async () => {
+        const { client, sockets, scheduler, lifecycle } = setup({
+            fetch: async () => {
+                throw new Error("offline");
+            },
+        });
+        client.connect();
+        sockets[0].emitOpen();
+        sockets[0].emitClose(1006);
+        await flushMicrotasks();
+        for (const delay of [1000, 2000, 4000, 8000]) {
+            scheduler.runByDelay(delay);
+            sockets[sockets.length - 1].emitClose(1006);
+            await flushMicrotasks();
+        }
+        scheduler.runByDelay(16_000);
+        sockets[sockets.length - 1].emitOpen();
+        await flushMicrotasks();
+        expect(client.getStatus()).toBe("connected");
+
+        lifecycle.emit("background");
+        lifecycle.emit("foreground-probe");
+        sockets[sockets.length - 1].answerLast();
+        await flushMicrotasks();
+        sockets[sockets.length - 1].emitClose(1006);
+        await flushMicrotasks();
+        expect(scheduler.clientDelays).toEqual([1000]);
+    });
+
+    test("backgrounding during the wake probe drops it; the next wake probes afresh with its own 3 s", async () => {
+        const { client, sockets, scheduler, lifecycle } = setup({ heartbeatIntervalMs: 15_000 });
+        client.connect();
+        sockets[0].emitOpen();
+
+        lifecycle.emit("foreground-long");
+        expect(sentTypes(sockets[0])).toEqual([MSG.SYSTEM_INFO]);
+        lifecycle.emit("background");
+        // The first probe's 3 s deadline is gone (its request keeps the 30 s request timeout).
+        expect(scheduler.clientDelays).toEqual([30_000]);
+
+        lifecycle.emit("foreground-long");
+        expect(sentTypes(sockets[0])).toEqual([MSG.SYSTEM_INFO, MSG.SYSTEM_INFO]);
+        expect(scheduler.clientDelays.filter((delay) => delay === 3_000)).toHaveLength(1);
+        sockets[0].answerLast();
+        await flushMicrotasks();
+        expect(client.getStatus()).toBe("connected");
+        expect(scheduler.clientDelays).toEqual([30_000, 15_000]);
+        expect(sockets[0].closedWith).toBeNull();
+    });
+
     test("close() stops dialling and detaches the lifecycle", async () => {
         const { client, sockets, scheduler, lifecycle } = setup();
         client.connect();
