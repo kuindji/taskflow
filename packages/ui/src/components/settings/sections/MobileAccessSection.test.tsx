@@ -42,8 +42,8 @@ function createFakeTransport(opts: {
             }
             if (type === MSG.MOBILE_PAIR_CREATE) {
                 return (opts.pairResponse ?? {
-                    code: "pair-code-xyz",
-                    url: "https://mac.tail.ts.net/mobile/pair#code=pair-code-xyz",
+                    code: "AB12CD34",
+                    url: "taskflow://pair?host=https%3A%2F%2Fstudio.tail4c21.ts.net&code=AB12CD34",
                     expiresAt: new Date(1_700_000_000_000 + 5 * 60 * 1000).toISOString(),
                 }) as T;
             }
@@ -120,10 +120,13 @@ async function mountSection(props: {
 
 describe("buildQrSvgData", () => {
     test("encodes a pairing URL into crisp SVG path commands with quiet zone", () => {
-        const qr = buildQrSvgData("https://mac.tail.ts.net/mobile/pair#code=abc123", {
-            level: "M",
-            marginSize: 2,
-        });
+        const qr = buildQrSvgData(
+            "taskflow://pair?host=https%3A%2F%2Fmac.tail.ts.net&code=ABCD1234",
+            {
+                level: "M",
+                marginSize: 2,
+            },
+        );
         expect(qr.moduleCount).toBeGreaterThanOrEqual(21);
         expect(qr.viewBoxSize).toBe(qr.moduleCount + 4);
         expect(qr.pathData).toMatch(/^M\d+ \d+h\d+v1H\d+z/);
@@ -257,11 +260,20 @@ describe("MobileAccessSection", () => {
         // Dialog renders into document.body via portal
         const qrSvg = document.body.querySelector('svg[aria-label="Mobile pairing QR code"]');
         expect(qrSvg).not.toBeNull();
-        expect(qrSvg?.querySelector("path")?.getAttribute("d")).toBeTruthy();
-        expect(document.body.textContent).toContain(
-            "https://mac.tail.ts.net/mobile/pair#code=pair-code-xyz",
+        const pairingUrl =
+            "taskflow://pair?host=https%3A%2F%2Fstudio.tail4c21.ts.net&code=AB12CD34";
+        expect(qrSvg?.querySelector("path")?.getAttribute("d")).toBe(
+            buildQrSvgData(pairingUrl, { level: "M", marginSize: 2 }).pathData,
         );
-        expect(document.body.textContent).toContain("Expires in 5:00");
+        const dialogText = document.body.querySelector('[role="dialog"]')?.textContent ?? "";
+        expect(dialogText).toContain(
+            "taskflow://pair?host=https%3A%2F%2Fstudio.tail4c21.ts.net&code=AB12CD34",
+        );
+        expect(dialogText).toContain("AB12-CD34");
+        expect(dialogText).toContain("studio.tail4c21.ts.net");
+        expect(dialogText).toContain("Scan with the Taskflow app, or type the address and code.");
+        expect(dialogText).not.toMatch(/web app|browser|\/mobile/i);
+        expect(dialogText).toContain("Expires in 5:00");
 
         // Close modal
         const doneButton = [...document.body.querySelectorAll("button")].find(
@@ -320,8 +332,8 @@ describe("MobileAccessSection", () => {
             },
             devices: [],
             pairResponse: {
-                code: "stable-code",
-                url: "https://mac.tail.ts.net/mobile/pair#code=stable-code",
+                code: "STABLE22",
+                url: "taskflow://pair?host=https%3A%2F%2Fmac.tail.ts.net&code=STABLE22",
                 expiresAt: new Date(Date.now() + 5 * 60 * 1000).toISOString(),
             },
         });

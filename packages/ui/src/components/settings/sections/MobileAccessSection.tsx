@@ -55,6 +55,16 @@ function formatCountdown(remainingMs: number): string {
     return `${minutes}:${String(seconds).padStart(2, "0")}`;
 }
 
+/** The machine address a phone user types: the `host` the pairing link carries, without its scheme. */
+function pairingHost(url: string): string | null {
+    try {
+        const host = new URL(url).searchParams.get("host");
+        return host ? new URL(host).host : null;
+    } catch {
+        return null;
+    }
+}
+
 function formatLastSeen(iso: string): string {
     const parsed = new Date(iso);
     if (Number.isNaN(parsed.getTime())) return iso;
@@ -411,8 +421,7 @@ export function MobileAccessSection({
                     <DialogHeader>
                         <DialogTitle>Pair Mobile Device</DialogTitle>
                         <DialogDescription>
-                            Scan this QR code with your iPhone over Tailscale or open the link
-                            below.
+                            Scan with the Taskflow app, or type the address and code.
                         </DialogDescription>
                     </DialogHeader>
 
@@ -446,6 +455,17 @@ export function MobileAccessSection({
                                     <span>Expires in {formatCountdown(pairingRemainingMs)}</span>
                                 )}
                             </div>
+
+                            <dl className="grid w-full grid-cols-[auto_1fr] items-center gap-x-3 gap-y-1 text-[12px]">
+                                <dt className="text-muted-foreground">Address</dt>
+                                <dd className="min-w-0 truncate text-right font-mono">
+                                    {pairingHost(pairing.url) ?? "—"}
+                                </dd>
+                                <dt className="text-muted-foreground">Code</dt>
+                                <dd className="text-right font-mono text-[15px] font-medium tracking-wider">
+                                    {`${pairing.code.slice(0, 4)}-${pairing.code.slice(4)}`}
+                                </dd>
+                            </dl>
 
                             <div className="border-border bg-muted/40 flex w-full items-center gap-1.5 rounded-md border px-2 py-1.5">
                                 <span className="min-w-0 flex-1 truncate font-mono text-[11px]">
