@@ -43,8 +43,20 @@ export function LoopbackPairCheck(): ReactElement {
     const theme = useTheme();
     const [link, setLink] = useState("");
     const [result, setResult] = useState<string | null>(null);
+    const [busy, setBusy] = useState(false);
 
+    // One check at a time: a stalled earlier check would otherwise overwrite a later result.
     const run = async () => {
+        if (busy) return;
+        setBusy(true);
+        try {
+            await check();
+        } finally {
+            setBusy(false);
+        }
+    };
+
+    const check = async () => {
         setResult("pairing…");
         const target = parsePairingLink(link, { allowLoopbackHttp: true });
         if (!target) {
@@ -95,6 +107,7 @@ export function LoopbackPairCheck(): ReactElement {
             />
             <Pressable
                 accessibilityRole="button"
+                disabled={busy}
                 onPress={() => void run()}
                 style={[styles.button, { backgroundColor: theme.secondary }]}>
                 <Text style={{ color: theme.secondaryForeground }}>Pair and send SYSTEM_INFO</Text>

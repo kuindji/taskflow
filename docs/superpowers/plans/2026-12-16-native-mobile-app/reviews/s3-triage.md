@@ -40,3 +40,11 @@ Base `c58b7c1c`. Reviewer: `gpt-6.2-sol` (`codex exec review`).
 | 1 | P2 | The gate's pairing POST has no deadline (dev-only screen) | **Confirmed** | Abortable fetch with the same 15 s deadline |
 | 2 | P3 | Translucent text tokens composite over the page background instead of their own surface | **Confirmed** (new test failed) | `token()` takes the surface; card/secondary/accent/primary/destructive foregrounds composite over theirs |
 | 3 | P3 | Signed RGB channels (`rgb(34 53 -2)`) are rejected; CSS clamps them | **Confirmed** (new test failed) | Signed channels accepted, clamped to 0–255 |
+
+## Round 6 (`s3-review-6.md`)
+
+| # | Sev | Finding | Verdict | Fix |
+|---|---|---|---|---|
+| 1 | P2 | Primary, accent and destructive labels skip contrast correction (1.13–1.26:1 on the grey fixture) | **Confirmed** (extended `expectLegible` failed 7 tests) | `ensureContrast` at 4.5:1 on each label's own fill; `expectLegible` checks all three pairs |
+| 2 | P3 | Overlapping gate checks can overwrite a later result | **Confirmed** | One check at a time; the button is disabled while busy |
+| 3 | P3 | `+.08` alpha and `.5%` channels rejected | **Confirmed** (new test failed) | One CSS number pattern for channels and alpha |

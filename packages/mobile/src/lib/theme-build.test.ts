@@ -16,6 +16,11 @@ function expectLegible(theme: MobileTheme) {
     expect(contrastRatio(theme.mutedForeground, theme.card)).toBeGreaterThanOrEqual(3);
     expect(contrastRatio(theme.warning, theme.background)).toBeGreaterThanOrEqual(3);
     expect(contrastRatio(theme.secondaryForeground, theme.secondary)).toBeGreaterThanOrEqual(4.5);
+    expect(contrastRatio(theme.primaryForeground, theme.primary)).toBeGreaterThanOrEqual(4.5);
+    expect(contrastRatio(theme.accentForeground, theme.accent)).toBeGreaterThanOrEqual(4.5);
+    expect(contrastRatio(theme.destructiveForeground, theme.destructive)).toBeGreaterThanOrEqual(
+        4.5,
+    );
     expect(theme.selected).toBe(mixColors(theme.accent, theme.background, 0.15));
 }
 

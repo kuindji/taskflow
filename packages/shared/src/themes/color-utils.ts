@@ -47,11 +47,11 @@ interface RGBA extends RGB {
 
 const HEX_COLOR = /^#([0-9a-f]{3}|[0-9a-f]{6}|[0-9a-f]{8})$/i;
 const RGB_FUNCTION = /^rgba?\(([\s\S]*)\)$/i;
-const CHANNEL = /^[-+]?\d+(\.\d+)?%?$/;
-const ALPHA = /^(\d+(\.\d+)?|\.\d+)%?$/;
+// A CSS <number> or <percentage>: optional sign, digits with an optional fraction, or a bare fraction.
+const CSS_NUMBER = /^[-+]?(\d+(\.\d*)?|\.\d+)%?$/;
 
 function parseAlpha(value: string): number | null {
-    if (!ALPHA.test(value)) return null;
+    if (!CSS_NUMBER.test(value)) return null;
     const n = value.endsWith("%") ? parseFloat(value) / 100 : parseFloat(value);
     return Math.min(1, Math.max(0, n));
 }
@@ -64,7 +64,7 @@ function parseRgbFunction(args: string): RGBA | null {
         : channelPart.split(/\s+/);
     // Comma syntax carries alpha as a fourth argument; space syntax after a slash.
     const alphaPart = slashAlpha ?? (parts.length === 4 ? parts.pop() : undefined);
-    if (parts.length !== 3 || !parts.every((part) => CHANNEL.test(part))) return null;
+    if (parts.length !== 3 || !parts.every((part) => CSS_NUMBER.test(part))) return null;
     const [r, g, b] = parts.map((part) =>
         // CSS clamps out-of-range channels rather than rejecting them.
         Math.min(

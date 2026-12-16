@@ -84,6 +84,16 @@ describe("parseCssColor", () => {
         expect(parseCssColor("rgb(300, 0, 0)")).toEqual({ r: 255, g: 0, b: 0, a: 1 });
     });
 
+    it("reads signed and leading-dot numbers", () => {
+        expect(parseCssColor("rgba(255,255,255,+.08)")).toEqual({
+            r: 255,
+            g: 255,
+            b: 255,
+            a: 0.08,
+        });
+        expect(parseCssColor("rgb(.5% 50% 0%)")?.g).toBe(127.5);
+    });
+
     it("scales percentage channels", () => {
         expect(parseCssColor("rgb(100% 0% 50%)")).toEqual({ r: 255, g: 0, b: 127.5, a: 1 });
         expect(parseCssColor("rgba(100%, 0%, 0%, 0.5)")).toEqual({ r: 255, g: 0, b: 0, a: 0.5 });
