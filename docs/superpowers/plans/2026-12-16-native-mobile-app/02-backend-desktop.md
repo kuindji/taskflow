@@ -30,7 +30,7 @@
   - For a mobile caller, `SDK_PENDING_REQUESTS_LIST.statuses` includes live CLI sessions owned by a task or project, whose status is `working` or `attention`.
   - Mobile receives `SESSION_STATUS` and `SESSION_EXITED` broadcasts for those CLI sessions, including the status changes the tray tracker derives from terminal output and its attention timeout. The desktop's own traffic is unchanged.
   - `THEMES_LIST` is allowed for mobile.
-  - Each `SDK_PENDING_REQUESTS_CHANGED` payload carries `kind?: SdkPendingAttentionKind`, the oldest open request's kind (absent when `count` is 0). A broadcast caused by a request opening also carries `openedKind`, that new request's kind. `SDK_PENDING_REQUESTS_LIST` carries `kinds?: Record<sessionId, SdkPendingAttentionKind>`. All are optional, so the desktop is unaffected.
+  - Each `SDK_PENDING_REQUESTS_CHANGED` payload carries `kind?: SdkPendingAttentionKind`, the oldest open request's kind (absent when `count` is 0). A broadcast caused by a request opening also carries `openedKind` and `openedRequestId`, that new request's kind and id. `SDK_PENDING_REQUESTS_LIST` carries `kinds?: Record<sessionId, SdkPendingAttentionKind>`. All are optional, so the desktop is unaffected.
 
 ```ts
 // packages/shared/src/utils/pending-kind.ts
@@ -106,7 +106,7 @@ The approved sidebar says "needs approval", "has a question" or "plan ready" for
 
 - [ ] **Step 1: Write the tests.**
   - `pending-kind.test.ts`: an empty list → `null`; `[user_input]` → `"question"`; `[approval requestKind "plan"]` → `"plan"`; `[approval "command", user_input]` → `"approval"` (the oldest wins).
-  - In `sdk-session-manager.test.ts`: opening a plan approval broadcasts `{ sessionId, count: 1, kind: "plan", openedKind: "plan" }`; opening a question while an approval is still open broadcasts `{ count: 2, kind: "approval", openedKind: "question" }`; resolving one broadcasts the new count and kind with no `openedKind`; resolving the last broadcasts `{ sessionId, count: 0 }` with no `kind`; `getPendingRequestKinds("mobile")` follows the same eligibility filter as `getPendingRequestCounts("mobile")`.
+  - In `sdk-session-manager.test.ts`: opening a plan approval broadcasts `{ sessionId, count: 1, kind: "plan", openedKind: "plan", openedRequestId: <its requestId> }`; opening a question while an approval is still open broadcasts `{ count: 2, kind: "approval", openedKind: "question" }`; resolving one broadcasts the new count and kind with no `openedKind`; resolving the last broadcasts `{ sessionId, count: 0 }` with no `kind`; `getPendingRequestKinds("mobile")` follows the same eligibility filter as `getPendingRequestCounts("mobile")`.
 - [ ] **Step 2:** Run them. Expected: FAIL.
 - [ ] **Step 3: Implement.** Add the optional fields to the two shared types. Compute `kind` with `summarizePendingKind(session.pendingRequests.values())` at each broadcast. Add `kinds` to the pending-list handler's reply.
 - [ ] **Step 4:** Run them. Expected: PASS.

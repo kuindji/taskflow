@@ -31,6 +31,7 @@
 export type AlertKind = "approval" | "question" | "plan" | "waiting" | "exited";
 export interface MobileAlert {
     id: string; kind: AlertKind; sessionId: string; workspaceId: string; text: string;
+    requestId: string | null;                                // openedRequestId for request alerts; the tap focuses that card if it's still pending
     target: "session" | "workspace";                         // exited alerts open the workspace; the session is gone
 }
 export interface AlertDetector {
@@ -52,7 +53,7 @@ export const ATTENTION_SETTLE_MS = 750;
 
 - **What raises an alert:**
   - **A pending request opens.** `SDK_PENDING_REQUESTS_CHANGED` with `openedKind` set (Section 2). The alert's kind is `openedKind`, not `kind`, which names the oldest open request.
-  - **A session starts waiting.** `SESSION_STATUS` with `attention`, after `working` in `before`, and no pending request. This holds for SDK sessions and for CLI sessions whose status comes from the agent's hooks. A CLI status with `source: "activity"` (Section 2: the tracker turns a PTY quiet for 3 s into `attention` even while the agent works) updates the pill but never alerts.
+  - **A session starts waiting.** `SESSION_STATUS` with `attention`, after `working` in `before`, and no pending request. This holds for SDK sessions and for CLI sessions whose status comes from the agent's hooks. A CLI status with `source: "activity"` (Section 2: the tracker turns a PTY quiet for 3 s into `attention` even while the agent works) updates the pill but never alerts. For CLI sessions the "after `working`" test uses the detector's own `hookStatusBySession`, which records only statuses without `source: "activity"`, so a quiet spell that already set the pill to `attention` doesn't hide the hook's later `attention`.
     - The backend broadcasts `attention` **before** the pending-count change when a request opens (`sdk-session-manager.ts` ~line 1832). So this alert waits `ATTENTION_SETTLE_MS`.
     - When the timer fires, it emits only if, in `getState()`, the session still has status `attention` and no pending count, the app is in the foreground, and the detector isn't disposed. A `working` status, a pending request or an exit in between drops it. A trip to the background drops it through `backgrounded()`, which the provider calls from its `AppState` listener.
   - **A session exits.** `SESSION_EXITED` for a session the detector has an owner for.
@@ -71,7 +72,7 @@ export const ATTENTION_SETTLE_MS = 750;
   - for repeats of a still-pending count
 - **Banner:**
   - It appears at the top, under the safe area, as a `card` surface with a `warning` dot, or a muted dot for `exited`. It hides after 5 s or on a swipe up.
-  - Tapping it opens the session through `openSession` (Section 6): on the iPhone the stack holds at most one Session route, so it's pushed from the sidebar or replaces the one shown; on two panes it's selected with its tab. If that session is already on screen, the tap scrolls its feed to the card. An `exited` alert opens its workspace instead (expanded on the iPhone, selected on two panes). The spec asks for alerts for these events anywhere on the Mac, so the on-screen session alerts too.
+  - Tapping it opens the session through `openSession` (Section 6), from whatever screen is showing; on two panes it's selected with its tab. If that session is already on screen, the tap scrolls its feed to the card. An `exited` alert opens its workspace instead (expanded on the iPhone, selected on two panes). The spec asks for alerts for these events anywhere on the Mac, so the on-screen session alerts too.
   - At most one banner shows. A newer alert replaces it, and "+<n> more" counts the ones it replaced since the last tap.
   - **Haptics:** `Haptics.notificationAsync(Warning)` for the needs-you kinds, `impactAsync(Light)` for `exited`.
 
@@ -81,11 +82,13 @@ export const ATTENTION_SETTLE_MS = 750;
 
 - [ ] **Step 1: Write `alert-detector.test.ts`,** with a fake scheduler and store snapshots.
   - A pending count going 0 → 1 with `openedKind: "approval"` emits one `approval` alert with the right text.
-  - With an approval still open, a broadcast `{ count: 2, kind: "approval", openedKind: "question" }` emits a `question` alert.
+  - With an approval still open, a broadcast `{ count: 2, kind: "approval", openedKind: "question", openedRequestId: "r2" }` emits a `question` alert with `requestId: "r2"`.
+  - Two approvals `r1` then `r2` in one session: the second alert carries `r2`. (The tap rule, in `lib/session-nav.ts`: focus the card whose `requestId` matches if it's still in `pendingRequests`, including a plan approval attached to a plan row; otherwise open the session without focusing any card.)
   - A broadcast without `openedKind` (a request resolved) emits nothing.
   - `SESSION_STATUS` working → attention with no pending emits `waiting` only after `ATTENTION_SETTLE_MS`.
   - That status followed within the window by `{ count: 1, kind: "question", openedKind: "question" }` emits only the `question` alert; when the earlier waiting timer's time passes, nothing more is emitted.
   - A CLI session going working → attention through the hook route emits `waiting`; the same change with `source: "activity"` emits nothing; a CLI session's `SESSION_EXITED` still emits `exited`.
+  - CLI sequence hook `working` → activity `attention` → hook `attention`: exactly one `waiting` alert, from the hook status.
   - `SESSION_EXITED` for a known session emits `exited` with `target: "workspace"`. For an unknown id, nothing.
   - **Explicit close, in wire order:** a `TASK_UPDATED` that removes the session from its task, then `SESSION_EXITED`. The alert still says "<type> in <task title> exited".
   - A waiting timer is dropped if, before it fires, the session goes back to `working`, exits, or the app leaves the foreground and comes back.
@@ -136,7 +139,7 @@ The owner's installed Taskflow doesn't run this branch, so the checks run agains
 - [ ] **Step 2: Run the checks** with `agent-device` (coordinate taps from screenshots; `fill` for text). Save a screenshot per check under `reviews/s7/`.
   1. **Pair:** machine A makes a code (`scripts/dev-pair.ts --port-file <scratch A>/port.json`). On the iPhone, type the host and code (`fill`). Then pair the iPad the same way. The sidebar shows machine A's projects. Scanning the QR with the in-app camera, and the system Camera opening a `taskflow://pair` link, need a camera pointed at the Mac's screen: list them in the handoff for the owner.
   2. **Reconnect:**
-     - Background the app for 30 s (open Settings with `agent-device`), then return. The connection line reads "Connected" within 3 s and no tap is needed.
+     - Background the app for 30 s (open Settings with `agent-device`), then return. The connection line shows "Reconnecting…" at most briefly, then "Connected" within 3 s, and pull to refresh then loads (a fresh RPC succeeds). No tap is needed.
      - Turn Wi-Fi off on the iPhone (cellular with Tailscale on), wait, then turn it on. The open session keeps its feed and no launch is repeated.
      - Wi-Fi toggling is in Control Center. If `agent-device` can't reach it, record the step for the owner.
   3. **Continuity:**

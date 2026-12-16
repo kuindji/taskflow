@@ -118,7 +118,6 @@ These come from the desktop and the approved preview. Tests pin each one.
   - `SESSION_EXITED` removes the session's kind.
   - `reset()` empties both maps.
   - A `loadInitialData` whose `PROJECT_LIST` fails sets `loadError` and resolves; a second `loadInitialData` that succeeds clears `loadError` and fills `projects`.
-  - `loadArchivedTasks` resolves `true` on success and `false` when its request fails (it still records the error as today).
 - [ ] **Step 2:** Run `bun test packages/mobile-core/src/mobile-store.test.ts`. Expected: FAIL.
 - [ ] **Step 3: Implement** in `mobile-store.ts`, next to the existing session-status handling. `GIT_CHANGE_STATS` is already in the mobile broadcast set and the change tracker sends current stats on connect, so no backend change is needed.
 - [ ] **Step 4:** Run the test. Expected: PASS.
@@ -184,7 +183,7 @@ These come from the desktop and the approved preview. Tests pin each one.
     - One `SessionRow` per pill: dot, type, label, `sessionRowLabel`, chevron. Tapping a row pushes Session.
     - "No agents yet." when there are none. A `New session` button, which opens Section 6's sheet; until then a stub.
     - When `recovery` is set, show "Worktree setup failed." with the error from `recovery.error` in `FONT_CODE` and a "Use the main checkout" button. It sends `TASK_DISABLE_FAILED_WORKTREE` with `recovery.rootTaskId`, upserts the returned task, then reloads archived tasks: when the failure belonged to an archived subtask, the backend rewrites that record on disk but broadcasts only active tasks, as the PWA's `WorkspaceScreen` (~line 181) handled. The button disables while the request runs, and a rejection shows inline.
-    - **Archived data:** opening a task workspace (expand or select) calls the provider's `ensureArchivedLoaded()`. It loads archived tasks until one load succeeds (Section 4's archive loader), so `recovery` can see archived subtasks, including after a reconnect.
+    - **Archived data:** opening a task workspace (expand or select) calls the provider's `refreshArchived()`. It refreshes archived tasks (Section 4's archive loader) each time, and again after a reconnect while open, so `recovery` sees archived subtasks and their current state.
   - **`WorkspacePane`** (two panes):
     - `WorkspaceHeader`: title, then a branch chip with the git numbers.
     - `TabBar`: horizontal and scrollable. One tab per pill: dot, type, `SDK`/`CLI` tag, pending count, then `+`. The active tab comes from `activeTabFor`.

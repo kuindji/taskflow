@@ -28,6 +28,7 @@
   - `PairScreen.tsx`, `MachinesScreen.tsx`, `RevokedScreen.tsx`, `IncompatibleScreen.tsx`
   - `UnreachableNotice.tsx`
 - **Modify:** `packages/mobile/src/App.tsx` (providers and deep links); `packages/mobile/package.json` (add `expo-device`).
+- **Modify:** `packages/mobile-core/src/mobile-store.ts`: `loadArchivedTasks` resolves `true` on success and `false` when its request fails (it still records the error as today). Test it in `mobile-store.test.ts`.
 
 ## Interfaces
 
@@ -98,7 +99,7 @@ export function createConnectionController(deps: {
 export const UNREACHABLE_AFTER_MS = 8_000; // "reconnecting" this long becomes "unreachable"
 ```
 
-`useConnection()` returns `{ state: ConnectionState; controller: ConnectionController; machines: SavedMachine[]; backendId: string | null; transport: SdkTransport | null; ensureArchivedLoaded: () => void }`.
+`useConnection()` returns `{ state: ConnectionState; controller: ConnectionController; machines: SavedMachine[]; backendId: string | null; transport: SdkTransport | null; refreshArchived: () => void }`.
 
 ## Tasks
 
@@ -173,7 +174,7 @@ export const UNREACHABLE_AFTER_MS = 8_000; // "reconnecting" this long becomes "
   - `loadData(scope)` → `loadInitialData(scope.transport)`, then `THEMES_LIST` → `pickThemeRecord(settings.appearance.theme, themes)` → `buildMobileTheme(record.source)` → `ThemeProvider`. Each await is followed by an `isCurrent()` check. The store's own load generation (`mobile-store.ts` ~line 481) still guards its fetches.
   - `resetStores` → `useMobileStore.getState().reset()`, `useSdkSessionStore.getState().clearBackend(previous backendId)`, and a provider `resetKey` bump that remounts the navigator, so routes, sheets and selection start clean. Section 7 adds the alert detector's `dispose()` here.
   - `useSdkSessionStore` and every feature use `scope.transport` under `scope.backendId`, both exposed by `useConnection()`.
-  - `ensureArchivedLoaded()` (used by Section 5) goes through `lib/archive-loader.ts`: `createArchiveLoader(load: () => Promise<boolean>)` with `ensure()` and `reconnected()`. It counts as loaded only after `load` resolves `true` (Section 5 makes `loadArchivedTasks` return whether it succeeded). A failed or gated load is retried on the next `ensure()` and on the gated `onReconnect` when a task workspace is open. Tests (`archive-loader.test.ts`): a `false` first load, then `reconnected()` → loads again; after a `true`, neither `ensure()` nor `reconnected()` loads again. This ports the PWA's reconnect case (`git show eac4827b:packages/mobile/src/screens/NewTaskWorktree.test.tsx`, ~line 524).
+  - `refreshArchived()` (used by Section 5) goes through `lib/archive-loader.ts`: `createArchiveLoader(load: () => Promise<boolean>)` with `refresh()` and `reconnected(workspaceOpen: boolean)`. Archived data is refreshed every time a task workspace opens and on every gated `onReconnect` while one is open: the backend rewrites archived records without broadcasting them, so a once-only load goes stale. Concurrent calls share one in-flight load. Tests (`archive-loader.test.ts`): a `false` first load, then `reconnected(true)` → loads again; two `refresh()` calls while one is pending → one load; `reconnected(false)` → no load. This ports the PWA's reconnect case (`git show eac4827b:packages/mobile/src/screens/NewTaskWorktree.test.tsx`, ~line 524).
 - [ ] **Step 4: Verify on a simulator** against the dev backend sandbox: pair with `scripts/dev-pair.ts`, switch the desktop theme, and the app's colours follow within a second.
 - [ ] **Step 5: Commit:** `feat(mobile): connection provider, store wiring and machine theme`.
 
