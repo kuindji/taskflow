@@ -68,6 +68,8 @@ export interface SdkSessionStoreState {
     ) => Promise<void>;
     unsubscribe: (key: string, transport?: SdkTransport, sessionId?: string) => void;
     clearBackend: (backendId: string) => void;
+    /** Drops one session's transcript, draft, and stream, e.g. once it is closed for good. */
+    forgetSession: (backendId: string, sessionId: string) => void;
     loadOlderHistory: (key: string, transport: SdkTransport, sessionId: string) => Promise<void>;
     sendPrompt: (transport: SdkTransport, sessionId: string, text: string) => Promise<void>;
     interrupt: (transport: SdkTransport, sessionId: string, force?: boolean) => Promise<void>;
@@ -628,6 +630,63 @@ function disposeRuntime(key: string): SessionRuntime | undefined {
 }
 
 export const useSdkSessionStore = create<SdkSessionStoreState>((set, get) => {
+    /** Disposes and drops every session (and draft) whose key `shouldEvict` selects. */
+    const evictSessions = (shouldEvict: (key: string, keyBackendId: string) => boolean) => {
+        for (const [key, runtime] of [...runtimes.entries()]) {
+            if (shouldEvict(key, runtime.backendId)) {
+                disposeRuntime(key);
+            }
+        }
+        const backendOfKey = (key: string) => {
+            const lastColon = key.lastIndexOf(":");
+            return lastColon > 0 ? key.slice(0, lastColon) : "";
+        };
+        const evictedKeys = new Set<string>();
+        set((state) => {
+            const nextSessions: Record<string, SdkSessionState> = {};
+            let sessionsChanged = false;
+            for (const [key, session] of Object.entries(state.sessions)) {
+                if (shouldEvict(key, session.backendId)) {
+                    sessionsChanged = true;
+                    evictedKeys.add(key);
+                    continue;
+                }
+                nextSessions[key] = session;
+            }
+            const nextDrafts: Record<string, string> = {};
+            let draftsChanged = false;
+            for (const [key, draft] of Object.entries(state.draftsBySession)) {
+                if (evictedKeys.has(key) || shouldEvict(key, backendOfKey(key))) {
+                    draftsChanged = true;
+                    continue;
+                }
+                nextDrafts[key] = draft;
+            }
+            const nextRevisions: Record<string, number> = {};
+            let revisionsChanged = false;
+            for (const [key, rev] of Object.entries(state.draftRevisionsBySession)) {
+                if (evictedKeys.has(key) || shouldEvict(key, backendOfKey(key))) {
+                    revisionsChanged = true;
+                    continue;
+                }
+                nextRevisions[key] = rev;
+            }
+            if (!sessionsChanged && !draftsChanged && !revisionsChanged) return state;
+            return {
+                ...(sessionsChanged ? { sessions: nextSessions } : {}),
+                ...(draftsChanged ? { draftsBySession: nextDrafts } : {}),
+                ...(revisionsChanged ? { draftRevisionsBySession: nextRevisions } : {}),
+            };
+        });
+        for (const tokenKey of [...activeDetailLoadTokens.keys()]) {
+            const sepIdx = tokenKey.indexOf("\u0000");
+            const sessionKey = sepIdx >= 0 ? tokenKey.slice(0, sepIdx) : tokenKey;
+            if (evictedKeys.has(sessionKey)) {
+                activeDetailLoadTokens.delete(tokenKey);
+            }
+        }
+    };
+
     const runSync = async (
         runtime: SessionRuntime,
         options: { forceFullSnapshot: boolean; agentType?: SdkAgentType },
@@ -1026,59 +1085,12 @@ export const useSdkSessionStore = create<SdkSessionStoreState>((set, get) => {
         },
 
         clearBackend(backendId) {
-            for (const [key, runtime] of [...runtimes.entries()]) {
-                if (runtime.backendId === backendId) {
-                    disposeRuntime(key);
-                }
-            }
-            const evictedKeys = new Set<string>();
-            set((state) => {
-                const nextSessions: Record<string, SdkSessionState> = {};
-                let sessionsChanged = false;
-                for (const [key, session] of Object.entries(state.sessions)) {
-                    if (session.backendId === backendId) {
-                        sessionsChanged = true;
-                        evictedKeys.add(key);
-                        continue;
-                    }
-                    nextSessions[key] = session;
-                }
-                const nextDrafts: Record<string, string> = {};
-                let draftsChanged = false;
-                for (const [key, draft] of Object.entries(state.draftsBySession)) {
-                    const lastColon = key.lastIndexOf(":");
-                    const draftBackendId = lastColon > 0 ? key.slice(0, lastColon) : "";
-                    if (evictedKeys.has(key) || draftBackendId === backendId) {
-                        draftsChanged = true;
-                        continue;
-                    }
-                    nextDrafts[key] = draft;
-                }
-                const nextRevisions: Record<string, number> = {};
-                let revisionsChanged = false;
-                for (const [key, rev] of Object.entries(state.draftRevisionsBySession)) {
-                    const lastColon = key.lastIndexOf(":");
-                    const revBackendId = lastColon > 0 ? key.slice(0, lastColon) : "";
-                    if (evictedKeys.has(key) || revBackendId === backendId) {
-                        revisionsChanged = true;
-                        continue;
-                    }
-                    nextRevisions[key] = rev;
-                }
-                if (!sessionsChanged && !draftsChanged && !revisionsChanged) return state;
-                return {
-                    ...(sessionsChanged ? { sessions: nextSessions } : {}),
-                    ...(draftsChanged ? { draftsBySession: nextDrafts } : {}),
-                    ...(revisionsChanged ? { draftRevisionsBySession: nextRevisions } : {}),
-                };
-            });
-            for (const tokenKey of [...activeDetailLoadTokens.keys()]) {
-                const sepIdx = tokenKey.indexOf("\u0000");
-                const sessionKey = sepIdx >= 0 ? tokenKey.slice(0, sepIdx) : tokenKey;
-                if (evictedKeys.has(sessionKey)) {
-                    activeDetailLoadTokens.delete(tokenKey);
-                }
-            }
+            evictSessions((_key, keyBackendId) => keyBackendId === backendId);
+        },
+
+        forgetSession(backendId, sessionId) {
+            const target = makeSdkSessionKey(backendId, sessionId);
+            evictSessions((key) => key === target);
         },
 
         async loadOlderHistory(key, transport, sessionId) {

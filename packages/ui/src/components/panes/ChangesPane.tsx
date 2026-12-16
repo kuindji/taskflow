@@ -7,6 +7,9 @@ import type {
 } from "@taskflow/shared";
 import { MSG } from "@taskflow/shared";
 import { useWorkspaceRequest } from "@/hooks/useWorkspaceRequest";
+import { useWorkspaceBackend } from "@/hooks/useWorkspaceBackend";
+import { relativeTo } from "@/lib/path-flavour";
+import { backendPathFlavour } from "@/components/panes/terminal/terminal-links";
 import { confirm } from "@/stores/dialog-store";
 import { useChangeStatsUpdates, type ChangesFocusRequest } from "@/stores/diff-store";
 import { Badge } from "@/components/ui/badge";
@@ -177,7 +180,7 @@ interface ChangesPaneProps {
     repoPath: string;
     /** The change-stats target of `repoPath`; its updates refresh the pane. */
     changeTarget?: string;
-    /** A repo-relative file to select and show, e.g. from an SDK session's "Open diff". */
+    /** A file to select and show, e.g. from an SDK session's "Open diff". */
     focusRequest?: ChangesFocusRequest;
     onFocusHandled?: (seq: number) => void;
     className?: string;
@@ -200,6 +203,7 @@ function ChangesPane({
     const repoVersionRef = useRef(0);
     const diffRequestIdRef = useRef(0);
     const request = useWorkspaceRequest();
+    const backendId = useWorkspaceBackend();
 
     const containerClasses = useMemo(
         () => cn("flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden", className),
@@ -269,15 +273,24 @@ function ChangesPane({
         }
     }
 
-    // Declared after the repoPath reset above so a request handled on mount is
-    // not cleared by it.
-    const handleFocusRequest = useEffectEvent((request: ChangesFocusRequest) => {
-        void showDiff(request.filePath);
-        onFocusHandled?.(request.seq);
-    });
+    // Waits for status: Git paths are relative to the working-tree root, which
+    // sits above a project opened from a repository subfolder, so the request's
+    // absolute path is matched against each entry's own.
+    const handleFocusRequest = useEffectEvent(
+        (request: ChangesFocusRequest, gitStatus: GitStatusResult) => {
+            const flavour = backendPathFlavour(backendId);
+            const match = [...gitStatus.unstagedFiles, ...gitStatus.stagedFiles].find(
+                (file) =>
+                    file.absolutePath !== undefined &&
+                    relativeTo(file.absolutePath, request.filePath, flavour) === "",
+            );
+            if (match) void showDiff(match.path);
+            onFocusHandled?.(request.seq);
+        },
+    );
     useEffect(() => {
-        if (focusRequest) handleFocusRequest(focusRequest);
-    }, [focusRequest]);
+        if (focusRequest && status) handleFocusRequest(focusRequest, status);
+    }, [focusRequest, status]);
 
     // Agents and the commit dialog change the repository while the pane is open.
     useChangeStatsUpdates(changeTarget, () => {

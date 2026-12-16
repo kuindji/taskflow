@@ -6,9 +6,9 @@ import { useSessionStore } from "@/stores/session-store";
 import { focusChangesFile } from "@/stores/diff-store";
 import { baseWorkspaceKey } from "@/stores/session-helpers";
 import { useWorkspaceBackend } from "@/hooks/useWorkspaceBackend";
-import { createDesktopSdkTransport } from "@/lib/sdk-transport";
+import { desktopSdkTransport } from "@/lib/sdk-transport";
 import { openFileInApp } from "@/lib/open-file";
-import { isAbsolutePath, relativeTo, resolveWithin, type PathFlavour } from "@/lib/path-flavour";
+import { isAbsolutePath, resolveFrom, type PathFlavour } from "@/lib/path-flavour";
 import { backendPathFlavour } from "@/components/panes/terminal/terminal-links";
 import { Button } from "@/components/ui/button";
 import { openSingletonTab } from "./open-singleton-tab";
@@ -18,32 +18,27 @@ interface SdkSessionPaneProps {
     sessionId: string;
     /** The pane's tab-list key; files open beside the session. */
     workspaceKey: string;
-    /** The workspace repository the Changes pane shows. */
-    repoPath: string | null;
+    /** The workspace's directory, for sessions that report no cwd of their own. */
+    workingDir: string | null;
     onClose: () => void;
 }
 
 /** An agent-reported path as the backend's file APIs spell it; relative paths are the session's. */
 function resolveSessionPath(path: string, cwd: string | null, flavour: PathFlavour): string | null {
-    const within = cwd ? resolveWithin(path, cwd, flavour) : null;
-    if (within) return within;
+    if (cwd) return resolveFrom(path, cwd, flavour);
     return isAbsolutePath(path, flavour) ? path : null;
 }
 
-/** The repo-relative path Git status and diffs use, or null outside the repository. */
-function repoRelativePath(absolute: string, repoPath: string, flavour: PathFlavour): string | null {
-    const relative = relativeTo(repoPath, absolute, flavour);
-    if (!relative) return null;
-    return flavour === "windows" ? relative.replace(/\\/g, "/") : relative;
-}
-
-function SdkSessionPane({ tab, sessionId, workspaceKey, repoPath, onClose }: SdkSessionPaneProps) {
+function SdkSessionPane({
+    tab,
+    sessionId,
+    workspaceKey,
+    workingDir,
+    onClose,
+}: SdkSessionPaneProps) {
     const backendId = useWorkspaceBackend();
-    const transport = useMemo(
-        () => (backendId ? createDesktopSdkTransport(backendId) : null),
-        [backendId],
-    );
-    const cwd = tab.cwd ?? repoPath;
+    const transport = backendId ? desktopSdkTransport(backendId) : null;
+    const cwd = tab.cwd ?? workingDir;
     const agentType = supportsSdkMode(tab.type) ? tab.type : undefined;
 
     const callbacks = useMemo<SdkSessionHostCallbacks>(() => {
@@ -56,13 +51,11 @@ function SdkSessionPane({ tab, sessionId, workspaceKey, repoPath, onClose }: Sdk
             onOpenDiff(path) {
                 const base = baseWorkspaceKey(workspaceKey);
                 const resolved = resolveSessionPath(path, cwd, flavour);
-                const relative =
-                    resolved && repoPath ? repoRelativePath(resolved, repoPath, flavour) : null;
-                if (relative) focusChangesFile(base, relative);
+                if (resolved) focusChangesFile(base, resolved);
                 openSingletonTab(base, "changes", "Changes");
             },
         };
-    }, [backendId, cwd, repoPath, workspaceKey]);
+    }, [backendId, cwd, workspaceKey]);
 
     if (tab.sessionState === "interrupted" || tab.sessionState === "resuming") {
         return (

@@ -78,7 +78,7 @@ function TabContent({ tabs, activeTabId, workspaceKey, paneFocused }: TabContent
                             tab={tab}
                             sessionId={tab.sessionId}
                             workspaceKey={workspaceKey}
-                            repoPath={workspace.workingDir}
+                            workingDir={workspace.workingDir}
                             onClose={() => requestCloseTab(workspaceKey, tab)}
                         />
                     ) : (

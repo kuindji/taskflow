@@ -42,8 +42,9 @@ export function changeTargetId(
     return task.parentId ?? task.id;
 }
 
-/** A request for a workspace's Changes pane to show one repo-relative file's diff. */
+/** A request for a workspace's Changes pane to show one file's diff. */
 export interface ChangesFocusRequest {
+    /** Absolute, as the backend spells it; the pane matches it to a Git status entry. */
     filePath: string;
     seq: number;
 }

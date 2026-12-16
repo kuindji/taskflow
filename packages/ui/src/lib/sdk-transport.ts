@@ -6,11 +6,27 @@ import { onEvent, onStatusChange, sendRequest } from "@/lib/connection-registry"
 const SDK_STREAM_EVENT_TYPES = [MSG.SDK_SESSION_EVENT, MSG.SDK_SESSION_RESYNC] as const;
 
 /**
+ * One transport per machine, reused across pane remounts: the session store
+ * compares transports by identity, and a fresh object per mount would let a
+ * stale cleanup unsubscribe the remounted pane's live subscription.
+ */
+const transports = new Map<string, SdkTransport>();
+
+/**
  * `@taskflow/session-ui`'s transport over one attached machine's connection.
  * Registry listeners are shared by every connection, so events are kept only
  * when they came from `backendId`.
  */
-function createDesktopSdkTransport(backendId: string): SdkTransport {
+function desktopSdkTransport(backendId: string): SdkTransport {
+    let transport = transports.get(backendId);
+    if (!transport) {
+        transport = createTransport(backendId);
+        transports.set(backendId, transport);
+    }
+    return transport;
+}
+
+function createTransport(backendId: string): SdkTransport {
     return {
         sendRequest<TRes>(type: string, payload: unknown): Promise<TRes> {
             return sendRequest<TRes>(backendId, type, payload);
@@ -37,4 +53,4 @@ function createDesktopSdkTransport(backendId: string): SdkTransport {
     };
 }
 
-export { createDesktopSdkTransport };
+export { desktopSdkTransport };

@@ -123,7 +123,12 @@ export const SdkComposer = memo(function SdkComposer({
             void handleSend();
             return;
         }
-        if (event.key === "Escape" && interruptOnEscape && isRunning) {
+        if (
+            event.key === "Escape" &&
+            interruptOnEscape &&
+            isRunning &&
+            !event.nativeEvent.isComposing
+        ) {
             event.preventDefault();
             handleInterruptClick();
         }

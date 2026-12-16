@@ -84,6 +84,17 @@ function resolveWithin(path: string, workingDir: string, flavour: PathFlavour): 
     return flavour === "windows" ? resolved.replace(/\\/g, "/") : resolved;
 }
 
+/**
+ * A path an agent reported, made absolute against `workingDir` and normalized
+ * wherever it lies (`../README.md` included). Spelled as `resolveWithin` spells
+ * paths, with forward slashes on Windows.
+ */
+function resolveFrom(path: string, workingDir: string, flavour: PathFlavour): string {
+    const absolute = isAbsolutePath(path, flavour) ? path : workingDir + separator(flavour) + path;
+    const resolved = normalizeAbsolute(absolute, flavour);
+    return flavour === "windows" ? resolved.replace(/\\/g, "/") : resolved;
+}
+
 /** As the OS itself spells it, for Explorer and external editors: backslashes on Windows. */
 function nativePath(path: string, flavour: PathFlavour): string {
     return flavour === "windows" ? path.replace(/\//g, "\\") : path;
@@ -138,6 +149,7 @@ export {
     pathFlavour,
     isAbsolutePath,
     relativeTo,
+    resolveFrom,
     resolveWithin,
     nativePath,
     fileUriToPath,

@@ -81,8 +81,9 @@ function mount(node: React.ReactNode): HTMLElement {
     root = createRoot(container);
     // Prevent happy-dom click events from bubbling to monaco-editor's WebKit
     // clipboard workaround on document, which rejects an unhandled DeferredPromise
-    // on the second click in happy-dom.
+    // on the second click or keydown in happy-dom.
     container.addEventListener("click", (event) => event.stopPropagation());
+    container.addEventListener("keydown", (event) => event.stopPropagation());
     act(() => {
         root?.render(node);
     });
@@ -110,7 +111,7 @@ function snapshot(overrides?: Partial<SdkSessionSnapshot>): SdkSessionSnapshot {
                 turnId: "turn-1",
                 createdAt: "2026-12-16T00:00:02.000Z",
                 kind: "assistant_message",
-                text: "Looking at [the entry](src/a.ts:12) first.",
+                text: "Looking at [the entry](src/a.ts:12) first, then [the readme](../README.md).",
                 streaming: false,
             },
             {
@@ -234,10 +235,17 @@ describe("SdkSessionPane", () => {
                 } satisfies SdkSessionSubscribeResponse;
             }
             if (type === MSG.GIT_STATUS) {
+                // The project is a subfolder of the repository: Git paths start at /repo.
                 return {
                     status: {
                         stagedFiles: [],
-                        unstagedFiles: [{ path: "src/a.ts", status: "modified" }],
+                        unstagedFiles: [
+                            {
+                                path: "p1/src/a.ts",
+                                absolutePath: "/repo/p1/src/a.ts",
+                                status: "modified",
+                            },
+                        ],
                     },
                 };
             }
@@ -260,6 +268,19 @@ describe("SdkSessionPane", () => {
             .tabsByWorkspace[WORKSPACE]?.find((tab) => tab.type === "editor");
         expect(editorTab?.filePath).toBe("/repo/p1/src/a.ts");
 
+        // A parent-relative link resolves against the session's directory.
+        const readme = Array.from(el.querySelectorAll("a")).find((a) =>
+            a.textContent?.includes("the readme"),
+        );
+        await act(async () => {
+            readme?.click();
+            await Bun.sleep(30);
+        });
+        const readmeTab = useSessionStore
+            .getState()
+            .tabsByWorkspace[WORKSPACE]?.find((tab) => tab.filePath === "/repo/README.md");
+        expect(readmeTab?.type).toBe("markdown");
+
         const openDiff = findButton(el, "Open diff");
         expect(openDiff).toBeTruthy();
         act(() => {
@@ -274,11 +295,13 @@ describe("SdkSessionPane", () => {
         act(() => root?.unmount());
         container?.remove();
         showTabs(tabs, changesTab.id);
+        // Status first (its entry locates the file), then the diff.
+        await settle();
         await settle();
         const diffRequests = requests.filter((req) => req.type === MSG.GIT_DIFF_FILE_CONTENT);
         expect(diffRequests.at(-1)?.payload).toEqual({
             repoPath: "/repo/p1",
-            filePath: "src/a.ts",
+            filePath: "p1/src/a.ts",
         });
     });
 
@@ -331,6 +354,15 @@ describe("SdkSessionPane", () => {
 
         const textarea = el.querySelector("textarea");
         expect(textarea).not.toBeNull();
+        // Escape that ends an IME composition is the IME's, not an interrupt.
+        await act(async () => {
+            textarea?.dispatchEvent(
+                new KeyboardEvent("keydown", { key: "Escape", bubbles: true, isComposing: true }),
+            );
+            await Bun.sleep(30);
+        });
+        expect(requests.some((req) => req.type === MSG.SDK_SESSION_INTERRUPT)).toBe(false);
+
         await act(async () => {
             textarea?.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
             await Bun.sleep(30);
@@ -359,6 +391,57 @@ describe("SdkSessionPane", () => {
 
         const close = findButton(el, "Close");
         expect(close).toBeTruthy();
+    });
+
+    test("switching away and back before the first subscribe reply keeps the stream subscribed", async () => {
+        let releaseFirst: () => void = () => {};
+        let subscribes = 0;
+        const { requests } = await attach((type) => {
+            if (type !== MSG.SDK_SESSION_SUBSCRIBE) return {};
+            subscribes += 1;
+            const reply = {
+                kind: "snapshot",
+                snapshot: snapshot(),
+            } satisfies SdkSessionSubscribeResponse;
+            if (subscribes > 1) return reply;
+            return new Promise((resolve) => {
+                releaseFirst = () => resolve(reply);
+            });
+        });
+        showTabs([sdkTab], sdkTab.id);
+        await settle();
+        act(() => root?.unmount());
+        container?.remove();
+        const el = showTabs([sdkTab], sdkTab.id);
+        await settle();
+        releaseFirst();
+        await settle();
+
+        const lastSubscribe = requests.findLastIndex(
+            (req) => req.type === MSG.SDK_SESSION_SUBSCRIBE,
+        );
+        const laterUnsubscribes = requests
+            .slice(lastSubscribe + 1)
+            .filter((req) => req.type === MSG.SDK_SESSION_UNSUBSCRIBE);
+        expect(subscribes).toBe(2);
+        expect(laterUnsubscribes).toEqual([]);
+        expect(el.textContent).toContain("Fix the build");
+    });
+
+    test("a session exit drops its transcript from the shared store", async () => {
+        const { server } = await attach((type) =>
+            type === MSG.SDK_SESSION_SUBSCRIBE
+                ? ({ kind: "snapshot", snapshot: snapshot() } satisfies SdkSessionSubscribeResponse)
+                : {},
+        );
+        showTabs([sdkTab], sdkTab.id);
+        await settle();
+        const key = makeSdkSessionKey(BACKEND, "sdk-1");
+        expect(useSdkSessionStore.getState().sessions[key]).toBeTruthy();
+
+        server.broadcast(MSG.SESSION_EXITED, { sessionId: "sdk-1", exitCode: 0 });
+        await settle();
+        expect(useSdkSessionStore.getState().sessions[key]).toBeUndefined();
     });
 
     test("detaching the backend clears its SDK session state", async () => {

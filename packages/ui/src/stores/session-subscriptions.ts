@@ -8,6 +8,7 @@ import type {
     SessionStatus,
 } from "@taskflow/shared";
 import { MSG } from "@taskflow/shared";
+import { useSdkSessionStore } from "@taskflow/session-ui";
 import { onBackendReady } from "@/lib/backend-ready";
 import { getPrimary, onEvent, onPrimaryChange } from "@/lib/connection-registry";
 import { useTaskStore } from "./task-store";
@@ -208,11 +209,13 @@ function initSessionSubscriptions(store: SessionStoreApi): void {
     });
 
     // Clean up status when session exits
-    const _unsubSessionExited = onEvent(MSG.SESSION_EXITED, (payload) => {
+    const _unsubSessionExited = onEvent(MSG.SESSION_EXITED, (payload, backendId) => {
         if (!payload || typeof payload !== "object" || !("sessionId" in payload)) return;
         const { sessionId } = payload as SessionExitedEvent;
         exitedSessions.add(sessionId);
         forgetSession(sessionId);
+        // A closed SDK session's transcript and draft are not coming back.
+        useSdkSessionStore.getState().forgetSession(backendId, sessionId);
         const state = store.getState();
         const { [sessionId]: _, ...remaining } = state.sessionStatus;
         if (state.pendingRequestsBySession && sessionId in state.pendingRequestsBySession) {

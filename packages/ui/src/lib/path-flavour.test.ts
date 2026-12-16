@@ -5,6 +5,7 @@ import {
     pathFlavour,
     quoteDialect,
     relativeTo,
+    resolveFrom,
     resolveWithin,
     shellQuote,
 } from "./path-flavour";
@@ -15,6 +16,25 @@ describe("pathFlavour", () => {
         expect(pathFlavour("darwin")).toBe("posix");
         expect(pathFlavour("linux")).toBe("posix");
         expect(pathFlavour(undefined)).toBe("posix");
+    });
+});
+
+describe("resolveFrom", () => {
+    it.each([
+        ["src/app.ts", "/repo/pkg", "/repo/pkg/src/app.ts"],
+        ["../README.md", "/repo/pkg", "/repo/README.md"],
+        ["/etc/hosts", "/repo/pkg", "/etc/hosts"],
+        ["/repo/pkg/../a.ts", "/repo/pkg", "/repo/a.ts"],
+    ])("posix %s from %s", (path, workingDir, expected) => {
+        expect(resolveFrom(path, workingDir, "posix")).toBe(expected);
+    });
+
+    it.each([
+        ["..\\README.md", "C:\\repo\\pkg", "C:/repo/README.md"],
+        ["src/a.ts", "C:\\repo\\pkg", "C:/repo/pkg/src/a.ts"],
+        ["D:\\other\\b.ts", "C:\\repo", "D:/other/b.ts"],
+    ])("windows %s from %s", (path, workingDir, expected) => {
+        expect(resolveFrom(path, workingDir, "windows")).toBe(expected);
     });
 });
 
