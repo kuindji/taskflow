@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { expectRejects } from "../../tests/expect-rejects";
-import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from "fs/promises";
+import { mkdir, mkdtemp, realpath, rm } from "fs/promises";
 import { tmpdir } from "os";
 import { join } from "path";
 import {
@@ -50,7 +50,6 @@ import {
     type AuthContext,
 } from "./auth";
 import { createMobileBroadcastFilter, createMobileWsGuard } from "./mobile-policy";
-import { MOBILE_CSP, serveMobileStatic } from "./mobile-static";
 import type { PtyManager } from "../services/pty-manager";
 import type { GitService } from "../services/git-service";
 import type { FlowStore } from "../services/flow-store";
@@ -170,7 +169,6 @@ function deferredSignal() {
 
 interface TestHarness {
     tempDir: string;
-    mobileDir: string;
     projectPath: string;
     projectId: string;
     port: number;
@@ -210,13 +208,8 @@ async function createHarness(opts?: {
     devMobileLoopbackEnabled?: boolean;
 }): Promise<TestHarness> {
     const tempDir = await realpath(await mkdtemp(join(tmpdir(), "taskflow-mobile-e2e-")));
-    const mobileDir = join(tempDir, "mobile-dist");
     const projectPath = join(tempDir, "project");
-    await mkdir(join(mobileDir, "assets"), { recursive: true });
     await mkdir(projectPath, { recursive: true });
-    await writeFile(join(mobileDir, "index.html"), "<!doctype html><div id=root>mobile</div>");
-    await writeFile(join(mobileDir, "assets", "app.js"), "console.log('ok');");
-    await writeFile(join(tempDir, "secret.txt"), "top-secret");
 
     const store = new TaskStore({
         projectsFile: join(tempDir, "projects.json"),
@@ -245,10 +238,6 @@ async function createHarness(opts?: {
         servePort,
         authority: servePort === 443 ? MAGIC_DNS : `${MAGIC_DNS}:${servePort}`,
         origin: servePort === 443 ? `https://${MAGIC_DNS}` : `https://${MAGIC_DNS}:${servePort}`,
-        url:
-            servePort === 443
-                ? `https://${MAGIC_DNS}/mobile/`
-                : `https://${MAGIC_DNS}:${servePort}/mobile/`,
     };
     let provisionalAuthority: TailscaleProvisionalAuthority | null = null;
     let currentNow = Date.now();
@@ -297,7 +286,6 @@ async function createHarness(opts?: {
     };
 
     const server = createServer(router, 0, apiRouter, undefined, auth, IDENTITY, {
-        getMobileDir: () => mobileDir,
         shouldBroadcastToMobile: createMobileBroadcastFilter((sessionId) =>
             Boolean(refs.lifecycle?.isSessionVisibleToMobileBroadcast(sessionId)),
         ),
@@ -542,7 +530,6 @@ async function createHarness(opts?: {
 
     return {
         tempDir,
-        mobileDir,
         projectPath,
         projectId: project.id,
         port: boundPort,
@@ -583,7 +570,7 @@ async function createHarness(opts?: {
     };
 }
 
-describe("Mobile auth, authority checks, static hosting, and principal allowlists", () => {
+describe("Mobile auth, authority checks, and principal allowlists", () => {
     let h: TestHarness | null = null;
     const originalHost = process.env.TASKFLOW_HOST;
 
@@ -787,18 +774,22 @@ describe("Mobile auth, authority checks, static hosting, and principal allowlist
         }
     });
 
-    test("devMobileLoopbackEnabled isolates http://localhost:5174 to mobile only, and disables /mobile/* & pair/exchange when both Tailscale and dev loopback are inactive", async () => {
+    test("devMobileLoopbackEnabled isolates http://localhost:5174 to mobile only, and disables pair/exchange when both Tailscale and dev loopback are inactive", async () => {
         h = await createHarness({ servePort: 443, devMobileLoopbackEnabled: true });
         h.setActiveAuthority(null);
 
-        // Under TASKFLOW_DEV=1 loopback: http://localhost:5174 is allowed for /mobile/ & pair exchange...
-        const devMobileRes = await fetch(`http://127.0.0.1:${h.port}/mobile/`, {
+        // Under TASKFLOW_DEV=1 loopback: http://localhost:5174 reaches the pair exchange (400 is
+        // the handler rejecting the body, not the auth layer)...
+        const devMobileRes = await fetch(`http://127.0.0.1:${h.port}/api/mobile/pair/exchange`, {
+            method: "POST",
             headers: {
                 Host: `127.0.0.1:${h.port}`,
                 Origin: "http://localhost:5174",
+                "Content-Type": "application/json",
             },
+            body: "null",
         });
-        expect(devMobileRes.status).toBe(200);
+        expect(devMobileRes.status).toBe(400);
 
         // ...but rejected (403) for local master desktop API token!
         const devLocalRes = await fetch(`http://127.0.0.1:${h.port}/api/settings`, {
@@ -812,13 +803,9 @@ describe("Mobile auth, authority checks, static hosting, and principal allowlist
 
         await h.cleanup();
 
-        // When BOTH Tailscale and devMobileLoopbackEnabled are inactive, /mobile/* and pair/exchange are denied!
+        // When BOTH Tailscale and devMobileLoopbackEnabled are inactive, pair/exchange is denied!
         h = await createHarness({ servePort: 443, devMobileLoopbackEnabled: false });
         h.setActiveAuthority(null);
-        const disabledStatic = await fetch(`http://127.0.0.1:${h.port}/mobile/`, {
-            headers: { Host: `127.0.0.1:${h.port}` },
-        });
-        expect(disabledStatic.status).toBe(401);
         const disabledExchange = await fetch(
             `http://127.0.0.1:${h.port}/api/mobile/pair/exchange`,
             {
@@ -833,58 +820,29 @@ describe("Mobile auth, authority checks, static hosting, and principal allowlist
         expect(disabledExchange.status).toBe(401);
     });
 
-    test("/mobile/* static hosting sets strict CSP, immutable asset cache, SPA fallback, and rejects path traversal and symlink escapes", async () => {
+    test("the PWA is gone: GET /mobile/ needs a credential on the Tailscale host", async () => {
         h = await createHarness({ servePort: 443 });
-        await symlink(join(h.tempDir, "secret.txt"), join(h.mobileDir, "leak.txt"));
-
-        const headers = { Host: MAGIC_DNS };
-
-        const indexRes = await fetch(`http://127.0.0.1:${h.port}/mobile/`, { headers });
-        expect(indexRes.status).toBe(200);
-        expect(indexRes.headers.get("content-security-policy")).toBe(MOBILE_CSP);
-        expect(indexRes.headers.get("cache-control")).toBe("no-cache");
-        expect(await indexRes.text()).toContain("mobile");
-
-        const assetRes = await fetch(`http://127.0.0.1:${h.port}/mobile/assets/app.js`, {
-            headers,
+        const req = new Request(`http://127.0.0.1:${h.port}/mobile/`, {
+            headers: { Host: MAGIC_DNS },
         });
-        expect(assetRes.status).toBe(200);
-        expect(assetRes.headers.get("content-security-policy")).toBe(MOBILE_CSP);
-        expect(assetRes.headers.get("cache-control")).toBe("public, max-age=31536000, immutable");
-        expect(assetRes.headers.get("content-type")).toContain("application/javascript");
-
-        // Extensionless SPA route falls back to index.html
-        const spaRes = await fetch(`http://127.0.0.1:${h.port}/mobile/tasks/abc123`, { headers });
-        expect(spaRes.status).toBe(200);
-        expect(spaRes.headers.get("content-security-policy")).toBe(MOBILE_CSP);
-        expect(await spaRes.text()).toContain("mobile");
-
-        // Missing file with extension returns 404 (not index.html)
-        const missingAsset = await fetch(`http://127.0.0.1:${h.port}/mobile/assets/nope.js`, {
-            headers,
+        expect(checkRequest(req, new URL(req.url), h.auth)).toEqual({
+            ok: false,
+            reason: "credential",
         });
-        expect(missingAsset.status).toBe(404);
-        expect(missingAsset.headers.get("content-security-policy")).toBe(MOBILE_CSP);
-
-        // Encoded slash/dot traversal rejected with 403 over HTTP AND directly on serveMobileStatic
-        const traversalRes = await fetch(`http://127.0.0.1:${h.port}/mobile/..%2fsecret.txt`, {
-            headers,
+        const res = await fetch(`http://127.0.0.1:${h.port}/mobile/`, {
+            headers: { Host: MAGIC_DNS },
         });
-        expect(traversalRes.status).toBe(403);
-        expect(traversalRes.headers.get("content-security-policy")).toBe(MOBILE_CSP);
+        expect(res.status).toBe(401);
 
-        const directTraversal = await serveMobileStatic(
-            new Request("https://mac.tail9999.ts.net/mobile/..%2fsecret.txt"),
-            new URL("https://mac.tail9999.ts.net/mobile/..%2fsecret.txt"),
-            h.mobileDir,
-        );
-        expect(directTraversal.status).toBe(403);
-        expect(directTraversal.headers.get("content-security-policy")).toBe(MOBILE_CSP);
-
-        // Symlink escape returns 404 (never serves secret.txt)
-        const symlinkRes = await fetch(`http://127.0.0.1:${h.port}/mobile/leak.txt`, { headers });
-        expect(symlinkRes.status).toBe(404);
-        expect(await symlinkRes.text()).not.toContain("top-secret");
+        // The pair exchange stays public.
+        const exchange = new Request(`http://127.0.0.1:${h.port}/api/mobile/pair/exchange`, {
+            method: "POST",
+            headers: { Host: MAGIC_DNS, Origin: `https://${MAGIC_DNS}` },
+        });
+        expect(checkRequest(exchange, new URL(exchange.url), h.auth)).toEqual({
+            ok: true,
+            kind: "mobile-public",
+        });
     });
 
     test("mobile WS allowlist enforces TASK_CREATE, TASK_DISABLE_FAILED_WORKTREE, SESSION_CREATE, and rejects admin/master/CLI RPCs", async () => {
@@ -1533,12 +1491,6 @@ describe("Revocation regression suite (queued control, pre-mint, post-mint/pre-l
                 }),
             });
             expect(logBefore.status).toBe(201);
-
-            // sdk-agent token must NEVER be allowed to fetch GET /mobile/*
-            const agentMobileStatic = await fetch(`http://127.0.0.1:${h.port}/mobile/`, {
-                headers: { Authorization: `Bearer ${agentToken}` },
-            });
-            expect(agentMobileStatic.status).toBe(403);
 
             // Unpublished/starting session must NOT appear in mobile pending requests or broadcasts
             expect(h.lifecycle.isSessionVisibleToMobileBroadcast(inst.ctx.sessionId)).toBe(false);

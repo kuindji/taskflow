@@ -226,7 +226,6 @@ async function main() {
             },
             { instanceId: config.instanceId, backendUid: config.backendUid },
             {
-                getMobileDir: () => config.mobileDir,
                 shouldBroadcastToMobile: mobileBroadcastFilter,
                 isMobileSessionDispatchAllowed: (mobileSessionId) =>
                     Boolean(mobileRefs.mobileAuth?.isSessionActive(mobileSessionId)),

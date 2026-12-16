@@ -300,13 +300,13 @@ export function MobileAccessSection({
                           ? "border-destructive/40 bg-destructive/10 text-destructive"
                           : "border-border bg-muted/40 text-muted-foreground"
                 }`}>
-                {status?.state === "active" && status.url ? (
+                {status?.state === "active" && status.origin ? (
                     <div className="flex items-center justify-between gap-2">
                         <div className="flex min-w-0 items-center gap-2">
                             <span className="inline-block h-2 w-2 shrink-0 rounded-full bg-emerald-500" />
-                            <span className="truncate font-mono text-[12px]">{status.url}</span>
+                            <span className="truncate font-mono text-[12px]">{status.origin}</span>
                         </div>
-                        <CopyButton value={status.url} tooltip="Copy URL" />
+                        <CopyButton value={status.origin} tooltip="Copy address" />
                     </div>
                 ) : status?.state === "starting" ? (
                     <span>Configuring Tailscale HTTPS…</span>

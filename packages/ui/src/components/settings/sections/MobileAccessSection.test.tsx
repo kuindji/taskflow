@@ -141,7 +141,6 @@ describe("MobileAccessSection", () => {
                 magicDnsName: null,
                 authority: null,
                 origin: null,
-                url: null,
                 diagnostic: null,
                 message: null,
             },
@@ -174,7 +173,6 @@ describe("MobileAccessSection", () => {
                 magicDnsName: "mac.tail.ts.net",
                 authority: null,
                 origin: null,
-                url: null,
                 diagnostic: "port-conflict",
                 message: "Tailscale HTTPS port 443 is already in use.",
             } satisfies MobileAccessStatus);
@@ -209,7 +207,6 @@ describe("MobileAccessSection", () => {
                 magicDnsName: "mac.tail.ts.net",
                 authority: "mac.tail.ts.net",
                 origin: "https://mac.tail.ts.net",
-                url: "https://mac.tail.ts.net/mobile/",
                 diagnostic: null,
                 message: null,
             },
@@ -239,7 +236,8 @@ describe("MobileAccessSection", () => {
             now: () => fixedNow,
         });
 
-        expect(container.textContent).toContain("https://mac.tail.ts.net/mobile/");
+        expect(container.textContent).toContain("https://mac.tail.ts.net");
+        expect(container.textContent).not.toContain("https://mac.tail.ts.net/mobile/");
         expect(container.textContent).toContain("iPhone 15 Pro");
         expect(container.textContent).toContain("Connected");
         expect(container.textContent).toContain("iPad Pro");
@@ -317,7 +315,6 @@ describe("MobileAccessSection", () => {
                 magicDnsName: "mac.tail.ts.net",
                 authority: "mac.tail.ts.net",
                 origin: "https://mac.tail.ts.net",
-                url: "https://mac.tail.ts.net/mobile/",
                 diagnostic: null,
                 message: null,
             },

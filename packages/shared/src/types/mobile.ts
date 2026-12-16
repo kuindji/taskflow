@@ -15,7 +15,6 @@ export interface MobileAccessStatus {
     magicDnsName: string | null;
     authority: string | null;
     origin: string | null;
-    url: string | null;
     diagnostic: TailscaleDiagnostic | null;
     message: string | null;
 }

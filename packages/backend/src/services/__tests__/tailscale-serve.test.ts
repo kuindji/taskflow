@@ -193,7 +193,6 @@ describe("TailscaleServeService", () => {
                 magicDnsName: MAGIC_DNS,
                 authority: expectedAuthority,
                 origin: `https://${expectedAuthority}`,
-                url: `https://${expectedAuthority}/mobile/`,
                 diagnostic: null,
                 message: null,
             });
@@ -207,8 +206,9 @@ describe("TailscaleServeService", () => {
             expect(record.targetOrigin).toBe(`http://127.0.0.1:${port}`);
             expect(record.backendUid).toBe(IDENTITY.backendUid);
 
-            // After promotion, /mobile/ on exact authority is admitted as mobile-public
-            const mobileReq = new Request(`http://127.0.0.1:${port}/mobile/`, {
+            // After promotion, the pair exchange on the exact authority is admitted as mobile-public
+            const mobileReq = new Request(`http://127.0.0.1:${port}/api/mobile/pair/exchange`, {
+                method: "POST",
                 headers: { Host: expectedAuthority },
             });
             expect(checkRequest(mobileReq, new URL(mobileReq.url), auth)).toEqual({

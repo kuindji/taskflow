@@ -28,7 +28,6 @@ import {
 import type { CdpGateway, CdpSocketData } from "../services/cdp/cdp-gateway";
 
 import { createTerminalBroadcaster, type BroadcastOptions } from "./terminal-broadcaster";
-import { serveMobileStatic } from "./mobile-static";
 import {
     createMobileBroadcastFilter,
     MobileAccessUnavailableError,
@@ -36,7 +35,6 @@ import {
 } from "./mobile-policy";
 
 export interface CreateServerOptions {
-    getMobileDir?: () => string | undefined;
     shouldBroadcastToMobile?: (event: WsEvent) => boolean;
     /** The pairing is still valid (not revoked or expired). */
     isMobileSessionDispatchAllowed?: (mobileSessionId: string) => boolean;
@@ -254,16 +252,9 @@ export function createServer(
                 if (verdict.ok && verdict.kind === "identity-probe")
                     return new Response(banner, { status: 200 });
                 if (verdict.ok && verdict.kind === "mobile-public") {
-                    const mobilePath = url.pathname;
-                    if (
-                        req.method === "GET" &&
-                        (mobilePath === "/mobile" || mobilePath.startsWith("/mobile/"))
-                    ) {
-                        return serveMobileStatic(req, url, options?.getMobileDir?.());
-                    }
                     if (
                         req.method === "POST" &&
-                        mobilePath === "/api/mobile/pair/exchange" &&
+                        url.pathname === "/api/mobile/pair/exchange" &&
                         apiRouter
                     ) {
                         const response = await apiRouter.handle(req, {
@@ -310,14 +301,6 @@ export function createServer(
                               : { principal: "local" }
                         : { principal: "local" };
                 const path = url.pathname;
-                if (
-                    authCtx.principal !== "sdk-agent" &&
-                    req.method === "GET" &&
-                    !isUpgradeRequest(req) &&
-                    (path === "/mobile" || path.startsWith("/mobile/"))
-                ) {
-                    return serveMobileStatic(req, url, options?.getMobileDir?.());
-                }
                 if (path.startsWith("/cdp/")) {
                     if (authCtx.principal !== "local") return errorResponse("Forbidden", 403);
                     const match = /^\/cdp\/([^/]+)\/[^/]+\/devtools\/browser$/.exec(path);
@@ -429,7 +412,10 @@ export function createServer(
                             ws.close(WS_CLOSE_UNAUTHORIZED, "revoked");
                             return;
                         }
-                        if (options?.isMobileAccessAvailable && !options.isMobileAccessAvailable()) {
+                        if (
+                            options?.isMobileAccessAvailable &&
+                            !options.isMobileAccessAvailable()
+                        ) {
                             ws.close(WS_CLOSE_SERVICE_RESTART, "unavailable");
                             return;
                         }

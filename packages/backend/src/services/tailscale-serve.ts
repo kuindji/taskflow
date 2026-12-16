@@ -46,7 +46,6 @@ export interface TailscaleAuthority {
     servePort: number;
     authority: string;
     origin: string;
-    url: string;
 }
 
 export interface TailscaleProvisionalAuthority {
@@ -150,8 +149,7 @@ export function formatTailscaleAuthorityInfo(
     const normalized = magicDnsName.trim().replace(/\.$/u, "").toLowerCase();
     const authority = buildTailscaleAuthority(normalized, servePort);
     const origin = `https://${authority}`;
-    const url = `${origin}/mobile/`;
-    return { magicDnsName: normalized, servePort, authority, origin, url };
+    return { magicDnsName: normalized, servePort, authority, origin };
 }
 
 /** Expands a Tailscale Serve handler Proxy value the way Tailscale's `expandProxyArg` does. */
@@ -452,7 +450,6 @@ export class TailscaleServeService {
         magicDnsName: null,
         authority: null,
         origin: null,
-        url: null,
         diagnostic: null,
         message: null,
     };
@@ -505,7 +502,6 @@ export class TailscaleServeService {
             this.status.magicDnsName !== next.magicDnsName ||
             this.status.authority !== next.authority ||
             this.status.origin !== next.origin ||
-            this.status.url !== next.url ||
             this.status.diagnostic !== next.diagnostic ||
             this.status.message !== next.message;
         this.status = next;
@@ -793,7 +789,6 @@ export class TailscaleServeService {
                 magicDnsName: null,
                 authority: null,
                 origin: null,
-                url: null,
                 diagnostic: null,
                 message: null,
             });
@@ -846,7 +841,6 @@ export class TailscaleServeService {
                         magicDnsName: previousRecord.magicDnsName,
                         authority: null,
                         origin: null,
-                        url: null,
                         diagnostic: "unknown",
                         message: `Could not tear down previous Tailscale Serve mapping on port ${previousRecord.servePort} before switching ports.`,
                     });
@@ -864,7 +858,6 @@ export class TailscaleServeService {
             magicDnsName: this.activeAuthority?.magicDnsName ?? null,
             authority: this.activeAuthority?.authority ?? null,
             origin: this.activeAuthority?.origin ?? null,
-            url: this.activeAuthority?.url ?? null,
             diagnostic: null,
             message: null,
         });
@@ -885,7 +878,6 @@ export class TailscaleServeService {
                 magicDnsName: null,
                 authority: null,
                 origin: null,
-                url: null,
                 diagnostic: tsStatus.diagnostic,
                 message: tsStatus.message,
             });
@@ -922,7 +914,6 @@ export class TailscaleServeService {
                 magicDnsName,
                 authority: null,
                 origin: null,
-                url: null,
                 diagnostic: diag,
                 message: diagnosticMessage(diag, servePort),
             });
@@ -946,7 +937,6 @@ export class TailscaleServeService {
                 magicDnsName,
                 authority: null,
                 origin: null,
-                url: null,
                 diagnostic: "port-conflict",
                 message: diagnosticMessage("port-conflict", servePort),
             });
@@ -989,7 +979,6 @@ export class TailscaleServeService {
                 magicDnsName,
                 authority: null,
                 origin: null,
-                url: null,
                 diagnostic: diag,
                 message: diagnosticMessage(diag, servePort),
             });
@@ -1031,7 +1020,6 @@ export class TailscaleServeService {
                 magicDnsName,
                 authority: null,
                 origin: null,
-                url: null,
                 diagnostic: "probe-failed",
                 message: diagnosticMessage("probe-failed", servePort),
             });
@@ -1048,7 +1036,6 @@ export class TailscaleServeService {
             magicDnsName,
             authority: authorityInfo.authority,
             origin: authorityInfo.origin,
-            url: authorityInfo.url,
             diagnostic: null,
             message: null,
         });
@@ -1068,7 +1055,6 @@ export class TailscaleServeService {
             magicDnsName: null,
             authority: null,
             origin: null,
-            url: null,
             diagnostic: null,
             message: null,
         });
@@ -1096,7 +1082,6 @@ export class TailscaleServeService {
                 magicDnsName: null,
                 authority: null,
                 origin: null,
-                url: null,
                 diagnostic: tsStatus.diagnostic,
                 message: tsStatus.message,
             });
@@ -1136,7 +1121,6 @@ export class TailscaleServeService {
                 magicDnsName: tsStatus.magicDnsName,
                 authority: null,
                 origin: null,
-                url: null,
                 diagnostic: diag,
                 message: diagnosticMessage(diag, servePort),
             });
@@ -1161,7 +1145,6 @@ export class TailscaleServeService {
                 magicDnsName: tsStatus.magicDnsName,
                 authority: null,
                 origin: null,
-                url: null,
                 diagnostic: "port-conflict",
                 message: diagnosticMessage("port-conflict", servePort),
             });
@@ -1216,7 +1199,6 @@ export class TailscaleServeService {
                 magicDnsName: tsStatus.magicDnsName,
                 authority: null,
                 origin: null,
-                url: null,
                 diagnostic: diag,
                 message: diagnosticMessage(diag, servePort),
             });
@@ -1256,7 +1238,6 @@ export class TailscaleServeService {
                 magicDnsName: tsStatus.magicDnsName,
                 authority: null,
                 origin: null,
-                url: null,
                 diagnostic: "probe-failed",
                 message: diagnosticMessage("probe-failed", servePort),
             });
@@ -1278,7 +1259,6 @@ export class TailscaleServeService {
             magicDnsName: tsStatus.magicDnsName,
             authority: expectedAuthority.authority,
             origin: expectedAuthority.origin,
-            url: expectedAuthority.url,
             diagnostic: null,
             message: null,
         });

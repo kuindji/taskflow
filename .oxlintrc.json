@@ -209,9 +209,7 @@
                 "packages/ui/src/**/*.ts",
                 "packages/ui/src/**/*.tsx",
                 "packages/session-ui/src/**/*.ts",
-                "packages/session-ui/src/**/*.tsx",
-                "packages/mobile/src/**/*.ts",
-                "packages/mobile/src/**/*.tsx"
+                "packages/session-ui/src/**/*.tsx"
             ],
             "env": { "browser": true }
         },
@@ -222,8 +220,7 @@
                 "packages/ui/src/**/*.tsx",
                 "packages/session-ui/src/**/*.ts",
                 "packages/session-ui/src/**/*.tsx",
-                "packages/mobile/src/**/*.ts",
-                "packages/mobile/src/**/*.tsx"
+                "packages/mobile-core/src/**/*.ts"
             ],
             "rules": {
                 "react/rules-of-hooks": "error",

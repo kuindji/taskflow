@@ -177,18 +177,10 @@ function isAllowedMobileOrigin(
     return false;
 }
 
+/** The only unauthenticated mobile route: trading a pairing code for a token. */
 function isMobilePublicRequest(req: Request, url: URL): boolean {
     if (req.headers.has("upgrade")) return false;
-    if (
-        req.method === "GET" &&
-        (url.pathname === "/mobile" || url.pathname.startsWith("/mobile/"))
-    ) {
-        return true;
-    }
-    if (req.method === "POST" && url.pathname === "/api/mobile/pair/exchange") {
-        return true;
-    }
-    return false;
+    return req.method === "POST" && url.pathname === "/api/mobile/pair/exchange";
 }
 
 function extractMobileTokenCandidates(req: Request): string[] {
@@ -240,8 +232,8 @@ export function checkRequest(req: Request, url: URL, ctx: AuthContext): AuthVerd
         return { ok: false, reason: "host" };
     }
 
-    // Active Tailscale host accepts ONLY exact tailnet origin, identity-probe, public mobile
-    // assets/pair-exchange, and mobile bearer/subprotocol credentials (never desktop/agent tokens).
+    // Active Tailscale host accepts ONLY exact tailnet origin, identity-probe, the public mobile
+    // pair exchange, and mobile bearer/subprotocol credentials (never desktop/agent tokens).
     if (isActiveTailnetHost && !isLoopbackHost) {
         if (origin !== null && origin.toLowerCase() !== activeTailnet.origin.toLowerCase()) {
             return { ok: false, reason: "origin" };
