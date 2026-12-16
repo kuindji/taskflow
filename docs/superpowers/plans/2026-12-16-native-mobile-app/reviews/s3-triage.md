@@ -24,3 +24,11 @@ Base `c58b7c1c`. Reviewer: `gpt-6.2-sol` (`codex exec review`).
 | # | Sev | Finding | Verdict | Fix |
 |---|---|---|---|---|
 | 1 | P2 | `normalise()` drops alpha, so a translucent override (`--secondary: rgba(255,255,255,0.08)`) became opaque white | **Confirmed** (new test failed) | Readable tokens composite over the resolved background by their alpha; the background composites over the source background, then black |
+
+## Round 4 (`s3-review-4.md`)
+
+| # | Sev | Finding | Verdict | Fix |
+|---|---|---|---|---|
+| 1 | P2 | A generic xcodebuild destination can't register a new device, so a first install could fail after a good build | **Confirmed** (the plan names a device destination; the generic one was my workaround for a locked phone) | Device destination plus `-allowProvisioningDeviceRegistration` by default; `--generic` keeps the locked-phone build path |
+| 2 | P3 | `dev-pair.ts` has no deadline on the WebSocket handshake and leaves it outside `finally` | **Confirmed** | Handshake bounded at 15 s, rejects on close/error, and runs inside the `try` |
+| 3 | P3 | Multiline `rgb()` arguments return null | **Confirmed** (new test failed) | `[\s\S]*` in the function regex |

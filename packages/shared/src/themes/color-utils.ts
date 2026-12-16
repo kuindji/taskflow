@@ -46,7 +46,7 @@ interface RGBA extends RGB {
 }
 
 const HEX_COLOR = /^#([0-9a-f]{3}|[0-9a-f]{6}|[0-9a-f]{8})$/i;
-const RGB_FUNCTION = /^rgba?\((.*)\)$/i;
+const RGB_FUNCTION = /^rgba?\(([\s\S]*)\)$/i;
 const CHANNEL = /^\d+(\.\d+)?%?$/;
 const ALPHA = /^(\d+(\.\d+)?|\.\d+)%?$/;
 

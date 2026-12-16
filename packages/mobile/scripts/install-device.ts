@@ -1,6 +1,10 @@
 // Builds the app for a connected iPhone or iPad and installs it.
 //
-// Usage: bun scripts/install-device.ts --udid <id> [--configuration Debug|Release]
+// Usage: bun scripts/install-device.ts --udid <id> [--configuration Debug|Release] [--generic]
+//
+// By default it builds for the device itself, so Xcode can register a new device with the team.
+// `--generic` builds for any iOS device instead, which works while the phone is locked (only the
+// install needs it unlocked) but can't register a device the team doesn't know yet.
 //
 // `expo run:ios` can hang at "Connecting" on a physical device, so this drives xcodebuild and
 // devicectl directly. Extra environment (APP_VARIANT, EXPO_PUBLIC_PROBE) passes through to the
@@ -15,6 +19,7 @@ const { values } = parseArgs({
     options: {
         udid: { type: "string" },
         configuration: { type: "string", default: "Debug" },
+        generic: { type: "boolean", default: false },
     },
 });
 const udid = values.udid;
@@ -50,12 +55,12 @@ await run([
     SCHEME,
     "-configuration",
     configuration,
-    // A generic destination builds while the device is locked; only the install needs it awake.
     "-destination",
-    "generic/platform=iOS",
+    values.generic ? "generic/platform=iOS" : `id=${udid}`,
     "-derivedDataPath",
     derivedData,
     "-allowProvisioningUpdates",
+    ...(values.generic ? [] : ["-allowProvisioningDeviceRegistration"]),
     `DEVELOPMENT_TEAM=${TEAM_ID}`,
     "build",
 ]);

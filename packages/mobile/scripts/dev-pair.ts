@@ -77,15 +77,27 @@ async function request<T>(type: string, payload: unknown = {}): Promise<T> {
     return response.payload as T;
 }
 
-await new Promise<void>((resolve, reject) => {
-    ws.onopen = () => resolve();
-    ws.onerror = () => reject(new Error(`Could not connect to ws://127.0.0.1:${port}`));
-});
-// A backend that restarts mid-request closes the socket; fail what is waiting instead of hanging.
-ws.onclose = (event) => failAll(new Error(`Connection closed (${event.code})`));
-ws.onerror = () => failAll(new Error("Connection error"));
+function opened(): Promise<void> {
+    return new Promise<void>((resolve, reject) => {
+        const fail = (reason: string) => {
+            clearTimeout(timer);
+            reject(new Error(`Could not connect to ws://127.0.0.1:${port}: ${reason}`));
+        };
+        const timer = setTimeout(() => fail("no handshake"), REQUEST_TIMEOUT_MS);
+        ws.onopen = () => {
+            clearTimeout(timer);
+            resolve();
+        };
+        ws.onerror = () => fail("error");
+        ws.onclose = (event) => fail(`closed (${event.code})`);
+    });
+}
 
 try {
+    await opened();
+    // A backend that restarts mid-request closes the socket; fail what is waiting instead of hanging.
+    ws.onclose = (event) => failAll(new Error(`Connection closed (${event.code})`));
+    ws.onerror = () => failAll(new Error("Connection error"));
     const pair = await request<MobilePairCreateResponse>(MSG.MOBILE_PAIR_CREATE);
     console.log(`link: ${pair.url}`);
     console.log(`code: ${pair.code.slice(0, 4)}-${pair.code.slice(4)}`);

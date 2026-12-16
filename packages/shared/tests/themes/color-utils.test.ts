@@ -73,6 +73,12 @@ describe("parseCssColor", () => {
         expect(parseCssColor("rgb(250 250 250 / 50%)")).toEqual({ r: 250, g: 250, b: 250, a: 0.5 });
     });
 
+    it("reads arguments split over lines", () => {
+        expect(parseCssColor("rgb(\n  255 255 255 / 50%\n)")).toEqual(
+            parseCssColor("rgb(255 255 255 / 50%)"),
+        );
+    });
+
     it("scales percentage channels", () => {
         expect(parseCssColor("rgb(100% 0% 50%)")).toEqual({ r: 255, g: 0, b: 127.5, a: 1 });
         expect(parseCssColor("rgba(100%, 0%, 0%, 0.5)")).toEqual({ r: 255, g: 0, b: 0, a: 0.5 });
