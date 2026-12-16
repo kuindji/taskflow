@@ -1288,8 +1288,9 @@ code,
 
 /* ---------- Sidebar: projects and task cards (mirrors the desktop TaskCard) ---------- */
 
+/* Task titles line up with the project name: 4 margin + 28 chevron = 16 list inset + 12 card padding. */
 .project {
-    margin: 0 8px 6px;
+    margin: 0 8px 6px 4px;
 }
 
 .project-card {
@@ -1303,7 +1304,7 @@ code,
 
 .chev-btn {
     flex: none;
-    width: 34px;
+    width: 28px;
     min-height: 44px;
     display: grid;
     place-items: center;
@@ -1373,7 +1374,7 @@ code,
     display: flex;
     flex-direction: column;
     gap: 2px;
-    padding-left: 10px;
+    padding-left: 16px;
 }
 
 .card {

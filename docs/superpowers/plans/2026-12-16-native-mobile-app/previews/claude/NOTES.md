@@ -24,6 +24,7 @@ v1 ("Lanes", git history at `71abe614`) drew the overview as a git graph. The ow
 
 - An expanded task (iPhone) lists its tabs as rows: status dot, agent, session name, then "needs approval" / "has a question" / "plan ready" in the warning color, or "working" / "terminal". It also shows the full branch and a New session button. Tapping a row opens the chat.
 - CLI sessions appear as pills and tabs too, so the phone shows the same picture as the desktop. Opening one shows "Running in a terminal" (read-only).
+- Task titles align with the project name (32 pt from the edge); the chevron sits in a 28 pt column at the left edge. In the app it gets `hitSlop` so its tap area stays 44 pt.
 - Machine switcher in the large title, connection line under it.
 - Chat, approval, question and plan cards, composer, sheets, pairing and the connection states are carried over from v1.
 
