@@ -50,6 +50,9 @@ describe("task handlers", () => {
     let gitService: FakeGitService;
     let closedOwners: Array<{ taskId: string } | { projectId: string }>;
     let generatedTitles: Array<{ taskId: string; description: string }>;
+    let worktreeRequests: string[];
+    let onWorktreeRequested: ((taskId: string) => void) | undefined;
+    let createdBroadcasts: number;
 
     beforeEach(async () => {
         tempDir = await mkdtemp(join(tmpdir(), "taskflow-test-"));
@@ -65,6 +68,9 @@ describe("task handlers", () => {
         router = new TestRouter();
         gitService = new FakeGitService();
         generatedTitles = [];
+        worktreeRequests = [];
+        onWorktreeRequested = undefined;
+        createdBroadcasts = 0;
         closedOwners = [];
         const browserTabService = {
             closeForOwner: async (owner: { taskId: string } | { projectId: string }) => {
@@ -85,6 +91,13 @@ describe("task handlers", () => {
             generateTitle: (taskId, description) => {
                 generatedTitles.push({ taskId, description });
             },
+            createWorktree: (taskId) => {
+                worktreeRequests.push(taskId);
+                onWorktreeRequested?.(taskId);
+            },
+            broadcast: (event) => {
+                if (event.type === MSG.TASK_CREATED) createdBroadcasts += 1;
+            },
         });
         projectPath = join(tempDir, "test");
         await mkdir(projectPath, { recursive: true });
@@ -102,6 +115,92 @@ describe("task handlers", () => {
             tasks: unknown[];
         };
         expect(result.tasks).toHaveLength(1);
+    });
+
+    describe("createId", () => {
+        const request = { title: "Phone task", worktree: true, createId: "c-1" };
+
+        it("a repeated createId returns the task the first call made, not a second one", async () => {
+            const first = (await router.handle(MSG.TASK_CREATE, {
+                ...request,
+                projectId,
+            })) as Task;
+            const second = (await router.handle(MSG.TASK_CREATE, {
+                ...request,
+                projectId,
+            })) as Task;
+            expect(second.id).toBe(first.id);
+            expect(await store.listTasks()).toHaveLength(1);
+            expect(worktreeRequests).toEqual([first.id]);
+            expect(createdBroadcasts).toBe(1);
+        });
+
+        it("two calls in flight together still make one task", async () => {
+            const [a, b] = (await Promise.all([
+                router.handle(MSG.TASK_CREATE, { ...request, projectId }),
+                router.handle(MSG.TASK_CREATE, { ...request, projectId }),
+            ])) as Task[];
+            expect(b.id).toBe(a.id);
+            expect(await store.listTasks()).toHaveLength(1);
+        });
+
+        it("the same createId with another title is refused", async () => {
+            await router.handle(MSG.TASK_CREATE, { ...request, projectId });
+            await expectRejects(
+                router.handle(MSG.TASK_CREATE, { ...request, projectId, title: "Other" }),
+                "This launchId was already used for a different request",
+            );
+            expect(await store.listTasks()).toHaveLength(1);
+        });
+
+        it("a replay returns the task as stored now, with its worktree ready", async () => {
+            onWorktreeRequested = (taskId) => {
+                void store.updateTask(taskId, {
+                    worktree: { enabled: true, path: join(tempDir, "wt"), branch: "b", pr: null },
+                });
+            };
+            const first = (await router.handle(MSG.TASK_CREATE, {
+                ...request,
+                projectId,
+            })) as Task;
+            expect(first.worktree.path).toBeNull();
+            await waitFor(() => worktreeRequests.length === 1);
+            await Bun.sleep(20); // the fake's store update is not awaited by the handler
+            const replay = (await router.handle(MSG.TASK_CREATE, {
+                ...request,
+                projectId,
+            })) as Task;
+            expect(replay.worktree.path).toBe(join(tempDir, "wt"));
+        });
+
+        it("no createId keeps creating a task per call", async () => {
+            await router.handle(MSG.TASK_CREATE, { projectId, title: "Same" });
+            await router.handle(MSG.TASK_CREATE, { projectId, title: "Same" });
+            expect(await store.listTasks()).toHaveLength(2);
+        });
+
+        it("an empty or oversized createId is invalid", async () => {
+            for (const createId of ["", "x".repeat(129)]) {
+                await expectRejects(
+                    router.handle(MSG.TASK_CREATE, { ...request, projectId, createId }),
+                    "Invalid createId",
+                );
+            }
+        });
+
+        it("a different pairing may reuse a createId", async () => {
+            const a = (await router.handle(
+                MSG.TASK_CREATE,
+                { ...request, projectId },
+                { clientId: "p1", principal: "mobile", mobileSessionId: "m1" },
+            )) as Task;
+            const b = (await router.handle(
+                MSG.TASK_CREATE,
+                { ...request, projectId },
+                { clientId: "p2", principal: "mobile", mobileSessionId: "m2" },
+            )) as Task;
+            expect(b.id).not.toBe(a.id);
+        });
     });
 
     it("refuses to create a task for a project that does not exist", async () => {

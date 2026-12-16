@@ -22,6 +22,7 @@ import type { FlowRunner } from "../services/flow-runner";
 import type { ChangeTracker } from "../services/change-tracker";
 import { filterTaskSessions } from "../services/instance-filter";
 import { config } from "../config";
+import { assertLaunchKey, createLaunchDedupe, launchScope } from "../services/launch-dedupe";
 import { cleanupTaskWorktree } from "../services/task-worktree-cleanup";
 import { canDisableFailedWorktree } from "../services/worktree-setup";
 
@@ -59,6 +60,7 @@ export function registerTaskHandlers(deps: TaskHandlerDeps): void {
         changeTracker,
         browserTabService,
     } = deps;
+    const taskCreations = createLaunchDedupe<Task>({ ttlMs: 10 * 60_000, maxEntries: 200 });
 
     async function runWithTaskRemoval<T>(
         taskId: string,
@@ -110,9 +112,30 @@ export function registerTaskHandlers(deps: TaskHandlerDeps): void {
         return { tasks: tasks.map((t) => filterTaskSessions(t, config.instanceId)) };
     });
 
-    router.register(MSG.TASK_CREATE, async (payload) => {
-        const { projectId, parentId, title, description, worktree, initCommand } =
+    router.register(MSG.TASK_CREATE, async (payload, ctx) => {
+        const { projectId, parentId, title, description, worktree, initCommand, createId } =
             payload as TaskCreatePayload;
+        if (createId === undefined) {
+            return createTask(payload as TaskCreatePayload);
+        }
+        assertLaunchKey(createId, "createId");
+        // A retry after a lost reply names the task the first attempt made. Identify it
+        // through the dedupe, then answer with the task as stored now: its worktree may
+        // have finished since the first reply.
+        let created = false;
+        const task = await taskCreations.run(
+            `${launchScope(ctx)}:${createId}`,
+            JSON.stringify([projectId, parentId, title, description, worktree, initCommand]),
+            () => {
+                created = true;
+                return createTask(payload as TaskCreatePayload);
+            },
+        );
+        return created ? task : ((await store.getTask(task.id)) ?? task);
+    });
+
+    async function createTask(payload: TaskCreatePayload): Promise<Task> {
+        const { projectId, parentId, title, description, worktree, initCommand } = payload;
 
         let resolvedProjectId = projectId;
         let resolvedWorktree: TaskWorktree | undefined = worktree
@@ -161,7 +184,7 @@ export function registerTaskHandlers(deps: TaskHandlerDeps): void {
         }
         broadcast?.({ type: MSG.TASK_CREATED, payload: task });
         return task;
-    });
+    }
 
     router.register(MSG.TASK_UPDATE, async (payload) => {
         const { id, ...updates } = payload as TaskUpdatePayload;

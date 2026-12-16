@@ -26,7 +26,7 @@ import type { TaskStore } from "../services/task-store";
 import type { createSessionLifecycle } from "../services/session-lifecycle";
 import type { SdkSessionManager } from "../services/sdk/sdk-session-manager";
 import { filterMasterSessions } from "../services/instance-filter";
-import { createLaunchDedupe } from "../services/launch-dedupe";
+import { assertLaunchKey, createLaunchDedupe, launchScope } from "../services/launch-dedupe";
 import { config } from "../config";
 
 interface SessionHandlerDeps {
@@ -39,13 +39,6 @@ interface SessionHandlerDeps {
 
 function isValidSessionMode(mode: unknown): mode is SessionMode | undefined {
     return mode === undefined || isSessionMode(mode);
-}
-
-const MAX_LAUNCH_ID_LENGTH = 128;
-
-/** Launch ids are scoped per pairing (stable across phone reconnects) or to the desktop. */
-function launchScope(ctx: ClientContext): string {
-    return ctx.principal === "mobile" ? `mobile:${ctx.mobileSessionId ?? ""}` : "local";
 }
 
 export function registerSessionHandlers(deps: SessionHandlerDeps): void {
@@ -123,13 +116,7 @@ export function registerSessionHandlers(deps: SessionHandlerDeps): void {
                 callerCtx: ctx,
             });
         if (launchId === undefined) return start();
-        if (
-            typeof launchId !== "string" ||
-            launchId.length === 0 ||
-            launchId.length > MAX_LAUNCH_ID_LENGTH
-        ) {
-            throw new Error("Invalid launchId");
-        }
+        assertLaunchKey(launchId, "launchId");
         // Everything that shapes the session; cols/rows only size the first frame.
         const fingerprint = JSON.stringify([
             taskId,

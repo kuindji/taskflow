@@ -1,3 +1,19 @@
+import type { ClientContext } from "../ws/router";
+
+const MAX_LAUNCH_ID_LENGTH = 128;
+
+/** Launch ids are scoped per pairing (stable across phone reconnects) or to the desktop. */
+export function launchScope(ctx: ClientContext): string {
+    return ctx.principal === "mobile" ? `mobile:${ctx.mobileSessionId ?? ""}` : "local";
+}
+
+/** A client-chosen retry key: a non-empty string of bounded length. */
+export function assertLaunchKey(value: unknown, name: string): asserts value is string {
+    if (typeof value !== "string" || value.length === 0 || value.length > MAX_LAUNCH_ID_LENGTH) {
+        throw new Error(`Invalid ${name}`);
+    }
+}
+
 interface LaunchEntry<T> {
     fingerprint: string;
     promise: Promise<T>;
