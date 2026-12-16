@@ -50,8 +50,10 @@ const CARD_MAX_CONTRAST = 1.25;
 const CARD_LIFT = 0.06;
 const CONTRAST_STEP = 0.1;
 
-function normalise(value: string | undefined): string | null {
-    return value !== undefined && parseCssColor(value) ? mixColors(value, value, 1) : null;
+/** `#rrggbb` for a readable colour, composited over `base` when it is translucent. */
+function normalise(value: string | undefined, base: string): string | null {
+    const color = value === undefined ? null : parseCssColor(value);
+    return value !== undefined && color ? mixColors(value, base, color.a) : null;
 }
 
 function passes(color: string, surfaces: string[], floor: number): boolean {
@@ -83,14 +85,18 @@ function ensureContrast(color: string, surfaces: string[], floor: number, toward
 export function buildMobileTheme(source: ThemeSource): MobileTheme {
     const css = deriveTheme(source).css;
     const plain = source.overrides ? deriveTheme({ ...source, overrides: undefined }).css : css;
-    const sourceForeground = normalise(source.colors.foreground) ?? WHITE;
-    const sourceBackground = normalise(source.colors.background) ?? BLACK;
+    const sourceBackground = normalise(source.colors.background, BLACK) ?? BLACK;
+    const sourceForeground = normalise(source.colors.foreground, sourceBackground) ?? WHITE;
 
     // A token an override made unreadable falls back to the same token derived without overrides.
+    // Translucent tokens are composited over the background, the surface the app draws on.
+    const background =
+        normalise(css["--background"], sourceBackground) ??
+        normalise(plain["--background"], BLACK) ??
+        sourceBackground;
     const token = (name: keyof CssVariables, last: string): string =>
-        normalise(css[name]) ?? normalise(plain[name]) ?? last;
+        normalise(css[name], background) ?? normalise(plain[name], background) ?? last;
 
-    const background = token("--background", sourceBackground);
     const foreground = ensureContrast(
         token("--foreground", sourceForeground),
         [background],
@@ -117,7 +123,7 @@ export function buildMobileTheme(source: ThemeSource): MobileTheme {
     const border = token("--border", secondary);
     const ansi: AnsiColors = { ...source.colors.ansi };
     for (const name of Object.keys(ansi) as (keyof AnsiColors)[]) {
-        ansi[name] = normalise(ansi[name]) ?? foreground;
+        ansi[name] = normalise(ansi[name], background) ?? foreground;
     }
 
     return {

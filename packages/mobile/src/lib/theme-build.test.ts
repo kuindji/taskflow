@@ -114,6 +114,16 @@ describe("buildMobileTheme", () => {
         expectLegible(theme);
     });
 
+    test("composites translucent overrides over the background", () => {
+        const source = bundled("catppuccin-mocha");
+        const theme = buildMobileTheme({
+            ...source,
+            overrides: { "--secondary": "rgba(255, 255, 255, 0.08)" },
+        });
+        expect(theme.secondary).toBe(mixColors("#ffffff", theme.background, 0.08));
+        expectLegible(theme);
+    });
+
     test("tints mix the status colours into the background", () => {
         const theme = buildMobileTheme(bundled("nordic"));
         expect(theme.warningTint).toBe(mixColors(theme.warning, theme.background, 0.14));

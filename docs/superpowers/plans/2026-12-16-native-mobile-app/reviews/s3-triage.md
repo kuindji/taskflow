@@ -18,3 +18,9 @@ Base `c58b7c1c`. Reviewer: `gpt-6.2-sol` (`codex exec review`).
 | 2 | P2 | `bun run ios:sim` doesn't set `APP_VARIANT`, and `expo run:ios` skips prebuild when `ios/` exists, so the simulator can keep the Release ATS policy | **Confirmed** | `ios:sim` runs `APP_VARIANT=development` prebuild, then `run:ios` |
 | 3 | P2 | `dev-pair.ts` hangs when the socket closes before a reply | **Confirmed** (only a matching message settled a request) | Pending requests reject on close/error and after 15 s |
 | 4 | P3 | Inline `renderers.code` callback changes identity per chunk, defeating the fork's block cache during the measurement | **Confirmed** | Hoisted to a module constant |
+
+## Round 3 (`s3-review-3.md`)
+
+| # | Sev | Finding | Verdict | Fix |
+|---|---|---|---|---|
+| 1 | P2 | `normalise()` drops alpha, so a translucent override (`--secondary: rgba(255,255,255,0.08)`) became opaque white | **Confirmed** (new test failed) | Readable tokens composite over the resolved background by their alpha; the background composites over the source background, then black |
