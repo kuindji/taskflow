@@ -1,70 +1,30 @@
-# Claude's direction: "Lanes"
+# Claude's direction, v2: the desktop sidebar on a phone
 
-## The one idea
+v1 ("Lanes", git history at `71abe614`) drew the overview as a git graph. The owner preferred it to Neon's set but asked to stay closer to desktop Taskflow (2026-12-16):
 
-Taskflow's world is git worktrees branching off a project, with agents running in them. The overview draws exactly that: each project is a trunk line, and each task is a lane branching off it, the way `git log --graph` draws branches. Sessions sit on the lane as nodes, and the node is the status:
+- They run 10–15 tasks at once, rarely more than one agent per task. **Tasks are the unit**, and the **agent pills** are how they scan for what needs attention.
+- On the desktop, the workspace header switches between a task's agent, CLI, and browser tabs.
+- On the phone: tasks start collapsed, showing only their pills. Tapping one expands it in place; **one task is expanded at a time**.
+- On the iPad: a sidebar plus the workspace header toolbar.
 
-- a solid node pulsing softly: working (`--info`)
-- a ring with a notch: waiting for you (`--warning`). The only loud thing on the screen.
-- a hollow node: starting (`--muted-foreground`)
-- a square node: running in a terminal (CLI, read-only)
+## What mirrors the desktop
 
-The lines carry real structure: subtasks branch off their task's lane, and a task without a worktree runs on the trunk with no branch. Everything around the lanes stays quiet. Anything waiting for the owner also rises into a "Waiting for you" strip at the top of the overview, with Allow / Deny right there, because unblocking is the app's main job.
-
-## Tokens (all from the Taskflow theme)
-
-| Role | Token |
+| Mobile | Desktop source |
 |---|---|
-| Screen | `--background` |
-| Raised surface (cards, composer, sheets) | `--card` |
-| Selected / sheet chrome / user message | `--secondary` (the theme's selection color) |
-| Body text | `--foreground` |
-| Secondary text, lanes, hairlines | `--muted-foreground`, `--border` |
-| Primary action, links | `--accent` |
-| Working | `--info` |
-| Waiting for you | `--warning` |
-| Added lines / done | `--success` |
-| Deleted lines / errors / Force stop | `--destructive` |
+| Project group: chevron, name, `(main)` branch, task count; a status dot when collapsed | `ProjectGroup.tsx` |
+| Task card: title, description line, then one row of a git badge (branch icon, ↓behind, +/−) and agent pills; the active task gets `accent` at 15% | `TaskCard.tsx` |
+| Agent pill: outline, status dot, agent type in lowercase, `SDK` tag, pending-request count | `SessionBadge.tsx` |
+| Status dot: `success` working, `warning` pulsing for attention, `muted-foreground` pulsing for starting | `status-dot.tsx` |
+| iPad workspace: task title, branch chip with git numbers, then a tab bar of the task's sessions (status dot, type, SDK/CLI tag, pending count, `+`) | `TaskHeader.tsx`, `TabBar.tsx`, `TabItem.tsx` |
+| Type: the system font for UI, JetBrains Mono for code | desktop `global.css` (system font), terminals (JetBrains Mono Nerd Font) |
 
-Derived only with `color-mix()` against `--background` for tints. No hard-coded colors.
+## Mobile-only parts
 
-## Type
+- An expanded task (iPhone) lists its tabs as rows: status dot, agent, session name, then "needs approval" / "has a question" / "plan ready" in the warning color, or "working" / "terminal". It also shows the full branch and a New session button. Tapping a row opens the chat.
+- CLI sessions appear as pills and tabs too, so the phone shows the same picture as the desktop. Opening one shows "Running in a terminal" (read-only).
+- Machine switcher in the large title, connection line under it.
+- Chat, approval, question and plan cards, composer, sheets, pairing and the connection states are carried over from v1.
 
-**Atkinson Hyperlegible Next** and **Atkinson Hyperlegible Mono** (Braille Institute, SIL OFL 1.1). One family in two clearly different faces:
+## Tokens
 
-- **Next** (sans) for all interface text. It was drawn to be told apart at a glance, which suits an app you check in passing.
-- **Mono** only for literal code things: branch names, commands, paths, code blocks. Never for decorative labels.
-
-Scale (pt): 30 large title / 20 title / 17 body / 15 secondary / 13 caption. Left aligned throughout.
-
-## Layout
-
-iPhone overview:
-
-```
-studio-mac ●                      [machines]
-┌ Waiting for you ────────────────────────┐
-│ Claude in TSK-11  Allow `bun test`?     │
-│                        [Deny] [Allow]   │
-└─────────────────────────────────────────┘
-taskflow
-│
-├─╮ TSK-11 Mobile companion
-│ │ task/mobile-companion-app-plan  ↓2 +312 −40
-│ ◉ Claude  working
-│ ◌ Codex   waiting for you
-│
-├─╮ Fix FSEvents hang on wake
-│ ■ Pi  terminal
-│
-● Claude (project session)
-```
-
-iPad: the overview column (380 pt) on the left, the session on the right.
-
-## What I changed after reviewing the plan
-
-- I first had a tinted near-black backdrop and a single bright accent for status. That's a generic default, and the themes already own the palette, so the status colors now come from the theme's own semantic tokens.
-- I dropped a mono font for every small label (counts, times). Mono is now only for code entities, so it means something.
-- I started with Recursive, sans and mono modes from one variable font. At phone sizes the two modes looked alike, so code stopped standing out. I switched to Atkinson Hyperlegible Next + Mono.
-- Meta strings no longer use middle dots. Git numbers are separate, colored spans.
+Only Taskflow theme tokens, as on the desktop; `color-mix()` for tints. Works with all 14 bundled themes and imported ones.

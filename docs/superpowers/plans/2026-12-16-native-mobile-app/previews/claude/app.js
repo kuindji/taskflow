@@ -1,4 +1,4 @@
-/* Lanes preview. Static mock data; every color comes from window.TASKFLOW_THEMES. */
+/* Taskflow mobile preview, v2: closer to the desktop sidebar. Static mock data; every color comes from window.TASKFLOW_THEMES. */
 (function () {
     "use strict";
 
@@ -9,10 +9,12 @@
         { id: "build", name: "build-linux", host: "build-linux.tail4c21.ts.net", note: "Last connected 2 days ago" },
     ];
 
+    // type = what the desktop pill shows; mode sdk = chat on the phone, cli = terminal (read-only here).
     const sessions = {
-        s1: { agent: "Claude", mode: "sdk", status: "working", title: "Saved machines list", where: "TSK-11 Mobile companion" },
+        s1: { agent: "Claude", type: "claude", mode: "sdk", status: "working", title: "Saved machines list", where: "TSK-11 Mobile companion" },
         s2: {
             agent: "Codex",
+            type: "codex",
             mode: "sdk",
             status: "attention",
             request: "approval",
@@ -21,29 +23,29 @@
             cmd: "bun run lint packages/mobile",
             why: "Check the new connection screen against the repo's oxlint rules.",
         },
-        s3: { agent: "Pi", mode: "cli", status: "working", title: "Terminal", where: "Fix FSEvents hang on wake" },
-        s4: { agent: "Claude", mode: "sdk", status: "attention", request: "plan", title: "Release notes for v0.18", where: "taskflow" },
-        s5: { agent: "Codex", mode: "sdk", status: "initializing", title: "Plan review", where: "Sol review of the plan" },
-        s6: {
-            agent: "OpenCode",
-            mode: "sdk",
-            status: "attention",
-            request: "question",
-            title: "Token refresh",
-            where: "Gmail OAuth refresh",
-        },
-        s7: { agent: "Kimi", mode: "sdk", status: "interrupted", title: "Icon fit pass", where: "Pen icon fit" },
-        s8: { agent: "Antigravity", mode: "sdk", status: "attention", title: "Retry backoff", where: "Gmail OAuth refresh" },
+        s3: { agent: "Pi", type: "pi", mode: "cli", status: "working", title: "pi", where: "Fix FSEvents hang on wake" },
+        s4: { agent: "Claude", type: "claude", mode: "sdk", status: "attention", request: "plan", title: "Release notes", where: "Release v0.18" },
+        s5: { agent: "Codex", type: "codex", mode: "sdk", status: "initializing", title: "Plan review", where: "Sol review of the plan" },
+        s6: { agent: "OpenCode", type: "opencode", mode: "sdk", status: "attention", request: "question", title: "Token refresh", where: "Gmail OAuth refresh" },
+        s7: { agent: "Kimi", type: "kimi", mode: "sdk", status: "interrupted", title: "Icon fit pass", where: "Pen icon fit" },
+        s8: { agent: "Kimi", type: "kimi", mode: "sdk", status: "working", title: "IDLE backoff", where: "IMAP IDLE reconnect" },
+        s9: { agent: "Claude", type: "claude", mode: "cli", status: "attention", title: "claude", where: "Oxlint follow-ups" },
+        s10: { agent: "Codex", type: "codex", mode: "sdk", status: "working", title: "Delete guard", where: "TUI archive delete guard" },
+        s11: { agent: "Antigravity", type: "antigravity", mode: "sdk", status: "working", title: "Snooze sheet", where: "Snooze UI" },
+        s12: { agent: "Claude", type: "claude", mode: "sdk", status: "attention", title: "viewBox audit", where: "SVG viewBox audit" },
+        s13: { agent: "Codex", type: "codex", mode: "sdk", status: "working", title: "Changelog", where: "Release v0.18" },
     };
 
     const projects = [
         {
             id: "taskflow",
             name: "taskflow",
+            branch: "main",
             tasks: [
                 {
                     id: "t1",
                     title: "TSK-11 Mobile companion",
+                    desc: "Native iPhone and iPad app",
                     branch: "task/mobile-companion-app-plan",
                     behind: 2,
                     plus: 312,
@@ -52,24 +54,31 @@
                     subtasks: [{ id: "t1a", title: "Sol review of the plan", sessions: ["s5"] }],
                 },
                 { id: "t2", title: "Fix FSEvents hang on wake", branch: "task/fsevents-hang", behind: 0, plus: 48, minus: 12, sessions: ["s3"] },
-                { id: "t3", title: "Oxlint follow-ups", sessions: [] },
+                { id: "t7", title: "Release v0.18", branch: "task/release-0-18", behind: 0, plus: 6, minus: 2, sessions: ["s4", "s13"] },
+                { id: "t8", title: "TUI archive delete guard", branch: "task/tui-archive-guard", behind: 1, plus: 88, minus: 20, sessions: ["s10"] },
+                { id: "t3", title: "Oxlint follow-ups", desc: "Runs in the project folder", sessions: ["s9"] },
+                { id: "t9", title: "Dev server stop on Windows", branch: "task/devserver-win", behind: 0, plus: 0, minus: 0, sessions: [] },
             ],
-            sessions: ["s4"],
         },
         {
             id: "mailtray",
             name: "mailtray",
+            branch: "main",
             tasks: [
-                { id: "t4", title: "Gmail OAuth refresh", branch: "task/oauth-refresh", behind: 0, plus: 20, minus: 3, sessions: ["s6", "s8"] },
+                { id: "t4", title: "Gmail OAuth refresh", branch: "task/oauth-refresh", behind: 0, plus: 20, minus: 3, sessions: ["s6"] },
+                { id: "t10", title: "IMAP IDLE reconnect", branch: "task/idle-backoff", behind: 1, plus: 64, minus: 12, sessions: ["s8"] },
+                { id: "t11", title: "Snooze UI", branch: "task/snooze-ui", behind: 0, plus: 140, minus: 9, sessions: ["s11"] },
                 { id: "t6", title: "Archive search", branch: "task/archive-search", failed: true, sessions: [] },
             ],
-            sessions: [],
         },
         {
             id: "pen",
             name: "pen-icons",
-            tasks: [{ id: "t5", title: "Pen icon fit", branch: "task/pen-icon-fit", behind: 5, plus: 0, minus: 0, sessions: ["s7"] }],
-            sessions: [],
+            branch: "main",
+            tasks: [
+                { id: "t5", title: "Pen icon fit", branch: "task/pen-icon-fit", behind: 5, plus: 0, minus: 0, sessions: ["s7"] },
+                { id: "t12", title: "SVG viewBox audit", branch: "task/viewbox-audit", behind: 0, plus: 31, minus: 31, sessions: ["s12"] },
+            ],
         },
     ];
 
@@ -88,7 +97,10 @@
         conn: "connected",
         phoneStack: [{ screen: "overview" }],
         phoneSheet: null,
-        padSelection: { screen: "session", id: "s1" },
+        expanded: "t1", // iPhone: one expanded task at a time
+        collapsedProjects: new Set(),
+        padTask: "t1",
+        padTab: { t1: "s1" },
         resolved: new Set(),
         worklogOpen: new Set(["s1-b"]),
         answers: {},
@@ -129,16 +141,14 @@
         return s.status;
     }
 
-    function nodeClass(id) {
+    function pending(id) {
         const s = sessions[id];
-        if (s.mode === "cli") return "cli";
-        return effectiveStatus(id);
+        return s.mode === "sdk" && s.request && effectiveStatus(id) === "attention" ? 1 : 0;
     }
 
     function statusLabel(id) {
         const s = sessions[id];
         const st = effectiveStatus(id);
-        if (s.mode === "cli") return "in a terminal";
         if (st === "working") return "working";
         if (st === "initializing") return "starting";
         if (st === "interrupted") return "interrupted";
@@ -148,143 +158,106 @@
         return "your turn";
     }
 
-    function waitingIds() {
-        return Object.keys(sessions).filter((id) => effectiveStatus(id) === "attention" && sessions[id].request);
+    function allTasks() {
+        const out = [];
+        for (const p of projects)
+            for (const t of p.tasks) {
+                out.push({ task: t, project: p });
+                for (const st of t.subtasks || []) out.push({ task: st, project: p, parent: t });
+            }
+        return out;
     }
 
-    // ---------- Lanes (overview) ----------
-
-    function gutter(g) {
-        let html = '<span class="gutter">';
-        if (g.trunk) html += `<span class="g-trunk${g.trunk === "ends" ? " ends" : ""}"></span>`;
-        const tone = g.tone ? ` tone-${g.tone}` : "";
-        const subTone = g.subTone ? ` tone-${g.subTone}` : "";
-        if (g.lane) html += `<span class="g-lane${g.lane === "starts" ? " starts" : g.lane === "ends" ? " ends" : ""}${tone}"></span>`;
-        if (g.sublane) html += `<span class="g-lane${g.sublane === "ends" ? " ends" : ""}${subTone}" style="left:52px"></span>`;
-        if (g.branch) html += `<span class="g-branch${tone}"></span>`;
-        if (g.sub) html += `<span class="g-sub${subTone}"></span>`;
-        if (g.node) html += `<span class="node ${g.node} at-${g.at}"></span>`;
-        return html + "</span>";
+    function findTask(id) {
+        return allTasks().find((x) => x.task.id === id) || null;
     }
 
-    function gitLine(t) {
-        if (t.failed) return '<span class="failed">Worktree setup failed</span>';
-        if (!t.branch) return '<span>No worktree, runs in the project folder</span>';
-        let html = `<span class="code">${esc(t.branch)}</span>`;
-        if (t.behind) html += `<span class="behind">${t.behind} behind</span>`;
-        if (t.plus || t.minus) html += `<span><span class="plus">+${t.plus}</span> <span class="minus">−${t.minus}</span></span>`;
-        else html += "<span>clean</span>";
+    function taskOfSession(sid) {
+        return allTasks().find((x) => x.task.sessions.includes(sid)) || null;
+    }
+
+    // ---------- Pills and cards (mirror desktop SessionBadge / TaskCard) ----------
+
+    function pillHtml(id) {
+        const s = sessions[id];
+        const p = pending(id);
+        return `<span class="pill"><span class="dot ${effectiveStatus(id)}"></span>${esc(s.type)}${s.mode === "sdk" ? '<span class="sdk">SDK</span>' : ""}${p ? `<span class="pending" aria-label="${p} pending">${p}</span>` : ""}</span>`;
+    }
+
+    function gitPillHtml(t) {
+        if (t.failed) return `<span class="pill git"><span class="failed">setup failed</span></span>`;
+        if (!t.branch) return "";
+        let inner = icons.branch;
+        if (t.behind) inner += `<span class="behind">↓${t.behind}</span>`;
+        if (t.plus || t.minus) inner += `<span class="plus">+${t.plus}</span><span class="minus">-${t.minus}</span>`;
+        return `<span class="pill git">${inner}</span>`;
+    }
+
+    function tabRowHtml(sid, device) {
+        const s = sessions[sid];
+        const st = effectiveStatus(sid);
+        const end =
+            s.mode === "cli"
+                ? '<span class="kind">terminal</span>'
+                : st === "attention" && s.request
+                  ? `<span class="need">${statusLabel(sid)}</span>`
+                  : `<span class="kind">${statusLabel(sid)}</span>`;
+        return `<button class="tab-row" data-action="open-session" data-id="${sid}" data-device="${device}">
+            <span class="dot ${st}"></span><span class="who">${esc(s.type)}</span><span class="what">${esc(s.title)}</span>${end}${icons.chev}</button>`;
+    }
+
+    function expandHtml(t, device) {
+        let html = '<div class="expand">';
+        if (t.failed) {
+            html += `<div class="banner-strip bad" style="margin:0 0 8px"><div><strong>Worktree setup failed.</strong> <span class="code" style="font-size:12px">git worktree add</span> said the branch is checked out somewhere else.</div>
+                <div class="row-actions"><button class="btn">Use the main checkout</button></div></div>`;
+        } else if (t.branch) {
+            html += `<div class="expand-branch"><span class="code">${esc(t.branch)}</span>${t.behind ? `<span class="behind">${t.behind} behind main</span>` : ""}</div>`;
+        }
+        for (const sid of t.sessions) html += tabRowHtml(sid, device);
+        if (!t.sessions.length && !t.failed) html += '<div class="fineprint" style="padding:2px 4px 6px">No agents yet.</div>';
+        html += `<div class="expand-actions"><button class="btn primary" data-action="sheet-session" data-device="${device}">New session</button></div></div>`;
         return html;
     }
 
-    function sessionRowHtml(id, g, device, selected, indent) {
-        const s = sessions[id];
-        const st = effectiveStatus(id);
-        const cls = st === "attention" ? "attention" : st === "working" && s.mode !== "cli" ? "working" : st === "interrupted" ? "interrupted" : "";
-        const style = indent ? ` style="padding-left:${indent}px"` : "";
-        return `<button class="row session-row${selected ? " selected" : ""}" data-action="open-session" data-id="${id}" data-device="${device}"${style}>
-            ${gutter(g)}
-            <span class="row-body"><span class="agent">${esc(s.agent)}</span><span class="state ${cls}">${statusLabel(id)}</span>
-            <span class="row-end">${esc(s.title)}</span></span>
-        </button>`;
-    }
-
-    // A lane takes the color of its most urgent SDK session: waiting beats working.
-    function toneOf(ids) {
-        const live = ids.filter((id) => sessions[id].mode !== "cli").map(effectiveStatus);
-        if (live.includes("attention")) return "attention";
-        if (live.includes("working")) return "working";
-        return "";
-    }
-
-    function taskTone(t) {
-        return toneOf([...t.sessions, ...(t.subtasks || []).flatMap((st) => st.sessions)]);
-    }
-
-    function projectHtml(p, device, sel) {
-        // Build the row list first, so the last row can end the trunk.
-        const rows = [];
-        p.tasks.forEach((t) => {
-            const hasLane = Boolean(t.branch);
-            const children = [];
-            t.sessions.forEach((sid) => children.push({ kind: "session", id: sid, level: hasLane ? "lane" : "trunk" }));
-            (t.subtasks || []).forEach((st) => {
-                children.push({ kind: "subtask", task: st });
-                st.sessions.forEach((sid) => children.push({ kind: "session", id: sid, level: "sub", sub: st }));
-            });
-            rows.push({ kind: "task", task: t, hasLane, childCount: children.length });
-            children.forEach((c, i) => rows.push({ ...c, parent: t, hasLane, lastInTask: i === children.length - 1 }));
-        });
-        p.sessions.forEach((sid) => rows.push({ kind: "session", id: sid, level: "trunk", projectLevel: true }));
-
-        let html = `<div class="project"><div class="project-name"><span class="trunk-cap"></span>${esc(p.name)}</div>`;
-        rows.forEach((r, i) => {
-            const last = i === rows.length - 1;
-            const trunk = last ? "ends" : "full";
-            if (r.kind === "task") {
-                const t = r.task;
-                const g = { trunk, tone: taskTone(t) };
-                if (r.hasLane) {
-                    g.branch = true;
-                    if (r.childCount > 0) g.lane = "starts";
-                }
-                const selected = sel && sel.screen === "task" && sel.id === t.id;
-                html += `<button class="row task-row${selected ? " selected" : ""}" data-action="open-task" data-id="${t.id}" data-device="${device}">
-                    ${gutter(g)}
-                    <span class="row-body"><span class="task-title">${esc(t.title)}</span><span class="git">${gitLine(t)}</span></span>
-                </button>`;
-            } else if (r.kind === "subtask") {
-                const g = { trunk, lane: "full", sub: true, tone: taskTone(r.parent), subTone: toneOf(r.task.sessions) };
-                html += `<button class="row subtask-row" data-action="open-task" data-id="${r.task.id}" data-device="${device}" style="padding-left:70px">
-                    ${gutter(g)}
-                    <span class="row-body"><span class="task-title">${esc(r.task.title)}</span></span>
-                </button>`;
-            } else {
-                const g = { trunk, tone: r.parent ? taskTone(r.parent) : "", subTone: r.sub ? toneOf(r.sub.sessions) : "" };
-                if (r.level === "lane") {
-                    g.lane = r.lastInTask ? "ends" : "full";
-                    g.node = nodeClass(r.id);
-                    g.at = "lane";
-                } else if (r.level === "sub") {
-                    g.lane = r.lastInTask ? "ends" : "full";
-                    g.sublane = r.lastInTask ? "ends" : "full";
-                    g.node = nodeClass(r.id);
-                    g.at = "sub";
-                } else {
-                    g.node = nodeClass(r.id);
-                    g.at = "trunk";
-                    if (last) g.trunk = "ends";
-                }
-                const selected = sel && sel.screen === "session" && sel.id === r.id;
-                html += sessionRowHtml(r.id, g, device, selected, r.level === "sub" ? 70 : 0);
-            }
-        });
-        return html + "</div>";
-    }
-
-    function waitingStripHtml(device) {
-        const ids = waitingIds();
-        if (!ids.length) return "";
-        // Approvals get their buttons right here; anything that needs reading opens the session.
-        let html = `<section class="waiting" aria-label="Waiting for you"><div class="waiting-title">Waiting for you</div>`;
-        for (const id of ids) {
-            const s = sessions[id];
-            if (s.request === "approval") {
-                html += `<div class="waiting-item"><div class="waiting-who">${esc(s.agent)} in ${esc(s.where)}</div>
-                    <div class="waiting-what">Run <code>${esc(s.cmd)}</code>?</div>
-                    <div class="waiting-actions"><button class="btn" data-action="resolve" data-id="${id}">Deny</button><button class="btn primary" data-action="resolve" data-id="${id}">Allow</button></div></div>`;
-            } else {
-                const what = s.request === "question" ? "Asked which store should hold the token" : "Proposed a 4-step plan";
-                html += `<button class="waiting-link" data-action="open-session" data-id="${id}" data-device="${device}">
-                    <span><span class="waiting-who">${esc(s.agent)} in ${esc(s.where)}</span><span class="waiting-what" style="display:block">${what}</span></span>${icons.chev}</button>`;
-            }
+    function cardHtml(t, device, opts) {
+        const isSub = Boolean(opts && opts.sub);
+        const open = device === "phone" ? state.expanded === t.id : false;
+        const selected = device === "pad" && state.padTask === t.id;
+        const pills = (isSub ? "" : gitPillHtml(t)) + t.sessions.map(pillHtml).join("");
+        let html = `<div class="card${isSub ? " sub" : ""}${open ? " expanded" : ""}${selected ? " selected" : ""}">
+            <button class="card-hit" data-action="${device === "phone" ? "toggle-task" : "select-task"}" data-id="${t.id}" aria-expanded="${open}">
+                <div class="card-title">${esc(t.title)}</div>${t.desc && !isSub ? `<div class="card-desc">${esc(t.desc)}</div>` : ""}
+                ${pills ? `<div class="pills">${pills}</div>` : ""}
+            </button>`;
+        if (open) html += expandHtml(t, device);
+        html += "</div>";
+        if (t.subtasks && t.subtasks.length) {
+            html += '<div class="subtasks">' + t.subtasks.map((st) => cardHtml(st, device, { sub: true })).join("") + "</div>";
         }
+        return html;
+    }
+
+    function projectStatus(p) {
+        const ids = p.tasks.flatMap((t) => [...t.sessions, ...(t.subtasks || []).flatMap((s) => s.sessions)]).map(effectiveStatus);
+        if (ids.includes("attention")) return "attention";
+        if (ids.includes("working")) return "working";
+        return ids.length ? "idle" : "";
+    }
+
+    function projectHtml(p, device) {
+        const open = !state.collapsedProjects.has(p.id);
+        const st = projectStatus(p);
+        let html = `<section class="project"><button class="project-head" data-action="toggle-project" data-id="${p.id}" aria-expanded="${open}">
+            <span class="chev">${icons.chev}</span>${!open && st ? `<span class="dot ${st}"></span>` : ""}<span class="name">${esc(p.name)}</span><span class="main-branch">(${esc(p.branch)})</span>
+            <span class="count">${p.tasks.length}</span></button>`;
+        if (open) html += '<div class="tasks">' + p.tasks.map((t) => cardHtml(t, device)).join("") + "</div>";
         return html + "</section>";
     }
 
     function machineHeadHtml(device) {
         const off = state.conn !== "connected";
-        const sub = state.conn === "connected" ? "Connected over Tailscale" : state.conn === "unreachable" ? "Can't reach this machine" : "This iPhone was removed";
+        const sub = state.conn === "connected" ? "Connected over Tailscale" : state.conn === "unreachable" ? "Can't reach this machine" : "This device was removed";
         return `<div class="machine-head">
             <button class="machine-name" data-action="machines" data-device="${device}" aria-label="Switch machine">
                 <strong>studio-mac</strong><span><span class="conn-dot${off ? " off" : ""}"></span>${sub}</span>
@@ -296,7 +269,7 @@
         </div>`;
     }
 
-    function overviewHtml(device, sel) {
+    function overviewHtml(device) {
         let html = machineHeadHtml(device);
         html += '<div class="scroll">';
         if (state.conn === "unreachable") {
@@ -304,51 +277,34 @@
                 <div><button class="btn" data-action="retry">Try again</button></div></div>`;
         }
         html += `<div class="${state.conn === "unreachable" ? "offline-cover" : ""}">`;
-        if (state.conn === "connected") html += waitingStripHtml(device);
-        for (const p of projects) html += projectHtml(p, device, sel);
-        html += `<div class="fineprint">Archived tasks are on the Mac. <button class="text-btn" style="font-size:13px;min-height:32px;padding:0">Show archived</button></div>`;
+        for (const p of projects) html += projectHtml(p, device);
+        html += `<div class="fineprint">Archived tasks stay on the machine. <button class="text-btn" style="font-size:13px;min-height:32px;padding:0">Show archived</button></div>`;
         html += "</div></div>";
         return html;
     }
 
-    // ---------- Task screen ----------
+    // ---------- iPad workspace (task header + tab bar) ----------
 
-    function findTask(id) {
-        for (const p of projects)
-            for (const t of p.tasks) {
-                if (t.id === id) return { task: t, project: p };
-                for (const st of t.subtasks || []) if (st.id === id) return { task: st, project: p, parent: t };
-            }
-        return null;
-    }
-
-    function taskHtml(id, device) {
-        const { task: t, project: p, parent } = findTask(id);
-        let html = "";
-        if (device === "phone")
-            html += `<div class="navbar"><button class="text-btn" data-action="back" data-device="phone">${icons.back}studio-mac</button><span class="navbar-title"></span><span style="width:44px"></span></div>`;
-        else html += '<div class="navbar"></div>';
-        html += '<div class="scroll">';
-        html += `<div class="task-head"><div class="project-of">${esc(p.name)}${parent ? " / " + esc(parent.title) : ""}</div><h1>${esc(t.title)}</h1></div>`;
-        if (t.failed) {
-            html += `<div class="banner-strip bad"><div><strong>Worktree setup failed.</strong> <span class="code" style="font-size:13px">git worktree add</span> said the branch is already checked out somewhere else.</div>
-                <div class="row-actions"><button class="btn">Use the main checkout</button></div></div>`;
-        } else if (t.branch) {
-            html += `<div class="worktree-card"><div class="code">${esc(t.branch)}</div>
-                <div class="wt-stats"><div><small>Behind main</small>${t.behind}</div><div><small>Changes</small><span class="plus">+${t.plus}</span> <span class="minus">−${t.minus}</span></div></div></div>`;
-        } else {
-            html += `<div class="fineprint" style="padding-top:0">No worktree. Sessions run in the ${esc(p.name)} folder.</div>`;
+    function workspaceHtml() {
+        const found = findTask(state.padTask);
+        if (!found) return '<div class="pad-empty">Pick a task</div>';
+        const t = found.task;
+        const active = state.padTab[t.id] || t.sessions[0];
+        let html = `<div class="ws-header"><span class="title">${esc(t.title)}</span>`;
+        const branchTask = found.parent || t;
+        if (branchTask.branch)
+            html += `<span class="ws-branch">${icons.branch}<span class="code">${esc(branchTask.branch)}</span>${branchTask.behind ? `<span class="behind">↓${branchTask.behind}</span>` : ""}${branchTask.plus || branchTask.minus ? `<span class="plus">+${branchTask.plus}</span><span class="minus">-${branchTask.minus}</span>` : ""}</span>`;
+        html += `<span style="flex:1"></span><span class="fineprint" style="padding:0">${esc(found.project.name)}</span></div>`;
+        html += '<div class="tabbar" role="tablist">';
+        for (const sid of t.sessions) {
+            const s = sessions[sid];
+            const p = pending(sid);
+            html += `<button class="tab" role="tab" aria-selected="${sid === active}" data-action="select-tab" data-task="${t.id}" data-id="${sid}">
+                <span class="dot ${effectiveStatus(sid)}"></span>${esc(s.type)}<span class="${s.mode === "sdk" ? "sdk" : "cli"}">${s.mode === "sdk" ? "SDK" : "CLI"}</span>${p ? `<span class="pending">${p}</span>` : ""}</button>`;
         }
-        html += '<div class="section-title">Sessions</div><div class="project" style="padding-top:0">';
-        const ids = t.sessions;
-        if (!ids.length) html += '<div class="fineprint">No sessions yet.</div>';
-        ids.forEach((sid, i) => {
-            const g = { lane: i === ids.length - 1 ? "ends" : "full", node: nodeClass(sid), at: "lane", tone: taskTone(t) };
-            html += sessionRowHtml(sid, g, device, false);
-        });
-        html += `</div><div style="padding:6px 16px"><button class="btn primary grow" style="width:100%" data-action="sheet-session" data-device="${device}">New session</button></div>`;
-        html += "</div>";
-        return html;
+        html += `<button class="tab-add" aria-label="New session" data-action="sheet-session" data-device="pad">${icons.plus}</button></div>`;
+        if (!active) return html + '<div class="pad-empty">No agents in this task yet</div>';
+        return html + `<div style="flex:1;min-height:0;display:flex;flex-direction:column">${sessionHtml(active, "pad")}</div>`;
     }
 
     // ---------- Session screen ----------
@@ -436,7 +392,7 @@
     function sessionHtml(id, device) {
         const s = sessions[id];
         const st = effectiveStatus(id);
-        let html = '<div class="navbar">';
+        let html = '<div class="navbar chatbar">';
         if (device === "phone") html += `<button class="icon-btn" data-action="back" data-device="phone" aria-label="Back">${icons.back}</button>`;
         else html += '<span style="width:44px"></span>';
         const mini = st === "working" ? "" : st === "attention" ? " attention" : " idle";
@@ -556,7 +512,7 @@
 
     function fireBanner() {
         const layer = $("#phone-banner");
-        layer.innerHTML = `<button class="alert" data-action="open-session" data-id="s2" data-device="phone"><span class="node attention"></span>
+        layer.innerHTML = `<button class="alert" data-action="open-session" data-id="s2" data-device="phone"><span class="dot attention"></span>
             <span><strong>Codex needs approval</strong><span>Run bun run lint packages/mobile in TSK-11</span></span></button>`;
         clearTimeout(fireBanner.t);
         fireBanner.t = setTimeout(() => (layer.innerHTML = ""), 5000);
@@ -568,8 +524,7 @@
         const screen = $("#phone-screen");
         const top = state.phoneStack[state.phoneStack.length - 1];
         if (state.conn === "revoked" && top.screen === "overview") screen.innerHTML = revokedHtml();
-        else if (top.screen === "overview") screen.innerHTML = overviewHtml("phone", null);
-        else if (top.screen === "task") screen.innerHTML = taskHtml(top.id, "phone");
+        else if (top.screen === "overview") screen.innerHTML = overviewHtml("phone");
         else if (top.screen === "session") screen.innerHTML = sessionHtml(top.id, "phone");
         else if (top.screen === "machines") screen.innerHTML = machinesHtml();
         else if (top.screen === "pair") screen.innerHTML = pairHtml();
@@ -578,14 +533,17 @@
     }
 
     function renderPad() {
-        $("#pad-side").innerHTML = state.conn === "revoked" ? revokedHtml().replace("iPhone", "iPad") : overviewHtml("pad", state.padSelection);
-        const sel = state.padSelection;
-        $("#pad-main").innerHTML = !sel ? '<div class="pad-empty">Pick a session</div>' : sel.screen === "task" ? taskHtml(sel.id, "pad") : sessionHtml(sel.id, "pad");
+        $("#pad-side").innerHTML = state.conn === "revoked" ? revokedHtml().replace("iPhone", "iPad") : overviewHtml("pad");
+        $("#pad-main").innerHTML = workspaceHtml();
     }
 
     function render() {
+        const keep = $("#phone-screen .scroll");
+        const top = keep ? keep.scrollTop : 0;
         renderPhone();
         renderPad();
+        const again = $("#phone-screen .scroll");
+        if (again) again.scrollTop = top;
     }
 
     // ---------- Events ----------
@@ -597,10 +555,20 @@
         const device = el.dataset.device;
         const id = el.dataset.id;
         const push = (entry) => state.phoneStack.push(entry);
-        if (a === "open-session" || a === "open-task") {
-            const entry = { screen: a === "open-session" ? "session" : "task", id };
-            if (device === "pad") state.padSelection = entry;
-            else push(entry);
+        if (a === "toggle-task") state.expanded = state.expanded === id ? null : id;
+        else if (a === "select-task") state.padTask = id;
+        else if (a === "select-tab") state.padTab[el.dataset.task] = id;
+        else if (a === "toggle-project") {
+            if (state.collapsedProjects.has(id)) state.collapsedProjects.delete(id);
+            else state.collapsedProjects.add(id);
+        } else if (a === "open-session") {
+            if (device === "pad") {
+                const owner = taskOfSession(id);
+                if (owner) {
+                    state.padTask = owner.task.id;
+                    state.padTab[owner.task.id] = id;
+                }
+            } else push({ screen: "session", id });
             $("#phone-banner").innerHTML = "";
         } else if (a === "back") {
             if (state.phoneStack.length > 1) state.phoneStack.pop();
@@ -673,6 +641,7 @@
         machines: svg('<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/>'),
         send: svg('<path d="M12 19V5M5 12l7-7 7 7"/>'),
         chev: svg('<path d="M9 6l6 6-6 6"/>'),
+        branch: svg('<circle cx="6" cy="5" r="2"/><circle cx="6" cy="19" r="2"/><circle cx="18" cy="8" r="2"/><path d="M6 7v10M18 10c0 4-6 3-11 7"/>'),
     };
 
     initThemes();
