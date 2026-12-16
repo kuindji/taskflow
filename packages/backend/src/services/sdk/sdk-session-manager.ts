@@ -2160,8 +2160,10 @@ export class SdkSessionManager {
         limitBytes?: number,
         callerCtx?: ClientContext,
     ): Promise<SdkSessionHistoryPageResponse> {
-        if (typeof cursor !== "string" || !/^\d+$/.test(cursor)) {
-            throw new Error(`Invalid history cursor: ${String(cursor)}`);
+        // Payloads are untyped JSON at runtime; reject anything but a digit string.
+        const rawCursor: unknown = cursor;
+        if (typeof rawCursor !== "string" || !/^\d+$/.test(rawCursor)) {
+            throw new Error(`Invalid history cursor: ${JSON.stringify(rawCursor)}`);
         }
         const requested =
             typeof limitBytes === "number" && Number.isFinite(limitBytes) && limitBytes > 0
