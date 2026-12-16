@@ -2,7 +2,10 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdtemp, readFile, rm, stat } from "fs/promises";
 import { tmpdir } from "os";
 import { join } from "path";
+import { formatPairingLink } from "@taskflow/shared";
 import { MobileAuthService } from "../mobile-auth";
+
+const DAY_MS = 24 * 60 * 60 * 1000;
 
 describe("MobileAuthService", () => {
     let tempDir: string;
@@ -20,7 +23,7 @@ describe("MobileAuthService", () => {
     test("single-use code consumption is atomic even under concurrent exchanges", async () => {
         const auth = new MobileAuthService({ sessionsFile });
         const pair = auth.createPairingCode("https://mac.tail.ts.net");
-        expect(pair.url).toBe(`https://mac.tail.ts.net/mobile/pair#code=${pair.code}`);
+        expect(pair.url).toBe(formatPairingLink("https://mac.tail.ts.net", pair.code));
 
         const [first, second] = await Promise.all([
             auth.exchangeCode(pair.code, "iPhone 15 Pro"),
@@ -155,5 +158,105 @@ describe("MobileAuthService", () => {
         expect(revokedAllCount).toBe(1);
         expect(auth.isSessionActive(s2.device.id)).toBe(false);
         expect(auth.listDevices()).toEqual([]);
+    });
+    test("a pairing code is 8 Crockford characters and its link is a taskflow:// link", () => {
+        const auth = new MobileAuthService({ sessionsFile });
+        const origin = "https://studio.tail4c21.ts.net";
+        const pair = auth.createPairingCode(`${origin}/`);
+        expect(pair.code).toMatch(/^[0-9A-HJKMNP-TV-Z]{8}$/);
+        expect(pair.url).toBe(formatPairingLink(origin, pair.code));
+    });
+
+    test("exchange accepts lower case, spaces and a dash, and still consumes the code once", async () => {
+        const auth = new MobileAuthService({ sessionsFile });
+        const pair = auth.createPairingCode("https://mac.tail.ts.net");
+        const typed = ` ${pair.code.slice(0, 4).toLowerCase()}-${pair.code.slice(4)} `;
+        const first = await auth.exchangeCode(typed, "iPhone");
+        expect(first.ok).toBe(true);
+        expect(await auth.exchangeCode(pair.code, "iPhone")).toEqual({
+            ok: false,
+            reason: "invalid-code",
+        });
+    });
+
+    test("the 256-character cap applies to the raw input", async () => {
+        const auth = new MobileAuthService({ sessionsFile });
+        const pair = auth.createPairingCode("https://mac.tail.ts.net");
+        expect(await auth.exchangeCode(`${" ".repeat(300)}${pair.code}`, "iPhone")).toEqual({
+            ok: false,
+            reason: "invalid-code",
+        });
+        expect((await auth.exchangeCode(pair.code, "iPhone")).ok).toBe(true);
+    });
+
+    describe("sliding token life", () => {
+        const t0 = 1_700_000_000_000;
+
+        async function pairedToken(auth: MobileAuthService) {
+            const pair = auth.createPairingCode("https://mac.tail.ts.net");
+            const res = await auth.exchangeCode(pair.code, "iPhone");
+            if (!res.ok) throw new Error("expected ok");
+            return res;
+        }
+
+        test("each verification renews expiry to 90 days from that moment", async () => {
+            let nowMs = t0;
+            const auth = new MobileAuthService({ sessionsFile, now: () => nowMs });
+            const { token } = await pairedToken(auth);
+            for (const days of [80, 160, 240]) {
+                nowMs = t0 + days * DAY_MS;
+                const verified = auth.verifyBearerToken(token);
+                expect(verified).not.toBeNull();
+                expect(verified?.expiresAt).toBe(new Date(nowMs + 90 * DAY_MS).toISOString());
+            }
+            await auth.flush();
+        });
+
+        test("an unused token is rejected after 90 days and pruned", async () => {
+            let nowMs = t0;
+            const auth = new MobileAuthService({ sessionsFile, now: () => nowMs });
+            const { token, device } = await pairedToken(auth);
+            nowMs = t0 + 90 * DAY_MS + 1;
+            expect(auth.verifyBearerToken(token)).toBeNull();
+            expect(auth.listDevices()).toEqual([]);
+            expect(auth.isSessionActive(device.id)).toBe(false);
+            await auth.flush();
+        });
+
+        test("the slid expiry is persisted past the throttle interval", async () => {
+            let nowMs = t0;
+            const auth = new MobileAuthService({ sessionsFile, now: () => nowMs });
+            const { token } = await pairedToken(auth);
+            nowMs = t0 + 80 * DAY_MS;
+            auth.verifyBearerToken(token);
+            await auth.flush();
+            const file = JSON.parse(await readFile(sessionsFile, "utf-8")) as {
+                sessions: { expiresAt: string }[];
+            };
+            expect(file.sessions[0]?.expiresAt).toBe(new Date(nowMs + 90 * DAY_MS).toISOString());
+        });
+
+        test("a busy open socket stays active through isSessionActive alone", async () => {
+            let nowMs = t0;
+            const auth = new MobileAuthService({ sessionsFile, now: () => nowMs });
+            const { token, device } = await pairedToken(auth);
+            expect(auth.verifyBearerToken(token)).not.toBeNull();
+            nowMs = t0 + 80 * DAY_MS;
+            expect(auth.isSessionActive(device.id)).toBe(true);
+            nowMs = t0 + 160 * DAY_MS;
+            expect(auth.isSessionActive(device.id)).toBe(true);
+            await auth.flush();
+        });
+
+        test("a revoked token stays inactive whatever is called", async () => {
+            let nowMs = t0;
+            const auth = new MobileAuthService({ sessionsFile, now: () => nowMs });
+            const { token, device } = await pairedToken(auth);
+            await auth.revokeDevice(device.id);
+            nowMs = t0 + DAY_MS;
+            expect(auth.isSessionActive(device.id)).toBe(false);
+            expect(auth.verifyBearerToken(token)).toBeNull();
+            expect(auth.isSessionActive(device.id)).toBe(false);
+        });
     });
 });

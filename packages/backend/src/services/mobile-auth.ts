@@ -1,6 +1,12 @@
-import { createHash, randomBytes, timingSafeEqual } from "crypto";
+import { createHash, randomBytes, randomInt, timingSafeEqual } from "crypto";
 import { readFile } from "fs/promises";
-import type { MobileDeviceSummary, MobilePairCreateResponse } from "@taskflow/shared";
+import {
+    formatPairingLink,
+    normalizePairCode,
+    PAIR_CODE_ALPHABET,
+    type MobileDeviceSummary,
+    type MobilePairCreateResponse,
+} from "@taskflow/shared";
 import { writePrivateJsonAtomic } from "./write-file-atomic";
 
 const PAIRING_CODE_TTL_MS = 5 * 60 * 1000;
@@ -10,6 +16,7 @@ const EXCHANGE_RATE_LIMIT_MAX_ATTEMPTS = 10;
 const MOBILE_SESSION_TTL_MS = 90 * 24 * 60 * 60 * 1000;
 const LAST_SEEN_PERSIST_INTERVAL_MS = 60 * 1000;
 const MAX_DEVICE_NAME_LENGTH = 64;
+const PAIRING_CODE_LENGTH = 8;
 
 interface StoredMobileSession {
     id: string;
@@ -52,6 +59,14 @@ export interface MobileAuthServiceDeps {
 
 function sha256Buffer(value: string): Buffer {
     return createHash("sha256").update(value, "utf-8").digest();
+}
+
+function generatePairingCode(): string {
+    let code = "";
+    for (let i = 0; i < PAIRING_CODE_LENGTH; i += 1) {
+        code += PAIR_CODE_ALPHABET[randomInt(PAIR_CODE_ALPHABET.length)];
+    }
+    return code;
 }
 
 function sanitizeDeviceName(raw: unknown): string {
@@ -146,6 +161,17 @@ export class MobileAuthService {
         }
     }
 
+    /** Slides the 90-day window forward from `nowMs` and persists on the last-seen throttle. */
+    private touch(record: StoredMobileSession, nowMs: number): void {
+        record.lastSeenAt = new Date(nowMs).toISOString();
+        record.expiresAt = new Date(nowMs + MOBILE_SESSION_TTL_MS).toISOString();
+        const lastPersisted = this.lastSeenPersistedAt.get(record.id) ?? 0;
+        if (nowMs - lastPersisted >= LAST_SEEN_PERSIST_INTERVAL_MS) {
+            this.lastSeenPersistedAt.set(record.id, nowMs);
+            void this.persistNow().catch(() => undefined);
+        }
+    }
+
     private isExpired(session: StoredMobileSession, nowMs: number): boolean {
         const expiresMs = Date.parse(session.expiresAt);
         return !Number.isFinite(expiresMs) || expiresMs <= nowMs;
@@ -193,9 +219,14 @@ export class MobileAuthService {
             this.pairingCodes.delete(oldestKey);
         }
 
-        const code = randomBytes(32).toString("base64url");
-        const hashBuf = sha256Buffer(code);
-        const hashHex = hashBuf.toString("hex");
+        let code = generatePairingCode();
+        let hashBuf = sha256Buffer(code);
+        let hashHex = hashBuf.toString("hex");
+        while (this.pairingCodes.has(hashHex)) {
+            code = generatePairingCode();
+            hashBuf = sha256Buffer(code);
+            hashHex = hashBuf.toString("hex");
+        }
         const expiresAtMs = nowMs + PAIRING_CODE_TTL_MS;
         const expiresAt = new Date(expiresAtMs).toISOString();
 
@@ -207,10 +238,9 @@ export class MobileAuthService {
             expiresAt,
         });
 
-        const normalizedOrigin = origin.replace(/\/+$/u, "");
         return {
             code,
-            url: `${normalizedOrigin}/mobile/pair#code=${code}`,
+            url: formatPairingLink(origin.replace(/\/+$/u, ""), code),
             expiresAt,
         };
     }
@@ -234,7 +264,7 @@ export class MobileAuthService {
         this.pruneExpiredCodes(nowMs);
 
         // Constant-time match across active codes, then atomically consume BEFORE minting.
-        const candidateHash = sha256Buffer(code);
+        const candidateHash = sha256Buffer(normalizePairCode(code));
         let matchedKey: string | null = null;
         for (const [key, entry] of this.pairingCodes) {
             if (
@@ -307,12 +337,7 @@ export class MobileAuthService {
             return null;
         }
 
-        record.lastSeenAt = new Date(nowMs).toISOString();
-        const lastPersisted = this.lastSeenPersistedAt.get(record.id) ?? 0;
-        if (nowMs - lastPersisted >= LAST_SEEN_PERSIST_INTERVAL_MS) {
-            this.lastSeenPersistedAt.set(record.id, nowMs);
-            void this.persistNow().catch(() => undefined);
-        }
+        this.touch(record, nowMs);
 
         return {
             mobileSessionId: record.id,
@@ -332,6 +357,7 @@ export class MobileAuthService {
             void this.persistNow().catch(() => undefined);
             return false;
         }
+        this.touch(record, nowMs);
         return true;
     }
 
