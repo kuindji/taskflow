@@ -438,39 +438,41 @@ export function WorkspaceScreen({
 
             <div className="flex min-h-0 flex-1 flex-col">
                 {activeSdkSession ? (
-                    activeSdkSession.state === "interrupted" ? (
-                        <div
-                            data-testid="interrupted-session-banner"
-                            className="flex flex-1 flex-col items-center justify-center gap-4 px-5 text-center">
-                            <div className="border-warning/40 bg-warning/10 flex max-w-sm flex-col gap-3 rounded-2xl border p-5">
-                                <h2 className="text-warning text-base font-semibold">
-                                    Session interrupted
-                                </h2>
-                                <p className="text-muted-foreground text-xs leading-relaxed">
-                                    {activeSdkSession.label} stopped when the backend restarted.
-                                    Resume to continue this conversation, or close it.
-                                </p>
-                                <div className="flex flex-col gap-2 pt-1">
+                    <>
+                        {activeSdkSession.state === "interrupted" ? (
+                            <div
+                                data-testid="interrupted-session-banner"
+                                className="border-warning/40 bg-warning/10 mx-3 mt-2.5 flex flex-col gap-2.5 rounded-2xl border p-3.5">
+                                <div className="flex flex-col gap-1">
+                                    <h2 className="text-warning text-sm font-semibold">
+                                        Session interrupted
+                                    </h2>
+                                    <p className="text-muted-foreground text-xs leading-relaxed">
+                                        {activeSdkSession.label} stopped when the backend restarted.
+                                        Resume to continue this conversation, or close it.
+                                    </p>
+                                </div>
+                                <div className="flex gap-2">
                                     <button
                                         type="button"
                                         disabled={busyAction !== null}
                                         onClick={() =>
                                             void handleResumeSession(activeSdkSession.id)
                                         }
-                                        className="bg-accent text-accent-foreground min-h-[44px] rounded-xl px-4 py-2 text-sm font-semibold disabled:opacity-50">
+                                        className="bg-accent text-accent-foreground min-h-[44px] flex-1 rounded-xl px-4 py-2 text-sm font-semibold disabled:opacity-50">
                                         {busyAction === "resume" ? "Resuming…" : "Resume Session"}
                                     </button>
                                     <button
                                         type="button"
                                         disabled={busyAction !== null}
                                         onClick={() => void handleCloseSession(activeSdkSession.id)}
-                                        className="border-border bg-background text-destructive min-h-[44px] rounded-xl border px-4 py-2 text-sm font-medium disabled:opacity-50">
+                                        className="border-border bg-background text-destructive min-h-[44px] flex-1 rounded-xl border px-4 py-2 text-sm font-medium disabled:opacity-50">
                                         Close
                                     </button>
                                 </div>
                             </div>
-                        </div>
-                    ) : (
+                        ) : null}
+                        {/* One view across interrupted -> live keeps the transcript up while it resumes. */}
                         <SdkSessionView
                             backendId="mobile"
                             sessionId={activeSdkSession.id}
@@ -478,9 +480,10 @@ export function WorkspaceScreen({
                             agentType={activeAgentType}
                             workspaceRoot={workspacePath || undefined}
                             configOptions={composerConfigOptions}
+                            readOnly={activeSdkSession.state === "interrupted"}
                             className="safe-bottom"
                         />
-                    )
+                    </>
                 ) : (
                     <div className="flex flex-1 flex-col items-center justify-center gap-3 px-6 text-center">
                         <p className="text-foreground text-sm font-medium">

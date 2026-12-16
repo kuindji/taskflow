@@ -3,7 +3,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { DndContext } from "@dnd-kit/core";
 import { SortableContext } from "@dnd-kit/sortable";
-import { MSG } from "@taskflow/shared";
+import { MSG, SDK_TRANSCRIPT_GENERATION } from "@taskflow/shared";
 import type {
     Project,
     SdkSessionSnapshot,
@@ -528,14 +528,31 @@ describe("SdkSessionPane", () => {
         expect(requests.some((req) => req.type === MSG.SDK_SESSION_INTERRUPT)).toBe(true);
     });
 
-    test("an interrupted session offers Resume and Close instead of subscribing", async () => {
-        const { requests } = await attach(() => ({}));
+    test("an interrupted session shows Resume and Close above its read-only transcript", async () => {
+        const { requests } = await attach((type) =>
+            type === MSG.SDK_SESSION_TRANSCRIPT
+                ? {
+                      snapshot: snapshot({
+                          generation: SDK_TRANSCRIPT_GENERATION,
+                          lastSequence: 0,
+                          status: "idle",
+                          activeTurnId: null,
+                      }),
+                  }
+                : {},
+        );
         const interrupted: Tab = { ...sdkTab, sessionState: "interrupted", resumeAvailable: true };
         const el = showTabs([interrupted], interrupted.id);
         await settle();
 
-        expect(el.querySelector('[data-testid="sdk-interrupted-banner"]')).not.toBeNull();
+        const banner = el.querySelector('[data-testid="sdk-interrupted-banner"]');
+        expect(banner).not.toBeNull();
         expect(requests.some((req) => req.type === MSG.SDK_SESSION_SUBSCRIBE)).toBe(false);
+        expect(requests.find((req) => req.type === MSG.SDK_SESSION_TRANSCRIPT)?.payload).toEqual({
+            sessionId: "sdk-1",
+        });
+        expect(el.textContent).toContain("Fix the build");
+        expect(el.querySelector("textarea")).toBeNull();
 
         const resume = findButton(el, "Resume Session");
         expect(resume).toBeTruthy();

@@ -1,6 +1,7 @@
 import { create } from "zustand";
 import {
     MSG,
+    SDK_TRANSCRIPT_GENERATION,
     type SdkAgentType,
     type SdkItemDeltaField,
     type SdkPendingRequest,
@@ -17,6 +18,8 @@ import {
     type SdkSessionSnapshot,
     type SdkSessionSubscribePayload,
     type SdkSessionSubscribeResponse,
+    type SdkSessionTranscriptPayload,
+    type SdkSessionTranscriptResponse,
     type SdkSessionUnsubscribePayload,
     type SdkStreamEnvelope,
     type SdkStreamEvent,
@@ -70,6 +73,16 @@ export interface SdkSessionStoreState {
     clearBackend: (backendId: string) => void;
     /** Drops one session's transcript, draft, and stream, e.g. once it is closed for good. */
     forgetSession: (backendId: string, sessionId: string) => void;
+    /**
+     * Loads a non-live session's persisted transcript, read-only. Ignored while the
+     * session is subscribed; a later `subscribe` replaces it with a full live snapshot.
+     */
+    loadTranscript: (
+        backendId: string,
+        sessionId: string,
+        transport: SdkTransport,
+        options?: SdkSubscribeOptions,
+    ) => Promise<void>;
     loadOlderHistory: (key: string, transport: SdkTransport, sessionId: string) => Promise<void>;
     sendPrompt: (transport: SdkTransport, sessionId: string, text: string) => Promise<void>;
     interrupt: (transport: SdkTransport, sessionId: string, force?: boolean) => Promise<void>;
@@ -102,6 +115,9 @@ interface SessionRuntime {
 }
 
 const runtimes = new Map<string, SessionRuntime>();
+/** Latest transcript load per session key; a stale or superseded response is dropped. */
+const transcriptLoadTokens = new Map<string, number>();
+let nextTranscriptLoadToken = 0;
 let nextDetailLoadToken = 0;
 const activeDetailLoadTokens = new Map<string, number>();
 
@@ -678,6 +694,9 @@ export const useSdkSessionStore = create<SdkSessionStoreState>((set, get) => {
                 ...(revisionsChanged ? { draftRevisionsBySession: nextRevisions } : {}),
             };
         });
+        for (const key of evictedKeys) {
+            transcriptLoadTokens.delete(key);
+        }
         for (const tokenKey of [...activeDetailLoadTokens.keys()]) {
             const sepIdx = tokenKey.indexOf("\u0000");
             const sessionKey = sepIdx >= 0 ? tokenKey.slice(0, sepIdx) : tokenKey;
@@ -704,7 +723,8 @@ export const useSdkSessionStore = create<SdkSessionStoreState>((set, get) => {
             !options.forceFullSnapshot &&
             prevSession !== undefined &&
             prevSession.connectionState === "ready" &&
-            prevGeneration !== null;
+            prevGeneration !== null &&
+            prevGeneration !== SDK_TRANSCRIPT_GENERATION;
 
         if (!prevSession) {
             set((state) => ({
@@ -1024,6 +1044,7 @@ export const useSdkSessionStore = create<SdkSessionStoreState>((set, get) => {
         async subscribe(backendId, sessionId, transport, options) {
             const key = makeSdkSessionKey(backendId, sessionId);
             disposeRuntime(key);
+            transcriptLoadTokens.delete(key);
 
             const runtime: SessionRuntime = {
                 key,
@@ -1091,6 +1112,63 @@ export const useSdkSessionStore = create<SdkSessionStoreState>((set, get) => {
         forgetSession(backendId, sessionId) {
             const target = makeSdkSessionKey(backendId, sessionId);
             evictSessions((key) => key === target);
+        },
+
+        async loadTranscript(backendId, sessionId, transport, options) {
+            const key = makeSdkSessionKey(backendId, sessionId);
+            if (runtimes.has(key)) return;
+            const token = ++nextTranscriptLoadToken;
+            transcriptLoadTokens.set(key, token);
+            const isCurrent = () => transcriptLoadTokens.get(key) === token && !runtimes.has(key);
+            if (!get().sessions[key]) {
+                set((state) => ({
+                    sessions: {
+                        ...state.sessions,
+                        [key]: createInitialSessionState(backendId, sessionId, options?.agentType),
+                    },
+                }));
+            }
+            try {
+                const payload: SdkSessionTranscriptPayload = { sessionId };
+                const response = await transport.sendRequest<SdkSessionTranscriptResponse>(
+                    MSG.SDK_SESSION_TRANSCRIPT,
+                    payload,
+                );
+                if (!isCurrent()) return;
+                set((state) => ({
+                    sessions: {
+                        ...state.sessions,
+                        [key]: applySnapshotToState(
+                            state.sessions[key],
+                            backendId,
+                            response.snapshot,
+                            options?.agentType,
+                        ),
+                    },
+                }));
+            } catch (err) {
+                if (!isCurrent()) return;
+                const message = err instanceof Error ? err.message : String(err);
+                set((state) => ({
+                    sessions: {
+                        ...state.sessions,
+                        [key]: {
+                            ...(state.sessions[key] ??
+                                createInitialSessionState(
+                                    backendId,
+                                    sessionId,
+                                    options?.agentType,
+                                )),
+                            connectionState: "error",
+                            error: message,
+                        },
+                    },
+                }));
+            } finally {
+                if (transcriptLoadTokens.get(key) === token) {
+                    transcriptLoadTokens.delete(key);
+                }
+            }
         },
 
         async loadOlderHistory(key, transport, sessionId) {

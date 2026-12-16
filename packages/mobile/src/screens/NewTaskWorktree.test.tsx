@@ -3,6 +3,7 @@ import { act } from "react";
 import { createRoot } from "react-dom/client";
 import {
     MSG,
+    SDK_TRANSCRIPT_GENERATION,
     type AgentAvailability,
     type Project,
     type Task,
@@ -1071,5 +1072,73 @@ describe("WorkspaceScreen failed worktree recovery with archived subtask", () =>
         });
         expect(nsTransport.sent.filter((c) => c.type === MSG.SESSION_CREATE)).toHaveLength(1);
         expect(createdSessions).toEqual(["sess-reconciled-ns"]);
+    });
+});
+
+describe("WorkspaceScreen interrupted SDK session", () => {
+    test("shows Resume and Close above the read-only transcript", async () => {
+        const task = makeTask({
+            sessions: [
+                {
+                    id: "sdk-int-1",
+                    type: "claude",
+                    mode: "sdk",
+                    label: "Claude",
+                    createdAt: "2026-12-13T00:00:00.000Z",
+                    state: "interrupted",
+                },
+            ],
+        });
+        useMobileStore.setState({ projects: [project], tasks: [task], archivedTasks: [], agents });
+        const transport = new FakeTransport(async (type) => {
+            if (type === MSG.SDK_SESSION_TRANSCRIPT) {
+                return {
+                    snapshot: {
+                        sessionId: "sdk-int-1",
+                        generation: SDK_TRANSCRIPT_GENERATION,
+                        lastSequence: 0,
+                        status: "idle",
+                        activeTurnId: null,
+                        turns: [],
+                        items: [
+                            {
+                                id: "u-1",
+                                turnId: "t-1",
+                                createdAt: "2026-12-13T00:00:01.000Z",
+                                kind: "user_message",
+                                text: "Earlier question from the phone",
+                            },
+                        ],
+                        pendingRequests: [],
+                        hasMoreHistory: false,
+                    },
+                };
+            }
+            if (type === MSG.TASK_LIST_ARCHIVED) return { tasks: [] };
+            return {};
+        });
+
+        const container = document.createElement("div");
+        document.body.appendChild(container);
+        const root = createRoot(container);
+        cleanups.push(() => act(() => root.unmount()));
+        await act(async () => {
+            root.render(
+                <WorkspaceScreen
+                    transport={transport}
+                    target={{ kind: "task", id: "task-1" }}
+                    initialSessionId="sdk-int-1"
+                    onBack={() => {}}
+                />,
+            );
+            await flush();
+            await flush();
+        });
+
+        const banner = container.querySelector('[data-testid="interrupted-session-banner"]');
+        expect(banner?.textContent).toContain("Resume Session");
+        expect(container.textContent).toContain("Earlier question from the phone");
+        expect(container.querySelector("textarea")).toBeNull();
+        expect(transport.sent.some((c) => c.type === MSG.SDK_SESSION_SUBSCRIBE)).toBe(false);
     });
 });

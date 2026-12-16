@@ -3,6 +3,8 @@ import { act } from "react";
 import { createRoot } from "react-dom/client";
 import {
     MSG,
+    SDK_TRANSCRIPT_GENERATION,
+    type SdkPendingApprovalRequest,
     type SdkSessionHistoryPageResponse,
     type SdkSessionItemDetailResponse,
     type SdkSessionSnapshot,
@@ -1072,5 +1074,109 @@ describe("SdkSessionView", () => {
         );
         expect(matchSpan).toBeDefined();
         expect(matchSpan?.className).not.toContain("line-clamp-3");
+    });
+});
+
+describe("SdkSessionView readOnly", () => {
+    const planApproval: SdkPendingApprovalRequest = {
+        requestId: "plan-req",
+        sessionId: "sess-1",
+        turnId: "turn-1",
+        kind: "approval",
+        requestKind: "plan",
+        title: "Approve plan",
+        planItemId: "plan-1",
+        createdAt: "2026-12-13T00:00:02.000Z",
+        options: ["allow_once", "deny"],
+    };
+    const planItem = {
+        id: "plan-1",
+        turnId: "turn-1",
+        createdAt: "2026-12-13T00:00:02.000Z",
+        kind: "proposed_plan" as const,
+        markdown: "Step one",
+        streaming: false,
+        status: "proposed" as const,
+    };
+
+    async function mount(readOnly: boolean, transport: SdkTransport) {
+        const container = document.createElement("div");
+        document.body.appendChild(container);
+        const root = createRoot(container);
+        const render = async (nextReadOnly: boolean) => {
+            await act(async () => {
+                root.render(
+                    <SdkSessionView
+                        backendId="local"
+                        sessionId="sess-1"
+                        transport={transport}
+                        agentType="claude"
+                        readOnly={nextReadOnly}
+                    />,
+                );
+            });
+            await flushMicrotasks();
+        };
+        await render(readOnly);
+        cleanups.push(() => {
+            act(() => root.unmount());
+            container.remove();
+        });
+        return { container, render };
+    }
+
+    test("renders the transcript without subscribing, composing, or answering plans", async () => {
+        const fake = createFakeTransport((type) => {
+            if (type === MSG.SDK_SESSION_TRANSCRIPT) {
+                return {
+                    snapshot: makeBaseSnapshot({
+                        generation: SDK_TRANSCRIPT_GENERATION,
+                        lastSequence: 0,
+                        status: "idle",
+                        activeTurnId: null,
+                        hasMoreHistory: false,
+                        historyCursor: undefined,
+                        items: [...makeBaseSnapshot().items, planItem],
+                    }),
+                };
+            }
+            throw new Error(`unexpected ${type}`);
+        });
+        const { container } = await mount(true, fake.transport);
+        expect(container.textContent).toContain("Check the build");
+        expect(container.textContent).toContain("Step one");
+        expect(container.querySelector("textarea")).toBeNull();
+        expect(fake.requests.map((r) => r.type)).toEqual([MSG.SDK_SESSION_TRANSCRIPT]);
+    });
+
+    test("switching a live view with a pending plan approval to readOnly drops its controls", async () => {
+        const fake = createFakeTransport((type) => {
+            if (type === MSG.SDK_SESSION_SUBSCRIBE) {
+                return {
+                    kind: "snapshot",
+                    snapshot: makeBaseSnapshot({
+                        items: [...makeBaseSnapshot().items, planItem],
+                        pendingRequests: [planApproval],
+                    }),
+                } satisfies SdkSessionSubscribeResponse;
+            }
+            if (type === MSG.SDK_SESSION_TRANSCRIPT) {
+                // Never resolves: the live snapshot stays on screen while it loads.
+                return new Promise(() => {});
+            }
+            return { success: true };
+        });
+        const { container, render } = await mount(false, fake.transport);
+        const hasApproveButton = () =>
+            [...container.querySelectorAll("button")].some((b) =>
+                /approve/i.test(b.textContent ?? ""),
+            );
+        expect(hasApproveButton()).toBe(true);
+        expect(container.querySelector("textarea")).not.toBeNull();
+
+        await render(true);
+        expect(container.textContent).toContain("Step one");
+        expect(hasApproveButton()).toBe(false);
+        expect(container.querySelector("textarea")).toBeNull();
     });
 });

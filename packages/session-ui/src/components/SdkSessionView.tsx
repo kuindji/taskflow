@@ -31,6 +31,11 @@ export interface SdkSessionViewProps {
     configOptions?: SdkComposerConfigOptions;
     forceStopDelayMs?: number;
     interruptOnEscape?: boolean;
+    /**
+     * Shows a non-live session's persisted transcript: no subscription, composer,
+     * pending requests, or plan answers. Flip it off to go live in place.
+     */
+    readOnly?: boolean;
     className?: string;
 }
 
@@ -44,6 +49,7 @@ export const SdkSessionView = memo(function SdkSessionView({
     configOptions,
     forceStopDelayMs,
     interruptOnEscape,
+    readOnly = false,
     className,
 }: SdkSessionViewProps) {
     const sessionKey = makeSdkSessionKey(backendId, sessionId);
@@ -76,9 +82,9 @@ export const SdkSessionView = memo(function SdkSessionView({
     const pendingRequests = useSdkSessionStore(
         (state) => state.sessions[sessionKey]?.pendingRequests ?? EMPTY_PENDING_REQUESTS,
     );
-    const hasPlanApproval = pendingRequests.some(
-        (req) => req.kind === "approval" && req.requestKind === "plan",
-    );
+    const hasPlanApproval =
+        !readOnly &&
+        pendingRequests.some((req) => req.kind === "approval" && req.requestKind === "plan");
     const planItemRefsKey = useSdkSessionStore((state) => {
         if (!hasPlanApproval) return "";
         const session = state.sessions[sessionKey];
@@ -87,13 +93,19 @@ export const SdkSessionView = memo(function SdkSessionView({
     });
 
     useEffect(() => {
+        if (readOnly) {
+            void useSdkSessionStore
+                .getState()
+                .loadTranscript(backendId, sessionId, transport, { agentType });
+            return undefined;
+        }
         void useSdkSessionStore
             .getState()
             .subscribe(backendId, sessionId, transport, { agentType });
         return () => {
             useSdkSessionStore.getState().unsubscribe(sessionKey, transport, sessionId);
         };
-    }, [backendId, sessionId, transport, agentType, sessionKey]);
+    }, [backendId, sessionId, transport, agentType, sessionKey, readOnly]);
 
     const linkedPlanApprovals = useMemo(() => {
         if (!hasPlanApproval) return new Map<string, SdkPendingApprovalRequest>();
@@ -109,16 +121,22 @@ export const SdkSessionView = memo(function SdkSessionView({
     }, [linkedPlanApprovals]);
 
     const dockRequests = useMemo(
-        () => pendingRequests.filter((req) => !claimedPlanRequestIds.has(req.requestId)),
-        [pendingRequests, claimedPlanRequestIds],
+        () =>
+            readOnly
+                ? EMPTY_PENDING_REQUESTS
+                : pendingRequests.filter((req) => !claimedPlanRequestIds.has(req.requestId)),
+        [readOnly, pendingRequests, claimedPlanRequestIds],
     );
 
     const handleRetry = useCallback(() => {
         setActionError(null);
-        void useSdkSessionStore
-            .getState()
-            .subscribe(backendId, sessionId, transport, { agentType });
-    }, [backendId, sessionId, transport, agentType]);
+        const store = useSdkSessionStore.getState();
+        if (readOnly) {
+            void store.loadTranscript(backendId, sessionId, transport, { agentType });
+        } else {
+            void store.subscribe(backendId, sessionId, transport, { agentType });
+        }
+    }, [backendId, sessionId, transport, agentType, readOnly]);
 
     const handleLoadOlderHistory = useCallback(() => {
         const targetKey = sessionKey;
@@ -268,7 +286,7 @@ export const SdkSessionView = memo(function SdkSessionView({
                     "bg-background text-muted-foreground flex h-full min-h-0 flex-1 items-center justify-center p-4 text-sm",
                     className,
                 )}>
-                Connecting to session…
+                {readOnly ? "Loading transcript…" : "Connecting to session…"}
             </div>
         );
     }
@@ -281,7 +299,7 @@ export const SdkSessionView = memo(function SdkSessionView({
                     className,
                 )}>
                 <div className="text-destructive text-sm font-medium">
-                    Failed to connect to session
+                    {readOnly ? "Failed to load transcript" : "Failed to connect to session"}
                 </div>
                 {subscribeError ? (
                     <div className="text-muted-foreground max-w-md text-xs break-words">
@@ -310,7 +328,7 @@ export const SdkSessionView = memo(function SdkSessionView({
                 onOpenFile={callbacks?.onOpenFile}
                 onOpenDiff={callbacks?.onOpenDiff}
                 onLoadDetail={handleLoadDetail}
-                onRespondPlanApproval={handleRespondApproval}
+                onRespondPlanApproval={readOnly ? undefined : handleRespondApproval}
             />
 
             {snapshotMeta?.error ? (
@@ -362,23 +380,25 @@ export const SdkSessionView = memo(function SdkSessionView({
                 </div>
             ) : null}
 
-            <SdkComposer
-                key={`composer:${sessionKey}`}
-                isRunning={isRunning}
-                activeTurnId={snapshotMeta?.activeTurnId}
-                disabled={isClosed}
-                config={snapshotMeta?.config}
-                configOptions={configOptions}
-                forceStopDelayMs={forceStopDelayMs}
-                interruptOnEscape={interruptOnEscape}
-                placeholder={isClosed ? "Session closed" : "Message the agent…"}
-                value={draft}
-                onValueChange={handleDraftChange}
-                clearDraftOnSend={false}
-                onSendPrompt={handleSendPrompt}
-                onInterrupt={handleInterrupt}
-                onSetConfig={handleSetConfig}
-            />
+            {readOnly ? null : (
+                <SdkComposer
+                    key={`composer:${sessionKey}`}
+                    isRunning={isRunning}
+                    activeTurnId={snapshotMeta?.activeTurnId}
+                    disabled={isClosed}
+                    config={snapshotMeta?.config}
+                    configOptions={configOptions}
+                    forceStopDelayMs={forceStopDelayMs}
+                    interruptOnEscape={interruptOnEscape}
+                    placeholder={isClosed ? "Session closed" : "Message the agent…"}
+                    value={draft}
+                    onValueChange={handleDraftChange}
+                    clearDraftOnSend={false}
+                    onSendPrompt={handleSendPrompt}
+                    onInterrupt={handleInterrupt}
+                    onSetConfig={handleSetConfig}
+                />
+            )}
         </div>
     );
 });

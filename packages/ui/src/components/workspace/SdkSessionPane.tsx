@@ -57,31 +57,38 @@ function SdkSessionPane({
         };
     }, [backendId, cwd, workspaceKey]);
 
-    if (tab.sessionState === "interrupted" || tab.sessionState === "resuming") {
+    const interrupted = tab.sessionState === "interrupted" || tab.sessionState === "resuming";
+    const banner = interrupted ? (
+        <InterruptedSessionBanner
+            tab={tab}
+            sessionId={sessionId}
+            resuming={tab.sessionState === "resuming"}
+            onClose={onClose}
+        />
+    ) : null;
+
+    if (!backendId || !transport) {
         return (
-            <InterruptedSessionBanner
-                tab={tab}
-                sessionId={sessionId}
-                resuming={tab.sessionState === "resuming"}
-                onClose={onClose}
-            />
+            banner ?? <div className="text-muted-foreground p-3">This workspace has no machine</div>
         );
     }
 
-    if (!backendId || !transport) {
-        return <div className="text-muted-foreground p-3">This workspace has no machine</div>;
-    }
-
+    // One view instance across interrupted -> live, so the transcript stays up until the
+    // live snapshot replaces it.
     return (
-        <SdkSessionView
-            backendId={backendId}
-            sessionId={sessionId}
-            transport={transport}
-            agentType={agentType}
-            workspaceRoot={cwd ?? undefined}
-            callbacks={callbacks}
-            interruptOnEscape
-        />
+        <div className="flex h-full min-h-0 flex-1 flex-col">
+            {banner}
+            <SdkSessionView
+                backendId={backendId}
+                sessionId={sessionId}
+                transport={transport}
+                agentType={agentType}
+                workspaceRoot={cwd ?? undefined}
+                callbacks={callbacks}
+                interruptOnEscape
+                readOnly={interrupted}
+            />
+        </div>
     );
 }
 
@@ -112,14 +119,14 @@ function InterruptedSessionBanner({
     }, [sessionId]);
 
     return (
-        <div className="bg-background flex flex-1 items-center justify-center p-6">
-            <div
-                data-testid="sdk-interrupted-banner"
-                className="border-warning/40 bg-warning/10 flex w-full max-w-md flex-col gap-3 rounded-xl border p-5">
-                <h2 className="text-warning text-base font-semibold">
+        <div
+            data-testid="sdk-interrupted-banner"
+            className="border-warning/40 bg-warning/10 flex shrink-0 flex-wrap items-center gap-x-4 gap-y-2 border-b px-4 py-3">
+            <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+                <h2 className="text-warning text-sm font-semibold">
                     {resuming ? "Resuming session…" : "Session interrupted"}
                 </h2>
-                <p className="text-muted-foreground text-sm leading-relaxed">
+                <p className="text-muted-foreground text-xs leading-relaxed">
                     {canResume
                         ? `${tab.label} stopped when the backend restarted. Resume to continue this conversation, or close it.`
                         : `${tab.label} stopped when the backend restarted and cannot be resumed.`}
@@ -129,16 +136,16 @@ function InterruptedSessionBanner({
                         {error}
                     </p>
                 )}
-                <div className="flex gap-2 pt-1">
-                    {canResume && (
-                        <Button onClick={handleResume} disabled={resuming}>
-                            Resume Session
-                        </Button>
-                    )}
-                    <Button variant="outline" onClick={onClose} disabled={resuming}>
-                        Close
+            </div>
+            <div className="flex shrink-0 gap-2">
+                {canResume && (
+                    <Button size="sm" onClick={handleResume} disabled={resuming}>
+                        Resume Session
                     </Button>
-                </div>
+                )}
+                <Button size="sm" variant="outline" onClick={onClose} disabled={resuming}>
+                    Close
+                </Button>
             </div>
         </div>
     );

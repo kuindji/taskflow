@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import {
     MSG,
+    SDK_TRANSCRIPT_GENERATION,
     type SdkPendingApprovalRequest,
     type SdkSessionHistoryPageResponse,
     type SdkSessionItemDetailResponse,
@@ -802,5 +803,94 @@ describe("useSdkSessionStore", () => {
         expect(afterPage?.itemOrder).toEqual(["item-0", "plan-old", "item-1"]);
         const planOld = afterPage?.itemsById["plan-old"];
         expect(planOld?.kind === "proposed_plan" ? planOld.status : "").toBe("rejected");
+    });
+});
+
+describe("read-only transcripts", () => {
+    const transcriptSnapshot = () =>
+        makeSnapshot({
+            generation: SDK_TRANSCRIPT_GENERATION,
+            lastSequence: 0,
+            status: "idle",
+            activeTurnId: null,
+            turns: [
+                { turnId: "turn-1", status: "interrupted", startedAt: "2026-12-13T00:00:00.000Z" },
+            ],
+            items: [
+                {
+                    id: "old-1",
+                    turnId: "turn-1",
+                    createdAt: "2026-12-13T00:00:01.000Z",
+                    kind: "assistant_message",
+                    text: "Earlier reply",
+                    streaming: false,
+                },
+            ],
+        });
+
+    test("loadTranscript applies the persisted snapshot without subscribing", async () => {
+        const fake = createFakeTransport((type) => {
+            if (type === MSG.SDK_SESSION_TRANSCRIPT) return { snapshot: transcriptSnapshot() };
+            throw new Error(`unexpected ${type}`);
+        });
+        await useSdkSessionStore.getState().loadTranscript("b1", "sess-1", fake.transport);
+        const session = useSdkSessionStore.getState().sessions[makeSdkSessionKey("b1", "sess-1")];
+        expect(session?.connectionState).toBe("ready");
+        expect(session?.generation).toBe(SDK_TRANSCRIPT_GENERATION);
+        expect(session?.itemOrder).toEqual(["old-1"]);
+        expect(fake.requests.map((r) => r.type)).toEqual([MSG.SDK_SESSION_TRANSCRIPT]);
+        expect(fake.listenerCount()).toBe(0);
+    });
+
+    test("a transcript that resolves after subscribe never replaces the live state", async () => {
+        const transcript = createDeferred<unknown>();
+        const fake = createFakeTransport((type) => {
+            if (type === MSG.SDK_SESSION_TRANSCRIPT) return transcript.promise;
+            if (type === MSG.SDK_SESSION_SUBSCRIBE) {
+                return {
+                    kind: "snapshot",
+                    snapshot: makeSnapshot(),
+                } satisfies SdkSessionSubscribeResponse;
+            }
+            return undefined;
+        });
+        const loading = useSdkSessionStore
+            .getState()
+            .loadTranscript("b1", "sess-1", fake.transport);
+        await useSdkSessionStore.getState().subscribe("b1", "sess-1", fake.transport);
+        transcript.resolve({ snapshot: transcriptSnapshot() });
+        await loading;
+        const session = useSdkSessionStore.getState().sessions[makeSdkSessionKey("b1", "sess-1")];
+        expect(session?.generation).toBe("gen-1");
+        expect(session?.itemOrder).toEqual(["item-1"]);
+    });
+
+    test("subscribing over a transcript asks for a full snapshot", async () => {
+        const fake = createFakeTransport((type) => {
+            if (type === MSG.SDK_SESSION_TRANSCRIPT) return { snapshot: transcriptSnapshot() };
+            if (type === MSG.SDK_SESSION_SUBSCRIBE) {
+                return {
+                    kind: "snapshot",
+                    snapshot: makeSnapshot(),
+                } satisfies SdkSessionSubscribeResponse;
+            }
+            return undefined;
+        });
+        await useSdkSessionStore.getState().loadTranscript("b1", "sess-1", fake.transport);
+        await useSdkSessionStore.getState().subscribe("b1", "sess-1", fake.transport);
+        const subscribe = fake.requests.find((r) => r.type === MSG.SDK_SESSION_SUBSCRIBE);
+        expect(subscribe?.payload).toEqual({
+            sessionId: "sess-1",
+        } satisfies SdkSessionSubscribePayload);
+    });
+
+    test("a failed transcript load reports an error", async () => {
+        const fake = createFakeTransport(() => {
+            throw new Error("SDK session not found: sess-1");
+        });
+        await useSdkSessionStore.getState().loadTranscript("b1", "sess-1", fake.transport);
+        const session = useSdkSessionStore.getState().sessions[makeSdkSessionKey("b1", "sess-1")];
+        expect(session?.connectionState).toBe("error");
+        expect(session?.error).toContain("not found");
     });
 });

@@ -46,3 +46,9 @@
 - session-ui store: `loadTranscript` applies a read-only snapshot; a late transcript after `subscribe` is dropped; `subscribe` after transcript requests a full snapshot (no `afterGeneration`).
 - `SdkSessionView readOnly`: no composer, no subscribe RPC, transcript items rendered.
 - Desktop `SdkSessionPane.test.tsx`: interrupted tab shows banner + transcript from the real WS test server; mobile `WorkspaceScreen` interrupted session shows transcript.
+
+## As built (deviations)
+
+- The client tells a transcript from live state by `generation === SDK_TRANSCRIPT_GENERATION` instead of a separate `source` field; `runSync` never asks for a delta over it.
+- The transcript cache has no explicit eviction on close: a closed session's ref is gone, so the loader rejects before the cache is consulted, and entries expire after 30 s. `registerLiveSession` still evicts.
+- "Live" for the loader means `publishedLiveGenerations.has(sessionId)`, not the on-disk `state`. Boot reconciliation rewrites stale refs to `interrupted`, and a resume that is still starting keeps serving the transcript until it publishes.
