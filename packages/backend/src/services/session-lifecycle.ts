@@ -2436,10 +2436,7 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
                             // Output can arrive before the owner is published, while the mobile
                             // filter still drops the tracker's transition. Tell mobile where
                             // the tracker stands now.
-                            const publishedStatus = trayStateTracker.getSessionStatus(sessionId);
-                            if (publishedStatus !== "idle") {
-                                broadcastActivityStatus(sessionId, publishedStatus);
-                            }
+                            broadcastCurrentCliStatus(sessionId);
                         });
                     });
                 } else {
@@ -2636,6 +2633,12 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
             if (status !== "idle") statuses[sessionId] = status;
         }
         return statuses;
+    }
+
+    /** Tells mobile where the tracker stands now, for a session that just became visible to it. */
+    function broadcastCurrentCliStatus(sessionId: string): void {
+        const status = trayStateTracker.getSessionStatus(sessionId);
+        if (status !== "idle") broadcastActivityStatus(sessionId, status);
     }
 
     function broadcastActivityStatus(sessionId: string, status: "working" | "attention"): void {
@@ -3322,6 +3325,9 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
             const source = await move;
             await broadcastOwner(source);
             await broadcastOwner(destination);
+            // A move out of master makes a CLI session visible to mobile, which missed its
+            // earlier transitions.
+            broadcastCurrentCliStatus(sessionId);
         } finally {
             movesInFlight.delete(move);
         }

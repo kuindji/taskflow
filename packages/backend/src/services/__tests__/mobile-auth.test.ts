@@ -236,15 +236,27 @@ describe("MobileAuthService", () => {
             expect(file.sessions[0]?.expiresAt).toBe(new Date(nowMs + 90 * DAY_MS).toISOString());
         });
 
-        test("a busy open socket stays active through isSessionActive alone", async () => {
+        test("a busy open socket stays active through touchSession alone", async () => {
+            let nowMs = t0;
+            const auth = new MobileAuthService({ sessionsFile, now: () => nowMs });
+            const { token, device } = await pairedToken(auth);
+            expect(auth.verifyBearerToken(token)).not.toBeNull();
+            nowMs = t0 + 80 * DAY_MS;
+            expect(auth.touchSession(device.id)).toBe(true);
+            nowMs = t0 + 160 * DAY_MS;
+            expect(auth.touchSession(device.id)).toBe(true);
+            await auth.flush();
+        });
+
+        test("isSessionActive is a read-only check: passive traffic does not renew", async () => {
             let nowMs = t0;
             const auth = new MobileAuthService({ sessionsFile, now: () => nowMs });
             const { token, device } = await pairedToken(auth);
             expect(auth.verifyBearerToken(token)).not.toBeNull();
             nowMs = t0 + 80 * DAY_MS;
             expect(auth.isSessionActive(device.id)).toBe(true);
-            nowMs = t0 + 160 * DAY_MS;
-            expect(auth.isSessionActive(device.id)).toBe(true);
+            nowMs = t0 + 91 * DAY_MS;
+            expect(auth.isSessionActive(device.id)).toBe(false);
             await auth.flush();
         });
 
@@ -255,6 +267,7 @@ describe("MobileAuthService", () => {
             await auth.revokeDevice(device.id);
             nowMs = t0 + DAY_MS;
             expect(auth.isSessionActive(device.id)).toBe(false);
+            expect(auth.touchSession(device.id)).toBe(false);
             expect(auth.verifyBearerToken(token)).toBeNull();
             expect(auth.isSessionActive(device.id)).toBe(false);
         });

@@ -173,6 +173,19 @@ describe("task handlers", () => {
             expect(replay.worktree.path).toBe(join(tempDir, "wt"));
         });
 
+        it("a replay after the task was archived or deleted is refused, not answered with the old task", async () => {
+            const first = (await router.handle(MSG.TASK_CREATE, {
+                ...request,
+                projectId,
+            })) as Task;
+            await store.deleteTask(first.id);
+            await expectRejects(
+                router.handle(MSG.TASK_CREATE, { ...request, projectId }),
+                "no longer active",
+            );
+            expect(await store.listTasks()).toHaveLength(0);
+        });
+
         it("no createId keeps creating a task per call", async () => {
             await router.handle(MSG.TASK_CREATE, { projectId, title: "Same" });
             await router.handle(MSG.TASK_CREATE, { projectId, title: "Same" });

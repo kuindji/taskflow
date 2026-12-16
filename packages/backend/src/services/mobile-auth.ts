@@ -357,7 +357,19 @@ export class MobileAuthService {
             void this.persistNow().catch(() => undefined);
             return false;
         }
-        this.touch(record, nowMs);
+        return true;
+    }
+
+    /**
+     * Counts one authenticated request from the phone: like `isSessionActive`, then slides the
+     * 90-day window. Only request handling may call this; broadcasts and other passive checks
+     * use `isSessionActive` so traffic the phone never asked for cannot keep a pairing alive.
+     */
+    touchSession(mobileSessionId: string): boolean {
+        if (!this.isSessionActive(mobileSessionId)) return false;
+        const record = this.sessions.get(mobileSessionId);
+        if (!record) return false;
+        this.touch(record, this.now());
         return true;
     }
 

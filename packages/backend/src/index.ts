@@ -314,8 +314,9 @@ async function main() {
             createMobileWsGuard({
                 taskStore: store,
                 isMobileEnabled,
+                // Every mobile request passes this guard, so it is where a pairing counts as used.
                 isMobileSessionActive: (mobileSessionId) =>
-                    mobileAuth.isSessionActive(mobileSessionId),
+                    mobileAuth.touchSession(mobileSessionId),
                 isSessionMobileEligible: (sessionId) =>
                     sessionLifecycle.isSessionMobileEligible(sessionId),
             }),

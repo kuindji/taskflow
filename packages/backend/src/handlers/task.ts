@@ -131,7 +131,10 @@ export function registerTaskHandlers(deps: TaskHandlerDeps): void {
                 return createTask(payload as TaskCreatePayload);
             },
         );
-        return created ? task : ((await store.getTask(task.id)) ?? task);
+        if (created) return task;
+        const current = await store.getTask(task.id);
+        if (!current) throw new Error("The task from this request is no longer active");
+        return current;
     });
 
     async function createTask(payload: TaskCreatePayload): Promise<Task> {

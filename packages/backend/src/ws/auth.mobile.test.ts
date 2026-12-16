@@ -353,7 +353,7 @@ async function createHarness(opts?: {
         createMobileWsGuard({
             taskStore: store,
             isMobileEnabled,
-            isMobileSessionActive: (id) => mobileAuth.isSessionActive(id),
+            isMobileSessionActive: (id) => mobileAuth.touchSession(id),
             isSessionMobileEligible: (id) => lifecycle.isSessionMobileEligible(id),
         }),
     );
@@ -2084,6 +2084,33 @@ describe("Mobile sees CLI session status, read-only", () => {
         expect(cliStatuses(mobile.events, cli).find((p) => p.status === "working")?.source).toBe(
             "activity",
         );
+        await until(() => cliStatuses(mobile.events, cli).some((p) => p.status === "attention"));
+    });
+
+    test("moving a waiting CLI session into a task sends its status to mobile", async () => {
+        h = await createHarness({ servePort: 443 });
+        const { token } = await h.pairDevice("iPhone");
+        const mobile = await h.openMobileWs(token);
+        const local = await h.openLocalWs();
+        const task = await h.store.createTask({
+            projectId: h.projectId,
+            title: "Dest",
+            description: "d",
+        });
+        const cli = await startCli(local, { master: true });
+        const hook = await fetch(`http://127.0.0.1:${h.port}/api/sessions/${cli}/status`, {
+            method: "POST",
+            headers: {
+                Authorization: `Bearer ${MASTER_TOKEN}`,
+                "Content-Type": "application/json",
+            },
+            body: JSON.stringify({ status: "attention" }),
+        });
+        expect(hook.status).toBe(200);
+        await Bun.sleep(30);
+        expect(cliStatuses(mobile.events, cli)).toEqual([]);
+
+        await h.lifecycle.moveSession(cli, { taskId: task.id });
         await until(() => cliStatuses(mobile.events, cli).some((p) => p.status === "attention"));
     });
 
