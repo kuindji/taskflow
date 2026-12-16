@@ -33,7 +33,7 @@
 - **Delete:** `packages/backend/src/ws/mobile-static.ts` and its call sites in `ws/server.ts` (lines ~262 and ~319), `getMobileDir` in `index.ts:229`, `config.mobileDir` (`config.ts:225`), and the `mobile-public` GET branch in `ws/auth.ts` (`isMobilePublicRequest` keeps only the pair-exchange POST). Update their tests.
 - **Modify:** drop the PWA URL. `formatTailscaleAuthorityInfo` (`services/tailscale-serve.ts` ~line 146) builds `url = origin + "/mobile/"`; remove `url` from `TailscaleAuthority` and from `MobileAccessStatus` (`packages/shared/src/types/mobile.ts`) and from every status producer in `tailscale-serve.ts` (~lines 508, 867, 1051, 1281). `MobileAccessSection.tsx` (~line 303) shows and copies `status.origin` instead. Update `services/__tests__/tailscale-serve.test.ts` (~line 189). The readiness probe hits `/` and is unaffected.
 - **Modify, to remove `build:mobile`:**
-  - root `package.json`: the `dev:mobile` and `build:mobile` scripts, and every `&& bun run build:mobile` in the `build`, `package`, `dist*` and `release*` scripts
+  - root `package.json`: the `dev:mobile` and `build:mobile` scripts, every `&& bun run build:mobile` in the `build`, `package`, `dist*` and `release*` scripts, and the leading `bun run build:mobile && ` of `dist:win:all`
   - `electron/package.json`: every `bun run --cwd .. build:mobile &&` prefix, and the `../packages/mobile/dist → mobile` entry in `build.extraResources`; keep `THIRD_PARTY_LICENSES.md`
   - `electron/src/backend-manager.ts`: the `TASKFLOW_MOBILE_DIR` env
 - **Modify `.oxlintrc.json`:** replace the `packages/mobile/src/**` globs with `packages/mobile-core/src/**` (no browser env).
@@ -66,7 +66,9 @@ export class MobileClient implements SdkTransport {
     logout(): Promise<void>;
 }
 export function buildMobileWsUrl(origin: string): string; // "https://h:p" -> "wss://h:p/"
-export function exchangeMobilePairCode(origin: string, code: string, deviceName: string, fetch: FetchLike): Promise<PairExchangeResult>; // PairExchangeResult unchanged; a response whose final URL left `origin` (redirect) is a failure
+export function exchangeMobilePairCode(origin: string, code: string, deviceName: string, fetch: FetchLike): Promise<PairExchangeResult>;
+// PairExchangeResult unchanged. Sends with `redirect: "manual"`: any 3xx, or an opaque-redirect response, is a failure, so the code is never
+// forwarded. Section 4 passes `expo/fetch`, which honours `redirect`, and proves on the simulator that a redirect target gets no request.
 export const HANDSHAKE_TIMEOUT_MS = 10_000; // a socket that neither opens nor closes in this time is retired
 export function parseMachineAddress(input: string, opts?: { allowLoopbackHttp?: boolean }): string | null;
 // The one validator for every way an address arrives (link, scan, manual field). Returns a canonical origin "https://<host>[:port]".
@@ -183,7 +185,7 @@ export { getInstalledSdkAgents, fetchAgentModels, buildComposerConfigOptions } f
     - `host=http://studio.ts.net` returns `null`.
     - `host=http://127.0.0.1:18799` returns `null` by default, and `{ origin: "http://127.0.0.1:18799", … }` with `{ allowLoopbackHttp: true }`.
     - `parseMachineAddress`: `"Studio.tail4c21.ts.net"` → `"https://studio.tail4c21.ts.net"`; `"studio.tail4c21.ts.net:8443/"` → `"https://studio.tail4c21.ts.net:8443"`; `null` for `"https://evil.example.com"`, `"https://user@studio.tail4c21.ts.net"`, `"https://studio.tail4c21.ts.net/x"`, `"https://studio.tail4c21.ts.net?a=1"`, `"https://studio.tail4c21.ts.net#c"`, `"http://studio.tail4c21.ts.net"`.
-    - `exchangeMobilePairCode` with a fake fetch whose response `url` is on another origin → failure, without reading the token.
+    - `exchangeMobilePairCode` passes `redirect: "manual"` to fetch, and a `307` or an opaque-redirect response → failure.
     - `exchangeMobilePairCode` posts `{ code, deviceName }` to `<origin>/api/mobile/pair/exchange` and maps 200, 401 and 429 to the existing `PairExchangeResult` variants.
 - [ ] **Step 2:** Run both test files. Expected: FAIL.
 - [ ] **Step 3: Implement** `utils/pairing.ts` and `pairing.ts` with the signatures above. Move `exchangeMobilePairCode` out of `mobile-client.ts` into `pairing.ts`.
@@ -236,7 +238,8 @@ export { getInstalledSdkAgents, fetchAgentModels, buildComposerConfigOptions } f
   - `bun test packages/mobile-core` passes.
   - `bun run typecheck`, `bun run lint` and `bun run build` all pass.
   - Run `MobileAccessSection.test.tsx` from the repo root on its own; it passes with `origin` shown.
-  - `grep -rn "build:mobile\|mobileDir\|mobile-static\|TASKFLOW_MOBILE_DIR\|/mobile/" --include=*.ts --include=*.tsx --include=*.json . | grep -v node_modules | grep -v docs/` prints nothing.
+  - `grep -rn "build:mobile\|mobileDir\|mobile-static\|TASKFLOW_MOBILE_DIR" --include=*.ts --include=*.tsx --include=*.json . | grep -v node_modules | grep -v docs/` prints nothing.
+  - `grep -rn '"/mobile/\|/mobile/"\|/mobile/pair#' --include=*.ts --include=*.tsx packages electron | grep -v node_modules` prints nothing (`/api/mobile/...` routes stay).
 - [ ] **Step 5: Commit:** `chore: remove the mobile PWA and its serving and packaging`.
 
 ## Done when

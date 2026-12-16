@@ -42,7 +42,8 @@ The section also settles the markdown renderer.
 
 ```ts
 // packages/shared/src/themes/color-utils.ts
-export function mixColors(a: string, b: string, amount: number): string; // amount of a, 0..1, "#rrggbb" or "rgba(...)" in, "#rrggbb"/"rgba" out
+export function parseCssColor(value: string): { r: number; g: number; b: number; a: number } | null; // #rgb, #rrggbb, #rrggbbaa, rgb()/rgba() (comma or space syntax); anything else -> null
+export function mixColors(a: string, b: string, amount: number): string; // amount of a, 0..1; inputs via parseCssColor; "#rrggbb" out
 export function contrastRatio(a: string, b: string): number;             // WCAG relative luminance ratio
 // packages/mobile/src/lib/theme-build.ts (no react-native import)
 export interface MobileTheme {
@@ -55,7 +56,8 @@ export interface MobileTheme {
     warningTint: string; destructiveTint: string; infoTint: string;
     ansi: AnsiColors;                            // for code tokens and command output
 }
-export function buildMobileTheme(theme: ResolvedTheme): MobileTheme;
+export function buildMobileTheme(source: ThemeSource): MobileTheme;
+// Derives with overrides, then for any token parseCssColor can't read, falls back to the same token derived without overrides.
 // packages/mobile/src/theme/ThemeProvider.tsx
 export function ThemeProvider(props: { theme: MobileTheme; children: ReactNode }): ReactElement;
 export function useTheme(): MobileTheme;
@@ -67,8 +69,9 @@ export function isNativeWebSocketAvailable(): boolean;
 
 `scripts/dev-pair.ts`:
 
-- Usage: `bun packages/mobile/scripts/dev-pair.ts --port <devPort> --config-dir <dir>`.
-- It reads the local API token from the dev config dir, sends `MOBILE_PAIR_CREATE` as the local principal, and prints the `taskflow://pair` link and the code.
+- Usage: `bun packages/mobile/scripts/dev-pair.ts --port-file <file>`.
+- Start every sandbox with `TASKFLOW_PORT_FILE=<scratch>/port.json`: without it the backend writes its port and API token to a PID-scoped file in the system temp dir (`config.portFile`, `backend/src/config.ts` ~line 213).
+- It reads the port and local API token from that file, sends `MOBILE_PAIR_CREATE` as the local principal, and prints the `taskflow://pair` link and the code. With `--info` it also prints `SYSTEM_INFO`.
 - It works with the dev backend sandbox (`TASKFLOW_DEV=1`, fake `HOME`, `TASKFLOW_DEV_PORT`) that later sections use for simulator checks over loopback.
 
 ## Tasks
@@ -85,7 +88,7 @@ export function isNativeWebSocketAvailable(): boolean;
     - `"ios:device": "bun scripts/install-device.ts"`
     - `"typecheck": "tsc --noEmit"`
 - [ ] **Step 2: Write `app.config.ts`.**
-  - name "Taskflow", slug `taskflow-mobile`, scheme `taskflow`
+  - name "Taskflow", slug `taskflow-mobile`, scheme `taskflow`, `icon: "./assets/icon.png"`
   - `ios.bundleIdentifier: "com.kuindji.taskflow.mobile"`, `ios.appleTeamId: "9SX8S58CA8"`, `ios.supportsTablet: true`
   - `expo-build-properties` with `ios.deploymentTarget: "18.0"`
   - `expo-camera` with `cameraPermission: "Scan the pairing code shown in Taskflow on your computer."` and `barcodeScannerEnabled: true`
@@ -126,7 +129,7 @@ export function isNativeWebSocketAvailable(): boolean;
 - [ ] **Step 2:** Run `bun test packages/mobile/src/lib/websocket-events.test.ts`. Expected: FAIL.
 - [ ] **Step 3: Port `t3-web-socket` to `modules/taskflow-websocket`.**
   - Rename the module and the class from `T3` to `Taskflow`, and keep the MIT header naming the source file and commit.
-  - Keep permessage-deflate, the 128 MiB maximum message size, subprotocols, and `protocolClasses = []`.
+  - Keep permessage-deflate, the 128 MiB maximum message size, subprotocols, and `protocolClasses = []`. Taskflow's Bun server doesn't enable `perMessageDeflate` today, so v1 runs uncompressed; the module is still the transport for its frame limit and its background behaviour. Turning compression on server-side is a follow-up for the handoff, not part of this gate.
   - Implement `websocket-events.ts`, and in `src/native/websocket.ts` use the module when `requireOptionalNativeModule` finds it, otherwise `new WebSocket(url, protocols)`.
 - [ ] **Step 4: Port the background-grace subscriber to `modules/taskflow-background-grace`.** It calls `beginBackgroundTask` on `willResignActive` and ends it on `didBecomeActive` or on expiry. It has no JS API beyond being installed.
 - [ ] **Step 5: Verify.**
@@ -142,15 +145,16 @@ export function isNativeWebSocketAvailable(): boolean;
   - `mixColors("#000000", "#ffffff", 1)` is `"#000000"`.
   - `contrastRatio("#000000", "#ffffff")` rounds to `21`.
   - `contrastRatio(x, x)` is `1`.
+  - `parseCssColor`: `"#abc"`, `"#aabbcc"`, `"#aabbcc80"`, `"rgb(250, 250, 250)"`, `"rgba(0,0,0,0.5)"`, `"rgb(250 250 250 / 50%)"` parse; `"oklch(0.7 0.1 200)"`, `"var(--x)"` and `""` give `null`.
 - [ ] **Step 2:** Run them. Expected: FAIL.
-- [ ] **Step 3: Implement** both in `color-utils.ts`, reusing its existing hex parsing.
+- [ ] **Step 3: Implement** the three in `color-utils.ts`, building on its existing hex parsing.
 - [ ] **Step 4:** Run them. Expected: PASS.
 - [ ] **Step 5: Commit:** `feat(shared): colour mixing and contrast helpers`.
 
 ### Task 4: Mobile theme from Taskflow themes
 
 - [ ] **Step 1: Write `theme-build.test.ts`.**
-  - For **every** entry in `bundledThemes`, `buildMobileTheme(deriveTheme(source))` has (each text colour checked on the surface it's drawn on):
+  - For **every** entry in `bundledThemes`, `buildMobileTheme(source)` has (each text colour checked on the surface it's drawn on):
     - `contrastRatio(foreground, background) >= 4.5`
     - `contrastRatio(cardForeground, card) >= 4.5`
     - `contrastRatio(mutedForeground, background) >= 3` and `contrastRatio(mutedForeground, card) >= 3`
@@ -161,6 +165,7 @@ export function isNativeWebSocketAvailable(): boolean;
   - Run every check again with two synthetic imported themes. Every ratio is still met.
     - Grey on grey: `background #777777`, `foreground #888888`, all ANSI `#808080`.
     - Opposite lightness: a light theme, `background #fafafa`, `foreground #222222`, `ansi.black #000000` (so `deriveTheme` makes `card` black), `selection #e0e0e0`. `card` must come out near the background (`contrastRatio(card, background) <= 1.25`).
+    - Overrides: the dark Catppuccin source with `overrides: { "--card": "rgb(250, 250, 250)", "--muted-foreground": "oklch(0.7 0.1 200)" }`. The `rgb()` card is read and then pulled back near the background; the unreadable muted foreground falls back to the derived `ansi.brightBlack`. Every ratio is met.
 - [ ] **Step 2:** Run it. Expected: FAIL.
 - [ ] **Step 3: Implement `buildMobileTheme`.**
   - Map the derived CSS variables to the `MobileTheme` fields.

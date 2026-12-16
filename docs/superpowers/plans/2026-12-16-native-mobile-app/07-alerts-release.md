@@ -35,13 +35,13 @@ export interface MobileAlert {
 }
 export interface AlertDetector {
     handle(event: WsEvent, before: MobileStoreState): void; // call before applyEvent
+    backgrounded(): void;                                    // AppState left "active" for "background": cancels every pending settle timer
     dispose(): void;                                         // cancels pending settle timers; later handle() calls do nothing
 }
 export function createAlertDetector(deps: {
     emit: (alert: MobileAlert) => void;
     getState: () => MobileStoreState;                        // current store, for revalidating a delayed alert
     isForeground: () => boolean;
-    isOnScreen: (sessionId: string) => boolean;
     schedule: (run: () => void, delayMs: number) => () => void;
     newId: () => string;
 }): AlertDetector;
@@ -54,7 +54,7 @@ export const ATTENTION_SETTLE_MS = 750;
   - **A pending request opens.** `SDK_PENDING_REQUESTS_CHANGED` with `openedKind` set (Section 2). The alert's kind is `openedKind`, not `kind`, which names the oldest open request.
   - **A session starts waiting.** `SESSION_STATUS` with `attention`, after `working` in `before`, and no pending request. This holds for SDK and CLI sessions.
     - The backend broadcasts `attention` **before** the pending-count change when a request opens (`sdk-session-manager.ts` ~line 1832). So this alert waits `ATTENTION_SETTLE_MS`.
-    - When the timer fires, it emits only if, in `getState()`, the session still has status `attention` and no pending count, the app is in the foreground, the session isn't on screen, and the detector isn't disposed. A `working` status, a pending request, an exit or a background trip in between all drop it.
+    - When the timer fires, it emits only if, in `getState()`, the session still has status `attention` and no pending count, the app is in the foreground, and the detector isn't disposed. A `working` status, a pending request or an exit in between drops it. A trip to the background drops it through `backgrounded()`, which the provider calls from its `AppState` listener.
   - **A session exits.** `SESSION_EXITED` for a session the detector has an owner for.
 - **Owner index:** an explicit close removes the `SessionRef` before `SESSION_EXITED` arrives (`session-lifecycle.ts` ~line 3094), so `before` alone can't label it. The detector keeps its own `sessionId → { type, workspaceId, title }` index. Every `handle()` call adds or updates entries from `before.tasks` and `before.projects`. An entry is removed only after its `SESSION_EXITED` is handled.
 - **Text:**
@@ -67,12 +67,11 @@ export const ATTENTION_SETTLE_MS = 750;
   The type is the lowercase agent type, as on pills. The workspace title is the task title, or the project name for project sessions, found through `before.tasks` / `before.projects`.
 - **No alert:**
   - when the app isn't in the foreground
-  - for the session currently on screen
   - for events about sessions `before` doesn't own (a subtask's session, which the sidebar doesn't show)
   - for repeats of a still-pending count
 - **Banner:**
   - It appears at the top, under the safe area, as a `card` surface with a `warning` dot, or a muted dot for `exited`. It hides after 5 s or on a swipe up.
-  - Tapping it opens the session: pushed on the iPhone, selected with its tab on two panes. An `exited` alert opens its workspace instead (expanded on the iPhone, selected on two panes).
+  - Tapping it opens the session: pushed on the iPhone (or brought back, since the route is keyed by session id), selected with its tab on two panes. If that session is already on screen, the tap scrolls its feed to the card. An `exited` alert opens its workspace instead (expanded on the iPhone, selected on two panes). The spec asks for alerts for these events anywhere on the Mac, so the on-screen session alerts too.
   - At most one banner shows. A newer alert replaces it, and "+<n> more" counts the ones it replaced since the last tap.
   - **Haptics:** `Haptics.notificationAsync(Warning)` for the needs-you kinds, `impactAsync(Light)` for `exited`.
 
@@ -91,12 +90,12 @@ export const ATTENTION_SETTLE_MS = 750;
   - **Explicit close, in wire order:** a `TASK_UPDATED` that removes the session from its task, then `SESSION_EXITED`. The alert still says "<type> in <task title> exited".
   - A waiting timer is dropped if, before it fires, the session goes back to `working`, exits, or the app leaves the foreground and comes back.
   - `isForeground() === false` emits nothing, and a timer that fires after going to the background emits nothing.
-  - `isOnScreen(id)` suppresses alerts for that session.
+  - `backgrounded()` while a waiting timer is pending → nothing is emitted, even if the app is active again when the timer would fire.
   - A project-level session uses the project name.
   - `dispose()` cancels a pending settle.
 - [ ] **Step 2:** Run it. Expected: FAIL.
 - [ ] **Step 3: Implement** the detector, then `AlertProvider`:
-  - It owns the detector and wires `isForeground` to `AppState.currentState === "active"` and `isOnScreen` to the current route or selected tab.
+  - It owns the detector, wires `isForeground` to `AppState.currentState === "active"`, and calls `backgrounded()` from an `AppState` listener when the state becomes `"background"`.
   - It renders `AlertBanner`.
   - It disposes the detector on a machine switch, together with the stores.
 - [ ] **Step 4:** Run it. Expected: PASS.
@@ -122,18 +121,18 @@ export const ATTENTION_SETTLE_MS = 750;
 
 The owner's installed Taskflow doesn't run this branch, so the checks run against **branch backends** on the Mac, reached over Tailscale exactly as the release app will reach any machine:
 
-- **Machine A:** `TASKFLOW_CONFIG_DIR=<scratch A>` with the real `HOME` (agent CLIs stay logged in), `TASKFLOW_DEV_PORT=18801`, Mobile Access enabled through its settings with `tailscalePort: 8443`. Its own Tailscale Serve mapping makes it the active authority for `https://<mac>.ts.net:8443`. The installed app's mapping (if any, on 443) is untouched.
+- **Machine A:** `TASKFLOW_CONFIG_DIR=<scratch A>`, `TASKFLOW_PORT_FILE=<scratch A>/port.json`, the real `HOME` (agent CLIs stay logged in), `TASKFLOW_DEV_PORT=18801`, Mobile Access enabled through its settings with `tailscalePort: 8443`. Its own Tailscale Serve mapping makes it the active authority for `https://<mac>.ts.net:8443`. The installed app's mapping (if any, on 443) is untouched.
 - **Machine B** (for the switcher): the same with `<scratch B>`, port 18802 and `tailscalePort: 8444`.
-- **Preflight:** from the Mac, `curl https://<mac>.ts.net:8443/` returns the Taskflow banner, and `SYSTEM_INFO` from `scripts/dev-pair.ts` shows `mobileProtocol`. The same for 8444.
-- The desktop side of the continuity check is the dev renderer against machine A: `VITE_BACKEND_PORT=18801 VITE_BACKEND_TOKEN=<from A's port handshake file> bun run dev` in `packages/ui`. Don't print the token.
-- At the end, disable Mobile Access in both sandboxes (which removes their Serve mappings), stop them, and check that `tailscale serve status` shows only what was there before.
+- **Preflight:** from the Mac, `curl https://<mac>.ts.net:8443/` returns the Taskflow banner. After the iPhone pairs (check 1), its sidebar shows no update or incompatible notice, which proves `mobileProtocol` over the real Tailscale socket. The same for 8444.
+- The desktop side of the continuity check is the dev renderer against machine A: `VITE_BACKEND_PORT=18801 VITE_BACKEND_TOKEN=<from A's port.json> bun run dev` in `packages/ui`. Don't print the token.
+- **Keep both sandboxes running** after the checks: the owner's camera checks (in-app scan, system Camera link) use them. Section 7 Task 4 tears them down only after the owner has done those checks, or says to: disable Mobile Access in both (which removes their Serve mappings), stop them, check that `tailscale serve status` shows only what was there before, and delete the scratch dirs.
 
 - [ ] **Step 1: Install.**
   - Run `bun run --cwd packages/mobile ios:device -- --udid 00008130-001E1D611ABA001C --configuration Release`, then the same with `00008112-001615A90CA3C01E`.
   - `export AGENT_DEVICE_IOS_TEAM_ID=9SX8S58CA8`, then `agent-device open com.kuindji.taskflow.mobile --platform ios --udid <udid> --session tsk11-<device>`.
   - Keep both devices muted.
 - [ ] **Step 2: Run the checks** with `agent-device` (coordinate taps from screenshots; `fill` for text). Save a screenshot per check under `reviews/s7/`.
-  1. **Pair:** machine A makes a code (`scripts/dev-pair.ts --port 18801 --config-dir <scratch A>`). On the iPhone, type the host and code (`fill`). The sidebar shows machine A's projects. Scanning the QR with the in-app camera, and the system Camera opening a `taskflow://pair` link, need a camera pointed at the Mac's screen: list them in the handoff for the owner.
+  1. **Pair:** machine A makes a code (`scripts/dev-pair.ts --port-file <scratch A>/port.json`). On the iPhone, type the host and code (`fill`). Then pair the iPad the same way. The sidebar shows machine A's projects. Scanning the QR with the in-app camera, and the system Camera opening a `taskflow://pair` link, need a camera pointed at the Mac's screen: list them in the handoff for the owner.
   2. **Reconnect:**
      - Background the app for 30 s (open Settings with `agent-device`), then return. The connection line reads "Connected" within 3 s and no tap is needed.
      - Turn Wi-Fi off on the iPhone (cellular with Tailscale on), wait, then turn it on. The open session keeps its feed and no launch is repeated.
@@ -148,7 +147,7 @@ The owner's installed Taskflow doesn't run this branch, so the checks run agains
   7. **Switcher:** pair the iPhone with machine B, switch to it and back. Each shows only its own projects.
 - [ ] **Step 3: Clean up.**
   - `agent-device close --session …` for both devices.
-  - Tear down both sandboxes as described above, and delete their scratch dirs.
+  - Leave both sandboxes running for the owner's camera checks (see above).
   - Delete `packages/mobile/ios/build` and the DerivedData for this app unless the next step needs them.
 - [ ] **Step 4: Commit** the screenshots and notes: `test(mobile): on-device checks for pairing, reconnect, continuity and approvals`.
 
@@ -161,4 +160,4 @@ The owner's installed Taskflow doesn't run this branch, so the checks run agains
   - the commit range
   - the device results, check by check, including any step left to the owner
   - the open follow-ups
-- [ ] **Step 4: Stop.** Tell the owner the app is on both devices and what to try first. Don't push.
+- [ ] **Step 4: Stop.** Tell the owner the app is on both devices, what to try first, and the two camera checks waiting for them (machine A's code on the dev desktop's Settings → Mobile Access: scan it in the app, then open it with the system Camera). After they've done them, or say so, tear the sandboxes down as described in Task 3. Don't push.

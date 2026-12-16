@@ -25,6 +25,9 @@ The owner can start a new session in any workspace. Interrupted sessions show th
   - `ansi.ts` and `.test.ts`: SGR colour codes → spans
   - `composer-state.ts` and `.test.ts`: Send / Interrupt / Force stop
   - `subscription-plan.ts` and `.test.ts`: what the session screen should hold (live subscription, transcript, nothing)
+  - `hold-registry.ts` and `.test.ts`: reference counts per session key, so two mounted views of one session share one subscription
+  - `request-submit.ts` and `.test.ts`: the submitting state of approval, question and plan cards
+  - `launch-retry.ts` and `.test.ts`: when a new-session launch reuses its `launchId`
 - **Create in `packages/mobile/src/session/`:**
   - `SessionScreen.tsx`: routes on `resolveSessionView`, used by the stack route and by `WorkspacePane`
   - `ChatFeed.tsx`, `UserTurn.tsx`, `AssistantText.tsx`, `CodeBlock.tsx`, `WorkGroup.tsx`, `WorkItemRow.tsx`, `CommandOutput.tsx`
@@ -89,6 +92,25 @@ export function composerMode(turnKey: string | null, stop: ComposerStopState, no
 // lib/subscription-plan.ts
 export type SessionHold = { kind: "live" } | { kind: "transcript" } | { kind: "none" };
 export function sessionHold(view: SessionView): SessionHold; // chat/starting -> live, transcript -> transcript, cli/gone -> none
+
+// lib/hold-registry.ts
+export interface HoldRegistry {
+    acquire(key: string, kind: "live" | "transcript", start: () => void, stop: () => void): () => void; // returns release
+}
+export function createHoldRegistry(): HoldRegistry;
+// First acquire of a key runs start(); the last release runs stop(). Acquiring a key with a different kind stops the old hold first.
+
+// lib/request-submit.ts
+export interface SubmitState { submitting: string[]; errors: Record<string, string> } // by request id
+export function beginSubmit(s: SubmitState, requestId: string): SubmitState;
+export function endSubmit(s: SubmitState, requestId: string, error: string | null): SubmitState;
+export function isActionable(s: SubmitState, requestId: string, pending: readonly SdkPendingRequest[]): boolean; // still pending and not submitting
+export function pruneSubmit(s: SubmitState, pending: readonly SdkPendingRequest[]): SubmitState;              // drops ids no longer pending
+
+// lib/launch-retry.ts (the PWA NewSessionSheet rule, ~line 233)
+export interface LaunchRequest { owner: { taskId: string } | { projectId: string }; agentType: SdkAgentType }
+export function launchIdFor(request: LaunchRequest, lastFailed: { request: string; launchId: string } | null, newId: () => string): string;
+// Same request as the last failed attempt -> its launchId; anything else -> newId(). `request` is JSON.stringify(request).
 ```
 
 ## Rules
@@ -145,6 +167,9 @@ export function sessionHold(view: SessionView): SessionHold; // chat/starting ->
     - the five modes, and the exact boundary at `FORCE_STOP_AFTER_MS`
     - turn A interrupted at t, turn B (a new key from the desktop) at t + 3 s → `interrupt`, and at t + 11 s still `interrupt`
   - `subscription-plan.test.ts`: every `SessionView` maps as in the signature.
+  - `hold-registry.test.ts`: two acquires of one key start once; releasing one doesn't stop; releasing both stops once; a `transcript` → `live` acquire stops the transcript hold before starting live.
+  - `request-submit.test.ts`: a rejected submit for a still-pending request leaves it actionable with the error; a request that left `pendingRequests` (resolved, reply lost) is pruned.
+  - `launch-retry.test.ts`: same owner and agent after a failure → the same id; a different agent → a new id (the backend fingerprints owner, agent and options, `handlers/session.ts` ~line 133, and rejects a reused id with a different fingerprint).
   - `packages/session-ui/src/requests/user-input-answers.test.ts`:
     - With `required` and `allowFreeText` both omitted and no options, free text shows, and an empty answer gives `missingQuestionId`.
     - `required: false` with no answer leaves the question out.
@@ -162,7 +187,8 @@ export function sessionHold(view: SessionView): SessionHold; // chat/starting ->
 
 - [ ] **Step 1: Build the views** to the preview's chat screen.
   - **`SessionScreen`:**
-    - One effect keyed on `(backendId, sessionId, sessionHold(view).kind)`. For `live` it calls `subscribe(backendId, sessionId, transport, { agentType })`, with `unsubscribe` in its cleanup. For `transcript` it calls `loadTranscript`.
+    - One effect keyed on `(backendId, transport, sessionId, sessionHold(view).kind)` acquires a hold from the app's single `HoldRegistry`: `live` starts `subscribe(backendId, sessionId, transport, { agentType })` and stops with `unsubscribe`; `transcript` starts `loadTranscript`. Its cleanup releases the hold. So a session shown in two places (the iPad pane and a pushed route, say) is subscribed once.
+    - The Session stack route uses `getId: ({ params }) => params.sessionId`, so navigating to an already open session goes back to it instead of pushing a second copy.
     - The view comes from live data (the `SessionRef.state` and status), so Resume from the phone or from the desktop moves `transcript` → `starting` → `chat`. The effect's cleanup runs before the live subscription, which takes over from the transcript (`sdk-session-store.ts` ~line 1044).
     - `backendId` comes from `useConnection()`.
     - The header shows the agent, then the session label, then the workspace title.
@@ -174,18 +200,19 @@ export function sessionHold(view: SessionView): SessionHold; // chat/starting ->
   - **`AssistantText`:** plain prose on the background, rendered by the Section 3 markdown choice. `CodeBlock` handles fenced code: `FONT_CODE` at 13 pt, a horizontal scroll, `highlightCode` spans and a Copy button (`expo-clipboard`). Inline code uses `FONT_CODE` on `muted`.
   - **`WorkGroup`:** a collapsed row with the preview and `+<count - 1> more`. It opens to `WorkItemRow`s and remembers a manual toggle per group key.
     - A command row shows `$ <command>` and its exit code, then `CommandOutput`.
-    - Output uses `parseAnsi` and is limited to 200 lines, with "Show all" calling `loadItemDetail` when the item says its output was truncated.
+    - Output uses `parseAnsi` and shows the first 200 lines. "Show all" appears when there are more lines locally, or when `outputTruncated` is set; it expands the local text, and with `outputTruncated` it first calls `loadItemDetail(…, "output")`.
     - A file row shows the operation and path in `FONT_CODE`; no diff.
   - **`ApprovalCard`:** `warningTint` background and the title.
     - Show `command` or `filePath` in `FONT_CODE`, and `detail`, clipped with "Show more".
     - Buttons for the request's `options`: "Allow once", "Allow for session", "Always allow", "Deny". This is the desktop's wording; read `SdkPendingApprovalCard.tsx` for the order.
     - `supportsFeedback` adds a feedback field sent with Deny.
-    - Every button calls `respondRequest`. While its promise is pending, the request id is in a local `submitting` set and the card's buttons are disabled. `finally` removes the id. A rejection shows the error under the buttons, and the card is usable again while the request is still pending, as desktop `SdkSessionView` (~line 202) does. After a reconnect the store's resync decides whether the card is still there.
+    - Every button calls `respondRequest`, tracked with `request-submit.ts`: `beginSubmit`, then `endSubmit` in `finally` with the error, if any. Buttons are enabled when `isActionable`. A rejection shows the error under the buttons, as desktop `SdkSessionView` (~line 202) does. `pruneSubmit` runs when `pendingRequests` changes, so a request resolved by the backend (reply lost) disappears after resync.
   - **`QuestionCard`:**
     - The header and question, the options as choice rows (check marks for `multiSelect`), and a free-text field when `allowFreeText`.
     - `isSecret` uses `secureTextEntry`.
     - Free text shows when `showsFreeText(question)`. Submit uses `resolveUserInputAnswers`. On `missingQuestionId`, scroll to that question and mark it. Submission follows the same `submitting` rule as approvals.
   - **`PlanCard`:** the plan item's markdown in a bordered block. With an approval: "Approve plan" (`allow_once`) and "Keep planning" (`deny`, with optional feedback), as in `SdkProposedPlanCard.tsx`. It follows the same `submitting` rule.
+    - When `markdownTruncated` is set: while streaming, "Plan truncated while streaming — full plan available once finished"; after, "Load full plan" calls `loadItemDetail(…, "markdown")`, as the desktop card does (~line 172). "Approve plan" stays disabled until the full plan is loaded.
   - **Banners**, inline above the composer:
     - the store's `connectionState === "error"` with its `error`
     - "Reconnecting…" while the client reconnects
@@ -204,9 +231,9 @@ export function sessionHold(view: SessionView): SessionHold; // chat/starting ->
   - **`SessionGone`:** "This session has ended." On the iPhone it pops back after 1.5 s; on two panes the tab is pruned.
 - [ ] **Step 4: Build `NewSessionSheet`.**
   - Agents: `getInstalledSdkAgents(agents)`, as a list of lowercase type names.
-  - Create calls `launchSdkSession(transport, { owner: { taskId } | { projectId }, agentType, launchId })`, with `launchId` from `newLaunchId()` made once when the sheet opens and reused for every retry.
+  - Create calls `launchSdkSession(transport, { owner: { taskId } | { projectId }, agentType, launchId })`, with `launchId = launchIdFor(request, lastFailed, newLaunchId)`. After a failure, `lastFailed` remembers the request and its id.
   - On success, open the new session: push on the iPhone, select its tab on two panes.
-  - On failure, show the error and a "Try again" that keeps the same `launchId`.
+  - On failure, show the error and "Try again". The agent list stays editable; changing the agent gets a new id by the rule above.
 - [ ] **Step 5: Verify on a simulator** against a sandbox that runs real agents: `TASKFLOW_CONFIG_DIR=<scratch>` with the real `HOME`, so the agent CLIs stay logged in (see the old handoff's facts), seeded with `dev-seed.ts`.
   - Start a Claude SDK session from the phone in a seeded task and ask it to run `ls` and then write a short markdown answer with a code block. Check:
     - the work group opens while running and closes after the answer
@@ -217,7 +244,7 @@ export function sessionHold(view: SessionView): SessionHold; // chat/starting ->
   - Send a long task, press Interrupt, then check that Force stop appears at 10 s.
   - Open the same session in the dev desktop UI: `VITE_BACKEND_PORT=<port> VITE_BACKEND_TOKEN=<token> bun run dev` in `packages/ui`, with both values read from the sandbox's port handshake file (`config.portFile`, written by `writePortHandshake` in `backend/src/index.ts`). Don't print the token. A prompt sent from either side shows on both.
   - Interrupt the backend (restart it), then open the session: the transcript, then Resume works. Restart again, keep the transcript open on the phone, and Resume from the desktop: the phone's open screen moves to the live chat by itself.
-  - Make an approval's reply fail (stop the backend right after tapping Allow): the card shows the error and is usable again after the reconnect.
+  - (Submit failures are covered by `request-submit.test.ts`; don't reproduce them by killing the backend, which destroys the pending request.)
   - Open the shell session: `CliSessionCard`.
   - On the iPad simulator: the same session in the right pane with the tab bar.
   - Save screenshots in `reviews/s6/`, then shut the simulator down and stop the sandbox and its agents.

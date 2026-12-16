@@ -117,6 +117,7 @@ These come from the desktop and the approved preview. Tests pin each one.
   - The `SDK_PENDING_REQUESTS_LIST` reply's `kinds` seed the map on load. Events buffered during load replay on top, as the counts do today.
   - `SESSION_EXITED` removes the session's kind.
   - `reset()` empties both maps.
+  - A `loadInitialData` whose `PROJECT_LIST` fails sets `loadError` and resolves; a second `loadInitialData` that succeeds clears `loadError` and fills `projects`.
 - [ ] **Step 2:** Run `bun test packages/mobile-core/src/mobile-store.test.ts`. Expected: FAIL.
 - [ ] **Step 3: Implement** in `mobile-store.ts`, next to the existing session-status handling. `GIT_CHANGE_STATS` is already in the mobile broadcast set and the change tracker sends current stats on connect, so no backend change is needed.
 - [ ] **Step 4:** Run the test. Expected: PASS.
@@ -154,8 +155,8 @@ These come from the desktop and the approved preview. Tests pin each one.
 
 ### Task 3: Sidebar and workspace UI
 
-- [ ] **Step 1: Seed script.** `scripts/dev-seed.ts --port <devPort> --config-dir <dir>` connects as the local principal, as `dev-pair.ts` does, then:
-  - creates two scratch git repos under `<dir>/repos` and adds them as projects (`project:list` first, because a repeat `project:add` fails)
+- [ ] **Step 1: Seed script.** `scripts/dev-seed.ts --port-file <file> --repos-dir <dir>` connects as the local principal, as `dev-pair.ts` does, then:
+  - creates two scratch git repos under `<repos-dir>` and adds them as projects (`project:list` first, because a repeat `project:add` fails)
   - creates five tasks: one pinned, one with a worktree, one with a worktree that fails to set up, and one with a subtask
   - for the failing worktree, adds the task while the scratch repo has no commit yet (`git worktree add` fails on an unborn `HEAD`); if that setup succeeds anyway, check the branch out in a second worktree first, so `git worktree add` refuses it
   - starts one `shell` session in a task, for a CLI pill
@@ -190,7 +191,8 @@ These come from the desktop and the approved preview. Tests pin each one.
   - **`SidebarScreen`:**
     - The large title is the machine label, and tapping it opens Machines. The connection line under it reads "Connected" or "Reconnecting…" from `useConnection`, with `UnreachableNotice` when unreachable.
     - The list uses `@legendapp/list` with sections flattened to rows.
-    - Pull to refresh calls `refreshTasks`, and `loadArchivedTasks` when Archived is open.
+    - Pull to refresh calls `refreshTasks`, and `loadArchivedTasks` when Archived is open. When `loadError` is set it calls the full `loadInitialData(transport)` instead.
+    - `loadError` shows as a strip under the connection line ("Couldn't load everything from <machine>." with the error and "Try again", which runs the full `loadInitialData`), as the PWA's home screen did.
     - An "Archived" row sits at the end and pushes `ArchivedScreen`: read-only cards from `buildArchivedList`, no actions. Opening it always calls `loadArchivedTasks`.
     - Empty state: "No projects on <machine> yet. Add one on the Mac."
 - [ ] **Step 3: `NewTaskSheet`.** It's a page sheet and uses `createTaskLaunchFlow`, with:

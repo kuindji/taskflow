@@ -16,8 +16,10 @@
   - `connection-controller.ts` and `connection-controller.test.ts`
   - `app-state-wakeups.ts` and `app-state-wakeups.test.ts`: port of t3code `apps/mobile/src/connection/app-state-wakeups.ts`, MIT header
   - `theme-pick.ts` and `theme-pick.test.ts`
+  - `lifecycle-tracker.ts` and `lifecycle-tracker.test.ts`
 - **Create in `packages/mobile/src/native/`:**
   - `secure-store.ts`: `expo-secure-store` adapter, `keychainAccessible: WHEN_UNLOCKED_THIS_DEVICE_ONLY`
+  - `preferences.ts`: AsyncStorage adapter for `lastUsedId`
   - `lifecycle.ts`: a `LifecycleSource` built on `AppState` and `expo-network`
   - `device-name.ts`: `expo-device` `deviceName`, falling back to `"iPhone"` or `"iPad"`
 - **Create in `packages/mobile/src/connection/`:**
@@ -30,7 +32,7 @@
 
 - **Consumes:**
   - `MobileClient`, `MobileTarget`, `LifecycleSource`, `parsePairingLink`, `normalizePairCode`, `exchangeMobilePairCode`, `checkMobileProtocol`, `useMobileStore`, `forgetExitedSdkSession`, `mobileBackendId`, `parseMachineAddress`, `HANDSHAKE_TIMEOUT_MS` (Section 1)
-  - `createNativeWebSocket`, `ThemeProvider`, `buildMobileTheme` (Section 3)
+  - `createNativeWebSocket`, `ThemeProvider`, `buildMobileTheme(source: ThemeSource)` (Section 3)
   - the backend contract from Section 2
 - **Produces:**
 
@@ -38,13 +40,16 @@
 // lib/machines.ts
 export interface SavedMachine { id: string; label: string; origin: string; token: string | null; pairedAt: string } // token null = revoked, kept so the owner sees which machine to pair again
 export interface MachineList { machines: SavedMachine[]; lastUsedId: string | null }
+// Stored in two places, as the spec says: `machines` in the Keychain (secure-store.ts, MACHINES_STORAGE_KEY),
+// `lastUsedId` as a plain preference (preferences.ts, AsyncStorage, LAST_MACHINE_KEY = "taskflow.lastMachineId").
 export function upsertMachine(list: MachineList, m: Omit<SavedMachine, "id"> & { id?: string }): MachineList; // same origin replaces token/label, keeps id
 export function markRevoked(list: MachineList, id: string): MachineList;                // token -> null, entry and lastUsedId kept
 export function removeMachine(list: MachineList, id: string): MachineList;            // clears lastUsedId if it was that one
 export function renameMachine(list: MachineList, id: string, label: string): MachineList;
 export const MACHINES_STORAGE_KEY = "taskflow.machines.v1";
-// lib/app-state-wakeups.ts
-export function classifyWakeup(prev: "active" | "inactive" | "background", next: "active" | "inactive" | "background", awayMs: number): LifecycleSignal | null;
+// lib/app-state-wakeups.ts (t3code's shape: it keeps the time of the last real background, which "inactive" never touches)
+export function wakeupOnActive(backgroundedAtMs: number | null, activeAtMs: number): "foreground-long" | "foreground-probe" | null; // null = never backgrounded (Control Center, alerts, app switcher)
+export const LONG_BACKGROUND_AFTER_MS = 10_000;
 // lib/theme-pick.ts
 export function pickThemeRecord(themeId: string | undefined, records: readonly ThemeRecord[]): ThemeRecord; // falls back to DEFAULT_THEME_ID bundled theme
 // lib/connection-controller.ts
@@ -63,7 +68,15 @@ export interface ConnectionController {
     remove(id: string): Promise<void>;                         // logout() first when it is the connected one
     retry(): void;
 }
-export interface ConnectionScope { machine: SavedMachine; client: MobileClient; backendId: string; isCurrent: () => boolean }
+export interface ConnectionScope {
+    machine: SavedMachine; client: MobileClient; isCurrent: () => boolean;
+    backendId: string;      // mobileBackendId(`${machine.id}:${generation}`): A -> B -> A gets a fresh session-store key, so an old screen's cleanup can't touch the new runtime
+    transport: SdkTransport; // the gated transport features use (see below); never the raw client
+}
+// Gated transport: wraps the client. After every (re)open the controller runs `handshake` again. Until it passes,
+// `sendRequest` rejects with Error("not ready") and `onReconnect` handlers are not called; they're called once it passes.
+// An incompatible verdict keeps the gate closed and moves to `incompatible`. useSdkSessionStore, the task launch flow
+// and every screen get `scope.transport`, so a reconnect to an incompatible backend sends zero feature requests.
 export function createConnectionController(deps: {
     load: () => Promise<MachineList>; save: (list: MachineList) => Promise<void>;
     createClient: (target: MobileTarget, onUnauthorized: () => void) => MobileClient;
@@ -74,12 +87,14 @@ export function createConnectionController(deps: {
     resetStores: () => void;                                     // machine stores, session-store backend, alerts, selection, open sheets/routes
     now: () => number; schedule: (run: () => void, delayMs: number) => () => void;
 }): ConnectionController;
-// Every connection gets a new generation. isCurrent() turns false the moment a switch, remove, revoke or retry
+// Every connection gets a new generation. isCurrent() turns false the moment a switch, remove or revoke
 // begins (before close()), so a continuation that resumes after any await checks it and drops its result.
+// retry() keeps the generation (same client, same drafts). pair() takes an intent generation when it starts; a newer
+// pair/switch/remove makes a late exchange result a no-op. Machine-list writes go through one serial queue, in call order.
 export const UNREACHABLE_AFTER_MS = 8_000; // "reconnecting" this long becomes "unreachable"
 ```
 
-`useConnection()` returns `{ state: ConnectionState; controller: ConnectionController; machines: SavedMachine[]; backendId: string | null }`.
+`useConnection()` returns `{ state: ConnectionState; controller: ConnectionController; machines: SavedMachine[]; backendId: string | null; transport: SdkTransport | null; ensureArchivedLoaded: () => void }`.
 
 ## Tasks
 
@@ -92,11 +107,12 @@ export const UNREACHABLE_AFTER_MS = 8_000; // "reconnecting" this long becomes "
   - `markRevoked` sets the token to `null` and keeps the entry and `lastUsedId`. A later `upsertMachine` for the same origin restores a token on the same id.
     - `renameMachine` changes only the label.
   - `app-state-wakeups.test.ts`:
-    - background → active with `awayMs` 12 000 gives `"foreground-long"`, and with 3 000 gives `"foreground-probe"`.
-    - inactive → active after Control Center gives `null`.
-    - active → background gives `"background"`.
+    - `wakeupOnActive(t, t + 12_000)` → `"foreground-long"`; `wakeupOnActive(t, t + 3_000)` → `"foreground-probe"`; `wakeupOnActive(null, t)` → `null` (Control Center).
+  - `lifecycle-tracker.test.ts` for the pure state machine `lifecycle.ts` uses (`createLifecycleTracker(now)` with `onAppState(state)` returning the signal to emit):
+    - `active → inactive → background → inactive → active` after 12 s → `"background"` then `"foreground-long"`; after 3 s → `"foreground-probe"`.
+    - `active → inactive → active` → no signal.
 - [ ] **Step 2:** Run them. Expected: FAIL.
-- [ ] **Step 3: Implement** both. `secure-store.ts` loads and saves one JSON `MachineList` under `MACHINES_STORAGE_KEY`; a parse failure returns an empty list and logs. `lifecycle.ts` maps `AppState` changes through `classifyWakeup`, and `expo-network` `addNetworkStateListener` changes (type or `isInternetReachable` flips) to `"network-changed"`.
+- [ ] **Step 3: Implement** them, with `lib/lifecycle-tracker.ts` holding the tracker. `secure-store.ts` loads and saves the `machines` array as JSON under `MACHINES_STORAGE_KEY`; a parse failure returns an empty list and logs. `preferences.ts` keeps `lastUsedId` in AsyncStorage (`bunx expo install @react-native-async-storage/async-storage`). `lifecycle.ts` feeds `AppState` changes to the tracker, and maps `expo-network` `addNetworkStateListener` changes (type or `isInternetReachable` flips) to `"network-changed"`.
 - [ ] **Step 4:** Run them. Expected: PASS.
 - [ ] **Step 5: Commit:** `feat(mobile): saved machines and lifecycle signals`.
 
@@ -115,7 +131,11 @@ export const UNREACHABLE_AFTER_MS = 8_000; // "reconnecting" this long becomes "
     - `switchTo(b)` while `handshake` for a is still pending: a's handshake resolving later doesn't call `loadData` and doesn't change state.
     - `switchTo(b)` while a's `loadData` is pending: when it resolves, the state stays b's.
     - A → B → A quickly: only the last connection's `loadData` result is kept, and exactly one client is live.
-    - Each scope's `backendId` is `mobileBackendId(machine.id)`, so two machines with the same session id don't share a store key.
+    - Each scope's `backendId` includes the machine id and generation: A, then B, then A again gives three different ids.
+    - `pair()` started for A, then `switchTo(b)` before the exchange resolves: the late exchange result changes neither the saved list nor the state.
+    - Two `save` calls whose fake writes resolve in reverse order leave the second list stored.
+  - **Gated transport (M08):** after a reconnect whose `SYSTEM_INFO` is now incompatible, `scope.transport.sendRequest` rejects, `onReconnect` handlers registered on it are never called, and the state is `incompatible`. After a compatible reconnect, the handlers run once, after the handshake.
+  - `init()` with a `lastUsedId` that names no saved machine → connects to the first saved machine, or `no-machines`.
   - `pair()`:
     - It normalises the code, saves the machine with the `label` from `SYSTEM_INFO.hostname` after the first connect, falling back to the MagicDNS first label, and connects.
     - A 401 exchange gives `{ ok: false, message: "That code didn't work. Codes last 5 minutes and work once." }`.
@@ -137,14 +157,15 @@ export const UNREACHABLE_AFTER_MS = 8_000; // "reconnecting" this long becomes "
   - An unknown or absent id returns the `DEFAULT_THEME_ID` bundled record.
 - [ ] **Step 2:** Run it. Expected: FAIL, then implement `pickThemeRecord`, then PASS.
 - [ ] **Step 3: Implement `ConnectionProvider`.** Port the PWA's wiring order (`git show eac4827b:packages/mobile/src/App.tsx`, ~lines 66–105). It wires:
-  - `createClient` → `new MobileClient({ target, createWebSocket: createNativeWebSocket, fetch, lifecycle, onUnauthorized })`
+  - `createClient` → `new MobileClient({ target, createWebSocket: createNativeWebSocket, fetch: expoFetch, lifecycle, onUnauthorized })`, where `expoFetch` is `fetch` from `expo/fetch` (it honours `redirect: "manual"`); the exchange gets it too
   - `attach(scope)`, before dialing:
     - `client.subscribeEvents(e => { if (!scope.isCurrent()) return; store.applyEvent(e); forgetExitedSdkSession(e, scope.backendId); … })`, including the PWA's refresh when an unseen active parent task is restored
     - `SETTINGS_UPDATED` re-picks the theme
   - `handshake(scope)` → `SYSTEM_INFO`
-  - `loadData(scope)` → `loadInitialData(client)`, then `THEMES_LIST` → `pickThemeRecord(settings.appearance.theme, themes)` → `ThemeProvider`. Each await is followed by an `isCurrent()` check. The store's own load generation (`mobile-store.ts` ~line 481) still guards its fetches.
+  - `loadData(scope)` → `loadInitialData(scope.transport)`, then `THEMES_LIST` → `pickThemeRecord(settings.appearance.theme, themes)` → `buildMobileTheme(record.source)` → `ThemeProvider`. Each await is followed by an `isCurrent()` check. The store's own load generation (`mobile-store.ts` ~line 481) still guards its fetches.
   - `resetStores` → `useMobileStore.getState().reset()`, `useSdkSessionStore.getState().clearBackend(previous backendId)`, and a provider `resetKey` bump that remounts the navigator, so routes, sheets and selection start clean. Section 7 adds the alert detector's `dispose()` here.
-  - `useSdkSessionStore` uses the client as its transport under `scope.backendId`, exposed by `useConnection()` as `backendId`.
+  - `useSdkSessionStore` and every feature use `scope.transport` under `scope.backendId`, both exposed by `useConnection()`.
+  - `ensureArchivedLoaded()` (used by Section 5) runs `loadArchivedTasks(scope.transport)` once per scope.
 - [ ] **Step 4: Verify on a simulator** against the dev backend sandbox: pair with `scripts/dev-pair.ts`, switch the desktop theme, and the app's colours follow within a second.
 - [ ] **Step 5: Commit:** `feat(mobile): connection provider, store wiring and machine theme`.
 
@@ -169,6 +190,7 @@ export const UNREACHABLE_AFTER_MS = 8_000; // "reconnecting" this long becomes "
   3. Stopping the dev backend shows the unreachable notice after about 8 s, and restarting it reconnects with no tap.
   4. Revoking the device (`MOBILE_DEVICE_REVOKE` from a local-principal script, or Settings in a dev desktop) shows `RevokedScreen`.
   5. Pairing a second sandbox on another port, then switching between the two, shows each one's projects with nothing mixed in.
+  6. **Redirect:** a throwaway bun server on `127.0.0.1:18890` answers `POST /api/mobile/pair/exchange` with `307` to `127.0.0.1:18891`, whose server logs every request. Pairing through a dev link for `http://127.0.0.1:18890` fails with the code error, and `18891` logged nothing. Stop both servers.
 
   Save screenshots under `docs/superpowers/plans/2026-12-16-native-mobile-app/reviews/s4/`, then shut the simulator down.
 - [ ] **Step 3: Commit:** `feat(mobile): pairing, machines, revoked and unreachable screens`.
