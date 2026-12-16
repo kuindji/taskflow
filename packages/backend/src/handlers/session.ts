@@ -1,4 +1,4 @@
-import { MSG } from "@taskflow/shared";
+import { isSessionMode, MSG } from "@taskflow/shared";
 import type {
     SdkSessionHistoryPagePayload,
     SdkSessionInterruptPayload,
@@ -36,7 +36,7 @@ interface SessionHandlerDeps {
 }
 
 function isValidSessionMode(mode: unknown): mode is SessionMode | undefined {
-    return mode === undefined || mode === "cli" || mode === "sdk";
+    return mode === undefined || isSessionMode(mode);
 }
 
 export function registerSessionHandlers(deps: SessionHandlerDeps): void {
@@ -91,6 +91,7 @@ export function registerSessionHandlers(deps: SessionHandlerDeps): void {
             owner: { taskId, projectId, master },
             type,
             mode,
+            useDefaultSessionMode: true,
             label,
             prompt,
             shell,

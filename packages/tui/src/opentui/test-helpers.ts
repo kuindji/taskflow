@@ -81,6 +81,7 @@ function fullSettings(panels: Partial<AppSettings["layout"]["panels"]> = {}): Ap
             fontFamily: "system",
             fontSize: 14,
             defaultAgent: "codex",
+            defaultSessionMode: "cli",
             defaultRuntime: "bun",
             favoriteAgents: [],
             confirmBeforeExit: false,

@@ -9,6 +9,7 @@ function settings(): AppSettings {
             fontFamily: "system",
             fontSize: 14,
             defaultAgent: "codex",
+            defaultSessionMode: "cli",
             defaultRuntime: "bun",
             favoriteAgents: [],
             confirmBeforeExit: false,

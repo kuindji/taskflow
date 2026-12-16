@@ -1,0 +1,208 @@
+import { mkdir, mkdtemp, realpath } from "fs/promises";
+import { tmpdir } from "os";
+import { join } from "path";
+import type { WsEvent } from "@taskflow/shared";
+import { TaskStore } from "../src/services/task-store";
+import { SettingsStore } from "../src/services/settings-store";
+import { TrayStateTracker } from "../src/services/tray-state-tracker";
+import { KeyedQueue } from "../src/services/keyed-queue";
+import { createSessionLifecycle } from "../src/services/session-lifecycle";
+import { SdkSessionManager } from "../src/services/sdk/sdk-session-manager";
+import type { PtyManager } from "../src/services/pty-manager";
+import { registerSessionHandlers } from "../src/handlers/session";
+import { TestRouter } from "./test-router";
+import type {
+    SdkDriverCallbacks,
+    SdkDriverHandle,
+    SdkDriverStartContext,
+    SdkSessionDriver,
+} from "../src/services/sdk/types";
+
+export class FakePtyManager {
+    private sessions = new Map<
+        string,
+        { onData: (data: string, seq: number) => void; onExit: (code: number) => void }
+    >();
+    closed: string[] = [];
+    writes: Array<{ id: string; data: string }> = [];
+
+    spawn(opts: {
+        id: string;
+        onData: (data: string, seq: number) => void;
+        onExit: (code: number) => void;
+    }): string {
+        this.sessions.set(opts.id, opts);
+        return opts.id;
+    }
+
+    write(id: string, data: string): void {
+        this.writes.push({ id, data });
+    }
+    resize(): void {}
+    has(id: string): boolean {
+        return this.sessions.has(id);
+    }
+    list(): string[] {
+        return [...this.sessions.keys()];
+    }
+    close(id: string): void {
+        this.closed.push(id);
+        const s = this.sessions.get(id);
+        this.sessions.delete(id);
+        s?.onExit(0);
+    }
+    closeAll(): void {
+        for (const id of [...this.sessions.keys()]) this.close(id);
+    }
+    async getSnapshot() {
+        return {
+            snapshot: null,
+            lastSequence: 0,
+            cursorHidden: false,
+            kittyStack: [],
+            mouseEncoding: "x10" as const,
+        };
+    }
+}
+
+export interface FakeDriverInstance {
+    ctx: SdkDriverStartContext;
+    callbacks: SdkDriverCallbacks;
+    handle: FakeSdkHandle;
+}
+
+export class FakeSdkHandle implements SdkDriverHandle {
+    prompts: string[] = [];
+    responses: unknown[] = [];
+    configs: unknown[] = [];
+    closed = false;
+    closeGate: Promise<void> | null = null;
+    promptGate: Promise<void> | null = null;
+    promptError: Error | null = null;
+
+    async sendPrompt(text: string): Promise<void> {
+        this.prompts.push(text);
+        if (this.promptGate) await this.promptGate;
+        if (this.promptError) throw this.promptError;
+    }
+    async interrupt(): Promise<void> {}
+    async respondRequest(payload: unknown): Promise<void> {
+        this.responses.push(payload);
+    }
+    async setConfig(payload: unknown): Promise<void> {
+        this.configs.push(payload);
+    }
+    async close(): Promise<void> {
+        if (this.closeGate) await this.closeGate;
+        this.closed = true;
+    }
+}
+
+export class FakeSdkDriver implements SdkSessionDriver {
+    readonly supportedAgents = ["claude", "codex", "opencode", "kimi", "antigravity"] as const;
+    instances: FakeDriverInstance[] = [];
+    beforeStart:
+        ((ctx: SdkDriverStartContext, callbacks: SdkDriverCallbacks) => Promise<void>) | null =
+        null;
+    configureHandle: ((handle: FakeSdkHandle) => void) | null = null;
+
+    async start(
+        ctx: SdkDriverStartContext,
+        callbacks: SdkDriverCallbacks,
+    ): Promise<SdkDriverHandle> {
+        if (this.beforeStart) {
+            await this.beforeStart(ctx, callbacks);
+        }
+        const handle = new FakeSdkHandle();
+        this.configureHandle?.(handle);
+        this.instances.push({ ctx, callbacks, handle });
+        return handle;
+    }
+
+    last(): FakeDriverInstance {
+        const inst = this.instances.at(-1);
+        if (!inst) throw new Error("No fake SDK driver instance started");
+        return inst;
+    }
+}
+
+/**
+ * Real TaskStore, SettingsStore, session lifecycle, and SdkSessionManager wired to fake
+ * PTY/SDK drivers and session WS handlers in a fresh temp dir.
+ */
+export async function createSdkSessionHarness(prefix: string) {
+    const tempDir = await realpath(await mkdtemp(join(tmpdir(), prefix)));
+    const projectPath = join(tempDir, "project");
+    await mkdir(projectPath, { recursive: true });
+    const store = new TaskStore({
+        projectsFile: join(tempDir, "projects.json"),
+        tasksDir: join(tempDir, "tasks"),
+        archiveDir: join(tempDir, "archive"),
+        sessionLogsDir: join(tempDir, "session-logs"),
+        taskLogsDir: join(tempDir, "task-logs"),
+        masterSessionsFile: join(tempDir, "master.json"),
+    });
+    await store.init();
+    const settingsStore = new SettingsStore(join(tempDir, "settings.json"));
+    const ptyManager = new FakePtyManager();
+    const tray = new TrayStateTracker({ activityTimeoutMs: 20 });
+    const queue = new KeyedQueue();
+    const driver = new FakeSdkDriver();
+    const broadcasts: WsEvent[] = [];
+    const unicast: Array<{ clientId: string; event: WsEvent }> = [];
+    const activeMobileSessions = new Set(["mob-1"]);
+    const router = new TestRouter();
+
+    const lifecycle = createSessionLifecycle({
+        apiToken: "master-token-secret",
+        ptyManager: ptyManager as unknown as PtyManager,
+        taskStore: store,
+        settingsStore,
+        broadcast: (ev) => broadcasts.push(ev),
+        getPort: () => 4567,
+        detectedEditors: [],
+        trayStateTracker: tray,
+        sessionQueue: queue,
+        isMobileSessionActive: (id) => activeMobileSessions.has(id),
+    });
+    const sdkManager = new SdkSessionManager({
+        taskStore: store,
+        trayStateTracker: tray,
+        broadcast: (ev) => broadcasts.push(ev),
+        sendToClient: (clientId, event) => {
+            unicast.push({ clientId, event });
+            return true;
+        },
+        sessionQueue: queue,
+        getLiveOrStartingOwner: (id) => lifecycle.getLiveOrStartingOwner(id),
+        isMobileSessionActive: (id) => activeMobileSessions.has(id),
+        isSessionMobileEligible: (id) => lifecycle.isSessionMobileEligible(id),
+        drivers: [driver],
+        coalesceWindowMs: 10,
+    });
+    lifecycle.setSdkSessionManager(sdkManager);
+    registerSessionHandlers({
+        router,
+        ptyManager: ptyManager as unknown as PtyManager,
+        taskStore: store,
+        sessionLifecycle: lifecycle,
+        sdkSessionManager: sdkManager,
+    });
+
+    return {
+        tempDir,
+        projectPath,
+        store,
+        settingsStore,
+        ptyManager,
+        tray,
+        queue,
+        driver,
+        broadcasts,
+        unicast,
+        activeMobileSessions,
+        router,
+        sdkManager,
+        lifecycle,
+    };
+}

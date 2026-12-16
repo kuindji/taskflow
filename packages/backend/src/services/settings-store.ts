@@ -25,6 +25,7 @@ import {
     DEFAULT_THEME_ID,
     INHERIT_AGENT_ACCOUNT,
     isAgentType,
+    isSessionMode,
 } from "@taskflow/shared";
 import type {
     AgentAccount,
@@ -46,6 +47,7 @@ const DEFAULTS: AppSettings = {
         fontFamily: DEFAULT_GENERAL_FONT_FAMILY,
         fontSize: DEFAULT_GENERAL_FONT_SIZE,
         defaultAgent: "claude",
+        defaultSessionMode: "cli",
         defaultRuntime: "bun",
         favoriteAgents: [...ALL_AGENT_TYPES],
         confirmBeforeExit: false,
@@ -502,6 +504,10 @@ export class SettingsStore {
             if (!isAgentType(result.general.defaultAgent)) {
                 result.general.defaultAgent = defaults.general.defaultAgent;
             }
+            // Like defaultAgent: tolerate a newer build's value in memory only.
+            if (!isSessionMode(result.general.defaultSessionMode)) {
+                result.general.defaultSessionMode = defaults.general.defaultSessionMode;
+            }
             if (Array.isArray(result.general.favoriteAgents)) {
                 result.general.favoriteAgents = result.general.favoriteAgents.filter(isAgentType);
             }
@@ -544,6 +550,9 @@ export class SettingsStore {
         const { settings: current } = await this.read();
         if (partial.general) {
             applyNullable(current.general, partial.general);
+            if (!isSessionMode(current.general.defaultSessionMode)) {
+                current.general.defaultSessionMode = DEFAULTS.general.defaultSessionMode;
+            }
         }
         if (partial.terminal) {
             applyNullable(current.terminal, partial.terminal);

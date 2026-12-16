@@ -90,6 +90,11 @@ interface CreateSessionOpts {
     owner: SessionOwner;
     type: "claude" | "codex" | "opencode" | "pi" | "kimi" | "antigravity" | "shell" | "editor";
     mode?: SessionMode;
+    /**
+     * Interactive desktop launches only (WS `SESSION_CREATE`): an omitted `mode`
+     * takes `settings.general.defaultSessionMode`. Everyone else stays CLI.
+     */
+    useDefaultSessionMode?: boolean;
     label?: string;
     prompt?: string;
     systemPrompt?: string;
@@ -1088,13 +1093,11 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
             return "cli";
         }
 
-        const configuredDefault =
-            settings &&
-            "defaultSessionMode" in settings.general &&
-            (settings.general as { defaultSessionMode?: SessionMode }).defaultSessionMode === "sdk"
-                ? "sdk"
-                : "cli";
-        if (configuredDefault === "sdk" && supportsSdkMode(opts.type)) {
+        if (
+            opts.useDefaultSessionMode &&
+            settings?.general.defaultSessionMode === "sdk" &&
+            supportsSdkMode(opts.type)
+        ) {
             return "sdk";
         }
         return "cli";

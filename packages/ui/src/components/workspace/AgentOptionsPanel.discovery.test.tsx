@@ -46,6 +46,7 @@ function seed() {
             fontFamily: "sans",
             fontSize: 13,
             defaultAgent: "codex",
+            defaultSessionMode: "cli",
             defaultRuntime: "",
             favoriteAgents: [],
             confirmBeforeExit: false,

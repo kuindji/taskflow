@@ -7,6 +7,7 @@ export function settingsWith(internalEditor: string): AppSettings {
             fontFamily: "",
             fontSize: 13,
             defaultAgent: "claude",
+            defaultSessionMode: "cli",
             defaultRuntime: "bun",
             favoriteAgents: [],
             confirmBeforeExit: false,

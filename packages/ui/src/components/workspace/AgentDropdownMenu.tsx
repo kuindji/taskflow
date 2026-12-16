@@ -3,6 +3,7 @@ import type {
     ActionDefinition,
     AgentCommand,
     AgentLaunchOptions,
+    SessionMode,
     FlowDefinition,
     FlowRun,
     ShellInfo,
@@ -65,6 +66,7 @@ interface AgentDropdownMenuProps {
         type: AgentType | "browser" | "shell",
         shellPath?: string,
         agentOptions?: AgentLaunchOptions,
+        mode?: SessionMode,
     ) => void;
     onRunScript: (scriptName: string) => void;
     onRunAction: (action: ActionDefinition) => void;
@@ -438,7 +440,7 @@ function AgentDropdownMenu({
                 onOpenChange={(open) => {
                     if (!open) setRunOptionsAgent(null);
                 }}
-                onRun={(agentType, options) => onNewTab(agentType, undefined, options)}
+                onRun={(agentType, options, mode) => onNewTab(agentType, undefined, options, mode)}
             />
         </>
     );

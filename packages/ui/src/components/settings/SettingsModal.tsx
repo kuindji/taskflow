@@ -12,6 +12,7 @@ import {
     MSG,
     ALL_AGENT_TYPES,
     isAgentType,
+    isSessionMode,
     isVersionAtLeast,
     type AgentAccount,
     type AgentType,
@@ -291,6 +292,15 @@ function SettingsModal() {
             void updateSettings({ general: { favoriteAgents: next } });
         },
         [settings?.general.favoriteAgents, updateSettings],
+    );
+
+    const handleDefaultSessionMode = useCallback(
+        (value: string) => {
+            if (isSessionMode(value)) {
+                void updateSettings({ general: { defaultSessionMode: value } });
+            }
+        },
+        [updateSettings],
     );
 
     const handleDefaultRuntime = useCallback(
@@ -583,6 +593,7 @@ function SettingsModal() {
                                     onExternalEditor={handleExternalEditor}
                                     onMarkdownWidth={handleMarkdownWidth}
                                     onDefaultAgent={handleDefaultAgent}
+                                    onDefaultSessionMode={handleDefaultSessionMode}
                                     onToggleFavoriteAgent={handleToggleFavoriteAgent}
                                     onDefaultShell={handleDefaultShell}
                                     onDefaultRuntime={handleDefaultRuntime}

@@ -1,6 +1,10 @@
 import { useState, useEffect, useRef, useCallback } from "react";
 import {
     isVersionAtLeast,
+    isSessionMode,
+    supportsSdkMode,
+    ALL_SESSION_MODES,
+    SESSION_MODE_LABELS,
     INHERIT_AGENT_ACCOUNT,
     type AgentLaunchOptions,
     type AgentType,
@@ -13,8 +17,17 @@ import {
     type KimiPermissionMode,
     type AntigravityEffortLevel,
     type AntigravityMode,
+    type SessionMode,
 } from "@taskflow/shared";
 import { Button } from "@/components/ui/button";
+import {
+    Select,
+    SelectContent,
+    SelectItem,
+    SelectTrigger,
+    SelectValue,
+} from "@/components/ui/select";
+import { SettingRow } from "@/components/settings/sections/SettingRow";
 import { PenIcon } from "@/components/pen-icons/PenIcon";
 import { useBackendStore } from "@/stores/backend-store";
 import { loadCodexDiscovery } from "@/lib/agent-discovery";
@@ -50,7 +63,13 @@ interface AgentOptionsPanelProps {
      * machine's Settings.
      */
     headless?: boolean;
-    onRun?: (options: AgentLaunchOptions) => void;
+    /**
+     * Offer a per-launch CLI/SDK choice (Shift+Click launches only). The mode
+     * goes to `onRun` separately so saved options never carry it.
+     */
+    showSessionMode?: boolean;
+    /** `mode` is undefined when the machine's default session mode applies. */
+    onRun?: (options: AgentLaunchOptions, mode?: SessionMode) => void;
     onChange?: (options: AgentLaunchOptions) => void;
     onReset?: () => void;
 }
@@ -63,6 +82,7 @@ function AgentOptionsPanel({
     value,
     emitOnMount = false,
     headless = false,
+    showSessionMode = false,
     onRun,
     onChange,
     onReset,
@@ -162,6 +182,9 @@ function AgentOptionsPanel({
         defaultAntigravityRemoteControl,
     );
     const [account, setAccount] = useState<string>(defaultAccount);
+    const [sessionMode, setSessionMode] = useState<SessionMode | "default">("default");
+    const sessionModeShown = showSessionMode && !headless && supportsSdkMode(agentType);
+    const machineSessionMode = settings?.general.defaultSessionMode ?? "cli";
 
     const isFirstRender = useRef(true);
     const onChangeRef = useRef(onChange);
@@ -355,11 +378,39 @@ function AgentOptionsPanel({
 
     const handleRun = useCallback(() => {
         if (!onRun) return;
-        onRun(buildOptions());
-    }, [buildOptions, onRun]);
+        onRun(
+            buildOptions(),
+            sessionModeShown && sessionMode !== "default" ? sessionMode : undefined,
+        );
+    }, [buildOptions, onRun, sessionModeShown, sessionMode]);
 
     return (
         <div className="flex flex-col gap-3">
+            {sessionModeShown && (
+                <SettingRow
+                    label="Session Mode"
+                    hint="CLI runs the agent in a terminal; SDK runs it as a chat">
+                    <Select
+                        value={sessionMode}
+                        onValueChange={(value) =>
+                            setSessionMode(isSessionMode(value) ? value : "default")
+                        }>
+                        <SelectTrigger id="agent-session-mode" size="sm" className="text-[13px]">
+                            <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                            <SelectItem value="default">
+                                {`Default (${machineSessionMode === "sdk" ? "SDK" : "CLI"})`}
+                            </SelectItem>
+                            {ALL_SESSION_MODES.map((mode) => (
+                                <SelectItem key={mode} value={mode}>
+                                    {SESSION_MODE_LABELS[mode]}
+                                </SelectItem>
+                            ))}
+                        </SelectContent>
+                    </Select>
+                </SettingRow>
+            )}
             {agentType === "claude" ? (
                 <>
                     <ClaudeOptions

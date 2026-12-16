@@ -20,6 +20,8 @@ import {
     ALL_MARKDOWN_WIDTHS,
     MARKDOWN_WIDTH_LABELS,
     AGENT_DISPLAY_NAMES,
+    ALL_SESSION_MODES,
+    SESSION_MODE_LABELS,
     type AgentType,
     type ShellInfo,
     type RuntimeInfo,
@@ -41,6 +43,7 @@ interface DefaultsSectionProps {
     onExternalEditor: (value: string) => void;
     onMarkdownWidth: (value: string) => void;
     onDefaultAgent: (value: string) => void;
+    onDefaultSessionMode: (value: string) => void;
     onToggleFavoriteAgent: (agent: AgentType, checked: boolean) => void;
     onDefaultShell: (value: string) => void;
     onDefaultRuntime: (value: string) => void;
@@ -57,6 +60,7 @@ function DefaultsSection({
     onExternalEditor,
     onMarkdownWidth,
     onDefaultAgent,
+    onDefaultSessionMode,
     onToggleFavoriteAgent,
     onDefaultShell,
     onDefaultRuntime,
@@ -137,6 +141,27 @@ function DefaultsSection({
                                 </SelectItem>
                             );
                         })}
+                    </SelectContent>
+                </Select>
+            </SettingRow>
+            <SettingRow
+                label="Default Session Mode"
+                hint="How new agent sessions launch by default. Agents without SDK support (such as Pi) always use CLI. Hold Shift when clicking an agent to override.">
+                <Select
+                    value={settings.general.defaultSessionMode}
+                    onValueChange={onDefaultSessionMode}>
+                    <SelectTrigger
+                        id="default-session-mode"
+                        size="sm"
+                        className="w-[180px] text-[13px]">
+                        <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                        {ALL_SESSION_MODES.map((mode) => (
+                            <SelectItem key={mode} value={mode}>
+                                {SESSION_MODE_LABELS[mode]}
+                            </SelectItem>
+                        ))}
                     </SelectContent>
                 </Select>
             </SettingRow>

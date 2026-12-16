@@ -58,6 +58,7 @@ function machineSettings(claudeAccounts: AppSettings["claude"]["accounts"]): App
             fontFamily: "sans",
             fontSize: 13,
             defaultAgent: "claude",
+            defaultSessionMode: "cli",
             defaultRuntime: "",
             favoriteAgents: [],
             confirmBeforeExit: false,

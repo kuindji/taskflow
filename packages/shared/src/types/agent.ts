@@ -8,6 +8,17 @@ const SDK_SUPPORTED_AGENT_TYPES = ["claude", "codex", "opencode", "kimi", "antig
 
 type SdkAgentType = (typeof SDK_SUPPORTED_AGENT_TYPES)[number];
 
+const ALL_SESSION_MODES: readonly SessionMode[] = ["cli", "sdk"];
+
+const SESSION_MODE_LABELS: Record<SessionMode, string> = {
+    cli: "CLI (Terminal)",
+    sdk: "SDK (Chat)",
+};
+
+function isSessionMode(value: unknown): value is SessionMode {
+    return value === "cli" || value === "sdk";
+}
+
 function supportsSdkMode(value: unknown): value is SdkAgentType {
     return (
         typeof value === "string" &&
@@ -224,6 +235,9 @@ export {
     AGENT_DISPLAY_NAMES,
     isAgentType,
     supportsSdkMode,
+    isSessionMode,
+    ALL_SESSION_MODES,
+    SESSION_MODE_LABELS,
     ACCOUNT_AGENT_TYPES,
     isAccountAgentType,
     DEFAULT_AGENT_ACCOUNT_ID,

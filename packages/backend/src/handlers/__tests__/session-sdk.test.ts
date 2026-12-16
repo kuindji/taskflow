@@ -1,6 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { mkdir, mkdtemp, realpath, rm } from "fs/promises";
-import { tmpdir } from "os";
+import { mkdir, rm } from "fs/promises";
 import { join } from "path";
 import {
     MSG,
@@ -18,12 +17,13 @@ import { TrayStateTracker } from "../../services/tray-state-tracker";
 import { KeyedQueue } from "../../services/keyed-queue";
 import { createSessionLifecycle, type InFlightLaunch } from "../../services/session-lifecycle";
 import { SdkSessionManager } from "../../services/sdk/sdk-session-manager";
-import type {
-    SdkDriverCallbacks,
-    SdkDriverHandle,
-    SdkDriverStartContext,
-    SdkSessionDriver,
-} from "../../services/sdk/types";
+import type { SdkDriverHandle, SdkSessionDriver } from "../../services/sdk/types";
+import {
+    createSdkSessionHarness,
+    FakePtyManager,
+    FakeSdkDriver,
+    FakeSdkHandle,
+} from "../../../tests/fake-sdk";
 import { registerSessionHandlers } from "../session";
 import { registerTaskHandlers } from "../task";
 import { registerProjectHandlers } from "../project";
@@ -38,114 +38,6 @@ import { Router } from "../../ws/router";
 import { createServer } from "../../ws/server";
 import { parseUiOrigins } from "../../ws/auth";
 
-class FakePtyManager {
-    private sessions = new Map<
-        string,
-        { onData: (data: string, seq: number) => void; onExit: (code: number) => void }
-    >();
-    closed: string[] = [];
-    writes: Array<{ id: string; data: string }> = [];
-
-    spawn(opts: {
-        id: string;
-        onData: (data: string, seq: number) => void;
-        onExit: (code: number) => void;
-    }): string {
-        this.sessions.set(opts.id, opts);
-        return opts.id;
-    }
-
-    write(id: string, data: string): void {
-        this.writes.push({ id, data });
-    }
-    resize(): void {}
-    has(id: string): boolean {
-        return this.sessions.has(id);
-    }
-    list(): string[] {
-        return [...this.sessions.keys()];
-    }
-    close(id: string): void {
-        this.closed.push(id);
-        const s = this.sessions.get(id);
-        this.sessions.delete(id);
-        s?.onExit(0);
-    }
-    closeAll(): void {
-        for (const id of [...this.sessions.keys()]) this.close(id);
-    }
-    async getSnapshot() {
-        return {
-            snapshot: null,
-            lastSequence: 0,
-            cursorHidden: false,
-            kittyStack: [],
-            mouseEncoding: "x10" as const,
-        };
-    }
-}
-
-interface FakeDriverInstance {
-    ctx: SdkDriverStartContext;
-    callbacks: SdkDriverCallbacks;
-    handle: FakeSdkHandle;
-}
-
-class FakeSdkHandle implements SdkDriverHandle {
-    prompts: string[] = [];
-    responses: unknown[] = [];
-    configs: unknown[] = [];
-    closed = false;
-    closeGate: Promise<void> | null = null;
-    promptGate: Promise<void> | null = null;
-    promptError: Error | null = null;
-
-    async sendPrompt(text: string): Promise<void> {
-        this.prompts.push(text);
-        if (this.promptGate) await this.promptGate;
-        if (this.promptError) throw this.promptError;
-    }
-    async interrupt(): Promise<void> {}
-    async respondRequest(payload: unknown): Promise<void> {
-        this.responses.push(payload);
-    }
-    async setConfig(payload: unknown): Promise<void> {
-        this.configs.push(payload);
-    }
-    async close(): Promise<void> {
-        if (this.closeGate) await this.closeGate;
-        this.closed = true;
-    }
-}
-
-class FakeSdkDriver implements SdkSessionDriver {
-    readonly supportedAgents = ["claude", "codex", "opencode", "kimi", "antigravity"] as const;
-    instances: FakeDriverInstance[] = [];
-    beforeStart:
-        ((ctx: SdkDriverStartContext, callbacks: SdkDriverCallbacks) => Promise<void>) | null =
-        null;
-    configureHandle: ((handle: FakeSdkHandle) => void) | null = null;
-
-    async start(
-        ctx: SdkDriverStartContext,
-        callbacks: SdkDriverCallbacks,
-    ): Promise<SdkDriverHandle> {
-        if (this.beforeStart) {
-            await this.beforeStart(ctx, callbacks);
-        }
-        const handle = new FakeSdkHandle();
-        this.configureHandle?.(handle);
-        this.instances.push({ ctx, callbacks, handle });
-        return handle;
-    }
-
-    last(): FakeDriverInstance {
-        const inst = this.instances.at(-1);
-        if (!inst) throw new Error("No fake SDK driver instance started");
-        return inst;
-    }
-}
-
 describe("SDK session handlers, lifecycle, worktree states, and teardown", () => {
     let tempDir: string;
     let projectPath: string;
@@ -156,64 +48,26 @@ describe("SDK session handlers, lifecycle, worktree states, and teardown", () =>
     let queue: KeyedQueue;
     let driver: FakeSdkDriver;
     let broadcasts: WsEvent[];
-    let unicast: Array<{ clientId: string; event: WsEvent }>;
-    let activeMobileSessions: Set<string>;
     let router: TestRouter;
     let sdkManager: SdkSessionManager;
     let lifecycle: ReturnType<typeof createSessionLifecycle>;
     let projectId: string;
 
     beforeEach(async () => {
-        tempDir = await realpath(await mkdtemp(join(tmpdir(), "taskflow-session-sdk-")));
-        projectPath = join(tempDir, "project");
-        await mkdir(projectPath, { recursive: true });
-        store = new TaskStore({
-            projectsFile: join(tempDir, "projects.json"),
-            tasksDir: join(tempDir, "tasks"),
-            archiveDir: join(tempDir, "archive"),
-            sessionLogsDir: join(tempDir, "session-logs"),
-            taskLogsDir: join(tempDir, "task-logs"),
-            masterSessionsFile: join(tempDir, "master.json"),
-        });
-        await store.init();
-        settingsStore = new SettingsStore(join(tempDir, "settings.json"));
-        ptyManager = new FakePtyManager();
-        tray = new TrayStateTracker({ activityTimeoutMs: 20 });
-        queue = new KeyedQueue();
-        driver = new FakeSdkDriver();
-        broadcasts = [];
-        unicast = [];
-        activeMobileSessions = new Set(["mob-1"]);
-        router = new TestRouter();
-
-        lifecycle = createSessionLifecycle({
-            apiToken: "master-token-secret",
-            ptyManager: ptyManager as unknown as PtyManager,
-            taskStore: store,
+        ({
+            tempDir,
+            projectPath,
+            store,
             settingsStore,
-            broadcast: (ev) => broadcasts.push(ev),
-            getPort: () => 4567,
-            detectedEditors: [],
-            trayStateTracker: tray,
-            sessionQueue: queue,
-            isMobileSessionActive: (id) => activeMobileSessions.has(id),
-        });
-        sdkManager = new SdkSessionManager({
-            taskStore: store,
-            trayStateTracker: tray,
-            broadcast: (ev) => broadcasts.push(ev),
-            sendToClient: (clientId, event) => {
-                unicast.push({ clientId, event });
-                return true;
-            },
-            sessionQueue: queue,
-            getLiveOrStartingOwner: (id) => lifecycle.getLiveOrStartingOwner(id),
-            isMobileSessionActive: (id) => activeMobileSessions.has(id),
-            isSessionMobileEligible: (id) => lifecycle.isSessionMobileEligible(id),
-            drivers: [driver],
-            coalesceWindowMs: 10,
-        });
-        lifecycle.setSdkSessionManager(sdkManager);
+            ptyManager,
+            tray,
+            queue,
+            driver,
+            broadcasts,
+            router,
+            sdkManager,
+            lifecycle,
+        } = await createSdkSessionHarness("taskflow-session-sdk-"));
 
         const browserTabService = { closeForOwner: async () => {} };
         const fakeGit = {
@@ -222,13 +76,6 @@ describe("SDK session handlers, lifecycle, worktree states, and teardown", () =>
             deleteBranch: async () => {},
         } as unknown as GitService;
 
-        registerSessionHandlers({
-            router,
-            ptyManager: ptyManager as unknown as PtyManager,
-            taskStore: store,
-            sessionLifecycle: lifecycle,
-            sdkSessionManager: sdkManager,
-        });
         registerTaskHandlers({
             router,
             store,

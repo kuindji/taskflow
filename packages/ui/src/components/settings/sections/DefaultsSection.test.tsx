@@ -46,6 +46,7 @@ async function mount(options: {
                     onExternalEditor={noop}
                     onMarkdownWidth={noop}
                     onDefaultAgent={noop}
+                    onDefaultSessionMode={noop}
                     onToggleFavoriteAgent={options.onToggleFavoriteAgent ?? noop}
                     onDefaultShell={noop}
                     onDefaultRuntime={noop}

@@ -10,12 +10,15 @@ import type {
     KimiPermissionMode,
     AntigravityEffortLevel,
     AntigravityMode,
+    SessionMode,
 } from "./agent";
 
 export interface GeneralSettings {
     fontFamily: string;
     fontSize: number;
     defaultAgent: AgentType;
+    /** How new interactive agent launches run when no mode is chosen. */
+    defaultSessionMode: SessionMode;
     defaultRuntime: string;
     favoriteAgents: AgentType[];
     confirmBeforeExit: boolean;

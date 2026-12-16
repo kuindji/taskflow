@@ -3,6 +3,7 @@ import type {
     ActionDefinition,
     AgentCommand,
     AgentLaunchOptions,
+    SessionMode,
     FileStatResponse,
     FlowInputDefinition,
 } from "@taskflow/shared";
@@ -195,6 +196,7 @@ export function Workspace() {
         type: "claude" | "codex" | "opencode" | "pi" | "kimi" | "antigravity" | "browser" | "shell",
         shellPath?: string,
         agentOptions?: AgentLaunchOptions,
+        mode?: SessionMode,
     ) => {
         if (!workspace.workspaceKey) return;
         if (type === "browser") {
@@ -243,6 +245,7 @@ export function Workspace() {
                 undefined,
                 undefined,
                 focusedPaneKey(workspace.workspaceKey),
+                mode,
             );
         }
     };

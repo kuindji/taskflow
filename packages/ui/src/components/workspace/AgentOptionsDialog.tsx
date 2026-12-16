@@ -1,4 +1,4 @@
-import type { AgentLaunchOptions, AgentType } from "@taskflow/shared";
+import type { AgentLaunchOptions, AgentType, SessionMode } from "@taskflow/shared";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { AgentOptionsPanel } from "./AgentOptionsPanel";
 
@@ -10,7 +10,7 @@ interface AgentOptionsDialogProps {
     title: string;
     agentType: AgentType | null;
     onOpenChange: (open: boolean) => void;
-    onRun: (agentType: AgentType, options: AgentLaunchOptions) => void;
+    onRun: (agentType: AgentType, options: AgentLaunchOptions, mode?: SessionMode) => void;
 }
 
 function AgentOptionsDialog({
@@ -34,8 +34,9 @@ function AgentOptionsDialog({
                         backendId={backendId}
                         projectId={projectId}
                         agentType={agentType}
-                        onRun={(options) => {
-                            onRun(agentType, options);
+                        showSessionMode
+                        onRun={(options, mode) => {
+                            onRun(agentType, options, mode);
                             onOpenChange(false);
                         }}
                     />
