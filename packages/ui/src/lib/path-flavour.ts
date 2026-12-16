@@ -136,6 +136,7 @@ function quoteDialect(flavour: PathFlavour, shell: string | undefined): QuoteDia
 export type { PathFlavour, QuoteDialect };
 export {
     pathFlavour,
+    isAbsolutePath,
     relativeTo,
     resolveWithin,
     nativePath,

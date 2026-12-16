@@ -42,6 +42,37 @@ export function changeTargetId(
     return task.parentId ?? task.id;
 }
 
+/** A request for a workspace's Changes pane to show one repo-relative file's diff. */
+export interface ChangesFocusRequest {
+    filePath: string;
+    seq: number;
+}
+
+/**
+ * Pending focus requests by base workspace key. The Changes tab unmounts while
+ * hidden and may sit in either split pane, so the request waits here until a
+ * mounted pane handles it.
+ */
+const useChangesFocusStore = create<Record<string, ChangesFocusRequest>>(() => ({}));
+let changesFocusSeq = 0;
+
+export function focusChangesFile(workspaceKey: string, filePath: string): void {
+    changesFocusSeq += 1;
+    useChangesFocusStore.setState({ [workspaceKey]: { filePath, seq: changesFocusSeq } });
+}
+
+export function useChangesFocusRequest(workspaceKey: string): ChangesFocusRequest | undefined {
+    return useChangesFocusStore((state) => state[workspaceKey]);
+}
+
+/** Drops the request once handled, unless a newer one replaced it meanwhile. */
+export function clearChangesFocus(workspaceKey: string, seq: number): void {
+    useChangesFocusStore.setState((state) => {
+        if (state[workspaceKey]?.seq !== seq) return state;
+        return without(state, new Set([workspaceKey]));
+    }, true);
+}
+
 /** Calls `onChange` each time the backend reports new change stats for `targetId`. */
 export function useChangeStatsUpdates(targetId: string | undefined, onChange: () => void): void {
     const handleChange = useEffectEvent(onChange);

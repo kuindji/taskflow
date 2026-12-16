@@ -60,6 +60,7 @@
 @import "tailwindcss";
 @import "tw-animate-css";
 @plugin "@tailwindcss/typography";
+@source "../../../session-ui/src";
 
 /*
   Tailwind v4 requires namespaced variables in @theme for utility classes to work:

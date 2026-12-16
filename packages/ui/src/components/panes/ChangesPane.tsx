@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import type {
     GitStatusResult,
     GitFileStatus,
@@ -8,7 +8,7 @@ import type {
 import { MSG } from "@taskflow/shared";
 import { useWorkspaceRequest } from "@/hooks/useWorkspaceRequest";
 import { confirm } from "@/stores/dialog-store";
-import { useChangeStatsUpdates } from "@/stores/diff-store";
+import { useChangeStatsUpdates, type ChangesFocusRequest } from "@/stores/diff-store";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { PenIcon } from "@/components/pen-icons/PenIcon";
@@ -177,10 +177,19 @@ interface ChangesPaneProps {
     repoPath: string;
     /** The change-stats target of `repoPath`; its updates refresh the pane. */
     changeTarget?: string;
+    /** A repo-relative file to select and show, e.g. from an SDK session's "Open diff". */
+    focusRequest?: ChangesFocusRequest;
+    onFocusHandled?: (seq: number) => void;
     className?: string;
 }
 
-function ChangesPane({ repoPath, changeTarget, className }: ChangesPaneProps) {
+function ChangesPane({
+    repoPath,
+    changeTarget,
+    focusRequest,
+    onFocusHandled,
+    className,
+}: ChangesPaneProps) {
     const [status, setStatus] = useState<GitStatusResult | null>(null);
     const [selectedFile, setSelectedFile] = useState<string | null>(null);
     const [diffContent, setDiffContent] = useState<GitDiffFileContentResult | null>(null);
@@ -259,6 +268,16 @@ function ChangesPane({ repoPath, changeTarget, className }: ChangesPaneProps) {
             }
         }
     }
+
+    // Declared after the repoPath reset above so a request handled on mount is
+    // not cleared by it.
+    const handleFocusRequest = useEffectEvent((request: ChangesFocusRequest) => {
+        void showDiff(request.filePath);
+        onFocusHandled?.(request.seq);
+    });
+    useEffect(() => {
+        if (focusRequest) handleFocusRequest(focusRequest);
+    }, [focusRequest]);
 
     // Agents and the commit dialog change the repository while the pane is open.
     useChangeStatsUpdates(changeTarget, () => {

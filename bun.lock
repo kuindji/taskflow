@@ -126,6 +126,7 @@
         "@dnd-kit/utilities": "^3.2.2",
         "@floating-ui/react": "^0.27.19",
         "@tailwindcss/typography": "^0.5.19",
+        "@taskflow/session-ui": "workspace:*",
         "@taskflow/shared": "workspace:*",
         "@xterm/addon-canvas": "^0.7.0",
         "@xterm/addon-fit": "^0.10.0",

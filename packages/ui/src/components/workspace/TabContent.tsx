@@ -7,10 +7,11 @@ import { ChangesPane } from "@/components/panes/ChangesPane";
 import { HistoryPane } from "@/components/panes/HistoryPane";
 import { BrowserPane } from "@/components/panes/BrowserPane";
 import { MarkdownPane } from "@/components/panes/MarkdownPane";
-import { SdkSessionPlaceholderPane } from "./SdkSessionPlaceholderPane";
+import { SdkSessionPane } from "./SdkSessionPane";
 import { requestCloseTab } from "./close-tab";
 import { useActiveWorkspace } from "@/hooks/useActiveWorkspace";
-import { changeTargetId } from "@/stores/diff-store";
+import { changeTargetId, clearChangesFocus, useChangesFocusRequest } from "@/stores/diff-store";
+import { baseWorkspaceKey } from "@/stores/session-helpers";
 import { cn } from "@/lib/utils";
 import { useDroppable } from "@dnd-kit/core";
 
@@ -44,6 +45,8 @@ function TabContent({ tabs, activeTabId, workspaceKey, paneFocused }: TabContent
     const { setNodeRef: setDropRef } = useDroppable({
         id: `pane-drop:${workspaceKey}`,
     });
+    const focusKey = baseWorkspaceKey(workspaceKey);
+    const changesFocusRequest = useChangesFocusRequest(focusKey);
 
     if (tabs.length === 0) {
         return (
@@ -71,8 +74,11 @@ function TabContent({ tabs, activeTabId, workspaceKey, paneFocused }: TabContent
                     if (!isActive) return null;
                     label = `${tab.label} (SDK)`;
                     pane = tab.sessionId ? (
-                        <SdkSessionPlaceholderPane
+                        <SdkSessionPane
                             tab={tab}
+                            sessionId={tab.sessionId}
+                            workspaceKey={workspaceKey}
+                            repoPath={workspace.workingDir}
                             onClose={() => requestCloseTab(workspaceKey, tab)}
                         />
                     ) : (
@@ -142,6 +148,8 @@ function TabContent({ tabs, activeTabId, workspaceKey, paneFocused }: TabContent
                                 <ChangesPane
                                     repoPath={workspace.workingDir}
                                     changeTarget={changeTargetId(workspace.task, workspace.project)}
+                                    focusRequest={changesFocusRequest}
+                                    onFocusHandled={(seq) => clearChangesFocus(focusKey, seq)}
                                 />
                             ) : (
                                 <div className="text-muted-foreground p-3">

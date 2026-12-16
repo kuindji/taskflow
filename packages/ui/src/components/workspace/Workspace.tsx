@@ -16,6 +16,7 @@ import { openHostedBrowserTab } from "@/lib/hosted-browser";
 import { ArchivedTaskView } from "./ArchivedTaskView";
 import { TaskHeader } from "./TaskHeader";
 import { SplitContainer } from "./SplitContainer";
+import { openSingletonTab } from "./open-singleton-tab";
 import { FlowInputDialog } from "@/components/flows/FlowInputDialog";
 import { getShellSessionLabel } from "@/lib/terminal-shells";
 import { runInShell } from "@/lib/run-in-shell";
@@ -383,33 +384,13 @@ export function Workspace() {
         );
     }
 
-    const openSingletonTab = (type: "changes" | "history", label: string) => {
+    const openWorkspaceSingletonTab = (type: "changes" | "history", label: string) => {
         if (!workspace.workspaceKey) return;
-        const store = useSessionStore.getState();
-        const rightKey = `${workspace.workspaceKey}:right`;
-        const allTabs = [
-            ...(store.tabsByWorkspace[workspace.workspaceKey] ?? []),
-            ...(store.tabsByWorkspace[rightKey] ?? []),
-        ];
-        const existingTab = allTabs.find((tab) => tab.type === type);
-        if (existingTab) {
-            const rightTabs = store.tabsByWorkspace[rightKey] ?? [];
-            if (rightTabs.some((t) => t.id === existingTab.id)) {
-                store.setActiveTab(rightKey, existingTab.id);
-            } else {
-                store.setActiveTab(workspace.workspaceKey, existingTab.id);
-            }
-            return;
-        }
-        store.addTab(focusedPaneKey(workspace.workspaceKey), {
-            id: crypto.randomUUID(),
-            type,
-            label,
-        });
+        openSingletonTab(workspace.workspaceKey, type, label);
     };
 
-    const handleDiffTab = () => openSingletonTab("changes", "Changes");
-    const handleHistoryTab = () => openSingletonTab("history", "History");
+    const handleDiffTab = () => openWorkspaceSingletonTab("changes", "Changes");
+    const handleHistoryTab = () => openWorkspaceSingletonTab("history", "History");
 
     const handleRunScript = async (scriptName: string) => {
         if (!workspace.workspaceKey || !backendId) return;

@@ -1,0 +1,461 @@
+import { afterEach, beforeAll, describe, expect, test } from "bun:test";
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { DndContext } from "@dnd-kit/core";
+import { SortableContext } from "@dnd-kit/sortable";
+import { MSG } from "@taskflow/shared";
+import type {
+    Project,
+    SdkSessionSnapshot,
+    SdkSessionSubscribeResponse,
+    SdkStreamEnvelope,
+    SessionRef,
+} from "@taskflow/shared";
+import { makeSdkSessionKey, useSdkSessionStore } from "@taskflow/session-ui";
+import type { Scoped } from "@/lib/backend-scope";
+import { closeConnection, openConnection, setPrimary } from "@/lib/connection-registry";
+import { startTestServer, type TestServer } from "@/lib/test-ws-server";
+import { useSessionStore, type Tab } from "@/stores/session-store";
+import { resetBackend } from "@/stores/store-reset";
+import { useProjectStore } from "@/stores/project-store";
+import { useTaskStore } from "@/stores/task-store";
+import { useUIStore } from "@/stores/ui-store";
+import { SessionBadge } from "@/components/sidebar/SessionBadge";
+import { terminalCache, type CachedTerminal } from "@/components/panes/terminal/terminal-lifecycle";
+import { requestCloseTab } from "./close-tab";
+import { TabContent } from "./TabContent";
+import { TabItem } from "./TabItem";
+
+const BACKEND = "sdk-ui";
+const WORKSPACE = "project:p1";
+
+let root: Root | null = null;
+let container: HTMLElement | null = null;
+const servers: TestServer[] = [];
+
+beforeAll(() => {
+    Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+});
+
+afterEach(() => {
+    act(() => root?.unmount());
+    container?.remove();
+    root = null;
+    container = null;
+    closeConnection(BACKEND, "detach");
+    resetBackend(BACKEND);
+    servers.splice(0).forEach((server) => server.stop());
+    useSessionStore.setState({
+        tabsByWorkspace: {},
+        activeTabByWorkspace: {},
+        sessionStatus: {},
+        pendingRequestsBySession: {},
+    });
+    useProjectStore.setState({ projects: [] });
+    useUIStore.setState({ masterWorkspaceActive: false, activeProjectId: null });
+});
+
+const project: Scoped<Project> = {
+    id: "p1",
+    name: "p1",
+    path: "/repo/p1",
+    sessions: [],
+    attributes: [],
+    createdAt: "2026-12-16T00:00:00.000Z",
+    backendId: BACKEND,
+};
+
+const sdkTab: Tab = {
+    id: "sdk-1",
+    type: "claude",
+    label: "Claude SDK",
+    sessionId: "sdk-1",
+    sessionMode: "sdk",
+    sessionState: "live",
+    cwd: "/repo/p1",
+};
+
+function mount(node: React.ReactNode): HTMLElement {
+    container = document.createElement("div");
+    document.body.appendChild(container);
+    root = createRoot(container);
+    // Prevent happy-dom click events from bubbling to monaco-editor's WebKit
+    // clipboard workaround on document, which rejects an unhandled DeferredPromise
+    // on the second click in happy-dom.
+    container.addEventListener("click", (event) => event.stopPropagation());
+    act(() => {
+        root?.render(node);
+    });
+    return container;
+}
+
+function snapshot(overrides?: Partial<SdkSessionSnapshot>): SdkSessionSnapshot {
+    return {
+        sessionId: "sdk-1",
+        generation: "gen-1",
+        lastSequence: 1,
+        status: "working",
+        activeTurnId: "turn-1",
+        turns: [{ turnId: "turn-1", status: "running", startedAt: "2026-12-16T00:00:00.000Z" }],
+        items: [
+            {
+                id: "u-1",
+                turnId: "turn-1",
+                createdAt: "2026-12-16T00:00:01.000Z",
+                kind: "user_message",
+                text: "Fix the build",
+            },
+            {
+                id: "a-1",
+                turnId: "turn-1",
+                createdAt: "2026-12-16T00:00:02.000Z",
+                kind: "assistant_message",
+                text: "Looking at [the entry](src/a.ts:12) first.",
+                streaming: false,
+            },
+            {
+                id: "f-1",
+                turnId: "turn-1",
+                createdAt: "2026-12-16T00:00:03.000Z",
+                kind: "file_change",
+                path: "/repo/p1/src/a.ts",
+                operation: "edit",
+                additions: 2,
+                deletions: 1,
+                status: "completed",
+            },
+        ],
+        pendingRequests: [],
+        hasMoreHistory: false,
+        ...overrides,
+    };
+}
+
+function envelope(sequence: number, event: SdkStreamEnvelope["event"]): SdkStreamEnvelope {
+    return {
+        sessionId: "sdk-1",
+        generation: "gen-1",
+        sequence,
+        timestamp: "2026-12-16T00:00:05.000Z",
+        event,
+    };
+}
+
+async function settle(ms = 30): Promise<void> {
+    await act(async () => {
+        await Bun.sleep(ms);
+    });
+}
+
+async function attach(
+    respond: (type: string, payload: unknown) => unknown,
+): Promise<{ server: TestServer; requests: Array<{ type: string; payload: unknown }> }> {
+    const requests: Array<{ type: string; payload: unknown }> = [];
+    const server = startTestServer(BACKEND, (type, payload) => {
+        requests.push({ type, payload });
+        if (type === MSG.SYSTEM_INFO) return { editors: [] };
+        if (type === MSG.MASTER_SESSIONS_LIST) return { sessions: [] };
+        if (type === MSG.TASK_LIST) return { tasks: [] };
+        if (type === MSG.PROJECT_LIST) return { projects: [project] };
+        return respond(type, payload);
+    });
+    servers.push(server);
+    await openConnection(BACKEND, server.origin);
+    setPrimary(BACKEND);
+    useProjectStore.setState({ projects: [project] });
+    useTaskStore.setState({ activeTaskId: null });
+    useUIStore.setState({ masterWorkspaceActive: false, activeProjectId: project.id });
+    return { server, requests };
+}
+
+function showTabs(tabs: Tab[], activeTabId: string): HTMLElement {
+    useSessionStore.setState({
+        tabsByWorkspace: { [WORKSPACE]: tabs },
+        activeTabByWorkspace: { [WORKSPACE]: activeTabId },
+    });
+    return mount(
+        <TabContent tabs={tabs} activeTabId={activeTabId} workspaceKey={WORKSPACE} paneFocused />,
+    );
+}
+
+function findButton(el: HTMLElement, text: string): HTMLButtonElement | undefined {
+    return Array.from(el.querySelectorAll("button")).find((btn) => btn.textContent?.includes(text));
+}
+
+const PTY_REQUESTS: string[] = [
+    MSG.SESSION_SNAPSHOT,
+    MSG.SESSION_HISTORY,
+    MSG.TERMINAL_RESIZE,
+    MSG.SESSION_INPUT,
+];
+
+describe("SdkSessionPane", () => {
+    test("renders and streams the transcript over the desktop transport without PTY requests", async () => {
+        const { server, requests } = await attach((type) =>
+            type === MSG.SDK_SESSION_SUBSCRIBE
+                ? ({ kind: "snapshot", snapshot: snapshot() } satisfies SdkSessionSubscribeResponse)
+                : {},
+        );
+        const el = showTabs([sdkTab], sdkTab.id);
+        await settle();
+
+        expect(requests.some((req) => req.type === MSG.SDK_SESSION_SUBSCRIBE)).toBe(true);
+        expect(el.textContent).toContain("Fix the build");
+        expect(el.textContent).toContain("Looking at");
+        // The file change shows workspace-relative in the work log.
+        expect(el.textContent).toContain("src/a.ts");
+
+        server.broadcast(
+            MSG.SDK_SESSION_EVENT,
+            envelope(2, {
+                type: "item.upsert",
+                item: {
+                    id: "a-2",
+                    turnId: "turn-1",
+                    createdAt: "2026-12-16T00:00:04.000Z",
+                    kind: "assistant_message",
+                    text: "Streaming reply arrives",
+                    streaming: true,
+                },
+            }),
+        );
+        await settle();
+        expect(el.textContent).toContain("Streaming reply arrives");
+
+        expect(requests.filter((req) => PTY_REQUESTS.includes(req.type))).toEqual([]);
+    });
+
+    test("file links open in the app and Open diff focuses the Changes pane on that file", async () => {
+        const { requests } = await attach((type) => {
+            if (type === MSG.SDK_SESSION_SUBSCRIBE) {
+                return {
+                    kind: "snapshot",
+                    snapshot: snapshot(),
+                } satisfies SdkSessionSubscribeResponse;
+            }
+            if (type === MSG.GIT_STATUS) {
+                return {
+                    status: {
+                        stagedFiles: [],
+                        unstagedFiles: [{ path: "src/a.ts", status: "modified" }],
+                    },
+                };
+            }
+            if (type === MSG.GIT_DIFF_FILE_CONTENT) return { staged: null, unstaged: null };
+            return {};
+        });
+        const el = showTabs([sdkTab], sdkTab.id);
+        await settle();
+
+        const link = Array.from(el.querySelectorAll("a")).find((a) =>
+            a.textContent?.includes("the entry"),
+        );
+        expect(link).toBeTruthy();
+        await act(async () => {
+            link?.click();
+            await Bun.sleep(30);
+        });
+        const editorTab = useSessionStore
+            .getState()
+            .tabsByWorkspace[WORKSPACE]?.find((tab) => tab.type === "editor");
+        expect(editorTab?.filePath).toBe("/repo/p1/src/a.ts");
+
+        const openDiff = findButton(el, "Open diff");
+        expect(openDiff).toBeTruthy();
+        act(() => {
+            openDiff?.click();
+        });
+        const tabs = useSessionStore.getState().tabsByWorkspace[WORKSPACE] ?? [];
+        const changesTab = tabs.find((tab) => tab.type === "changes");
+        if (!changesTab) throw new Error("Open diff did not open a Changes tab");
+        expect(useSessionStore.getState().activeTabByWorkspace[WORKSPACE]).toBe(changesTab.id);
+
+        // The Changes pane mounts and shows the requested file's diff.
+        act(() => root?.unmount());
+        container?.remove();
+        showTabs(tabs, changesTab.id);
+        await settle();
+        const diffRequests = requests.filter((req) => req.type === MSG.GIT_DIFF_FILE_CONTENT);
+        expect(diffRequests.at(-1)?.payload).toEqual({
+            repoPath: "/repo/p1",
+            filePath: "src/a.ts",
+        });
+    });
+
+    test("approving a pending request sends SDK_SESSION_RESPOND_REQUEST", async () => {
+        const { requests } = await attach((type) =>
+            type === MSG.SDK_SESSION_SUBSCRIBE
+                ? ({
+                      kind: "snapshot",
+                      snapshot: snapshot({
+                          status: "attention",
+                          pendingRequests: [
+                              {
+                                  requestId: "req-1",
+                                  sessionId: "sdk-1",
+                                  turnId: "turn-1",
+                                  kind: "approval",
+                                  requestKind: "command",
+                                  title: "Run bun test",
+                                  command: "bun test",
+                                  createdAt: "2026-12-16T00:00:04.000Z",
+                                  options: ["allow_once", "deny"],
+                              },
+                          ],
+                      }),
+                  } satisfies SdkSessionSubscribeResponse)
+                : {},
+        );
+        const el = showTabs([sdkTab], sdkTab.id);
+        await settle();
+
+        const allow = findButton(el, "Allow once");
+        expect(allow).toBeTruthy();
+        await act(async () => {
+            allow?.click();
+            await Bun.sleep(30);
+        });
+        expect(
+            requests.find((req) => req.type === MSG.SDK_SESSION_RESPOND_REQUEST)?.payload,
+        ).toEqual({ sessionId: "sdk-1", requestId: "req-1", decision: "allow_once" });
+    });
+
+    test("Escape in the composer interrupts a running turn", async () => {
+        const { requests } = await attach((type) =>
+            type === MSG.SDK_SESSION_SUBSCRIBE
+                ? ({ kind: "snapshot", snapshot: snapshot() } satisfies SdkSessionSubscribeResponse)
+                : {},
+        );
+        const el = showTabs([sdkTab], sdkTab.id);
+        await settle();
+
+        const textarea = el.querySelector("textarea");
+        expect(textarea).not.toBeNull();
+        await act(async () => {
+            textarea?.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+            await Bun.sleep(30);
+        });
+        expect(requests.some((req) => req.type === MSG.SDK_SESSION_INTERRUPT)).toBe(true);
+    });
+
+    test("an interrupted session offers Resume and Close instead of subscribing", async () => {
+        const { requests } = await attach(() => ({}));
+        const interrupted: Tab = { ...sdkTab, sessionState: "interrupted", resumeAvailable: true };
+        const el = showTabs([interrupted], interrupted.id);
+        await settle();
+
+        expect(el.querySelector('[data-testid="sdk-interrupted-banner"]')).not.toBeNull();
+        expect(requests.some((req) => req.type === MSG.SDK_SESSION_SUBSCRIBE)).toBe(false);
+
+        const resume = findButton(el, "Resume Session");
+        expect(resume).toBeTruthy();
+        await act(async () => {
+            resume?.click();
+            await Bun.sleep(30);
+        });
+        expect(requests.find((req) => req.type === MSG.SESSION_RESUME)?.payload).toMatchObject({
+            sessionId: "sdk-1",
+        });
+
+        const close = findButton(el, "Close");
+        expect(close).toBeTruthy();
+    });
+
+    test("detaching the backend clears its SDK session state", async () => {
+        await attach((type) =>
+            type === MSG.SDK_SESSION_SUBSCRIBE
+                ? ({ kind: "snapshot", snapshot: snapshot() } satisfies SdkSessionSubscribeResponse)
+                : {},
+        );
+        showTabs([sdkTab], sdkTab.id);
+        await settle();
+        const key = makeSdkSessionKey(BACKEND, "sdk-1");
+        expect(useSdkSessionStore.getState().sessions[key]).toBeTruthy();
+
+        resetBackend(BACKEND);
+        expect(useSdkSessionStore.getState().sessions[key]).toBeUndefined();
+    });
+});
+
+describe("desktop SDK tab indicators", () => {
+    test("TabItem and SessionBadge display compact SDK and pending approval badges", () => {
+        useSessionStore.setState({
+            sessionStatus: { "sdk-1": "working" },
+            pendingRequestsBySession: {
+                "sdk-1": { backendId: BACKEND, count: 3 },
+            },
+        });
+
+        const sessionRef: SessionRef = {
+            id: "sdk-1",
+            type: "claude",
+            mode: "sdk",
+            label: "Claude SDK",
+            createdAt: "2026-12-13T00:00:00.000Z",
+            state: "live",
+        };
+
+        const el = mount(
+            <div>
+                <DndContext>
+                    <SortableContext items={[sdkTab.id]}>
+                        <TabItem
+                            tab={sdkTab}
+                            isActive
+                            index={0}
+                            cmdHeld={false}
+                            onTabClick={() => {}}
+                            onTabClose={() => {}}
+                            onTabRename={() => {}}
+                        />
+                    </SortableContext>
+                </DndContext>
+                <SessionBadge session={sessionRef} mode={sessionRef.mode} />
+            </div>,
+        );
+
+        expect(el.textContent).toContain("Claude SDK");
+        expect(el.textContent).toContain("SDK");
+        expect(el.querySelectorAll('[aria-label="3 pending approvals"]').length).toBe(2);
+    });
+
+    test("requestCloseTab skips destroyTerminal for SDK tabs while still closing the session", async () => {
+        let disposed = false;
+        const noop = () => {};
+        terminalCache.set(sdkTab.id, {
+            element: document.createElement("div"),
+            unsubOutput: noop,
+            unsubExit: noop,
+            unsubRecovery: noop,
+            attachment: { dispose: noop },
+            disposeRuntime: noop,
+            term: {
+                dispose: () => {
+                    disposed = true;
+                },
+            },
+        } as unknown as CachedTerminal);
+
+        const realCloseTab = useSessionStore.getState().closeTab;
+        const closedTabs: Array<{ workspaceKey: string; tabId: string }> = [];
+        useSessionStore.setState({
+            tabsByWorkspace: { master: [sdkTab] },
+            activeTabByWorkspace: { master: sdkTab.id },
+            closeTab: async (workspaceKey, tabId) => {
+                closedTabs.push({ workspaceKey, tabId });
+            },
+        });
+        setPrimary(BACKEND);
+
+        try {
+            requestCloseTab("master", sdkTab);
+            await Bun.sleep(20);
+            expect(closedTabs).toEqual([{ workspaceKey: "master", tabId: sdkTab.id }]);
+            expect(disposed).toBe(false);
+            expect(terminalCache.has(sdkTab.id)).toBe(true);
+        } finally {
+            terminalCache.delete(sdkTab.id);
+            useSessionStore.setState({ closeTab: realCloseTab });
+        }
+    });
+});

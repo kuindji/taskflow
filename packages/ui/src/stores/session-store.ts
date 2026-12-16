@@ -11,6 +11,7 @@ import type {
     SessionResumeResponse,
 } from "@taskflow/shared";
 import { isAgentType, MSG } from "@taskflow/shared";
+import { useSdkSessionStore } from "@taskflow/session-ui";
 import {
     BackendDetachedError,
     getPrimary,
@@ -853,6 +854,7 @@ initSessionSubscriptions(useSessionStore);
 
 registerBackendReset("session-store", (backendId) => {
     bumpPendingRequestsEpoch(backendId);
+    useSdkSessionStore.getState().clearBackend(backendId);
     sdkStatusSessionsByBackend.delete(backendId);
     const keys = workspaceKeysByBackend.get(backendId) ?? new Set<string>();
     workspaceKeysByBackend.delete(backendId);

@@ -69,6 +69,9 @@ describe("store reset registry", () => {
             "src/hooks/useWorkspaceRequest.ts",
             // Routes events into session-store and session-activity, which register the resets.
             "src/stores/session-subscriptions.ts",
+            // Binds SDK requests/events to one machine; session-store's reset clears the
+            // @taskflow/session-ui store that holds what it delivers.
+            "src/lib/sdk-transport.ts",
         ]);
 
         expect(suspects.filter((s) => !STATELESS.has(s))).toEqual([]);

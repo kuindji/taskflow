@@ -30,6 +30,7 @@ export interface SdkSessionViewProps {
     callbacks?: SdkSessionHostCallbacks;
     configOptions?: SdkComposerConfigOptions;
     forceStopDelayMs?: number;
+    interruptOnEscape?: boolean;
     className?: string;
 }
 
@@ -42,6 +43,7 @@ export const SdkSessionView = memo(function SdkSessionView({
     callbacks,
     configOptions,
     forceStopDelayMs,
+    interruptOnEscape,
     className,
 }: SdkSessionViewProps) {
     const sessionKey = makeSdkSessionKey(backendId, sessionId);
@@ -368,6 +370,7 @@ export const SdkSessionView = memo(function SdkSessionView({
                 config={snapshotMeta?.config}
                 configOptions={configOptions}
                 forceStopDelayMs={forceStopDelayMs}
+                interruptOnEscape={interruptOnEscape}
                 placeholder={isClosed ? "Session closed" : "Message the agent…"}
                 value={draft}
                 onValueChange={handleDraftChange}

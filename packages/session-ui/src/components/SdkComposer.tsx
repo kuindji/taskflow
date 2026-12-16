@@ -21,6 +21,8 @@ export interface SdkComposerProps {
     onSendPrompt: (text: string) => Promise<void> | void;
     onInterrupt: (force?: boolean) => Promise<void> | void;
     onSetConfig?: (patch: SdkConfigPatch) => Promise<void> | void;
+    /** Escape in the textarea interrupts a running turn, as the Interrupt button does. */
+    interruptOnEscape?: boolean;
     className?: string;
 }
 
@@ -49,6 +51,7 @@ export const SdkComposer = memo(function SdkComposer({
     onSendPrompt,
     onInterrupt,
     onSetConfig,
+    interruptOnEscape = false,
     className,
 }: SdkComposerProps) {
     const [uncontrolledText, setUncontrolledText] = useState("");
@@ -118,6 +121,11 @@ export const SdkComposer = memo(function SdkComposer({
         if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
             event.preventDefault();
             void handleSend();
+            return;
+        }
+        if (event.key === "Escape" && interruptOnEscape && isRunning) {
+            event.preventDefault();
+            handleInterruptClick();
         }
     };
 
