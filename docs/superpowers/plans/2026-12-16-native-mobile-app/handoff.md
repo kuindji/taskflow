@@ -10,9 +10,13 @@ Index: `index.md`. Spec: `docs/superpowers/specs/2026-12-16-native-mobile-app-de
 
 ## Next step
 
-**Section 3: Expo app scaffold and toolchain gate** (`03-expo-scaffold.md`). Implementer: Opus. **This is a gate:** if the Expo app can't build under bun's isolated linker, or the native WebSocket module fails, stop with the findings (see `chain.md`).
+**Owner, then Section 3 finish (Opus).** Section 3 stopped at its gate for one reason: the iPhone 15 Pro stayed locked all session, so `devicectl` couldn't install (`CoreDeviceError 10003, the device is currently locked`). Everything else passed on the simulator (see Section 3 facts).
 
-The plan was approved by the owner on 2026-12-16, including the decisions in `index.md` → Decisions. Chained sessions; implementers per `chain.md`.
+1. **Owner:** unlock the iPhone 15 Pro, keep it unlocked and on the same Wi-Fi as the Mac for ~30 min, and relaunch this step.
+2. **Section 3 finish** (same worktree, Opus), only the iPhone checks:
+   - Debug: start Metro (`cd packages/mobile && APP_VARIANT=development bunx expo start --dev-client --port 8081`), then `bun scripts/install-device.ts --udid 00008130-001E1D611ABA001C --configuration Debug`. Open `com.kuindji.taskflow.mobile` with `agent-device`; GateScreen must show all five checks green. Screenshot.
+   - Release probe: `EXPO_PUBLIC_PROBE=1 bun scripts/install-device.ts --udid 00008130-001E1D611ABA001C --configuration Release`. Open, tap "Stream 10 s" three times, and record the dropped-frame counts and whether streaming looks smooth. Pass: no visible stutter, at most 5 dropped frames per 10 s. If it passes, record the fork as the renderer; if not, try candidates 2 and 3 (`03-expo-scaffold.md` Task 5).
+   - Both device builds were lost from `ios/build` during the session (a later prebuild wiped `ios/`), so each needs a full build (~10 min). Then update this file and chain to Section 4 as `chain.md` says.
 
 ## Status
 
@@ -24,7 +28,7 @@ The plan was approved by the owner on 2026-12-16, including the decisions in `in
 | – | Plan review (`gpt-6.2-sol`) | done: 8 rounds (R1: 3 blockers, 17 majors, 3 minors → R8: 0 blockers, 5 majors, all folded; the R8 fixes are not re-reviewed). Triage in `reviews/plan-round-*-triage.md` | 9ae3a890..aa68c78b |
 | 1 | Mobile core, session-ui core, PWA removal | done 2026-12-16; Sol review 7 rounds (R1–R6: 12 P2 + 2 P3 confirmed and fixed, 1 rejected by design; R7 clean). Triage `reviews/s1-triage.md` | c16b14de..52109784 (base 8569cecd) |
 | 2 | Backend and desktop protocol changes | done 2026-12-16; Sol review 3 rounds (R1: 3 P2, R2: 2 P2, all confirmed and fixed; R3 clean). Triage `reviews/s2-triage.md` | 71c08f5b..bb684a75 (base 75001315) |
-| 3 | Expo scaffold and toolchain gate | – | – |
+| 3 | Expo scaffold and toolchain gate | **stopped at gate 2026-12-16**: simulator all green, markdown fork passes on the simulator; iPhone checks blocked (phone locked). Sol review 7 rounds (R1–R6: 10 P2 + 9 P3 confirmed and fixed; R7: 2 P3, fixed, not re-reviewed). Triage `reviews/s3-triage.md` | 7525a81a..7f7b5638 (base c58b7c1c) |
 | 4 | Connection, pairing, saved machines | – | – |
 | 5 | Sidebar and layout | – | – |
 | 6 | Sessions | – | – |
@@ -50,6 +54,21 @@ The plan was approved by the owner on 2026-12-16, including the decisions in `in
 - **Allowlist:** mobile loses `GIT_STAGE/UNSTAGE/COMMIT/PUSH/DIFF_FILE/DIFF_FILE_CONTENT`; gains `THEMES_LIST` (`GIT_STATUS` stays).
 - **`SYSTEM_INFO.mobileProtocol`** is `{ current, minSupported }` from `MOBILE_PROTOCOL_VERSION`/`MOBILE_PROTOCOL_MIN_SUPPORTED`.
 - **Deviations from the plan:** Tasks 1 and 2 are one commit (same file). The CLI-status tests live in `ws/auth.mobile.test.ts` (new `describe`), not `tests/session-mobile-cli-status.test.ts`, because the real-server harness is inline there; its `FakePtyManager` gained `emit`. The policy test is `ws/mobile-policy.test.ts`. `TrayStateTracker.onStatusChange(listener)` reports only activity-derived transitions (explicit `set*` callers broadcast themselves). Known flaky and unrelated: `watchRecursive > collapses an oversized flush` fails under the full-suite load, passes alone.
+
+## Section 3 facts (for Sections 4–7)
+
+- **Toolchain gate passed on the simulator with no workarounds.** Expo SDK 58.0.26, RN 0.88.2, React 19.3.0 build under bun's isolated linker as is: no hoisting, no `.npmrc`, no per-package fixes. The desktop keeps React 19.2.4 (`@taskflow/ui/react`, `@taskflow/session-ui/react` in `bun.lock`).
+- **One React copy:** `metro.config.js` resolves `react`, `react-native` and `zustand` (and their subpaths) as if `packages/mobile/index.ts` imported them. A Release `expo export` source map has one root each. `unstable_enablePackageExports` is on.
+- **GateScreen** (simulator, iPhone 17 Pro, iOS 27): shared import, protocol check, session-ui store hook, JetBrains Mono (`getLoadedFonts()`) and the native WebSocket module are all green. Loopback pairing works: `scripts/dev-pair.ts` → paste the link → `MobileClient` over `createNativeWebSocket` → `SYSTEM_INFO` with `mobileProtocol {"current":1,"minSupported":1}`. GateScreen and the probe are lazy imports; a Release export holds neither.
+- **Native modules:** `modules/taskflow-websocket` (module name `TaskflowWebSocket`; events `open`/`message`/`error`/`close` with `id`) and `modules/taskflow-background-grace` (app delegate subscriber only), autolinked from `modules/`. JS side: `src/lib/websocket-events.ts` (`NativeSocketRouter`, tested) and `src/native/websocket.ts` (`createNativeWebSocket`, `isNativeWebSocketAvailable`; falls back to RN `WebSocket` through an adapter).
+- **Theme:** `buildMobileTheme(source)` in `src/lib/theme-build.ts`. `mobileThemeById(id)` is in `src/theme/theme.ts`. `ThemeProvider` and `FONT_CODE` are in `src/theme/ThemeProvider.tsx`; **`useTheme` and `ThemeContext` are in `src/theme/useTheme.ts`** (react-refresh lint). Floors beyond the plan: primary/accent/destructive labels get 4.5:1 on their fills. Translucent tokens composite over their own surface. Tints: warning 14%, info 12%, destructive 14% over the background. `parseCssColor` reads CSS numbers (signs, leading dots, exponents, percentages, clamped) and multiline `rgb()`.
+- **ATS:** `NSAllowsLocalNetworking` is `APP_VARIANT === "development"` and is always written (prebuild merges into an existing Info.plist). `ios:sim` prebuilds with the development variant; `install-device.ts` defaults to development for Debug and production for Release.
+- **`install-device.ts`** builds for `id=<udid>` with `-allowProvisioningDeviceRegistration`; `--generic` builds for `generic/platform=iOS`, which works while the phone is locked (only the install needs it unlocked). The DerivedData is `packages/mobile/ios/build`.
+- **`dev-pair.ts`:** start the sandbox backend with `TASKFLOW_CONFIG_DIR=<scratch> TASKFLOW_DEV=1 TASKFLOW_DEV_PORT=<port> TASKFLOW_PORT_FILE=<scratch>/port.txt bun packages/backend/src/index.ts`. The script authenticates with the subprotocols `["taskflow", "taskflow.auth.<token>"]`, because the app tsconfig's DOM lib has no Bun `headers` option. Every step has a 15 s deadline.
+- **Markdown spike (simulator only so far):** the t3code fork (`deps/react-native-enriched-markdown-1.2.0-t3.21-cc403e25.tgz`; package.json `"enriched-markdown": { enableMath: false, enableCodeHighlight: false, enableVideo: false }`; its postinstall stays blocked, which is fine with those off) installs, builds and renders headings, lists, inline code, links, blockquotes and tables in theme colours. The table needs `rowEvenBackgroundColor`/`rowOddBackgroundColor`, or its rows are white. `renderers.code` hands fenced blocks to our component (stub on `warningTint`); keep `renderers` referentially stable. Long press gives Copy / Copy as Markdown. Simulator Debug stream: 0 dropped frames per 10 s. **Still needed: the iPhone Release measurement**, then record the choice here.
+- **Metro gotcha:** `CI=1 expo start` disables file watching; run Metro without `CI` (stdin from `/dev/null`). `EXPO_PUBLIC_*` is read when Metro starts, so restart it to toggle the probe.
+- **Deviations:** Tasks 1, 2 and 4 landed in one commit (`c26141d9`), because GateScreen needs the theme and the socket. The theme hook file split is described above. `expo` warns that 58.1.3 is available; it is pinned to `~58.0.26` as planned.
+- **Cleanup done:** the simulator was deleted with its DerivedData, the sandbox backend and Metro were stopped, and the `.worktrees/@kuindji` symlink was removed.
 
 ## Owner decisions (2026-12-16)
 
