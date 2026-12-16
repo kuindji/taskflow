@@ -6,12 +6,17 @@ import type {
     SdkPendingApprovalRequest,
     SdkPendingRequest,
     SdkReasoningItem,
-    SdkTurnItem,
 } from "@taskflow/shared";
 import { useSdkSessionStore } from "../store/sdk-session-store";
 import { SdkMarkdown } from "../markdown/SdkMarkdown";
 import { SdkProposedPlanCard } from "./SdkProposedPlanCard";
-import { SdkToolCallCard, type SdkToolItem } from "./SdkToolCallCard";
+import { SdkToolCallCard } from "./SdkToolCallCard";
+import {
+    buildTimelineSegments,
+    describeWorkItemPreview,
+    isItemActive,
+    isToolItem,
+} from "../timeline/segments";
 import { WorkLogBlock, WorkLogButton, WorkLogDetails, WorkLogList, WorkLogRow } from "./WorkLog";
 import {
     deserializePlanItemRefs,
@@ -24,117 +29,6 @@ const AUTO_FOLLOW_THRESHOLD_PX = 32;
 
 const EMPTY_ITEM_ORDER: string[] = [];
 const EMPTY_PENDING_REQUESTS: SdkPendingRequest[] = [];
-
-function isWorkLogKind(kind: SdkTurnItem["kind"] | undefined): boolean {
-    return (
-        kind === "reasoning" ||
-        kind === "command_execution" ||
-        kind === "file_change" ||
-        kind === "file_read" ||
-        kind === "file_search" ||
-        kind === "tool_call" ||
-        kind === "todo_list"
-    );
-}
-
-function isToolItem(item: SdkTurnItem): item is SdkToolItem {
-    return (
-        item.kind === "command_execution" ||
-        item.kind === "file_change" ||
-        item.kind === "file_read" ||
-        item.kind === "file_search" ||
-        item.kind === "tool_call" ||
-        item.kind === "todo_list"
-    );
-}
-
-function isItemActive(item: SdkTurnItem | undefined): boolean {
-    if (!item) return false;
-    if (
-        item.kind === "reasoning" ||
-        item.kind === "assistant_message" ||
-        item.kind === "proposed_plan"
-    ) {
-        return item.streaming;
-    }
-    if (
-        item.kind === "command_execution" ||
-        item.kind === "file_change" ||
-        item.kind === "file_read" ||
-        item.kind === "file_search" ||
-        item.kind === "tool_call"
-    ) {
-        return item.status === "running";
-    }
-    return false;
-}
-
-function describeWorkItemPreview(item: SdkTurnItem | undefined): string {
-    if (!item) return "";
-    switch (item.kind) {
-        case "reasoning":
-            return item.streaming ? "Thinking…" : "Thought process";
-        case "command_execution":
-            return item.command ? `$ ${item.command}` : "Running command";
-        case "file_change":
-            return `${item.operation}: ${item.path}`;
-        case "file_read":
-            return `Read ${item.path}`;
-        case "file_search":
-            return `Search ${item.pattern ?? item.query}`;
-        case "tool_call":
-            return item.inputSummary ? `${item.toolName}: ${item.inputSummary}` : item.toolName;
-        case "todo_list":
-            return `Tasks (${item.items.length})`;
-        default:
-            return "";
-    }
-}
-
-type TimelineSegment =
-    | { type: "item"; itemId: string }
-    | {
-          type: "work_group";
-          groupKey: string;
-          itemIds: string[];
-          hasFollowingAssistant: boolean;
-          isTrailing: boolean;
-      };
-
-function buildTimelineSegments(
-    itemOrder: readonly string[],
-    itemKinds: readonly (SdkTurnItem["kind"] | undefined)[],
-): TimelineSegment[] {
-    const segments: TimelineSegment[] = [];
-    let currentWorkIds: string[] = [];
-
-    const flushWorkGroup = (nextKind: SdkTurnItem["kind"] | undefined, isTrailing: boolean) => {
-        if (currentWorkIds.length === 0) return;
-        const firstId = currentWorkIds[0] ?? "group";
-        segments.push({
-            type: "work_group",
-            groupKey: `work:${firstId}`,
-            itemIds: currentWorkIds,
-            hasFollowingAssistant: nextKind === "assistant_message",
-            isTrailing,
-        });
-        currentWorkIds = [];
-    };
-
-    for (let i = 0; i < itemOrder.length; i += 1) {
-        const itemId = itemOrder[i];
-        const kind = itemKinds[i];
-        if (!itemId) continue;
-        if (isWorkLogKind(kind)) {
-            currentWorkIds.push(itemId);
-        } else {
-            flushWorkGroup(kind, false);
-            segments.push({ type: "item", itemId });
-        }
-    }
-    flushWorkGroup(undefined, true);
-    return segments;
-}
 
 const ReasoningLeafRow = memo(function ReasoningLeafRow({
     item,

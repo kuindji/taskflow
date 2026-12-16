@@ -1,0 +1,30 @@
+// DOM-free part of the session UI: the session store, its transport types and the timeline
+// helpers. React Native imports this entry, so keep components, DOM libraries and styles out of it.
+export type {
+    SdkComposerConfigOptions,
+    SdkConfigOption,
+    SdkSessionHostCallbacks,
+    SdkSessionMeta,
+    SdkTransport,
+} from "./types";
+
+export {
+    SDK_ITEM_DETAIL_CHUNK_LIMIT,
+    makeSdkSessionKey,
+    useSdkSessionStore,
+    type SdkConnectionState,
+    type SdkSessionState,
+    type SdkSessionStoreState,
+    type SdkSubscribeOptions,
+} from "./store/sdk-session-store";
+
+export { splitMarkdownBlocks } from "./markdown/markdownStreamBlocks";
+
+export {
+    FORCE_STOP_AFTER_MS,
+    buildTimelineSegments,
+    describeWorkItemPreview,
+    isItemActive,
+    isWorkLogKind,
+    type TimelineSegment,
+} from "./timeline/segments";

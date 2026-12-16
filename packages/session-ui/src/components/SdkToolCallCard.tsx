@@ -1,28 +1,14 @@
 import { memo, useState } from "react";
-import type {
-    SdkCommandExecutionItem,
-    SdkFileChangeItem,
-    SdkFileReadItem,
-    SdkFileSearchItem,
-    SdkItemDeltaField,
-    SdkItemStatus,
-    SdkTodoListItem,
-    SdkToolCallItem,
-} from "@taskflow/shared";
+import type { SdkItemDeltaField, SdkItemStatus, SdkTodoListItem } from "@taskflow/shared";
 import { CommandOutputPanel } from "./CommandOutputPanel";
 import { DiffStatLabel } from "./DiffStatLabel";
 import { FileReadResult } from "./FileReadResult";
 import { FileSearchResults } from "./FileSearchResults";
 import { WorkLogDetails, WorkLogRow } from "./WorkLog";
 import { cn, formatWorkspaceRelativePath } from "../utils/cn";
+import type { SdkToolItem } from "../timeline/segments";
 
-export type SdkToolItem =
-    | SdkCommandExecutionItem
-    | SdkFileChangeItem
-    | SdkFileReadItem
-    | SdkFileSearchItem
-    | SdkToolCallItem
-    | SdkTodoListItem;
+export type { SdkToolItem };
 
 export interface SdkToolCallCardProps {
     item: SdkToolItem;

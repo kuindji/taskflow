@@ -1,20 +1,4 @@
-export type {
-    SdkComposerConfigOptions,
-    SdkConfigOption,
-    SdkSessionHostCallbacks,
-    SdkSessionMeta,
-    SdkTransport,
-} from "./types";
-
-export {
-    SDK_ITEM_DETAIL_CHUNK_LIMIT,
-    makeSdkSessionKey,
-    useSdkSessionStore,
-    type SdkConnectionState,
-    type SdkSessionState,
-    type SdkSessionStoreState,
-    type SdkSubscribeOptions,
-} from "./store/sdk-session-store";
+export * from "./core";
 
 export {
     githubHeadingSlug,
@@ -22,7 +6,6 @@ export {
     normalizeMarkdownFragmentId,
     rehypeHeadingIds,
 } from "./markdown/markdownFragments";
-export { splitMarkdownBlocks } from "./markdown/markdownStreamBlocks";
 export { SdkMarkdown, type SdkMarkdownProps } from "./markdown/SdkMarkdown";
 
 export {

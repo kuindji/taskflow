@@ -2,8 +2,7 @@ import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from 
 import type { SdkSessionConfig, SdkSessionSetConfigPayload } from "@taskflow/shared";
 import type { SdkComposerConfigOptions, SdkConfigOption } from "../types";
 import { cn } from "../utils/cn";
-
-const DEFAULT_FORCE_STOP_DELAY_MS = 10_000;
+import { FORCE_STOP_AFTER_MS } from "../timeline/segments";
 
 export type SdkConfigPatch = Omit<SdkSessionSetConfigPayload, "sessionId">;
 
@@ -43,7 +42,7 @@ export const SdkComposer = memo(function SdkComposer({
     disabled = false,
     config,
     configOptions,
-    forceStopDelayMs = DEFAULT_FORCE_STOP_DELAY_MS,
+    forceStopDelayMs = FORCE_STOP_AFTER_MS,
     placeholder = "Message the agent…",
     value,
     onValueChange,
