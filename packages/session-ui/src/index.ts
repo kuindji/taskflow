@@ -1,7 +1,7 @@
 export * from "./core";
 
+export { githubHeadingSlug } from "./markdown/headingSlug";
 export {
-    githubHeadingSlug,
     handleMarkdownFragmentClick,
     normalizeMarkdownFragmentId,
     rehypeHeadingIds,

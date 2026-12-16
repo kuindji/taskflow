@@ -15,7 +15,11 @@ import {
     type OpenCodeModelsResponse,
     type SdkAgentType,
 } from "@taskflow/shared";
-import type { SdkComposerConfigOptions, SdkConfigOption, SdkTransport } from "@taskflow/session-ui";
+import type {
+    SdkComposerConfigOptions,
+    SdkConfigOption,
+    SdkTransport,
+} from "@taskflow/session-ui/core";
 
 export const CLAUDE_MODEL_OPTIONS: readonly SdkConfigOption[] = [
     { value: "fable", label: "Fable" },

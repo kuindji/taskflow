@@ -1,5 +1,5 @@
 // Adapted from t3code (MIT, https://github.com/pingdotgg/t3code, 33ee8713): apps/web/src/components/chat/markdownStreamBlocks.ts
-import { githubHeadingSlug } from "./markdownFragments";
+import { githubHeadingSlug } from "./headingSlug";
 
 // Footnotes, raw HTML, container directives and display math can tie blocks together.
 const DOCUMENT_WIDE_SYNTAX = /^ {0,3}(?:<[A-Za-z!?/]|:::|\$\$|\\\[)|\[\^/m;

@@ -16,7 +16,7 @@ import {
     type TaskListResponse,
     type WsEvent,
 } from "@taskflow/shared";
-import type { SdkTransport } from "@taskflow/session-ui";
+import type { SdkTransport } from "@taskflow/session-ui/core";
 
 export interface MobileStoreState {
     projects: Project[];

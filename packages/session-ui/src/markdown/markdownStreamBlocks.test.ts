@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { githubHeadingSlug, normalizeMarkdownFragmentId } from "./markdownFragments";
+import { githubHeadingSlug } from "./headingSlug";
+import { normalizeMarkdownFragmentId } from "./markdownFragments";
 import { splitMarkdownBlocks } from "./markdownStreamBlocks";
 
 describe("splitMarkdownBlocks", () => {

@@ -1,5 +1,6 @@
 // Adapted from t3code (MIT, https://github.com/pingdotgg/t3code, 33ee8713): apps/web/src/components/chat/markdownFragments.ts, apps/web/src/components/chat/markdownHast.logic.ts
 import type { MouseEvent as ReactMouseEvent } from "react";
+import { githubHeadingSlug } from "./headingSlug";
 
 const SANITIZED_FRAGMENT_PREFIX = "user-content-";
 
@@ -88,15 +89,6 @@ interface HeadingHastNode {
     tagName?: string;
     properties?: Record<string, unknown>;
     children?: HeadingHastNode[];
-}
-
-// GitHub keeps Ruby's \p{Word} (UTS #18 \w), spaces and hyphens.
-export function githubHeadingSlug(text: string): string {
-    return text
-        .trim()
-        .toLowerCase()
-        .replace(/[^\p{Alphabetic}\p{M}\p{Nd}\p{Pc}\p{Join_Control} -]/gu, "")
-        .replace(/ /g, "-");
 }
 
 /**

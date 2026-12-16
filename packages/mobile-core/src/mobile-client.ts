@@ -1,19 +1,24 @@
 import {
     MSG,
     WS_CLOSE_UNAUTHORIZED,
-    type MobileDeviceSummary,
     type WsEvent,
     type WsRequest,
     type WsResponse,
 } from "@taskflow/shared";
 import { createReconnectPolicy } from "@taskflow/shared/remote/reconnect-policy";
-import type { SdkTransport } from "@taskflow/session-ui";
+import type { SdkTransport } from "@taskflow/session-ui/core";
+import type { LifecycleSignal, LifecycleSource } from "./lifecycle";
+import type { FetchLike, MobileTarget } from "./types";
 
-export const MOBILE_TOKEN_STORAGE_KEY = "taskflow.mobile.token";
-export const DEFAULT_HEARTBEAT_INTERVAL_MS = 15_000;
-export const DEFAULT_HEARTBEAT_TIMEOUT_MS = 10_000;
-export const DEFAULT_REQUEST_TIMEOUT_MS = 30_000;
-export const DEFAULT_AUTH_PROBE_TIMEOUT_MS = 5_000;
+const DEFAULT_HEARTBEAT_INTERVAL_MS = 15_000;
+const DEFAULT_HEARTBEAT_TIMEOUT_MS = 10_000;
+const DEFAULT_REQUEST_TIMEOUT_MS = 30_000;
+const DEFAULT_AUTH_PROBE_TIMEOUT_MS = 5_000;
+/** A socket that neither opens nor closes in this time is retired. */
+export const HANDSHAKE_TIMEOUT_MS = 10_000;
+/** After a long background, an open socket must answer within this time or it is replaced. */
+const FOREGROUND_PROBE_TIMEOUT_MS = 3_000;
+const CONNECTION_LOST = "connection lost";
 
 export type MobileConnectionStatus = "connecting" | "connected" | "reconnecting" | "unauthorized";
 
@@ -27,32 +32,13 @@ export interface MobileWebSocketLike {
     onerror: ((event: unknown) => void) | null;
 }
 
-export interface StorageLike {
-    getItem(key: string): string | null;
-    setItem(key: string, value: string): void;
-    removeItem(key: string): void;
-}
-
-export interface VisibilityDocumentLike {
-    readonly visibilityState: string;
-    addEventListener(type: "visibilitychange", listener: () => void): void;
-    removeEventListener(type: "visibilitychange", listener: () => void): void;
-}
-
-export interface NetworkWindowLike {
-    addEventListener(type: "online" | "offline", listener: () => void): void;
-    removeEventListener(type: "online" | "offline", listener: () => void): void;
-}
-
-export type FetchLike = (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
-
 export interface MobileClientOptions {
-    storage?: StorageLike | null;
-    fetch?: FetchLike;
-    createWebSocket?: (url: string, protocols: string[]) => MobileWebSocketLike;
-    location?: Pick<Location, "protocol" | "host">;
-    document?: VisibilityDocumentLike | null;
-    window?: NetworkWindowLike | null;
+    target: MobileTarget;
+    createWebSocket: (url: string, protocols: string[]) => MobileWebSocketLike;
+    fetch: FetchLike;
+    lifecycle?: LifecycleSource;
+    /** Called once when the token is revoked (401 / 4401) or after `logout()`. */
+    onUnauthorized?: () => void;
     heartbeatIntervalMs?: number;
     heartbeatTimeoutMs?: number;
     requestTimeoutMs?: number;
@@ -60,20 +46,6 @@ export interface MobileClientOptions {
     schedule?: (run: () => void, delayMs: number) => () => void;
     random?: () => number;
 }
-
-export interface PairExchangeSuccess {
-    ok: true;
-    token: string;
-    device: MobileDeviceSummary;
-}
-
-export interface PairExchangeFailure {
-    ok: false;
-    error: string;
-    status: number;
-}
-
-export type PairExchangeResult = PairExchangeSuccess | PairExchangeFailure;
 
 interface PendingRpc {
     resolve: (value: unknown) => void;
@@ -88,111 +60,20 @@ function defaultSchedule(run: () => void, delayMs: number): () => void {
     return () => clearTimeout(timer);
 }
 
-function defaultStorage(): StorageLike | null {
-    try {
-        if (typeof globalThis.localStorage !== "undefined") {
-            return globalThis.localStorage;
-        }
-    } catch {
-        // Ignore Safari private mode or restricted storage errors.
-    }
-    return null;
-}
-
-function defaultDocument(): VisibilityDocumentLike | null {
-    return typeof globalThis.document !== "undefined" ? globalThis.document : null;
-}
-
-function defaultWindow(): NetworkWindowLike | null {
-    return typeof globalThis.window !== "undefined" ? globalThis.window : null;
-}
-
-function defaultLocation(): Pick<Location, "protocol" | "host"> {
-    if (typeof globalThis.location !== "undefined") {
-        return globalThis.location;
-    }
-    return { protocol: "https:", host: "localhost" };
-}
-
-function defaultCreateWebSocket(url: string, protocols: string[]): MobileWebSocketLike {
-    return new WebSocket(url, protocols) as unknown as MobileWebSocketLike;
-}
-
-function defaultFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
-    return globalThis.fetch(input, init);
-}
-
-export function buildMobileWsUrl(loc: Pick<Location, "protocol" | "host">): string {
-    const wsProtocol = loc.protocol === "https:" ? "wss:" : "ws:";
-    return `${wsProtocol}//${loc.host}/`;
-}
-
-export function extractPairCodeFromHash(hash: string): string | null {
-    const trimmed = hash.startsWith("#") ? hash.slice(1) : hash;
-    if (!trimmed) return null;
-    const params = new URLSearchParams(trimmed);
-    const code = params.get("code")?.trim();
-    return code ? code : null;
-}
-
-export async function exchangeMobilePairCode(
-    code: string,
-    deviceName?: string,
-    fetchImpl: FetchLike = defaultFetch,
-): Promise<PairExchangeResult> {
-    try {
-        const res = await fetchImpl("/api/mobile/pair/exchange", {
-            method: "POST",
-            headers: {
-                "Content-Type": "application/json",
-            },
-            cache: "no-store",
-            body: JSON.stringify({
-                code: code.trim(),
-                ...(deviceName?.trim() ? { deviceName: deviceName.trim() } : {}),
-            }),
-        });
-        let data: Record<string, unknown> | null = null;
-        try {
-            data = (await res.json()) as Record<string, unknown>;
-        } catch {
-            data = null;
-        }
-        if (!res.ok) {
-            const msg =
-                typeof data?.error === "string" && data.error.trim()
-                    ? data.error
-                    : res.status === 429
-                      ? "Too many pairing attempts. Wait a minute and try again."
-                      : "Invalid or expired pairing code.";
-            return { ok: false, error: msg, status: res.status };
-        }
-        if (
-            data?.ok === true &&
-            typeof data.token === "string" &&
-            data.token.length > 0 &&
-            data.device &&
-            typeof data.device === "object"
-        ) {
-            return {
-                ok: true,
-                token: data.token,
-                device: data.device as MobileDeviceSummary,
-            };
-        }
-        return { ok: false, error: "Unexpected response from server.", status: res.status };
-    } catch {
-        return { ok: false, error: "Unable to reach Taskflow server.", status: 0 };
-    }
+/** `https://host[:port]` → `wss://host[:port]/` (`http:` → `ws:` for loopback dev builds). */
+export function buildMobileWsUrl(origin: string): string {
+    const trimmed = origin.replace(/\/+$/, "");
+    if (trimmed.startsWith("https://")) return `wss://${trimmed.slice("https://".length)}/`;
+    if (trimmed.startsWith("http://")) return `ws://${trimmed.slice("http://".length)}/`;
+    return `wss://${trimmed}/`;
 }
 
 export class MobileClient implements SdkTransport {
-    private readonly storage: StorageLike | null;
+    private readonly target: MobileTarget;
     private readonly fetchFn: FetchLike;
     private readonly createWebSocket: (url: string, protocols: string[]) => MobileWebSocketLike;
-    private readonly location: Pick<Location, "protocol" | "host">;
-    private readonly doc: VisibilityDocumentLike | null;
-    private readonly win: NetworkWindowLike | null;
+    private readonly lifecycle: LifecycleSource | null;
+    private readonly onUnauthorizedCallback: (() => void) | null;
     private readonly heartbeatIntervalMs: number;
     private readonly heartbeatTimeoutMs: number;
     private readonly requestTimeoutMs: number;
@@ -200,11 +81,17 @@ export class MobileClient implements SdkTransport {
     private readonly schedule: (run: () => void, delayMs: number) => () => void;
     private readonly random: () => number;
 
-    private _status: MobileConnectionStatus = "unauthorized";
+    private status: MobileConnectionStatus = "connecting";
     private ws: MobileWebSocketLike | null = null;
+    /** Settles the in-flight attempt of `ws` while it has not opened yet. */
+    private settleCurrentAttempt: ((settledWithoutRetry: boolean) => void) | null = null;
+    private cancelHandshakeTimer: (() => void) | null = null;
     private connectEpoch = 0;
     private manualDisconnect = false;
     private hasConnectedBefore = false;
+    private unauthorizedNotified = false;
+    private backgrounded = false;
+    private wakeProbeSocket: MobileWebSocketLike | null = null;
     private nextCorrelationId = 1;
     private readonly pendingRequests = new Map<string, PendingRpc>();
     private readonly eventHandlers = new Set<(event: WsEvent) => void>();
@@ -214,75 +101,30 @@ export class MobileClient implements SdkTransport {
     private cancelHeartbeatTimer: (() => void) | null = null;
     private heartbeatInFlight = false;
     private reconnectPolicy: ReturnType<typeof createReconnectPolicy> | null = null;
-    private listenersAttached = false;
-    private memoryToken: string | null = null;
+    private unsubscribeLifecycle: (() => void) | null = null;
 
-    constructor(options: MobileClientOptions = {}) {
-        this.storage = options.storage !== undefined ? options.storage : defaultStorage();
-        this.fetchFn = options.fetch ?? defaultFetch;
-        this.createWebSocket = options.createWebSocket ?? defaultCreateWebSocket;
-        this.location = options.location ?? defaultLocation();
-        this.doc = options.document !== undefined ? options.document : defaultDocument();
-        this.win = options.window !== undefined ? options.window : defaultWindow();
+    constructor(options: MobileClientOptions) {
+        this.target = options.target;
+        this.fetchFn = options.fetch;
+        this.createWebSocket = options.createWebSocket;
+        this.lifecycle = options.lifecycle ?? null;
+        this.onUnauthorizedCallback = options.onUnauthorized ?? null;
         this.heartbeatIntervalMs = options.heartbeatIntervalMs ?? DEFAULT_HEARTBEAT_INTERVAL_MS;
         this.heartbeatTimeoutMs = options.heartbeatTimeoutMs ?? DEFAULT_HEARTBEAT_TIMEOUT_MS;
         this.requestTimeoutMs = options.requestTimeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS;
         this.authProbeTimeoutMs = options.authProbeTimeoutMs ?? DEFAULT_AUTH_PROBE_TIMEOUT_MS;
         this.schedule = options.schedule ?? defaultSchedule;
         this.random = options.random ?? Math.random;
-
-        this.memoryToken = this.readStoredToken();
-        this._status = this.memoryToken ? "connecting" : "unauthorized";
-    }
-
-    get status(): MobileConnectionStatus {
-        return this._status;
     }
 
     getStatus(): MobileConnectionStatus {
-        return this._status;
+        return this.status;
     }
 
-    getToken(): string | null {
-        const stored = this.readStoredToken();
-        if (stored !== null) {
-            this.memoryToken = stored;
-            return stored;
-        }
-        return this.memoryToken;
-    }
-
-    setToken(token: string): void {
-        const trimmed = token.trim();
-        this.memoryToken = trimmed || null;
-        if (this.storage) {
-            try {
-                if (trimmed) {
-                    this.storage.setItem(MOBILE_TOKEN_STORAGE_KEY, trimmed);
-                } else {
-                    this.storage.removeItem(MOBILE_TOKEN_STORAGE_KEY);
-                }
-            } catch {
-                // Keep in-memory token if storage fails.
-            }
-        }
-    }
-
-    clearToken(): void {
-        this.memoryToken = null;
-        if (this.storage) {
-            try {
-                this.storage.removeItem(MOBILE_TOKEN_STORAGE_KEY);
-            } catch {
-                // Ignore storage errors.
-            }
-        }
-    }
-
-    subscribeStatus(handler: (status: MobileConnectionStatus) => void): () => void {
-        this.statusHandlers.add(handler);
+    onStatusChange(listener: (status: MobileConnectionStatus) => void): () => void {
+        this.statusHandlers.add(listener);
         return () => {
-            this.statusHandlers.delete(handler);
+            this.statusHandlers.delete(listener);
         };
     }
 
@@ -301,20 +143,15 @@ export class MobileClient implements SdkTransport {
     }
 
     connect(): void {
-        const token = this.getToken();
-        if (!token) {
-            this.handleUnauthorized();
-            return;
-        }
-
-        this.teardownSocketOnly();
+        if (this.unauthorizedNotified) return;
+        this.retireSocket("client-close", CONNECTION_LOST);
         this.reconnectPolicy?.stop();
         this.reconnectPolicy = null;
 
         this.manualDisconnect = false;
         this.hasConnectedBefore = false;
         const epoch = ++this.connectEpoch;
-        this.attachEnvironmentListeners();
+        this.attachLifecycle();
         this.setStatus("connecting");
 
         this.reconnectPolicy = createReconnectPolicy({
@@ -326,26 +163,33 @@ export class MobileClient implements SdkTransport {
         void this.openSocketAttempt(epoch, false).then((settledWithoutRetry) => {
             if (settledWithoutRetry) return;
             if (this.manualDisconnect || this.connectEpoch !== epoch) return;
-            if (this._status === "unauthorized") return;
+            if (this.status === "unauthorized") return;
+            // A redial already replaced this attempt; starting again would dial a third socket.
+            if (this.ws !== null) return;
             this.reconnectPolicy?.start();
         });
     }
 
-    disconnect(): void {
+    close(): void {
         this.manualDisconnect = true;
         this.connectEpoch += 1;
         this.reconnectPolicy?.stop();
         this.reconnectPolicy = null;
-        this.detachEnvironmentListeners();
-        this.teardownSocketOnly();
+        this.detachLifecycle();
+        this.retireSocket("client-close", "connection closed");
+    }
+
+    /** Dials again now: retires a socket that has not opened and skips any backoff wait. */
+    retry(): void {
+        if (this.manualDisconnect || this.status === "unauthorized") return;
+        if (this.status === "connected") return;
+        this.redialNow();
     }
 
     async logout(): Promise<void> {
-        const token = this.getToken();
-        // Clear local credentials and disconnect immediately so signing out does not
-        // stay blocked if the phone is offline or the backend is unreachable.
-        this.handleUnauthorized();
-        if (!token) return;
+        const token = this.target.token;
+        // Disconnect at once so signing out does not wait on an offline phone or backend.
+        this.stopForUnauthorized();
 
         const controller =
             typeof AbortController !== "undefined" ? new AbortController() : undefined;
@@ -357,35 +201,37 @@ export class MobileClient implements SdkTransport {
                     resolve();
                 }, this.authProbeTimeoutMs);
             });
-            const fetchPromise = this.fetchFn("/api/mobile/auth/logout", {
+            const fetchPromise = this.fetchFn(`${this.target.origin}/api/mobile/auth/logout`, {
                 method: "POST",
-                headers: {
-                    Authorization: `Bearer ${token}`,
-                },
+                headers: { Authorization: `Bearer ${token}` },
                 cache: "no-store",
                 ...(controller ? { signal: controller.signal } : {}),
             });
             void fetchPromise.catch(() => {});
             await Promise.race([fetchPromise, timeoutPromise]);
         } catch {
-            // Local credentials are already cleared even if remote revocation fails.
+            // The local session is already closed even if remote revocation fails.
         } finally {
             cancelTimeout();
         }
+        this.notifyUnauthorized();
     }
 
     sendRequest<TRes>(type: string, payload: unknown): Promise<TRes> {
         const ws = this.ws;
-        if (!ws || ws.readyState !== WS_OPEN || this._status !== "connected") {
+        if (!ws || ws.readyState !== WS_OPEN || this.status !== "connected") {
             return Promise.reject(new Error("Not connected to Taskflow"));
         }
+        return this.requestOn<TRes>(ws, type, payload);
+    }
 
+    private requestOn<TRes>(
+        ws: MobileWebSocketLike,
+        type: string,
+        payload: unknown,
+    ): Promise<TRes> {
         const correlationId = `m-${this.nextCorrelationId++}`;
-        const request: WsRequest = {
-            correlationId,
-            type,
-            payload,
-        };
+        const request: WsRequest = { correlationId, type, payload };
 
         return new Promise<TRes>((resolve, reject) => {
             const cancelTimeout = this.schedule(() => {
@@ -410,37 +256,44 @@ export class MobileClient implements SdkTransport {
         });
     }
 
-    private readStoredToken(): string | null {
-        if (!this.storage) return null;
-        try {
-            const value = this.storage.getItem(MOBILE_TOKEN_STORAGE_KEY);
-            return value && value.trim().length > 0 ? value.trim() : null;
-        } catch {
-            return null;
-        }
-    }
-
     private setStatus(next: MobileConnectionStatus): void {
-        if (this._status === next) return;
-        this._status = next;
+        if (this.status === next) return;
+        this.status = next;
         for (const handler of this.statusHandlers) {
             handler(next);
         }
     }
 
-    private handleUnauthorized(): void {
-        this.clearToken();
+    private stopForUnauthorized(): void {
         this.manualDisconnect = true;
         this.connectEpoch += 1;
         this.reconnectPolicy?.stop();
         this.reconnectPolicy = null;
-        this.detachEnvironmentListeners();
-        this.teardownSocketOnly();
+        this.detachLifecycle();
+        this.retireSocket("client-close", "connection closed");
         this.setStatus("unauthorized");
     }
 
-    private teardownSocketOnly(): void {
+    private notifyUnauthorized(): void {
+        if (this.unauthorizedNotified) return;
+        this.unauthorizedNotified = true;
+        this.onUnauthorizedCallback?.();
+    }
+
+    private handleUnauthorized(): void {
+        this.stopForUnauthorized();
+        this.notifyUnauthorized();
+    }
+
+    /**
+     * Detaches and closes the current socket, rejects its pending requests and settles its
+     * attempt if it has not opened, so the reconnect policy never waits on a dead attempt.
+     */
+    private retireSocket(reason: string, pendingMessage: string, code = 1000): void {
         this.stopHeartbeat();
+        this.cancelHandshakeTimer?.();
+        this.cancelHandshakeTimer = null;
+        this.wakeProbeSocket = null;
         const ws = this.ws;
         this.ws = null;
         if (ws) {
@@ -449,12 +302,28 @@ export class MobileClient implements SdkTransport {
             ws.onclose = null;
             ws.onerror = null;
             try {
-                ws.close(1000, "client-close");
+                ws.close(code, reason);
             } catch {
-                // Ignore close errors.
+                // Ignore close errors on stalled sockets.
             }
         }
-        this.rejectAllPending("Connection closed");
+        this.rejectAllPending(pendingMessage);
+        const settle = this.settleCurrentAttempt;
+        this.settleCurrentAttempt = null;
+        settle?.(false);
+    }
+
+    /** Drops the current socket, open or not, and dials again without waiting for backoff. */
+    private redialNow(): void {
+        if (this.manualDisconnect) return;
+        const wasOpen = this.ws !== null && this.settleCurrentAttempt === null;
+        this.retireSocket("redial", CONNECTION_LOST, 4000);
+        if (wasOpen) this.reconnectPolicy?.setConnected(false);
+        this.setStatus("reconnecting");
+        // The policy clears `needed` after a successful dial; start() re-arms it so retryNow()
+        // is not a no-op.
+        this.reconnectPolicy?.start();
+        this.reconnectPolicy?.retryNow();
     }
 
     private rejectAllPending(message: string): void {
@@ -471,14 +340,9 @@ export class MobileClient implements SdkTransport {
             return Promise.resolve(true);
         }
 
-        const token = this.getToken();
-        if (!token) {
-            this.handleUnauthorized();
-            return Promise.resolve(true);
-        }
-
-        this.teardownSocketOnly();
-        const url = buildMobileWsUrl(this.location);
+        this.retireSocket("client-close", CONNECTION_LOST);
+        const token = this.target.token;
+        const url = buildMobileWsUrl(this.target.origin);
         const protocols = ["taskflow", `taskflow.mobile.${token}`];
 
         let ws: MobileWebSocketLike;
@@ -499,8 +363,18 @@ export class MobileClient implements SdkTransport {
             const settleAttempt = (value: boolean) => {
                 if (attemptSettled) return;
                 attemptSettled = true;
+                if (this.settleCurrentAttempt === settleAttempt) {
+                    this.settleCurrentAttempt = null;
+                }
                 resolveAttempt(value);
             };
+            this.settleCurrentAttempt = settleAttempt;
+            this.cancelHandshakeTimer = this.schedule(() => {
+                this.cancelHandshakeTimer = null;
+                if (this.ws !== ws || opened) return;
+                this.retireSocket("handshake-timeout", CONNECTION_LOST, 4000);
+                if (!fromPolicy) this.setStatus("reconnecting");
+            }, HANDSHAKE_TIMEOUT_MS);
 
             ws.onopen = () => {
                 if (this.ws !== ws || this.manualDisconnect || this.connectEpoch !== epoch) {
@@ -513,6 +387,8 @@ export class MobileClient implements SdkTransport {
                     return;
                 }
                 opened = true;
+                this.cancelHandshakeTimer?.();
+                this.cancelHandshakeTimer = null;
                 const isReconnect = this.hasConnectedBefore;
                 this.hasConnectedBefore = true;
                 this.setStatus("connected");
@@ -533,7 +409,7 @@ export class MobileClient implements SdkTransport {
             };
 
             ws.onerror = () => {
-                // Browsers follow error with close; classification runs on close.
+                // An error is followed by close; classification runs on close.
             };
 
             ws.onclose = (event) => {
@@ -541,9 +417,14 @@ export class MobileClient implements SdkTransport {
                     settleAttempt(true);
                     return;
                 }
+                // Detach first: the attempt settles below once the disconnect is classified.
+                this.settleCurrentAttempt = null;
+                this.cancelHandshakeTimer?.();
+                this.cancelHandshakeTimer = null;
+                this.wakeProbeSocket = null;
                 this.ws = null;
                 this.stopHeartbeat();
-                this.rejectAllPending("WebSocket closed");
+                this.rejectAllPending(CONNECTION_LOST);
                 this.reconnectPolicy?.setConnected(false);
 
                 if (this.manualDisconnect || this.connectEpoch !== epoch) {
@@ -559,7 +440,7 @@ export class MobileClient implements SdkTransport {
 
                 this.setStatus("reconnecting");
 
-                void this.classifyDisconnect(epoch, token).then((isUnauthorized) => {
+                void this.classifyDisconnect(epoch).then((isUnauthorized) => {
                     if (this.manualDisconnect || this.connectEpoch !== epoch) {
                         settleAttempt(true);
                         return;
@@ -570,11 +451,12 @@ export class MobileClient implements SdkTransport {
                         return;
                     }
                     if (opened) {
-                        // Connection was previously open; reconnectPolicy is idle, so restart it.
-                        this.reconnectPolicy?.start();
+                        // The connection had opened, so the policy is idle: restart it, unless
+                        // a redial during the probe already put a newer socket in place.
+                        if (this.ws === null) this.reconnectPolicy?.start();
                         settleAttempt(true);
                     } else {
-                        // Handshake failed before open; let reconnectPolicy schedule backoff.
+                        // The handshake failed before open; the policy schedules the backoff.
                         settleAttempt(false);
                     }
                 });
@@ -582,7 +464,7 @@ export class MobileClient implements SdkTransport {
         });
     }
 
-    private async classifyDisconnect(epoch: number, token: string): Promise<boolean> {
+    private async classifyDisconnect(epoch: number): Promise<boolean> {
         const controller =
             typeof AbortController !== "undefined" ? new AbortController() : undefined;
         let cancelTimeout: () => void = () => {};
@@ -593,15 +475,13 @@ export class MobileClient implements SdkTransport {
                     resolve("timeout");
                 }, this.authProbeTimeoutMs);
             });
-            const fetchPromise = this.fetchFn("/api/mobile/auth/status", {
+            const fetchPromise = this.fetchFn(`${this.target.origin}/api/mobile/auth/status`, {
                 method: "GET",
-                headers: {
-                    Authorization: `Bearer ${token}`,
-                },
+                headers: { Authorization: `Bearer ${this.target.token}` },
                 cache: "no-store",
                 ...(controller ? { signal: controller.signal } : {}),
             });
-            // Avoid unhandled rejection if timeout wins before fetch settles.
+            // Avoid an unhandled rejection if the timeout wins before fetch settles.
             void fetchPromise.catch(() => {});
 
             const raced = await Promise.race([fetchPromise, timeoutPromise]);
@@ -619,17 +499,17 @@ export class MobileClient implements SdkTransport {
             }
             if (res.ok) {
                 try {
-                    const data = (await res.json()) as { authenticated?: unknown };
-                    if (data.authenticated === false) {
+                    const data = (await res.json()) as { authenticated?: unknown } | null;
+                    if (data?.authenticated === false) {
                         return true;
                     }
                 } catch {
-                    // Treat malformed 200 as transient rather than wiping valid credentials.
+                    // Treat a malformed 200 as transient rather than dropping a valid pairing.
                 }
             }
             return false;
         } catch {
-            // Network error / unreachable backend -> keep reconnecting.
+            // Network error or unreachable backend: keep reconnecting.
             return false;
         } finally {
             cancelTimeout();
@@ -672,13 +552,9 @@ export class MobileClient implements SdkTransport {
         }
     }
 
-    private isDocumentVisible(): boolean {
-        return !this.doc || this.doc.visibilityState !== "hidden";
-    }
-
     private scheduleNextHeartbeat(): void {
         this.stopHeartbeat();
-        if (this._status !== "connected" || !this.isDocumentVisible()) return;
+        if (this.status !== "connected" || this.backgrounded) return;
         this.cancelHeartbeatTimer = this.schedule(() => {
             this.cancelHeartbeatTimer = null;
             void this.runHeartbeat();
@@ -695,38 +571,21 @@ export class MobileClient implements SdkTransport {
         if (this.ws !== activeWs || this.manualDisconnect || this.connectEpoch !== epoch) {
             return;
         }
-        const token = this.getToken();
-        this.ws = null;
-        this.stopHeartbeat();
-        activeWs.onopen = null;
-        activeWs.onmessage = null;
-        activeWs.onclose = null;
-        activeWs.onerror = null;
-        try {
-            activeWs.close(4000, "heartbeat-timeout");
-        } catch {
-            // Ignore close errors on stalled sockets.
-        }
-        this.rejectAllPending("Heartbeat timed out");
+        this.retireSocket("heartbeat-timeout", CONNECTION_LOST, 4000);
         this.reconnectPolicy?.setConnected(false);
-
-        if (!token) {
-            this.handleUnauthorized();
-            return;
-        }
         this.setStatus("reconnecting");
-        void this.classifyDisconnect(epoch, token).then((isUnauthorized) => {
+        void this.classifyDisconnect(epoch).then((isUnauthorized) => {
             if (this.manualDisconnect || this.connectEpoch !== epoch) return;
             if (isUnauthorized) {
                 this.handleUnauthorized();
                 return;
             }
-            this.reconnectPolicy?.start();
+            if (this.ws === null) this.reconnectPolicy?.start();
         });
     }
 
     private async runHeartbeat(): Promise<void> {
-        if (this._status !== "connected" || !this.isDocumentVisible() || this.heartbeatInFlight) {
+        if (this.status !== "connected" || this.backgrounded || this.heartbeatInFlight) {
             return;
         }
         const activeWs = this.ws;
@@ -743,61 +602,97 @@ export class MobileClient implements SdkTransport {
         try {
             await this.sendRequest(MSG.SYSTEM_INFO, {});
         } catch {
-            if (!timedOut && this.ws === activeWs && this._status === "connected") {
+            if (!timedOut && this.ws === activeWs && this.status === "connected") {
                 this.retireTimedOutSocket(activeWs, epoch);
             }
         } finally {
             cancelTimeout();
-            this.heartbeatInFlight = false;
-            if (!timedOut && this.ws === activeWs && this._status === "connected") {
+            if (this.ws === activeWs) this.heartbeatInFlight = false;
+            if (!timedOut && this.ws === activeWs && this.status === "connected") {
                 this.scheduleNextHeartbeat();
             }
         }
     }
 
-    private readonly handleVisibilityChange = (): void => {
-        if (this.manualDisconnect) return;
-        if (!this.isDocumentVisible()) {
-            this.stopHeartbeat();
-            return;
-        }
-        if (this._status === "reconnecting") {
-            this.reconnectPolicy?.retryNow();
-            return;
-        }
-        if (this._status === "connected") {
-            void this.runHeartbeat();
-        }
-    };
+    /**
+     * After a long background an open socket may be dead without knowing it. Show
+     * `reconnecting` and require a reply in FOREGROUND_PROBE_TIMEOUT_MS, or redial.
+     */
+    private probeAfterLongWake(ws: MobileWebSocketLike): void {
+        if (this.wakeProbeSocket === ws) return;
+        const epoch = this.connectEpoch;
+        this.stopHeartbeat();
+        this.wakeProbeSocket = ws;
+        this.setStatus("reconnecting");
 
-    private readonly handleOnline = (): void => {
-        if (this.manualDisconnect) return;
-        if (this._status === "reconnecting") {
-            this.reconnectPolicy?.retryNow();
-            return;
-        }
-        if (this._status === "connected" && this.isDocumentVisible()) {
-            void this.runHeartbeat();
-        }
-    };
-
-    private readonly handleOffline = (): void => {
-        // Keep the socket until close/heartbeat detects a real break on cellular handoffs.
-    };
-
-    private attachEnvironmentListeners(): void {
-        if (this.listenersAttached) return;
-        this.listenersAttached = true;
-        this.doc?.addEventListener("visibilitychange", this.handleVisibilityChange);
-        this.win?.addEventListener("online", this.handleOnline);
-        this.win?.addEventListener("offline", this.handleOffline);
+        let done = false;
+        const isCurrent = () =>
+            this.ws === ws &&
+            this.wakeProbeSocket === ws &&
+            !this.manualDisconnect &&
+            this.connectEpoch === epoch;
+        const fail = () => {
+            if (done) return;
+            done = true;
+            cancelTimeout();
+            if (!isCurrent()) return;
+            this.redialNow();
+        };
+        const cancelTimeout = this.schedule(fail, FOREGROUND_PROBE_TIMEOUT_MS);
+        this.requestOn(ws, MSG.SYSTEM_INFO, {}).then(() => {
+            if (done) return;
+            done = true;
+            cancelTimeout();
+            if (!isCurrent()) return;
+            this.wakeProbeSocket = null;
+            this.setStatus("connected");
+            this.scheduleNextHeartbeat();
+        }, fail);
     }
 
-    private detachEnvironmentListeners(): void {
-        if (!this.listenersAttached) return;
-        this.listenersAttached = false;
-        this.doc?.removeEventListener("visibilitychange", this.handleVisibilityChange);
-        this.win?.removeEventListener("online", this.handleOnline);
-        this.win?.removeEventListener("offline", this.handleOffline);
+    private readonly handleLifecycle = (signal: LifecycleSignal): void => {
+        if (this.manualDisconnect) return;
+        switch (signal) {
+            case "background":
+                this.backgrounded = true;
+                this.stopHeartbeat();
+                return;
+            case "foreground-long": {
+                this.backgrounded = false;
+                const ws = this.ws;
+                if (ws && this.settleCurrentAttempt === null && ws.readyState === WS_OPEN) {
+                    this.probeAfterLongWake(ws);
+                    return;
+                }
+                if (this.status === "connected") return;
+                this.redialNow();
+                return;
+            }
+            case "foreground-probe":
+                this.backgrounded = false;
+                if (this.status === "connected") {
+                    void this.runHeartbeat();
+                    return;
+                }
+                // Waiting out a backoff: dial now. A handshake in flight is left to finish.
+                if (this.status === "reconnecting" && this.ws === null) {
+                    this.reconnectPolicy?.start();
+                    this.reconnectPolicy?.retryNow();
+                }
+                return;
+            case "network-changed":
+                this.redialNow();
+                return;
+        }
+    };
+
+    private attachLifecycle(): void {
+        if (this.unsubscribeLifecycle || !this.lifecycle) return;
+        this.unsubscribeLifecycle = this.lifecycle.subscribe(this.handleLifecycle);
+    }
+
+    private detachLifecycle(): void {
+        this.unsubscribeLifecycle?.();
+        this.unsubscribeLifecycle = null;
     }
 }
