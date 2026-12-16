@@ -6,7 +6,7 @@ Plan index: `../2026-12-11-mobile-companion.md`. Spec: `docs/superpowers/specs/2
 
 ## Next step
 
-**Stage 3: native mobile app — brainstorm and plan (owner approved 2026-12-16).** The owner tested the PWA (it works) and rejected it: the web companion interests them least. Run in a fresh thread: brainstorm scope with the owner (superpowers:brainstorming), then write a sectioned plan in a NEW folder `docs/superpowers/plans/2026-12-16-native-mobile-app/` (index + section files + handoff), review it with Sol until zero confirmed blockers/majors, and stop for owner approval before any code.
+**Stage 3 moved to `../2026-12-16-native-mobile-app/` (spec, plan, Sol review done 2026-12-16; awaiting owner approval). Continue from its `handoff.md`.** Historical brief follows. **Stage 3: native mobile app — brainstorm and plan (owner approved 2026-12-16).** The owner tested the PWA (it works) and rejected it: the web companion interests them least. Run in a fresh thread: brainstorm scope with the owner (superpowers:brainstorming), then write a sectioned plan in a NEW folder `docs/superpowers/plans/2026-12-16-native-mobile-app/` (index + section files + handoff), review it with Sol until zero confirmed blockers/majors, and stop for owner approval before any code.
 
 What the owner wants (verbatim intent):
 - A real native iPhone/iPad app with a **saved connection**: opening it away from the desk reconnects to their computer; never go home to rescan a QR code.
