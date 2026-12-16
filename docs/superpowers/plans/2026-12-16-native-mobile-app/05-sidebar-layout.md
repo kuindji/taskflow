@@ -138,6 +138,7 @@ These come from the desktop and the approved preview. Tests pin each one.
     - A disabled root whose **archived** subtask has a failed worktree gives `recovery.kind === "subtask-cleanup"`, no failed badge, and no subtask row.
     - A task created by a live `TASK_CREATED` event after a snapshot lands where `sortTasksByCreatedAtDesc` puts it, and so does a task that was just pinned.
     - `buildArchivedList` drops archived subtasks.
+    - After recovery for an archived subtask: with the reloaded archived list (the subtask's worktree now disabled), `recovery` is `null`.
     - A task with `{ behind: 3, additions: 12, deletions: 4 }` stats on branch `tsk-11` gives those numbers.
     - `aggregate` is `attention` if any pill is, then `working`, then `initializing`, else `idle`.
     - `sessionRowLabel` gives every case in **Rules**.
@@ -181,7 +182,7 @@ These come from the desktop and the approved preview. Tests pin each one.
     - The full branch (`Main checkout on <branch>` for projects) and `<n> behind main`.
     - One `SessionRow` per pill: dot, type, label, `sessionRowLabel`, chevron. Tapping a row pushes Session.
     - "No agents yet." when there are none. A `New session` button, which opens Section 6's sheet; until then a stub.
-    - When `recovery` is set, show "Worktree setup failed." with the error from `recovery.error` in `FONT_CODE` and a "Use the main checkout" button. It sends `TASK_DISABLE_FAILED_WORKTREE` with `recovery.rootTaskId`.
+    - When `recovery` is set, show "Worktree setup failed." with the error from `recovery.error` in `FONT_CODE` and a "Use the main checkout" button. It sends `TASK_DISABLE_FAILED_WORKTREE` with `recovery.rootTaskId`, upserts the returned task, then reloads archived tasks: when the failure belonged to an archived subtask, the backend rewrites that record on disk but broadcasts only active tasks, as the PWA's `WorkspaceScreen` (~line 181) handled. The button disables while the request runs, and a rejection shows inline.
     - **Archived data:** opening a task workspace (expand or select) calls the provider's `ensureArchivedLoaded()`. It runs `loadArchivedTasks(client)` once per connection, so `recovery` can see archived subtasks.
   - **`WorkspacePane`** (two panes):
     - `WorkspaceHeader`: title, then a branch chip with the git numbers.

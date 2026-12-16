@@ -93,7 +93,7 @@ export function showsFreeText(question: SdkUserInputQuestion): boolean;         
 export function sessionTurnKey(meta: SdkSessionMeta | undefined): string | null;    // running ? (activeTurnId ?? "running") : null
 
 // lib/composer-state.ts
-export type ComposerMode = "send" | "interrupt" | "interrupting" | "force-stop" | "stopping";
+export type ComposerMode = "none" | "interrupt" | "interrupting" | "force-stop" | "stopping"; // the stop control only; Send is separate
 export interface ComposerStopState { interruptedTurnKey: string | null; interruptedAt: number | null; forceSentTurnKey: string | null }
 export function composerMode(turnKey: string | null, stop: ComposerStopState, now: number): ComposerMode;
 // Stop state only counts for the turn it was made for: a new turnKey reads as "interrupt" again.
@@ -139,8 +139,9 @@ export function launchIdFor(request: LaunchRequest, lastFailed: { request: strin
     - `autoExpanded` follows desktop `SdkTimeline` (~line 325): a group is open while it runs, and closes once an assistant message follows it. That is, `(anyItemActive || (isTrailing && sessionWorking && !hasFollowingAssistant)) && !hasFollowingAssistant`.
   - Pending requests that aren't plan approvals with a plan item are appended in `createdAt` order, as `approval` or `question` rows.
   - Row ids are stable across renders: the item id, the group key or the request id.
-- **Composer** (keyed by `sessionTurnKey`, as the desktop's `SdkComposer` is):
-  - No turn → `send`.
+- **Composer.** Send is its own button, available during a turn too (the desktop's `SdkComposer` keeps it beside Interrupt, and the preview's field reads "Queue a message" while the agent works). It's enabled when the trimmed text isn't empty and no send is in flight. The draft is cleared only after `sendPrompt` resolves; a rejection keeps the text and shows the error under the field.
+- **Stop control** (keyed by `sessionTurnKey`, as the desktop's `SdkComposer` is):
+  - No turn → `none` (no stop button).
   - A turn that wasn't interrupted → `interrupt`.
   - Interrupted, and less than `FORCE_STOP_AFTER_MS` since → `interrupting`. From then on → `force-stop`, which calls `interrupt(…, true)`.
   - After force stop → `stopping` until the turn ends.
@@ -227,12 +228,15 @@ export function launchIdFor(request: LaunchRequest, lastFailed: { request: strin
     - `sessionErrorText(state)`: the store's error, or the failed turn's `snapshotMeta.error`, as desktop `SdkSessionView` (~line 334) shows it
     - "Reconnecting…" while the client reconnects
 - [ ] **Step 2: Build `Composer`.**
-  - A `TextInput` (multiline, 16 pt, grows to 6 lines), with the mode button on the right driven by `composerMode(sessionTurnKey(meta), stop, now)`. It re-renders once a second only while the mode is `interrupting`.
-  - Send calls `sendPrompt` and clears the draft with `clearDraftIfRevision`.
+  - A `TextInput` (multiline, 16 pt, grows to 6 lines; placeholder "Queue a message" during a turn), a Send button, and, beside it, the stop button driven by `composerMode(sessionTurnKey(meta), stop, now)`. It re-renders once a second only while the mode is `interrupting`.
+  - Send calls `sendPrompt`; on success it clears the draft with `clearDraftIfRevision`, on failure it keeps it and shows the error. Send disables while its RPC is pending.
+  - Verify on the simulator (Step 5): sending a follow-up during a running turn works while Interrupt stays visible.
   - Respect the keyboard with `KeyboardAvoidingView` (iPhone) and the bottom safe area.
   - The permission-mode chip sits above the field only when the agent has one.
 - [ ] **Step 3: Build the other views.**
-  - **`TranscriptView`:** while `shouldReloadTranscript`, a "Couldn't load this transcript." strip with "Try again", and the screen reloads it by itself on the next `transport.onReconnect` (the gated one). Then the feed read-only, with the bar "This session was interrupted." and "Resume" (`SESSION_RESUME`) and "Close" (`SESSION_CLOSE`, after a confirmation naming the session). After Resume the view moves to `starting`, then `chat`, on its own.
+  - **`TranscriptView`:** while `shouldReloadTranscript`, a "Couldn't load this transcript." strip with "Try again", and the screen reloads it by itself on the next `transport.onReconnect` (the gated one). Then the feed read-only, with the bar "This session was interrupted." and "Resume" (`SESSION_RESUME`) and "Close" (`SESSION_CLOSE`, after a confirmation naming the session). After Resume the view moves to `starting`, then `chat`, on its own, once the live session ref arrives.
+    - Resume shows only when the ref has a `nativeSessionId`, the desktop's `resumeAvailable` rule (`ui/src/stores/session-sync.ts` ~line 54). Otherwise the bar says "<label> stopped when the backend restarted and cannot be resumed." and offers only Close.
+    - While the Resume RPC runs, the button shows "Resuming…" and is disabled. A rejection shows its message inline and re-enables it.
   - **`StartingView`:** the dot, "Starting <agent>…", and nothing else.
   - **`CliSessionCard`:**
     - The heading "Running in a terminal on <machine label>".

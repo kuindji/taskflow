@@ -68,7 +68,7 @@ export function pendingKindOf(request: SdkPendingRequest): SdkPendingAttentionKi
   - Hash `normalizePairCode(code)` on both create and exchange.
   - Build the URL with `formatPairingLink`.
   - The 256-character cap applies to the raw input, before normalising.
-- [ ] **Step 4:** Run them. Expected: PASS. `grep -rn "/mobile/pair#" packages --include=*.ts --include=*.tsx | grep -v node_modules` prints nothing.
+- [ ] **Step 4:** Run them. Expected: PASS. `grep -rn "/mobile/pair#" packages/backend --include=*.ts` prints nothing. (The desktop fixtures still hold it until Task 5.)
 - [ ] **Step 5: Commit:** `feat(backend): 8-character pairing codes and a taskflow:// pairing link`.
 
 ### Task 3: Mobile allowlist and CLI status
@@ -94,6 +94,7 @@ export function pendingKindOf(request: SdkPendingRequest): SdkPendingAttentionKi
   - In `isSessionVisibleToMobileBroadcast`, add a PTY branch: `ptyManager.has(sessionId)`, an owner that is a task or project (not master), and the owner not being removed.
   - **Exit:** in the PTY `onExit` path, check eligibility with the owner still known and add the id to `exitingMobileEligibleSessionIds` before `SESSION_EXITED` is broadcast, as the SDK path does; remove it afterwards.
   - **Status:** give `TrayStateTracker` an optional `onStatusChange(sessionId, status)` that fires only on real transitions (activity → `working`, timeout → `attention`, and the `set*` methods). Session lifecycle forwards PTY transitions as `SESSION_STATUS { sessionId, status, mode: "cli" }` with the new broadcast option `{ audience: "mobile" }`, which `ws/server.ts` delivers only to mobile clients. The hook-driven status route keeps broadcasting to everyone, as today.
+  - **Publication catch-up:** output can arrive before the owner is published, when the filter still drops the transition. Right after the owner is published (where `initializing` is broadcast today, ~line 2416, which stays as is), also send mobile the tracker's current status for that session if it's `working` or `attention`. Test: PTY output before publication, then publication → mobile gets `working`; then the attention timeout → mobile gets `attention`.
   - In the pending-list handler, merge `trayStateTracker.getSessionStatus(id)` for live PTY sessions with such owners, mobile caller only. Drop `"idle"`. Pass a `getCliStatuses(): Record<string, SessionStatus>` dependency from `index.ts`, built by `sessionLifecycle` from live PTY owners, so the handler doesn't reach into the PTY manager.
 - [ ] **Step 4:** Run the tests. Expected: PASS.
 - [ ] **Step 5: Commit:** `feat(backend): mobile reads CLI session status and themes, loses git writes`.
@@ -130,6 +131,7 @@ The approved sidebar says "needs approval", "has a question" or "plan ready" for
 - [ ] **Step 4: Verify.**
   - The test passes.
   - `bun run typecheck` and `bun run lint` pass.
+  - `grep -rn "/mobile/pair#" packages --include=*.ts --include=*.tsx | grep -v node_modules` prints nothing.
 - [ ] **Step 5: Commit:** `feat(ui): mobile access shows the app link, code and host`.
 
 ## Done when

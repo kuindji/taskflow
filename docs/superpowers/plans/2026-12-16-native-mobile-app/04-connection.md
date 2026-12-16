@@ -137,6 +137,7 @@ export const UNREACHABLE_AFTER_MS = 8_000; // "reconnecting" this long becomes "
     - Each scope's `backendId` includes the machine id and generation: A, then B, then A again gives three different ids.
     - `pair()` started for A, then `switchTo(b)` before the exchange resolves: the late exchange result changes neither the saved list nor the state.
     - Two `save` calls whose fake writes resolve in reverse order leave the second list stored.
+  - **Try again keeps everything:** from `unreachable`, `retry()` doesn't call `resetStores`, `detach` or `createClient`; when the fake client reconnects, the gated `onReconnect` handlers run once, and the state returns to `connected` with the same `backendId`.
   - **Gated transport (M08):** after a reconnect whose `SYSTEM_INFO` is now incompatible, `scope.transport.sendRequest` rejects, `onReconnect` handlers registered on it are never called, and the state is `incompatible`. After a compatible reconnect, the handlers run once, after the handshake.
   - `init()` with a `lastUsedId` that names no saved machine → connects to the first saved machine, or `no-machines`.
   - `pair()`:
@@ -149,7 +150,7 @@ export const UNREACHABLE_AFTER_MS = 8_000; // "reconnecting" this long becomes "
     - An event the old fake client emits after `close()` doesn't reach the stores (the attached handler checks `isCurrent()`). Assert that the store's `applyEvent` spy isn't called.
   - `remove(id)` of the connected machine calls `logout()`, then `resetStores()`, then moves to the next machine or `no-machines`.
 - [ ] **Step 2:** Run it. Expected: FAIL.
-- [ ] **Step 3: Implement** `createConnectionController`. Keep exactly one live client. On switch, remove, revoke or retry, in this order: bump the generation, detach, `close()`, `resetStores()`, then create the next client. `retry()` on `unreachable` calls the client's retry (which replaces a stalled socket, Section 1) and restarts the unreachable timer.
+- [ ] **Step 3: Implement** `createConnectionController`. Keep exactly one live client. On switch, remove or revoke, in this order: bump the generation, detach, `close()`, `resetStores()`, then create the next client. `retry()` is different: it keeps the scope, client, stores and routes, calls the client's `retry()` (which replaces the socket within the same client, Section 1, so its reconnect path runs and the gated `onReconnect` resyncs mounted sessions), and restarts the unreachable timer.
 - [ ] **Step 4:** Run it. Expected: PASS.
 - [ ] **Step 5: Commit:** `feat(mobile): connection controller for one machine at a time`.
 
