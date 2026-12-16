@@ -6,11 +6,22 @@ Plan index: `../2026-12-11-mobile-companion.md`. Spec: `docs/superpowers/specs/2
 
 ## Next step
 
-**Owner gate: End of Section 10, deferred P2s done.** The owner had the branch pushed (2026-12-16) and asked for the two deferred final-review P2s; both are fixed and reviewed. Nothing else is queued. Do not chain further without asking.
+**Stage 3: native mobile app — brainstorm and plan (owner approved 2026-12-16).** The owner tested the PWA (it works) and rejected it: the web companion interests them least. Run in a fresh thread: brainstorm scope with the owner (superpowers:brainstorming), then write a sectioned plan in a NEW folder `docs/superpowers/plans/2026-12-16-native-mobile-app/` (index + section files + handoff), review it with Sol until zero confirmed blockers/majors, and stop for owner approval before any code.
 
-Open items for the owner:
-- Never exercised by hand: Section 10's Settings/Shift+Click flow, the interrupted-session transcript, and the mobile app itself on the iPhone (unit/integration tests and builds only). The owner has not yet opened the mobile app; it exists only on this branch (run a build of it, Settings -> Mobile Access -> Enable, Pair Mobile Device, scan the QR code).
-- Windows and Linux packaged Electron spawn/quit checks: dropped by the owner (2026-12-16), not needed.
+What the owner wants (verbatim intent):
+- A real native iPhone/iPad app with a **saved connection**: opening it away from the desk reconnects to their computer; never go home to rescan a QR code.
+- Take most code from **t3code** `apps/mobile` (Expo / React Native, MIT, `https://github.com/pingdotgg/t3code`; clone it fresh). T3's designs are fine; drop voice input and the model selector.
+- Keep what Taskflow has and T3 lacks: the **sidebar overview of projects, tasks, worktrees and their git state**, and seeing **which agents run where** (task/worktree).
+- Keep T3's cross-device flow: start a session on desktop, continue on iPhone, then iPad, then back on desktop, seeing and hearing the agent output on every device.
+
+Open questions for the brainstorm:
+- Connection and auth: the existing remote-projects feature (desktop/TUI, `docs/superpowers/specs/2026-08-24-taskflow-remote-projects-design.md`) connects over an **SSH tunnel** and needs no pairing code (the SSH key is the credential). The PWA could not do SSH, so Stage 1 built Tailscale HTTPS + pairing. A native app can choose: SSH (t3code has `packages/ssh`; key in Keychain) vs Tailscale + one-time pairing with the token in Keychain, or both.
+- What to reuse from Stages 1–2 (backend SDK sessions, session protocol, transcripts, launchId) vs adapt t3code's client protocol; whether `packages/mobile` (PWA) stays or is removed.
+- iPad layout, phone sidebar shape, notifications, git actions scope.
+
+Open items carried over:
+- Tailscale first-enable shows a hard "probe-failed" error while it retries every 30 s (likely first HTTPS certificate issuance taking longer than the ~17 s probe). Proposed fix: longer first probe + a "preparing certificate, retrying" state. Owner has not decided.
+- Windows and Linux packaged checks: dropped by the owner.
 
 ## Status
 
