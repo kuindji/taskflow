@@ -1,0 +1,9 @@
+The SDK default changes how saved desktop actions run and breaks Antigravity launches configured for Remote Control. Focused UI, mobile, and Claude reconciliation tests passed; backend integration tests could not start because the read-only sandbox blocked temporary-directory creation.
+
+Full review comments:
+
+- [P2] Keep saved desktop actions in CLI mode — /Users/kuindji/Projects/taskflow/.worktrees/mobile-companion-app-plan/packages/backend/src/handlers/session.ts:94-95
+  With Default Session Mode set to SDK, running a saved agent action from either `Workspace.handleRunAction` or `useRunMenu.onRunAction` now starts an SDK session because neither caller supplies `mode`. This changes existing action behavior: an OpenCode action with a custom slash-command prompt passed through to the CLI before, but the ACP driver rejects that prompt. Pass `mode: "cli"` from the saved-action launch paths, as required by the [section 10 action contract](docs/superpowers/plans/2026-12-11-mobile-companion/10-cli-sdk-mode-setting-and-shift-click.md#L28).
+
+- [P2] Keep Antigravity Remote Control launches in CLI mode — /Users/kuindji/Projects/taskflow/.worktrees/mobile-companion-app-plan/packages/backend/src/services/session-lifecycle.ts:1096-1101
+  When the machine defaults to SDK and Antigravity Remote Control is enabled, clicking Antigravity without a mode override selects SDK. The CLI guard only checks `opts.remoteControl`, but Antigravity gets Remote Control from its merged agent options; `AcpDriver.start` rejects those options, so a launch that previously passed `--remote-control` to the CLI now fails. Resolve the omitted mode using Antigravity's effective Remote Control option and fall back to CLI, consistent with the [section 10 mode rules](docs/superpowers/plans/2026-12-11-mobile-companion/10-cli-sdk-mode-setting-and-shift-click.md#L14-L16).

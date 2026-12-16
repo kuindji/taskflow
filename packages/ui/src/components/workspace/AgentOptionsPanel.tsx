@@ -184,7 +184,10 @@ function AgentOptionsPanel({
     const [account, setAccount] = useState<string>(defaultAccount);
     const [sessionMode, setSessionMode] = useState<SessionMode | "default">("default");
     const sessionModeShown = showSessionMode && !headless && supportsSdkMode(agentType);
-    const machineSessionMode = settings?.general.defaultSessionMode ?? "cli";
+    // Read only when shown: saved-options editors may hold partial settings.
+    const machineSessionMode = sessionModeShown
+        ? (settings?.general.defaultSessionMode ?? "cli")
+        : "cli";
 
     const isFirstRender = useRef(true);
     const onChangeRef = useRef(onChange);

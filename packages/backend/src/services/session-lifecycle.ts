@@ -1094,13 +1094,22 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
         }
 
         if (
-            opts.useDefaultSessionMode &&
-            settings?.general.defaultSessionMode === "sdk" &&
-            supportsSdkMode(opts.type)
+            !opts.useDefaultSessionMode ||
+            !settings ||
+            settings.general.defaultSessionMode !== "sdk" ||
+            !supportsSdkMode(opts.type)
         ) {
-            return "sdk";
+            return "cli";
         }
-        return "cli";
+        // Antigravity Remote Control exists only in the CLI; ACP rejects it.
+        const effectiveOptions = mergeAgentOptions(
+            settingsToAgentOptions(opts.type, settings),
+            opts.agentOptions,
+        );
+        if (effectiveOptions.type === "antigravity" && effectiveOptions.remoteControl) {
+            return "cli";
+        }
+        return "sdk";
     }
 
     async function createSessionWithMeta(

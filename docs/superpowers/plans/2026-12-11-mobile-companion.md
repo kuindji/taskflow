@@ -31,6 +31,7 @@
 |---|---|---|---|---|
 | 9 | Desktop full SDK session renderer (`SdkSessionPane`) | [09-desktop-sdk-renderer.md](2026-12-11-mobile-companion/09-desktop-sdk-renderer.md) | 5, 7, 8 | Desktop replaces placeholder pane with `@taskflow/session-ui` over `connection-registry.ts`, `openFileInApp` links, `ChangesPane` file selection, theme alignment |
 | 10 | Default CLI/SDK mode setting & Shift+Click mode option | [10-cli-sdk-mode-setting-and-shift-click.md](2026-12-11-mobile-companion/10-cli-sdk-mode-setting-and-shift-click.md) | 9 | `general.defaultSessionMode` in Settings -> Defaults, Session Mode picker in Shift+Click dialog, optimistic tab uses response `mode`, full monorepo verify & final review |
+| 10a | Read-only transcript for interrupted SDK sessions (owner-approved fix) | [10a-interrupted-session-transcript.md](2026-12-11-mobile-companion/10a-interrupted-session-transcript.md) | 9 | `MSG.SDK_SESSION_TRANSCRIPT` + history/detail fallback for non-live sessions, rendered under the Resume/Close banner on desktop and mobile |
 
 **Order:** `1 -> 2 -> 3 -> 4 -> 5 -> 6 -> 7 -> 8 Task 0 [Mobile UI preview owner gate] -> 8 Tasks 1–4 [Stage 1 iPhone owner gate] -> 9 -> 10`.
 

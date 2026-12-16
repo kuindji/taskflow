@@ -75,6 +75,22 @@ describe("default session mode resolution", () => {
         );
     });
 
+    test("Antigravity with Remote Control stays CLI under an SDK default", async () => {
+        await h.settingsStore.update({ general: { defaultSessionMode: "sdk" } });
+        await h.settingsStore.update({ antigravity: { remoteControl: true } });
+        expect((await createViaWs({ type: "antigravity" })).mode).toBe("cli");
+        await h.settingsStore.update({ antigravity: { remoteControl: false } });
+        expect(
+            (
+                await createViaWs({
+                    type: "antigravity",
+                    agentOptions: { type: "antigravity", remoteControl: true },
+                })
+            ).mode,
+        ).toBe("cli");
+        expect((await createViaWs({ type: "antigravity" })).mode).toBe("sdk");
+    });
+
     test("internal callers without a WS request stay CLI under an SDK default", async () => {
         await h.settingsStore.update({ general: { defaultSessionMode: "sdk" } });
         const sessionId = await h.lifecycle.createSession({ owner: { taskId }, type: "claude" });

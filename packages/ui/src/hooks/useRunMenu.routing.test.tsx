@@ -139,3 +139,24 @@ test("a native menu's data carries the scripts on its first opening", async () =
 
     await act(async () => nativeRoot.unmount());
 });
+
+test("saved actions and agent commands always launch in CLI mode", async () => {
+    const sessionCreates = () =>
+        b.received.filter((r) => r.type === MSG.SESSION_CREATE).map((r) => r.payload);
+    const before = sessionCreates().length;
+    await act(async () =>
+        menu?.callbacks.onRunAction({
+            id: "act-1",
+            name: "Review",
+            prompt: "/review",
+            sessionType: "opencode",
+            createdAt: "2026-12-16T00:00:00.000Z",
+            updatedAt: "2026-12-16T00:00:00.000Z",
+        }),
+    );
+    await act(async () => menu?.callbacks.onRunAgentCommand({ name: "deploy", source: "project" }));
+    await act(() => until(() => sessionCreates().length >= before + 2));
+
+    const launched = sessionCreates().slice(before);
+    expect(launched.map((p) => (p as { mode?: string }).mode)).toEqual(["cli", "cli"]);
+});

@@ -204,7 +204,18 @@ function useRunMenu({
             navigate(true);
             void useSessionStore
                 .getState()
-                .createSession(owner, "claude", cmd.name, `/${cmd.name}`);
+                .createSession(
+                    owner,
+                    "claude",
+                    cmd.name,
+                    `/${cmd.name}`,
+                    undefined,
+                    undefined,
+                    undefined,
+                    undefined,
+                    undefined,
+                    "cli",
+                );
         },
         [navigate, owner],
     );
@@ -230,6 +241,11 @@ function useRunMenu({
                         action.prompt,
                         undefined,
                         action.agentOptions,
+                        undefined,
+                        undefined,
+                        undefined,
+                        // Saved actions are CLI flag configs; the SDK default never applies.
+                        "cli",
                     );
             }
         },

@@ -164,6 +164,12 @@ export async function createSdkSessionHarness(prefix: string) {
         trayStateTracker: tray,
         sessionQueue: queue,
         isMobileSessionActive: (id) => activeMobileSessions.has(id),
+        // CLI launches never touch the real agent homes under $HOME.
+        nativeSessionDiscovery: {
+            acquire: async () => async () => {},
+            capture: async () => new Set<string>(),
+            discover: async () => null,
+        },
     });
     const sdkManager = new SdkSessionManager({
         taskStore: store,

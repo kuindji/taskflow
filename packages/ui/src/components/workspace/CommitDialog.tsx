@@ -323,6 +323,10 @@ export function CommitDialogBody({
                     prompt,
                     undefined,
                     commitAction.sessionType ? commitAction.agentOptions : undefined,
+                    undefined,
+                    undefined,
+                    undefined,
+                    "cli",
                 );
                 handleOpenChange(false);
                 return;
