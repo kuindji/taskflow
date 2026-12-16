@@ -231,6 +231,8 @@ export interface SessionStatusEvent {
     sessionId: string;
     status: SessionStatus;
     mode?: SessionMode;
+    /** Set when the backend derived the status from terminal output rather than an agent hook. */
+    source?: "activity";
 }
 
 export interface SessionExitedEvent {

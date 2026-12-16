@@ -91,6 +91,7 @@ test("archiving a task with a live shell session deletes the session's log", asy
             registerSession: noop,
             markSessionActivity: noop,
             clearSession: noop,
+            onStatusChange: () => noop,
         } as unknown as TrayStateTracker,
     });
 

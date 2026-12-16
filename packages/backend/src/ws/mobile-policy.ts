@@ -37,16 +37,8 @@ const MOBILE_ALLOWED_READ_WS_TYPES = new Set<string>([
     MSG.KIMI_MODELS,
     MSG.ANTIGRAVITY_MODELS,
     MSG.SDK_PENDING_REQUESTS_LIST,
+    MSG.THEMES_LIST,
     MSG.GIT_STATUS,
-    MSG.GIT_DIFF_FILE,
-    MSG.GIT_DIFF_FILE_CONTENT,
-]);
-
-const MOBILE_ALLOWED_GIT_WRITE_WS_TYPES = new Set<string>([
-    MSG.GIT_STAGE,
-    MSG.GIT_UNSTAGE,
-    MSG.GIT_COMMIT,
-    MSG.GIT_PUSH,
 ]);
 
 const MOBILE_SCOPED_SESSION_WS_TYPES = new Set<string>([
@@ -130,7 +122,7 @@ export function createMobileWsGuard(
             throw new MobileAccessUnavailableError();
         }
 
-        if (MOBILE_ALLOWED_READ_WS_TYPES.has(type) || MOBILE_ALLOWED_GIT_WRITE_WS_TYPES.has(type)) {
+        if (MOBILE_ALLOWED_READ_WS_TYPES.has(type)) {
             return;
         }
 

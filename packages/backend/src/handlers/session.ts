@@ -314,9 +314,13 @@ export function registerSessionHandlers(deps: SessionHandlerDeps): void {
     router.register(MSG.SDK_PENDING_REQUESTS_LIST, async (_payload, ctx) => {
         const sdkManager = requireSdkManager();
         const principal = ctx.principal ?? "local";
+        const statuses = sdkManager.getGlobalSessionStatuses(principal);
+        if (principal === "mobile") {
+            Object.assign(statuses, sessionLifecycle.getCliStatuses());
+        }
         return {
             counts: sdkManager.getPendingRequestCounts(principal),
-            statuses: sdkManager.getGlobalSessionStatuses(principal),
+            statuses,
         };
     });
 }

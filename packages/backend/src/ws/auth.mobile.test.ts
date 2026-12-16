@@ -9,8 +9,10 @@ import {
     WS_CLOSE_SERVICE_RESTART,
     WS_CLOSE_UNAUTHORIZED,
     type Project,
+    type SdkPendingRequestsListResponse,
     type SessionCreateResponse,
     type SessionRef,
+    type SessionStatusEvent,
     type Task,
     type WsEvent,
     type WsResponse,
@@ -71,10 +73,28 @@ const MAGIC_DNS = "mac.tail9999.ts.net";
 const IDENTITY = { instanceId: config.instanceId, backendUid: "uid-mobile-test-0123456789abcdef" };
 
 class FakePtyManager {
-    private sessions = new Map<string, { onExit: (code: number) => void }>();
-    spawn(opts: { id: string; onExit: (code: number) => void }): string {
+    private sessions = new Map<
+        string,
+        { onData: (data: string, sequence: number) => void; onExit: (code: number) => void }
+    >();
+    private sequence = 0;
+    /** Output a spawned session prints right away, before the lifecycle publishes its owner. */
+    outputOnSpawn: string | null = null;
+    spawn(opts: {
+        id: string;
+        onData: (data: string, sequence: number) => void;
+        onExit: (code: number) => void;
+    }): string {
         this.sessions.set(opts.id, opts);
+        if (this.outputOnSpawn !== null) {
+            const data = this.outputOnSpawn;
+            queueMicrotask(() => this.emit(opts.id, data));
+        }
         return opts.id;
+    }
+    emit(id: string, data: string): void {
+        this.sequence += 1;
+        this.sessions.get(id)?.onData(data, this.sequence);
     }
     write(): void {}
     resize(): void {}
@@ -176,6 +196,7 @@ interface TestHarness {
     mobileAuth: MobileAuthService;
     sdkManager: SdkSessionManager;
     lifecycle: ReturnType<typeof createSessionLifecycle>;
+    ptyManager: FakePtyManager;
     driver: FakeSdkDriver;
     router: Router;
     server: ReturnType<typeof createServer>;
@@ -205,6 +226,7 @@ interface TestHarness {
 
 async function createHarness(opts?: {
     servePort?: number;
+    activityTimeoutMs?: number;
     devMobileLoopbackEnabled?: boolean;
 }): Promise<TestHarness> {
     const tempDir = await realpath(await mkdtemp(join(tmpdir(), "taskflow-mobile-e2e-")));
@@ -228,7 +250,7 @@ async function createHarness(opts?: {
 
     const settingsStore = new SettingsStore(join(tempDir, "settings.json"));
     const ptyManager = new FakePtyManager();
-    const tray = new TrayStateTracker({ activityTimeoutMs: 20 });
+    const tray = new TrayStateTracker({ activityTimeoutMs: opts?.activityTimeoutMs ?? 20 });
     const queue = new KeyedQueue();
     const driver = new FakeSdkDriver();
 
@@ -537,6 +559,7 @@ async function createHarness(opts?: {
         mobileAuth,
         sdkManager,
         lifecycle,
+        ptyManager,
         driver,
         router,
         server,
@@ -1932,5 +1955,196 @@ describe("Revocation regression suite (queued control, pre-mint, post-mint/pre-l
         expect((await postLog(tok3, s3.sessionId)).status).toBe(201);
         await h.mobileAuth.revokeDevice(p3.mobileSessionId);
         expect((await postLog(tok3, s3.sessionId)).status).toBe(401);
+    });
+});
+
+describe("Mobile sees CLI session status, read-only", () => {
+    let h: TestHarness | null = null;
+
+    afterEach(async () => {
+        if (h) {
+            await h.cleanup();
+            h = null;
+        }
+    });
+
+    async function until(check: () => boolean, timeoutMs = 2000): Promise<void> {
+        const deadline = Date.now() + timeoutMs;
+        while (!check()) {
+            if (Date.now() > deadline) throw new Error("condition not met in time");
+            await Bun.sleep(5);
+        }
+    }
+
+    function cliStatuses(events: WsEvent[], sessionId: string) {
+        return events
+            .filter((e) => e.type === MSG.SESSION_STATUS)
+            .map((e) => e.payload as SessionStatusEvent)
+            .filter((p) => p.sessionId === sessionId);
+    }
+
+    async function startCli(
+        local: { request: <T>(type: string, payload?: unknown) => Promise<T> },
+        owner: { taskId: string } | { master: true },
+    ): Promise<string> {
+        const created = await local.request<SessionCreateResponse>(MSG.SESSION_CREATE, {
+            ...owner,
+            type: "claude",
+            mode: "cli",
+        });
+        return created.sessionId;
+    }
+
+    test("a task CLI session is visible to the mobile broadcast filter; master is not", async () => {
+        h = await createHarness({ servePort: 443 });
+        const local = await h.openLocalWs();
+        const task = await h.store.createTask({
+            projectId: h.projectId,
+            title: "CLI",
+            description: "d",
+        });
+        const taskCli = await startCli(local, { taskId: task.id });
+        const masterCli = await startCli(local, { master: true });
+        expect(h.lifecycle.isSessionVisibleToMobileBroadcast(taskCli)).toBe(true);
+        expect(h.lifecycle.isSessionVisibleToMobileBroadcast(masterCli)).toBe(false);
+        // Visibility is not eligibility: mobile still cannot control CLI sessions.
+        expect(await h.lifecycle.isSessionMobileEligible(taskCli)).toBe(false);
+    });
+
+    test("a CLI session whose task is being removed is not visible", async () => {
+        h = await createHarness({ servePort: 443 });
+        const local = await h.openLocalWs();
+        const task = await h.store.createTask({
+            projectId: h.projectId,
+            title: "Gone",
+            description: "d",
+        });
+        const cli = await startCli(local, { taskId: task.id });
+        let visibleDuringRemoval: boolean | null = null;
+        await h.lifecycle.withTaskCascadeRemoval(task.id, async () => undefined, {
+            beforeLocks: async () => {
+                visibleDuringRemoval = h?.lifecycle.isSessionVisibleToMobileBroadcast(cli) ?? null;
+            },
+        });
+        expect(visibleDuringRemoval === false).toBe(true);
+    });
+
+    test("PTY output, the attention timeout and the exit reach mobile only; local sees no activity status", async () => {
+        h = await createHarness({ servePort: 443 });
+        const { token } = await h.pairDevice("iPhone");
+        const mobile = await h.openMobileWs(token);
+        const local = await h.openLocalWs();
+        const task = await h.store.createTask({
+            projectId: h.projectId,
+            title: "CLI",
+            description: "d",
+        });
+        const cli = await startCli(local, { taskId: task.id });
+        await Bun.sleep(30);
+        mobile.events.length = 0;
+        local.events.length = 0;
+
+        h.ptyManager.emit(cli, "thinking...");
+        await until(() => cliStatuses(mobile.events, cli).some((p) => p.status === "working"));
+        const working = cliStatuses(mobile.events, cli).find((p) => p.status === "working");
+        expect(working).toEqual({
+            sessionId: cli,
+            status: "working",
+            mode: "cli",
+            source: "activity",
+        });
+        await until(() => cliStatuses(mobile.events, cli).some((p) => p.status === "attention"));
+        await Bun.sleep(30);
+        expect(cliStatuses(local.events, cli)).toEqual([]);
+
+        mobile.events.length = 0;
+        h.ptyManager.close(cli);
+        await until(() =>
+            mobile.events.some(
+                (e) =>
+                    e.type === MSG.SESSION_EXITED &&
+                    (e.payload as { sessionId: string }).sessionId === cli,
+            ),
+        );
+    });
+
+    test("output before the owner is published is caught up once it is", async () => {
+        h = await createHarness({ servePort: 443, activityTimeoutMs: 300 });
+        const { token } = await h.pairDevice("iPhone");
+        const mobile = await h.openMobileWs(token);
+        const local = await h.openLocalWs();
+        const task = await h.store.createTask({
+            projectId: h.projectId,
+            title: "CLI",
+            description: "d",
+        });
+        h.ptyManager.outputOnSpawn = "booting";
+        const cli = await startCli(local, { taskId: task.id });
+        await until(() => cliStatuses(mobile.events, cli).some((p) => p.status === "working"));
+        expect(cliStatuses(mobile.events, cli).find((p) => p.status === "working")?.source).toBe(
+            "activity",
+        );
+        await until(() => cliStatuses(mobile.events, cli).some((p) => p.status === "attention"));
+    });
+
+    test("the pending list gives mobile working or attention CLI sessions, not idle ones", async () => {
+        h = await createHarness({ servePort: 443 });
+        const { token } = await h.pairDevice("iPhone");
+        const mobile = await h.openMobileWs(token);
+        const local = await h.openLocalWs();
+        const task = await h.store.createTask({
+            projectId: h.projectId,
+            title: "CLI",
+            description: "d",
+        });
+        const idle = await startCli(local, { taskId: task.id });
+        const waiting = await startCli(local, { taskId: task.id });
+        const master = await startCli(local, { master: true });
+
+        const hook = await fetch(`http://127.0.0.1:${h.port}/api/sessions/${waiting}/status`, {
+            method: "POST",
+            headers: {
+                Authorization: `Bearer ${MASTER_TOKEN}`,
+                "Content-Type": "application/json",
+            },
+            body: JSON.stringify({ status: "attention" }),
+        });
+        expect(hook.status).toBe(200);
+        // The hook-driven route broadcasts to everyone, without the activity marker.
+        await until(() =>
+            cliStatuses(mobile.events, waiting).some((p) => p.status === "attention"),
+        );
+        expect(cliStatuses(mobile.events, waiting).at(-1)?.source).toBeUndefined();
+
+        const asMobile = await mobile.request<SdkPendingRequestsListResponse>(
+            MSG.SDK_PENDING_REQUESTS_LIST,
+        );
+        expect(asMobile.statuses?.[waiting]).toBe("attention");
+        expect(asMobile.statuses?.[idle]).toBeUndefined();
+        expect(asMobile.statuses?.[master]).toBeUndefined();
+
+        const asLocal = await local.request<SdkPendingRequestsListResponse>(
+            MSG.SDK_PENDING_REQUESTS_LIST,
+        );
+        expect(asLocal.statuses?.[waiting]).toBeUndefined();
+    });
+
+    test("mobile still cannot resume, close or prompt a CLI session", async () => {
+        h = await createHarness({ servePort: 443 });
+        const { token } = await h.pairDevice("iPhone");
+        const mobile = await h.openMobileWs(token);
+        const local = await h.openLocalWs();
+        const task = await h.store.createTask({
+            projectId: h.projectId,
+            title: "CLI",
+            description: "d",
+        });
+        const cli = await startCli(local, { taskId: task.id });
+        for (const type of [MSG.SESSION_RESUME, MSG.SESSION_CLOSE, MSG.SDK_SESSION_PROMPT]) {
+            await expectRejects(
+                mobile.request(type, { sessionId: cli, text: "x" }),
+                /not accessible from mobile/i,
+            );
+        }
     });
 });

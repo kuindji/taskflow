@@ -14,10 +14,14 @@ interface TrayStateTrackerOptions {
 
 const DEFAULT_ACTIVITY_TIMEOUT_MS = 3000;
 
+/** Called when output activity (or its inactivity timeout) changes a session's status. */
+type StatusChangeListener = (sessionId: string, status: "working" | "attention") => void;
+
 export class TrayStateTracker {
     private readonly activityTimeoutMs: number;
     private readonly sessions = new Map<string, TraySessionState>();
     private readonly activityTimers = new Map<string, TimerHandle>();
+    private readonly statusListeners = new Set<StatusChangeListener>();
 
     constructor(options: TrayStateTrackerOptions = {}) {
         this.activityTimeoutMs = options.activityTimeoutMs ?? DEFAULT_ACTIVITY_TIMEOUT_MS;
@@ -36,11 +40,25 @@ export class TrayStateTracker {
         });
     }
 
+    /**
+     * Subscribes to the transitions the tracker derives itself: output activity to
+     * `working`, and the inactivity timeout to `attention`. Explicit `set*` calls come
+     * from callers that broadcast the change themselves, so they are not reported.
+     */
+    onStatusChange(listener: StatusChangeListener): () => void {
+        this.statusListeners.add(listener);
+        return () => {
+            this.statusListeners.delete(listener);
+        };
+    }
+
     markSessionActivity(sessionId: string): void {
         const session = this.sessions.get(sessionId);
         if (!session?.supportsActivity) return;
+        const changed = session.status !== "working";
         session.status = "working";
         this.scheduleAttentionTimeout(sessionId);
+        if (changed) this.notifyStatusChange(sessionId, "working");
     }
 
     setSessionStatus(sessionId: string, status: SessionStatus): void {
@@ -89,9 +107,15 @@ export class TrayStateTracker {
                 this.activityTimers.delete(sessionId);
                 const session = this.sessions.get(sessionId);
                 if (!session) return;
+                const changed = session.status !== "attention";
                 session.status = "attention";
+                if (changed) this.notifyStatusChange(sessionId, "attention");
             }, this.activityTimeoutMs),
         );
+    }
+
+    private notifyStatusChange(sessionId: string, status: "working" | "attention"): void {
+        for (const listener of this.statusListeners) listener(sessionId, status);
     }
 
     private clearActivityTimer(sessionId: string): void {

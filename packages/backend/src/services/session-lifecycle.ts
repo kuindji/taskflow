@@ -16,8 +16,10 @@ import type {
     SessionMode,
     SessionOwnerRef,
     SessionRef,
+    SessionStatus,
     WsEvent,
 } from "@taskflow/shared";
+import type { BroadcastOptions } from "../ws/terminal-broadcaster";
 import type { PtyManager } from "./pty-manager";
 import type { TaskStore } from "./task-store";
 import type { SettingsStore } from "./settings-store";
@@ -148,7 +150,7 @@ interface SessionLifecycleDeps {
     sdkSessionManager?: SdkSessionManager;
     taskStore: TaskStore;
     settingsStore: SettingsStore;
-    broadcast: (event: WsEvent, opts?: { dropOnBackpressure?: boolean }) => void;
+    broadcast: (event: WsEvent, opts?: BroadcastOptions) => void;
     getPort: () => number;
     detectedEditors: import("@taskflow/shared").EditorInfo[];
     trayStateTracker: TrayStateTracker;
@@ -1655,9 +1657,7 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
                                 if (launch.published && !opts.internal) {
                                     const exitingOwner = ownerNow();
                                     const mobileVisible =
-                                        !exitingOwner.master &&
-                                        Boolean(exitingOwner.taskId || exitingOwner.projectId) &&
-                                        !isOwnerRemoving(ownerKey(exitingOwner));
+                                        isOwnerVisibleToMobileBroadcast(exitingOwner);
                                     trayStateTracker.clearSession(sessionId);
                                     if (mobileVisible) {
                                         exitingMobileEligibleSessionIds.add(sessionId);
@@ -2233,6 +2233,11 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
                             }
                             return;
                         }
+                        // Read the owner before the queued cleanup below drops it.
+                        const mobileVisible =
+                            !opts.internal &&
+                            cliPublished &&
+                            isOwnerVisibleToMobileBroadcast(ownerNow());
                         void sessionQueue
                             .run(sessionId, async () => {
                                 const owner = ownerNow();
@@ -2247,11 +2252,20 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
                                 );
                             });
                         if (!opts.internal) {
+                            // The PTY manager already forgot this session, so mobile
+                            // visibility came from the owner, as in the SDK path.
                             trayStateTracker.clearSession(sessionId);
-                            broadcast({
-                                type: MSG.SESSION_EXITED,
-                                payload: { sessionId, exitCode },
-                            });
+                            if (mobileVisible) {
+                                exitingMobileEligibleSessionIds.add(sessionId);
+                            }
+                            try {
+                                broadcast({
+                                    type: MSG.SESSION_EXITED,
+                                    payload: { sessionId, exitCode },
+                                });
+                            } finally {
+                                exitingMobileEligibleSessionIds.delete(sessionId);
+                            }
                         }
                         onSessionExited?.(sessionId, exitCode);
                     },
@@ -2418,6 +2432,13 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
                                     type: MSG.SESSION_STATUS,
                                     payload: { sessionId, status: "initializing" },
                                 });
+                            }
+                            // Output can arrive before the owner is published, while the mobile
+                            // filter still drops the tracker's transition. Tell mobile where
+                            // the tracker stands now.
+                            const publishedStatus = trayStateTracker.getSessionStatus(sessionId);
+                            if (publishedStatus !== "idle") {
+                                broadcastActivityStatus(sessionId, publishedStatus);
                             }
                         });
                     });
@@ -2587,14 +2608,45 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
         });
     }
 
-    function isSessionVisibleToMobileBroadcast(sessionId: string): boolean {
-        if (exitingMobileEligibleSessionIds.has(sessionId)) return true;
-        if (!publishedLiveGenerations.has(sessionId)) return false;
-        const owner = currentOwnerOf(sessionId);
+    /** A task or project owner that is not being removed; master sessions never qualify. */
+    function isOwnerVisibleToMobileBroadcast(owner: SessionOwner | undefined): boolean {
         if (!owner || owner.master) return false;
         if (!owner.taskId && !owner.projectId) return false;
-        if (isOwnerRemoving(ownerKey(owner))) return false;
-        return Boolean(sdkSessionManager?.has(sessionId));
+        return !isOwnerRemoving(ownerKey(owner));
+    }
+
+    function isSessionVisibleToMobileBroadcast(sessionId: string): boolean {
+        if (exitingMobileEligibleSessionIds.has(sessionId)) return true;
+        const owner = currentOwnerOf(sessionId);
+        if (ptyManager.has(sessionId)) {
+            // CLI sessions are read-only for mobile: status only (`isSessionMobileEligible`
+            // still refuses them), once their owner is published.
+            return isOwnerVisibleToMobileBroadcast(owner);
+        }
+        if (!publishedLiveGenerations.has(sessionId)) return false;
+        return isOwnerVisibleToMobileBroadcast(owner) && Boolean(sdkSessionManager?.has(sessionId));
+    }
+
+    /** Live CLI sessions mobile may see, with the tracker's non-idle status. */
+    function getCliStatuses(): Record<string, SessionStatus> {
+        const statuses: Record<string, SessionStatus> = {};
+        for (const sessionId of ptyManager.list()) {
+            if (!isSessionVisibleToMobileBroadcast(sessionId)) continue;
+            const status = trayStateTracker.getSessionStatus(sessionId);
+            if (status !== "idle") statuses[sessionId] = status;
+        }
+        return statuses;
+    }
+
+    function broadcastActivityStatus(sessionId: string, status: "working" | "attention"): void {
+        if (!ptyManager.has(sessionId) || !isSessionVisibleToMobileBroadcast(sessionId)) return;
+        broadcast(
+            {
+                type: MSG.SESSION_STATUS,
+                payload: { sessionId, status, mode: "cli", source: "activity" },
+            },
+            { audience: "mobile" },
+        );
     }
 
     /**
@@ -3308,6 +3360,8 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
         return task ? { taskId: task.id, projectId: task.projectId } : { taskId: owner.taskId };
     }
 
+    trayStateTracker.onStatusChange(broadcastActivityStatus);
+
     return {
         createSession,
         createSessionWithMeta,
@@ -3330,6 +3384,7 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
         isSessionMobileEligible,
         loadSdkTranscript,
         isSessionVisibleToMobileBroadcast,
+        getCliStatuses,
         unresolvedStartupTeardownCount: () => failedStartupTeardowns.size,
         recheckUnresolvedStartupTeardowns,
         isShutdownSignaling,

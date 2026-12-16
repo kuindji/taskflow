@@ -2,6 +2,8 @@ import { MSG, type TerminalOutputEvent, type WsEvent } from "@taskflow/shared";
 
 export interface BroadcastOptions {
     dropOnBackpressure?: boolean;
+    /** Deliver only to this kind of client; the default is everyone the usual filters allow. */
+    audience?: "mobile";
 }
 
 const BACKPRESSURE_THRESHOLD = 1_048_576;
@@ -13,7 +15,7 @@ export function createTerminalBroadcaster<
     },
 >(
     clients: Iterable<T>,
-    shouldDeliver?: (client: T, event: WsEvent) => boolean,
+    shouldDeliver?: (client: T, event: WsEvent, opts?: BroadcastOptions) => boolean,
 ): {
     broadcast(event: WsEvent, opts?: BroadcastOptions): void;
     drain(client: T): void;
@@ -25,7 +27,7 @@ export function createTerminalBroadcaster<
         broadcast(event, opts) {
             let data: string | null = null;
             for (const client of clients) {
-                if (shouldDeliver && !shouldDeliver(client, event)) {
+                if (shouldDeliver && !shouldDeliver(client, event, opts)) {
                     continue;
                 }
                 if (
