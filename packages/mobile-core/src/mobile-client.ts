@@ -219,9 +219,10 @@ export class MobileClient implements SdkTransport {
 
     sendRequest<TRes>(type: string, payload: unknown): Promise<TRes> {
         const ws = this.ws;
-        // During the long-wake probe the socket is still the live one: requests go out on it and
-        // fail with "connection lost" if the probe retires it.
-        const usable = this.status === "connected" || (ws !== null && this.wakeProbe?.ws === ws);
+        // While a long wake is being probed (or its probe was dropped by a background) the open
+        // socket is still the live one: requests go out on it and fail with "connection lost"
+        // if it is retired. While reconnecting without an open socket there is nothing to use.
+        const usable = this.status === "connected" || this.status === "reconnecting";
         if (!ws || ws.readyState !== WS_OPEN || !usable) {
             return Promise.reject(new Error("Not connected to Taskflow"));
         }
@@ -710,6 +711,7 @@ export class MobileClient implements SdkTransport {
                 const ws = this.ws;
                 // An open socket whose wake probe was dropped by a background: probe it again.
                 if (ws && this.settleCurrentAttempt === null && ws.readyState === WS_OPEN) {
+                    this.resetBackoff();
                     this.probeAfterLongWake(ws);
                     return;
                 }

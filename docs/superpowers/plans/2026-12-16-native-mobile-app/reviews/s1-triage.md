@@ -31,3 +31,10 @@ Base `8569cecd`. Reviewer: `gpt-6.2-sol` (`codex exec review`).
 |---|---|---|---|
 | 1 | [P2] `foreground-probe` on an open socket keeps the retry counter from earlier failures (the policy only resets after 60 s stable), so a later drop waits 30 s. | Confirmed | Test `foreground-probe on an open socket resets the backoff from earlier failures` failed. Fix: `resetBackoff()` swaps in a fresh policy (marked connected) without touching the socket. |
 | 2 | [P2] Backgrounding during an unanswered wake probe leaves its 3 s deadline armed; the next long wake sends no probe and the old deadline closes the socket. | Confirmed | Test `backgrounding during the wake probe drops it; the next wake probes afresh with its own 3 s` failed. Fix: the probe is an object `{ ws, cancelTimeout }`; `background`, `retireSocket` and `onclose` call `stopWakeProbe()`, and a stale probe's deadline or reply is ignored. A short wake after a dropped probe probes again instead of redialling. |
+
+## Round 5 (`s1-review-5.md`)
+
+| # | Finding | Verdict | Evidence / fix |
+|---|---|---|---|
+| 1 | [P2] After a background drops the wake probe, `sendRequest` rejects on the still-open socket that keeps delivering events, so a launch flow woken by `TASK_UPDATED` fails. | Confirmed | Test `requests still go out on the open socket after a background dropped the wake probe` failed. Fix: requests are usable on an open socket while `connected` or `reconnecting`; with no open socket they are refused as before. |
+| 2 | [P3] A short wake that re-probes the socket keeps the stale backoff. | Confirmed | Test `a short wake that re-probes a socket also resets the backoff` failed. Fix: `resetBackoff()` before the re-probe. |

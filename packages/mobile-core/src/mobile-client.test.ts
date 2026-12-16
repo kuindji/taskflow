@@ -830,6 +830,50 @@ describe("MobileClient", () => {
         expect(sockets[0].closedWith).toBeNull();
     });
 
+    test("requests still go out on the open socket after a background dropped the wake probe", async () => {
+        const { client, sockets, lifecycle } = setup();
+        client.connect();
+        sockets[0].emitOpen();
+        lifecycle.emit("foreground-long");
+        lifecycle.emit("background");
+
+        const pending = client.sendRequest<{ ok: boolean }>(MSG.SESSION_CREATE, {});
+        expect(sentTypes(sockets[0])).toEqual([MSG.SYSTEM_INFO, MSG.SESSION_CREATE]);
+        sockets[0].answerLast({ ok: true });
+        expect(await pending).toEqual({ ok: true });
+    });
+
+    test("a short wake that re-probes a socket also resets the backoff", async () => {
+        const { client, sockets, scheduler, lifecycle } = setup({
+            fetch: async () => {
+                throw new Error("offline");
+            },
+        });
+        client.connect();
+        sockets[0].emitOpen();
+        sockets[0].emitClose(1006);
+        await flushMicrotasks();
+        for (const delay of [1000, 2000, 4000, 8000]) {
+            scheduler.runByDelay(delay);
+            sockets[sockets.length - 1].emitClose(1006);
+            await flushMicrotasks();
+        }
+        scheduler.runByDelay(16_000);
+        const ws = sockets[sockets.length - 1];
+        ws.emitOpen();
+        await flushMicrotasks();
+
+        lifecycle.emit("foreground-long");
+        lifecycle.emit("background");
+        lifecycle.emit("foreground-probe");
+        ws.answerLast();
+        await flushMicrotasks();
+        expect(client.getStatus()).toBe("connected");
+        ws.emitClose(1006);
+        await flushMicrotasks();
+        expect(scheduler.clientDelays).toEqual([1000]);
+    });
+
     test("close() stops dialling and detaches the lifecycle", async () => {
         const { client, sockets, scheduler, lifecycle } = setup();
         client.connect();
