@@ -874,6 +874,20 @@ describe("MobileClient", () => {
         expect(scheduler.clientDelays).toEqual([1000]);
     });
 
+    test("a short wake during a stalled first handshake dials again at once", () => {
+        const { client, sockets, scheduler, lifecycle } = setup();
+        client.connect();
+        expect(client.getStatus()).toBe("connecting");
+
+        lifecycle.emit("background");
+        lifecycle.emit("foreground-probe");
+        expect(sockets).toHaveLength(2);
+        expect(sockets[0].closedWith).not.toBeNull();
+        expect(scheduler.clientDelays).toEqual([HANDSHAKE_TIMEOUT_MS]);
+        sockets[1].emitOpen();
+        expect(client.getStatus()).toBe("connected");
+    });
+
     test("close() stops dialling and detaches the lifecycle", async () => {
         const { client, sockets, scheduler, lifecycle } = setup();
         client.connect();

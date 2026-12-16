@@ -707,7 +707,7 @@ export class MobileClient implements SdkTransport {
                     void this.runHeartbeat();
                     return;
                 }
-                if (this.status !== "reconnecting" || this.wakeProbe !== null) return;
+                if (this.status === "unauthorized" || this.wakeProbe !== null) return;
                 const ws = this.ws;
                 // An open socket whose wake probe was dropped by a background: probe it again.
                 if (ws && this.settleCurrentAttempt === null && ws.readyState === WS_OPEN) {
