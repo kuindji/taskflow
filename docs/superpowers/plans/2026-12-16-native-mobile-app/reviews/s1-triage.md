@@ -45,3 +45,7 @@ Base `8569cecd`. Reviewer: `gpt-6.2-sol` (`codex exec review`).
 |---|---|---|---|
 | 1 | [P2] A short wake during a stalled **first** handshake (`connecting`) does nothing; the next dial waits for the 10 s deadline. | Confirmed | Test `a short wake during a stalled first handshake dials again at once` failed. Fix: `foreground-probe` treats `connecting` like `reconnecting`. |
 | 2 | [P2] A first-ever connection that succeeds after `retry()` doesn't fire `onReconnect`. | Rejected (by design) | The plan says `retry()` keeps `hasConnectedBefore`, so `onReconnect` means "opened again after an earlier open". Section 4's controller runs `handshake` and `loadData` on every (re)open it observes and fires its own gated `onReconnect` once the handshake passes (04-connection.md, gated transport), so the first open after a retry is loaded there. Firing the raw `onReconnect` on a first open would load twice. Section 4 should keep driving the first load from the open, not from `onReconnect`. |
+
+## Round 7 (`s1-review-7.md`)
+
+Clean: "No material defects found". Stopped here.
