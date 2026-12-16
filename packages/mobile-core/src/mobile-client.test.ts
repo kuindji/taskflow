@@ -624,6 +624,52 @@ describe("MobileClient", () => {
         expect(reconnectCount).toBe(0);
     });
 
+    test("a heartbeat deadline armed before background does not retire a socket the wake probe proved alive", async () => {
+        const { client, sockets, scheduler, lifecycle } = setup({
+            heartbeatIntervalMs: 15_000,
+            heartbeatTimeoutMs: 10_000,
+        });
+        client.connect();
+        sockets[0].emitOpen();
+        expect(scheduler.runByDelay(15_000)).toBe(true);
+        expect(sentTypes(sockets[0])).toEqual([MSG.SYSTEM_INFO]);
+
+        lifecycle.emit("background");
+        lifecycle.emit("foreground-long");
+        sockets[0].answerLast();
+        await flushMicrotasks();
+        expect(client.getStatus()).toBe("connected");
+
+        // The old heartbeat's deadline, if still armed, would fire here.
+        scheduler.runByDelay(10_000);
+        await flushMicrotasks();
+        expect(sockets[0].closedWith).toBeNull();
+        expect(client.getStatus()).toBe("connected");
+        expect(sockets).toHaveLength(1);
+    });
+
+    test("network-changed right after a policy attempt opens still dials again", async () => {
+        const { client, sockets, scheduler, lifecycle } = setup({
+            fetch: async () => {
+                throw new Error("offline");
+            },
+        });
+        client.connect();
+        sockets[0].emitOpen();
+        sockets[0].emitClose(1006);
+        await flushMicrotasks();
+        scheduler.runByDelay(1000);
+        expect(sockets).toHaveLength(2);
+
+        // The policy has not yet seen this attempt's success when the network changes.
+        sockets[1].emitOpen();
+        lifecycle.emit("network-changed");
+        await flushMicrotasks();
+        expect(sockets).toHaveLength(3);
+        sockets[2].emitOpen();
+        expect(client.getStatus()).toBe("connected");
+    });
+
     test("close() stops dialling and detaches the lifecycle", async () => {
         const { client, sockets, scheduler, lifecycle } = setup();
         client.connect();

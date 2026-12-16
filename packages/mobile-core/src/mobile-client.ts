@@ -100,6 +100,8 @@ export class MobileClient implements SdkTransport {
 
     private cancelHeartbeatTimer: (() => void) | null = null;
     private heartbeatInFlight = false;
+    /** Bumped by stopHeartbeat, so an in-flight heartbeat's deadline and result are dropped. */
+    private heartbeatGeneration = 0;
     private reconnectPolicy: ReturnType<typeof createReconnectPolicy> | null = null;
     private unsubscribeLifecycle: (() => void) | null = null;
 
@@ -155,7 +157,13 @@ export class MobileClient implements SdkTransport {
         this.setStatus("connecting");
 
         this.reconnectPolicy = createReconnectPolicy({
-            attempt: () => this.openSocketAttempt(epoch, true),
+            attempt: async () => {
+                const settled = await this.openSocketAttempt(epoch, true);
+                // A redial between this socket's open and the policy seeing the success
+                // retired the socket and queued a wake; report a failure so the wake runs.
+                if (settled && this.ws === null && this.isLive(epoch)) return false;
+                return settled;
+            },
             schedule: this.schedule,
             random: this.random,
         });
@@ -254,6 +262,12 @@ export class MobileClient implements SdkTransport {
                 reject(err instanceof Error ? err : new Error("Failed to send WebSocket message"));
             }
         });
+    }
+
+    private isLive(epoch: number): boolean {
+        return (
+            !this.manualDisconnect && this.connectEpoch === epoch && this.status !== "unauthorized"
+        );
     }
 
     private setStatus(next: MobileConnectionStatus): void {
@@ -565,6 +579,7 @@ export class MobileClient implements SdkTransport {
         this.cancelHeartbeatTimer?.();
         this.cancelHeartbeatTimer = null;
         this.heartbeatInFlight = false;
+        this.heartbeatGeneration += 1;
     }
 
     private retireTimedOutSocket(activeWs: MobileWebSocketLike, epoch: number): void {
@@ -593,8 +608,11 @@ export class MobileClient implements SdkTransport {
 
         const epoch = this.connectEpoch;
         this.heartbeatInFlight = true;
+        const generation = this.heartbeatGeneration;
+        const isCurrent = () => this.heartbeatGeneration === generation;
         let timedOut = false;
         const cancelTimeout = this.schedule(() => {
+            if (!isCurrent()) return;
             timedOut = true;
             this.retireTimedOutSocket(activeWs, epoch);
         }, this.heartbeatTimeoutMs);
@@ -602,14 +620,16 @@ export class MobileClient implements SdkTransport {
         try {
             await this.sendRequest(MSG.SYSTEM_INFO, {});
         } catch {
-            if (!timedOut && this.ws === activeWs && this.status === "connected") {
+            if (isCurrent() && !timedOut && this.ws === activeWs && this.status === "connected") {
                 this.retireTimedOutSocket(activeWs, epoch);
             }
         } finally {
             cancelTimeout();
-            if (this.ws === activeWs) this.heartbeatInFlight = false;
-            if (!timedOut && this.ws === activeWs && this.status === "connected") {
-                this.scheduleNextHeartbeat();
+            if (isCurrent()) {
+                this.heartbeatInFlight = false;
+                if (!timedOut && this.ws === activeWs && this.status === "connected") {
+                    this.scheduleNextHeartbeat();
+                }
             }
         }
     }
