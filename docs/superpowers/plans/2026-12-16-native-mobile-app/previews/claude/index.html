@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="en">
+    <head>
+        <meta charset="utf-8" />
+        <meta name="viewport" content="width=device-width, initial-scale=1" />
+        <title>Taskflow mobile: Lanes (Claude)</title>
+        <link rel="preconnect" href="https://fonts.googleapis.com" />
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+        <link
+            href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible+Mono:wght@300..700&family=Atkinson+Hyperlegible+Next:wght@300..800&display=swap"
+            rel="stylesheet" />
+        <link rel="stylesheet" href="styles.css" />
+        <script src="../themes.js"></script>
+    </head>
+    <body>
+        <header class="bench">
+            <div class="bench-group">
+                <label for="theme">Theme</label>
+                <select id="theme"></select>
+            </div>
+            <div class="bench-group" role="group" aria-label="Connection state">
+                <span class="bench-label">Machine</span>
+                <button type="button" data-conn="connected" aria-pressed="true">Connected</button>
+                <button type="button" data-conn="unreachable" aria-pressed="false">Can't reach</button>
+                <button type="button" data-conn="revoked" aria-pressed="false">Revoked</button>
+            </div>
+            <div class="bench-group">
+                <button type="button" id="fire-banner">Show alert banner</button>
+                <button type="button" id="reset">Back to overview</button>
+            </div>
+        </header>
+
+        <main class="stage">
+            <section class="device-col" aria-label="iPhone">
+                <h2 class="device-caption">iPhone 390 × 844</h2>
+                <div class="phone">
+                    <div class="statusbar" aria-hidden="true">
+                        <span>9:41</span><span class="island"></span><span>5G 82%</span>
+                    </div>
+                    <div class="screen" id="phone-screen"></div>
+                    <div class="sheet-layer" id="phone-sheets"></div>
+                    <div class="banner-layer" id="phone-banner"></div>
+                    <div class="home-indicator" aria-hidden="true"></div>
+                </div>
+            </section>
+
+            <section class="device-col" aria-label="iPad">
+                <h2 class="device-caption">iPad 1366 × 1024, landscape (shown at 62%)</h2>
+                <div class="pad-scaler">
+                    <div class="pad">
+                        <div class="statusbar pad-statusbar" aria-hidden="true">
+                            <span>9:41 Tue 16 Dec</span><span>Wi-Fi 100%</span>
+                        </div>
+                        <div class="pad-split">
+                            <aside class="pad-side" id="pad-side"></aside>
+                            <div class="pad-main" id="pad-main"></div>
+                        </div>
+                        <div class="home-indicator" aria-hidden="true"></div>
+                    </div>
+                </div>
+            </section>
+        </main>
+
+        <script src="app.js"></script>
+    </body>
+</html>
