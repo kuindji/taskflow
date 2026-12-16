@@ -47,8 +47,9 @@ interface RGBA extends RGB {
 
 const HEX_COLOR = /^#([0-9a-f]{3}|[0-9a-f]{6}|[0-9a-f]{8})$/i;
 const RGB_FUNCTION = /^rgba?\(([\s\S]*)\)$/i;
-// A CSS <number> or <percentage>: optional sign, digits with an optional fraction, or a bare fraction.
-const CSS_NUMBER = /^[-+]?(\d+(\.\d*)?|\.\d+)%?$/;
+// A CSS <number> or <percentage>: optional sign, digits with an optional fraction or a bare
+// fraction, optional exponent.
+const CSS_NUMBER = /^[-+]?(\d+(\.\d*)?|\.\d+)(e[-+]?\d+)?%?$/i;
 
 function parseAlpha(value: string): number | null {
     if (!CSS_NUMBER.test(value)) return null;

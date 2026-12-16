@@ -2,7 +2,6 @@ import { DEFAULT_THEME_ID } from "@taskflow/shared";
 import { lazy, Suspense, useMemo, useState, type ReactElement } from "react";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 
-import { GateScreen } from "./dev/GateScreen";
 import { ThemeProvider } from "./theme/ThemeProvider";
 import { mobileThemeById } from "./theme/theme";
 
@@ -12,6 +11,11 @@ const MarkdownProbe =
     process.env.EXPO_PUBLIC_PROBE === "1"
         ? lazy(() => import("./dev/MarkdownProbe").then((m) => ({ default: m.MarkdownProbe })))
         : null;
+
+// Dev-only, and loaded lazily so a Release bundle carries none of it.
+const GateScreen = __DEV__
+    ? lazy(() => import("./dev/GateScreen").then((m) => ({ default: m.GateScreen })))
+    : null;
 
 export default function App(): ReactElement {
     // Section 4 replaces this with the connected machine's theme.
@@ -24,8 +28,10 @@ export default function App(): ReactElement {
                     <Suspense fallback={null}>
                         <MarkdownProbe />
                     </Suspense>
-                ) : __DEV__ ? (
-                    <GateScreen themeId={themeId} onThemeChange={setThemeId} />
+                ) : GateScreen ? (
+                    <Suspense fallback={null}>
+                        <GateScreen themeId={themeId} onThemeChange={setThemeId} />
+                    </Suspense>
                 ) : null}
             </ThemeProvider>
         </SafeAreaProvider>

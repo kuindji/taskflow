@@ -92,6 +92,9 @@ describe("parseCssColor", () => {
             a: 0.08,
         });
         expect(parseCssColor("rgb(.5% 50% 0%)")?.g).toBe(127.5);
+        expect(parseCssColor("rgba(255 255 255 / 8e-2)")).toEqual(
+            parseCssColor("rgba(255 255 255 / .08)"),
+        );
     });
 
     it("scales percentage channels", () => {
