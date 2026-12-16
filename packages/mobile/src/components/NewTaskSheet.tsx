@@ -14,7 +14,7 @@ import {
 import type { SdkTransport } from "@taskflow/session-ui";
 import { BottomSheet } from "./BottomSheet";
 import { getInstalledSdkAgents } from "../lib/agent-options";
-import { launchOrReconcileSdkSession } from "../lib/session-launch";
+import { launchSdkSession, newLaunchId } from "../lib/session-launch";
 import { getWorktreeState } from "../lib/worktree";
 import { useMobileStore } from "../store/mobile-store";
 
@@ -34,7 +34,14 @@ type PendingFlowState =
     | { phase: "creating" }
     | { phase: "waiting-worktree"; task: Task; agentType: SdkAgentType }
     | { phase: "launching-session"; task: Task; agentType: SdkAgentType }
-    | { phase: "session-launch-failed"; task: Task; agentType: SdkAgentType; error: string }
+    | {
+          phase: "session-launch-failed";
+          task: Task;
+          agentType: SdkAgentType;
+          /** Reused by Retry so a launch that did start is not started twice. */
+          launchId: string;
+          error: string;
+      }
     | { phase: "worktree-failed"; task: Task; agentType: SdkAgentType; error: string }
     | { phase: "disabling-worktree"; task: Task; agentType: SdkAgentType }
     | { phase: "main-checkout-ready"; task: Task; agentType: SdkAgentType };
@@ -121,32 +128,30 @@ export function NewTaskSheet({
         };
     }, []);
 
-    const launchSdkSession = async (
+    const launchTaskSession = async (
         runId: number,
         task: Task,
         agentType: SdkAgentType,
-        reconcileFirst = false,
+        launchId = newLaunchId(),
     ): Promise<void> => {
         if (activeRunIdRef.current !== runId) return;
         setFlow({ phase: "launching-session", task, agentType });
         try {
-            const result = await launchOrReconcileSdkSession(transport, {
+            const sessionId = await launchSdkSession(transport, {
                 owner: { taskId: task.id },
-                projectId: task.projectId,
                 agentType,
-                knownSessionIds: new Set(task.sessions.map((s) => s.id)),
-                reconcileFirst,
+                launchId,
             });
             if (activeRunIdRef.current !== runId) return;
             setTitle("");
             setDescription("");
             setFlow({ phase: "idle" });
-            onTaskOpened(task.id, result.sessionId);
+            onTaskOpened(task.id, sessionId);
             onClose();
         } catch (err) {
             if (activeRunIdRef.current !== runId) return;
             const message = err instanceof Error ? err.message : "Failed to start SDK session";
-            setFlow({ phase: "session-launch-failed", task, agentType, error: message });
+            setFlow({ phase: "session-launch-failed", task, agentType, launchId, error: message });
         }
     };
 
@@ -197,7 +202,7 @@ export function NewTaskSheet({
             if (worktreeState === "disabled" || worktreeState === "ready") {
                 settled = true;
                 cleanupThisRun();
-                void launchSdkSession(runId, candidate, agentType);
+                void launchTaskSession(runId, candidate, agentType);
                 return;
             }
             if (worktreeState === "failed") {
@@ -311,12 +316,12 @@ export function NewTaskSheet({
     const handleExplicitMainCheckoutStart = () => {
         if (flow.phase !== "main-checkout-ready") return;
         const runId = activeRunIdRef.current;
-        void launchSdkSession(runId, flow.task, flow.agentType);
+        void launchTaskSession(runId, flow.task, flow.agentType);
     };
 
     const handleRetrySessionLaunch = () => {
         if (flow.phase !== "session-launch-failed") return;
-        void launchSdkSession(activeRunIdRef.current, flow.task, flow.agentType, true);
+        void launchTaskSession(activeRunIdRef.current, flow.task, flow.agentType, flow.launchId);
     };
 
     const handleOpenTaskNow = (taskId: string) => {

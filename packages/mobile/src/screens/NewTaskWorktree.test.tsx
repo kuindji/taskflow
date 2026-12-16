@@ -38,6 +38,29 @@ function flush(): Promise<void> {
     return new Promise((resolve) => setTimeout(resolve, 0));
 }
 
+/**
+ * A backend that starts the session but loses the first reply, then (like the real backend)
+ * answers a retry carrying the same launchId with the session it already created.
+ */
+function lostReplyBackend(sessionId: string) {
+    const launches = new Map<string, string>();
+    let created = 0;
+    return {
+        get created() {
+            return created;
+        },
+        handle(payload: unknown): Promise<unknown> {
+            const launchId = (payload as { launchId?: unknown }).launchId;
+            if (typeof launchId !== "string") throw new Error("Expected a launchId");
+            const existing = launches.get(launchId);
+            if (existing) return Promise.resolve({ sessionId: existing, mode: "sdk" });
+            created += 1;
+            launches.set(launchId, `${sessionId}-${created}`);
+            return Promise.reject(new Error("WebSocket closed"));
+        },
+    };
+}
+
 class FakeTransport implements SdkTransport {
     readonly sent: Array<{ type: string; payload: unknown }> = [];
     private readonly eventHandlers = new Set<(event: WsEvent) => void>();
@@ -167,11 +190,12 @@ describe("NewTaskSheet worktree-safe auto-start", () => {
         expect((taskCreateCall.payload as { worktree: boolean }).worktree).toBe(false);
 
         const sessionCreateCall = transport.sent.find((c) => c.type === MSG.SESSION_CREATE);
-        expect(sessionCreateCall?.payload).toEqual({
-            taskId: "task-1",
-            type: "claude",
-            mode: "sdk",
-        });
+        if (!sessionCreateCall) throw new Error("Expected SESSION_CREATE");
+        const { launchId, ...sessionCreatePayload } = sessionCreateCall.payload as {
+            launchId?: unknown;
+        };
+        expect(typeof launchId).toBe("string");
+        expect(sessionCreatePayload).toEqual({ taskId: "task-1", type: "claude", mode: "sdk" });
         expect(opened).toEqual([{ taskId: "task-1", sessionId: "sess-1" }]);
     });
 
@@ -242,11 +266,11 @@ describe("NewTaskSheet worktree-safe auto-start", () => {
 
         const sessionCreates = transport.sent.filter((c) => c.type === MSG.SESSION_CREATE);
         expect(sessionCreates).toHaveLength(1);
-        expect(sessionCreates[0].payload).toEqual({
-            taskId: "task-1",
-            type: "claude",
-            mode: "sdk",
-        });
+        const { launchId, ...sessionCreatePayload } = sessionCreates[0].payload as {
+            launchId?: unknown;
+        };
+        expect(typeof launchId).toBe("string");
+        expect(sessionCreatePayload).toEqual({ taskId: "task-1", type: "claude", mode: "sdk" });
         expect(opened).toEqual([{ taskId: "task-1", sessionId: "sess-wt" }]);
     });
 
@@ -832,7 +856,7 @@ describe("WorkspaceScreen failed worktree recovery with archived subtask", () =>
         ).toBeUndefined();
     });
 
-    test("ordinary active parent update does not restore an independently archived subtask, and retry reconciles lost SESSION_CREATE replies", async () => {
+    test("ordinary active parent update does not restore an independently archived subtask, and retry reuses the launchId of a lost SESSION_CREATE reply", async () => {
         const parentTask = makeTask({ id: "p-1", title: "Parent" });
         const archivedChild = makeTask({
             id: "c-arch",
@@ -856,34 +880,17 @@ describe("WorkspaceScreen failed worktree recovery with archived subtask", () =>
             useMobileStore.getState().archivedTasks.find((t) => t.id === "c-arch"),
         ).toBeDefined();
 
-        // Retry reconciles existing live session created before a dropped reply (no duplicate SESSION_CREATE)
+        // Retry after a dropped reply resends the same launchId, so the backend returns the
+        // session it already started instead of starting a second one.
         const opened: Array<{ taskId: string; sessionId?: string }> = [];
         const createdTask = makeTask({
             id: "task-lost-reply",
             worktree: { enabled: false, path: null, branch: null, pr: null },
         });
-        const transport = new FakeTransport(async (type) => {
+        const backend = lostReplyBackend("sess-already-created");
+        const transport = new FakeTransport(async (type, payload) => {
             if (type === MSG.TASK_CREATE) return createdTask;
-            if (type === MSG.SESSION_CREATE) throw new Error("WebSocket closed");
-            if (type === MSG.TASK_LIST) {
-                return {
-                    tasks: [
-                        {
-                            ...createdTask,
-                            sessions: [
-                                {
-                                    id: "sess-already-created",
-                                    type: "claude",
-                                    mode: "sdk",
-                                    label: "Claude",
-                                    createdAt: "2026-12-13T00:00:00.000Z",
-                                    state: "live",
-                                },
-                            ],
-                        },
-                    ],
-                };
-            }
+            if (type === MSG.SESSION_CREATE) return backend.handle(payload);
             return {};
         });
 
@@ -933,11 +940,13 @@ describe("WorkspaceScreen failed worktree recovery with archived subtask", () =>
             await flush();
         });
 
-        expect(transport.sent.filter((c) => c.type === MSG.SESSION_CREATE)).toHaveLength(1);
-        expect(opened).toEqual([{ taskId: "task-lost-reply", sessionId: "sess-already-created" }]);
+        expect(backend.created).toBe(1);
+        expect(opened).toEqual([
+            { taskId: "task-lost-reply", sessionId: "sess-already-created-1" },
+        ]);
     });
 
-    test("HomeScreen with visible projects mounts closed NewTaskSheet with zero render loop, NewSessionSheet reconciles retries, and loadArchivedTasks replays live updates", async () => {
+    test("HomeScreen with visible projects mounts closed NewTaskSheet with zero render loop, NewSessionSheet retries reuse the launchId, and loadArchivedTasks replays live updates", async () => {
         // 1. HomeScreen with visible project must NOT loop when NewTaskSheet is closed
         useMobileStore.setState({
             projects: [project],
@@ -1012,30 +1021,12 @@ describe("WorkspaceScreen failed worktree recovery with archived subtask", () =>
                 .enabled,
         ).toBe(false);
 
-        // 3. NewSessionSheet retry reconciles lost SESSION_CREATE reply without duplicating
+        // 3. NewSessionSheet resubmit after a lost SESSION_CREATE reply reuses the launchId
         const taskForNewSession = makeTask({ id: "t-ns" });
         const createdSessions: string[] = [];
-        const nsTransport = new FakeTransport(async (type) => {
-            if (type === MSG.SESSION_CREATE) throw new Error("WebSocket closed");
-            if (type === MSG.TASK_LIST) {
-                return {
-                    tasks: [
-                        {
-                            ...taskForNewSession,
-                            sessions: [
-                                {
-                                    id: "sess-reconciled-ns",
-                                    type: "claude",
-                                    mode: "sdk",
-                                    label: "Claude",
-                                    createdAt: "2026-12-13T00:00:00.000Z",
-                                    state: "live",
-                                },
-                            ],
-                        },
-                    ],
-                };
-            }
+        const nsBackend = lostReplyBackend("sess-ns");
+        const nsTransport = new FakeTransport(async (type, payload) => {
+            if (type === MSG.SESSION_CREATE) return nsBackend.handle(payload);
             return {};
         });
         const nsContainer = document.createElement("div");
@@ -1065,13 +1056,13 @@ describe("WorkspaceScreen failed worktree recovery with archived subtask", () =>
             startBtn.click();
             await flush();
         });
-        // Resubmit -> reconciles existing live session without sending a second SESSION_CREATE
+        // Resubmit with the same choices -> same launchId -> the session that already started
         await act(async () => {
             startBtn.click();
             await flush();
         });
-        expect(nsTransport.sent.filter((c) => c.type === MSG.SESSION_CREATE)).toHaveLength(1);
-        expect(createdSessions).toEqual(["sess-reconciled-ns"]);
+        expect(nsBackend.created).toBe(1);
+        expect(createdSessions).toEqual(["sess-ns-1"]);
     });
 });
 

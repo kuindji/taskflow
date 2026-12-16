@@ -20,12 +20,13 @@ import type {
     SessionSnapshotPayload,
     TerminalResizePayload,
 } from "@taskflow/shared";
-import type { Router } from "../ws/router";
+import type { ClientContext, Router } from "../ws/router";
 import type { PtyManager } from "../services/pty-manager";
 import type { TaskStore } from "../services/task-store";
 import type { createSessionLifecycle } from "../services/session-lifecycle";
 import type { SdkSessionManager } from "../services/sdk/sdk-session-manager";
 import { filterMasterSessions } from "../services/instance-filter";
+import { createLaunchDedupe } from "../services/launch-dedupe";
 import { config } from "../config";
 
 interface SessionHandlerDeps {
@@ -40,8 +41,19 @@ function isValidSessionMode(mode: unknown): mode is SessionMode | undefined {
     return mode === undefined || isSessionMode(mode);
 }
 
+const MAX_LAUNCH_ID_LENGTH = 128;
+
+/** Launch ids are scoped per pairing (stable across phone reconnects) or to the desktop. */
+function launchScope(ctx: ClientContext): string {
+    return ctx.principal === "mobile" ? `mobile:${ctx.mobileSessionId ?? ""}` : "local";
+}
+
 export function registerSessionHandlers(deps: SessionHandlerDeps): void {
     const { router, ptyManager, taskStore, sessionLifecycle, sdkSessionManager } = deps;
+    const sessionLaunches = createLaunchDedupe<{ sessionId: string; mode: SessionMode }>({
+        ttlMs: 10 * 60_000,
+        maxEntries: 200,
+    });
 
     function requireSdkManager(): SdkSessionManager {
         if (!sdkSessionManager) {
@@ -84,27 +96,54 @@ export function registerSessionHandlers(deps: SessionHandlerDeps): void {
             editorId,
             filePath,
             line,
+            launchId,
         } = payload as SessionCreatePayload;
         if (!isValidSessionMode(mode)) {
             throw new Error(`Invalid session mode: ${String(mode)}`);
         }
-        return sessionLifecycle.createSessionWithMeta({
-            owner: { taskId, projectId, master },
+        const start = () =>
+            sessionLifecycle.createSessionWithMeta({
+                owner: { taskId, projectId, master },
+                type,
+                mode,
+                useDefaultSessionMode: true,
+                label,
+                prompt,
+                shell,
+                cwd,
+                agentOptions,
+                cols,
+                rows,
+                editorId,
+                filePath,
+                line,
+                callerCtx: ctx,
+            });
+        if (launchId === undefined) return start();
+        if (
+            typeof launchId !== "string" ||
+            launchId.length === 0 ||
+            launchId.length > MAX_LAUNCH_ID_LENGTH
+        ) {
+            throw new Error("Invalid launchId");
+        }
+        // Everything that shapes the session; cols/rows only size the first frame.
+        const fingerprint = JSON.stringify([
+            taskId,
+            projectId,
+            master,
             type,
             mode,
-            useDefaultSessionMode: true,
             label,
             prompt,
             shell,
             cwd,
             agentOptions,
-            cols,
-            rows,
             editorId,
             filePath,
             line,
-            callerCtx: ctx,
-        });
+        ]);
+        return sessionLaunches.run(`${launchScope(ctx)}:${launchId}`, fingerprint, start);
     });
 
     router.register(MSG.SESSION_INPUT, async (payload) => {

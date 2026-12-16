@@ -39,9 +39,8 @@ import {
     getInstalledSdkAgents,
     KIMI_PERMISSION_LABELS,
 } from "../lib/agent-options";
-import { launchOrReconcileSdkSession } from "../lib/session-launch";
+import { launchSdkSession, newLaunchId } from "../lib/session-launch";
 import { getWorktreeState } from "../lib/worktree";
-import { useMobileStore } from "../store/mobile-store";
 
 export interface NewSessionSheetProps {
     open: boolean;
@@ -86,10 +85,8 @@ export function NewSessionSheet({
     const [account, setAccount] = useState<string>(INHERIT_AGENT_ACCOUNT);
     const [submitting, setSubmitting] = useState(false);
     const [error, setError] = useState<string | null>(null);
-    const uncertainRetryRef = useRef<{
-        agentType: SdkAgentType;
-        knownSessionIds: ReadonlySet<string>;
-    } | null>(null);
+    /** The last failed launch; a retry of the same request reuses its launchId. */
+    const uncertainRetryRef = useRef<{ request: string; launchId: string } | null>(null);
 
     const resolvedProjectId = task?.projectId ?? projectId;
     const worktreeState = task ? getWorktreeState(task.worktree) : "disabled";
@@ -218,28 +215,27 @@ export function NewSessionSheet({
             return;
         }
 
-        const priorRetry =
-            uncertainRetryRef.current?.agentType === agentType ? uncertainRetryRef.current : null;
-        const currentSessions = task
-            ? task.sessions
-            : (useMobileStore.getState().projects.find((p) => p.id === projectId)?.sessions ?? []);
-        const knownSessionIds =
-            priorRetry?.knownSessionIds ?? new Set(currentSessions.map((s) => s.id));
+        const agentOptions = buildLaunchOptions();
+        // Same owner, agent and options as the failed attempt: reuse its launchId so the
+        // backend can hand back a session that did start. Anything else is a new launch.
+        const request = JSON.stringify([owner, agentType, agentOptions]);
+        const launchId =
+            uncertainRetryRef.current?.request === request
+                ? uncertainRetryRef.current.launchId
+                : newLaunchId();
 
         try {
-            const result = await launchOrReconcileSdkSession(transport, {
+            const sessionId = await launchSdkSession(transport, {
                 owner,
-                projectId: resolvedProjectId,
                 agentType,
-                agentOptions: buildLaunchOptions(),
-                knownSessionIds,
-                reconcileFirst: priorRetry !== null,
+                agentOptions,
+                launchId,
             });
             uncertainRetryRef.current = null;
-            onSessionCreated(result.sessionId);
+            onSessionCreated(sessionId);
             onClose();
         } catch (err) {
-            uncertainRetryRef.current = { agentType, knownSessionIds };
+            uncertainRetryRef.current = { request, launchId };
             setError(err instanceof Error ? err.message : "Failed to start session");
         } finally {
             setSubmitting(false);

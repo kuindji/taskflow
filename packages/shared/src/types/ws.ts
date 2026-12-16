@@ -186,6 +186,11 @@ export interface SessionCreatePayload {
     editorId?: string;
     filePath?: string;
     line?: number;
+    /**
+     * Client-chosen id for this launch. A retry with the same id (from the same pairing, or
+     * from the desktop) returns the session the first attempt created instead of a second one.
+     */
+    launchId?: string;
 }
 
 export interface SessionCreateResponse {
