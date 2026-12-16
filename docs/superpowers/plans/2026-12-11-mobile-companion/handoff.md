@@ -6,11 +6,10 @@ Plan index: `../2026-12-11-mobile-companion.md`. Spec: `docs/superpowers/specs/2
 
 ## Next step
 
-**Owner gate: End of Section 10.** Stage 2 and the final full-range review are done; nothing is pushed. Owner to review and decide on push, plus the open items below. Do not chain further without asking.
+**Owner gate: End of Section 10, deferred P2s done.** The owner had the branch pushed (2026-12-16) and asked for the two deferred final-review P2s; both are fixed and reviewed. Nothing else is queued. Do not chain further without asking.
 
 Open items for the owner:
-- Deferred P2s from the final review (`reviews/final-triage.md`): idempotent mobile `SESSION_CREATE` retries (client launch id + backend result map), and TUI failed-worktree display + main-checkout recovery.
-- Never exercised by hand: Section 10's Settings/Shift+Click flow and the interrupted-session transcript in the real Electron app and on the iPhone (unit/integration tests and builds only).
+- Never exercised by hand: Section 10's Settings/Shift+Click flow, the interrupted-session transcript, and the mobile app itself on the iPhone (unit/integration tests and builds only). The owner has not yet opened the mobile app; it exists only on this branch (run a build of it, Settings -> Mobile Access -> Enable, Pair Mobile Device, scan the QR code).
 - Windows and Linux packaged Electron spawn/quit checks: dropped by the owner (2026-12-16), not needed.
 
 ## Status
@@ -32,6 +31,7 @@ Open items for the owner:
 | 10 | Default CLI/SDK mode setting & Shift+Click option + final verify | done (owner gate) | e4536dc7, 5e558680, 4f2fe933, 83317351 |
 | 10a | Read-only transcript for interrupted SDK sessions (owner-approved fix) | done | 7c032cd2, 3a8dda92, fa81cb74 |
 | – | Claude driver duplicate final reply (Section 2 bug, owner-approved fix) | done | 91cf2fea |
+| – | Deferred final-review P2s: idempotent mobile launches, TUI failed-worktree recovery | done | 44d5cb24, 2d42ad65, + review fixes |
 
 ## Owner decisions
 
@@ -72,9 +72,11 @@ Open items for the owner:
 - Section 10 + fixes (`91cf2fea..HEAD`, base `44621efb`): `GeneralSettings.defaultSessionMode` (`isSessionMode`, `ALL_SESSION_MODES`, `SESSION_MODE_LABELS` in shared); the default applies only when `CreateSessionOpts.useDefaultSessionMode` is set, which only the WS `SESSION_CREATE` handler does, so HTTP, flows, schedules, remote agent, and other internal callers stay CLI. Saved actions, agent commands, and the Commit built-in pass `mode: "cli"`; Antigravity with Remote Control (Settings or explicit) falls back to CLI. `AgentOptionsPanel showSessionMode` (Shift+Click dialog only) passes `onRun(options, mode)`; saved options never carry a mode.
 - Section 10a: `MSG.SDK_SESSION_TRANSCRIPT`; `SdkSessionManager.getTranscript` + history/detail fallback over `SdkTranscriptLoader` (`sdk/types.ts`), implemented by `sessionLifecycle.loadSdkTranscript` inside `sessionQueue` (mobile pairing + active owner checked before and after). Shared `SdkSessionState` (live sessions extend it), `buildHistoryPage`/`readItemDetail` helpers, 4 KiB envelope reserve, 2-entry/30 s hydrated-transcript cache keyed by `<ownerId>:<size>:<mtimeMs>`. Client: `useSdkSessionStore.loadTranscript`, `SdkSessionView readOnly`; desktop and mobile keep one view instance across interrupted -> live.
 - Mobile: transcripts of sessions that exit are evicted on `SESSION_EXITED` (no list-based pruning); the Git sheet keeps reviews across Refresh and forgets them after its own stage/unstage.
+- Mobile launches (`44d5cb24`): `SessionCreatePayload.launchId`; the WS handler dedupes through `services/launch-dedupe.ts` keyed `mobile:<pairingId>:<launchId>` (or `local:`), fingerprinted on everything but cols/rows, 10 min TTL, failures forgotten, kept while the session is live. The phone reuses the launchId on Retry (NewTaskSheet keeps it in the failed flow state; NewSessionSheet when owner/agent/options match). The list-and-adopt reconcile is gone.
+- TUI failed worktree (`2d42ad65`): `getWorktreeState` / `getFailedWorktreeRecovery` now live in `@taskflow/shared` (`utils/worktree-state.ts`), used by mobile and TUI. Task detail shows `setup failed: <error>` and `m` -> confirm -> `TASK_DISABLE_FAILED_WORKTREE` on the root. TUI ignores archived subtasks for recovery (the archive cache is on demand).
 - Mobile close codes: 4401 only for revocation/expiry; Tailscale deactivation, shutdown, and disabled access close with `WS_CLOSE_SERVICE_RESTART` (1012) and the phone keeps its token; the reconnect probe treats only 401 as revoked.
 - Test harness: `packages/backend/tests/fake-sdk.ts` (`FakePtyManager`, `FakeSdkDriver`, `createSdkSessionHarness`, stubbed native-session discovery) is shared by `session-sdk.test.ts`, `session-mode-resolution.test.ts`, and `sdk-transcript.test.ts`.
-- Reviews: design `reviews/impl-10a-design-*.md` (0 P0, 2 P1 + 2 P2 fixed); Section 10 diff `reviews/impl-10-*.md` (2 P2 fixed); final full-range `reviews/final-review.md` (1 P1 + 2 P2 fixed, 2 P2 deferred) and round 2 `final-review-2.md` (2 P2 fixed); triage `reviews/final-triage.md`. Stage 1+2 range: `42c3cd18..83317351`.
+- Reviews: design `reviews/impl-10a-design-*.md` (0 P0, 2 P1 + 2 P2 fixed); Section 10 diff `reviews/impl-10-*.md` (2 P2 fixed); final full-range `reviews/final-review.md` (1 P1 + 2 P2 fixed, 2 P2 deferred) and round 2 `final-review-2.md` (2 P2 fixed); triage `reviews/final-triage.md`. Deferred P2s: `reviews/deferred-review.md` (4 P2 + 1 P3, all fixed), triage `reviews/deferred-triage.md`. Stage 1+2 range: `42c3cd18..83317351`.
 - Verification (2026-12-16): backend 1982+ pass (timing tests in file-watcher/recursive-watcher/platform flake only under load, pass alone), shared 293, session-ui 38, mobile 36, TUI 529, all 147 UI test files pass one at a time, `bun run typecheck`, `bun run lint`, `bun run build`, `bun run build:backend:bin` OK.
 
 ## Deviations from the spec
