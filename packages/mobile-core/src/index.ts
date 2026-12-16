@@ -24,3 +24,10 @@ export {
     getInstalledSdkAgents,
     type FetchAgentModelsResult,
 } from "./agent-options";
+export {
+    exchangeMobilePairCode,
+    parseMachineAddress,
+    parsePairingLink,
+    type AddressOptions,
+    type PairExchangeResult,
+} from "./pairing";

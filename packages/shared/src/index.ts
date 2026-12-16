@@ -44,3 +44,4 @@ export * from "./utils/terminal-snapshot";
 export * from "./utils/chrome-user-agent";
 export * from "./utils/pi-thinking";
 export * from "./utils/sdk-search-output";
+export * from "./utils/pairing";
