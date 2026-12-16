@@ -40,7 +40,7 @@ import {
     KIMI_PERMISSION_LABELS,
 } from "../lib/agent-options";
 import { launchSdkSession, newLaunchId } from "../lib/session-launch";
-import { getWorktreeState } from "../lib/worktree";
+import { getWorktreeState } from "@taskflow/shared";
 
 export interface NewSessionSheetProps {
     open: boolean;

@@ -869,6 +869,60 @@ describe("OpenTuiApp", () => {
         expect(test.captureCharFrame()).toContain("No sessions");
     });
 
+    it("switches a task with a failed worktree to the main checkout after confirmation", async () => {
+        const test = await createTestRenderer({ width: 110, height: 24, kittyKeyboard: true });
+        const net = new FakeNet();
+        const failed: Task = {
+            ...task("t1", "p1", "Broken worktree"),
+            worktree: {
+                enabled: true,
+                path: null,
+                branch: null,
+                pr: null,
+                setupError: "git worktree add failed",
+            },
+        };
+        const recovered: Task = {
+            ...failed,
+            worktree: { enabled: false, path: null, branch: null, pr: null },
+        };
+        net.responses.set(MSG.TASK_LOG_LIST, { entries: [] });
+        net.responses.set(MSG.TASK_DISABLE_FAILED_WORKTREE, recovered);
+        const store = new FakeStore();
+        store.projects = [project("p1", "Project")];
+        store.tasks = [failed];
+        const taskStore = new TaskDetailStore(net);
+        const app = new OpenTuiApp({ renderer: test.renderer, local: true, net, store, taskStore });
+        await app.init();
+        cleanups.push(
+            () => app.destroy(),
+            () => taskStore.dispose(),
+            () => test.renderer.destroy(),
+        );
+        test.mockInput.pressArrow("down");
+        test.mockInput.pressArrow("down");
+        test.mockInput.pressKey("t");
+        await test.renderOnce();
+        expect(test.captureCharFrame()).toContain(
+            "Worktree: setup failed: git worktree add failed",
+        );
+
+        test.mockInput.pressKey("m");
+        const disables = () =>
+            net.requests.filter((request) => request.type === MSG.TASK_DISABLE_FAILED_WORKTREE);
+        expect(disables()).toHaveLength(0);
+        test.mockInput.pressKey("y");
+        await Promise.resolve();
+        await test.renderOnce();
+        expect(disables()).toEqual([
+            { type: MSG.TASK_DISABLE_FAILED_WORKTREE, payload: { taskId: "t1" } },
+        ]);
+        await test.renderOnce();
+        const frame = test.captureCharFrame();
+        expect(frame).toContain("Worktree: disabled");
+        expect(frame).not.toContain("Press m");
+    });
+
     it("opens task Git at the resolved project path and commits staged files without push", async () => {
         const test = await createTestRenderer({ width: 100, height: 24, kittyKeyboard: true });
         const net = new FakeNet();
@@ -1111,6 +1165,35 @@ describe("OpenTuiApp", () => {
         expect(calls).toBe(1);
         resolveCreate("created");
         await pending;
+    });
+
+    it("points a launch refused by a failed worktree at the main-checkout recovery", async () => {
+        const { test, store } = await setup(160, 24, false, () =>
+            Promise.reject(new Error("git worktree add failed")),
+        );
+        store.tasks = [
+            {
+                ...task("t1", "p1", "Task", 2),
+                worktree: {
+                    enabled: true,
+                    path: null,
+                    branch: null,
+                    pr: null,
+                    setupError: "git worktree add failed",
+                },
+            },
+        ];
+        test.mockInput.pressArrow("down");
+        test.mockInput.pressArrow("down");
+        test.mockInput.pressKey("s");
+        await Promise.resolve();
+        await Promise.resolve();
+        test.mockInput.pressEnter();
+        await Promise.resolve();
+        await Promise.resolve();
+        await test.renderOnce();
+        const frame = test.captureCharFrame();
+        expect(frame).toContain("Worktree failed. Use t, then m for main checkout.");
     });
 
     it("cancels the creation picker with Escape without sending a request", async () => {

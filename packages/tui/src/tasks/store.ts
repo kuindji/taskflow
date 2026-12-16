@@ -101,6 +101,11 @@ class TaskDetailStore {
         return this.net.request<Task>(MSG.TASK_ARCHIVE, { id: taskId });
     }
 
+    /** Moves the task (and its subtasks) off a failed worktree onto the project's main checkout. */
+    disableFailedWorktree(taskId: string): Promise<Task> {
+        return this.net.request<Task>(MSG.TASK_DISABLE_FAILED_WORKTREE, { taskId });
+    }
+
     createAttribute(payload: AttrCreatePayload): Promise<Task> {
         return this.net.request<Task>(MSG.ATTR_CREATE, payload);
     }

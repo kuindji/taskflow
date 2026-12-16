@@ -387,4 +387,96 @@ describe("TaskDetail", () => {
         await test.renderOnce();
         expect(test.captureCharFrame()).toContain("New title");
     });
+
+    describe("failed worktree", () => {
+        const failedTask: Task = {
+            ...task,
+            worktree: {
+                enabled: true,
+                path: null,
+                branch: null,
+                pr: null,
+                setupError: "git worktree add failed",
+            },
+        };
+
+        async function mount(
+            opts: {
+                task?: Task;
+                readOnly?: boolean;
+                failedWorktreeError?: () => string | null;
+            },
+            calls: string[] = [],
+        ) {
+            const test = await createTestRenderer({ width: 120, height: 30 });
+            const view = new TaskDetail({
+                renderer: test.renderer,
+                task: opts.task ?? failedTask,
+                project,
+                attributes,
+                logs,
+                readOnly: opts.readOnly,
+                failedWorktreeError: opts.failedWorktreeError,
+                onUseMainCheckout: () => calls.push("main-checkout"),
+                onEditTitle: () => undefined,
+                onEditDescription: () => undefined,
+                onEditNotes: () => undefined,
+                onCreateAttribute: () => undefined,
+                onUpdateAttribute: () => undefined,
+                onDeleteAttribute: () => undefined,
+                onTogglePin: () => undefined,
+                onArchive: () => undefined,
+                onClose: () => undefined,
+            });
+            test.renderer.root.add(view.renderable);
+            cleanups.push(
+                () => view.destroy(),
+                () => test.renderer.destroy(),
+            );
+            await test.renderOnce();
+            return { test, view, calls };
+        }
+
+        test("shows the setup error and offers the main checkout", async () => {
+            const { test, view, calls } = await mount({
+                failedWorktreeError: () => "git worktree add failed",
+            });
+            const frame = test.captureCharFrame();
+            expect(frame).toContain("Worktree: setup failed: git worktree add failed");
+            expect(frame).not.toContain("initializing");
+            expect(frame).toContain("Press m to use the project's main checkout");
+            expect(view.keyHints).toContain("m Main checkout");
+
+            view.handleKey(key("m"));
+            expect(calls).toEqual(["main-checkout"]);
+        });
+
+        test("shows a worktree still being set up as initializing, with no recovery", async () => {
+            const pendingTask: Task = {
+                ...task,
+                worktree: { enabled: true, path: null, branch: null, pr: null },
+            };
+            const { test, view, calls } = await mount({
+                task: pendingTask,
+                failedWorktreeError: () => null,
+            });
+            expect(test.captureCharFrame()).toContain("Worktree: initializing");
+            expect(view.keyHints).not.toContain("Main checkout");
+            view.handleKey(key("m"));
+            expect(calls).toEqual([]);
+        });
+
+        test("an archived task shows the failure but offers no recovery", async () => {
+            const { test, view, calls } = await mount({
+                readOnly: true,
+                failedWorktreeError: () => "git worktree add failed",
+            });
+            const frame = test.captureCharFrame();
+            expect(frame).toContain("Worktree: setup failed");
+            expect(frame).not.toContain("Press m");
+            expect(view.keyHints).not.toContain("Main checkout");
+            view.handleKey(key("m"));
+            expect(calls).toEqual([]);
+        });
+    });
 });

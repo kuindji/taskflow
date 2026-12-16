@@ -1,6 +1,6 @@
-import type { Task, TaskWorktree } from "@taskflow/shared";
+import type { Task, TaskWorktree } from "../types/task";
 
-export type WorktreeState = "disabled" | "pending" | "ready" | "failed";
+type WorktreeState = "disabled" | "pending" | "ready" | "failed";
 
 export function getWorktreeState(worktree: TaskWorktree): WorktreeState {
     if (!worktree.enabled) return "disabled";
@@ -9,7 +9,7 @@ export function getWorktreeState(worktree: TaskWorktree): WorktreeState {
     return "pending";
 }
 
-export interface FailedWorktreeRecovery {
+interface FailedWorktreeRecovery {
     rootTaskId: string;
     kind: "root-failed" | "subtask-cleanup";
     error: string;

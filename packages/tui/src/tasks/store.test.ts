@@ -107,6 +107,7 @@ describe("TaskDetailStore", () => {
         );
         expect(await store.update({ id: "t1", notes: "note" })).toEqual(task("saved"));
         expect(await store.archive("t1")).toEqual(task("saved"));
+        expect(await store.disableFailedWorktree("t1")).toEqual(task("saved"));
         expect(await store.createAttribute({ taskId: "t1", name: "env" })).toEqual(task("saved"));
         expect(await store.updateAttribute({ taskId: "t1", attrId: "a1", value: "x" })).toEqual(
             task("saved"),
@@ -116,6 +117,7 @@ describe("TaskDetailStore", () => {
             MSG.TASK_CREATE,
             MSG.TASK_UPDATE,
             MSG.TASK_ARCHIVE,
+            MSG.TASK_DISABLE_FAILED_WORKTREE,
             MSG.ATTR_CREATE,
             MSG.ATTR_UPDATE,
             MSG.ATTR_DELETE,

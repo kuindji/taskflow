@@ -2,7 +2,7 @@ import { useMemo, useState } from "react";
 import type { Project, SessionRef, SessionStatus, Task } from "@taskflow/shared";
 import type { SdkTransport } from "@taskflow/session-ui";
 import type { MobileConnectionStatus } from "../lib/mobile-client";
-import { getWorktreeState } from "../lib/worktree";
+import { getWorktreeState } from "@taskflow/shared";
 import { useMobileStore } from "../store/mobile-store";
 import { NewTaskSheet } from "../components/NewTaskSheet";
 

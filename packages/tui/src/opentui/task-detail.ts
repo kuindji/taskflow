@@ -5,7 +5,13 @@ import {
     type CliRenderer,
     type KeyEvent,
 } from "@opentui/core";
-import type { Project, ResolvedAttribute, Task, TaskLogEntry } from "@taskflow/shared";
+import {
+    getWorktreeState,
+    type Project,
+    type ResolvedAttribute,
+    type Task,
+    type TaskLogEntry,
+} from "@taskflow/shared";
 import { stableSelectionIndex } from "../flows/model";
 import { followSelection } from "./follow-selection";
 import { fitsLineInput } from "./line-input";
@@ -27,6 +33,13 @@ interface TaskDetailDeps {
     onDeleteAttribute(attribute: ResolvedAttribute): void;
     onTogglePin(): void;
     onArchive(): void;
+    /**
+     * The failed-worktree error when the task can switch to the main checkout (backend
+     * `TASK_DISABLE_FAILED_WORKTREE` rules), else null. Read on every render, since a
+     * subtask's state can change it.
+     */
+    failedWorktreeError?(): string | null;
+    onUseMainCheckout?(): void;
     onClose(): void;
     onStateChange?(): void;
 }
@@ -48,6 +61,19 @@ function taskLogLabel(entry: TaskLogEntry): string {
         ? entry.timestamp
         : new Date(entry.timestamp).toISOString().replace("T", " ").slice(0, 19);
     return `${timestamp}  ${entry.type}  ${entry.message}`;
+}
+
+function worktreeLabel(task: Task): string {
+    switch (getWorktreeState(task.worktree)) {
+        case "disabled":
+            return "disabled";
+        case "pending":
+            return "initializing";
+        case "failed":
+            return `setup failed: ${task.worktree.setupError ?? "unknown error"}`;
+        case "ready":
+            return task.worktree.path ?? "";
+    }
 }
 
 function archivedDate(archivedAt: string | null): string {
@@ -103,9 +129,18 @@ class TaskDetail {
     get keyHints(): string {
         if (this.editKind) return " Enter Save  Esc Cancel";
         if (this.deps.readOnly) return " ↑↓ Attribute  Esc/q Sessions";
-        return this.pending
-            ? " Working..."
-            : " r Title  e Description  o Notes  ↑↓ Attribute  n Add  u Update  d Delete  p Pin  a Archive  Esc/q Sessions";
+        if (this.pending) return " Working...";
+        const recovery = this.canUseMainCheckout() ? "  m Main checkout" : "";
+        return ` r Title  e Description  o Notes  ↑↓ Attribute  n Add  u Update  d Delete  p Pin  a Archive${recovery}  Esc/q Sessions`;
+    }
+
+    private recoveryError(): string | null {
+        if (this.deps.readOnly || !this.deps.onUseMainCheckout) return null;
+        return this.deps.failedWorktreeError?.() ?? null;
+    }
+
+    private canUseMainCheckout(): boolean {
+        return this.recoveryError() !== null;
     }
 
     update(
@@ -188,6 +223,9 @@ class TaskDetail {
         }
         if (event.sequence === "p") return this.deps.onTogglePin();
         if (event.sequence === "a") return this.deps.onArchive();
+        if (event.sequence === "m" && this.canUseMainCheckout()) {
+            return this.deps.onUseMainCheckout?.();
+        }
     }
 
     private moveAttribute(delta: number): void {
@@ -282,10 +320,19 @@ class TaskDetail {
             this.addLine(` Archived ${archivedDate(this.task.archivedAt)}`);
         }
         this.addLine(` Project: ${cleanMultiline(this.project?.name ?? this.task.projectId)}`);
-        const worktree = this.task.worktree.enabled
-            ? (this.task.worktree.path ?? "initializing")
-            : "disabled";
-        this.addLine(` Worktree: ${cleanMultiline(worktree)}`);
+        this.addLine(` Worktree: ${cleanMultiline(worktreeLabel(this.task))}`);
+        const recoveryError = this.recoveryError();
+        if (recoveryError !== null) {
+            if (getWorktreeState(this.task.worktree) === "failed") {
+                this.addLine(
+                    " Agents cannot start here. Press m to use the project's main checkout instead.",
+                );
+            } else {
+                // The root is already on the main checkout but a subtask still points at the failed worktree.
+                this.addLine(` A subtask's worktree failed: ${cleanMultiline(recoveryError)}`);
+                this.addLine(" Press m to use the project's main checkout for its subtasks too.");
+            }
+        }
         this.addLine("");
         this.addLine(" Description");
         this.addLine(` ${cleanMultiline(this.task.description || "No description.")}`);

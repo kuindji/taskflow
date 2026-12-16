@@ -15,7 +15,7 @@ import type { SdkTransport } from "@taskflow/session-ui";
 import { BottomSheet } from "./BottomSheet";
 import { getInstalledSdkAgents } from "../lib/agent-options";
 import { launchSdkSession, newLaunchId } from "../lib/session-launch";
-import { getWorktreeState } from "../lib/worktree";
+import { getWorktreeState } from "@taskflow/shared";
 import { useMobileStore } from "../store/mobile-store";
 
 export interface NewTaskSheetProps {

@@ -11,7 +11,7 @@ import {
 import { SdkSessionView, type SdkConfigOption, type SdkTransport } from "@taskflow/session-ui";
 import type { MobileConnectionStatus } from "../lib/mobile-client";
 import { buildComposerConfigOptions, fetchAgentModels } from "../lib/agent-options";
-import { getFailedWorktreeRecovery, getWorktreeState } from "../lib/worktree";
+import { getFailedWorktreeRecovery, getWorktreeState } from "@taskflow/shared";
 import { useMobileStore } from "../store/mobile-store";
 import { NewSessionSheet } from "../components/NewSessionSheet";
 import { MobileGitSheet } from "../components/MobileGitSheet";
