@@ -94,3 +94,13 @@ subject to the following conditions:
   - `packages/mobile/assets/fonts/JetBrainsMono-Bold.ttf`
 
 Copyright 2020 The JetBrains Mono Project Authors (https://github.com/JetBrains/JetBrainsMono)
+
+---
+
+## react-native-enriched-markdown (t3code fork)
+
+- **Source:** https://github.com/pingdotgg/enriched-markdown (fork of https://github.com/software-mansion/enriched-markdown), commit `cc403e259d7b68e8135d408f177ddb2be1510387`, packed by t3code at `pingdotgg/t3code@8f52da1d59d9f786251ff0bb2812e632a41fcfde`
+- **Bundled file:** `packages/mobile/deps/react-native-enriched-markdown-1.2.0-t3.21-cc403e25.tgz` (fork record in `react-native-enriched-markdown.t3-fork.json`)
+- **License:** MIT, full text in `packages/mobile/deps/react-native-enriched-markdown.LICENSE`
+
+Copyright (c) 2025 Software Mansion

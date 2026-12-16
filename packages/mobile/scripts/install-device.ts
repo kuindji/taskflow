@@ -46,8 +46,9 @@ await run([
     SCHEME,
     "-configuration",
     configuration,
+    // A generic destination builds while the device is locked; only the install needs it awake.
     "-destination",
-    `id=${udid}`,
+    "generic/platform=iOS",
     "-derivedDataPath",
     derivedData,
     "-allowProvisioningUpdates",
