@@ -130,7 +130,11 @@ export const SdkComposer = memo(function SdkComposer({
             !event.nativeEvent.isComposing
         ) {
             event.preventDefault();
-            handleInterruptClick();
+            // A soft interrupt only, once per turn: Force Stop can end the session,
+            // so it stays behind its own button.
+            if (event.repeat || interruptInProgress || disabled || turnKey === null) return;
+            setInterruptedTurnKey(turnKey);
+            void onInterrupt(false);
         }
     };
 

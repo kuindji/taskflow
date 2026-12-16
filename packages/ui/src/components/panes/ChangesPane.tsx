@@ -202,6 +202,7 @@ function ChangesPane({
     const [unstagedCollapsed, setUnstagedCollapsed] = useState(false);
     const repoVersionRef = useRef(0);
     const diffRequestIdRef = useRef(0);
+    const focusRefreshedSeqRef = useRef<number | null>(null);
     const request = useWorkspaceRequest();
     const backendId = useWorkspaceBackend();
 
@@ -284,7 +285,14 @@ function ChangesPane({
                     file.absolutePath !== undefined &&
                     relativeTo(file.absolutePath, request.filePath, flavour) === "",
             );
-            if (match) void showDiff(match.path);
+            if (match) {
+                void showDiff(match.path);
+            } else if (focusRefreshedSeqRef.current !== request.seq) {
+                // Status may predate the agent's edit: refresh once before giving up.
+                focusRefreshedSeqRef.current = request.seq;
+                void fetchStatus();
+                return;
+            }
             onFocusHandled?.(request.seq);
         },
     );

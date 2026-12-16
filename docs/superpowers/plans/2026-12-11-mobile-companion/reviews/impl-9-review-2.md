@@ -1,0 +1,15 @@
+The Escape shortcut can force-stop a session, interrupted transcripts are inaccessible, and Open Diff can miss valid changes. Both package typechecks and 52 focused tests passed; the full SDK pane suite was blocked by sandbox and local dependency errors.
+
+Full review comments:
+
+- [P1] Keep Escape from escalating to Force Stop — /Users/kuindji/Projects/taskflow/.worktrees/mobile-companion-app-plan/packages/session-ui/src/components/SdkComposer.tsx:132-134
+  If a turn is still running after the soft-interrupt timeout, pressing Escape again—or holding it until a repeat event arrives—sends `force: true` without the user choosing **Force Stop**. A focused composer test recorded `false` followed by `true`; for ACP sessions, the forced path exits the session and can delete its saved transcript. Keep Escape limited to a soft interrupt, ignore repeat events, and reserve escalation for explicit activation of **Force Stop**, consistent with the [Section 9 shortcut contract](docs/superpowers/plans/2026-12-11-mobile-companion/09-desktop-sdk-renderer.md#L28).
+
+- [P2] Show the persisted transcript before resuming — /Users/kuindji/Projects/taskflow/.worktrees/mobile-companion-app-plan/packages/ui/src/components/workspace/SdkSessionPane.tsx:60-67
+  After a backend restart, this branch renders only the interruption banner, so users cannot read the saved conversation before deciding whether to resume or close it. If the session cannot resume, the desktop offers no way to read it at all. Render the saved transcript read-only below the banner, as required by [Section 9](docs/superpowers/plans/2026-12-11-mobile-companion/09-desktop-sdk-renderer.md#L27); the live subscribe endpoint rejects interrupted sessions.
+
+- [P2] Target the session checkout when opening a diff — /Users/kuindji/Projects/taskflow/.worktrees/mobile-companion-app-plan/packages/ui/src/components/workspace/TabContent.tsx:148-152
+  Moving a live SDK session from one worktree to another changes its owner but [preserves its working directory](docs/superpowers/specs/2026-10-03-move-session-design.md#L29). The SDK pane resolves the requested file against the original checkout, but `ChangesPane` loads status from the destination workspace's checkout, so it cannot find the file even when the original checkout still has the change. Carry the session's checkout in the focus request and use it for the corresponding status and diff calls.
+
+- [P2] Refresh stale Git status before dropping a diff request — /Users/kuindji/Projects/taskflow/.worktrees/mobile-companion-app-plan/packages/ui/src/components/panes/ChangesPane.tsx:287-288
+  With Changes already open in the other split pane, clicking **Open Diff** just after an agent edits a new file can match against status from before the edit. The request is cleared on that miss, so the subsequent refresh lists the file but never opens its diff; a focused pane reproduction confirmed that no diff request was sent. Retry the match with fresh status before clearing the request, so the action selects the file as required by [Section 9](docs/superpowers/plans/2026-12-11-mobile-companion/09-desktop-sdk-renderer.md#L19-L20).

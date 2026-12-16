@@ -17,6 +17,7 @@ import { closeConnection, openConnection, setPrimary } from "@/lib/connection-re
 import { startTestServer, type TestServer } from "@/lib/test-ws-server";
 import { useSessionStore, type Tab } from "@/stores/session-store";
 import { resetBackend } from "@/stores/store-reset";
+import { focusChangesFile } from "@/stores/diff-store";
 import { useProjectStore } from "@/stores/project-store";
 import { useTaskStore } from "@/stores/task-store";
 import { useUIStore } from "@/stores/ui-store";
@@ -303,6 +304,39 @@ describe("SdkSessionPane", () => {
             repoPath: "/repo/p1",
             filePath: "p1/src/a.ts",
         });
+    });
+
+    test("Open diff against stale status refreshes it before giving up", async () => {
+        let statusCalls = 0;
+        const { requests } = await attach((type) => {
+            if (type === MSG.GIT_STATUS) {
+                statusCalls += 1;
+                // The agent's new file is missing from the first status.
+                const files =
+                    statusCalls === 1
+                        ? []
+                        : [
+                              {
+                                  path: "p1/new.ts",
+                                  absolutePath: "/repo/p1/new.ts",
+                                  status: "untracked",
+                              },
+                          ];
+                return { status: { stagedFiles: [], unstagedFiles: files } };
+            }
+            if (type === MSG.GIT_DIFF_FILE_CONTENT) return { staged: null, unstaged: null };
+            return {};
+        });
+        focusChangesFile(WORKSPACE, "/repo/p1/new.ts");
+        const changesTab: Tab = { id: "changes-1", type: "changes", label: "Changes" };
+        showTabs([changesTab], changesTab.id);
+        await settle();
+        await settle();
+        await settle();
+
+        expect(
+            requests.filter((req) => req.type === MSG.GIT_DIFF_FILE_CONTENT).at(-1)?.payload,
+        ).toEqual({ repoPath: "/repo/p1", filePath: "p1/new.ts" });
     });
 
     test("approving a pending request sends SDK_SESSION_RESPOND_REQUEST", async () => {

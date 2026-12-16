@@ -10,3 +10,12 @@
 | 6 | P3 | `../README.md` links do nothing | Confirmed (`resolveWithin` rejects outside paths) | `resolveFrom` in `path-flavour.ts` (normalizes against the session cwd). Unit + pane test |
 
 All new tests verified red against the unfixed code by mutation.
+
+# Round 2 (`impl-9-review-2.md`)
+
+| # | Sev | Finding | Verdict | Action |
+|---|---|---|---|---|
+| 1 | P1 | Escape escalates to Force Stop after the delay (or on key repeat) | Confirmed (composer test recorded `false`, `true`) | Escape sends one soft interrupt per turn, ignores repeats and an interrupt in progress; Force Stop stays button-only. `SdkComposer.test.tsx` |
+| 2 | P2 | Interrupted transcript not shown | Repeat of round 1 #3 | Deferred (no backend read path); owner decision |
+| 3 | P2 | Moved session: Open Diff resolves against the original checkout, Changes shows the destination's | Confirmed edge, declined | Changes shows the workspace checkout by design; a moved session's file there is not found, so the tab opens without a selection (no wrong diff). Not worth a per-request checkout override |
+| 4 | P2 | Stale status drops the focus request | Confirmed | On a miss, `ChangesPane` refreshes status once before clearing. Pane test with a file missing from the first status |
