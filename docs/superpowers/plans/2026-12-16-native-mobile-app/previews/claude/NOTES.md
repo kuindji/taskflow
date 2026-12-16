@@ -6,12 +6,14 @@ v1 ("Lanes", git history at `71abe614`) drew the overview as a git graph. The ow
 - On the desktop, the workspace header switches between a task's agent, CLI, and browser tabs.
 - On the phone: tasks start collapsed, showing only their pills. Tapping one expands it in place; **one task is expanded at a time**.
 - On the iPad: a sidebar plus the workspace header toolbar.
+- **No subtasks** in the sidebar: subagents and subtasks are the agent's responsibility, not the owner's.
+- **A project is a workspace** too: its row carries the main checkout's git badge and the project-level agents' pills, and opens like a task (expands on the iPhone, fills the workspace on the iPad). The chevron only folds the project's task list.
 
 ## What mirrors the desktop
 
 | Mobile | Desktop source |
 |---|---|
-| Project group: chevron, name, `(main)` branch, task count; a status dot when collapsed | `ProjectGroup.tsx` |
+| Project group: chevron, name, `(main)` branch, task count, git badge and project-agent pills; a status dot when folded | `ProjectGroup.tsx` |
 | Task card: title, description line, then one row of a git badge (branch icon, ↓behind, +/−) and agent pills; the active task gets `accent` at 15% | `TaskCard.tsx` |
 | Agent pill: outline, status dot, agent type in lowercase, `SDK` tag, pending-request count | `SessionBadge.tsx` |
 | Status dot: `success` working, `warning` pulsing for attention, `muted-foreground` pulsing for starting | `status-dot.tsx` |

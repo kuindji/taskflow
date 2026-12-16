@@ -25,7 +25,9 @@
         },
         s3: { agent: "Pi", type: "pi", mode: "cli", status: "working", title: "pi", where: "Fix FSEvents hang on wake" },
         s4: { agent: "Claude", type: "claude", mode: "sdk", status: "attention", request: "plan", title: "Release notes", where: "Release v0.18" },
-        s5: { agent: "Codex", type: "codex", mode: "sdk", status: "initializing", title: "Plan review", where: "Sol review of the plan" },
+        s5: { agent: "Codex", type: "codex", mode: "sdk", status: "initializing", title: "Issue triage", where: "pen-icons" },
+        s14: { agent: "Claude", type: "claude", mode: "sdk", status: "working", title: "Dependency bumps", where: "taskflow" },
+        s15: { agent: "Claude", type: "claude", mode: "cli", status: "working", title: "claude", where: "mailtray" },
         s6: { agent: "OpenCode", type: "opencode", mode: "sdk", status: "attention", request: "question", title: "Token refresh", where: "Gmail OAuth refresh" },
         s7: { agent: "Kimi", type: "kimi", mode: "sdk", status: "interrupted", title: "Icon fit pass", where: "Pen icon fit" },
         s8: { agent: "Kimi", type: "kimi", mode: "sdk", status: "working", title: "IDLE backoff", where: "IMAP IDLE reconnect" },
@@ -41,6 +43,9 @@
             id: "taskflow",
             name: "taskflow",
             branch: "main",
+            plus: 4,
+            minus: 1,
+            sessions: ["s14"],
             tasks: [
                 {
                     id: "t1",
@@ -51,7 +56,6 @@
                     plus: 312,
                     minus: 40,
                     sessions: ["s1", "s2"],
-                    subtasks: [{ id: "t1a", title: "Sol review of the plan", sessions: ["s5"] }],
                 },
                 { id: "t2", title: "Fix FSEvents hang on wake", branch: "task/fsevents-hang", behind: 0, plus: 48, minus: 12, sessions: ["s3"] },
                 { id: "t7", title: "Release v0.18", branch: "task/release-0-18", behind: 0, plus: 6, minus: 2, sessions: ["s4", "s13"] },
@@ -64,6 +68,7 @@
             id: "mailtray",
             name: "mailtray",
             branch: "main",
+            sessions: ["s15"],
             tasks: [
                 { id: "t4", title: "Gmail OAuth refresh", branch: "task/oauth-refresh", behind: 0, plus: 20, minus: 3, sessions: ["s6"] },
                 { id: "t10", title: "IMAP IDLE reconnect", branch: "task/idle-backoff", behind: 1, plus: 64, minus: 12, sessions: ["s8"] },
@@ -75,6 +80,7 @@
             id: "pen",
             name: "pen-icons",
             branch: "main",
+            sessions: ["s5"],
             tasks: [
                 { id: "t5", title: "Pen icon fit", branch: "task/pen-icon-fit", behind: 5, plus: 0, minus: 0, sessions: ["s7"] },
                 { id: "t12", title: "SVG viewBox audit", branch: "task/viewbox-audit", behind: 0, plus: 31, minus: 31, sessions: ["s12"] },
@@ -158,13 +164,17 @@
         return "your turn";
     }
 
+    // A project is a workspace too: its main checkout and the agents running there.
+    function projectWorkspace(p) {
+        return { id: "p-" + p.id, title: p.name, branch: p.branch, behind: 0, plus: p.plus || 0, minus: p.minus || 0, sessions: p.sessions || [], isProject: true };
+    }
+
     function allTasks() {
         const out = [];
-        for (const p of projects)
-            for (const t of p.tasks) {
-                out.push({ task: t, project: p });
-                for (const st of t.subtasks || []) out.push({ task: st, project: p, parent: t });
-            }
+        for (const p of projects) {
+            out.push({ task: projectWorkspace(p), project: p });
+            for (const t of p.tasks) out.push({ task: t, project: p });
+        }
         return out;
     }
 
@@ -212,7 +222,7 @@
             html += `<div class="banner-strip bad" style="margin:0 0 8px"><div><strong>Worktree setup failed.</strong> <span class="code" style="font-size:12px">git worktree add</span> said the branch is checked out somewhere else.</div>
                 <div class="row-actions"><button class="btn">Use the main checkout</button></div></div>`;
         } else if (t.branch) {
-            html += `<div class="expand-branch"><span class="code">${esc(t.branch)}</span>${t.behind ? `<span class="behind">${t.behind} behind main</span>` : ""}</div>`;
+            html += `<div class="expand-branch">${t.isProject ? "<span>Main checkout on</span>" : ""}<span class="code">${esc(t.branch)}</span>${t.behind ? `<span class="behind">${t.behind} behind main</span>` : ""}</div>`;
         }
         for (const sid of t.sessions) html += tabRowHtml(sid, device);
         if (!t.sessions.length && !t.failed) html += '<div class="fineprint" style="padding:2px 4px 6px">No agents yet.</div>';
@@ -232,14 +242,11 @@
             </button>`;
         if (open) html += expandHtml(t, device);
         html += "</div>";
-        if (t.subtasks && t.subtasks.length) {
-            html += '<div class="subtasks">' + t.subtasks.map((st) => cardHtml(st, device, { sub: true })).join("") + "</div>";
-        }
         return html;
     }
 
     function projectStatus(p) {
-        const ids = p.tasks.flatMap((t) => [...t.sessions, ...(t.subtasks || []).flatMap((s) => s.sessions)]).map(effectiveStatus);
+        const ids = [...(p.sessions || []), ...p.tasks.flatMap((t) => t.sessions)].map(effectiveStatus);
         if (ids.includes("attention")) return "attention";
         if (ids.includes("working")) return "working";
         return ids.length ? "idle" : "";
@@ -248,9 +255,21 @@
     function projectHtml(p, device) {
         const open = !state.collapsedProjects.has(p.id);
         const st = projectStatus(p);
-        let html = `<section class="project"><button class="project-head" data-action="toggle-project" data-id="${p.id}" aria-expanded="${open}">
-            <span class="chev">${icons.chev}</span>${!open && st ? `<span class="dot ${st}"></span>` : ""}<span class="name">${esc(p.name)}</span><span class="main-branch">(${esc(p.branch)})</span>
-            <span class="count">${p.tasks.length}</span></button>`;
+        const ws = projectWorkspace(p);
+        const wsOpen = device === "phone" ? state.expanded === ws.id : false;
+        const wsSelected = device === "pad" && state.padTask === ws.id;
+        const pills = gitPillHtml(ws) + ws.sessions.map(pillHtml).join("");
+        // The chevron folds the task list; the name opens the project's own workspace.
+        let html = `<section class="project"><div class="card project-card${wsOpen ? " expanded" : ""}${wsSelected ? " selected" : ""}">
+            <div class="project-head">
+                <button class="chev-btn" data-action="toggle-project" data-id="${p.id}" aria-expanded="${open}" aria-label="${open ? "Hide" : "Show"} ${esc(p.name)} tasks"><span class="chev">${icons.chev}</span></button>
+                <button class="project-hit" data-action="${device === "phone" ? "toggle-task" : "select-task"}" data-id="${ws.id}" aria-expanded="${wsOpen}">
+                    <span class="project-line">${!open && st ? `<span class="dot ${st}"></span>` : ""}<span class="name">${esc(p.name)}</span><span class="main-branch">(${esc(p.branch)})</span><span class="count">${p.tasks.length} tasks</span></span>
+                    ${pills ? `<span class="pills">${pills}</span>` : ""}
+                </button>
+            </div>`;
+        if (wsOpen) html += expandHtml(ws, device);
+        html += "</div>";
         if (open) html += '<div class="tasks">' + p.tasks.map((t) => cardHtml(t, device)).join("") + "</div>";
         return html + "</section>";
     }
@@ -291,7 +310,7 @@
         const t = found.task;
         const active = state.padTab[t.id] || t.sessions[0];
         let html = `<div class="ws-header"><span class="title">${esc(t.title)}</span>`;
-        const branchTask = found.parent || t;
+        const branchTask = t;
         if (branchTask.branch)
             html += `<span class="ws-branch">${icons.branch}<span class="code">${esc(branchTask.branch)}</span>${branchTask.behind ? `<span class="behind">↓${branchTask.behind}</span>` : ""}${branchTask.plus || branchTask.minus ? `<span class="plus">+${branchTask.plus}</span><span class="minus">-${branchTask.minus}</span>` : ""}</span>`;
         html += `<span style="flex:1"></span><span class="fineprint" style="padding:0">${esc(found.project.name)}</span></div>`;
@@ -401,8 +420,7 @@
 
         if (s.mode === "cli") {
             html += `<div class="scroll"><div class="center-state" style="padding-top:40px"><h1>Running in a terminal</h1>
-                <p>Pi runs in a terminal tab on studio-mac, so the phone can only show its status. Open the task on the Mac to type into it.</p>
-                <p class="code" style="font-size:13px">Started 26 min ago in task/fsevents-hang</p></div></div>`;
+                <p>${esc(s.agent)} runs in a terminal tab on studio-mac, so the phone can only show its status. Open ${esc(s.where)} on the Mac to type into it.</p></div></div>`;
             return html;
         }
         if (st === "initializing") {
