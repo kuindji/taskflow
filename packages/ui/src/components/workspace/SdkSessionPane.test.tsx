@@ -339,6 +339,130 @@ describe("SdkSessionPane", () => {
         ).toEqual({ repoPath: "/repo/p1", filePath: "p1/new.ts" });
     });
 
+    test("Open diff waits for its own status refresh, not a stale reply already in flight", async () => {
+        let statusCalls = 0;
+        let releaseRefresh: () => void = () => {};
+        const fresh = {
+            status: {
+                stagedFiles: [],
+                unstagedFiles: [
+                    { path: "p1/new.ts", absolutePath: "/repo/p1/new.ts", status: "untracked" },
+                ],
+            },
+        };
+        const stale = { status: { stagedFiles: [], unstagedFiles: [] } };
+        const { server, requests } = await attach((type) => {
+            if (type === MSG.GIT_STATUS) {
+                statusCalls += 1;
+                // 1: mount (stale), 2: the focus refresh (held), 3: a background refresh (stale).
+                if (statusCalls === 2) {
+                    return new Promise((resolve) => {
+                        releaseRefresh = () => resolve(fresh);
+                    });
+                }
+                return stale;
+            }
+            if (type === MSG.GIT_DIFF_FILE_CONTENT) return { staged: null, unstaged: null };
+            return {};
+        });
+        focusChangesFile(WORKSPACE, "/repo/p1/new.ts");
+        const changesTab: Tab = { id: "changes-1", type: "changes", label: "Changes" };
+        showTabs([changesTab], changesTab.id);
+        await settle();
+        await settle();
+        expect(statusCalls).toBe(2);
+
+        server.broadcast(MSG.GIT_CHANGE_STATS, {
+            targetId: project.id,
+            stats: {
+                additions: 1,
+                deletions: 0,
+                fileCount: 1,
+                branch: "main",
+                ahead: 0,
+                behind: 0,
+                hasChanges: true,
+                diffDisabled: false,
+                commitDisabled: false,
+            },
+        });
+        await settle();
+        expect(statusCalls).toBe(3);
+        releaseRefresh();
+        await settle();
+        await settle();
+
+        expect(
+            requests.filter((req) => req.type === MSG.GIT_DIFF_FILE_CONTENT).at(-1)?.payload,
+        ).toEqual({ repoPath: "/repo/p1", filePath: "p1/new.ts" });
+    });
+
+    test("Open diff matches a renamed file by its previous path and selects the unstaged diff", async () => {
+        const { requests } = await attach((type) => {
+            if (type === MSG.GIT_STATUS) {
+                return {
+                    status: {
+                        stagedFiles: [
+                            {
+                                path: "p1/b.ts",
+                                absolutePath: "/repo/p1/b.ts",
+                                status: "modified",
+                                staged: true,
+                            },
+                        ],
+                        unstagedFiles: [
+                            {
+                                path: "p1/b.ts",
+                                absolutePath: "/repo/p1/b.ts",
+                                status: "modified",
+                                staged: false,
+                            },
+                            {
+                                path: "p1/renamed.ts",
+                                absolutePath: "/repo/p1/renamed.ts",
+                                previousPath: "p1/old.ts",
+                                status: "renamed",
+                                staged: false,
+                            },
+                        ],
+                    },
+                };
+            }
+            if (type === MSG.GIT_DIFF_FILE_CONTENT) {
+                return { staged: { state: "binary" }, unstaged: { state: "binary" } };
+            }
+            return {};
+        });
+        const changesTab: Tab = { id: "changes-1", type: "changes", label: "Changes" };
+        const el = showTabs([changesTab], changesTab.id);
+        await settle();
+
+        // The agent reported the rename's source path.
+        focusChangesFile(WORKSPACE, "/repo/p1/old.ts");
+        await settle();
+        await settle();
+        expect(
+            requests.filter((req) => req.type === MSG.GIT_DIFF_FILE_CONTENT).at(-1)?.payload,
+        ).toEqual({ repoPath: "/repo/p1", filePath: "p1/renamed.ts" });
+
+        // A Staged toggle left selected does not hide the agent's latest edit.
+        focusChangesFile(WORKSPACE, "/repo/p1/b.ts");
+        await settle();
+        await settle();
+        const toggle = (label: string) =>
+            Array.from(el.querySelectorAll("button")).find((btn) => btn.textContent === label);
+        const stagedToggle = toggle("Staged");
+        expect(stagedToggle).toBeTruthy();
+        act(() => {
+            stagedToggle?.click();
+        });
+        focusChangesFile(WORKSPACE, "/repo/p1/b.ts");
+        await settle();
+        await settle();
+        expect(toggle("Unstaged")?.className).toContain("text-accent");
+        expect(toggle("Staged")?.className).not.toContain("text-accent");
+    });
+
     test("approving a pending request sends SDK_SESSION_RESPOND_REQUEST", async () => {
         const { requests } = await attach((type) =>
             type === MSG.SDK_SESSION_SUBSCRIBE

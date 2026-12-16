@@ -8,7 +8,7 @@ import type {
 import { MSG } from "@taskflow/shared";
 import { useWorkspaceRequest } from "@/hooks/useWorkspaceRequest";
 import { useWorkspaceBackend } from "@/hooks/useWorkspaceBackend";
-import { relativeTo } from "@/lib/path-flavour";
+import { relativeTo, resolveFrom, type PathFlavour } from "@/lib/path-flavour";
 import { backendPathFlavour } from "@/components/panes/terminal/terminal-links";
 import { confirm } from "@/stores/dialog-store";
 import { useChangeStatsUpdates, type ChangesFocusRequest } from "@/stores/diff-store";
@@ -176,6 +176,30 @@ function SectionHeader({ label, count, collapsed, onToggle, action }: SectionHea
     );
 }
 
+/**
+ * The status entry for an absolute file path, the unstaged one (the latest edit)
+ * first. A rename matches by its previous path too, as agents may report either.
+ */
+function findFocusEntry(
+    gitStatus: GitStatusResult,
+    filePath: string,
+    flavour: PathFlavour,
+): GitFileStatus | undefined {
+    const isFile = (absolute: string) => relativeTo(absolute, filePath, flavour) === "";
+    return [...gitStatus.unstagedFiles, ...gitStatus.stagedFiles].find((file) => {
+        if (file.absolutePath === undefined) return false;
+        if (isFile(file.absolutePath)) return true;
+        if (file.previousPath === undefined) return false;
+        // Git paths are relative to the working-tree root; climb to it from the entry.
+        const toRoot = file.path
+            .split("/")
+            .map(() => "..")
+            .join("/");
+        const root = resolveFrom(toRoot, file.absolutePath, flavour);
+        return isFile(resolveFrom(file.previousPath, root, flavour));
+    });
+}
+
 interface ChangesPaneProps {
     repoPath: string;
     /** The change-stats target of `repoPath`; its updates refresh the pane. */
@@ -202,7 +226,7 @@ function ChangesPane({
     const [unstagedCollapsed, setUnstagedCollapsed] = useState(false);
     const repoVersionRef = useRef(0);
     const diffRequestIdRef = useRef(0);
-    const focusRefreshedSeqRef = useRef<number | null>(null);
+    const handlingFocusSeqRef = useRef<number | null>(null);
     const request = useWorkspaceRequest();
     const backendId = useWorkspaceBackend();
 
@@ -217,11 +241,13 @@ function ChangesPane({
                 const { status } = await request<GitStatusResponse>(MSG.GIT_STATUS, {
                     path: repoPath,
                 });
-                if (repoVersion !== repoVersionRef.current) return;
+                if (repoVersion !== repoVersionRef.current) return null;
                 setStatus(status);
+                return status;
             } catch (err: unknown) {
-                if (repoVersion !== repoVersionRef.current) return;
+                if (repoVersion !== repoVersionRef.current) return null;
                 console.error("Failed to fetch git status:", err);
+                return null;
             }
         },
         [repoPath, request],
@@ -274,30 +300,24 @@ function ChangesPane({
         }
     }
 
-    // Waits for status: Git paths are relative to the working-tree root, which
-    // sits above a project opened from a repository subfolder, so the request's
-    // absolute path is matched against each entry's own.
+    // Waits for status, and on a miss for one refresh of its own (status can
+    // predate the agent's edit). Only that refresh's reply decides the miss.
     const handleFocusRequest = useEffectEvent(
-        (request: ChangesFocusRequest, gitStatus: GitStatusResult) => {
+        async (request: ChangesFocusRequest, gitStatus: GitStatusResult) => {
+            if (handlingFocusSeqRef.current === request.seq) return;
+            handlingFocusSeqRef.current = request.seq;
             const flavour = backendPathFlavour(backendId);
-            const match = [...gitStatus.unstagedFiles, ...gitStatus.stagedFiles].find(
-                (file) =>
-                    file.absolutePath !== undefined &&
-                    relativeTo(file.absolutePath, request.filePath, flavour) === "",
-            );
-            if (match) {
-                void showDiff(match.path);
-            } else if (focusRefreshedSeqRef.current !== request.seq) {
-                // Status may predate the agent's edit: refresh once before giving up.
-                focusRefreshedSeqRef.current = request.seq;
-                void fetchStatus();
-                return;
+            let match = findFocusEntry(gitStatus, request.filePath, flavour);
+            if (!match) {
+                const fresh = await fetchStatus();
+                match = fresh ? findFocusEntry(fresh, request.filePath, flavour) : undefined;
             }
+            if (match) void showDiff(match.path, match.staged);
             onFocusHandled?.(request.seq);
         },
     );
     useEffect(() => {
-        if (focusRequest && status) handleFocusRequest(focusRequest, status);
+        if (focusRequest && status) void handleFocusRequest(focusRequest, status);
     }, [focusRequest, status]);
 
     // Agents and the commit dialog change the repository while the pane is open.

@@ -19,3 +19,12 @@ All new tests verified red against the unfixed code by mutation.
 | 2 | P2 | Interrupted transcript not shown | Repeat of round 1 #3 | Deferred (no backend read path); owner decision |
 | 3 | P2 | Moved session: Open Diff resolves against the original checkout, Changes shows the destination's | Confirmed edge, declined | Changes shows the workspace checkout by design; a moved session's file there is not found, so the tab opens without a selection (no wrong diff). Not worth a per-request checkout override |
 | 4 | P2 | Stale status drops the focus request | Confirmed | On a miss, `ChangesPane` refreshes status once before clearing. Pane test with a file missing from the first status |
+
+# Round 3 (`impl-9-review-3.md`) — 0 P0/P1; loop stopped (only P2 edge cases remain)
+
+| # | Sev | Finding | Verdict | Action |
+|---|---|---|---|---|
+| 1 | P2 | Interrupted transcript not shown | Repeat of round 1 #3 | Deferred; owner decision |
+| 2 | P2 | A stale status reply already in flight clears the focus request before its own refresh returns | Confirmed | Focus handling awaits its own `fetchStatus()` (now returns the status) and decides the miss on that reply only. Pane test with a held refresh + stale background refresh |
+| 3 | P2 | Rename reported by its source path finds no entry | Confirmed | `findFocusEntry` also matches `previousPath`, resolved from the entry's Git root via `resolveFrom` (Windows-safe). Test |
+| 4 | P2 | Staged toggle left selected hides the agent's unstaged edit | Confirmed | `showDiff(match.path, match.staged)`, unstaged entries matched first. Test |
