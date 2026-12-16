@@ -108,6 +108,11 @@ export interface TaskCreatePayload {
     description: string;
     worktree?: boolean;
     initCommand?: string;
+    /**
+     * Set by the phone. A retry after a lost reply resends the same id, and the backend returns
+     * the task the first attempt created instead of creating a second one.
+     */
+    createId?: string;
 }
 
 export interface TaskUpdatePayload {

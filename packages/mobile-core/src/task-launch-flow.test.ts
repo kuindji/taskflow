@@ -1,0 +1,350 @@
+import { describe, expect, test } from "bun:test";
+import { MSG, type Task, type TaskWorktree, type WsEvent } from "@taskflow/shared";
+import type { SdkTransport } from "@taskflow/session-ui/core";
+import {
+    createTaskLaunchFlow,
+    type TaskLaunchFlowState,
+    type TaskLaunchInput,
+} from "./task-launch-flow";
+
+interface SentRequest {
+    type: string;
+    payload: Record<string, unknown>;
+    resolve: (value: unknown) => void;
+    reject: (err: Error) => void;
+}
+
+class FakeTransport implements SdkTransport {
+    readonly requests: SentRequest[] = [];
+    private readonly eventHandlers = new Set<(event: WsEvent) => void>();
+    private readonly reconnectHandlers = new Set<() => void>();
+    /** Event subscriptions active at the moment each request was sent. */
+    readonly subscribersAtSend: number[] = [];
+
+    sendRequest<TRes>(type: string, payload: unknown): Promise<TRes> {
+        return new Promise<TRes>((resolve, reject) => {
+            this.subscribersAtSend.push(this.eventHandlers.size);
+            this.requests.push({
+                type,
+                payload: payload as Record<string, unknown>,
+                resolve: (value) => resolve(value as TRes),
+                reject,
+            });
+        });
+    }
+
+    subscribeEvents(handler: (event: WsEvent) => void): () => void {
+        this.eventHandlers.add(handler);
+        return () => {
+            this.eventHandlers.delete(handler);
+        };
+    }
+
+    onReconnect(handler: () => void): () => void {
+        this.reconnectHandlers.add(handler);
+        return () => {
+            this.reconnectHandlers.delete(handler);
+        };
+    }
+
+    emit(event: WsEvent): void {
+        for (const handler of this.eventHandlers) handler(event);
+    }
+
+    reconnect(): void {
+        for (const handler of this.reconnectHandlers) handler();
+    }
+
+    get subscriberCount(): number {
+        return this.eventHandlers.size + this.reconnectHandlers.size;
+    }
+
+    last(type: string): SentRequest {
+        const found = [...this.requests].reverse().find((r) => r.type === type);
+        if (!found) throw new Error(`no ${type} request`);
+        return found;
+    }
+
+    ofType(type: string): SentRequest[] {
+        return this.requests.filter((r) => r.type === type);
+    }
+}
+
+function worktree(overrides: Partial<TaskWorktree> = {}): TaskWorktree {
+    return { enabled: true, path: null, branch: null, pr: null, ...overrides };
+}
+
+function makeTask(overrides: Partial<Task> = {}): Task {
+    return {
+        id: "t1",
+        projectId: "p1",
+        title: "Fix it",
+        description: "Fix it",
+        notes: "",
+        worktree: worktree(),
+        sessions: [],
+        attributes: [],
+        createdAt: "2026-12-16T00:00:00Z",
+        status: "active",
+        archivedAt: null,
+        pinned: false,
+        ...overrides,
+    };
+}
+
+const READY = worktree({ path: "/wt/t1", branch: "task/t1" });
+const FAILED = worktree({ setupError: "git worktree add failed" });
+
+function flush(): Promise<void> {
+    return new Promise((resolve) => setTimeout(resolve, 0));
+}
+
+function setup() {
+    const transport = new FakeTransport();
+    const upserts: Task[] = [];
+    const opened: Array<{ taskId: string; sessionId?: string }> = [];
+    const flow = createTaskLaunchFlow({
+        transport,
+        upsertTask: (task) => upserts.push(task),
+        onOpened: (taskId, sessionId) => opened.push({ taskId, sessionId }),
+    });
+    const phases: TaskLaunchFlowState["phase"][] = [];
+    flow.subscribe((state) => phases.push(state.phase));
+    return { transport, flow, upserts, opened, phases };
+}
+
+const INPUT: TaskLaunchInput = {
+    projectId: "p1",
+    title: " Fix it ",
+    description: "",
+    worktree: true,
+    agentType: "claude",
+};
+
+describe("createTaskLaunchFlow", () => {
+    test("subscribes before TASK_CREATE and applies an update that beats the reply", async () => {
+        const { transport, flow, opened } = setup();
+        void flow.start(INPUT);
+        const create = transport.last(MSG.TASK_CREATE);
+        expect(transport.subscribersAtSend[0]).toBe(1);
+        expect(create.payload).toMatchObject({
+            projectId: "p1",
+            title: "Fix it",
+            description: "Fix it",
+            worktree: true,
+        });
+        expect(typeof create.payload.createId).toBe("string");
+        expect(flow.getState().phase).toBe("creating");
+
+        // The worktree is ready before the create reply arrives.
+        transport.emit({ type: MSG.TASK_UPDATED, payload: makeTask({ worktree: READY }) });
+        create.resolve(makeTask());
+        await flush();
+
+        expect(flow.getState().phase).toBe("launching-session");
+        const launch = transport.last(MSG.SESSION_CREATE);
+        expect(launch.payload).toMatchObject({ taskId: "t1", type: "claude", mode: "sdk" });
+        launch.resolve({ sessionId: "s1" });
+        await flush();
+        expect(opened).toEqual([{ taskId: "t1", sessionId: "s1" }]);
+        expect(flow.getState()).toEqual({ phase: "idle" });
+        expect(transport.subscriberCount).toBe(0);
+    });
+
+    test("worktree: false launches straight away", async () => {
+        const { transport, flow, opened } = setup();
+        void flow.start({ ...INPUT, worktree: false });
+        expect(transport.last(MSG.TASK_CREATE).payload.worktree).toBe(false);
+        transport
+            .last(MSG.TASK_CREATE)
+            .resolve(makeTask({ worktree: worktree({ enabled: false }) }));
+        await flush();
+        transport.last(MSG.SESSION_CREATE).resolve({ sessionId: "s1" });
+        await flush();
+        expect(opened).toEqual([{ taskId: "t1", sessionId: "s1" }]);
+    });
+
+    test("waits for a pending worktree, then launches", async () => {
+        const { transport, flow, opened, phases, upserts } = setup();
+        void flow.start(INPUT);
+        transport.last(MSG.TASK_CREATE).resolve(makeTask());
+        await flush();
+        expect(flow.getState().phase).toBe("waiting-worktree");
+        expect(transport.ofType(MSG.SESSION_CREATE)).toHaveLength(0);
+
+        // Another task's update is ignored.
+        transport.emit({
+            type: MSG.TASK_UPDATED,
+            payload: makeTask({ id: "t2", worktree: READY }),
+        });
+        expect(flow.getState().phase).toBe("waiting-worktree");
+
+        transport.emit({ type: MSG.TASK_UPDATED, payload: makeTask({ worktree: READY }) });
+        expect(flow.getState().phase).toBe("launching-session");
+        transport.last(MSG.SESSION_CREATE).resolve({ sessionId: "s9" });
+        await flush();
+
+        expect(opened).toEqual([{ taskId: "t1", sessionId: "s9" }]);
+        expect(phases).toEqual(["creating", "waiting-worktree", "launching-session", "idle"]);
+        expect(upserts.map((t) => t.worktree.path)).toEqual([null, "/wt/t1"]);
+    });
+
+    test("a failed worktree waits for an explicit main-checkout start", async () => {
+        const { transport, flow, opened } = setup();
+        void flow.start(INPUT);
+        transport.last(MSG.TASK_CREATE).resolve(makeTask());
+        await flush();
+        transport.emit({ type: MSG.TASK_UPDATED, payload: makeTask({ worktree: FAILED }) });
+        expect(flow.getState()).toMatchObject({
+            phase: "worktree-failed",
+            error: "git worktree add failed",
+        });
+
+        const disabling = flow.useMainCheckout();
+        expect(flow.getState().phase).toBe("disabling-worktree");
+        const disable = transport.last(MSG.TASK_DISABLE_FAILED_WORKTREE);
+        expect(disable.payload).toEqual({ taskId: "t1" });
+        disable.resolve(makeTask({ worktree: worktree({ enabled: false }) }));
+        await disabling;
+
+        expect(flow.getState().phase).toBe("main-checkout-ready");
+        expect(transport.ofType(MSG.SESSION_CREATE)).toHaveLength(0);
+
+        void flow.startInMainCheckout();
+        expect(flow.getState().phase).toBe("launching-session");
+        transport.last(MSG.SESSION_CREATE).resolve({ sessionId: "s1" });
+        await flush();
+        expect(opened).toEqual([{ taskId: "t1", sessionId: "s1" }]);
+    });
+
+    test("a failed disable returns to worktree-failed with the error", async () => {
+        const { transport, flow } = setup();
+        void flow.start(INPUT);
+        transport.last(MSG.TASK_CREATE).resolve(makeTask({ worktree: FAILED }));
+        await flush();
+        const disabling = flow.useMainCheckout();
+        transport.last(MSG.TASK_DISABLE_FAILED_WORKTREE).reject(new Error("busy"));
+        await disabling;
+        expect(flow.getState()).toMatchObject({
+            phase: "worktree-failed",
+            error: "git worktree add failed",
+            actionError: "busy",
+        });
+    });
+
+    test("retryLaunch reuses the failed launch's launchId", async () => {
+        const { transport, flow, opened } = setup();
+        void flow.start({ ...INPUT, worktree: false });
+        transport
+            .last(MSG.TASK_CREATE)
+            .resolve(makeTask({ worktree: worktree({ enabled: false }) }));
+        await flush();
+        const first = transport.last(MSG.SESSION_CREATE);
+        first.reject(new Error("connection lost"));
+        await flush();
+        const failed = flow.getState();
+        expect(failed).toMatchObject({ phase: "session-launch-failed", error: "connection lost" });
+        if (failed.phase !== "session-launch-failed") throw new Error("unexpected phase");
+        expect(failed.launchId).toBe(first.payload.launchId as string);
+
+        void flow.retryLaunch();
+        const second = transport.last(MSG.SESSION_CREATE);
+        expect(second).not.toBe(first);
+        expect(second.payload.launchId).toBe(first.payload.launchId);
+        second.resolve({ sessionId: "s1" });
+        await flush();
+        expect(opened).toEqual([{ taskId: "t1", sessionId: "s1" }]);
+    });
+
+    test("a lost create reply keeps its createId for retryCreate; a new start gets a new one", async () => {
+        const { transport, flow } = setup();
+        void flow.start(INPUT);
+        const first = transport.last(MSG.TASK_CREATE);
+        first.reject(new Error("connection lost"));
+        await flush();
+        expect(flow.getState()).toMatchObject({
+            phase: "create-failed",
+            createId: first.payload.createId,
+            error: "connection lost",
+        });
+        expect(transport.subscriberCount).toBe(0);
+
+        void flow.retryCreate();
+        const second = transport.last(MSG.TASK_CREATE);
+        expect(second.payload).toEqual(first.payload);
+        second.reject(new Error("connection lost"));
+        await flush();
+
+        void flow.start({ ...INPUT, title: "Fix it properly" });
+        const third = transport.last(MSG.TASK_CREATE);
+        expect(third.payload.title).toBe("Fix it properly");
+        expect(third.payload.createId).not.toBe(first.payload.createId);
+    });
+
+    test("on reconnect while waiting, refetches TASK_LIST and re-evaluates the task", async () => {
+        const { transport, flow } = setup();
+        void flow.start(INPUT);
+        transport.last(MSG.TASK_CREATE).resolve(makeTask());
+        await flush();
+        expect(flow.getState().phase).toBe("waiting-worktree");
+
+        transport.reconnect();
+        transport
+            .last(MSG.TASK_LIST)
+            .resolve({ tasks: [makeTask({ id: "t0" }), makeTask({ worktree: READY })] });
+        await flush();
+        expect(flow.getState().phase).toBe("launching-session");
+    });
+
+    test("cancel drops late replies and stays idle", async () => {
+        const { transport, flow, opened, upserts } = setup();
+        void flow.start(INPUT);
+        flow.cancel();
+        expect(flow.getState()).toEqual({ phase: "idle" });
+        expect(transport.subscriberCount).toBe(0);
+
+        transport.last(MSG.TASK_CREATE).resolve(makeTask({ worktree: READY }));
+        await flush();
+        expect(flow.getState()).toEqual({ phase: "idle" });
+        expect(transport.ofType(MSG.SESSION_CREATE)).toHaveLength(0);
+        expect(opened).toEqual([]);
+        expect(upserts).toEqual([]);
+    });
+
+    test("cancel during a launch drops its result", async () => {
+        const { transport, flow, opened } = setup();
+        void flow.start({ ...INPUT, worktree: false });
+        transport
+            .last(MSG.TASK_CREATE)
+            .resolve(makeTask({ worktree: worktree({ enabled: false }) }));
+        await flush();
+        flow.cancel();
+        transport.last(MSG.SESSION_CREATE).resolve({ sessionId: "s1" });
+        await flush();
+        expect(opened).toEqual([]);
+        expect(flow.getState()).toEqual({ phase: "idle" });
+    });
+
+    test("agentType null opens the task without a session", async () => {
+        const { transport, flow, opened } = setup();
+        void flow.start({ ...INPUT, agentType: null });
+        transport.last(MSG.TASK_CREATE).resolve(makeTask());
+        await flush();
+        expect(opened).toEqual([{ taskId: "t1", sessionId: undefined }]);
+        expect(transport.ofType(MSG.SESSION_CREATE)).toHaveLength(0);
+        expect(flow.getState()).toEqual({ phase: "idle" });
+    });
+
+    test("actions outside their phase are ignored", async () => {
+        const { transport, flow } = setup();
+        await flow.useMainCheckout();
+        await flow.startInMainCheckout();
+        await flow.retryLaunch();
+        await flow.retryCreate();
+        expect(transport.requests).toEqual([]);
+
+        void flow.start(INPUT);
+        void flow.start(INPUT);
+        expect(transport.ofType(MSG.TASK_CREATE)).toHaveLength(1);
+    });
+});

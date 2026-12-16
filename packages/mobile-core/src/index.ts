@@ -32,3 +32,9 @@ export {
     type PairExchangeResult,
 } from "./pairing";
 export { checkMobileProtocol, type MobileProtocolVerdict } from "./protocol";
+export {
+    createTaskLaunchFlow,
+    type TaskLaunchFlow,
+    type TaskLaunchFlowState,
+    type TaskLaunchInput,
+} from "./task-launch-flow";
