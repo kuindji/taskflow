@@ -321,6 +321,7 @@ export function registerSessionHandlers(deps: SessionHandlerDeps): void {
         return {
             counts: sdkManager.getPendingRequestCounts(principal),
             statuses,
+            kinds: sdkManager.getPendingRequestKinds(principal),
         };
     });
 }

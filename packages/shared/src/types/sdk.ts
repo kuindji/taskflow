@@ -1,3 +1,4 @@
+import type { SdkPendingAttentionKind } from "../utils/pending-kind";
 import type { SessionStatus } from "./task";
 
 export type SdkTurnStatus = "running" | "completed" | "interrupted" | "failed";
@@ -380,9 +381,15 @@ export type SdkSessionEventBroadcast = SdkStreamEnvelope;
 export interface SdkPendingRequestsChangedEvent {
     sessionId: string;
     count: number;
+    /** The oldest open request's kind; absent when `count` is 0. */
+    kind?: SdkPendingAttentionKind;
+    /** Set only when this broadcast was caused by a request opening: that request's kind and id. */
+    openedKind?: SdkPendingAttentionKind;
+    openedRequestId?: string;
 }
 
 export interface SdkPendingRequestsListResponse {
     counts: Record<string, number>;
     statuses?: Record<string, SessionStatus>;
+    kinds?: Record<string, SdkPendingAttentionKind>;
 }

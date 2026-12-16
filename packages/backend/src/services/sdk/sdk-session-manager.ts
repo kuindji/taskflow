@@ -2,9 +2,12 @@ import { randomBytes, randomUUID, timingSafeEqual } from "crypto";
 import {
     MSG,
     SDK_TRANSCRIPT_GENERATION,
+    pendingKindOf,
+    summarizePendingKind,
     type SdkAgentType,
     type SdkFileSearchMatch,
     type SdkItemDeltaField,
+    type SdkPendingAttentionKind,
     type SdkPendingRequest,
     type SdkSessionConfig,
     type SdkSessionHistoryPageResponse,
@@ -822,7 +825,10 @@ function buildHistoryPage(
     let usedBytes = 0;
     let startIdx = end;
     for (let i = end - 1; i >= 0; i -= 1) {
-        const budgeted = fitItemToBudget(state.items[i], Math.min(SDK_MAX_LIVE_EVENT_BYTES, budget));
+        const budgeted = fitItemToBudget(
+            state.items[i],
+            Math.min(SDK_MAX_LIVE_EVENT_BYTES, budget),
+        );
         const itemBytes = jsonByteLength(budgeted) + 1;
         if (usedBytes + itemBytes > budget && pageReversed.length > 0) {
             break;
@@ -1836,13 +1842,19 @@ export class SdkSessionManager {
             });
             this.deps.broadcast({
                 type: MSG.SDK_PENDING_REQUESTS_CHANGED,
-                payload: { sessionId, count: session.pendingRequests.size },
+                payload: {
+                    sessionId,
+                    count: session.pendingRequests.size,
+                    kind: this.oldestPendingKind(session),
+                    openedKind: pendingKindOf(event.request),
+                    openedRequestId: event.request.requestId,
+                },
             });
         } else if (event.type === "request.resolved") {
             const count = session.pendingRequests.size;
             this.deps.broadcast({
                 type: MSG.SDK_PENDING_REQUESTS_CHANGED,
-                payload: { sessionId, count },
+                payload: { sessionId, count, kind: this.oldestPendingKind(session) },
             });
             if (count === 0) {
                 if (session.activeTurnId !== null) {
@@ -2213,7 +2225,8 @@ export class SdkSessionManager {
         try {
             return await this.readTranscript(sessionId, callerCtx, read);
         } catch (error) {
-            const nowLive = error instanceof SdkSessionLiveError && this.publishedLiveSession(sessionId);
+            const nowLive =
+                error instanceof SdkSessionLiveError && this.publishedLiveSession(sessionId);
             if (nowLive) return readLive(nowLive);
             throw error;
         }
@@ -2285,6 +2298,27 @@ export class SdkSessionManager {
             counts[sessionId] = session.pendingRequests.size;
         }
         return counts;
+    }
+
+    getPendingRequestKinds(
+        principal: WsPrincipal = "local",
+    ): Record<string, SdkPendingAttentionKind> {
+        const kinds: Record<string, SdkPendingAttentionKind> = {};
+        for (const [sessionId, session] of this.liveSessions) {
+            if (!session.published || session.closed || this.closingSessionIds.has(sessionId)) {
+                continue;
+            }
+            const kind = this.oldestPendingKind(session);
+            if (!kind) continue;
+            if (principal === "mobile" && !this.isMobileOwnerEligibleSync(sessionId)) continue;
+            kinds[sessionId] = kind;
+        }
+        return kinds;
+    }
+
+    /** `undefined` (so absent on the wire) when nothing is pending. */
+    private oldestPendingKind(session: LiveSdkSession): SdkPendingAttentionKind | undefined {
+        return summarizePendingKind(session.pendingRequests.values()) ?? undefined;
     }
 
     getGlobalSessionStatuses(principal: WsPrincipal = "local"): Record<string, SessionStatus> {

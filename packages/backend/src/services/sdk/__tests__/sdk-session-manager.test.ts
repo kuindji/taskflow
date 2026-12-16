@@ -2,7 +2,14 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdir, mkdtemp, realpath, rm } from "fs/promises";
 import { tmpdir } from "os";
 import { join } from "path";
-import { MSG, type SdkStreamEnvelope, type SessionOwnerRef, type WsEvent } from "@taskflow/shared";
+import {
+    MSG,
+    type SdkPendingRequest,
+    type SdkPendingRequestsChangedEvent,
+    type SdkStreamEnvelope,
+    type SessionOwnerRef,
+    type WsEvent,
+} from "@taskflow/shared";
 import { TaskStore } from "../../task-store";
 import { TrayStateTracker } from "../../tray-state-tracker";
 import { KeyedQueue } from "../../keyed-queue";
@@ -510,6 +517,109 @@ describe("SdkSessionManager", () => {
         } finally {
             started.stop();
         }
+    });
+
+    describe("pending request kinds", () => {
+        const openedAt = "2026-12-16T10:00:01.000Z";
+        function approvalRequest(
+            requestId: string,
+            requestKind: "command" | "plan",
+        ): SdkPendingRequest {
+            return {
+                requestId,
+                sessionId: "s-kind",
+                turnId: "turn-1",
+                kind: "approval",
+                requestKind,
+                title: "Approve",
+                createdAt: openedAt,
+                options: ["allow_once", "deny"],
+            };
+        }
+        const questionRequest: SdkPendingRequest = {
+            requestId: "q-1",
+            sessionId: "s-kind",
+            turnId: "turn-1",
+            kind: "user_input",
+            createdAt: openedAt,
+            questions: [],
+        };
+
+        function pendingBroadcasts(): SdkPendingRequestsChangedEvent[] {
+            return broadcasts
+                .filter((ev) => ev.type === MSG.SDK_PENDING_REQUESTS_CHANGED)
+                .map((ev) => ev.payload as SdkPendingRequestsChangedEvent);
+        }
+
+        async function startSession(owner: { taskId?: string; master?: true }) {
+            owners.set("s-kind", owner);
+            tray.registerSession("s-kind", "claude");
+            const reg = manager.registerLiveSession({
+                sessionId: "s-kind",
+                agentType: "claude",
+                handle: new FakeHandle(),
+            });
+            reg.onEvent({
+                type: "turn.started",
+                turnId: "turn-1",
+                startedAt: "2026-12-16T10:00:00.000Z",
+            });
+            return reg;
+        }
+
+        test("opening a plan approval says so, with the opened request", async () => {
+            const reg = await startSession({ taskId: "t-kind" });
+            reg.onEvent({ type: "request.opened", request: approvalRequest("plan-1", "plan") });
+            expect(pendingBroadcasts().at(-1)).toEqual({
+                sessionId: "s-kind",
+                count: 1,
+                kind: "plan",
+                openedKind: "plan",
+                openedRequestId: "plan-1",
+            });
+        });
+
+        test("the oldest open request names the kind; the opened one rides along", async () => {
+            const reg = await startSession({ taskId: "t-kind" });
+            reg.onEvent({ type: "request.opened", request: approvalRequest("a-1", "command") });
+            reg.onEvent({ type: "request.opened", request: questionRequest });
+            expect(pendingBroadcasts().at(-1)).toEqual({
+                sessionId: "s-kind",
+                count: 2,
+                kind: "approval",
+                openedKind: "question",
+                openedRequestId: "q-1",
+            });
+        });
+
+        test("resolving reports the new count and kind without an opened kind", async () => {
+            const reg = await startSession({ taskId: "t-kind" });
+            reg.onEvent({ type: "request.opened", request: approvalRequest("a-1", "command") });
+            reg.onEvent({ type: "request.opened", request: questionRequest });
+            reg.onEvent({ type: "request.resolved", requestId: "a-1", decision: "allow_once" });
+            expect(pendingBroadcasts().at(-1)).toEqual({
+                sessionId: "s-kind",
+                count: 1,
+                kind: "question",
+            });
+            reg.onEvent({ type: "request.resolved", requestId: "q-1", decision: "allow_once" });
+            expect(pendingBroadcasts().at(-1)).toEqual({ sessionId: "s-kind", count: 0 });
+        });
+
+        test("getPendingRequestKinds follows the counts' mobile eligibility", async () => {
+            const reg = await startSession({ master: true });
+            reg.onEvent({ type: "request.opened", request: approvalRequest("a-1", "command") });
+            expect(manager.getPendingRequestCounts("mobile")).toEqual({});
+            expect(manager.getPendingRequestKinds("mobile")).toEqual({});
+            expect(manager.getPendingRequestKinds()).toEqual({ "s-kind": "approval" });
+        });
+
+        test("getPendingRequestKinds lists a task-owned session for mobile", async () => {
+            const reg = await startSession({ taskId: "t-kind" });
+            reg.onEvent({ type: "request.opened", request: questionRequest });
+            expect(manager.getPendingRequestCounts("mobile")).toEqual({ "s-kind": 1 });
+            expect(manager.getPendingRequestKinds("mobile")).toEqual({ "s-kind": "question" });
+        });
     });
 
     test("stopSession during active turn and pending approval refuses new prompts, cancels approval, and drains writes", async () => {
