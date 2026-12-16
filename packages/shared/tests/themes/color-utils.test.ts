@@ -1,5 +1,11 @@
 import { describe, it, expect } from "bun:test";
-import { lighten, hexToRgba } from "../../src/themes/color-utils";
+import {
+    contrastRatio,
+    hexToRgba,
+    lighten,
+    mixColors,
+    parseCssColor,
+} from "../../src/themes/color-utils";
 
 describe("lighten", () => {
     it("lightens a dark color by 10%", () => {
@@ -27,5 +33,51 @@ describe("hexToRgba", () => {
 
     it("handles full opacity", () => {
         expect(hexToRgba("#ff0000", 1)).toBe("rgba(255, 0, 0, 1)");
+    });
+});
+
+describe("mixColors", () => {
+    it("takes `amount` of the first colour", () => {
+        expect(mixColors("#ff0000", "#0000ff", 0.25)).toBe("#4000bf");
+    });
+
+    it("returns the first colour at amount 1", () => {
+        expect(mixColors("#000000", "#ffffff", 1)).toBe("#000000");
+    });
+
+    it("reads rgb() inputs", () => {
+        expect(mixColors("rgb(255, 255, 255)", "#000000", 0.5)).toBe("#808080");
+    });
+});
+
+describe("contrastRatio", () => {
+    it("is 21 for black on white", () => {
+        expect(Math.round(contrastRatio("#000000", "#ffffff"))).toBe(21);
+    });
+
+    it("is 1 for a colour on itself", () => {
+        expect(contrastRatio("#7f3a21", "#7f3a21")).toBe(1);
+    });
+});
+
+describe("parseCssColor", () => {
+    it("parses hex forms", () => {
+        expect(parseCssColor("#abc")).toEqual({ r: 170, g: 187, b: 204, a: 1 });
+        expect(parseCssColor("#aabbcc")).toEqual({ r: 170, g: 187, b: 204, a: 1 });
+        expect(parseCssColor("#aabbcc80")).toEqual({ r: 170, g: 187, b: 204, a: 128 / 255 });
+    });
+
+    it("parses rgb() and rgba() in comma and space syntax", () => {
+        expect(parseCssColor("rgb(250, 250, 250)")).toEqual({ r: 250, g: 250, b: 250, a: 1 });
+        expect(parseCssColor("rgba(0,0,0,0.5)")).toEqual({ r: 0, g: 0, b: 0, a: 0.5 });
+        expect(parseCssColor("rgb(250 250 250 / 50%)")).toEqual({ r: 250, g: 250, b: 250, a: 0.5 });
+    });
+
+    it("gives null for anything else", () => {
+        expect(parseCssColor("oklch(0.7 0.1 200)")).toBeNull();
+        expect(parseCssColor("var(--x)")).toBeNull();
+        expect(parseCssColor("")).toBeNull();
+        expect(parseCssColor("#ggg")).toBeNull();
+        expect(parseCssColor("rgb(1, 2)")).toBeNull();
     });
 });

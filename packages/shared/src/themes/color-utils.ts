@@ -40,3 +40,78 @@ export function hexToRgba(hex: string, alpha: number): string {
     const { r, g, b } = parseHex(hex);
     return `rgba(${r}, ${g}, ${b}, ${alpha})`;
 }
+
+interface RGBA extends RGB {
+    a: number;
+}
+
+const HEX_COLOR = /^#([0-9a-f]{3}|[0-9a-f]{6}|[0-9a-f]{8})$/i;
+const RGB_FUNCTION = /^rgba?\((.*)\)$/i;
+const CHANNEL = /^\d+(\.\d+)?$/;
+const ALPHA = /^(\d+(\.\d+)?|\.\d+)%?$/;
+
+function parseAlpha(value: string): number | null {
+    if (!ALPHA.test(value)) return null;
+    const n = value.endsWith("%") ? parseFloat(value) / 100 : parseFloat(value);
+    return Math.min(1, Math.max(0, n));
+}
+
+function parseRgbFunction(args: string): RGBA | null {
+    const [channelPart, slashAlpha, ...rest] = args.split("/").map((part) => part.trim());
+    if (rest.length > 0) return null;
+    const parts = channelPart.includes(",")
+        ? channelPart.split(",").map((part) => part.trim())
+        : channelPart.split(/\s+/);
+    // Comma syntax carries alpha as a fourth argument; space syntax after a slash.
+    const alphaPart = slashAlpha ?? (parts.length === 4 ? parts.pop() : undefined);
+    if (parts.length !== 3 || !parts.every((part) => CHANNEL.test(part))) return null;
+    const [r, g, b] = parts.map((part) => Math.min(255, parseFloat(part)));
+    if (alphaPart === undefined) return { r, g, b, a: 1 };
+    const a = parseAlpha(alphaPart);
+    return a === null ? null : { r, g, b, a };
+}
+
+/** Reads `#rgb`, `#rrggbb`, `#rrggbbaa` and `rgb()`/`rgba()`; anything else is null. */
+export function parseCssColor(value: string): RGBA | null {
+    const text = value.trim();
+    if (HEX_COLOR.test(text)) {
+        const { r, g, b } = parseHex(text);
+        const a = text.length === 9 ? parseInt(text.slice(7, 9), 16) / 255 : 1;
+        return { r, g, b, a };
+    }
+    const fn = RGB_FUNCTION.exec(text);
+    return fn ? parseRgbFunction(fn[1]) : null;
+}
+
+function requireColor(value: string): RGBA {
+    const color = parseCssColor(value);
+    if (!color) throw new Error(`Unreadable colour: ${value}`);
+    return color;
+}
+
+/**
+ * `amount` of `a` over `1 - amount` of `b`, like CSS `color-mix(in srgb, a amount, b)`.
+ * Alpha is ignored. Returns `#rrggbb`.
+ */
+export function mixColors(a: string, b: string, amount: number): string {
+    const x = requireColor(a);
+    const y = requireColor(b);
+    const t = Math.min(1, Math.max(0, amount));
+    const mix = (p: number, q: number) => toHex(p * t + q * (1 - t));
+    return `#${mix(x.r, y.r)}${mix(x.g, y.g)}${mix(x.b, y.b)}`;
+}
+
+function relativeLuminance({ r, g, b }: RGB): number {
+    const linear = (channel: number) => {
+        const c = channel / 255;
+        return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+    };
+    return 0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b);
+}
+
+/** WCAG contrast ratio between two colours (1 to 21). Alpha is ignored. */
+export function contrastRatio(a: string, b: string): number {
+    const la = relativeLuminance(requireColor(a));
+    const lb = relativeLuminance(requireColor(b));
+    return (Math.max(la, lb) + 0.05) / (Math.min(la, lb) + 0.05);
+}
