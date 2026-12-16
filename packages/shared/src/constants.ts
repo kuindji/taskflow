@@ -8,6 +8,12 @@ import type { EditorInfo } from "./types/system";
  * changes.
  */
 export const PROTOCOL_VERSION = 3;
+/**
+ * The subset of the protocol the phone app uses. Bump `MOBILE_PROTOCOL_VERSION` when that
+ * subset changes; raise `MOBILE_PROTOCOL_MIN_SUPPORTED` only when older apps stop working.
+ */
+export const MOBILE_PROTOCOL_VERSION = 1;
+export const MOBILE_PROTOCOL_MIN_SUPPORTED = 1;
 // Task deletion waits for worktree cleanup.
 export const TASK_DELETE_TIMEOUT_MS = 300_000;
 /** Credentials are invalid, revoked, or expired: the client must pair again. */

@@ -31,3 +31,4 @@ export {
     type AddressOptions,
     type PairExchangeResult,
 } from "./pairing";
+export { checkMobileProtocol, type MobileProtocolVerdict } from "./protocol";

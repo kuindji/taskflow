@@ -28,6 +28,8 @@ export interface SystemInfo {
     /** The backend's `process.platform`: how its paths are spelled. Absent on
      *  an older backend, which is read as POSIX. */
     os?: string;
+    /** The phone app protocol window. Absent on a backend older than the native app. */
+    mobileProtocol?: { current: number; minSupported: number };
 }
 
 export interface DesktopUpdateState {
