@@ -3,6 +3,7 @@ import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import {
     EnrichedMarkdownText,
     type MarkdownCodeBlock,
+    type MarkdownRenderers,
     type MarkdownStyle,
 } from "react-native-enriched-markdown";
 import { SafeAreaView } from "react-native-safe-area-context";
@@ -64,6 +65,11 @@ function ProbeCodeBlock(props: { block: MarkdownCodeBlock }): ReactElement {
     );
 }
 
+// Stable across renders: a new callback each chunk would invalidate the fork's block cache.
+const RENDERERS: MarkdownRenderers = {
+    code: (block: MarkdownCodeBlock) => <ProbeCodeBlock block={block} />,
+};
+
 /** Streams a fixed reply at 20 Hz for 10 s and counts JS frames that took longer than 20 ms. */
 export function MarkdownProbe(): ReactElement {
     const theme = useTheme();
@@ -124,7 +130,7 @@ export function MarkdownProbe(): ReactElement {
                     flavor="github"
                     selectable
                     streaming={running}
-                    renderers={{ code: (block) => <ProbeCodeBlock block={block} /> }}
+                    renderers={RENDERERS}
                 />
             </ScrollView>
         </SafeAreaView>

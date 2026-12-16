@@ -9,3 +9,12 @@ Base `c58b7c1c`. Reviewer: `gpt-6.2-sol` (`codex exec review`).
 | 1 | P2 | A Release prebuild after a development one keeps `NSAllowsLocalNetworking: true` (prebuild merges into the existing Info.plist) | **Confirmed**: `ios/Taskflow/Info.plist` read `true` after the Release probe prebuild | `app.config.ts` sets `NSAllowsArbitraryLoads: false` and `NSAllowsLocalNetworking: isDevelopment` on every variant; re-prebuilt without `APP_VARIANT` gives `false`. `install-device.ts` defaults `APP_VARIANT` to `development` for Debug and `production` for Release. |
 | 2 | P2 | `LoopbackPairCheck` waits forever when the socket never opens, leaving a client reconnecting | **Confirmed**: `waitForConnected` only settles on `connected`/`unauthorized` | 15 s deadline that unsubscribes and rejects, so `finally` closes the client |
 | 3 | P3 | `parseCssColor` rejects percentage RGB channels (`rgb(100% 0% 0%)`) | **Confirmed** | Channels may end in `%` and scale to 0–255; tests for comma and space syntax |
+
+## Round 2 (`s3-review-2.md`)
+
+| # | Sev | Finding | Verdict | Fix |
+|---|---|---|---|---|
+| 1 | P2 | `install-device.ts` env assignment fails `typescript/no-unsafe-assignment` | **Confirmed** (`oxlint packages/mobile`) | Typed `env: Record<string, string \| undefined>` and a narrowed default variant |
+| 2 | P2 | `bun run ios:sim` doesn't set `APP_VARIANT`, and `expo run:ios` skips prebuild when `ios/` exists, so the simulator can keep the Release ATS policy | **Confirmed** | `ios:sim` runs `APP_VARIANT=development` prebuild, then `run:ios` |
+| 3 | P2 | `dev-pair.ts` hangs when the socket closes before a reply | **Confirmed** (only a matching message settled a request) | Pending requests reject on close/error and after 15 s |
+| 4 | P3 | Inline `renderers.code` callback changes identity per chunk, defeating the fork's block cache during the measurement | **Confirmed** | Hoisted to a module constant |

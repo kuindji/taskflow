@@ -32,20 +32,45 @@ if (!Number.isInteger(port) || port <= 0 || !token) {
 }
 
 const ws = new WebSocket(`ws://127.0.0.1:${port}`, ["taskflow", `taskflow.auth.${token}`]);
-const pending = new Map<string, (response: WsResponse) => void>();
+const REQUEST_TIMEOUT_MS = 15_000;
+
+interface Pending {
+    resolve: (response: WsResponse) => void;
+    reject: (error: Error) => void;
+}
+const pending = new Map<string, Pending>();
+
+function failAll(error: Error): void {
+    for (const entry of pending.values()) entry.reject(error);
+    pending.clear();
+}
+
 ws.onmessage = (event) => {
     const message = JSON.parse(String(event.data)) as Partial<WsResponse>;
     if (typeof message.correlationId !== "string") return;
-    const resolve = pending.get(message.correlationId);
+    const entry = pending.get(message.correlationId);
     pending.delete(message.correlationId);
-    resolve?.(message as WsResponse);
+    entry?.resolve(message as WsResponse);
 };
 
 async function request<T>(type: string, payload: unknown = {}): Promise<T> {
     const correlationId = crypto.randomUUID();
     const message: WsRequest = { correlationId, type, payload };
-    const response = await new Promise<WsResponse>((resolve) => {
-        pending.set(correlationId, resolve);
+    const response = await new Promise<WsResponse>((resolve, reject) => {
+        const timer = setTimeout(() => {
+            pending.delete(correlationId);
+            reject(new Error(`${type}: no reply after ${REQUEST_TIMEOUT_MS / 1000} s`));
+        }, REQUEST_TIMEOUT_MS);
+        pending.set(correlationId, {
+            resolve: (value) => {
+                clearTimeout(timer);
+                resolve(value);
+            },
+            reject: (error) => {
+                clearTimeout(timer);
+                reject(error);
+            },
+        });
         ws.send(JSON.stringify(message));
     });
     if (response.error) throw new Error(`${type}: ${response.error}`);
@@ -56,6 +81,9 @@ await new Promise<void>((resolve, reject) => {
     ws.onopen = () => resolve();
     ws.onerror = () => reject(new Error(`Could not connect to ws://127.0.0.1:${port}`));
 });
+// A backend that restarts mid-request closes the socket; fail what is waiting instead of hanging.
+ws.onclose = (event) => failAll(new Error(`Connection closed (${event.code})`));
+ws.onerror = () => failAll(new Error("Connection error"));
 
 try {
     const pair = await request<MobilePairCreateResponse>(MSG.MOBILE_PAIR_CREATE);

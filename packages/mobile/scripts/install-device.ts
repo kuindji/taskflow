@@ -28,11 +28,9 @@ if (!udid || (configuration !== "Debug" && configuration !== "Release")) {
 
 const root = join(import.meta.dir, "..");
 // Debug loads JS from Metro over the LAN, which needs the development ATS exception.
-const env = {
-    ...process.env,
-    APP_VARIANT:
-        process.env.APP_VARIANT ?? (configuration === "Debug" ? "development" : "production"),
-};
+const defaultVariant: string = configuration === "Debug" ? "development" : "production";
+const env: Record<string, string | undefined> = { ...process.env };
+env.APP_VARIANT ??= defaultVariant;
 const derivedData = join(root, "ios", "build");
 
 async function run(cmd: string[]): Promise<void> {

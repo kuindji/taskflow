@@ -5,7 +5,7 @@
     "main": "./index.ts",
     "scripts": {
         "dev": "bunx expo start --dev-client",
-        "ios:sim": "bunx expo run:ios",
+        "ios:sim": "APP_VARIANT=development bunx expo prebuild --platform ios --no-install && APP_VARIANT=development bunx expo run:ios",
         "ios:device": "bun scripts/install-device.ts",
         "typecheck": "tsc --noEmit"
     },
