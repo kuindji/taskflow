@@ -5670,4 +5670,103 @@ describe("ClaudeSdkDriver", () => {
 
         await handle.close();
     });
+
+    test("reconciles an assistant message that arrives before content_block_stop into the streamed item", async () => {
+        const { queryFn, getLast } = createFakeQueryFn();
+        const driver = new ClaudeSdkDriver({
+            queryFn,
+            resolveExecutable: () => ({ kind: "native", executablePath: "/usr/local/bin/claude" }),
+            baseEnv: () => ({ HOME: "/Users/test" }),
+        });
+        const collector = createEventCollector();
+        const handle = await driver.start(makeStartCtx(), collector.callbacks);
+        const ctrl = getLast();
+        ctrl.pushMessage({
+            type: "system",
+            subtype: "init",
+            session_id: "s-early",
+            model: "claude-sonnet-5",
+            permissionMode: "default",
+        } as unknown as SDKMessage);
+        await handle.sendPrompt("Say hi");
+        await flushMicrotasks();
+
+        const stream = (uuidSuffix: string, event: Record<string, unknown>) =>
+            ctrl.pushMessage({
+                type: "stream_event",
+                session_id: "s-early",
+                parent_tool_use_id: null,
+                uuid: `00000000-0000-4000-8000-0000000e${uuidSuffix}`,
+                event,
+            } as unknown as SDKMessage);
+
+        stream("0001", { type: "message_start", message: { id: "msg_early" } });
+        stream("0002", {
+            type: "content_block_start",
+            index: 0,
+            content_block: { type: "thinking", thinking: "" },
+        });
+        stream("0003", {
+            type: "content_block_delta",
+            index: 0,
+            delta: { type: "thinking_delta", thinking: "Thinking." },
+        });
+        stream("0004", {
+            type: "content_block_start",
+            index: 1,
+            content_block: { type: "text", text: "" },
+        });
+        stream("0005", {
+            type: "content_block_delta",
+            index: 1,
+            delta: { type: "text_delta", text: "Hello " },
+        });
+        // Claude emits the complete assistant message before the stream stops.
+        ctrl.pushMessage({
+            type: "assistant",
+            session_id: "s-early",
+            parent_tool_use_id: null,
+            uuid: "00000000-0000-4000-8000-0000000e0006",
+            message: {
+                id: "msg_early",
+                content: [
+                    { type: "thinking", thinking: "Thinking." },
+                    { type: "text", text: "Hello there!" },
+                ],
+            },
+        } as unknown as SDKMessage);
+        stream("0007", {
+            type: "content_block_delta",
+            index: 1,
+            delta: { type: "text_delta", text: "there!" },
+        });
+        stream("0008", { type: "content_block_stop", index: 1 });
+        // The thinking block never gets its own stop; message_stop closes it.
+        stream("0009", { type: "message_stop" });
+        await flushMicrotasks();
+
+        const upsertsOfKind = (kind: "assistant_message" | "reasoning") =>
+            collector.events.filter(
+                (e): e is Extract<SdkStreamEvent, { type: "item.upsert" }> =>
+                    e.type === "item.upsert" && e.item.kind === kind,
+            );
+        for (const [kind, finalText] of [
+            ["assistant_message", "Hello there!"],
+            ["reasoning", "Thinking."],
+        ] as const) {
+            const upserts = upsertsOfKind(kind);
+            expect(new Set(upserts.map((e) => e.item.id)).size).toBe(1);
+            const last = upserts.at(-1);
+            expect(last?.item.kind).toBe(kind);
+            if (
+                last &&
+                (last.item.kind === "assistant_message" || last.item.kind === "reasoning")
+            ) {
+                expect(last.item.text).toBe(finalText);
+                expect(last.item.streaming).toBe(false);
+            }
+        }
+
+        await handle.close();
+    });
 });

@@ -1019,6 +1019,9 @@ interface ActiveTextBlock {
     createdAt: string;
     text: string;
     messageId: string | null;
+    // Final text from a complete SDKAssistantMessage that arrived while the
+    // block was still streaming; the block's own item takes it on close.
+    assistantText?: string;
 }
 
 interface ActiveToolBlock {
@@ -1531,6 +1534,34 @@ export class ClaudeSdkDriver implements SdkSessionDriver {
             });
         };
 
+        // Settles a streamed text/thinking block and remembers it by message id so a
+        // complete SDKAssistantMessage arriving later reconciles instead of duplicating.
+        const closeTextBlock = (scopeKey: string, block: ActiveTextBlock) => {
+            const text = block.assistantText ?? block.text;
+            emitEvent({
+                type: "item.upsert",
+                item: {
+                    id: block.itemId,
+                    turnId: block.turnId,
+                    createdAt: block.createdAt,
+                    kind: block.kind,
+                    text,
+                    streaming: false,
+                },
+            });
+            if (!block.messageId) return;
+            const list = streamedTextByMessageId.get(block.messageId) ?? [];
+            list.push({
+                scopeKey,
+                kind: block.kind,
+                itemId: block.itemId,
+                text,
+                createdAt: block.createdAt,
+                reconciled: block.assistantText !== undefined,
+            });
+            streamedTextByMessageId.set(block.messageId, list);
+        };
+
         const finalizeOpenTextBlocks = (scopeKey?: string) => {
             const entries = scopeKey
                 ? [[scopeKey, activeBlocksByScope.get(scopeKey)] as const].filter(
@@ -1538,24 +1569,34 @@ export class ClaudeSdkDriver implements SdkSessionDriver {
                           pair[1] !== undefined,
                   )
                 : [...activeBlocksByScope.entries()];
-            for (const [, blocks] of entries) {
+            for (const [entryScopeKey, blocks] of entries) {
                 for (const [idx, block] of [...blocks.entries()]) {
                     if (block.kind === "assistant_message" || block.kind === "reasoning") {
-                        emitEvent({
-                            type: "item.upsert",
-                            item: {
-                                id: block.itemId,
-                                turnId: block.turnId,
-                                createdAt: block.createdAt,
-                                kind: block.kind,
-                                text: block.text,
-                                streaming: false,
-                            },
-                        });
                         blocks.delete(idx);
+                        closeTextBlock(entryScopeKey, block);
                     }
                 }
             }
+        };
+
+        // Finds a still-streaming block of the same message and kind that no complete
+        // assistant message has claimed yet (lowest content index first).
+        const findOpenTextBlock = (
+            scopeKey: string,
+            messageId: string,
+            kind: ActiveTextBlock["kind"],
+        ): ActiveTextBlock | undefined => {
+            const blocks = activeBlocksByScope.get(scopeKey);
+            if (!blocks) return undefined;
+            const candidates = [...blocks.entries()]
+                .filter(
+                    (entry): entry is [number, ActiveTextBlock] =>
+                        entry[1].kind === kind &&
+                        entry[1].messageId === messageId &&
+                        entry[1].assistantText === undefined,
+                )
+                .sort((a, b) => a[0] - b[0]);
+            return candidates[0]?.[1];
         };
 
         const cancelAllPendingRequests = (reason: string) => {
@@ -2439,29 +2480,7 @@ export class ClaudeSdkDriver implements SdkSessionDriver {
                 blocks.delete(eventIndex);
 
                 if (block.kind === "assistant_message" || block.kind === "reasoning") {
-                    emitEvent({
-                        type: "item.upsert",
-                        item: {
-                            id: block.itemId,
-                            turnId: block.turnId,
-                            createdAt: block.createdAt,
-                            kind: block.kind,
-                            text: block.text,
-                            streaming: false,
-                        },
-                    });
-                    if (block.messageId) {
-                        const list = streamedTextByMessageId.get(block.messageId) ?? [];
-                        list.push({
-                            scopeKey,
-                            kind: block.kind,
-                            itemId: block.itemId,
-                            text: block.text,
-                            createdAt: block.createdAt,
-                            reconciled: false,
-                        });
-                        streamedTextByMessageId.set(block.messageId, list);
-                    }
+                    closeTextBlock(scopeKey, block);
                     return;
                 }
 
@@ -2555,6 +2574,14 @@ export class ClaudeSdkDriver implements SdkSessionDriver {
                                 },
                             });
                         }
+                        continue;
+                    }
+                    const openBlock = messageId
+                        ? findOpenTextBlock(msg.parent_tool_use_id ?? "root", messageId, kind)
+                        : undefined;
+                    if (openBlock) {
+                        // Deltas keep streaming into the open item; its close emits this text.
+                        openBlock.assistantText = text;
                         continue;
                     }
                     if (text.length === 0) continue;
