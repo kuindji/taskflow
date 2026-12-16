@@ -40,10 +40,11 @@ export function parseMachineAddress(input: string, opts: AddressOptions = {}): s
     const parts = AUTHORITY_PATTERN.exec(authority);
     if (!parts) return null;
     const host = parts[1] ?? "";
-    const port = parts[2];
-    if (port !== undefined) {
-        const value = Number(port);
+    let port: string | undefined;
+    if (parts[2] !== undefined) {
+        const value = Number(parts[2]);
         if (value < 1 || value > 65_535) return null;
+        port = String(value);
     }
 
     if (scheme === "https") {

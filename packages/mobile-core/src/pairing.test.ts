@@ -56,6 +56,20 @@ describe("parseMachineAddress", () => {
         );
     });
 
+    test("canonicalises the port number and drops the default", () => {
+        expect(parseMachineAddress("studio.tail4c21.ts.net:443")).toBe(
+            "https://studio.tail4c21.ts.net",
+        );
+        expect(parseMachineAddress("studio.tail4c21.ts.net:00443")).toBe(
+            "https://studio.tail4c21.ts.net",
+        );
+        expect(parseMachineAddress("studio.tail4c21.ts.net:08443")).toBe(
+            "https://studio.tail4c21.ts.net:8443",
+        );
+        expect(parseMachineAddress("studio.tail4c21.ts.net:0")).toBeNull();
+        expect(parseMachineAddress("studio.tail4c21.ts.net:70000")).toBeNull();
+    });
+
     test("rejects non-Tailscale hosts, userinfo, paths, queries, fragments and http", () => {
         for (const input of [
             "https://evil.example.com",

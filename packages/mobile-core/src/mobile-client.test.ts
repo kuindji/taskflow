@@ -742,6 +742,44 @@ describe("MobileClient", () => {
         expect(scheduler.clientDelays).toEqual([2000]);
     });
 
+    test("requests still go out on the open socket while the long-wake probe is pending", async () => {
+        const { client, sockets, lifecycle } = setup();
+        client.connect();
+        sockets[0].emitOpen();
+        lifecycle.emit("foreground-long");
+        expect(client.getStatus()).toBe("reconnecting");
+
+        const pending = client.sendRequest<{ tasks: unknown[] }>(MSG.TASK_LIST, {});
+        expect(sentTypes(sockets[0])).toEqual([MSG.SYSTEM_INFO, MSG.TASK_LIST]);
+        sockets[0].answerLast({ tasks: [] });
+        expect(await pending).toEqual({ tasks: [] });
+    });
+
+    test("foreground-probe during a reconnect handshake also resets the backoff", async () => {
+        const { client, sockets, scheduler, lifecycle } = setup({
+            fetch: async () => {
+                throw new Error("offline");
+            },
+        });
+        client.connect();
+        sockets[0].emitOpen();
+        sockets[0].emitClose(1006);
+        await flushMicrotasks();
+        for (const delay of [1000, 2000, 4000, 8000]) {
+            scheduler.runByDelay(delay);
+            sockets[sockets.length - 1].emitClose(1006);
+            await flushMicrotasks();
+        }
+        scheduler.runByDelay(16_000);
+        await flushMicrotasks();
+        // A handshake is in flight after the 16 s wait when the user returns.
+        lifecycle.emit("foreground-probe");
+        await flushMicrotasks();
+        sockets[sockets.length - 1].emitClose(1006);
+        await flushMicrotasks();
+        expect(scheduler.clientDelays).toEqual([2000]);
+    });
+
     test("close() stops dialling and detaches the lifecycle", async () => {
         const { client, sockets, scheduler, lifecycle } = setup();
         client.connect();

@@ -219,7 +219,10 @@ export class MobileClient implements SdkTransport {
 
     sendRequest<TRes>(type: string, payload: unknown): Promise<TRes> {
         const ws = this.ws;
-        if (!ws || ws.readyState !== WS_OPEN || this.status !== "connected") {
+        // During the long-wake probe the socket is still the live one: requests go out on it and
+        // fail with "connection lost" if the probe retires it.
+        const usable = this.status === "connected" || (ws !== null && this.wakeProbeSocket === ws);
+        if (!ws || ws.readyState !== WS_OPEN || !usable) {
             return Promise.reject(new Error("Not connected to Taskflow"));
         }
         return this.requestOn<TRes>(ws, type, payload);
@@ -695,9 +698,9 @@ export class MobileClient implements SdkTransport {
                     void this.runHeartbeat();
                     return;
                 }
-                // Waiting out a backoff: dial now with a reset backoff. A handshake in flight is left alone.
-                if (this.status === "reconnecting" && this.ws === null) {
-                    this.dialWithFreshPolicy();
+                // Reconnecting: dial now with a reset backoff, replacing a handshake in flight.
+                if (this.status === "reconnecting" && this.wakeProbeSocket === null) {
+                    this.redialNow();
                 }
                 return;
             case "network-changed":
