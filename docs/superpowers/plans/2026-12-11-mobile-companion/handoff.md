@@ -29,7 +29,7 @@ Open items for the owner:
 | 8a | Section 8 Task 0: Mobile UI HTML previews (**owner gate**) | done (approved) | 4fa0f497 |
 | 8 | Mobile Companion PWA (`packages/mobile`) & packaging (Stage 1 owner gate) | done (awaiting owner approval) | 977bc8ea |
 | 9 | Desktop full SDK renderer (`SdkSessionPane`) | done | 31844626, 16858ef3, 6648a200, 1238ca66 |
-| 10 | Default CLI/SDK mode setting & Shift+Click option + final verify | done (owner gate) | e4536dc7, 5e558680, 4f2fe933 |
+| 10 | Default CLI/SDK mode setting & Shift+Click option + final verify | done (owner gate) | e4536dc7, 5e558680, 4f2fe933, 83317351 |
 | 10a | Read-only transcript for interrupted SDK sessions (owner-approved fix) | done | 7c032cd2, 3a8dda92, fa81cb74 |
 | – | Claude driver duplicate final reply (Section 2 bug, owner-approved fix) | done | 91cf2fea |
 
@@ -71,9 +71,10 @@ Open items for the owner:
 
 - Section 10 + fixes (`91cf2fea..HEAD`, base `44621efb`): `GeneralSettings.defaultSessionMode` (`isSessionMode`, `ALL_SESSION_MODES`, `SESSION_MODE_LABELS` in shared); the default applies only when `CreateSessionOpts.useDefaultSessionMode` is set, which only the WS `SESSION_CREATE` handler does, so HTTP, flows, schedules, remote agent, and other internal callers stay CLI. Saved actions, agent commands, and the Commit built-in pass `mode: "cli"`; Antigravity with Remote Control (Settings or explicit) falls back to CLI. `AgentOptionsPanel showSessionMode` (Shift+Click dialog only) passes `onRun(options, mode)`; saved options never carry a mode.
 - Section 10a: `MSG.SDK_SESSION_TRANSCRIPT`; `SdkSessionManager.getTranscript` + history/detail fallback over `SdkTranscriptLoader` (`sdk/types.ts`), implemented by `sessionLifecycle.loadSdkTranscript` inside `sessionQueue` (mobile pairing + active owner checked before and after). Shared `SdkSessionState` (live sessions extend it), `buildHistoryPage`/`readItemDetail` helpers, 4 KiB envelope reserve, 2-entry/30 s hydrated-transcript cache keyed by `<ownerId>:<size>:<mtimeMs>`. Client: `useSdkSessionStore.loadTranscript`, `SdkSessionView readOnly`; desktop and mobile keep one view instance across interrupted -> live.
+- Mobile: transcripts of sessions that exit are evicted on `SESSION_EXITED` (no list-based pruning); the Git sheet keeps reviews across Refresh and forgets them after its own stage/unstage.
 - Mobile close codes: 4401 only for revocation/expiry; Tailscale deactivation, shutdown, and disabled access close with `WS_CLOSE_SERVICE_RESTART` (1012) and the phone keeps its token; the reconnect probe treats only 401 as revoked.
 - Test harness: `packages/backend/tests/fake-sdk.ts` (`FakePtyManager`, `FakeSdkDriver`, `createSdkSessionHarness`, stubbed native-session discovery) is shared by `session-sdk.test.ts`, `session-mode-resolution.test.ts`, and `sdk-transcript.test.ts`.
-- Reviews: design `reviews/impl-10a-design-*.md`; Section 10 diff `reviews/impl-10-*.md`; final full-range `reviews/final-review*.md` + `reviews/final-triage.md`.
+- Reviews: design `reviews/impl-10a-design-*.md` (0 P0, 2 P1 + 2 P2 fixed); Section 10 diff `reviews/impl-10-*.md` (2 P2 fixed); final full-range `reviews/final-review.md` (1 P1 + 2 P2 fixed, 2 P2 deferred) and round 2 `final-review-2.md` (2 P2 fixed); triage `reviews/final-triage.md`. Stage 1+2 range: `42c3cd18..83317351`.
 - Verification (2026-12-16): backend 1982+ pass (timing tests in file-watcher/recursive-watcher/platform flake only under load, pass alone), shared 293, session-ui 38, mobile 36, TUI 529, all 147 UI test files pass one at a time, `bun run typecheck`, `bun run lint`, `bun run build`, `bun run build:backend:bin` OK.
 
 ## Deviations from the spec
