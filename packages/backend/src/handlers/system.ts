@@ -11,6 +11,7 @@ interface SystemHandlerDeps {
     protocolVersion: number;
     backendUid: string;
     os: string;
+    mobileProtocol: NonNullable<SystemInfo["mobileProtocol"]>;
 }
 
 export function registerSystemHandlers(deps: SystemHandlerDeps): void {
@@ -23,9 +24,19 @@ export function registerSystemHandlers(deps: SystemHandlerDeps): void {
         protocolVersion,
         backendUid,
         os,
+        mobileProtocol,
     } = deps;
 
     router.register(MSG.SYSTEM_INFO, async (): Promise<SystemInfo> => {
-        return { editors, homedir, schedulerEnabled, hostname, protocolVersion, backendUid, os };
+        return {
+            editors,
+            homedir,
+            schedulerEnabled,
+            hostname,
+            protocolVersion,
+            backendUid,
+            os,
+            mobileProtocol,
+        };
     });
 }

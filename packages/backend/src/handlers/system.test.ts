@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { MSG } from "@taskflow/shared";
+import { MOBILE_PROTOCOL_MIN_SUPPORTED, MOBILE_PROTOCOL_VERSION, MSG } from "@taskflow/shared";
 import type { SystemInfo } from "@taskflow/shared";
 import { registerSystemHandlers } from "./system";
 import { TestRouter } from "../../tests/test-router";
@@ -28,6 +28,10 @@ describe("system handlers", () => {
             protocolVersion: 1,
             backendUid: "0123456789abcdef0123456789abcdef",
             os: "win32",
+            mobileProtocol: {
+                current: MOBILE_PROTOCOL_VERSION,
+                minSupported: MOBILE_PROTOCOL_MIN_SUPPORTED,
+            },
         });
 
         const result = (await router.handle(MSG.SYSTEM_INFO, {})) as SystemInfo;
@@ -40,6 +44,10 @@ describe("system handlers", () => {
             protocolVersion: 1,
             backendUid: "0123456789abcdef0123456789abcdef",
             os: "win32",
+            mobileProtocol: {
+                current: MOBILE_PROTOCOL_VERSION,
+                minSupported: MOBILE_PROTOCOL_MIN_SUPPORTED,
+            },
         });
     });
 });

@@ -20,7 +20,7 @@ import type {
     SessionSnapshotPayload,
     TerminalResizePayload,
 } from "@taskflow/shared";
-import type { ClientContext, Router } from "../ws/router";
+import type { Router } from "../ws/router";
 import type { PtyManager } from "../services/pty-manager";
 import type { TaskStore } from "../services/task-store";
 import type { createSessionLifecycle } from "../services/session-lifecycle";

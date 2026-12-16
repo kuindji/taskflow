@@ -2,6 +2,8 @@ import {
     backendHttpOrigin,
     BACKEND_RESTART_EXIT_CODE,
     DISCOVERY_MAX_DISPLAY_NAME,
+    MOBILE_PROTOCOL_MIN_SUPPORTED,
+    MOBILE_PROTOCOL_VERSION,
     MSG,
     PROTOCOL_VERSION,
 } from "@taskflow/shared";
@@ -685,6 +687,10 @@ async function main() {
             protocolVersion: PROTOCOL_VERSION,
             backendUid: config.backendUid,
             os: process.platform,
+            mobileProtocol: {
+                current: MOBILE_PROTOCOL_VERSION,
+                minSupported: MOBILE_PROTOCOL_MIN_SUPPORTED,
+            },
         });
         // Broadcast on every connect and disconnect as well, but a client
         // cannot hear the broadcast announcing its own arrival, so it asks
