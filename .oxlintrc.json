@@ -220,7 +220,9 @@
                 "packages/ui/src/**/*.tsx",
                 "packages/session-ui/src/**/*.ts",
                 "packages/session-ui/src/**/*.tsx",
-                "packages/mobile-core/src/**/*.ts"
+                "packages/mobile-core/src/**/*.ts",
+                "packages/mobile/src/**/*.ts",
+                "packages/mobile/src/**/*.tsx"
             ],
             "rules": {
                 "react/rules-of-hooks": "error",

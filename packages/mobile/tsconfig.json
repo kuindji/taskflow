@@ -1,0 +1,10 @@
+{
+    "extends": "expo/tsconfig.base.json",
+    "compilerOptions": {
+        "strict": true,
+        "noEmit": true,
+        "skipLibCheck": true,
+        "types": ["bun"]
+    },
+    "include": ["index.ts", "app.config.ts", "src", "scripts", "modules/*/index.ts"]
+}

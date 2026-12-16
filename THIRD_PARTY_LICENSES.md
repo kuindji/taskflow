@@ -23,6 +23,11 @@ This document lists third-party open-source code adapted into Taskflow and distr
   - `packages/session-ui/src/components/SdkPendingApprovalCard.tsx` (adapted from `apps/web/src/components/chat/ComposerPendingApprovalActions.tsx`)
   - `packages/session-ui/src/components/SdkPendingUserInputCard.tsx` (adapted from `apps/web/src/components/chat/ComposerPendingUserInputPanel.tsx`)
   - `packages/session-ui/src/components/SdkProposedPlanCard.tsx` (adapted from `apps/web/src/components/chat/ProposedPlanCard.tsx`)
+- **Commit:** `8f52da1d59d9f786251ff0bb2812e632a41fcfde` (the native app)
+- **Ported files:**
+  - `packages/mobile/modules/taskflow-websocket/ios/TaskflowWebSocketModule.swift` and `TaskflowWebSocket.podspec` (from `apps/mobile/modules/t3-web-socket/ios/`)
+  - `packages/mobile/modules/taskflow-background-grace/ios/TaskflowBackgroundGraceSubscriber.swift` (from `apps/mobile/modules/t3-native-controls/ios/T3BackgroundGraceSubscriber.swift`) and `TaskflowBackgroundGrace.podspec` (from `T3NativeControls.podspec`)
+  - `packages/mobile/src/lib/websocket-events.ts` (adapted from `apps/mobile/src/native/nativeWebSocket.ios.ts`)
 
 ```text
 MIT License
@@ -77,3 +82,15 @@ subject to the following conditions:
   out of or in connection with the Software or the use or other dealings in the
   Software.
 ```
+
+---
+
+## JetBrains Mono
+
+- **Source:** https://github.com/JetBrains/JetBrainsMono (release v2.304)
+- **License:** SIL Open Font License 1.1, full text in `packages/mobile/assets/fonts/OFL.txt`
+- **Bundled files:**
+  - `packages/mobile/assets/fonts/JetBrainsMono-Regular.ttf`
+  - `packages/mobile/assets/fonts/JetBrainsMono-Bold.ttf`
+
+Copyright 2020 The JetBrains Mono Project Authors (https://github.com/JetBrains/JetBrainsMono)

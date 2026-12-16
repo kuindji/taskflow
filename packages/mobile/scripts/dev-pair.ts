@@ -1,0 +1,71 @@
+// Creates a pairing code on a local dev backend, for simulator checks over loopback.
+//
+// Usage: bun packages/mobile/scripts/dev-pair.ts --port-file <file> [--info]
+//
+// Start the backend with TASKFLOW_PORT_FILE=<file> (and TASKFLOW_DEV=1, so pairing works without
+// Tailscale): without it the backend writes its port and token to a PID-scoped temp file.
+import { readFile } from "node:fs/promises";
+import { parseArgs } from "node:util";
+
+import {
+    MSG,
+    type MobilePairCreateResponse,
+    type SystemInfo,
+    type WsRequest,
+    type WsResponse,
+} from "@taskflow/shared";
+
+const { values } = parseArgs({
+    options: { "port-file": { type: "string" }, info: { type: "boolean", default: false } },
+});
+const portFile = values["port-file"];
+if (!portFile) {
+    console.error("Usage: bun packages/mobile/scripts/dev-pair.ts --port-file <file> [--info]");
+    process.exit(2);
+}
+
+const [portLine, token] = (await readFile(portFile, "utf8")).split("\n");
+const port = Number(portLine);
+if (!Number.isInteger(port) || port <= 0 || !token) {
+    console.error(`${portFile} does not hold a port and a token`);
+    process.exit(1);
+}
+
+const ws = new WebSocket(`ws://127.0.0.1:${port}`, ["taskflow", `taskflow.auth.${token}`]);
+const pending = new Map<string, (response: WsResponse) => void>();
+ws.onmessage = (event) => {
+    const message = JSON.parse(String(event.data)) as Partial<WsResponse>;
+    if (typeof message.correlationId !== "string") return;
+    const resolve = pending.get(message.correlationId);
+    pending.delete(message.correlationId);
+    resolve?.(message as WsResponse);
+};
+
+async function request<T>(type: string, payload: unknown = {}): Promise<T> {
+    const correlationId = crypto.randomUUID();
+    const message: WsRequest = { correlationId, type, payload };
+    const response = await new Promise<WsResponse>((resolve) => {
+        pending.set(correlationId, resolve);
+        ws.send(JSON.stringify(message));
+    });
+    if (response.error) throw new Error(`${type}: ${response.error}`);
+    return response.payload as T;
+}
+
+await new Promise<void>((resolve, reject) => {
+    ws.onopen = () => resolve();
+    ws.onerror = () => reject(new Error(`Could not connect to ws://127.0.0.1:${port}`));
+});
+
+try {
+    const pair = await request<MobilePairCreateResponse>(MSG.MOBILE_PAIR_CREATE);
+    console.log(`link: ${pair.url}`);
+    console.log(`code: ${pair.code.slice(0, 4)}-${pair.code.slice(4)}`);
+    console.log(`expires: ${new Date(pair.expiresAt).toLocaleString()}`);
+    if (values.info) {
+        const info = await request<SystemInfo>(MSG.SYSTEM_INFO);
+        console.log(JSON.stringify(info, null, 4));
+    }
+} finally {
+    ws.close();
+}
