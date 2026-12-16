@@ -27,11 +27,17 @@ if (!udid || (configuration !== "Debug" && configuration !== "Release")) {
 }
 
 const root = join(import.meta.dir, "..");
+// Debug loads JS from Metro over the LAN, which needs the development ATS exception.
+const env = {
+    ...process.env,
+    APP_VARIANT:
+        process.env.APP_VARIANT ?? (configuration === "Debug" ? "development" : "production"),
+};
 const derivedData = join(root, "ios", "build");
 
 async function run(cmd: string[]): Promise<void> {
     console.log(`$ ${cmd.join(" ")}`);
-    const proc = Bun.spawn(cmd, { cwd: root, stdout: "inherit", stderr: "inherit" });
+    const proc = Bun.spawn(cmd, { cwd: root, env, stdout: "inherit", stderr: "inherit" });
     const code = await proc.exited;
     if (code !== 0) throw new Error(`${cmd[0]} exited with ${code}`);
 }

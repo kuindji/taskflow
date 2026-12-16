@@ -15,10 +15,15 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
         bundleIdentifier: "com.kuindji.taskflow.mobile",
         appleTeamId: "9SX8S58CA8",
         supportsTablet: true,
-        // Simulator over loopback only; release builds reach Tailscale's valid certificates.
-        ...(isDevelopment
-            ? { infoPlist: { NSAppTransportSecurity: { NSAllowsLocalNetworking: true } } }
-            : {}),
+        // Simulator over loopback only; release builds reach Tailscale's valid certificates. Set
+        // both ways: prebuild merges into an existing Info.plist, so leaving the key out would
+        // keep a development value in a later Release build.
+        infoPlist: {
+            NSAppTransportSecurity: {
+                NSAllowsArbitraryLoads: false,
+                NSAllowsLocalNetworking: isDevelopment,
+            },
+        },
     },
     plugins: [
         ["expo-build-properties", { ios: { deploymentTarget: "18.0" } }],

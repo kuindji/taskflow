@@ -73,6 +73,11 @@ describe("parseCssColor", () => {
         expect(parseCssColor("rgb(250 250 250 / 50%)")).toEqual({ r: 250, g: 250, b: 250, a: 0.5 });
     });
 
+    it("scales percentage channels", () => {
+        expect(parseCssColor("rgb(100% 0% 50%)")).toEqual({ r: 255, g: 0, b: 127.5, a: 1 });
+        expect(parseCssColor("rgba(100%, 0%, 0%, 0.5)")).toEqual({ r: 255, g: 0, b: 0, a: 0.5 });
+    });
+
     it("gives null for anything else", () => {
         expect(parseCssColor("oklch(0.7 0.1 200)")).toBeNull();
         expect(parseCssColor("var(--x)")).toBeNull();

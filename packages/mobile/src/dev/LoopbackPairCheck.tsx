@@ -11,18 +11,29 @@ import { Pressable, StyleSheet, Text, TextInput, View } from "react-native";
 import { createNativeWebSocket } from "../native/websocket";
 import { useTheme } from "../theme/useTheme";
 
+const CONNECT_DEADLINE_MS = 15_000;
+
 function waitForConnected(client: MobileClient): Promise<void> {
     return new Promise((resolve, reject) => {
+        let unsubscribe: (() => void) | null = null;
+        const timer = setTimeout(() => {
+            finish();
+            reject(new Error(`not connected after ${CONNECT_DEADLINE_MS / 1000} s`));
+        }, CONNECT_DEADLINE_MS);
+        const finish = () => {
+            clearTimeout(timer);
+            unsubscribe?.();
+        };
         const settle = (status: MobileConnectionStatus) => {
             if (status === "connected") {
-                stop();
+                finish();
                 resolve();
             } else if (status === "unauthorized") {
-                stop();
+                finish();
                 reject(new Error("unauthorized"));
             }
         };
-        const stop = client.onStatusChange(settle);
+        unsubscribe = client.onStatusChange(settle);
         settle(client.getStatus());
     });
 }
