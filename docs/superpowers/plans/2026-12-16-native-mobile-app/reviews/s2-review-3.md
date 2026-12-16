@@ -1,0 +1,1 @@
+No material defects were found against the requested base. Focused tests, mobile-core and shared tests, typecheck, and lint passed. The broader run hit a timeout in an unchanged wiki-index test; an isolated rerun was blocked by sandbox permissions.

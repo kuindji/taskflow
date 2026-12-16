@@ -10,9 +10,9 @@ Index: `index.md`. Spec: `docs/superpowers/specs/2026-12-16-native-mobile-app-de
 
 ## Next step
 
-**Section 2: Backend and desktop protocol changes** (`02-backend-desktop.md`). Implementer: Sonnet.
+**Section 3: Expo app scaffold and toolchain gate** (`03-expo-scaffold.md`). Implementer: Opus. **This is a gate:** if the Expo app can't build under bun's isolated linker, or the native WebSocket module fails, stop with the findings (see `chain.md`).
 
-The plan was approved by the owner on 2026-12-16 ("Good. You can start implementing."), including the decisions in `index.md` → Decisions. Chained sessions; implementers per `chain.md`.
+The plan was approved by the owner on 2026-12-16, including the decisions in `index.md` → Decisions. Chained sessions; implementers per `chain.md`.
 
 ## Status
 
@@ -23,7 +23,7 @@ The plan was approved by the owner on 2026-12-16 ("Good. You can start implement
 | – | Owner approval | done 2026-12-16 | – |
 | – | Plan review (`gpt-6.2-sol`) | done: 8 rounds (R1: 3 blockers, 17 majors, 3 minors → R8: 0 blockers, 5 majors, all folded; the R8 fixes are not re-reviewed). Triage in `reviews/plan-round-*-triage.md` | 9ae3a890..aa68c78b |
 | 1 | Mobile core, session-ui core, PWA removal | done 2026-12-16; Sol review 7 rounds (R1–R6: 12 P2 + 2 P3 confirmed and fixed, 1 rejected by design; R7 clean). Triage `reviews/s1-triage.md` | c16b14de..52109784 (base 8569cecd) |
-| 2 | Backend and desktop protocol changes | – | – |
+| 2 | Backend and desktop protocol changes | done 2026-12-16; Sol review 3 rounds (R1: 3 P2, R2: 2 P2, all confirmed and fixed; R3 clean). Triage `reviews/s2-triage.md` | 71c08f5b..bb684a75 (base 75001315) |
 | 3 | Expo scaffold and toolchain gate | – | – |
 | 4 | Connection, pairing, saved machines | – | – |
 | 5 | Sidebar and layout | – | – |
@@ -39,6 +39,17 @@ The plan was approved by the owner on 2026-12-16 ("Good. You can start implement
 - **Task launch flow:** `worktree-failed` carries an optional `actionError` when switching to the main checkout fails. `start()` works from `idle` or `create-failed`; other actions are ignored outside their phase. `TaskCreatePayload.createId?` is added in shared; the backend ignores it until Section 2 Task 3c.
 - **session-ui:** `githubHeadingSlug` moved to `markdown/headingSlug.ts` (DOM-free; `markdownFragments.ts` uses the DOM). `SdkToolItem` now lives in `timeline/segments.ts` (re-exported from `SdkToolCallCard.tsx`).
 - **PWA removed:** `MobileAccessStatus.url` and `TailscaleAuthority.url` are gone; Settings → Mobile Access shows and copies `status.origin` ("Copy address"). `MobilePairCreateResponse.url` is unchanged (still `/mobile/pair#code=`; Section 2 Task 2 replaces it). `mobile-core` typechecks with `tsc --noEmit` and no DOM lib.
+
+## Section 2 facts (for Sections 3–7)
+
+- **`MobilePairCreateResponse`** is `{ code: string; url: string; expiresAt: string }`. `code` is 8 Crockford characters (no dash); `url` is `taskflow://pair?host=<encoded origin>&code=<code>`. The exchange accepts the code in any case, with spaces or dashes (`POST /api/mobile/pair/exchange { code, deviceName }`).
+- **Token life:** `MobileAuthService.verifyBearerToken` and the new `touchSession(id)` slide `expiresAt` to now + 90 d. `isSessionActive` is read-only (broadcast filtering must not renew a pairing). Only the mobile WS request guard calls `touchSession` (`index.ts`). **Owner question:** a sliding token with no absolute cap lives forever while used; add a cap from `createdAt` if wanted (spec change).
+- **CLI status for mobile:** `sessionLifecycle.getCliStatuses()` (live task/project-owned PTY sessions with a non-idle tracker status) is merged into `SDK_PENDING_REQUESTS_LIST.statuses` for a mobile caller (no separate handler dependency). `SESSION_STATUS` for CLI sessions reaches mobile as `{ sessionId, status, mode: "cli", source?: "activity" }`: `source: "activity"` marks tracker-derived status (output → `working`, inactivity timeout → `attention`, publication and move catch-ups), sent with the new broadcast option `{ audience: "mobile" }`. Hook-driven status (`POST /api/sessions/:id/status`) has no `source` and goes to everyone. `SESSION_EXITED` reaches mobile for CLI sessions. Visibility is not eligibility: mobile still can't resume, close or prompt a CLI session.
+- **Pending kind:** `SdkPendingAttentionKind`, `pendingKindOf`, `summarizePendingKind` in `@taskflow/shared`. `SDK_PENDING_REQUESTS_CHANGED` carries `kind?`, and `openedKind?`/`openedRequestId?` only when a request just opened; `SDK_PENDING_REQUESTS_LIST` carries `kinds?`.
+- **Task creation:** `TASK_CREATE` with `createId` is idempotent per pairing (`launchScope` + id, 10 min). A replay answers with the task as stored now (instance-filtered), or throws "The task from this request is no longer active" if it was archived or deleted. `launchScope` and `assertLaunchKey` now live in `services/launch-dedupe.ts`.
+- **Allowlist:** mobile loses `GIT_STAGE/UNSTAGE/COMMIT/PUSH/DIFF_FILE/DIFF_FILE_CONTENT`; gains `THEMES_LIST` (`GIT_STATUS` stays).
+- **`SYSTEM_INFO.mobileProtocol`** is `{ current, minSupported }` from `MOBILE_PROTOCOL_VERSION`/`MOBILE_PROTOCOL_MIN_SUPPORTED`.
+- **Deviations from the plan:** Tasks 1 and 2 are one commit (same file). The CLI-status tests live in `ws/auth.mobile.test.ts` (new `describe`), not `tests/session-mobile-cli-status.test.ts`, because the real-server harness is inline there; its `FakePtyManager` gained `emit`. The policy test is `ws/mobile-policy.test.ts`. `TrayStateTracker.onStatusChange(listener)` reports only activity-derived transitions (explicit `set*` callers broadcast themselves). Known flaky and unrelated: `watchRecursive > collapses an oversized flush` fails under the full-suite load, passes alone.
 
 ## Owner decisions (2026-12-16)
 
