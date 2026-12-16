@@ -64,7 +64,7 @@ export function outputActions(item: { status: string; outputTruncated?: boolean 
 // lib/feed-rows.ts
 export type FeedRow =
     | { kind: "user"; id: string; text: string }
-    | { kind: "assistant"; id: string; text: string; streaming: boolean }
+    | { kind: "assistant"; id: string; text: string; streaming: boolean; truncated: boolean } // truncated = item.textTruncated
     | { kind: "work"; id: string; itemIds: string[]; preview: string; count: number; autoExpanded: boolean }
     | { kind: "plan"; id: string; itemId: string; approval: SdkPendingApprovalRequest | null }
     | { kind: "error"; id: string; message: string }
@@ -164,6 +164,7 @@ export function launchIdFor(request: LaunchRequest, lastFailed: { request: strin
     - A plan approval whose item isn't loaded becomes an `approval` row.
     - A `user_input` request becomes a `question` row after the timeline.
     - Ids are stable across two calls on equal input.
+    - An assistant item with `textTruncated: true` gives `truncated: true`.
   - `highlight.test.ts`:
     - `highlightCode("const a = 1;", "ts")` has a `keyword` span `"const"` and a `number` span `"1"`.
     - A two-line input gives two lines.
@@ -208,7 +209,7 @@ export function launchIdFor(request: LaunchRequest, lastFailed: { request: strin
     - Show a "Jump to latest" chip when scrolled up.
     - Reaching the top with `hasMoreHistory` calls `loadOlderHistory`.
   - **`UserTurn`:** text in a `secondary` block, right-aligned at most 85% width.
-  - **`AssistantText`:** plain prose on the background, rendered by the Section 3 markdown choice. `CodeBlock` handles fenced code: `FONT_CODE` at 13 pt, a horizontal scroll, `highlightCode` spans and a Copy button (`expo-clipboard`). Inline code uses `FONT_CODE` on `muted`.
+  - **`AssistantText`:** plain prose on the background, rendered by the Section 3 markdown choice. When `truncated` and not streaming, "Load full message" calls `loadItemDetail(…, "text")`, as desktop `SdkTimeline` (~line 449) does; the full text replaces the preview. The backend budgets snapshot text, so opening a long desktop conversation hits this. `CodeBlock` handles fenced code: `FONT_CODE` at 13 pt, a horizontal scroll, `highlightCode` spans and a Copy button (`expo-clipboard`). Inline code uses `FONT_CODE` on `muted`.
   - **`WorkGroup`:** a collapsed row with the preview and `+<count - 1> more`. It opens to `WorkItemRow`s and remembers a manual toggle per group key.
     - A command row shows `$ <command>` and its exit code, then `CommandOutput`.
     - Output uses `parseAnsi` and shows the first 200 lines. `outputActions` decides: "Show all" expands the local text; "Load full output" calls `loadItemDetail(…, "output")`; the note shows while a truncated command still runs.

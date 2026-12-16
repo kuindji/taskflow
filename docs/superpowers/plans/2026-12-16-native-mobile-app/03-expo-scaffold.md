@@ -17,7 +17,7 @@ The section also settles the markdown renderer.
 - **Create `packages/mobile/`:**
   - `package.json` (`@taskflow/mobile`, private)
   - `app.config.ts`, `metro.config.js`, `babel.config.js`, `tsconfig.json`
-  - `index.ts`, `.gitignore` (`ios/`, `android/`, `.expo/`)
+  - `index.ts`, `.gitignore` (`/ios/`, `/android/`, `/.expo/`, anchored: an unanchored `ios/` would also ignore `modules/*/ios/`, the hand-written Swift sources)
   - `assets/fonts/JetBrainsMono-Regular.ttf` and `JetBrainsMono-Bold.ttf` (OFL; add `assets/fonts/OFL.txt`)
   - `assets/icon.png` (from `electron/build/icon.png`, 1024 px)
   - `src/App.tsx`, `src/dev/GateScreen.tsx`
@@ -138,7 +138,7 @@ export function isNativeWebSocketAvailable(): boolean;
   - The unit test passes.
   - Rebuild on the simulator. GateScreen's native WebSocket line is green.
   - Start the dev backend sandbox, run `scripts/dev-pair.ts`, and add a GateScreen button that pairs over loopback and sends `SYSTEM_INFO` through `MobileClient` and the native socket. The reply shows `mobileProtocol`, which needs Section 2; if Section 2 isn't done yet, the plain reply is enough.
-- [ ] **Step 6: Commit:** `feat(mobile): native WebSocket and background grace modules`.
+- [ ] **Step 6: Commit:** `feat(mobile): native WebSocket and background grace modules`. Before committing, `git status --short packages/mobile/modules` lists every Swift file, podspec and `expo-module.config.json` of both modules, and `git check-ignore packages/mobile/modules/taskflow-websocket/ios/TaskflowWebSocketModule.swift` prints nothing.
 
 ### Task 3: Colour utilities
 

@@ -56,7 +56,7 @@ export const ATTENTION_SETTLE_MS = 750;
     - The backend broadcasts `attention` **before** the pending-count change when a request opens (`sdk-session-manager.ts` ~line 1832). So this alert waits `ATTENTION_SETTLE_MS`.
     - When the timer fires, it emits only if, in `getState()`, the session still has status `attention` and no pending count, the app is in the foreground, and the detector isn't disposed. A `working` status, a pending request or an exit in between drops it. A trip to the background drops it through `backgrounded()`, which the provider calls from its `AppState` listener.
   - **A session exits.** `SESSION_EXITED` for a session the detector has an owner for.
-- **Owner index:** an explicit close removes the `SessionRef` before `SESSION_EXITED` arrives (`session-lifecycle.ts` ~line 3094), so `before` alone can't label it. The detector keeps its own `sessionId → { type, workspaceId, title }` index. Every `handle()` call adds or updates entries from `before.tasks` and `before.projects`. An entry is removed only after its `SESSION_EXITED` is handled.
+- **Owner index:** an explicit close removes the `SessionRef` before `SESSION_EXITED` arrives (`session-lifecycle.ts` ~line 3094), so `before` alone can't label it. The detector keeps its own `sessionId → { type, workspaceId, title }` index. Every `handle()` call adds or updates entries from `before.projects` and from the **top-level** tasks in `before.tasks` (no `parentId`), the same workspaces the sidebar shows. Sessions of subtasks never enter the index, so they never alert. An entry is removed only after its `SESSION_EXITED` is handled.
 - **Text:**
   - "<type> in <workspace title> needs approval"
   - "… has a question"
@@ -92,6 +92,7 @@ export const ATTENTION_SETTLE_MS = 750;
   - `isForeground() === false` emits nothing, and a timer that fires after going to the background emits nothing.
   - `backgrounded()` while a waiting timer is pending → nothing is emitted, even if the app is active again when the timer would fire.
   - A project-level session uses the project name.
+  - A subtask's session (its task has `parentId`): an opened approval, a working → attention change and an exit all emit nothing, while a top-level task's approval in the same batch still alerts.
   - `dispose()` cancels a pending settle.
 - [ ] **Step 2:** Run it. Expected: FAIL.
 - [ ] **Step 3: Implement** the detector, then `AlertProvider`:
