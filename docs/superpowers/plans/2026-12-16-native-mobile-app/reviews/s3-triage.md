@@ -32,3 +32,11 @@ Base `c58b7c1c`. Reviewer: `gpt-6.2-sol` (`codex exec review`).
 | 1 | P2 | A generic xcodebuild destination can't register a new device, so a first install could fail after a good build | **Confirmed** (the plan names a device destination; the generic one was my workaround for a locked phone) | Device destination plus `-allowProvisioningDeviceRegistration` by default; `--generic` keeps the locked-phone build path |
 | 2 | P3 | `dev-pair.ts` has no deadline on the WebSocket handshake and leaves it outside `finally` | **Confirmed** | Handshake bounded at 15 s, rejects on close/error, and runs inside the `try` |
 | 3 | P3 | Multiline `rgb()` arguments return null | **Confirmed** (new test failed) | `[\s\S]*` in the function regex |
+
+## Round 5 (`s3-review-5.md`)
+
+| # | Sev | Finding | Verdict | Fix |
+|---|---|---|---|---|
+| 1 | P2 | The gate's pairing POST has no deadline (dev-only screen) | **Confirmed** | Abortable fetch with the same 15 s deadline |
+| 2 | P3 | Translucent text tokens composite over the page background instead of their own surface | **Confirmed** (new test failed) | `token()` takes the surface; card/secondary/accent/primary/destructive foregrounds composite over theirs |
+| 3 | P3 | Signed RGB channels (`rgb(34 53 -2)`) are rejected; CSS clamps them | **Confirmed** (new test failed) | Signed channels accepted, clamped to 0–255 |

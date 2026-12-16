@@ -124,6 +124,16 @@ describe("buildMobileTheme", () => {
         expectLegible(theme);
     });
 
+    test("composites translucent text over the surface it is drawn on", () => {
+        const source = bundled("catppuccin-mocha");
+        const theme = buildMobileTheme({
+            ...source,
+            overrides: { "--secondary": "#e0e0e0", "--secondary-foreground": "rgb(0 0 0 / 70%)" },
+        });
+        expect(theme.secondaryForeground).toBe(mixColors("#000000", "#e0e0e0", 0.7));
+        expectLegible(theme);
+    });
+
     test("tints mix the status colours into the background", () => {
         const theme = buildMobileTheme(bundled("nordic"));
         expect(theme.warningTint).toBe(mixColors(theme.warning, theme.background, 0.14));

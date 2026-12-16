@@ -94,8 +94,9 @@ export function buildMobileTheme(source: ThemeSource): MobileTheme {
         normalise(css["--background"], sourceBackground) ??
         normalise(plain["--background"], BLACK) ??
         sourceBackground;
-    const token = (name: keyof CssVariables, last: string): string =>
-        normalise(css[name], background) ?? normalise(plain[name], background) ?? last;
+    // `surface` is what the token is drawn on; text tokens pass their own surface.
+    const token = (name: keyof CssVariables, last: string, surface = background): string =>
+        normalise(css[name], surface) ?? normalise(plain[name], surface) ?? last;
 
     const foreground = ensureContrast(
         token("--foreground", sourceForeground),
@@ -112,6 +113,7 @@ export function buildMobileTheme(source: ThemeSource): MobileTheme {
 
     const secondary = token("--secondary", card);
     const accent = token("--accent", foreground);
+    const primary = token("--primary", foreground);
     const warning = ensureContrast(
         token("--warning", foreground),
         [background],
@@ -131,14 +133,14 @@ export function buildMobileTheme(source: ThemeSource): MobileTheme {
         foreground,
         card,
         cardForeground: ensureContrast(
-            token("--card-foreground", foreground),
+            token("--card-foreground", foreground, card),
             [card],
             TEXT_FLOOR,
             foreground,
         ),
         secondary,
         secondaryForeground: ensureContrast(
-            token("--secondary-foreground", foreground),
+            token("--secondary-foreground", foreground, secondary),
             [secondary],
             TEXT_FLOOR,
             foreground,
@@ -151,14 +153,14 @@ export function buildMobileTheme(source: ThemeSource): MobileTheme {
             foreground,
         ),
         accent,
-        accentForeground: token("--accent-foreground", background),
-        primary: token("--primary", foreground),
-        primaryForeground: token("--primary-foreground", background),
+        accentForeground: token("--accent-foreground", background, accent),
+        primary,
+        primaryForeground: token("--primary-foreground", background, primary),
         success: token("--success", foreground),
         warning,
         info,
         destructive,
-        destructiveForeground: token("--destructive-foreground", background),
+        destructiveForeground: token("--destructive-foreground", background, destructive),
         border,
         hairline: mixColors(border, background, 0.8),
         selected: mixColors(accent, background, 0.15),

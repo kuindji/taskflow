@@ -51,7 +51,12 @@ export function LoopbackPairCheck(): ReactElement {
             setResult("not a taskflow://pair link");
             return;
         }
-        const pair = await exchangeMobilePairCode(target.origin, target.code, "Gate", fetch);
+        // A backend that accepts the POST and stalls would otherwise hold the gate on "pairing…".
+        const abort = new AbortController();
+        const deadline = setTimeout(() => abort.abort(), CONNECT_DEADLINE_MS);
+        const pair = await exchangeMobilePairCode(target.origin, target.code, "Gate", (url, init) =>
+            fetch(url, { ...init, signal: abort.signal }),
+        ).finally(() => clearTimeout(deadline));
         if (!pair.ok) {
             setResult(`pairing failed: ${pair.error}`);
             return;

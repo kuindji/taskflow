@@ -79,6 +79,11 @@ describe("parseCssColor", () => {
         );
     });
 
+    it("clamps channels outside 0-255", () => {
+        expect(parseCssColor("rgb(34 53 -2)")).toEqual({ r: 34, g: 53, b: 0, a: 1 });
+        expect(parseCssColor("rgb(300, 0, 0)")).toEqual({ r: 255, g: 0, b: 0, a: 1 });
+    });
+
     it("scales percentage channels", () => {
         expect(parseCssColor("rgb(100% 0% 50%)")).toEqual({ r: 255, g: 0, b: 127.5, a: 1 });
         expect(parseCssColor("rgba(100%, 0%, 0%, 0.5)")).toEqual({ r: 255, g: 0, b: 0, a: 0.5 });

@@ -47,7 +47,7 @@ interface RGBA extends RGB {
 
 const HEX_COLOR = /^#([0-9a-f]{3}|[0-9a-f]{6}|[0-9a-f]{8})$/i;
 const RGB_FUNCTION = /^rgba?\(([\s\S]*)\)$/i;
-const CHANNEL = /^\d+(\.\d+)?%?$/;
+const CHANNEL = /^[-+]?\d+(\.\d+)?%?$/;
 const ALPHA = /^(\d+(\.\d+)?|\.\d+)%?$/;
 
 function parseAlpha(value: string): number | null {
@@ -66,7 +66,11 @@ function parseRgbFunction(args: string): RGBA | null {
     const alphaPart = slashAlpha ?? (parts.length === 4 ? parts.pop() : undefined);
     if (parts.length !== 3 || !parts.every((part) => CHANNEL.test(part))) return null;
     const [r, g, b] = parts.map((part) =>
-        Math.min(255, part.endsWith("%") ? (parseFloat(part) / 100) * 255 : parseFloat(part)),
+        // CSS clamps out-of-range channels rather than rejecting them.
+        Math.min(
+            255,
+            Math.max(0, part.endsWith("%") ? (parseFloat(part) / 100) * 255 : parseFloat(part)),
+        ),
     );
     if (alphaPart === undefined) return { r, g, b, a: 1 };
     const a = parseAlpha(alphaPart);
