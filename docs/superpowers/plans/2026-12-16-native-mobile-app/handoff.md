@@ -10,12 +10,9 @@ Index: `index.md`. Spec: `docs/superpowers/specs/2026-12-16-native-mobile-app-de
 
 ## Next step
 
-**Owner approval of the plan.** No code before it. Ask the owner which execution approach to use. Then Section 1, in a fresh thread (see `chain.md`).
+**Section 1: Mobile core, session-ui core, PWA removal** (`01-mobile-core.md`). Implementer: Opus.
 
-Points for the owner to confirm (see `index.md` → Decisions):
-- Code highlighting uses `prismjs` in theme colours instead of t3code's `t3-highlights`, because `t3-highlights` can't follow Taskflow themes. This departs from the spec's stated preference.
-- No server-side WebSocket compression in v1.
-- The PWA is removed in Section 1, before the native spike.
+The plan was approved by the owner on 2026-12-16 ("Good. You can start implementing."), including the decisions in `index.md` → Decisions. Chained sessions; implementers per `chain.md`.
 
 ## Status
 
@@ -23,6 +20,7 @@ Points for the owner to confirm (see `index.md` → Decisions):
 |---|---|---|---|
 | – | Brainstorm, spec, previews | done (owner approved 2026-12-16) | 9d377a9a, 71abe614..eac4827b |
 | – | Plan | written | 1c3c0b00 |
+| – | Owner approval | done 2026-12-16 | – |
 | – | Plan review (`gpt-6.2-sol`) | done: 8 rounds (R1: 3 blockers, 17 majors, 3 minors → R8: 0 blockers, 5 majors, all folded; the R8 fixes are not re-reviewed). Triage in `reviews/plan-round-*-triage.md` | 9ae3a890..aa68c78b |
 | 1 | Mobile core, session-ui core, PWA removal | – | – |
 | 2 | Backend and desktop protocol changes | – | – |

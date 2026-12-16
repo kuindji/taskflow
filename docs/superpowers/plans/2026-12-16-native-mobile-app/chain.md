@@ -1,6 +1,22 @@
 # Chain protocol: native mobile app (TSK-11 Stage 3)
 
-One section per fresh session, so each keeps a small context. Claude implements. Sol (`gpt-6.2-sol`, Codex CLI) only reviews. The chain runs in T3 Code threads.
+One section per fresh session, so each keeps a small context. The chain runs in T3 Code threads. Sol (`gpt-6.2-sol`, Codex CLI) only reviews.
+
+## Implementers (owner, 2026-12-16)
+
+Three implementers: Claude Opus, Claude Sonnet and Neon (Antigravity `gemini-4-neon`). Each section names who implements it. Launch the next section's thread with that implementer's `modelSelection`.
+
+| Section | Implementer | `modelSelection` | Why |
+|---|---|---|---|
+| 1 Mobile core | Opus | `{ instanceId: "claudeAgent", model: "claude-opus-5-5" }` | client concurrency (handshake deadline, retry, lifecycle) |
+| 2 Backend | Sonnet | `{ instanceId: "claudeAgent", model: "claude-sonnet-5-5" }` | well-bounded backend tasks with tests |
+| 3 Expo scaffold (gate) | Opus | as Section 1 | toolchain judgement and the gate call |
+| 4 Connection | Opus | as Section 1 | generations, gated transport, switching |
+| 5 Sidebar | Neon | `{ instanceId: "antigravity", model: "gemini-4-neon", options: { thought_level: "high" } }` | pure model plus UI to an approved preview |
+| 6 Sessions | Sonnet | as Section 2 | |
+| 7 Alerts and release | Opus | as Section 1 | device checks and the final review |
+
+The owner may change this; follow the latest note in `handoff.md`.
 
 ## Every session
 
@@ -21,11 +37,12 @@ One section per fresh session, so each keeps a small context. Claude implements.
    - Commit with no `Co-Authored-By` or other trailers. Never push.
    - Update `handoff.md` (status row, commits, facts, deviations, **Next step**) and commit it.
    - Log in TaskTray: `task-tray log add TSK-11 --type info "..."`.
-5. **Ask the owner before chaining.** When approved, start the next section as a new T3 thread on this worktree:
+5. **Chain on (owner, 2026-12-16: "Use chained sessions").** Unless you stopped at a gate below, start the next section as a new T3 thread on this worktree and end your turn:
    - `t3_thread_launch`
-   - `workspaceStrategy: { type: "existing_worktree", worktreePath: "<this worktree>" }`
+   - `workspaceStrategy: { type: "existing_worktree", worktreePath: "/Users/kuindji/Projects/taskflow/.worktrees/mobile-companion-app-plan" }`
+   - `modelSelection` from the table above, and `runtimeMode: "full-access"`
    - title `TSK-11 · S<N> <name>`
-   - a message pointing at this file and `handoff.md`
+   - message: `Continue TSK-11 Stage 3 (native mobile app). Follow docs/superpowers/plans/2026-12-16-native-mobile-app/chain.md: read handoff.md and do only the step under Next step.`
 
 ## Gates where the chain stops for the owner
 
