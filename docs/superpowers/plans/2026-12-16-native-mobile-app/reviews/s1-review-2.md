@@ -1,0 +1,12 @@
+The mobile-core tests and typecheck passed, but targeted checks reproduced a lost redial, a retry that leaves an unresponsive socket in place, and a foreground wake that retains stale backoff. These defects affect recovery after ordinary network interruptions.
+
+Full review comments:
+
+- [P2] Preserve redials queued after the socket success check — /Users/kuindji/Projects/taskflow/.worktrees/mobile-companion-app-plan/packages/mobile-core/src/mobile-client.ts:160-165
+  A `network-changed` signal can still strand the client if it arrives after the attempt wrapper checks `this.ws` but before the reconnect policy consumes the success. I reproduced this by queuing the signal in a microtask after the socket opened: the signal retired the socket, then the policy cleared the queued retry, leaving `reconnecting` with no socket or timer. Honor an explicit redial at the point where the policy consumes the attempt result ([mobile core plan](docs/superpowers/plans/2026-12-16-native-mobile-app/01-mobile-core.md#L172)).
+
+- [P2] Let explicit retry replace an open but unresponsive socket — /Users/kuindji/Projects/taskflow/.worktrees/mobile-companion-app-plan/packages/mobile-core/src/mobile-client.ts:191-194
+  `MobileClient` marks the connection `connected` as soon as the WebSocket opens, before the app's `SYSTEM_INFO` handshake succeeds. If the network drops in that gap without a close event, `retry()` does nothing even though no RPC can complete. I verified that an open fake socket that never answers is not replaced. Let explicit retry redial on the same client so the app can recover without waiting for the heartbeat watchdog ([connection controller contract](docs/superpowers/plans/2026-12-16-native-mobile-app/04-connection.md#L156)).
+
+- [P2] Reset reconnect backoff on a short foreground wake — /Users/kuindji/Projects/taskflow/.worktrees/mobile-companion-app-plan/packages/mobile-core/src/mobile-client.ts:697-701
+  `foreground-probe` skips the current wait but retains the accumulated backoff. I reproduced a short wake during a 16-second backoff: the immediate dial failed, and the next attempt was scheduled 30 seconds later. If the user returns while Tailscale is still recovering, that stale delay keeps the phone offline longer than intended. Reset the retry counter for the foreground probe rather than only skipping one wait ([mobile core plan](docs/superpowers/plans/2026-12-16-native-mobile-app/01-mobile-core.md#L156)).

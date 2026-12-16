@@ -670,6 +670,78 @@ describe("MobileClient", () => {
         expect(client.getStatus()).toBe("connected");
     });
 
+    for (const hops of [1, 2, 3]) {
+        test(`network-changed ${hops} microtask(s) after a policy attempt opens still dials again`, async () => {
+            const { client, sockets, scheduler, lifecycle } = setup({
+                fetch: async () => {
+                    throw new Error("offline");
+                },
+            });
+            client.connect();
+            sockets[0].emitOpen();
+            sockets[0].emitClose(1006);
+            await flushMicrotasks();
+            scheduler.runByDelay(1000);
+            expect(sockets).toHaveLength(2);
+
+            sockets[1].emitOpen();
+            let chain = Promise.resolve();
+            for (let i = 1; i < hops; i += 1) chain = chain.then(() => undefined);
+            void chain.then(() => lifecycle.emit("network-changed"));
+            await flushMicrotasks();
+            expect(sockets).toHaveLength(3);
+            sockets[2].emitOpen();
+            expect(client.getStatus()).toBe("connected");
+        });
+    }
+
+    test("retry() replaces an open socket that may be unresponsive", async () => {
+        const { client, sockets } = setup();
+        let reconnectCount = 0;
+        client.onReconnect(() => {
+            reconnectCount += 1;
+        });
+        client.connect();
+        sockets[0].emitOpen();
+
+        client.retry();
+        expect(sockets).toHaveLength(2);
+        expect(sockets[0].closedWith).not.toBeNull();
+        expect(client.getStatus()).toBe("reconnecting");
+        sockets[1].emitOpen();
+        await flushMicrotasks();
+        expect(client.getStatus()).toBe("connected");
+        expect(reconnectCount).toBe(1);
+    });
+
+    test("foreground-probe resets an accumulated backoff", async () => {
+        const { client, sockets, scheduler, lifecycle } = setup({
+            fetch: async () => {
+                throw new Error("offline");
+            },
+        });
+        client.connect();
+        sockets[0].emitOpen();
+        sockets[0].emitClose(1006);
+        await flushMicrotasks();
+        for (const delay of [1000, 2000, 4000, 8000]) {
+            expect(scheduler.clientDelays).toEqual([delay]);
+            scheduler.runByDelay(delay);
+            sockets[sockets.length - 1].emitClose(1006);
+            await flushMicrotasks();
+        }
+        expect(scheduler.clientDelays).toEqual([16_000]);
+
+        lifecycle.emit("foreground-probe");
+        await flushMicrotasks();
+        const dialled = sockets.length;
+        sockets[dialled - 1].emitClose(1006);
+        await flushMicrotasks();
+        // The immediate dial was the fresh policy's first step, so the next wait is its second
+        // (2 s), not the 30 s cap the old policy had reached.
+        expect(scheduler.clientDelays).toEqual([2000]);
+    });
+
     test("close() stops dialling and detaches the lifecycle", async () => {
         const { client, sockets, scheduler, lifecycle } = setup();
         client.connect();

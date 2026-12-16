@@ -156,17 +156,7 @@ export class MobileClient implements SdkTransport {
         this.attachLifecycle();
         this.setStatus("connecting");
 
-        this.reconnectPolicy = createReconnectPolicy({
-            attempt: async () => {
-                const settled = await this.openSocketAttempt(epoch, true);
-                // A redial between this socket's open and the policy seeing the success
-                // retired the socket and queued a wake; report a failure so the wake runs.
-                if (settled && this.ws === null && this.isLive(epoch)) return false;
-                return settled;
-            },
-            schedule: this.schedule,
-            random: this.random,
-        });
+        this.reconnectPolicy = this.createPolicy(epoch);
 
         void this.openSocketAttempt(epoch, false).then((settledWithoutRetry) => {
             if (settledWithoutRetry) return;
@@ -187,10 +177,12 @@ export class MobileClient implements SdkTransport {
         this.retireSocket("client-close", "connection closed");
     }
 
-    /** Dials again now: retires a socket that has not opened and skips any backoff wait. */
+    /**
+     * Replaces the socket now, open or not, within this client: the backoff restarts and the
+     * next open is reported through `onReconnect`.
+     */
     retry(): void {
         if (this.manualDisconnect || this.status === "unauthorized") return;
-        if (this.status === "connected") return;
         this.redialNow();
     }
 
@@ -264,10 +256,24 @@ export class MobileClient implements SdkTransport {
         });
     }
 
-    private isLive(epoch: number): boolean {
-        return (
-            !this.manualDisconnect && this.connectEpoch === epoch && this.status !== "unauthorized"
-        );
+    private createPolicy(epoch: number): ReturnType<typeof createReconnectPolicy> {
+        return createReconnectPolicy({
+            attempt: () => this.openSocketAttempt(epoch, true),
+            schedule: this.schedule,
+            random: this.random,
+        });
+    }
+
+    /**
+     * Dials now under a fresh policy. Replacing the policy, rather than waking the old one,
+     * means an attempt it still has in flight can't swallow the redial by reporting success,
+     * and the backoff starts again from its first step.
+     */
+    private dialWithFreshPolicy(): void {
+        this.reconnectPolicy?.stop();
+        this.reconnectPolicy = this.createPolicy(this.connectEpoch);
+        this.reconnectPolicy.start();
+        this.reconnectPolicy.retryNow();
     }
 
     private setStatus(next: MobileConnectionStatus): void {
@@ -330,14 +336,9 @@ export class MobileClient implements SdkTransport {
     /** Drops the current socket, open or not, and dials again without waiting for backoff. */
     private redialNow(): void {
         if (this.manualDisconnect) return;
-        const wasOpen = this.ws !== null && this.settleCurrentAttempt === null;
         this.retireSocket("redial", CONNECTION_LOST, 4000);
-        if (wasOpen) this.reconnectPolicy?.setConnected(false);
         this.setStatus("reconnecting");
-        // The policy clears `needed` after a successful dial; start() re-arms it so retryNow()
-        // is not a no-op.
-        this.reconnectPolicy?.start();
-        this.reconnectPolicy?.retryNow();
+        this.dialWithFreshPolicy();
     }
 
     private rejectAllPending(message: string): void {
@@ -694,10 +695,9 @@ export class MobileClient implements SdkTransport {
                     void this.runHeartbeat();
                     return;
                 }
-                // Waiting out a backoff: dial now. A handshake in flight is left to finish.
+                // Waiting out a backoff: dial now with a reset backoff. A handshake in flight is left alone.
                 if (this.status === "reconnecting" && this.ws === null) {
-                    this.reconnectPolicy?.start();
-                    this.reconnectPolicy?.retryNow();
+                    this.dialWithFreshPolicy();
                 }
                 return;
             case "network-changed":
