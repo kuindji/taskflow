@@ -1,6 +1,8 @@
 # Chain protocol: TSK-11 Mobile companion and SDK sessions
 
-This plan runs as a chain of fresh Antigravity Neon sessions (`gemini-4-neon-high`), one section (or pre-gate task) per session, so each keeps a small context.
+This plan runs as a chain of fresh sessions, one section (or pre-gate task) per session, so each keeps a small context.
+
+**Since 2026-12-16 (owner):** the chain runs in **T3 Code** threads, not Taskflow sessions. Claude implements; Sol (`gpt-6.2-sol`, Codex CLI) only reviews. Ask the owner before chaining each next stage. When approved, launch the next stage as a new T3 thread bound to this worktree (`t3_thread_launch` with `workspaceStrategy: { type: "existing_worktree", worktreePath: "<this worktree>" }`, a `TSK-11 · <step>` title, and a message pointing at this file + `handoff.md`). There is no `taskflow-cli` here; skip its logging steps (TaskTray `task-tray` still works). The Neon/`taskflow-cli` instructions below are historical.
 
 ## Every session
 

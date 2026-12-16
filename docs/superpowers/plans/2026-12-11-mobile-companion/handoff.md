@@ -6,7 +6,12 @@ Plan index: `../2026-12-11-mobile-companion.md`. Spec: `docs/superpowers/specs/2
 
 ## Next step
 
-**Section 10** (`10-cli-sdk-mode-setting-and-shift-click.md`): `general.defaultSessionMode` in Settings -> Defaults, Session Mode picker in the Shift+Click dialog, optimistic tab from response `mode`, full monorepo verify and final full-range review. Owner asked (2026-12-16) to be asked before each next stage is chained.
+**Section 10** (`10-cli-sdk-mode-setting-and-shift-click.md`) **plus two owner-approved fixes alongside it** (owner, 2026-12-16):
+
+1. **Interrupted-session transcript (read-only).** Section 9's banner should sit above the persisted `.sdk.jsonl` transcript, but `SDK_SESSION_SUBSCRIBE` serves live sessions only. Add a read-only history path for interrupted (non-live) SDK sessions and render it under the Resume/Close banner on desktop (`SdkSessionPane`) and mobile (`WorkspaceScreen` interrupted banner). Must respect Spec §4 mobile rules (owner-scoped eligibility, allowlist in `ws/mobile-policy.ts`, `assertMobileReadEligible`) and the byte budgets/paging (`SDK_SESSION_HISTORY_PAGE`, item detail). Write a short design addendum (spec Amendments + a note in `10-...md` or a new section file) and get one Sol review on it before coding.
+2. **Claude driver duplicate final reply** (Section 2 bug, `packages/backend/src/services/sdk/claude-driver.ts`): `handleAssistantMessage` reconciles only against `streamedTextByMessageId` (filled at `content_block_stop`), so an `assistant` message that arrives before the stop emits a second `assistant_message` item with a new id. Reproduce with a test first, then also reconcile against still-open stream blocks of the same `messageId`/kind (and keep the existing stop-time path).
+
+Then Section 10 itself, its final full-range review (base `42c3cd18^`), and stop at the **End of Section 10** owner gate.
 
 ## Status
 
