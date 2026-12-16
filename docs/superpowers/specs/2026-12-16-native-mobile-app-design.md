@@ -14,10 +14,10 @@ Success: the owner pairs each device once at the Mac. After that they open the a
 
 ## Goals
 
-1. A native iOS app (iPhone and iPad) in this repo, built with Expo and React Native, styled after t3code.
+1. A native iOS app (iPhone and iPad) in this repo, built with Expo and React Native. It looks like desktop Taskflow, not like t3code (owner, 2026-12-16; see Look and layout).
 2. Pair once per device over Tailscale. The token is stored in the iOS Keychain, and it stays valid while it is used.
 3. Several saved machines, **one connected at a time**, with a switcher. These include the other machines the desktop attaches through remote projects. Each one is paired from its own screen, the next time the owner is at it (owner, 2026-12-16). The phone talks to each machine directly and never goes through the desktop. In this document, "Mac" is shorthand for any paired machine: one may be Linux, so the UI says "machine" or shows the machine's name.
-4. A sidebar: projects, then tasks, then worktree state (branch, behind count, +/- change stats), plus running agents and sessions with their status. On iPad it is a fixed left column. On iPhone it is the home screen, and you drill down from it.
+4. A sidebar like the desktop's: projects, then task cards, each with its git badge and **agent pills**, which are how the owner scans 10–15 running tasks for the ones that need them. On the iPhone it is the home screen, and a task expands in place. On the iPad it is a fixed left column next to the task's workspace.
 5. SDK sessions: live streaming chat, work log and tool rows, command output, pending approvals, user-input questions, proposed plans, a text composer, interrupt and force stop, starting a new session on a task, resuming an interrupted session, and read-only transcripts. Sessions started on the desktop appear on the phone and continue there, and the other way round.
 6. Creating a task from the phone, as the PWA could, including worktree setup and the failed-worktree recovery.
 7. In-app alerts while the app is open: an approval or question waiting, and a session finishing or failing. These show as a banner and haptic, plus badges on sidebar rows.
@@ -37,12 +37,14 @@ These are the owner's decisions unless marked otherwise.
 - **Desktop-to-desktop over pairing.** Desktop to desktop stays on the remote-projects SSH tunnel.
 - Android, TestFlight, the App Store, and over-the-air JS updates (EAS Update is a hosted service). *(Builder's call; the owner only named iPhone and iPad.)*
 - Localization. Strings are plain English.
+- **Subtasks** in the sidebar. Subtasks and subagents are the agent's responsibility, not the owner's (owner, 2026-12-16).
 
 ## Anti-goals
 
 - The app must never send the owner back to the Mac for routine use. A fixed token expiry or a forced re-pair counts as a failure.
 - The app must not need a hosted relay or any third-party service besides Tailscale. That was the owner's Stage 1 decision, and it stands.
-- No T3 concepts leak into the UI: no threads, environments or clones. The app speaks Taskflow: Macs, projects, tasks, worktrees, sessions.
+- No T3 concepts leak into the UI: no threads, environments or clones. The app speaks Taskflow: machines, projects, tasks, worktrees, sessions.
+- Don't copy t3code's visual design. The owner asked for Taskflow's own look, closer to the desktop app.
 
 ## Constraints
 
@@ -85,7 +87,7 @@ These are the owner's decisions unless marked otherwise.
 - About 600 non-test files import `@t3tools/contracts` or `client-runtime`, about 340 import Effect, and about 500 use `gt-react-native` i18n.
 - The screens (thread feed 5,500 lines, work log 2,000, composer 1,300, app shell, navigator) are wired into that data layer.
 - What ports cleanly:
-  - the theme: uniwind + Tailwind v4 tokens, DM Sans, the typography scale
+  - the styling plumbing: uniwind + Tailwind v4 (the tokens themselves come from Taskflow's themes)
   - the `components/ui` kit
   - the small cards: approval, user input, plan
   - code block frames and command output
@@ -95,7 +97,7 @@ These are the owner's decisions unless marked otherwise.
 
 ## Approaches considered
 
-1. **New Expo app: port t3code's look and leaf components, keep Taskflow's client logic.** Chosen by the owner. The app owns only what it uses and speaks Taskflow's protocol through the existing PWA logic and `useSdkSessionStore`. Cost: the large screens are rewritten in T3's style rather than copied.
+1. **New Expo app: take t3code's native plumbing and small pieces, keep Taskflow's client logic.** Chosen by the owner. The app owns only what it uses and speaks Taskflow's protocol through the existing PWA logic and `useSdkSessionStore`. The screens are new, drawn in Taskflow's own look (owner, after the design round).
 2. **Fork all of t3code `apps/mobile` and replace its data layer.** Rejected. It would mean either squeezing tasks and worktrees into T3's thread and environment model, or rewriting the data layer under 244k lines and then deleting about two-thirds of the features. T3's concepts would leak into the UI.
 3. **Teach the backend t3code's server protocol** and run their app nearly unchanged. Rejected. The sidebar still needs a fork, and the backend would carry a second large protocol.
 
@@ -125,7 +127,7 @@ Connection options considered:
 - **What stays:**
   - The pair-exchange POST stays public.
   - The `TASKFLOW_DEV=1` loopback mobile access stays. It is how a simulator on the same Mac connects without Tailscale. Its browser dev origins no longer matter, since a native client sends no `Origin`.
-- **Trim the mobile allowlist.** Remove `GIT_STAGE`, `GIT_UNSTAGE`, `GIT_COMMIT`, `GIT_PUSH`, `GIT_DIFF_FILE` and `GIT_DIFF_FILE_CONTENT`. Nothing will use them any more. *(Builder's call: fewer powers for a phone token.)* `GIT_STATUS` stays for the branch shown on worktree rows.
+- **Mobile allowlist changes.** Add `THEMES_LIST` (read-only, for the machine's theme). Remove `GIT_STAGE`, `GIT_UNSTAGE`, `GIT_COMMIT`, `GIT_PUSH`, `GIT_DIFF_FILE` and `GIT_DIFF_FILE_CONTENT`. Nothing will use them any more. *(Builder's call: fewer powers for a phone token.)* `GIT_STATUS` stays for the branch shown on worktree rows.
 - **Protocol compatibility with a window, not an exact match.** `SYSTEM_INFO` (allowed for mobile) carries `protocolVersion` today; `GET /` returns only the banner, which remote projects and the TUI also parse, so it stays unchanged. Add `mobileProtocol: { current, minSupported }` to `SYSTEM_INFO`, with a separate `MOBILE_PROTOCOL_VERSION` that is bumped only when the mobile subset changes incompatibly. The app checks it right after the socket connects:
   - It blocks with "App needs update" only when its version is below `minSupported`.
   - It blocks with "Mac needs update" when its own minimum is above the Mac's `current`.
@@ -146,31 +148,59 @@ Connection options considered:
   - On a network change, reconnect.
   - A 401 / 4401 means this Mac revoked the device: show a re-pair screen for that Mac only. Anything else retries quietly, and shows "Can't reach <Mac>, is Tailscale on?" after a few attempts.
 
-### Navigation and layout
+### Look and layout
 
-- **iPhone:** a stack. Mac (header switcher) → projects and their tasks (the sidebar) → task (worktree state, sessions, and a "new session" button) → session (chat).
-- **iPad:** two panes. The sidebar on the left; the task or session on the right. The panes are built in JS, using size classes and width the way t3code's `deriveLayout` does. *(Builder's call: t3code's native split view depends on a forked `react-native-screens` tarball, and a JS two-pane layout avoids carrying that fork.)* iPad multitasking widths fall back to the iPhone stack.
-- **Theme:** t3code's default light/dark tokens and DM Sans, following the system appearance. *(Builder's call: the owner said T3's designs are fine. The Stage 1 "OLED Slate" palette belonged to the PWA.)*
+The owner approved the interactive preview at `docs/superpowers/plans/2026-12-16-native-mobile-app/previews/claude/` (v2, commit `c5dd3e9d`; `NOTES.md` there maps each piece to its desktop source). Neon's set in `previews/neon/` was the alternative and was not chosen. The app follows the preview.
 
-### Sidebar
+**Principles (owner, 2026-12-16):**
 
-- Projects in the Mac's order, then their active tasks, with subtasks nested.
-- **Task rows show:**
-  - the worktree branch, the behind count, and +/- change stats from `GIT_CHANGE_STATS`
-  - a "setup failed" mark with the recovery action
-  - the sessions running in the task: agent icon, mode (SDK, or CLI read-only), and a status dot
-  - a badge when an approval or question is pending (`SDK_PENDING_REQUESTS_*`)
-- **Project rows** show project-level sessions the same way.
-- **Actions:** pull to refresh, new task (the PWA's flow, including worktree readiness), and archived tasks (read-only list).
+- Tasks are the unit. The owner runs 10–15 tasks at once and rarely more than one agent per task, so tasks are what's visually prominent.
+- Agent pills are the attention signal. There is no separate "waiting for you" list.
+- A task's workspace is where its agents live. On the desktop, the workspace header switches between a task's agent, CLI and browser tabs.
+- **A project is a workspace too:** its main checkout and the agents running at project level.
+
+**Mirrors the desktop:**
+
+| Mobile | Desktop source |
+|---|---|
+| Project row: chevron (folds the task list), name, `(main)` branch, task count, git badge, project-agent pills; a status dot when folded. Tapping the name opens the project workspace. | `ProjectGroup.tsx` |
+| Task card: title, description line, then one row with the git badge (branch icon, ↓behind, +/−) and the agent pills. The active task gets `accent` at 15%. | `TaskCard.tsx` |
+| Agent pill: outline, status dot, agent type in lowercase, `SDK` tag, count of pending requests | `SessionBadge.tsx` |
+| Status dot: `success` while working, `warning` pulsing for attention, `muted-foreground` pulsing while starting | `status-dot.tsx` |
+| Workspace header: title, branch chip with git numbers, then a tab bar of the workspace's sessions (dot, type, SDK/CLI tag, pending count, `+` for a new session) | `TaskHeader.tsx`, `TabBar.tsx`, `TabItem.tsx` |
+
+**Layout:**
+
+- **iPhone:** a stack.
+  - The home screen is the sidebar, with the machine name as the large title (tap it to switch machines) and a connection line under it.
+  - Tasks and project workspaces start collapsed, showing only their pills. Tapping one expands it in place, and **one is expanded at a time**. The expanded view shows the full branch and one row per session (dot, agent, session name, then "needs approval" / "has a question" / "plan ready" in the warning colour, or "working" / "terminal"), plus New session.
+  - Tapping a session row pushes the chat screen.
+- **iPad, and any regular-width window:** two panes. The sidebar on the left. On the right, the selected workspace (task or project) with its header and tab bar; the selected tab's chat fills the rest. *(Builder's call: the layout follows the horizontal size class, so a large iPhone in landscape also gets two panes. Compact widths, including iPad Split View, use the iPhone stack.)* The panes are built in JS, not with t3code's forked `react-native-screens` split view.
+- **Sidebar actions:** pull to refresh; New task (the `+` in the header; the PWA's flow, including worktree readiness); archived tasks as a read-only list. A failed worktree shows "setup failed" in the git badge, and its expanded view offers the recovery (use the main checkout).
+- **CLI sessions** appear as pills and tabs like on the desktop. Opening one shows "Running in a terminal on <machine>" (read-only).
+- **Alignment:** task titles line up with the project name. The chevron sits in a narrow column at the left edge, with `hitSlop` so its tap area stays 44 pt.
+
+**Type and colour:**
+
+- The system font (SF Pro) for interface text, as on the desktop. JetBrains Mono (OFL), bundled, for code: branches, commands, paths, code blocks.
+- Colours come only from Taskflow's theme tokens (`deriveTheme` in `@taskflow/shared`), with tints made from them. It works with the 14 bundled themes and with imported ones.
+- **The app follows the connected machine's theme** (`settings.appearance.theme`, which mobile may read). *(Builder's call: the owner chose the theme on the desktop. A per-device override can come later.)* Custom and imported themes live in the backend's theme service, which isn't on the mobile allowlist yet, so the plan adds `THEMES_LIST` (read-only) to the mobile allowlist.
+
+**Chat:**
+
+- Prose on the background, with no bubbles for the agent. The user's turns sit in the theme's `secondary` colour.
+- The work log is a collapsible, terminal-like transcript with command output.
+- Only things that ask the owner something are cards: approvals, questions, plans.
+- The composer is a single text field with Send, then Interrupt; 10 s after Interrupt it becomes Force stop.
 
 ### Sessions
 
-The chat screen is rewritten in t3code's visual style over `useSdkSessionStore`:
+The chat screen is new code over `useSdkSessionStore`, drawn as in the approved preview:
 
 - a virtualized feed (`@legendapp/list`, as t3code uses)
 - assistant markdown with highlighted code blocks
 - collapsible work-log and tool rows, and command output with ANSI
-- the approval, user-input and plan cards, ported from t3code's leaf components with Taskflow types as props
+- the approval, user-input and plan cards. t3code's leaf components may serve as a starting point for behaviour, but they are restyled to the preview.
 - the error / interrupted / failed-worktree banners
 
 **Composer:** a text `TextInput` with send, interrupt, and force stop after 10 s, the same behaviour as `SdkComposer`. No model selector and no voice. Agent config the session supports (for example plan mode) stays, if the store exposes it.
