@@ -29,6 +29,7 @@ The owner can start a new session in any workspace. Interrupted sessions show th
   - `hold-registry.ts` and `.test.ts`: reference counts per session key, so two mounted views of one session share one subscription
   - `request-submit.ts` and `.test.ts`: the submitting state of approval, question and plan cards
   - `launch-retry.ts` and `.test.ts`: when a new-session launch reuses its `launchId`
+  - `session-nav.ts` and `.test.ts`: `sessionOpenAction(topSessionId: string | null, target: string): "none" | "push" | "replace"`
 - **Create in `packages/mobile/src/session/`:**
   - `SessionScreen.tsx`: routes on `resolveSessionView`, used by the stack route and by `WorkspacePane`
   - `ChatFeed.tsx`, `UserTurn.tsx`, `AssistantText.tsx`, `CodeBlock.tsx`, `WorkGroup.tsx`, `WorkItemRow.tsx`, `CommandOutput.tsx`
@@ -179,6 +180,7 @@ export function launchIdFor(request: LaunchRequest, lastFailed: { request: strin
     - the five modes, and the exact boundary at `FORCE_STOP_AFTER_MS`
     - turn A interrupted at t, turn B (a new key from the desktop) at t + 3 s → `interrupt`, and at t + 11 s still `interrupt`
   - `subscription-plan.test.ts`: every `SessionView` maps as in the signature.
+  - `session-nav.test.ts`: sidebar (top `null`) → `push`; A on top, open B → `replace`; A on top, open A → `none`. The sequence A, then an alert for B, then an alert for A leaves one Session route (A) above the sidebar.
   - `hold-registry.test.ts`: two acquires of one key start once; releasing one doesn't stop; releasing both stops once; a `transcript` → `live` acquire stops the transcript hold before starting live.
   - `request-submit.test.ts`: a rejected submit for a still-pending request leaves it actionable with the error; a request that left `pendingRequests` (resolved, reply lost) is pruned.
   - `launch-retry.test.ts`: same owner and agent after a failure → the same id; a different agent → a new id (the backend fingerprints owner, agent and options, `handlers/session.ts` ~line 133, and rejects a reused id with a different fingerprint).
@@ -200,7 +202,7 @@ export function launchIdFor(request: LaunchRequest, lastFailed: { request: strin
 - [ ] **Step 1: Build the views** to the preview's chat screen.
   - **`SessionScreen`:**
     - One effect keyed on `(backendId, transport, sessionId, sessionHold(view).kind)` acquires a hold from the app's single `HoldRegistry`: `live` starts `subscribe(backendId, sessionId, transport, { agentType })` and stops with `unsubscribe`; `transcript` starts `loadTranscript`. Its cleanup releases the hold. So a session shown in two places (the iPad pane and a pushed route, say) is subscribed once.
-    - The Session stack route uses `getId: ({ params }) => params.sessionId`, so navigating to an already open session goes back to it instead of pushing a second copy.
+    - **One way to open a session** (sidebar rows, tabs, alerts): `openSession(sessionId)` applies `sessionOpenAction(topSessionId, sessionId)` from `lib/session-nav.ts`: `"none"` when that session is already on top (the alert tap scrolls its feed to the card instead), `"replace"` when another Session route is on top, `"push"` from the sidebar. So the iPhone stack never holds more than one Session route, and Back always returns to the sidebar. No `getId`, no route rearranging. Pin `@react-navigation/*` to the major `bunx expo install` picks for SDK 58 and record it in the handoff.
     - The view comes from live data (the `SessionRef.state` and status), so Resume from the phone or from the desktop moves `transcript` → `starting` → `chat`. The effect's cleanup runs before the live subscription, which takes over from the transcript (`sdk-session-store.ts` ~line 1044).
     - `backendId` comes from `useConnection()`.
     - The header shows the agent, then the session label, then the workspace title.

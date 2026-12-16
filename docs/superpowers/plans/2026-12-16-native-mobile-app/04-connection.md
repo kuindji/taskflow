@@ -17,6 +17,7 @@
   - `app-state-wakeups.ts` and `app-state-wakeups.test.ts`: port of t3code `apps/mobile/src/connection/app-state-wakeups.ts`, MIT header
   - `theme-pick.ts` and `theme-pick.test.ts`
   - `lifecycle-tracker.ts` and `lifecycle-tracker.test.ts`
+  - `archive-loader.ts` and `archive-loader.test.ts`
 - **Create in `packages/mobile/src/native/`:**
   - `secure-store.ts`: `expo-secure-store` adapter, `keychainAccessible: WHEN_UNLOCKED_THIS_DEVICE_ONLY`
   - `preferences.ts`: AsyncStorage adapter for `lastUsedId`
@@ -172,7 +173,7 @@ export const UNREACHABLE_AFTER_MS = 8_000; // "reconnecting" this long becomes "
   - `loadData(scope)` → `loadInitialData(scope.transport)`, then `THEMES_LIST` → `pickThemeRecord(settings.appearance.theme, themes)` → `buildMobileTheme(record.source)` → `ThemeProvider`. Each await is followed by an `isCurrent()` check. The store's own load generation (`mobile-store.ts` ~line 481) still guards its fetches.
   - `resetStores` → `useMobileStore.getState().reset()`, `useSdkSessionStore.getState().clearBackend(previous backendId)`, and a provider `resetKey` bump that remounts the navigator, so routes, sheets and selection start clean. Section 7 adds the alert detector's `dispose()` here.
   - `useSdkSessionStore` and every feature use `scope.transport` under `scope.backendId`, both exposed by `useConnection()`.
-  - `ensureArchivedLoaded()` (used by Section 5) runs `loadArchivedTasks(scope.transport)` once per scope.
+  - `ensureArchivedLoaded()` (used by Section 5) goes through `lib/archive-loader.ts`: `createArchiveLoader(load: () => Promise<boolean>)` with `ensure()` and `reconnected()`. It counts as loaded only after `load` resolves `true` (Section 5 makes `loadArchivedTasks` return whether it succeeded). A failed or gated load is retried on the next `ensure()` and on the gated `onReconnect` when a task workspace is open. Tests (`archive-loader.test.ts`): a `false` first load, then `reconnected()` → loads again; after a `true`, neither `ensure()` nor `reconnected()` loads again. This ports the PWA's reconnect case (`git show eac4827b:packages/mobile/src/screens/NewTaskWorktree.test.tsx`, ~line 524).
 - [ ] **Step 4: Verify on a simulator** against the dev backend sandbox: pair with `scripts/dev-pair.ts`, switch the desktop theme, and the app's colours follow within a second.
 - [ ] **Step 5: Commit:** `feat(mobile): connection provider, store wiring and machine theme`.
 

@@ -52,7 +52,7 @@ export const ATTENTION_SETTLE_MS = 750;
 
 - **What raises an alert:**
   - **A pending request opens.** `SDK_PENDING_REQUESTS_CHANGED` with `openedKind` set (Section 2). The alert's kind is `openedKind`, not `kind`, which names the oldest open request.
-  - **A session starts waiting.** `SESSION_STATUS` with `attention`, after `working` in `before`, and no pending request. This holds for SDK and CLI sessions.
+  - **A session starts waiting.** `SESSION_STATUS` with `attention`, after `working` in `before`, and no pending request. This holds for SDK sessions and for CLI sessions whose status comes from the agent's hooks. A CLI status with `source: "activity"` (Section 2: the tracker turns a PTY quiet for 3 s into `attention` even while the agent works) updates the pill but never alerts.
     - The backend broadcasts `attention` **before** the pending-count change when a request opens (`sdk-session-manager.ts` ~line 1832). So this alert waits `ATTENTION_SETTLE_MS`.
     - When the timer fires, it emits only if, in `getState()`, the session still has status `attention` and no pending count, the app is in the foreground, and the detector isn't disposed. A `working` status, a pending request or an exit in between drops it. A trip to the background drops it through `backgrounded()`, which the provider calls from its `AppState` listener.
   - **A session exits.** `SESSION_EXITED` for a session the detector has an owner for.
@@ -71,7 +71,7 @@ export const ATTENTION_SETTLE_MS = 750;
   - for repeats of a still-pending count
 - **Banner:**
   - It appears at the top, under the safe area, as a `card` surface with a `warning` dot, or a muted dot for `exited`. It hides after 5 s or on a swipe up.
-  - Tapping it opens the session: pushed on the iPhone (or brought back, since the route is keyed by session id), selected with its tab on two panes. If that session is already on screen, the tap scrolls its feed to the card. An `exited` alert opens its workspace instead (expanded on the iPhone, selected on two panes). The spec asks for alerts for these events anywhere on the Mac, so the on-screen session alerts too.
+  - Tapping it opens the session through `openSession` (Section 6): on the iPhone the stack holds at most one Session route, so it's pushed from the sidebar or replaces the one shown; on two panes it's selected with its tab. If that session is already on screen, the tap scrolls its feed to the card. An `exited` alert opens its workspace instead (expanded on the iPhone, selected on two panes). The spec asks for alerts for these events anywhere on the Mac, so the on-screen session alerts too.
   - At most one banner shows. A newer alert replaces it, and "+<n> more" counts the ones it replaced since the last tap.
   - **Haptics:** `Haptics.notificationAsync(Warning)` for the needs-you kinds, `impactAsync(Light)` for `exited`.
 
@@ -85,7 +85,7 @@ export const ATTENTION_SETTLE_MS = 750;
   - A broadcast without `openedKind` (a request resolved) emits nothing.
   - `SESSION_STATUS` working → attention with no pending emits `waiting` only after `ATTENTION_SETTLE_MS`.
   - That status followed within the window by `{ count: 1, kind: "question", openedKind: "question" }` emits only the `question` alert; when the earlier waiting timer's time passes, nothing more is emitted.
-  - A CLI session going working → attention emits `waiting`.
+  - A CLI session going working → attention through the hook route emits `waiting`; the same change with `source: "activity"` emits nothing; a CLI session's `SESSION_EXITED` still emits `exited`.
   - `SESSION_EXITED` for a known session emits `exited` with `target: "workspace"`. For an unknown id, nothing.
   - **Explicit close, in wire order:** a `TASK_UPDATED` that removes the session from its task, then `SESSION_EXITED`. The alert still says "<type> in <task title> exited".
   - A waiting timer is dropped if, before it fires, the session goes back to `working`, exits, or the app leaves the foreground and comes back.

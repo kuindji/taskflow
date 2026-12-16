@@ -79,6 +79,7 @@ export function pendingKindOf(request: SdkPendingRequest): SdkPendingAttentionKi
     - `THEMES_LIST` and `GIT_STATUS` are allowed.
   - **`session-mobile-cli-status.test.ts`:**
     - A live PTY session owned by task `t1` is visible to the mobile broadcast filter for `SESSION_STATUS`.
+    - Tracker-derived broadcasts (output activity, the inactivity timeout, the publication catch-up) carry `source: "activity"`; the hook-driven status route's broadcasts don't. Add the optional `source?: "activity"` to the `SESSION_STATUS` payload type.
     - **Real paths, with a mobile subscriber and a local one on the test server:**
       - PTY output on an agent session (`supportsActivity`) → the mobile client gets `SESSION_STATUS { status: "working", mode: "cli" }`; the local client gets no new `SESSION_STATUS` from it.
       - The tracker's attention timeout (short `activityTimeoutMs` in the test) → mobile gets `attention`.
@@ -119,8 +120,9 @@ The approved sidebar says "needs approval", "has a question" or "plan ready" for
   - Two `TASK_CREATE` calls with the same `createId` and payload → one task in the store, one `createWorktree` call, and both replies carry the same task.
   - The same `createId` with a different title → rejected with "This launchId was already used for a different request" (the helper's message; keep it).
   - No `createId` → behaviour unchanged.
+  - **Replay returns current state:** the first call's worktree setup completes (a fake `createWorktree` that updates the stored task) before the second call with the same `createId`. The second reply is the task as stored now (worktree ready), not the first reply's pending snapshot.
 - [ ] **Step 2:** Run them. Expected: FAIL.
-- [ ] **Step 3: Implement.** In the `TASK_CREATE` handler (`handlers/task.ts` ~line 113), wrap creation in a `createLaunchDedupe<Task>({ ttlMs: 10 * 60_000, maxEntries: 200 })` from `services/launch-dedupe.ts`, keyed by `createId`, fingerprinted by `JSON.stringify([projectId, parentId, title, description, worktree, initCommand])`. Same validation as `launchId` (non-empty string, the same maximum length).
+- [ ] **Step 3: Implement.** In the `TASK_CREATE` handler (`handlers/task.ts` ~line 113), wrap creation in a `createLaunchDedupe<Task>({ ttlMs: 10 * 60_000, maxEntries: 200 })` from `services/launch-dedupe.ts`, keyed by `createId`, fingerprinted by `JSON.stringify([projectId, parentId, title, description, worktree, initCommand])`. Same validation as `launchId` (non-empty string, the same maximum length). The dedupe identifies the task; the reply to a replay re-reads it from the store (`store.getTask(id)`), so it reflects worktree progress made meanwhile.
 - [ ] **Step 4:** Run them. Expected: PASS.
 - [ ] **Step 5: Commit:** `feat(backend): task creation is idempotent per createId`.
 

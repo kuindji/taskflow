@@ -7,7 +7,7 @@
 ## Files
 
 - **Create `packages/mobile-core/`:**
-  - `package.json` (`@taskflow/mobile-core`, `"type": "module"`, `exports: { ".": "./src/index.ts" }`, deps `@taskflow/shared`, `@taskflow/session-ui`, `zustand`, and a `"typecheck": "tsc --noEmit"` script like the other workspaces)
+  - `package.json` (`@taskflow/mobile-core`, `"type": "module"`, `exports: { ".": "./src/index.ts" }`, deps `@taskflow/shared`, `@taskflow/session-ui`, `zustand`, and a `"typecheck": "tsc --noEmit"` script like the other workspaces, with `typescript` as a dev dependency at the version `packages/session-ui` declares: bun's isolated linker doesn't expose the root's)
   - `tsconfig.json` (extends `../../tsconfig.base.json`, `lib: ["ES2022"]`, **no DOM**, `types: ["bun"]`)
   - `src/index.ts`
 - **Move with `git mv` into `packages/mobile-core/src/`, so history follows:**
