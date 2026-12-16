@@ -1,0 +1,128 @@
+# Section 2: Backend and desktop protocol changes
+
+**Goal:** Make the Stage 1 backend fit a native app. Tokens live while used. Pairing codes can be typed, and the QR opens the app. The phone gets only the permissions it uses, sees CLI session status, and can tell whether its protocol is compatible.
+
+**Spec:** "Backend changes", "Desktop", "Connection → Pairing".
+
+## Files
+
+- **Modify:** `packages/backend/src/services/mobile-auth.ts`. Test: `packages/backend/src/services/__tests__/mobile-auth.test.ts`.
+- **Modify:** `packages/backend/src/ws/mobile-policy.ts`. Test: `packages/backend/src/ws/mobile-policy.test.ts` (create it if missing, or extend `auth.mobile.test.ts`).
+- **Modify:** `packages/backend/src/services/session-lifecycle.ts` (`isSessionVisibleToMobileBroadcast`, ~line 2590).
+- **Modify:** `packages/backend/src/handlers/session.ts` (the `SDK_PENDING_REQUESTS_LIST` handler, ~line 316).
+- **Modify:** `packages/backend/src/services/sdk/sdk-session-manager.ts` (the three `SDK_PENDING_REQUESTS_CHANGED` broadcasts, ~lines 1838, 1844, 2538, and a `getPendingRequestKinds(principal)` beside `getPendingRequestCounts`, ~line 2277).
+- **Create:** `packages/shared/src/utils/pending-kind.ts` and `pending-kind.test.ts`. **Modify:** `packages/shared/src/types/sdk.ts` (`SdkPendingRequestsChangedEvent`, `SdkPendingRequestsListResponse`).
+- **Modify:** `packages/backend/src/index.ts`, to pass `trayStateTracker` statuses and `mobileProtocol`.
+- **Modify:** `packages/backend/src/handlers/system.ts`. Test: `handlers/system.test.ts`.
+- **Modify:** `packages/ui/src/components/settings/sections/MobileAccessSection.tsx`. Test: `MobileAccessSection.test.tsx`.
+- **Test:** `packages/backend/tests/session-mobile-cli-status.test.ts` (new; use the `fake-sdk.ts` harness and `FakePtyManager`).
+
+## Interfaces
+
+- **Consumes:**
+  - `normalizePairCode`, `formatPairingLink` and `PAIR_CODE_ALPHABET` from `@taskflow/shared` (Section 1)
+  - `MOBILE_PROTOCOL_VERSION`, `MOBILE_PROTOCOL_MIN_SUPPORTED` and `SystemInfo.mobileProtocol` (Section 1)
+- **Produces, for Section 4 to rely on:**
+  - `POST /api/mobile/pair/exchange` accepts `{ code, deviceName }`, where `code` may be in any case and contain spaces or dashes.
+  - `MobilePairCreateResponse.url` is a `taskflow://pair?...` link, and `.code` is 8 characters.
+  - `SYSTEM_INFO` replies carry `mobileProtocol: { current: 1, minSupported: 1 }`.
+  - For a mobile caller, `SDK_PENDING_REQUESTS_LIST.statuses` includes live CLI sessions owned by a task or project, whose status is `working` or `attention`.
+  - Mobile receives `SESSION_STATUS` and `SESSION_EXITED` broadcasts for those CLI sessions.
+  - `THEMES_LIST` is allowed for mobile.
+  - Each `SDK_PENDING_REQUESTS_CHANGED` payload carries `kind?: SdkPendingAttentionKind` (absent when `count` is 0), and `SDK_PENDING_REQUESTS_LIST` carries `kinds?: Record<sessionId, SdkPendingAttentionKind>`. Both are optional, so the desktop is unaffected.
+
+```ts
+// packages/shared/src/utils/pending-kind.ts
+export type SdkPendingAttentionKind = "approval" | "question" | "plan";
+// The kind of the oldest pending request (insertion order): user_input -> "question",
+// approval with requestKind "plan" -> "plan", any other approval -> "approval". Empty -> null.
+export function summarizePendingKind(requests: Iterable<SdkPendingRequest>): SdkPendingAttentionKind | null;
+```
+
+## Tasks
+
+### Task 1: Sliding token life
+
+- [ ] **Step 1: Write the tests** in `mobile-auth.test.ts`, with an injectable `now`:
+  - A token paired at `t0` and verified at `t0 + 80 d`, then at `t0 + 160 d`, then at `t0 + 240 d`, verifies each time. After each verification `expiresAt` equals that verification time + 90 d.
+  - A token left unused from `t0` is rejected at `t0 + 90 d + 1 ms`, and its record is pruned.
+  - After `flush()`, the stored file has the slid `expiresAt` for a token verified more than `LAST_SEEN_PERSIST_INTERVAL_MS` after the last persist.
+- [ ] **Step 2:** Run `bun test packages/backend/src/services/__tests__/mobile-auth.test.ts`. Expected: FAIL.
+- [ ] **Step 3: Implement.** In `verifyBearerToken`, where `lastSeenAt` is set (~line 310), also set `record.expiresAt = new Date(nowMs + MOBILE_SESSION_TTL_MS).toISOString()`. It persists on the same throttle. The response's `expiresAt` uses the new value.
+- [ ] **Step 4:** Run the tests. Expected: PASS.
+- [ ] **Step 5: Commit:** `feat(backend): mobile tokens expire 90 days after last use`.
+
+### Task 2: Typeable codes and the app link
+
+- [ ] **Step 1: Write the tests.**
+  - `createPairingCode("https://studio.tail4c21.ts.net")` returns a `code` matching `/^[0-9A-HJKMNP-TV-Z]{8}$/`, and `url === formatPairingLink(origin, code)`.
+  - `exchangeCode(" " + code.slice(0,4).toLowerCase() + "-" + code.slice(4) + " ", "iPhone")` succeeds, and a second exchange of the same code fails with `invalid-code`.
+  - The existing tests still pass: rate limit (10 per minute), 5-minute expiry, the 256-character cap.
+- [ ] **Step 2:** Run them. Expected: FAIL.
+- [ ] **Step 3: Implement.**
+  - Generate the code with `crypto.randomInt` over `PAIR_CODE_ALPHABET`, 8 characters. Regenerate if its hash is already pending.
+  - Hash `normalizePairCode(code)` on both create and exchange.
+  - Build the URL with `formatPairingLink`.
+  - The 256-character cap applies to the raw input, before normalising.
+- [ ] **Step 4:** Run them. Expected: PASS.
+- [ ] **Step 5: Commit:** `feat(backend): 8-character pairing codes and a taskflow:// pairing link`.
+
+### Task 3: Mobile allowlist and CLI status
+
+- [ ] **Step 1: Write the tests.**
+  - **Policy:**
+    - For a mobile principal, `GIT_STAGE`, `GIT_UNSTAGE`, `GIT_COMMIT`, `GIT_PUSH`, `GIT_DIFF_FILE` and `GIT_DIFF_FILE_CONTENT` are rejected with `MobilePolicyForbiddenError`.
+    - `THEMES_LIST` and `GIT_STATUS` are allowed.
+  - **`session-mobile-cli-status.test.ts`:**
+    - A live PTY session owned by task `t1` is visible to the mobile broadcast filter for `SESSION_STATUS` and `SESSION_EXITED`.
+    - A PTY master session isn't.
+    - A PTY session whose task is being removed isn't.
+    - `SDK_PENDING_REQUESTS_LIST` called by a mobile principal returns `statuses[ptyId] === "attention"` after the status route sets it, and omits idle PTY sessions.
+    - A local principal's response is unchanged.
+    - `SESSION_RESUME`, `SESSION_CLOSE` and `SDK_SESSION_PROMPT` on that PTY id are still forbidden for mobile, so `isSessionMobileEligible` is unchanged.
+- [ ] **Step 2:** Run the tests. Expected: FAIL.
+- [ ] **Step 3: Implement.**
+  - Edit the sets in `mobile-policy.ts`.
+  - In `isSessionVisibleToMobileBroadcast`, add a PTY branch: `ptyManager.has(sessionId)`, an owner that is a task or project (not master), and the owner not being removed.
+  - In the pending-list handler, merge `trayStateTracker.getSessionStatus(id)` for live PTY sessions with such owners, mobile caller only. Drop `"idle"`. Pass a `getCliStatuses(): Record<string, SessionStatus>` dependency from `index.ts`, built by `sessionLifecycle` from live PTY owners, so the handler doesn't reach into the PTY manager.
+- [ ] **Step 4:** Run the tests. Expected: PASS.
+- [ ] **Step 5: Commit:** `feat(backend): mobile reads CLI session status and themes, loses git writes`.
+
+### Task 3b: The kind of pending request
+
+The approved sidebar says "needs approval", "has a question" or "plan ready" for sessions the phone isn't subscribed to, and the global pending event carries only a count.
+
+- [ ] **Step 1: Write the tests.**
+  - `pending-kind.test.ts`: an empty list → `null`; `[user_input]` → `"question"`; `[approval requestKind "plan"]` → `"plan"`; `[approval "command", user_input]` → `"approval"` (the oldest wins).
+  - In `sdk-session-manager.test.ts`: opening a plan approval broadcasts `{ sessionId, count: 1, kind: "plan" }`; resolving it broadcasts `{ sessionId, count: 0 }` with no `kind`; `getPendingRequestKinds("mobile")` follows the same eligibility filter as `getPendingRequestCounts("mobile")`.
+- [ ] **Step 2:** Run them. Expected: FAIL.
+- [ ] **Step 3: Implement.** Add the optional fields to the two shared types. Compute `kind` with `summarizePendingKind(session.pendingRequests.values())` at each broadcast. Add `kinds` to the pending-list handler's reply.
+- [ ] **Step 4:** Run them. Expected: PASS.
+- [ ] **Step 5: Commit:** `feat(backend): pending-request broadcasts say what kind of answer is needed`.
+
+### Task 4: Mobile protocol in `SYSTEM_INFO`
+
+- [ ] **Step 1: Write the test.** In `system.test.ts`, the `SYSTEM_INFO` reply includes `mobileProtocol: { current: MOBILE_PROTOCOL_VERSION, minSupported: MOBILE_PROTOCOL_MIN_SUPPORTED }`.
+- [ ] **Step 2:** Run it. Expected: FAIL.
+- [ ] **Step 3: Implement.** Add `mobileProtocol` to `SystemHandlerDeps` and pass it from `index.ts`.
+- [ ] **Step 4:** Run it. Expected: PASS.
+- [ ] **Step 5: Commit:** `feat(backend): report the mobile protocol window in SYSTEM_INFO`.
+
+### Task 5: Settings → Mobile Access
+
+- [ ] **Step 1: Write the tests** in `MobileAccessSection.test.tsx`:
+  - With a pairing `{ code: "AB12CD34", url: "taskflow://pair?host=…&code=AB12CD34" }`, the QR is built from `url`.
+  - The text shows `AB12-CD34` and the host `studio.tail4c21.ts.net`.
+  - The helper copy reads "Scan with the Taskflow app, or type the address and code."
+  - No text mentions "web app", "browser" or "/mobile".
+- [ ] **Step 2:** Run it from the repo root on its own. Expected: FAIL.
+- [ ] **Step 3: Implement** the copy and the code and host display. Format the code as `code.slice(0, 4) + "-" + code.slice(4)`, with no new export. The device list and its "Last seen" stay as they are.
+- [ ] **Step 4: Verify.**
+  - The test passes.
+  - `bun run typecheck` and `bun run lint` pass.
+- [ ] **Step 5: Commit:** `feat(ui): mobile access shows the app link, code and host`.
+
+## Done when
+
+- Backend and UI tests pass, run one file at a time for UI.
+- The handoff notes the exact `MobilePairCreateResponse` shape and the CLI-status dependency name.
