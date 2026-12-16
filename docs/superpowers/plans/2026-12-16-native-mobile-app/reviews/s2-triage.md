@@ -11,3 +11,10 @@ Base `75001315`. Reviewer: `gpt-6.2-sol`.
 | 3 | P2 moving a waiting CLI session out of master leaves mobile with no status | Confirmed | `moveSession` sends the tracker's current status after broadcasting the destination (`broadcastCurrentCliStatus`, shared with the publication catch-up). E2E test in `auth.mobile.test.ts`. |
 
 Not raised, left as an owner question: an absolute lifetime cap from `createdAt` for the sliding token.
+
+## Round 2 (`s2-review-2.md`)
+
+| # | Finding | Verdict | Fix |
+|---|---|---|---|
+| 1 | P2 a `createId` replay returns sessions another backend instance added | Confirmed (test went red with the filter removed) | Replay returns `filterTaskSessions(current, config.instanceId)`. |
+| 2 | P2 the address in the pairing dialog is truncated, so a long host or port can't be typed | Confirmed (`truncate` on the `dd`) | The address wraps (`break-all`). |

@@ -134,7 +134,7 @@ export function registerTaskHandlers(deps: TaskHandlerDeps): void {
         if (created) return task;
         const current = await store.getTask(task.id);
         if (!current) throw new Error("The task from this request is no longer active");
-        return current;
+        return filterTaskSessions(current, config.instanceId);
     });
 
     async function createTask(payload: TaskCreatePayload): Promise<Task> {

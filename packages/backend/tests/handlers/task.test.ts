@@ -186,6 +186,30 @@ describe("task handlers", () => {
             expect(await store.listTasks()).toHaveLength(0);
         });
 
+        it("a replay hides sessions another backend instance added meanwhile", async () => {
+            const first = (await router.handle(MSG.TASK_CREATE, {
+                ...request,
+                projectId,
+            })) as Task;
+            await store.updateTask(first.id, {
+                sessions: [
+                    {
+                        id: "foreign",
+                        type: "claude",
+                        label: "other",
+                        createdAt: new Date().toISOString(),
+                        instance: "some-other-instance",
+                    },
+                ],
+            });
+            expect((await store.getTask(first.id))?.sessions).toHaveLength(1);
+            const replay = (await router.handle(MSG.TASK_CREATE, {
+                ...request,
+                projectId,
+            })) as Task;
+            expect(replay.sessions).toEqual([]);
+        });
+
         it("no createId keeps creating a task per call", async () => {
             await router.handle(MSG.TASK_CREATE, { projectId, title: "Same" });
             await router.handle(MSG.TASK_CREATE, { projectId, title: "Same" });

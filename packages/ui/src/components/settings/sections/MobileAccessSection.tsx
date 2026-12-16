@@ -458,7 +458,7 @@ export function MobileAccessSection({
 
                             <dl className="grid w-full grid-cols-[auto_1fr] items-center gap-x-3 gap-y-1 text-[12px]">
                                 <dt className="text-muted-foreground">Address</dt>
-                                <dd className="min-w-0 truncate text-right font-mono">
+                                <dd className="min-w-0 text-right font-mono break-all">
                                     {pairingHost(pairing.url) ?? "—"}
                                 </dd>
                                 <dt className="text-muted-foreground">Code</dt>
