@@ -8,7 +8,7 @@ import { TaskStore } from "../task-store";
 import { createSessionLifecycle } from "../session-lifecycle";
 import type { PtyManager } from "../pty-manager";
 import type { SettingsStore } from "../settings-store";
-import type { TrayStateTracker } from "../tray-state-tracker";
+import { TrayStateTracker } from "../tray-state-tracker";
 import type { GitService } from "../git-service";
 import { registerTaskHandlers } from "../../handlers/task";
 import { TestRouter } from "../../../tests/test-router";
@@ -87,12 +87,7 @@ test("archiving a task with a live shell session deletes the session's log", asy
         broadcast: noop,
         getPort: () => 0,
         detectedEditors: [],
-        trayStateTracker: {
-            registerSession: noop,
-            markSessionActivity: noop,
-            clearSession: noop,
-            onStatusChange: () => noop,
-        } as unknown as TrayStateTracker,
+        trayStateTracker: new TrayStateTracker(),
     });
 
     const sessionId = await lifecycle.createSession({
