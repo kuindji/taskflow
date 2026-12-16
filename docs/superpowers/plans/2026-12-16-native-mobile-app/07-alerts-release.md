@@ -56,7 +56,7 @@ export const ATTENTION_SETTLE_MS = 750;
     - The backend broadcasts `attention` **before** the pending-count change when a request opens (`sdk-session-manager.ts` ~line 1832). So this alert waits `ATTENTION_SETTLE_MS`.
     - When the timer fires, it emits only if, in `getState()`, the session still has status `attention` and no pending count, the app is in the foreground, and the detector isn't disposed. A `working` status, a pending request or an exit in between drops it. A trip to the background drops it through `backgrounded()`, which the provider calls from its `AppState` listener.
   - **A session exits.** `SESSION_EXITED` for a session the detector has an owner for.
-- **Owner index:** an explicit close removes the `SessionRef` before `SESSION_EXITED` arrives (`session-lifecycle.ts` ~line 3094), so `before` alone can't label it. The detector keeps its own `sessionId → { type, workspaceId, title }` index. Every `handle()` call adds or updates entries from `before.projects` and from the **top-level** tasks in `before.tasks` (no `parentId`), the same workspaces the sidebar shows. Sessions of subtasks never enter the index, so they never alert. An entry is removed only after its `SESSION_EXITED` is handled.
+- **Owner index:** an explicit close removes the `SessionRef` before `SESSION_EXITED` arrives (`session-lifecycle.ts` ~line 3094), so `before` alone can't label it. The detector keeps its own `sessionId → { type, workspaceId, title }` index. The index is rebuilt from `before` on every `handle()` call: `before.projects` and the **top-level** tasks in `before.tasks` (no `parentId`), the same workspaces the sidebar shows. Approval, question, plan and waiting alerts resolve their owner from this current index only, so a session the desktop moved into a subtask stops alerting. A separate `lastVisibleOwner` map remembers the last visible owner of each session, for labelling an exit after an explicit close. It's updated whenever a session is seen under a visible owner, and deleted when the session is seen under a hidden one (a subtask) or after its exit is handled. An entry is removed only after its `SESSION_EXITED` is handled.
 - **Text:**
   - "<type> in <workspace title> needs approval"
   - "… has a question"
@@ -93,6 +93,7 @@ export const ATTENTION_SETTLE_MS = 750;
   - `backgrounded()` while a waiting timer is pending → nothing is emitted, even if the app is active again when the timer would fire.
   - A project-level session uses the project name.
   - A subtask's session (its task has `parentId`): an opened approval, a working → attention change and an exit all emit nothing, while a top-level task's approval in the same batch still alerts.
+  - A session moved on the desktop from a top-level task into a subtask (a `TASK_UPDATED` for each): a later approval and its exit emit nothing.
   - `dispose()` cancels a pending settle.
 - [ ] **Step 2:** Run it. Expected: FAIL.
 - [ ] **Step 3: Implement** the detector, then `AlertProvider`:
@@ -125,7 +126,7 @@ The owner's installed Taskflow doesn't run this branch, so the checks run agains
 - **Machine A:** `TASKFLOW_CONFIG_DIR=<scratch A>`, `TASKFLOW_PORT_FILE=<scratch A>/port.json`, the real `HOME` (agent CLIs stay logged in), `TASKFLOW_DEV_PORT=18801`, Mobile Access enabled through its settings with `tailscalePort: 8443`. Its own Tailscale Serve mapping makes it the active authority for `https://<mac>.ts.net:8443`. The installed app's mapping (if any, on 443) is untouched.
 - **Machine B** (for the switcher): the same with `<scratch B>`, port 18802 and `tailscalePort: 8444`.
 - **Preflight:** from the Mac, `curl https://<mac>.ts.net:8443/` returns the Taskflow banner. After the iPhone pairs (check 1), its sidebar shows no update or incompatible notice, which proves `mobileProtocol` over the real Tailscale socket. The same for 8444.
-- The desktop side of the continuity check is the dev renderer against machine A: `VITE_BACKEND_PORT=18801 VITE_BACKEND_TOKEN=<from A's port.json> bun run dev` in `packages/ui`. Don't print the token.
+- The desktop side of the continuity check is the dev renderer against machine A: `VITE_BACKEND_PORT=18801 VITE_BACKEND_TOKEN=<from A's port.json> bun run dev -- --port 5199 --strictPort` in `packages/ui`, with machine A started with `TASKFLOW_UI_ORIGINS=http://localhost:5199`. Don't print the token. Confirm the renderer shows A's projects before the checks.
 - **Keep both sandboxes running** after the checks: the owner's camera checks (in-app scan, system Camera link) use them. Section 7 Task 4 tears them down only after the owner has done those checks, or says to: disable Mobile Access in both (which removes their Serve mappings), stop them, check that `tailscale serve status` shows only what was there before, and delete the scratch dirs.
 
 - [ ] **Step 1: Install.**

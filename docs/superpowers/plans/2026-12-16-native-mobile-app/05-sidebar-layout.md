@@ -203,7 +203,7 @@ These come from the desktop and the approved preview. Tests pin each one.
   - a "Worktree" switch
   - agent: `getInstalledSdkAgents(agents)` plus "No agent"
 
-  The flow's states drive the sheet's footer, with the PWA's copy (read it at `git show eac4827b:packages/mobile/src/components/NewTaskSheet.tsx`). `onOpened(taskId, sessionId)` expands or selects the new task, and opens the session when there is one. Closing the sheet calls `cancel()`.
+  The flow's states drive the sheet's footer. In `create-failed` the footer reads "Couldn't confirm the task was created." with "Try again" → `retryCreate()`, and the inputs lock until it settles. Otherwise use the PWA's copy (read it at `git show eac4827b:packages/mobile/src/components/NewTaskSheet.tsx`). `onOpened(taskId, sessionId)` expands or selects the new task, and opens the session when there is one. Closing the sheet calls `cancel()`.
 - [ ] **Step 4: Wire `RootNavigator` and `HomeSplit`.** `useWindowDimensions().width` through `isRegularWidth` picks the stack or the split. Sidebar width in the split: 360 pt. Rotating the iPad, or entering Split View, keeps the selection.
 - [ ] **Step 5: Verify on a simulator** (iPhone 17 Pro, then iPad Pro 13", one at a time).
   - Seed a sandbox with `dev-seed.ts` and pair it with `dev-pair.ts`, then use `agent-device`.

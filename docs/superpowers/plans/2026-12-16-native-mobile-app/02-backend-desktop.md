@@ -111,6 +111,19 @@ The approved sidebar says "needs approval", "has a question" or "plan ready" for
 - [ ] **Step 4:** Run them. Expected: PASS.
 - [ ] **Step 5: Commit:** `feat(backend): pending-request broadcasts say what kind of answer is needed`.
 
+### Task 3c: Task creation survives a lost reply
+
+`TASK_CREATE` persists the task and may start its worktree before replying, so a phone that loses the reply (a Wi-Fi handoff) and submits again creates a second task. Session launch already has `launchId` dedupe; tasks get the same.
+
+- [ ] **Step 1: Write the tests** in `handlers/task.test.ts` (create it beside the handler tests if missing):
+  - Two `TASK_CREATE` calls with the same `createId` and payload → one task in the store, one `createWorktree` call, and both replies carry the same task.
+  - The same `createId` with a different title → rejected with "This launchId was already used for a different request" (the helper's message; keep it).
+  - No `createId` → behaviour unchanged.
+- [ ] **Step 2:** Run them. Expected: FAIL.
+- [ ] **Step 3: Implement.** In the `TASK_CREATE` handler (`handlers/task.ts` ~line 113), wrap creation in a `createLaunchDedupe<Task>({ ttlMs: 10 * 60_000, maxEntries: 200 })` from `services/launch-dedupe.ts`, keyed by `createId`, fingerprinted by `JSON.stringify([projectId, parentId, title, description, worktree, initCommand])`. Same validation as `launchId` (non-empty string, the same maximum length).
+- [ ] **Step 4:** Run them. Expected: PASS.
+- [ ] **Step 5: Commit:** `feat(backend): task creation is idempotent per createId`.
+
 ### Task 4: Mobile protocol in `SYSTEM_INFO`
 
 - [ ] **Step 1: Write the test.** In `system.test.ts`, the `SYSTEM_INFO` reply includes `mobileProtocol: { current: MOBILE_PROTOCOL_VERSION, minSupported: MOBILE_PROTOCOL_MIN_SUPPORTED }`.

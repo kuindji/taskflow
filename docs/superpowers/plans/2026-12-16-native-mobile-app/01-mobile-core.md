@@ -7,7 +7,7 @@
 ## Files
 
 - **Create `packages/mobile-core/`:**
-  - `package.json` (`@taskflow/mobile-core`, `"type": "module"`, `exports: { ".": "./src/index.ts" }`, deps `@taskflow/shared`, `@taskflow/session-ui`, `zustand`)
+  - `package.json` (`@taskflow/mobile-core`, `"type": "module"`, `exports: { ".": "./src/index.ts" }`, deps `@taskflow/shared`, `@taskflow/session-ui`, `zustand`, and a `"typecheck": "tsc --noEmit"` script like the other workspaces)
   - `tsconfig.json` (extends `../../tsconfig.base.json`, `lib: ["ES2022"]`, **no DOM**, `types: ["bun"]`)
   - `src/index.ts`
 - **Move with `git mv` into `packages/mobile-core/src/`, so history follows:**
@@ -77,7 +77,7 @@ export function parseMachineAddress(input: string, opts?: { allowLoopbackHttp?: 
 export function parsePairingLink(input: string, opts?: { allowLoopbackHttp?: boolean }): { origin: string; code: string } | null; // host param goes through parseMachineAddress
 export type MobileProtocolVerdict = "ok" | "update-suggested" | "app-outdated" | "backend-outdated";
 export function checkMobileProtocol(info: SystemInfo, appVersion: number): MobileProtocolVerdict;
-export type TaskLaunchFlowState = /* the PWA's PendingFlowState, unchanged phases */;
+export type TaskLaunchFlowState = /* the PWA's PendingFlowState phases, plus { phase: "create-failed"; input: TaskLaunchInput; createId: string; error: string } */;
 export interface TaskLaunchInput { projectId: string; title: string; description: string; worktree: boolean; agentType: SdkAgentType | null }
 export interface TaskLaunchFlow {
     getState(): TaskLaunchFlowState;
@@ -86,6 +86,7 @@ export interface TaskLaunchFlow {
     useMainCheckout(): Promise<void>;    // worktree-failed -> disabling-worktree -> main-checkout-ready
     startInMainCheckout(): Promise<void>; // explicit tap only
     retryLaunch(): Promise<void>;         // reuses the failed state's launchId
+    retryCreate(): Promise<void>;         // create-failed only: resends TASK_CREATE with the same createId
     cancel(): void;                       // bumps the run id; late results are dropped
 }
 export function createTaskLaunchFlow(deps: {
@@ -214,6 +215,7 @@ export { getInstalledSdkAgents, fetchAgentModels, buildComposerConfigOptions } f
   - With a pending worktree, the state is `waiting-worktree` until an update reports it ready, then `launching-session`, then `onOpened(taskId, sessionId)`.
   - A failed worktree → `worktree-failed`. Then `useMainCheckout()` sends `TASK_DISABLE_FAILED_WORKTREE` → `main-checkout-ready`, and **no** session launches until `startInMainCheckout()`.
   - A failed launch → `session-launch-failed` with a `launchId`. `retryLaunch()` sends `SESSION_CREATE` with the **same** `launchId`.
+  - **Lost create reply:** `start()` sends `TASK_CREATE` with a `createId` (`newLaunchId()`). If the request rejects (connection lost), the state is `create-failed` and keeps that `createId`; `retryCreate()` sends `TASK_CREATE` again with the **same** `createId` and the same input. Editing the input and calling `start()` again uses a new `createId`. Add the optional `createId?: string` to `TaskCreatePayload` in `@taskflow/shared`; the backend honours it from Section 2 Task 3c.
   - On reconnect while waiting, the flow refetches `TASK_LIST` and re-evaluates the task.
   - `cancel()` drops late replies; the state stays `idle`.
   - `agentType: null` opens the task without a session.
@@ -236,7 +238,7 @@ export { getInstalledSdkAgents, fetchAgentModels, buildComposerConfigOptions } f
 - [ ] **Step 3: Delete the PWA surface.** Remove the files and wiring listed in **Files**: the remaining PWA package, `mobile-static.ts` and its call sites, `config.mobileDir`, the `TASKFLOW_MOBILE_DIR` env, the `build:mobile` script hops, the `extraResources` entry and the oxlint globs.
 - [ ] **Step 4: Verify.**
   - `bun test packages/backend` passes. Timing-sensitive watcher tests may flake under load; rerun them alone.
-  - `bun test packages/mobile-core` passes.
+  - `bun test packages/mobile-core` passes, and `bun run --cwd packages/mobile-core typecheck` passes.
   - `bun run typecheck`, `bun run lint` and `bun run build` all pass.
   - Run `MobileAccessSection.test.tsx` from the repo root on its own; it passes with `origin` shown.
   - `grep -rn "build:mobile\|mobileDir\|mobile-static\|TASKFLOW_MOBILE_DIR" --include=*.ts --include=*.tsx --include=*.json . | grep -v node_modules | grep -v docs/` prints nothing.

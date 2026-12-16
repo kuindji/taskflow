@@ -140,6 +140,7 @@ export const UNREACHABLE_AFTER_MS = 8_000; // "reconnecting" this long becomes "
   - **Try again keeps everything:** from `unreachable`, `retry()` doesn't call `resetStores`, `detach` or `createClient`; when the fake client reconnects, the gated `onReconnect` handlers run once, and the state returns to `connected` with the same `backendId`.
   - **Gated transport (M08):** after a reconnect whose `SYSTEM_INFO` is now incompatible, `scope.transport.sendRequest` rejects, `onReconnect` handlers registered on it are never called, and the state is `incompatible`. After a compatible reconnect, the handlers run once, after the handshake.
   - `init()` with a `lastUsedId` that names no saved machine → connects to the first saved machine, or `no-machines`.
+  - Cold start on an incompatible A (its `SYSTEM_INFO` has no `mobileProtocol`) → `incompatible`; then `switchTo(b)` with a compatible B → `connected` to B.
   - `pair()`:
     - It normalises the code, saves the machine with the `label` from `SYSTEM_INFO.hostname` after the first connect, falling back to the MagicDNS first label, and connects.
     - Two calls with the same QR values while a deferred exchange is pending → one exchange request; both resolve `{ ok: true }`.
@@ -188,6 +189,7 @@ export const UNREACHABLE_AFTER_MS = 8_000; // "reconnecting" this long becomes "
   - **`IncompatibleScreen`:**
     - `app-outdated`: "This app is older than <label> supports. Install the latest build from the Mac."
     - `backend-outdated`: "<label> needs a Taskflow update before this app can use it."
+    - Both offer "Switch machine" (opens `MachinesScreen`), so a cold start on an incompatible machine doesn't strand the others.
   - **`UnreachableNotice`:** "Can't reach <label>. Check that Tailscale is connected on this iPhone and that <label> is awake.", with "Try again" → `controller.retry()`.
   - **Deep links:** `Linking.getInitialURL()` and `Linking.addEventListener("url")` route `taskflow://pair?...` to `PairScreen` with the values filled in. Exchange starts after one tap on "Pair <host>", never by itself: a link can come from anywhere.
 - [ ] **Step 2: Verify on a simulator.** Use `agent-device` for taps, typing and the deep link. Check that:
