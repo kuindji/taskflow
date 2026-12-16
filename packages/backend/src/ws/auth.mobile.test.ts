@@ -328,6 +328,7 @@ async function createHarness(opts?: {
         getLiveOrStartingOwner: (id) => lifecycle.getLiveOrStartingOwner(id),
         isMobileSessionActive: (id) => mobileAuth.isSessionActive(id),
         isSessionMobileEligible: (id) => lifecycle.isSessionMobileEligible(id),
+        loadTranscript: (id, ctx, build) => lifecycle.loadSdkTranscript(id, ctx, build),
         drivers: [driver],
         coalesceWindowMs: 5,
     });
@@ -1047,6 +1048,10 @@ describe("Mobile auth, authority checks, static hosting, and principal allowlist
             );
             await expectRejects(
                 mobile.request(MSG.SESSION_CLOSE, { sessionId: forbiddenId }),
+                /not accessible from mobile/i,
+            );
+            await expectRejects(
+                mobile.request(MSG.SDK_SESSION_TRANSCRIPT, { sessionId: forbiddenId }),
                 /not accessible from mobile/i,
             );
         }

@@ -309,6 +309,17 @@ export interface SdkSessionResyncEvent {
     sessionIds: string[];
 }
 
+/** `SdkSessionSnapshot.generation` of a read-only transcript; never a live generation. */
+export const SDK_TRANSCRIPT_GENERATION = "transcript";
+
+export interface SdkSessionTranscriptPayload {
+    sessionId: string;
+}
+
+export interface SdkSessionTranscriptResponse {
+    snapshot: SdkSessionSnapshot;
+}
+
 export interface SdkSessionHistoryPagePayload {
     sessionId: string;
     cursor: string;

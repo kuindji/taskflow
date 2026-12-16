@@ -61,8 +61,8 @@ import { writeFileAtomic } from "./write-file-atomic";
 import { normalizeOwner, ownerIdOf, ownerKey, sameOwner } from "./session-owner";
 import { buildShellPath } from "./shell-path";
 import type { ClientContext } from "../ws/router";
-import type { SdkSessionManager } from "./sdk/sdk-session-manager";
-import type { SdkDriverHandle, SdkResumedProposedPlan } from "./sdk/types";
+import { SdkSessionLiveError, type SdkSessionManager } from "./sdk/sdk-session-manager";
+import type { SdkDriverHandle, SdkResumedProposedPlan, SdkTranscriptSource } from "./sdk/types";
 
 type SessionOwner = SessionOwnerRef;
 
@@ -2538,6 +2538,46 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
         return isOwnerActiveForMobile(found.owner);
     }
 
+    /** See `SdkTranscriptLoader`. Runs inside `sessionQueue` for the whole read. */
+    function loadSdkTranscript<T>(
+        sessionId: string,
+        callerCtx: ClientContext | undefined,
+        build: (source: SdkTranscriptSource) => Promise<T>,
+    ): Promise<T> {
+        return sessionQueue.run(sessionId, async () => {
+            const found = await findSession(sessionId);
+            if (!found || found.session.mode !== "sdk" || !supportsSdkMode(found.session.type)) {
+                throw new Error(`SDK session not found: ${sessionId}`);
+            }
+            if (publishedLiveGenerations.has(sessionId)) {
+                throw new SdkSessionLiveError(sessionId);
+            }
+            const { owner } = found;
+            const mobile = callerCtx?.principal === "mobile";
+            const assertMobileAccess = async (): Promise<void> => {
+                if (!isMobilePairingActive(callerCtx?.mobileSessionId)) {
+                    throw new Error("Mobile session has been revoked");
+                }
+                if (isOwnerRemoving(ownerKey(owner)) || !(await isOwnerActiveForMobile(owner))) {
+                    throw new Error("Session is not accessible from mobile");
+                }
+                if (!isMobilePairingActive(callerCtx?.mobileSessionId)) {
+                    throw new Error("Mobile session has been revoked");
+                }
+            };
+            if (mobile) await assertMobileAccess();
+            const ownerId = ownerIdOf(owner);
+            const log = await taskStore.statSdkSessionLog(ownerId, sessionId);
+            const result = await build({
+                agentType: found.session.type,
+                version: `${ownerId}:${log?.size ?? 0}:${log?.mtimeMs ?? 0}`,
+                readRecords: () => taskStore.readSdkSessionEvents(ownerId, sessionId),
+            });
+            if (mobile) await assertMobileAccess();
+            return result;
+        });
+    }
+
     function isSessionVisibleToMobileBroadcast(sessionId: string): boolean {
         if (exitingMobileEligibleSessionIds.has(sessionId)) return true;
         if (!publishedLiveGenerations.has(sessionId)) return false;
@@ -3279,6 +3319,7 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
         getLiveOrStartingOwner,
         isSdkSession,
         isSessionMobileEligible,
+        loadSdkTranscript,
         isSessionVisibleToMobileBroadcast,
         unresolvedStartupTeardownCount: () => failedStartupTeardowns.size,
         recheckUnresolvedStartupTeardowns,

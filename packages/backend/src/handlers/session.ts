@@ -7,6 +7,7 @@ import type {
     SdkSessionRespondRequestPayload,
     SdkSessionSetConfigPayload,
     SdkSessionSubscribePayload,
+    SdkSessionTranscriptPayload,
     SdkSessionUnsubscribePayload,
     SessionClosePayload,
     SessionCreatePayload,
@@ -214,6 +215,11 @@ export function registerSessionHandlers(deps: SessionHandlerDeps): void {
         const { sessionId } = payload as SdkSessionUnsubscribePayload;
         requireSdkManager().unsubscribe(ctx.clientId, sessionId);
         return { success: true };
+    });
+
+    router.register(MSG.SDK_SESSION_TRANSCRIPT, async (payload, ctx) => {
+        const { sessionId } = payload as SdkSessionTranscriptPayload;
+        return requireSdkManager().getTranscript(sessionId, ctx);
     });
 
     router.register(MSG.SDK_SESSION_HISTORY_PAGE, async (payload, ctx) => {

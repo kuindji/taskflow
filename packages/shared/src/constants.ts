@@ -123,6 +123,8 @@ export const MSG = {
     SDK_SESSION_UNSUBSCRIBE: "sdk-session:unsubscribe",
     SDK_SESSION_RESYNC: "sdk-session:resync",
     SDK_SESSION_HISTORY_PAGE: "sdk-session:history-page",
+    /** Read-only persisted transcript of a non-live (interrupted) SDK session. */
+    SDK_SESSION_TRANSCRIPT: "sdk-session:transcript",
     SDK_SESSION_PROMPT: "sdk-session:prompt",
     SDK_SESSION_INTERRUPT: "sdk-session:interrupt",
     SDK_SESSION_RESPOND_REQUEST: "sdk-session:respond-request",

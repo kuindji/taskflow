@@ -295,6 +295,8 @@ async function main() {
             isMobileSessionActive: (mobileSessionId) => mobileAuth.isSessionActive(mobileSessionId),
             isSessionMobileEligible: (sessionId) =>
                 sessionLifecycle.isSessionMobileEligible(sessionId),
+            loadTranscript: (sessionId, callerCtx, build) =>
+                sessionLifecycle.loadSdkTranscript(sessionId, callerCtx, build),
             drivers: [
                 new ClaudeSdkDriver(),
                 new CodexAppServerDriver(),

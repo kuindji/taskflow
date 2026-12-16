@@ -177,6 +177,7 @@ export async function createSdkSessionHarness(prefix: string) {
         getLiveOrStartingOwner: (id) => lifecycle.getLiveOrStartingOwner(id),
         isMobileSessionActive: (id) => activeMobileSessions.has(id),
         isSessionMobileEligible: (id) => lifecycle.isSessionMobileEligible(id),
+        loadTranscript: (id, ctx, build) => lifecycle.loadSdkTranscript(id, ctx, build),
         drivers: [driver],
         coalesceWindowMs: 10,
     });

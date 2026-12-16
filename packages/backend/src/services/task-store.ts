@@ -970,6 +970,20 @@ export class TaskStore {
         });
     }
 
+    /** Size and mtime of a session's `.sdk.jsonl`, or null when it does not exist. */
+    async statSdkSessionLog(
+        ownerId: string,
+        sessionId: string,
+    ): Promise<{ size: number; mtimeMs: number } | null> {
+        try {
+            const info = await stat(this.sdkSessionLogPath(ownerId, sessionId));
+            return { size: info.size, mtimeMs: info.mtimeMs };
+        } catch (error) {
+            if (isMissingFileError(error)) return null;
+            throw error;
+        }
+    }
+
     async readSdkSessionEvents(ownerId: string, sessionId: string): Promise<string[]> {
         const logPath = this.sdkSessionLogPath(ownerId, sessionId);
         let raw: string;

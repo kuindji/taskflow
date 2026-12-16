@@ -7,6 +7,7 @@ import type {
     SdkStreamEvent,
     SdkUsageTotals,
 } from "@taskflow/shared";
+import type { ClientContext } from "../../ws/router";
 
 export type SdkResumedProposedPlan =
     | {
@@ -120,3 +121,22 @@ export interface SdkSessionDriver {
     hasPendingSignals?(): boolean;
     start(ctx: SdkDriverStartContext, callbacks: SdkDriverCallbacks): Promise<SdkDriverHandle>;
 }
+
+/** A non-live SDK session's persisted transcript, handed to a transcript read. */
+export interface SdkTranscriptSource {
+    agentType: SdkAgentType;
+    /** Changes whenever the persisted log does (owner, size, mtime). */
+    version: string;
+    readRecords: () => Promise<string[]>;
+}
+
+/**
+ * Resolves and authorizes a non-live SDK session and runs `build` over its persisted
+ * transcript, serialized with that session's appends, moves, close, and resume commit.
+ * Throws `SdkSessionLiveError` when the session is published live.
+ */
+export type SdkTranscriptLoader = <T>(
+    sessionId: string,
+    callerCtx: ClientContext | undefined,
+    build: (source: SdkTranscriptSource) => Promise<T>,
+) => Promise<T>;

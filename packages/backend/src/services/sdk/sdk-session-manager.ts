@@ -1,6 +1,7 @@
 import { randomBytes, randomUUID, timingSafeEqual } from "crypto";
 import {
     MSG,
+    SDK_TRANSCRIPT_GENERATION,
     type SdkAgentType,
     type SdkFileSearchMatch,
     type SdkItemDeltaField,
@@ -13,6 +14,7 @@ import {
     type SdkSessionSetConfigPayload,
     type SdkSessionSnapshot,
     type SdkSessionSubscribeResponse,
+    type SdkSessionTranscriptResponse,
     type SdkStreamEnvelope,
     type SdkStreamEvent,
     type SdkTurnItem,
@@ -31,7 +33,12 @@ import { ownerIdOf } from "../session-owner";
 import { createProcessStopper, type StopCallOptions, type StopProcess } from "../process-stopper";
 import { MAX_DELTA_CHUNK_BYTES, splitUtf8Chunks, TextDeltaCoalescer } from "./delta-coalescer";
 import { parseStructuredSearchOutputText } from "./acp-protocol";
-import type { SdkDriverHandle, SdkSessionDriver } from "./types";
+import type {
+    SdkDriverHandle,
+    SdkSessionDriver,
+    SdkTranscriptLoader,
+    SdkTranscriptSource,
+} from "./types";
 
 export const SDK_MAX_FIELD_BYTES = 64 * 1024;
 export const SDK_MAX_LIVE_EVENT_BYTES = 256 * 1024;
@@ -40,6 +47,11 @@ export const SDK_DEFAULT_ITEM_DETAIL_LIMIT = 128 * 1024;
 export const SDK_MAX_RING_EVENTS = 128;
 export const SDK_MAX_RING_BYTES = 512 * 1024;
 const PERSIST_DELTA_CHECKPOINT_BYTES = 4096;
+/** Room left in a 1 MiB snapshot/page for the WS response envelope around it. */
+const SDK_FRAME_ENVELOPE_RESERVE_BYTES = 4096;
+const SDK_DEFAULT_HISTORY_PAGE_BYTES = 512 * 1024;
+const SDK_TRANSCRIPT_CACHE_MAX_ENTRIES = 2;
+const SDK_TRANSCRIPT_CACHE_TTL_MS = 30_000;
 const SDK_MAX_PERSIST_RECORD_BYTES = 4 * 1024 * 1024;
 // Budget driver teardown + process-stopper escalation (1.5s + 1.5s + 0.5s = 3.5s)
 // strictly inside Electron's 5s graceful quit deadline so writes still drain cleanly.
@@ -66,13 +78,10 @@ interface PendingPersistDelta {
     bytes: number;
 }
 
-interface LiveSdkSession {
+/** Transcript state rebuilt from events; shared by live sessions and read-only transcripts. */
+interface SdkSessionState {
     sessionId: string;
     agentType: SdkAgentType;
-    generation: string;
-    handle: SdkDriverHandle;
-    coalescer: TextDeltaCoalescer;
-    lastSequence: number;
     status: SdkSessionRuntimeStatus;
     activeTurnId: string | null;
     turns: SdkTurnSummary[];
@@ -82,12 +91,19 @@ interface LiveSdkSession {
     fileSearchAwaitingAppendNewline: Set<string>;
     unpersistedDeltas: Map<string, PendingPersistDelta>;
     pendingRequests: Map<string, SdkPendingRequest>;
-    ring: RingEntry[];
-    ringBytes: number;
-    subscribers: Map<string, SubscriberEntry>;
     usage?: SdkUsageTotals;
     config?: SdkSessionConfig;
     error?: string;
+}
+
+interface LiveSdkSession extends SdkSessionState {
+    generation: string;
+    handle: SdkDriverHandle;
+    coalescer: TextDeltaCoalescer;
+    lastSequence: number;
+    ring: RingEntry[];
+    ringBytes: number;
+    subscribers: Map<string, SubscriberEntry>;
     childPid?: number;
     childStartedAt?: string;
     published: boolean;
@@ -106,6 +122,8 @@ export interface SdkSessionManagerDeps {
     isMobileSessionActive?: (mobileSessionId: string) => boolean;
     isSessionMobileEligible?: (sessionId: string) => Promise<boolean>;
     isSessionMobileEligibleSync?: (sessionId: string) => boolean;
+    /** Reads a non-live session's persisted transcript (see `SdkTranscriptLoader`). */
+    loadTranscript?: SdkTranscriptLoader;
     stopProcess?: StopProcess;
     coalesceWindowMs?: number;
     stopTimeoutMs?: number;
@@ -118,6 +136,30 @@ interface PersistedSdkRecord {
     timestamp: string;
     event: SdkStreamEvent;
     replaceFileSearchOutput?: boolean;
+}
+
+function createSessionState(sessionId: string, agentType: SdkAgentType): SdkSessionState {
+    return {
+        sessionId,
+        agentType,
+        status: "idle",
+        activeTurnId: null,
+        turns: [],
+        items: [],
+        itemsById: new Map(),
+        fileSearchFullOutputByItemId: new Map(),
+        fileSearchAwaitingAppendNewline: new Set(),
+        unpersistedDeltas: new Map(),
+        pendingRequests: new Map(),
+    };
+}
+
+/** Thrown when a transcript read finds the session live; clients must subscribe instead. */
+export class SdkSessionLiveError extends Error {
+    constructor(sessionId: string) {
+        super(`SDK session is live: ${sessionId}`);
+        this.name = "SdkSessionLiveError";
+    }
 }
 
 function jsonByteLength(value: unknown): number {
@@ -769,6 +811,59 @@ function tokensMatch(a: string, b: string): boolean {
     return bufA.length === bufB.length && timingSafeEqual(bufA, bufB);
 }
 
+/** Older items ending before `endIdx`, newest-first filled up to `budget` bytes. */
+function buildHistoryPage(
+    state: SdkSessionState,
+    endIdx: number,
+    budget: number,
+): SdkSessionHistoryPageResponse {
+    const end = Math.min(state.items.length, endIdx);
+    const pageReversed: SdkTurnItem[] = [];
+    let usedBytes = 0;
+    let startIdx = end;
+    for (let i = end - 1; i >= 0; i -= 1) {
+        const budgeted = fitItemToBudget(state.items[i], Math.min(SDK_MAX_LIVE_EVENT_BYTES, budget));
+        const itemBytes = jsonByteLength(budgeted) + 1;
+        if (usedBytes + itemBytes > budget && pageReversed.length > 0) {
+            break;
+        }
+        pageReversed.push(budgeted);
+        usedBytes += itemBytes;
+        startIdx = i;
+    }
+    pageReversed.reverse();
+    const hasMore = startIdx > 0;
+    return {
+        items: pageReversed,
+        nextCursor: hasMore ? String(startIdx) : null,
+        hasMore,
+    };
+}
+
+/** One bounded byte chunk of an item's full field value. */
+function readItemDetail(
+    state: SdkSessionState,
+    itemId: string,
+    field: SdkItemDeltaField,
+    offset: number,
+    limit: number,
+): SdkSessionItemDetailResponse {
+    const item = state.itemsById.get(itemId);
+    if (!item) {
+        throw new Error(`SDK item not found: ${itemId}`);
+    }
+    const value =
+        item.kind === "file_search" && field === "output"
+            ? (state.fileSearchFullOutputByItemId.get(item.id) ?? getItemFieldValue(item, field))
+            : getItemFieldValue(item, field);
+    if (value === undefined) {
+        throw new Error(`Field "${field}" is not available on item kind "${item.kind}"`);
+    }
+    const safeLimit = Math.max(1, Math.min(limit, SDK_DEFAULT_ITEM_DETAIL_LIMIT));
+    const safeOffset = Number.isInteger(offset) && offset >= 0 ? offset : 0;
+    return sliceUtf8ByBytes(Buffer.from(value, "utf-8"), safeOffset, safeLimit);
+}
+
 export class SdkSessionManager {
     private readonly deps: SdkSessionManagerDeps;
     private readonly stopProcess: StopProcess;
@@ -786,6 +881,10 @@ export class SdkSessionManager {
     private readonly pendingFallbackDiscoveryBarriers = new Set<Promise<void>>();
     private readonly pendingFallbackForceEscalationBarriers = new Set<Promise<void>>();
     private readonly pendingFallbackSignalBarriers = new Set<Promise<void>>();
+    private readonly transcriptCache = new Map<
+        string,
+        { version: string; state: SdkSessionState; expiresAt: number }
+    >();
 
     constructor(deps: SdkSessionManagerDeps) {
         this.deps = deps;
@@ -984,8 +1083,7 @@ export class SdkSessionManager {
     } {
         const generation = params.generation ?? randomUUID();
         const session: LiveSdkSession = {
-            sessionId: params.sessionId,
-            agentType: params.agentType,
+            ...createSessionState(params.sessionId, params.agentType),
             generation,
             handle: params.handle,
             coalescer: new TextDeltaCoalescer(
@@ -1001,15 +1099,6 @@ export class SdkSessionManager {
                 { windowMs: this.deps.coalesceWindowMs },
             ),
             lastSequence: 0,
-            status: "idle",
-            activeTurnId: null,
-            turns: [],
-            items: [],
-            itemsById: new Map(),
-            fileSearchFullOutputByItemId: new Map(),
-            fileSearchAwaitingAppendNewline: new Set(),
-            unpersistedDeltas: new Map(),
-            pendingRequests: new Map(),
             ring: [],
             ringBytes: 0,
             subscribers: new Map(),
@@ -1045,6 +1134,7 @@ export class SdkSessionManager {
         };
 
         this.liveSessions.set(params.sessionId, session);
+        this.transcriptCache.delete(params.sessionId);
         this.startingSessionIds.delete(params.sessionId);
         if (!params.requirePublish) {
             persistInterruptedTurns();
@@ -1064,7 +1154,7 @@ export class SdkSessionManager {
         };
     }
 
-    private hydrateFromPersistedLines(session: LiveSdkSession, lines: string[]): string[] {
+    private hydrateFromPersistedLines(session: SdkSessionState, lines: string[]): string[] {
         const appendedFileSearchIds = new Set<string>();
         for (const line of lines) {
             try {
@@ -1275,7 +1365,7 @@ export class SdkSessionManager {
      * overwriting its kind, command, toolName, or turn metadata.
      */
     private normalizeUpsertEvent(
-        session: LiveSdkSession,
+        session: SdkSessionState,
         event: SdkStreamEvent,
     ): SdkStreamEvent | null {
         if (
@@ -1320,7 +1410,7 @@ export class SdkSessionManager {
     }
 
     private applyDeltaToState(
-        session: LiveSdkSession,
+        session: SdkSessionState,
         event: Extract<SdkStreamEvent, { type: "item.delta" }>,
         timestamp: string,
         replaceFileSearchOutput = false,
@@ -1366,7 +1456,7 @@ export class SdkSessionManager {
     }
 
     private applyEventToState(
-        session: LiveSdkSession,
+        session: SdkSessionState,
         event: SdkStreamEvent,
         timestamp: string,
         replaying: boolean,
@@ -1926,7 +2016,7 @@ export class SdkSessionManager {
 
             return {
                 kind: "snapshot",
-                snapshot: this.buildSnapshot(session),
+                snapshot: this.buildSnapshot(session, session),
             };
         } catch (error) {
             session.subscribers.delete(clientId);
@@ -1944,7 +2034,10 @@ export class SdkSessionManager {
         }
     }
 
-    private buildSnapshot(session: LiveSdkSession): SdkSessionSnapshot {
+    private buildSnapshot(
+        session: SdkSessionState,
+        cursor: { generation: string; lastSequence: number },
+    ): SdkSessionSnapshot {
         // Cap pendingRequests and turns metadata so the full serialized snapshot
         // always stays strictly within SDK_MAX_SNAPSHOT_BYTES (1 MiB).
         const maxPendingBudget = Math.floor(SDK_MAX_SNAPSHOT_BYTES / 4);
@@ -1989,8 +2082,8 @@ export class SdkSessionManager {
             : undefined;
         const baseSnapshot: SdkSessionSnapshot = {
             sessionId: session.sessionId,
-            generation: session.generation,
-            lastSequence: session.lastSequence,
+            generation: cursor.generation,
+            lastSequence: cursor.lastSequence,
             status: session.status,
             activeTurnId: session.activeTurnId,
             turns: turnsReversed,
@@ -2004,7 +2097,10 @@ export class SdkSessionManager {
         };
 
         const baseBytes = jsonByteLength(baseSnapshot);
-        const remainingBudget = Math.max(1024, SDK_MAX_SNAPSHOT_BYTES - baseBytes - 32);
+        const remainingBudget = Math.max(
+            1024,
+            SDK_MAX_SNAPSHOT_BYTES - baseBytes - SDK_FRAME_ENVELOPE_RESERVE_BYTES,
+        );
 
         const includedReversed: SdkTurnItem[] = [];
         let usedBytes = 0;
@@ -2047,51 +2143,38 @@ export class SdkSessionManager {
         return snapshot;
     }
 
+    /** Read-only snapshot of a non-live session's persisted transcript. */
+    async getTranscript(
+        sessionId: string,
+        callerCtx?: ClientContext,
+    ): Promise<SdkSessionTranscriptResponse> {
+        const snapshot = await this.readTranscript(sessionId, callerCtx, (state) =>
+            this.buildSnapshot(state, { generation: SDK_TRANSCRIPT_GENERATION, lastSequence: 0 }),
+        );
+        return { snapshot };
+    }
+
     async getHistoryPage(
         sessionId: string,
         cursor: string,
-        limitBytes = 512 * 1024,
+        limitBytes?: number,
         callerCtx?: ClientContext,
     ): Promise<SdkSessionHistoryPageResponse> {
-        const session = this.liveSessions.get(sessionId);
-        if (!session || !session.published) {
-            throw new Error(`SDK session not found: ${sessionId}`);
+        if (typeof cursor !== "string" || !/^\d+$/.test(cursor)) {
+            throw new Error(`Invalid history cursor: ${String(cursor)}`);
         }
-        await this.assertMobileReadEligible(sessionId, callerCtx);
-
-        if (!/^\d+$/.test(cursor)) {
-            throw new Error(`Invalid history cursor: ${cursor}`);
-        }
-        const endIdx = Math.min(session.items.length, Number.parseInt(cursor, 10));
-        const budget = Math.min(Math.max(1024, limitBytes), SDK_MAX_SNAPSHOT_BYTES);
-
-        const pageReversed: SdkTurnItem[] = [];
-        let usedBytes = 0;
-        let startIdx = endIdx;
-
-        for (let i = endIdx - 1; i >= 0; i -= 1) {
-            const budgeted = fitItemToBudget(
-                session.items[i],
-                Math.min(SDK_MAX_LIVE_EVENT_BYTES, budget),
-            );
-            const itemBytes = Buffer.byteLength(JSON.stringify(budgeted), "utf-8") + 1;
-            if (usedBytes + itemBytes > budget && pageReversed.length > 0) {
-                break;
-            }
-            pageReversed.push(budgeted);
-            usedBytes += itemBytes;
-            startIdx = i;
-        }
-
-        await this.assertMobileReadEligible(sessionId, callerCtx);
-
-        pageReversed.reverse();
-        const hasMore = startIdx > 0;
-        return {
-            items: pageReversed,
-            nextCursor: hasMore ? String(startIdx) : null,
-            hasMore,
-        };
+        const requested =
+            typeof limitBytes === "number" && Number.isFinite(limitBytes) && limitBytes > 0
+                ? limitBytes
+                : SDK_DEFAULT_HISTORY_PAGE_BYTES;
+        const budget = Math.min(
+            Math.max(1024, requested),
+            SDK_MAX_SNAPSHOT_BYTES - SDK_FRAME_ENVELOPE_RESERVE_BYTES,
+        );
+        const endIdx = Number.parseInt(cursor, 10);
+        return this.readLiveOrTranscript(sessionId, callerCtx, (state) =>
+            buildHistoryPage(state, endIdx, budget),
+        );
     }
 
     async getItemDetail(
@@ -2102,31 +2185,91 @@ export class SdkSessionManager {
         limit = SDK_DEFAULT_ITEM_DETAIL_LIMIT,
         callerCtx?: ClientContext,
     ): Promise<SdkSessionItemDetailResponse> {
+        return this.readLiveOrTranscript(sessionId, callerCtx, (state) =>
+            readItemDetail(state, itemId, field, offset, limit),
+        );
+    }
+
+    /**
+     * Runs a read against the published live session, or against the persisted transcript
+     * when the session is not live. A session that goes live while its transcript is being
+     * loaded (resume publication) is read live instead.
+     */
+    private async readLiveOrTranscript<T>(
+        sessionId: string,
+        callerCtx: ClientContext | undefined,
+        read: (state: SdkSessionState) => T,
+    ): Promise<T> {
+        const readLive = async (session: LiveSdkSession): Promise<T> => {
+            await this.assertMobileReadEligible(sessionId, callerCtx);
+            const result = read(session);
+            await this.assertMobileReadEligible(sessionId, callerCtx);
+            return result;
+        };
+        const live = this.publishedLiveSession(sessionId);
+        if (live) return readLive(live);
+        try {
+            return await this.readTranscript(sessionId, callerCtx, read);
+        } catch (error) {
+            const nowLive = error instanceof SdkSessionLiveError && this.publishedLiveSession(sessionId);
+            if (nowLive) return readLive(nowLive);
+            throw error;
+        }
+    }
+
+    private publishedLiveSession(sessionId: string): LiveSdkSession | undefined {
         const session = this.liveSessions.get(sessionId);
-        if (!session || !session.published) {
+        return session?.published ? session : undefined;
+    }
+
+    private async readTranscript<T>(
+        sessionId: string,
+        callerCtx: ClientContext | undefined,
+        read: (state: SdkSessionState) => T,
+    ): Promise<T> {
+        const load = this.deps.loadTranscript;
+        if (!load) {
             throw new Error(`SDK session not found: ${sessionId}`);
         }
-        await this.assertMobileReadEligible(sessionId, callerCtx);
+        return load(sessionId, callerCtx, async (source) =>
+            read(await this.hydrateTranscript(sessionId, source)),
+        );
+    }
 
-        const item = session.itemsById.get(itemId);
-        if (!item) {
-            throw new Error(`SDK item not found: ${itemId}`);
+    private async hydrateTranscript(
+        sessionId: string,
+        source: SdkTranscriptSource,
+    ): Promise<SdkSessionState> {
+        const now = Date.now();
+        for (const [key, entry] of [...this.transcriptCache.entries()]) {
+            if (entry.expiresAt <= now) this.transcriptCache.delete(key);
         }
-        const value =
-            item.kind === "file_search" && field === "output"
-                ? (session.fileSearchFullOutputByItemId.get(item.id) ??
-                  getItemFieldValue(item, field))
-                : getItemFieldValue(item, field);
-        if (value === undefined) {
-            throw new Error(`Field "${field}" is not available on item kind "${item.kind}"`);
+        const cached = this.transcriptCache.get(sessionId);
+        if (cached && cached.version === source.version) {
+            return cached.state;
         }
-
-        const safeLimit = Math.max(1, Math.min(limit, SDK_DEFAULT_ITEM_DETAIL_LIMIT));
-        const safeOffset = Number.isInteger(offset) && offset >= 0 ? offset : 0;
-        const result = sliceUtf8ByBytes(Buffer.from(value, "utf-8"), safeOffset, safeLimit);
-
-        await this.assertMobileReadEligible(sessionId, callerCtx);
-        return result;
+        const state = createSessionState(sessionId, source.agentType);
+        this.hydrateFromPersistedLines(state, await source.readRecords());
+        // Nothing runs while the session is not live. Hydration keeps unresolved Claude
+        // commands running for resume to reconcile; the read-only view shows them as stopped
+        // so their retained output can be opened.
+        for (const item of state.items) {
+            if ("status" in item && item.status === "running") {
+                item.status = "failed";
+            }
+        }
+        this.transcriptCache.delete(sessionId);
+        this.transcriptCache.set(sessionId, {
+            version: source.version,
+            state,
+            expiresAt: now + SDK_TRANSCRIPT_CACHE_TTL_MS,
+        });
+        while (this.transcriptCache.size > SDK_TRANSCRIPT_CACHE_MAX_ENTRIES) {
+            const oldest = this.transcriptCache.keys().next().value;
+            if (oldest === undefined) break;
+            this.transcriptCache.delete(oldest);
+        }
+        return state;
     }
 
     getPendingRequestCounts(principal: WsPrincipal = "local"): Record<string, number> {
