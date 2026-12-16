@@ -29,13 +29,17 @@
 ```ts
 // lib/alert-detector.ts
 export type AlertKind = "approval" | "question" | "plan" | "waiting" | "exited";
-export interface MobileAlert { id: string; kind: AlertKind; sessionId: string; workspaceId: string; text: string }
+export interface MobileAlert {
+    id: string; kind: AlertKind; sessionId: string; workspaceId: string; text: string;
+    target: "session" | "workspace";                         // exited alerts open the workspace; the session is gone
+}
 export interface AlertDetector {
     handle(event: WsEvent, before: MobileStoreState): void; // call before applyEvent
-    dispose(): void;                                         // cancels pending settle timers
+    dispose(): void;                                         // cancels pending settle timers; later handle() calls do nothing
 }
 export function createAlertDetector(deps: {
     emit: (alert: MobileAlert) => void;
+    getState: () => MobileStoreState;                        // current store, for revalidating a delayed alert
     isForeground: () => boolean;
     isOnScreen: (sessionId: string) => boolean;
     schedule: (run: () => void, delayMs: number) => () => void;
@@ -47,10 +51,12 @@ export const ATTENTION_SETTLE_MS = 750;
 ## Rules
 
 - **What raises an alert:**
-  - **A pending request opens.** `SDK_PENDING_REQUESTS_CHANGED` with a `count` higher than the one in `before`. The kind comes from the event's `kind`.
+  - **A pending request opens.** `SDK_PENDING_REQUESTS_CHANGED` with `openedKind` set (Section 2). The alert's kind is `openedKind`, not `kind`, which names the oldest open request.
   - **A session starts waiting.** `SESSION_STATUS` with `attention`, after `working` in `before`, and no pending request. This holds for SDK and CLI sessions.
-    - The backend broadcasts `attention` **before** the pending-count change when a request opens (`sdk-session-manager.ts` ~line 1832). So this alert waits `ATTENTION_SETTLE_MS`, and a pending-count rise for that session in the meantime cancels it.
-  - **A session exits.** `SESSION_EXITED` for a session `before` knows about.
+    - The backend broadcasts `attention` **before** the pending-count change when a request opens (`sdk-session-manager.ts` ~line 1832). So this alert waits `ATTENTION_SETTLE_MS`.
+    - When the timer fires, it emits only if, in `getState()`, the session still has status `attention` and no pending count, the app is in the foreground, the session isn't on screen, and the detector isn't disposed. A `working` status, a pending request, an exit or a background trip in between all drop it.
+  - **A session exits.** `SESSION_EXITED` for a session the detector has an owner for.
+- **Owner index:** an explicit close removes the `SessionRef` before `SESSION_EXITED` arrives (`session-lifecycle.ts` ~line 3094), so `before` alone can't label it. The detector keeps its own `sessionId → { type, workspaceId, title }` index. Every `handle()` call adds or updates entries from `before.tasks` and `before.projects`. An entry is removed only after its `SESSION_EXITED` is handled.
 - **Text:**
   - "<type> in <workspace title> needs approval"
   - "… has a question"
@@ -66,7 +72,7 @@ export const ATTENTION_SETTLE_MS = 750;
   - for repeats of a still-pending count
 - **Banner:**
   - It appears at the top, under the safe area, as a `card` surface with a `warning` dot, or a muted dot for `exited`. It hides after 5 s or on a swipe up.
-  - Tapping it opens the session: pushed on the iPhone, selected with its tab on two panes.
+  - Tapping it opens the session: pushed on the iPhone, selected with its tab on two panes. An `exited` alert opens its workspace instead (expanded on the iPhone, selected on two panes).
   - At most one banner shows. A newer alert replaces it, and "+<n> more" counts the ones it replaced since the last tap.
   - **Haptics:** `Haptics.notificationAsync(Warning)` for the needs-you kinds, `impactAsync(Light)` for `exited`.
 
@@ -75,12 +81,15 @@ export const ATTENTION_SETTLE_MS = 750;
 ### Task 1: Alert detector and banner
 
 - [ ] **Step 1: Write `alert-detector.test.ts`,** with a fake scheduler and store snapshots.
-  - A pending count going 0 → 1 with `kind: "approval"` emits one `approval` alert with the right text.
-  - The same count arriving again emits nothing.
+  - A pending count going 0 → 1 with `openedKind: "approval"` emits one `approval` alert with the right text.
+  - With an approval still open, a broadcast `{ count: 2, kind: "approval", openedKind: "question" }` emits a `question` alert.
+  - A broadcast without `openedKind` (a request resolved) emits nothing.
   - `SESSION_STATUS` working → attention with no pending emits `waiting` only after `ATTENTION_SETTLE_MS`.
   - That status followed within the window by a pending count of 1 (`kind: "question"`) emits only the `question` alert.
   - A CLI session going working → attention emits `waiting`.
-  - `SESSION_EXITED` for a known session emits `exited`. For an unknown id, nothing.
+  - `SESSION_EXITED` for a known session emits `exited` with `target: "workspace"`. For an unknown id, nothing.
+  - **Explicit close, in wire order:** a `TASK_UPDATED` that removes the session from its task, then `SESSION_EXITED`. The alert still says "<type> in <task title> exited".
+  - A waiting timer is dropped if, before it fires, the session goes back to `working`, exits, or the app leaves the foreground and comes back.
   - `isForeground() === false` emits nothing, and a timer that fires after going to the background emits nothing.
   - `isOnScreen(id)` suppresses alerts for that session.
   - A project-level session uses the project name.
@@ -111,29 +120,35 @@ export const ATTENTION_SETTLE_MS = 750;
 
 ### Task 3: Release builds and on-device checks
 
-These run against the owner's real Mac backend over Tailscale, the way the owner will use the app. Pair each device once from Settings → Mobile Access on the Mac. Revoking those pairings at the end is the owner's call; leave them.
+The owner's installed Taskflow doesn't run this branch, so the checks run against **branch backends** on the Mac, reached over Tailscale exactly as the release app will reach any machine:
+
+- **Machine A:** `TASKFLOW_CONFIG_DIR=<scratch A>` with the real `HOME` (agent CLIs stay logged in), `TASKFLOW_DEV_PORT=18801`, Mobile Access enabled through its settings with `tailscalePort: 8443`. Its own Tailscale Serve mapping makes it the active authority for `https://<mac>.ts.net:8443`. The installed app's mapping (if any, on 443) is untouched.
+- **Machine B** (for the switcher): the same with `<scratch B>`, port 18802 and `tailscalePort: 8444`.
+- **Preflight:** from the Mac, `curl https://<mac>.ts.net:8443/` returns the Taskflow banner, and `SYSTEM_INFO` from `scripts/dev-pair.ts` shows `mobileProtocol`. The same for 8444.
+- The desktop side of the continuity check is the dev renderer against machine A: `VITE_BACKEND_PORT=18801 VITE_BACKEND_TOKEN=<from A's port handshake file> bun run dev` in `packages/ui`. Don't print the token.
+- At the end, disable Mobile Access in both sandboxes (which removes their Serve mappings), stop them, and check that `tailscale serve status` shows only what was there before.
 
 - [ ] **Step 1: Install.**
   - Run `bun run --cwd packages/mobile ios:device -- --udid 00008130-001E1D611ABA001C --configuration Release`, then the same with `00008112-001615A90CA3C01E`.
   - `export AGENT_DEVICE_IOS_TEAM_ID=9SX8S58CA8`, then `agent-device open com.kuindji.taskflow.mobile --platform ios --udid <udid> --session tsk11-<device>`.
   - Keep both devices muted.
 - [ ] **Step 2: Run the checks** with `agent-device` (coordinate taps from screenshots; `fill` for text). Save a screenshot per check under `reviews/s7/`.
-  1. **Pair:** on the Mac, Settings → Mobile Access → new code. On the iPhone, type the host and code (`fill`). The sidebar shows the Mac's projects.
+  1. **Pair:** machine A makes a code (`scripts/dev-pair.ts --port 18801 --config-dir <scratch A>`). On the iPhone, type the host and code (`fill`). The sidebar shows machine A's projects. Scanning the QR with the in-app camera, and the system Camera opening a `taskflow://pair` link, need a camera pointed at the Mac's screen: list them in the handoff for the owner.
   2. **Reconnect:**
      - Background the app for 30 s (open Settings with `agent-device`), then return. The connection line reads "Connected" within 3 s and no tap is needed.
      - Turn Wi-Fi off on the iPhone (cellular with Tailscale on), wait, then turn it on. The open session keeps its feed and no launch is repeated.
      - Wi-Fi toggling is in Control Center. If `agent-device` can't reach it, record the step for the owner.
   3. **Continuity:**
-     - Start a Claude SDK session on the desktop in a scratch task, then open it on the iPhone and send a prompt.
+     - Start a Claude SDK session in the dev desktop UI in a seeded task, then open it on the iPhone and send a prompt.
      - Open the same session on the iPad and send another prompt.
      - Back on the desktop, all three prompts and answers are in one transcript.
   4. **Approval:** from the iPhone, ask that session for a file write that needs approval. The banner shows (while on the sidebar), the card approves, and the desktop shows it resolved.
-  5. **Theme:** switch the desktop theme. Both devices follow.
-  6. **Revoke:** revoke the iPad from Settings → Mobile Access on the Mac. `RevokedScreen` appears on the iPad. Then "Pair again" with a fresh code works.
-  7. **Switcher:** with a second machine available, switch to it and back. If the owner has no second Mac on the tailnet, use a sandbox backend served on the Mac over `tailscale serve` on another port, and remove the serve config afterwards.
+  5. **Theme:** switch the dev desktop's theme. Both devices follow.
+  6. **Revoke:** revoke the iPad from the dev desktop's Settings → Mobile Access. `RevokedScreen` appears on the iPad. Then "Pair again" with a fresh code works.
+  7. **Switcher:** pair the iPhone with machine B, switch to it and back. Each shows only its own projects.
 - [ ] **Step 3: Clean up.**
   - `agent-device close --session …` for both devices.
-  - Delete the scratch task on the desktop.
+  - Tear down both sandboxes as described above, and delete their scratch dirs.
   - Delete `packages/mobile/ios/build` and the DerivedData for this app unless the next step needs them.
 - [ ] **Step 4: Commit** the screenshots and notes: `test(mobile): on-device checks for pairing, reconnect, continuity and approvals`.
 

@@ -8,7 +8,8 @@
 
 - **Modify:** `packages/backend/src/services/mobile-auth.ts`. Test: `packages/backend/src/services/__tests__/mobile-auth.test.ts`.
 - **Modify:** `packages/backend/src/ws/mobile-policy.ts`. Test: `packages/backend/src/ws/mobile-policy.test.ts` (create it if missing, or extend `auth.mobile.test.ts`).
-- **Modify:** `packages/backend/src/services/session-lifecycle.ts` (`isSessionVisibleToMobileBroadcast`, ~line 2590).
+- **Modify:** `packages/backend/src/services/session-lifecycle.ts` (`isSessionVisibleToMobileBroadcast`, ~line 2590; PTY `onExit`, ~line 2220).
+- **Modify:** `packages/backend/src/services/tray-state-tracker.ts` (an `onStatusChange` hook) and `packages/backend/src/ws/server.ts` (a broadcast `audience` option).
 - **Modify:** `packages/backend/src/handlers/session.ts` (the `SDK_PENDING_REQUESTS_LIST` handler, ~line 316).
 - **Modify:** `packages/backend/src/services/sdk/sdk-session-manager.ts` (the three `SDK_PENDING_REQUESTS_CHANGED` broadcasts, ~lines 1838, 1844, 2538, and a `getPendingRequestKinds(principal)` beside `getPendingRequestCounts`, ~line 2277).
 - **Create:** `packages/shared/src/utils/pending-kind.ts` and `pending-kind.test.ts`. **Modify:** `packages/shared/src/types/sdk.ts` (`SdkPendingRequestsChangedEvent`, `SdkPendingRequestsListResponse`).
@@ -27,9 +28,9 @@
   - `MobilePairCreateResponse.url` is a `taskflow://pair?...` link, and `.code` is 8 characters.
   - `SYSTEM_INFO` replies carry `mobileProtocol: { current: 1, minSupported: 1 }`.
   - For a mobile caller, `SDK_PENDING_REQUESTS_LIST.statuses` includes live CLI sessions owned by a task or project, whose status is `working` or `attention`.
-  - Mobile receives `SESSION_STATUS` and `SESSION_EXITED` broadcasts for those CLI sessions.
+  - Mobile receives `SESSION_STATUS` and `SESSION_EXITED` broadcasts for those CLI sessions, including the status changes the tray tracker derives from terminal output and its attention timeout. The desktop's own traffic is unchanged.
   - `THEMES_LIST` is allowed for mobile.
-  - Each `SDK_PENDING_REQUESTS_CHANGED` payload carries `kind?: SdkPendingAttentionKind` (absent when `count` is 0), and `SDK_PENDING_REQUESTS_LIST` carries `kinds?: Record<sessionId, SdkPendingAttentionKind>`. Both are optional, so the desktop is unaffected.
+  - Each `SDK_PENDING_REQUESTS_CHANGED` payload carries `kind?: SdkPendingAttentionKind`, the oldest open request's kind (absent when `count` is 0). A broadcast caused by a request opening also carries `openedKind`, that new request's kind. `SDK_PENDING_REQUESTS_LIST` carries `kinds?: Record<sessionId, SdkPendingAttentionKind>`. All are optional, so the desktop is unaffected.
 
 ```ts
 // packages/shared/src/utils/pending-kind.ts
@@ -37,6 +38,7 @@ export type SdkPendingAttentionKind = "approval" | "question" | "plan";
 // The kind of the oldest pending request (insertion order): user_input -> "question",
 // approval with requestKind "plan" -> "plan", any other approval -> "approval". Empty -> null.
 export function summarizePendingKind(requests: Iterable<SdkPendingRequest>): SdkPendingAttentionKind | null;
+export function pendingKindOf(request: SdkPendingRequest): SdkPendingAttentionKind; // the per-request rule summarizePendingKind uses
 ```
 
 ## Tasks
@@ -47,8 +49,10 @@ export function summarizePendingKind(requests: Iterable<SdkPendingRequest>): Sdk
   - A token paired at `t0` and verified at `t0 + 80 d`, then at `t0 + 160 d`, then at `t0 + 240 d`, verifies each time. After each verification `expiresAt` equals that verification time + 90 d.
   - A token left unused from `t0` is rejected at `t0 + 90 d + 1 ms`, and its record is pruned.
   - After `flush()`, the stored file has the slid `expiresAt` for a token verified more than `LAST_SEEN_PERSIST_INTERVAL_MS` after the last persist.
+  - **A busy open socket:** a token authenticated once at `t0`, then only `isSessionActive(id)` called (as every mobile WS request does, `index.ts` ~line 223) at `t0 + 80 d` and `t0 + 160 d`, is still active at `t0 + 160 d`.
+  - A revoked token stays inactive whatever `isSessionActive` is called with.
 - [ ] **Step 2:** Run `bun test packages/backend/src/services/__tests__/mobile-auth.test.ts`. Expected: FAIL.
-- [ ] **Step 3: Implement.** In `verifyBearerToken`, where `lastSeenAt` is set (~line 310), also set `record.expiresAt = new Date(nowMs + MOBILE_SESSION_TTL_MS).toISOString()`. It persists on the same throttle. The response's `expiresAt` uses the new value.
+- [ ] **Step 3: Implement.** Add a private `touch(record, nowMs)` that sets `lastSeenAt`, sets `expiresAt = new Date(nowMs + MOBILE_SESSION_TTL_MS).toISOString()`, and persists on the existing `LAST_SEEN_PERSIST_INTERVAL_MS` throttle. Call it in `verifyBearerToken` where `lastSeenAt` is set today (~line 310), and in `isSessionActive` after its expiry check passes. Expiry is always checked before renewal. The response's `expiresAt` uses the new value.
 - [ ] **Step 4:** Run the tests. Expected: PASS.
 - [ ] **Step 5: Commit:** `feat(backend): mobile tokens expire 90 days after last use`.
 
@@ -74,7 +78,11 @@ export function summarizePendingKind(requests: Iterable<SdkPendingRequest>): Sdk
     - For a mobile principal, `GIT_STAGE`, `GIT_UNSTAGE`, `GIT_COMMIT`, `GIT_PUSH`, `GIT_DIFF_FILE` and `GIT_DIFF_FILE_CONTENT` are rejected with `MobilePolicyForbiddenError`.
     - `THEMES_LIST` and `GIT_STATUS` are allowed.
   - **`session-mobile-cli-status.test.ts`:**
-    - A live PTY session owned by task `t1` is visible to the mobile broadcast filter for `SESSION_STATUS` and `SESSION_EXITED`.
+    - A live PTY session owned by task `t1` is visible to the mobile broadcast filter for `SESSION_STATUS`.
+    - **Real paths, with a mobile subscriber and a local one on the test server:**
+      - PTY output on an agent session (`supportsActivity`) → the mobile client gets `SESSION_STATUS { status: "working", mode: "cli" }`; the local client gets no new `SESSION_STATUS` from it.
+      - The tracker's attention timeout (short `activityTimeoutMs` in the test) → mobile gets `attention`.
+      - The PTY exits → mobile gets `SESSION_EXITED`, even though the PTY manager already dropped the session when `onExit` runs (`pty-manager.ts` ~line 308).
     - A PTY master session isn't.
     - A PTY session whose task is being removed isn't.
     - `SDK_PENDING_REQUESTS_LIST` called by a mobile principal returns `statuses[ptyId] === "attention"` after the status route sets it, and omits idle PTY sessions.
@@ -84,6 +92,8 @@ export function summarizePendingKind(requests: Iterable<SdkPendingRequest>): Sdk
 - [ ] **Step 3: Implement.**
   - Edit the sets in `mobile-policy.ts`.
   - In `isSessionVisibleToMobileBroadcast`, add a PTY branch: `ptyManager.has(sessionId)`, an owner that is a task or project (not master), and the owner not being removed.
+  - **Exit:** in the PTY `onExit` path, check eligibility with the owner still known and add the id to `exitingMobileEligibleSessionIds` before `SESSION_EXITED` is broadcast, as the SDK path does; remove it afterwards.
+  - **Status:** give `TrayStateTracker` an optional `onStatusChange(sessionId, status)` that fires only on real transitions (activity → `working`, timeout → `attention`, and the `set*` methods). Session lifecycle forwards PTY transitions as `SESSION_STATUS { sessionId, status, mode: "cli" }` with the new broadcast option `{ audience: "mobile" }`, which `ws/server.ts` delivers only to mobile clients. The hook-driven status route keeps broadcasting to everyone, as today.
   - In the pending-list handler, merge `trayStateTracker.getSessionStatus(id)` for live PTY sessions with such owners, mobile caller only. Drop `"idle"`. Pass a `getCliStatuses(): Record<string, SessionStatus>` dependency from `index.ts`, built by `sessionLifecycle` from live PTY owners, so the handler doesn't reach into the PTY manager.
 - [ ] **Step 4:** Run the tests. Expected: PASS.
 - [ ] **Step 5: Commit:** `feat(backend): mobile reads CLI session status and themes, loses git writes`.
@@ -94,7 +104,7 @@ The approved sidebar says "needs approval", "has a question" or "plan ready" for
 
 - [ ] **Step 1: Write the tests.**
   - `pending-kind.test.ts`: an empty list → `null`; `[user_input]` → `"question"`; `[approval requestKind "plan"]` → `"plan"`; `[approval "command", user_input]` → `"approval"` (the oldest wins).
-  - In `sdk-session-manager.test.ts`: opening a plan approval broadcasts `{ sessionId, count: 1, kind: "plan" }`; resolving it broadcasts `{ sessionId, count: 0 }` with no `kind`; `getPendingRequestKinds("mobile")` follows the same eligibility filter as `getPendingRequestCounts("mobile")`.
+  - In `sdk-session-manager.test.ts`: opening a plan approval broadcasts `{ sessionId, count: 1, kind: "plan", openedKind: "plan" }`; opening a question while an approval is still open broadcasts `{ count: 2, kind: "approval", openedKind: "question" }`; resolving one broadcasts the new count and kind with no `openedKind`; resolving the last broadcasts `{ sessionId, count: 0 }` with no `kind`; `getPendingRequestKinds("mobile")` follows the same eligibility filter as `getPendingRequestCounts("mobile")`.
 - [ ] **Step 2:** Run them. Expected: FAIL.
 - [ ] **Step 3: Implement.** Add the optional fields to the two shared types. Compute `kind` with `summarizePendingKind(session.pendingRequests.values())` at each broadcast. Add `kinds` to the pending-list handler's reply.
 - [ ] **Step 4:** Run them. Expected: PASS.

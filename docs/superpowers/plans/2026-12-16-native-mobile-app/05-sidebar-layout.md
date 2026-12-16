@@ -27,7 +27,7 @@
 
 - **Consumes:**
   - `useMobileStore`, `createTaskLaunchFlow`, `TaskLaunchFlowState` (Section 1)
-  - `getWorktreeState`, `SdkPendingAttentionKind` from `@taskflow/shared` (Section 2)
+  - `getWorktreeState`, `getFailedWorktreeRecovery`, `sortTasksByCreatedAtDesc`, `SdkPendingAttentionKind` from `@taskflow/shared` (Section 2 for the last). Export the `FailedWorktreeRecovery` interface from `utils/worktree-state.ts`; the model returns it.
   - `useTheme`, `MobileTheme`, `FONT_CODE` (Section 3); `useConnection` (Section 4)
 - **Produces:**
 
@@ -50,6 +50,7 @@ export interface WorkspaceModel {
     projectId: string; taskId: string | null;
     title: string; description: string;
     git: GitBadgeModel | null;     // null: no worktree and no stats (task) / no stats yet (project)
+    recovery: FailedWorktreeRecovery | null;   // tasks only; from getFailedWorktreeRecovery(task, tasks, archivedTasks)
     pills: PillModel[];
     pinnedSeparatorBefore: boolean;
 }
@@ -60,7 +61,8 @@ export interface ProjectSection {
     tasks: WorkspaceModel[];
 }
 export function buildSidebar(input: Pick<MobileStoreState,
-    "projects" | "tasks" | "changeStats" | "sessionStatuses" | "pendingCountsBySession" | "pendingKindBySession">): ProjectSection[];
+    "projects" | "tasks" | "archivedTasks" | "changeStats" | "sessionStatuses" | "pendingCountsBySession" | "pendingKindBySession">): ProjectSection[];
+export function buildArchivedList(archivedTasks: readonly Task[], projects: readonly Project[]): { projectName: string; task: Task }[]; // top-level only, sorted like the sidebar
 export function sessionRowLabel(pill: PillModel): { text: string; tone: "warning" | "muted" };
 export const PROJECT_WORKSPACE_PREFIX = "project:";
 
@@ -89,11 +91,12 @@ export function isRegularWidth(windowWidth: number): boolean;
 
 These come from the desktop and the approved preview. Tests pin each one.
 
-- **Which tasks:** active tasks only (`status === "active"`), without subtasks (`parentId` set). Keep the backend's order. `pinnedSeparatorBefore` is true on the first unpinned task that follows a pinned one, as in desktop `ProjectGroup`.
+- **Which tasks:** active tasks only (`status === "active"`), without subtasks (`parentId` set). Order them with `sortTasksByCreatedAtDesc`, the backend's own order: the store folds live updates in by appending or replacing, so its array drifts until the next snapshot. `pinnedSeparatorBefore` is true on the first unpinned task that follows a pinned one, as in desktop `ProjectGroup`.
 - **Pills:** one per `SessionRef`, in `sessions` order, for every type including `shell` and `editor`. `mode` is `"cli"` when `SessionRef.mode` is absent. `state` defaults to `"live"`. `status` comes from `sessionStatuses`, else `"idle"`. An `interrupted` session's status is `"idle"`, whatever the map says.
 - **Pending:** `pending` and `pendingKind` apply to SDK pills only.
+- **Recovery:** `recovery` is `getFailedWorktreeRecovery(task, tasks, archivedTasks)`. That covers a failed root and a disabled root whose active or archived subtask still has a failed worktree. The subtask itself is never shown.
 - **Git badge:**
-  - A task with a failed worktree (`getWorktreeState(task.worktree) === "failed"`) gets `{ failed: true }`.
+  - A task whose own worktree failed (`getWorktreeState(task.worktree) === "failed"`) gets `{ failed: true }`.
   - Otherwise the numbers come from `changeStats[task.id]`. The branch is `task.worktree.branch ?? stats.branch`.
   - A task without a worktree and without stats has no badge.
   - The project workspace uses `changeStats[projectId]`.
@@ -130,7 +133,10 @@ These come from the desktop and the approved preview. Tests pin each one.
     - A CLI session with status `attention` gives a pill `{ mode: "cli", status: "attention", pending: 0, pendingKind: null }`.
     - An SDK session with count 2 and kind `question` gives `pending: 2, pendingKind: "question"`.
     - An `interrupted` SDK session with a stale `working` status gives `status: "idle"`.
-    - A failed worktree gives `git: { failed: true, … }`.
+    - A failed worktree gives `git: { failed: true, … }` and `recovery.kind === "root-failed"`.
+    - A disabled root whose **archived** subtask has a failed worktree gives `recovery.kind === "subtask-cleanup"`, no failed badge, and no subtask row.
+    - A task created by a live `TASK_CREATED` event after a snapshot lands where `sortTasksByCreatedAtDesc` puts it, and so does a task that was just pinned.
+    - `buildArchivedList` drops archived subtasks.
     - A task with `{ behind: 3, additions: 12, deletions: 4 }` stats on branch `tsk-11` gives those numbers.
     - `aggregate` is `attention` if any pill is, then `working`, then `initializing`, else `idle`.
     - `sessionRowLabel` gives every case in **Rules**.
@@ -151,6 +157,7 @@ These come from the desktop and the approved preview. Tests pin each one.
 - [ ] **Step 1: Seed script.** `scripts/dev-seed.ts --port <devPort> --config-dir <dir>` connects as the local principal, as `dev-pair.ts` does, then:
   - creates two scratch git repos under `<dir>/repos` and adds them as projects (`project:list` first, because a repeat `project:add` fails)
   - creates five tasks: one pinned, one with a worktree, one with a worktree that fails to set up, and one with a subtask
+  - for the failing worktree, adds the task while the scratch repo has no commit yet (`git worktree add` fails on an unborn `HEAD`); if that setup succeeds anyway, check the branch out in a second worktree first, so `git worktree add` refuses it
   - starts one `shell` session in a task, for a CLI pill
 - [ ] **Step 2: Build the components to the preview.** Each one follows its desktop source from the spec's table.
   - **`StatusDot`:** 8 pt.
@@ -173,7 +180,8 @@ These come from the desktop and the approved preview. Tests pin each one.
     - The full branch (`Main checkout on <branch>` for projects) and `<n> behind main`.
     - One `SessionRow` per pill: dot, type, label, `sessionRowLabel`, chevron. Tapping a row pushes Session.
     - "No agents yet." when there are none. A `New session` button, which opens Section 6's sheet; until then a stub.
-    - A failed worktree shows "Worktree setup failed." with `task.worktree.setupError` in `FONT_CODE` and a "Use the main checkout" button. It sends `TASK_DISABLE_FAILED_WORKTREE` for the root task, as `getFailedWorktreeRecovery` describes.
+    - When `recovery` is set, show "Worktree setup failed." with the error from `recovery.error` in `FONT_CODE` and a "Use the main checkout" button. It sends `TASK_DISABLE_FAILED_WORKTREE` with `recovery.rootTaskId`.
+    - **Archived data:** opening a task workspace (expand or select) calls the provider's `ensureArchivedLoaded()`. It runs `loadArchivedTasks(client)` once per connection, so `recovery` can see archived subtasks.
   - **`WorkspacePane`** (two panes):
     - `WorkspaceHeader`: title, then a branch chip with the git numbers.
     - `TabBar`: horizontal and scrollable. One tab per pill: dot, type, `SDK`/`CLI` tag, pending count, then `+`. The active tab comes from `activeTabFor`.
@@ -183,7 +191,7 @@ These come from the desktop and the approved preview. Tests pin each one.
     - The large title is the machine label, and tapping it opens Machines. The connection line under it reads "Connected" or "Reconnecting…" from `useConnection`, with `UnreachableNotice` when unreachable.
     - The list uses `@legendapp/list` with sections flattened to rows.
     - Pull to refresh calls `refreshTasks`, and `loadArchivedTasks` when Archived is open.
-    - An "Archived" row sits at the end and pushes `ArchivedScreen`: read-only cards, no actions.
+    - An "Archived" row sits at the end and pushes `ArchivedScreen`: read-only cards from `buildArchivedList`, no actions. Opening it always calls `loadArchivedTasks`.
     - Empty state: "No projects on <machine> yet. Add one on the Mac."
 - [ ] **Step 3: `NewTaskSheet`.** It's a page sheet and uses `createTaskLaunchFlow`, with:
   - project picker, defaulting to the expanded or selected workspace's project

@@ -77,7 +77,7 @@ export function isNativeWebSocketAvailable(): boolean;
 
 - [ ] **Step 1: Create the app with Expo SDK 58.**
   - In `packages/mobile`, create `package.json` with `expo@~58.0.26` and `expo-dev-client`.
-  - Add packages with `bunx expo install`: `react-native`, `react`, `react-native-safe-area-context`, `react-native-screens`, `@react-navigation/native`, `@react-navigation/native-stack`, `expo-secure-store`, `expo-camera`, `expo-network`, `expo-haptics`, `expo-font`, `expo-build-properties`, `@legendapp/list`. `bunx expo install` picks the SDK-matched versions.
+  - Add packages with `bunx expo install`: `react-native`, `react`, `react-native-safe-area-context`, `react-native-screens`, `@react-navigation/native`, `@react-navigation/native-stack`, `expo-secure-store`, `expo-camera`, `expo-network`, `expo-haptics`, `expo-font`, `expo-build-properties`, `@legendapp/list`. `bunx expo install` picks the SDK-matched versions. Add `zustand` with `bun add`, at the version `@taskflow/session-ui` uses: the Metro resolver below pins it to this package.
   - Workspace deps: `@taskflow/shared`, `@taskflow/mobile-core`, `@taskflow/session-ui` (all `workspace:*`).
   - Scripts:
     - `"dev": "bunx expo start --dev-client"`
@@ -107,6 +107,7 @@ export function isNativeWebSocketAvailable(): boolean;
 - [ ] **Step 5: Verify on a simulator.**
   - Boot one iPhone simulator and run `bun run ios:sim` from `packages/mobile`.
   - Expected: the build succeeds and GateScreen shows the first four checks green.
+  - Also bundle for Release once (`bunx expo export --platform ios`), to prove Metro resolves `react` and `zustand` to one copy outside dev mode too.
   - Take a screenshot with `agent-device`.
   - If bun's isolated layout breaks a native build or Metro resolution, apply only the per-package fixes Expo documents for isolated installs, and record them in the handoff. If those aren't enough, **stop: gate**.
 - [ ] **Step 6: Verify on the iPhone.**
@@ -149,19 +150,22 @@ export function isNativeWebSocketAvailable(): boolean;
 ### Task 4: Mobile theme from Taskflow themes
 
 - [ ] **Step 1: Write `theme-build.test.ts`.**
-  - For **every** entry in `bundledThemes`, `buildMobileTheme(deriveTheme(source))` has:
+  - For **every** entry in `bundledThemes`, `buildMobileTheme(deriveTheme(source))` has (each text colour checked on the surface it's drawn on):
     - `contrastRatio(foreground, background) >= 4.5`
-    - `contrastRatio(foreground, card) >= 4.5`
-    - `contrastRatio(mutedForeground, background) >= 3`
+    - `contrastRatio(cardForeground, card) >= 4.5`
+    - `contrastRatio(mutedForeground, background) >= 3` and `contrastRatio(mutedForeground, card) >= 3`
     - `contrastRatio(warning, background) >= 3`
+    - `contrastRatio(secondaryForeground, secondary) >= 4.5`
   - `selected` equals `mixColors(accent, background, 0.15)`.
   - For Gruvbox Dark, where `card` equals `background`, `card` is still lifted (`card !== background`).
-  - Run every check again with a synthetic imported theme: `background #777777`, `foreground #888888`, all ANSI `#808080`. Every ratio is still met.
+  - Run every check again with two synthetic imported themes. Every ratio is still met.
+    - Grey on grey: `background #777777`, `foreground #888888`, all ANSI `#808080`.
+    - Opposite lightness: a light theme, `background #fafafa`, `foreground #222222`, `ansi.black #000000` (so `deriveTheme` makes `card` black), `selection #e0e0e0`. `card` must come out near the background (`contrastRatio(card, background) <= 1.25`).
 - [ ] **Step 2:** Run it. Expected: FAIL.
 - [ ] **Step 3: Implement `buildMobileTheme`.**
   - Map the derived CSS variables to the `MobileTheme` fields.
-  - When `card` is within contrast 1.05 of `background`, mix `card` 6% toward `foreground`.
-  - If a text pair misses its floor, mix the text colour toward `foreground`, or toward black or white when `foreground` itself fails, in 10% steps until it passes.
+  - **Card surface:** when `contrastRatio(card, background)` is below 1.05 (Gruvbox) or above 1.25 (a light theme whose `ansi.black` is black), replace `card` with `mixColors(foreground, background, 0.06)`.
+  - **Text:** if a text colour misses its floor on its surface, mix it toward `foreground`, or toward black or white (whichever contrasts more with the surface) when `foreground` itself fails, in 10% steps. Stop at the first step that passes. Black or white on a single surface always reaches 4.5:1, so the loop ends.
   - Create `ThemeProvider` and `useTheme`. Use `DEFAULT_THEME_ID` until Section 4 supplies the machine's theme.
 - [ ] **Step 4: Verify.**
   - The test passes.
@@ -171,16 +175,17 @@ export function isNativeWebSocketAvailable(): boolean;
 
 ### Task 5: Markdown renderer spike
 
-- [ ] **Step 1: Build a dev-only `MarkdownProbe` screen.** It streams a fixed 4 KB reply about 20 times a second; the reply contains headings, lists, inline code, a link, a 30-line fenced TypeScript block and a small table. Try the candidates in this order, and stop at the first one that meets every criterion:
-  1. `react-native-enriched-markdown` from npm
-  2. t3code's fork tarball (`apps/mobile/deps/`), copied into `packages/mobile/deps/` with its licence
+- [ ] **Step 1: Build a `MarkdownProbe` screen.** It's compiled in only when `EXPO_PUBLIC_PROBE=1` is set at bundle time, so it can run in a Release build. It streams a fixed 4 KB reply about 20 times a second. The reply contains headings, lists, inline code, a link, a 30-line fenced TypeScript block and a small table. An on-screen counter shows dropped JS frames: a `requestAnimationFrame` loop counts gaps over 20 ms during a 10 s stream. Try the candidates in the spec's order, and stop at the first one that meets every criterion:
+  1. t3code's fork tarball (`apps/mobile/deps/react-native-enriched-markdown-1.2.0-t3.21-cc403e25.tgz` at the pinned commit), copied into `packages/mobile/deps/` with its licence and `t3-fork.json`
+  2. `react-native-enriched-markdown` from npm
   3. `marked`'s lexer plus a small renderer of block tokens to RN `Text` and `View`, reusing `splitMarkdownBlocks` from `@taskflow/session-ui/core` so only the last block re-renders while streaming
 - [ ] **Step 2: Check each candidate against these criteria.**
   - It installs with `bunx expo install` (or as a plain dependency) under the isolated linker.
   - It builds for iOS.
   - It renders every element above legibly with `MobileTheme` colours.
   - Text is selectable.
-  - Streaming on the **iPhone 15 Pro** (Release build via `install-device.ts`) shows no visible stutter, and the JS thread stays under 50% in the RN perf monitor.
+  - **Fenced code reaches our renderer:** a fenced block can be drawn by a component of ours (the fork's React block `renderers`, or the block token in option 3), so Section 6's `CodeBlock` with `highlightCode` replaces the library's own code styling. Prove it with a stub that paints the block's background `warningTint`.
+  - Streaming on the **iPhone 15 Pro**, in a Release build with `EXPO_PUBLIC_PROBE=1` installed via `install-device.ts`, shows no visible stutter and at most 5 dropped frames per 10 s on the counter.
 - [ ] **Step 3: Record the choice** and the measured numbers in `handoff.md` under "Facts". Keep the probe screen, dev-only. Section 6 builds the real renderer.
 - [ ] **Step 4: Commit:** `chore(mobile): markdown renderer spike`.
 

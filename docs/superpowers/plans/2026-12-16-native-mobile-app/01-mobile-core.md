@@ -31,6 +31,7 @@
 - **Modify in `packages/shared/src/`:** `constants.ts` (mobile protocol constants), `types/system.ts` (`mobileProtocol?`), `utils/pairing.ts` (new; shared code normaliser and link formatter), and its index export.
 - **Delete:** the rest of `packages/mobile/`: `src/`, `public/`, `dist/`, `index.html`, `vite.config.ts`, `tsconfig.json`, `package.json`.
 - **Delete:** `packages/backend/src/ws/mobile-static.ts` and its call sites in `ws/server.ts` (lines ~262 and ~319), `getMobileDir` in `index.ts:229`, `config.mobileDir` (`config.ts:225`), and the `mobile-public` GET branch in `ws/auth.ts` (`isMobilePublicRequest` keeps only the pair-exchange POST). Update their tests.
+- **Modify:** drop the PWA URL. `formatTailscaleAuthorityInfo` (`services/tailscale-serve.ts` ~line 146) builds `url = origin + "/mobile/"`; remove `url` from `TailscaleAuthority` and from `MobileAccessStatus` (`packages/shared/src/types/mobile.ts`) and from every status producer in `tailscale-serve.ts` (~lines 508, 867, 1051, 1281). `MobileAccessSection.tsx` (~line 303) shows and copies `status.origin` instead. Update `services/__tests__/tailscale-serve.test.ts` (~line 189). The readiness probe hits `/` and is unaffected.
 - **Modify, to remove `build:mobile`:**
   - root `package.json`: the `dev:mobile` and `build:mobile` scripts, and every `&& bun run build:mobile` in the `build`, `package`, `dist*` and `release*` scripts
   - `electron/package.json`: every `bun run --cwd .. build:mobile &&` prefix, and the `../packages/mobile/dist → mobile` entry in `build.extraResources`; keep `THIRD_PARTY_LICENSES.md`
@@ -57,7 +58,7 @@ export interface MobileClientOptions {
 }
 export class MobileClient implements SdkTransport {
     constructor(options: MobileClientOptions);
-    connect(): void; close(): void; getStatus(): MobileConnectionStatus;
+    connect(): void; close(): void; retry(): void; getStatus(): MobileConnectionStatus;
     onStatusChange(listener: (status: MobileConnectionStatus) => void): () => void;
     sendRequest<TRes>(type: string, payload: unknown): Promise<TRes>;
     subscribeEvents(handler: (event: WsEvent) => void): () => void;
@@ -65,8 +66,13 @@ export class MobileClient implements SdkTransport {
     logout(): Promise<void>;
 }
 export function buildMobileWsUrl(origin: string): string; // "https://h:p" -> "wss://h:p/"
-export function exchangeMobilePairCode(origin: string, code: string, deviceName: string, fetch: FetchLike): Promise<PairExchangeResult>; // PairExchangeResult unchanged
-export function parsePairingLink(input: string, opts?: { allowLoopbackHttp?: boolean }): { origin: string; code: string } | null; // http only for 127.0.0.1/localhost and only with allowLoopbackHttp (dev builds, simulator)
+export function exchangeMobilePairCode(origin: string, code: string, deviceName: string, fetch: FetchLike): Promise<PairExchangeResult>; // PairExchangeResult unchanged; a response whose final URL left `origin` (redirect) is a failure
+export const HANDSHAKE_TIMEOUT_MS = 10_000; // a socket that neither opens nor closes in this time is retired
+export function parseMachineAddress(input: string, opts?: { allowLoopbackHttp?: boolean }): string | null;
+// The one validator for every way an address arrives (link, scan, manual field). Returns a canonical origin "https://<host>[:port]".
+// Accepts "host", "host:port", "https://host[:port]" with an optional trailing "/". Host must end in ".ts.net" (Tailscale MagicDNS), lower-cased.
+// Rejects userinfo, any path other than "/", query, fragment, and http — except http://127.0.0.1|localhost[:port] when allowLoopbackHttp (dev builds, simulator).
+export function parsePairingLink(input: string, opts?: { allowLoopbackHttp?: boolean }): { origin: string; code: string } | null; // host param goes through parseMachineAddress
 export type MobileProtocolVerdict = "ok" | "update-suggested" | "app-outdated" | "backend-outdated";
 export function checkMobileProtocol(info: SystemInfo, appVersion: number): MobileProtocolVerdict;
 export type TaskLaunchFlowState = /* the PWA's PendingFlowState, unchanged phases */;
@@ -87,7 +93,9 @@ export function createTaskLaunchFlow(deps: {
 }): TaskLaunchFlow;
 export { useMobileStore, type MobileStoreState } from "./mobile-store";
 export { launchSdkSession, newLaunchId } from "./session-launch";
-export { forgetExitedSdkSession, MOBILE_BACKEND_ID } from "./sdk-session-cache";
+export { forgetExitedSdkSession, mobileBackendId } from "./sdk-session-cache";
+// mobileBackendId(machineId) = `mobile:${machineId}`; replaces the constant MOBILE_BACKEND_ID so session-store keys never cross machines.
+// forgetExitedSdkSession(event, backendId) takes the active machine's id.
 export { getInstalledSdkAgents, fetchAgentModels, buildComposerConfigOptions } from "./agent-options"; // plus the label maps the app imports
 ```
 
@@ -116,7 +124,7 @@ export { getInstalledSdkAgents, fetchAgentModels, buildComposerConfigOptions } f
 ### Task 1: `@taskflow/session-ui/core` and shared timeline helpers
 
 - [ ] **Step 1: Write `packages/session-ui/src/timeline/segments.test.ts`.**
-  - `buildTimelineSegments(["a","b","c","d"], ["assistant_message","command","file_change","assistant_message"])` equals `[{type:"item",itemId:"a"}, {type:"work_group",groupKey:"work:b",itemIds:["b","c"],hasFollowingAssistant:true,isTrailing:false}, {type:"item",itemId:"d"}]`.
+  - `buildTimelineSegments(["a","b","c","d"], ["assistant_message","command_execution","file_change","assistant_message"])` equals `[{type:"item",itemId:"a"}, {type:"work_group",groupKey:"work:b",itemIds:["b","c"],hasFollowingAssistant:true,isTrailing:false}, {type:"item",itemId:"d"}]`.
   - A trailing work group has `isTrailing: true` and `hasFollowingAssistant: false`.
   - Empty ids are skipped.
 - [ ] **Step 2:** Run `bun test packages/session-ui/src/timeline`. Expected: FAIL (module missing).
@@ -134,6 +142,7 @@ export { getInstalledSdkAgents, fetchAgentModels, buildComposerConfigOptions } f
 - [ ] **Step 1: Create the package and move the files.**
   - Create the package files and `git mv` the files listed above.
   - Point imports at `@taskflow/session-ui/core`.
+  - The PWA's remaining UI (`src/App.tsx`, `src/screens/`, `src/components/`, `src/main.tsx` and their tests) stops compiling once its libraries move. Delete it in this task; Task 5 reads `NewTaskSheet.tsx` and `NewTaskWorktree.test.tsx` with `git show eac4827b:<path>`. Task 6 removes the rest of the package and its wiring.
   - Run `bun install`. This needs the temporary `.worktrees/@kuindji` symlink from the old handoff's facts; remove it afterwards and restore the pen-icons entry in `node_modules/.bun` if it gets touched.
 - [ ] **Step 2: Rewrite `mobile-client.test.ts` to the new options. Keep every existing scenario:**
   - The client connects to `wss://studio.ts.net/`, built from `target.origin = "https://studio.ts.net"`, with protocols `["taskflow", "taskflow.mobile.<token>"]`.
@@ -145,12 +154,18 @@ export { getInstalledSdkAgents, fetchAgentModels, buildComposerConfigOptions } f
   - A `"network-changed"` signal retires the current socket and reconnects.
   - `"background"` stops heartbeats until the next foreground signal.
   - **New:** a pending `sendRequest` rejects with `Error("connection lost")` when its socket is retired. It is not silently resent.
+  - **New (stalled handshake):** a fake socket that emits neither `open` nor `close`:
+    - is retired after `HANDSHAKE_TIMEOUT_MS`, and a new attempt starts
+    - a `"foreground-long"` or `"network-changed"` signal during the stall retires it at once and dials again, without waiting for the deadline
+    - a late `open` from the retired socket changes nothing (status stays with the new attempt)
   - Remove the localStorage, `location` and `visibilitychange` assertions.
 - [ ] **Step 3:** Run `bun test packages/mobile-core/src/mobile-client.test.ts`. Expected: FAIL.
 - [ ] **Step 4: Refactor `MobileClient` to `MobileClientOptions`.**
   - Delete `defaultStorage`, `defaultDocument`, `defaultWindow`, `defaultLocation`, `defaultCreateWebSocket`, `defaultFetch` and `extractPairCodeFromHash`.
   - The token comes only from `target`. `logout()` posts `/api/mobile/auth/logout` with `Authorization: Bearer <token>` (5 s timeout) and then calls `onUnauthorized`.
   - Map lifecycle signals to the existing wake paths: `foreground-long` → the old `visibilitychange` wake, `foreground-probe` → heartbeat now plus a backoff reset, `network-changed` → retire the socket.
+  - **Every attempt settles.** Today `teardownSocketOnly` nulls the handlers of an attempt still in flight, so its promise never settles and `createReconnectPolicy`'s `running` stays true; `retryNow()` then only sets `wake`. Arm a `HANDSHAKE_TIMEOUT_MS` timer per attempt. Make retiring a socket settle its attempt with `false`. `foreground-long`, `network-changed` and an explicit `retry()` retire a socket that hasn't opened, then call `retryNow()`.
+  - Rename `MOBILE_BACKEND_ID` to `mobileBackendId(machineId)` in `sdk-session-cache.ts` and give `forgetExitedSdkSession` a `backendId` parameter.
 - [ ] **Step 5:** Run the test. Expected: PASS.
 - [ ] **Step 6: Commit:** `refactor(mobile-core): move the PWA client logic into a platform-neutral package`.
 
@@ -167,6 +182,8 @@ export { getInstalledSdkAgents, fetchAgentModels, buildComposerConfigOptions } f
     - A link that isn't `taskflow:` returns `null`, and so does a missing code.
     - `host=http://studio.ts.net` returns `null`.
     - `host=http://127.0.0.1:18799` returns `null` by default, and `{ origin: "http://127.0.0.1:18799", … }` with `{ allowLoopbackHttp: true }`.
+    - `parseMachineAddress`: `"Studio.tail4c21.ts.net"` → `"https://studio.tail4c21.ts.net"`; `"studio.tail4c21.ts.net:8443/"` → `"https://studio.tail4c21.ts.net:8443"`; `null` for `"https://evil.example.com"`, `"https://user@studio.tail4c21.ts.net"`, `"https://studio.tail4c21.ts.net/x"`, `"https://studio.tail4c21.ts.net?a=1"`, `"https://studio.tail4c21.ts.net#c"`, `"http://studio.tail4c21.ts.net"`.
+    - `exchangeMobilePairCode` with a fake fetch whose response `url` is on another origin → failure, without reading the token.
     - `exchangeMobilePairCode` posts `{ code, deviceName }` to `<origin>/api/mobile/pair/exchange` and maps 200, 401 and 429 to the existing `PairExchangeResult` variants.
 - [ ] **Step 2:** Run both test files. Expected: FAIL.
 - [ ] **Step 3: Implement** `utils/pairing.ts` and `pairing.ts` with the signatures above. Move `exchangeMobilePairCode` out of `mobile-client.ts` into `pairing.ts`.
@@ -218,7 +235,8 @@ export { getInstalledSdkAgents, fetchAgentModels, buildComposerConfigOptions } f
   - `bun test packages/backend` passes. Timing-sensitive watcher tests may flake under load; rerun them alone.
   - `bun test packages/mobile-core` passes.
   - `bun run typecheck`, `bun run lint` and `bun run build` all pass.
-  - `grep -rn "build:mobile\|mobileDir\|mobile-static\|TASKFLOW_MOBILE_DIR" --include=*.ts --include=*.json . | grep -v node_modules | grep -v docs/` prints nothing.
+  - Run `MobileAccessSection.test.tsx` from the repo root on its own; it passes with `origin` shown.
+  - `grep -rn "build:mobile\|mobileDir\|mobile-static\|TASKFLOW_MOBILE_DIR\|/mobile/" --include=*.ts --include=*.tsx --include=*.json . | grep -v node_modules | grep -v docs/` prints nothing.
 - [ ] **Step 5: Commit:** `chore: remove the mobile PWA and its serving and packaging`.
 
 ## Done when

@@ -13,14 +13,18 @@ The owner can start a new session in any workspace. Interrupted sessions show th
 
 ## Files
 
-- **Modify:** `packages/session-ui/src/core.ts`. Also export `matchPlanApprovalsToItems` and `PlanItemRef` from `components/plan-approval-link.ts`; it imports only `@taskflow/shared` types. Then run the `core.ts` grep from Section 1 Task 1 Step 5 again.
+- **Modify `packages/session-ui/`** so mobile reuses the desktop's rules instead of copying them:
+  - `src/core.ts`: also export `matchPlanApprovalsToItems` and `PlanItemRef` from `components/plan-approval-link.ts` (it imports only `@taskflow/shared` types).
+  - Create `src/requests/user-input-answers.ts` and `.test.ts`. Move `buildSubmittedAnswer` and `QuestionDraft` out of `SdkPendingUserInputCard.tsx` (~line 22), and turn the answer loop (~line 102) and the free-text rule (~line 145) into exported functions. The desktop card imports them back. Export them from `core.ts`.
+  - Create `src/timeline/turn-key.ts`: `sessionTurnKey(meta)`, the desktop rule from `SdkSessionView.tsx` (~line 277) and `SdkComposer.tsx` (~line 76). Both desktop files use it. Export it from `core.ts`.
+  - Then run the `core.ts` grep from Section 1 Task 1 Step 5 again, and the desktop's `SdkPendingUserInputCard.test.tsx` and `SdkComposer.test.tsx` from the repo root, one file at a time.
 - **Create in `packages/mobile/src/lib/`** (pure, `bun test`):
   - `session-view.ts` and `.test.ts`: which view a session gets
   - `feed-rows.ts` and `.test.ts`: store state → feed rows
   - `highlight.ts` and `.test.ts`: `prismjs` tokens → spans
   - `ansi.ts` and `.test.ts`: SGR colour codes → spans
   - `composer-state.ts` and `.test.ts`: Send / Interrupt / Force stop
-  - `request-answers.ts` and `.test.ts`: question-card answers → `SdkSessionRespondRequestPayload`
+  - `subscription-plan.ts` and `.test.ts`: what the session screen should hold (live subscription, transcript, nothing)
 - **Create in `packages/mobile/src/session/`:**
   - `SessionScreen.tsx`: routes on `resolveSessionView`, used by the stack route and by `WorkspacePane`
   - `ChatFeed.tsx`, `UserTurn.tsx`, `AssistantText.tsx`, `CodeBlock.tsx`, `WorkGroup.tsx`, `WorkItemRow.tsx`, `CommandOutput.tsx`
@@ -34,7 +38,7 @@ The owner can start a new session in any workspace. Interrupted sessions show th
 
 - **Consumes:**
   - `useSdkSessionStore`, `makeSdkSessionKey`, `buildTimelineSegments`, `isWorkLogKind`, `isItemActive`, `describeWorkItemPreview`, `splitMarkdownBlocks`, `FORCE_STOP_AFTER_MS` (Section 1)
-  - `launchSdkSession`, `newLaunchId`, `getInstalledSdkAgents`, `buildComposerConfigOptions`, `MOBILE_BACKEND_ID` (Section 1)
+  - `launchSdkSession`, `newLaunchId`, `getInstalledSdkAgents`, `buildComposerConfigOptions`, `mobileBackendId` (Section 1)
   - `PillModel`, `sessionRowLabel`, `WorkspaceModel` (Section 5)
   - `useTheme`, `MobileTheme.ansi`, `FONT_CODE` (Section 3)
   - `useConnection` (Section 4)
@@ -67,13 +71,24 @@ type AnsiColorName = keyof AnsiColors;  // from @taskflow/shared, not exported f
 export interface AnsiSpan { text: string; fg: AnsiColorName | null; bold: boolean }
 export function parseAnsi(input: string): AnsiSpan[][];  // per line; SGR 0/1/22/30-37/39/90-97 kept, every other escape dropped
 
-// lib/composer-state.ts
-export type ComposerMode = "send" | "interrupt" | "force-stop" | "stopping";
-export function composerMode(input: { turnActive: boolean; interruptedAt: number | null; now: number; stopRequested: boolean }): ComposerMode;
+// session-ui core: requests/user-input-answers.ts (moved from the desktop card)
+export interface QuestionDraft { selected: string[]; freeText: string }
+export function buildSubmittedAnswer(question: SdkUserInputQuestion, draft: QuestionDraft | undefined): string | string[] | null;
+export function resolveUserInputAnswers(request: SdkPendingUserInputRequest, drafts: Record<string, QuestionDraft>):
+    { answers: Record<string, string | string[]>; missingQuestionId: string | null }; // required defaults to true; allowEmpty gives "" or []
+export function showsFreeText(question: SdkUserInputQuestion): boolean;            // allowFreeText !== false || no options
+// session-ui core: timeline/turn-key.ts
+export function sessionTurnKey(meta: SdkSessionMeta | undefined): string | null;    // running ? (activeTurnId ?? "running") : null
 
-// lib/request-answers.ts
-export function buildUserInputAnswers(request: SdkPendingUserInputRequest, picks: Record<string, string[]>, freeText: Record<string, string>):
-    { ok: true; answers: Record<string, string | string[]> } | { ok: false; missingQuestionId: string };
+// lib/composer-state.ts
+export type ComposerMode = "send" | "interrupt" | "interrupting" | "force-stop" | "stopping";
+export interface ComposerStopState { interruptedTurnKey: string | null; interruptedAt: number | null; forceSentTurnKey: string | null }
+export function composerMode(turnKey: string | null, stop: ComposerStopState, now: number): ComposerMode;
+// Stop state only counts for the turn it was made for: a new turnKey reads as "interrupt" again.
+
+// lib/subscription-plan.ts
+export type SessionHold = { kind: "live" } | { kind: "transcript" } | { kind: "none" };
+export function sessionHold(view: SessionView): SessionHold; // chat/starting -> live, transcript -> transcript, cli/gone -> none
 ```
 
 ## Rules
@@ -93,11 +108,13 @@ export function buildUserInputAnswers(request: SdkPendingUserInputRequest, picks
     - `autoExpanded` follows desktop `SdkTimeline` (~line 325): a group is open while it runs, and closes once an assistant message follows it. That is, `(anyItemActive || (isTrailing && sessionWorking && !hasFollowingAssistant)) && !hasFollowingAssistant`.
   - Pending requests that aren't plan approvals with a plan item are appended in `createdAt` order, as `approval` or `question` rows.
   - Row ids are stable across renders: the item id, the group key or the request id.
-- **Composer:**
-  - No turn active → `send`.
-  - Turn active and not interrupted → `interrupt`.
-  - `FORCE_STOP_AFTER_MS` after Interrupt → `force-stop`, which calls `interrupt(…, true)`.
+- **Composer** (keyed by `sessionTurnKey`, as the desktop's `SdkComposer` is):
+  - No turn → `send`.
+  - A turn that wasn't interrupted → `interrupt`.
+  - Interrupted, and less than `FORCE_STOP_AFTER_MS` since → `interrupting`. From then on → `force-stop`, which calls `interrupt(…, true)`.
   - After force stop → `stopping` until the turn ends.
+  - If the desktop starts a new turn meanwhile, the new key starts at `interrupt`.
+  - A rejected interrupt or force RPC clears that part of the stop state, so the button comes back.
   - The draft lives in `setDraft` / `clearDraftIfRevision` under the session key, so it follows the desktop's draft rules.
   - Agent config: show only the permission-mode control from `buildComposerConfigOptions` (for example Claude's plan mode), sent with `setConfig`. Models and effort are never shown.
 
@@ -108,7 +125,7 @@ export function buildUserInputAnswers(request: SdkPendingUserInputRequest, picks
 - [ ] **Step 1: Write the tests.**
   - `session-view.test.ts`: one case per branch in **Rules**, plus an SDK ref with a live store state and items → `chat`.
   - `feed-rows.test.ts`:
-    - The Section 1 segment fixture maps to `[assistant, work(count 2), assistant]`.
+    - The Section 1 segment fixture (`assistant_message`, `command_execution`, `file_change`, `assistant_message`) maps to `[assistant, work(count 2), assistant]`.
     - A trailing running group has `autoExpanded: true`; the same group followed by an assistant message has `false`.
     - A plan approval with a matching `proposed_plan` item lands on the `plan` row, not as an `approval` row.
     - A plan approval whose item isn't loaded becomes an `approval` row.
@@ -124,14 +141,18 @@ export function buildUserInputAnswers(request: SdkPendingUserInputRequest, picks
     - `\u001b[1;92m` is bold `brightGreen`.
     - Cursor and OSC sequences are dropped.
     - `\r\n` splits lines.
-  - `composer-state.test.ts`: the four modes, and the exact boundary at `FORCE_STOP_AFTER_MS`.
-  - `request-answers.test.ts`:
-    - A required question with no pick and no text → `missingQuestionId`.
-    - A `multiSelect` question returns `string[]`.
-    - A single choice returns the option's `value ?? label`.
-    - Free text wins over an empty pick when `allowFreeText` is set.
-- [ ] **Step 2:** Run `bun test packages/mobile/src/lib`. Expected: FAIL.
-- [ ] **Step 3: Implement** the six modules.
+  - `composer-state.test.ts`:
+    - the five modes, and the exact boundary at `FORCE_STOP_AFTER_MS`
+    - turn A interrupted at t, turn B (a new key from the desktop) at t + 3 s → `interrupt`, and at t + 11 s still `interrupt`
+  - `subscription-plan.test.ts`: every `SessionView` maps as in the signature.
+  - `packages/session-ui/src/requests/user-input-answers.test.ts`:
+    - With `required` and `allowFreeText` both omitted and no options, free text shows, and an empty answer gives `missingQuestionId`.
+    - `required: false` with no answer leaves the question out.
+    - `allowEmpty: true` gives `""`, or `[]` for `multiSelect`.
+    - `multiSelect` merges the picks with the typed text, without duplicating it.
+    - Typed text wins over a pick for a single choice.
+- [ ] **Step 2:** Run `bun test packages/mobile/src/lib packages/session-ui/src/requests`. Expected: FAIL.
+- [ ] **Step 3: Implement** the six app modules, then move the two `session-ui` helpers (see **Files**) and switch the desktop to them.
   - `highlight.ts` imports `prismjs` core and the language components it lists, and maps Prism token types to roles. Prism components register on the global `Prism`, so import `prismjs` first.
   - Map `AnsiColorName` onto `MobileTheme.ansi`.
 - [ ] **Step 4:** Run the tests. Expected: PASS.
@@ -141,8 +162,9 @@ export function buildUserInputAnswers(request: SdkPendingUserInputRequest, picks
 
 - [ ] **Step 1: Build the views** to the preview's chat screen.
   - **`SessionScreen`:**
-    - On mount it calls `subscribe(MOBILE_BACKEND_ID, sessionId, transport, { agentType })`, and `unsubscribe` on unmount.
-    - For `transcript` it calls `loadTranscript` instead.
+    - One effect keyed on `(backendId, sessionId, sessionHold(view).kind)`. For `live` it calls `subscribe(backendId, sessionId, transport, { agentType })`, with `unsubscribe` in its cleanup. For `transcript` it calls `loadTranscript`.
+    - The view comes from live data (the `SessionRef.state` and status), so Resume from the phone or from the desktop moves `transcript` → `starting` → `chat`. The effect's cleanup runs before the live subscription, which takes over from the transcript (`sdk-session-store.ts` ~line 1044).
+    - `backendId` comes from `useConnection()`.
     - The header shows the agent, then the session label, then the workspace title.
   - **`ChatFeed`:** `@legendapp/list` over `buildFeedRows`.
     - Keep the end in view while new rows arrive, with the same props t3code uses (`maintainScrollAtEnd`, `maintainVisibleContentPosition`; see `apps/mobile/src/features/threads/ThreadFeed.tsx` ~line 5279 at the pinned commit).
@@ -158,17 +180,17 @@ export function buildUserInputAnswers(request: SdkPendingUserInputRequest, picks
     - Show `command` or `filePath` in `FONT_CODE`, and `detail`, clipped with "Show more".
     - Buttons for the request's `options`: "Allow once", "Allow for session", "Always allow", "Deny". This is the desktop's wording; read `SdkPendingApprovalCard.tsx` for the order.
     - `supportsFeedback` adds a feedback field sent with Deny.
-    - Every button calls `respondRequest` and disables until the request leaves `pendingRequests`.
+    - Every button calls `respondRequest`. While its promise is pending, the request id is in a local `submitting` set and the card's buttons are disabled. `finally` removes the id. A rejection shows the error under the buttons, and the card is usable again while the request is still pending, as desktop `SdkSessionView` (~line 202) does. After a reconnect the store's resync decides whether the card is still there.
   - **`QuestionCard`:**
     - The header and question, the options as choice rows (check marks for `multiSelect`), and a free-text field when `allowFreeText`.
     - `isSecret` uses `secureTextEntry`.
-    - Submit uses `buildUserInputAnswers`. On `missingQuestionId`, scroll to that question and mark it.
-  - **`PlanCard`:** the plan item's markdown in a bordered block. With an approval: "Approve plan" (`allow_once`) and "Keep planning" (`deny`, with optional feedback), as in `SdkProposedPlanCard.tsx`.
+    - Free text shows when `showsFreeText(question)`. Submit uses `resolveUserInputAnswers`. On `missingQuestionId`, scroll to that question and mark it. Submission follows the same `submitting` rule as approvals.
+  - **`PlanCard`:** the plan item's markdown in a bordered block. With an approval: "Approve plan" (`allow_once`) and "Keep planning" (`deny`, with optional feedback), as in `SdkProposedPlanCard.tsx`. It follows the same `submitting` rule.
   - **Banners**, inline above the composer:
     - the store's `connectionState === "error"` with its `error`
     - "Reconnecting…" while the client reconnects
 - [ ] **Step 2: Build `Composer`.**
-  - A `TextInput` (multiline, 16 pt, grows to 6 lines), with the mode button on the right driven by `composerMode`. It re-renders once a second only while `interrupt` is pending.
+  - A `TextInput` (multiline, 16 pt, grows to 6 lines), with the mode button on the right driven by `composerMode(sessionTurnKey(meta), stop, now)`. It re-renders once a second only while the mode is `interrupting`.
   - Send calls `sendPrompt` and clears the draft with `clearDraftIfRevision`.
   - Respect the keyboard with `KeyboardAvoidingView` (iPhone) and the bottom safe area.
   - The permission-mode chip sits above the field only when the agent has one.
@@ -193,8 +215,9 @@ export function buildUserInputAnswers(request: SdkPendingUserInputRequest, picks
   - Ask it for something that needs approval (a file write in the default permission mode), then approve from the phone.
   - Ask it to use a question tool (Claude's `AskUserQuestion`), then answer from the phone.
   - Send a long task, press Interrupt, then check that Force stop appears at 10 s.
-  - Open the same session in the dev desktop UI (`VITE_BACKEND_PORT=<port> bun run dev` in `packages/ui`). A prompt sent from either side shows on both.
-  - Interrupt the backend (restart it), then open the session: the transcript, then Resume works.
+  - Open the same session in the dev desktop UI: `VITE_BACKEND_PORT=<port> VITE_BACKEND_TOKEN=<token> bun run dev` in `packages/ui`, with both values read from the sandbox's port handshake file (`config.portFile`, written by `writePortHandshake` in `backend/src/index.ts`). Don't print the token. A prompt sent from either side shows on both.
+  - Interrupt the backend (restart it), then open the session: the transcript, then Resume works. Restart again, keep the transcript open on the phone, and Resume from the desktop: the phone's open screen moves to the live chat by itself.
+  - Make an approval's reply fail (stop the backend right after tapping Allow): the card shows the error and is usable again after the reconnect.
   - Open the shell session: `CliSessionCard`.
   - On the iPad simulator: the same session in the right pane with the tab bar.
   - Save screenshots in `reviews/s6/`, then shut the simulator down and stop the sandbox and its agents.
