@@ -43,3 +43,14 @@
 | P2 | Sheet dismissal while launching | `onRequestClose` ignores the request while `creating` (RN blocks swipe dismissal unless `allowSwipeDismissal`, so this mostly guards Android back; harmless) |
 | P2 | Keyboard frame `screenY: 0` (cross-fade) | Ignored in `KeyboardAvoider` |
 | P2 | CLI card always says "terminal" | `cliActivityLabel` shows working / idle / your turn / needs approval |
+
+## Round 5 (s6-review-5.md) — 4 P2 + 2 P3, all confirmed, fixed
+
+| # | Finding | Fix |
+|---|---|---|
+| P2 | Stale Force stop after a remount (interrupt RPC names no turn) | Stop control disabled until the session's `connectionState` is `ready` |
+| P2 | Launch reply uses a stale layout callback | `NewSessionSheet` calls the latest `onCreated` through a ref |
+| P2 | No retry when loading older history fails | Header shows "Couldn't load older messages" + Try again; pagination stays automatic |
+| P2 | Floating iPad keyboard shrinks the chat | `keyboardOverlap` ignores a keyboard beside the container (x ranges don't intersect) |
+| P3 | Answer drafts survive a machine switch | `sessionUi.clearAll()` in `resetStores` |
+| P3 | Work-log commands/paths clipped to 2 lines | Expanded rows show the full text (selectable) |

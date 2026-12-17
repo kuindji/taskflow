@@ -37,6 +37,10 @@ export function useSessionUi<T>(sessionKey: string, select: (ui: SessionUiState)
 
 /** Writes row state outside React renders (event handlers and effects). */
 export const sessionUi = {
+    /** Forgets every session's state, e.g. when the machine is switched. */
+    clearAll(): void {
+        useStore.setState({ byKey: {} });
+    },
     updateDrafts(
         sessionKey: string,
         requestId: string,

@@ -22,7 +22,7 @@ export const WorkItemRow = memo(function WorkItemRow(props: {
     const line = (kind: string, text: string, suffix?: string) => (
         <View style={styles.line}>
             <Text style={[styles.kind, { color: theme.mutedForeground }]}>{kind}</Text>
-            <Text numberOfLines={2} style={[styles.code, { color: theme.foreground }]}>
+            <Text selectable style={[styles.code, { color: theme.foreground }]}>
                 {text}
             </Text>
             {suffix ? (

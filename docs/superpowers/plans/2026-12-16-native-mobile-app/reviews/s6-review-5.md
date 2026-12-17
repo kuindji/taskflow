@@ -1,0 +1,21 @@
+Changes required: a stale chat can stop the wrong turn, and routine layout or connection changes can leave a newly launched chat unopened or older history inaccessible. The mobile typecheck and 243 focused tests passed; simulator behavior was not verified.
+
+Full review comments:
+
+- [P2] Disable Force stop until the session catches up — /Users/kuindji/Projects/taskflow/.worktrees/mobile-companion-app-plan/packages/mobile/src/session/Composer.tsx:123-126
+  If a user interrupts turn A, switches iPad tabs, and the desktop starts turn B before they return, the remounted composer can offer Force stop for cached turn A while the subscription catches up. I reproduced the stale control with a delayed subscription reply: the interrupt RPC carries only `sessionId`, so it can stop turn B instead. Disable the stop control until the subscription is current, or have the backend verify the expected turn ID. See the [turn-change rule](docs/superpowers/plans/2026-12-16-native-mobile-app/06-sessions.md#L144-L149).
+
+- [P2] Use the current layout when a launch completes — /Users/kuindji/Projects/taskflow/.worktrees/mobile-companion-app-plan/packages/mobile/src/session/NewSessionSheet.tsx:80-83
+  If an iPad user starts a session in the two-pane layout and narrows Split View before the launch reply arrives, `create` still calls the old `onCreated` callback. That callback selects a tab the compact layout does not render, so the sheet closes without opening the new chat. Resolve the current layout when the launch completes, as required by the [launch navigation rule](docs/superpowers/plans/2026-12-16-native-mobile-app/06-sessions.md#L249-L253).
+
+- [P2] Give users a way to retry loading older messages — /Users/kuindji/Projects/taskflow/.worktrees/mobile-companion-app-plan/packages/mobile/src/session/ChatFeed.tsx:104-110
+  If the history request times out or the socket drops while the user is at the top of a long chat, the spinner disappears and the error is discarded. The list can stay at its already-reached threshold with no further request until the user scrolls away and back, making a partial transcript look complete. Keep automatic pagination and show a retry at the top when it fails. See the [history pagination rule](docs/superpowers/plans/2026-12-16-native-mobile-app/06-sessions.md#L209-L212).
+
+- [P2] Avoid shrinking the chat for a keyboard outside its pane — /Users/kuindji/Projects/taskflow/.worktrees/mobile-companion-app-plan/packages/mobile/src/session/KeyboardAvoider.tsx:25-29
+  When iPadOS reports a floating keyboard over the sidebar, the avoider ignores its horizontal position and treats everything below its top edge as covered. Moving the keyboard high enough can squeeze the right-hand chat and composer out of view even though the keyboard does not overlap them. Check the keyboard rectangle against the pane before applying a bottom inset. See the [two-pane layout contract](docs/superpowers/specs/2026-12-16-native-mobile-app-design.md#L178).
+
+- [P3] Clear pending answer drafts when switching machines — /Users/kuindji/Projects/taskflow/.worktrees/mobile-companion-app-plan/packages/mobile/src/session/session-ui-store.ts:19-29
+  If a user types an answer to a pending question and switches Macs before submitting it, the connection reset clears the shared SDK store but leaves the answer in this separate module-level store. The new backend key prevents it from appearing on the other Mac, but the old draft, including text from a masked field, remains in memory for the life of the app. Evict this store's entries for the retired connection as part of the [machine-switch reset](docs/superpowers/specs/2026-12-16-native-mobile-app-design.md#L143).
+
+- [P3] Let users inspect full commands and paths in expanded work logs — /Users/kuindji/Projects/taskflow/.worktrees/mobile-companion-app-plan/packages/mobile/src/session/WorkItemRow.tsx:22-27
+  Even after expanding a work group, command lines and file paths are capped at two lines with no way to reveal the rest. On an iPhone, ordinary multiline commands or long nested paths can lose the arguments or filename needed to understand a failed step. Keep the collapsed preview, but let the expanded row show the full command or path as described in the [work log rules](docs/superpowers/plans/2026-12-16-native-mobile-app/06-sessions.md#L215-L218).

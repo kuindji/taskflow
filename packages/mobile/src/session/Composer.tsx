@@ -48,6 +48,11 @@ export function Composer(props: {
     const keyboardVisible = useKeyboardVisible();
     const { sessionKey, sessionId, transport } = props;
     const meta = useSdkSessionStore((s) => s.sessions[sessionKey]?.snapshotMeta);
+    // The turn this control stops comes from the subscription; until it is current (a remount
+    // while the desktop moved on) the stop request could hit a newer turn, since it names none.
+    const subscriptionCurrent = useSdkSessionStore(
+        (s) => s.sessions[sessionKey]?.connectionState === "ready",
+    );
     const draft = useSdkSessionStore((s) => s.draftsBySession[sessionKey] ?? "");
     const setDraft = useSdkSessionStore((s) => s.setDraft);
     const sending = useSessionUi(sessionKey, (ui) => ui.sending);
@@ -212,7 +217,9 @@ export function Composer(props: {
                     <Pressable
                         accessibilityRole="button"
                         accessibilityLabel={stopLabel}
-                        disabled={mode === "interrupting" || mode === "stopping"}
+                        disabled={
+                            mode === "interrupting" || mode === "stopping" || !subscriptionCurrent
+                        }
                         onPress={() => void pressStop()}
                         style={[
                             styles.stop,
@@ -225,7 +232,10 @@ export function Composer(props: {
                                       backgroundColor: theme.background,
                                       borderColor: theme.hairline,
                                   },
-                            (mode === "interrupting" || mode === "stopping") && styles.dim,
+                            (mode === "interrupting" ||
+                                mode === "stopping" ||
+                                !subscriptionCurrent) &&
+                                styles.dim,
                         ]}>
                         <Text
                             style={[

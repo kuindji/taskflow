@@ -42,6 +42,10 @@ export function NewSessionSheet(props: {
 
     const [agent, setAgent] = useState<SdkAgentType | null>(defaultAgent);
     const [creating, setCreating] = useState(false);
+    const onCreatedRef = useRef(props.onCreated);
+    useEffect(() => {
+        onCreatedRef.current = props.onCreated;
+    }, [props.onCreated]);
     const [error, setError] = useState<string | null>(null);
     const lastFailed = useRef<{ request: string; launchId: string } | null>(null);
     const wasOpen = useRef(false);
@@ -79,7 +83,8 @@ export function NewSessionSheet(props: {
         try {
             const sessionId = await launchSdkSession(transport, { ...request, launchId });
             lastFailed.current = null;
-            props.onCreated(sessionId);
+            // The layout may have changed while the launch ran: call the latest callback.
+            onCreatedRef.current(sessionId);
             props.onClose();
         } catch (failure) {
             lastFailed.current = { request: JSON.stringify(request), launchId };

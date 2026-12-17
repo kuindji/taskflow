@@ -6,6 +6,7 @@ import { ActivityIndicator, Pressable, StyleSheet, Text, View } from "react-nati
 import { buildFeedRows, rowIndexForRequest, type FeedRow } from "../lib/feed-rows";
 import { requestToFocus } from "../lib/session-nav";
 import { useTheme } from "../theme/useTheme";
+import { TextButton } from "../ui/Button";
 import { TYPE } from "../ui/type";
 import { ApprovalCard } from "./ApprovalCard";
 import { AssistantText } from "./AssistantText";
@@ -57,6 +58,7 @@ export function ChatFeed(props: {
     const working = isSessionRunning(state?.snapshotMeta);
     const listRef = useRef<LegendListRef | null>(null);
     const [atEnd, setAtEnd] = useState(true);
+    const [historyFailed, setHistoryFailed] = useState(false);
     const focusedRef = useRef<string | null>(null);
 
     const rows = useMemo(() => (state ? buildFeedRows(state, working) : []), [state, working]);
@@ -104,10 +106,11 @@ export function ChatFeed(props: {
     const loadOlder = useCallback(() => {
         const current = useSdkSessionStore.getState().sessions[sessionKey];
         if (!current?.hasMoreHistory || current.loadingHistory) return;
+        setHistoryFailed(false);
         void useSdkSessionStore
             .getState()
             .loadOlderHistory(sessionKey, transport, sessionId)
-            .catch(() => undefined);
+            .catch(() => setHistoryFailed(true));
     }, [sessionKey, transport, sessionId]);
 
     const jumpToLatest = () => {
@@ -140,6 +143,13 @@ export function ChatFeed(props: {
                 ListHeaderComponent={
                     state?.loadingHistory ? (
                         <ActivityIndicator style={styles.loading} color={theme.mutedForeground} />
+                    ) : historyFailed && state?.hasMoreHistory ? (
+                        <View style={styles.historyFailed}>
+                            <Text style={[styles.errorText, { color: theme.mutedForeground }]}>
+                                Couldn't load older messages.
+                            </Text>
+                            <TextButton label="Try again" onPress={loadOlder} />
+                        </View>
                     ) : null
                 }
                 contentContainerStyle={styles.content}
@@ -165,6 +175,7 @@ const styles = StyleSheet.create({
     fill: { flex: 1 },
     content: { paddingVertical: 8 },
     loading: { padding: 12 },
+    historyFailed: { alignItems: "center", padding: 12, gap: 4 },
     error: { marginHorizontal: 16, marginVertical: 6, padding: 12, borderRadius: 12 },
     errorText: { fontSize: TYPE.second },
     jump: {

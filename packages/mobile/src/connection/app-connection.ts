@@ -29,6 +29,7 @@ import { createAppLifecycleSource } from "../native/lifecycle";
 import { loadLastMachineId, saveLastMachineId } from "../native/preferences";
 import { loadSavedMachines, saveSavedMachines } from "../native/secure-store";
 import { createNativeWebSocket } from "../native/websocket";
+import { sessionUi } from "../session/session-ui-store";
 
 const EXCHANGE_DEADLINE_MS = 15_000;
 
@@ -188,6 +189,7 @@ export function createAppConnection(): AppConnection {
             const previous = snapshot.scope;
             useMobileStore.getState().reset();
             if (previous) useSdkSessionStore.getState().clearBackend(previous.backendId);
+            sessionUi.clearAll();
             archiveWanted = false;
             archiveLoader = newArchiveLoader();
             update({ scope: null, resetKey: snapshot.resetKey + 1 });
