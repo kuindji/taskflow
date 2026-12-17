@@ -31,6 +31,8 @@ import { useSessionController } from "./useSessionController";
 
 const NEW_SESSION_GRACE_MS = 3000;
 
+const latestSubscribe = new Map<string, number>();
+
 /** Subscribes and flags the session as syncing until the first snapshot has landed. */
 function subscribeLive(
     backendId: string,
@@ -39,11 +41,16 @@ function subscribeLive(
     agentType: SdkAgentType | undefined,
 ): void {
     const key = makeSdkSessionKey(backendId, sessionId);
+    const token = (latestSubscribe.get(key) ?? 0) + 1;
+    latestSubscribe.set(key, token);
     sessionUi.setSynced(key, false);
     void useSdkSessionStore
         .getState()
         .subscribe(backendId, sessionId, transport, { agentType })
-        .finally(() => sessionUi.setSynced(key, true));
+        .finally(() => {
+            // A newer subscribe replaced this one: only the latest may mark the session synced.
+            if (latestSubscribe.get(key) === token) sessionUi.setSynced(key, true);
+        });
 }
 
 function errorMessage(error: unknown): string {

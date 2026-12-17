@@ -1,0 +1,12 @@
+A stale Stop control can act on the wrong turn, and the iPad launch and floating-keyboard paths can leave users in the wrong chat or unable to use it. The 272 focused tests, mobile typecheck, and lint passed; the findings concern integration behavior those checks did not cover.
+
+Full review comments:
+
+- [P2] Keep Stop disabled until the current subscription finishes syncing — /Users/kuindji/Projects/taskflow/.worktrees/mobile-companion-app-plan/packages/mobile/src/session/SessionScreen.tsx:41-46
+  After a reconnect, the screen adds a subscription request rather than replacing the store’s reconnect handler. If a second sync starts before the first settles, the superseded request’s `finally` can re-enable Stop while the current turn is still unknown. Server-triggered resyncs also bypass the screen’s flag. Because the interrupt RPC names only the session, tapping Force stop during either window can stop a newer turn than the one shown. Use the shared subscription’s current sync state to gate Stop ([session plan, line 204](docs/superpowers/plans/2026-12-16-native-mobile-app/06-sessions.md#L204)).
+
+- [P2] Preserve the new tab selection until the session appears — /Users/kuindji/Projects/taskflow/.worktrees/mobile-companion-app-plan/packages/mobile/src/navigation/HomeSplit.tsx:199-202
+  On iPad, retrying a launch after a lost reply can return the original session ID before the workspace refresh lists it. If another sidebar update arrives first, `prune` drops the selected ID because it is not yet in the workspace’s pills. The sheet closes successfully, but the pane stays on the old chat even after the new session arrives. Keep the launch target pending until its pill appears, then select it ([session plan, lines 249–253](docs/superpowers/plans/2026-12-16-native-mobile-app/06-sessions.md#L249-L253)).
+
+- [P2] Avoid collapsing the chat under a floating iPad keyboard — /Users/kuindji/Projects/taskflow/.worktrees/mobile-companion-app-plan/packages/mobile/src/lib/keyboard-overlap.ts:14-17
+  When a floating keyboard sits near the top of the chat pane, this calculation treats everything below the keyboard’s top as covered, even when the keyboard ends well above the composer. For example, a 600-point pane with the keyboard starting 40 points below its top gets 560 points of padding, leaving just 40 points for the feed and composer. Use the keyboard’s full bounds and adjust only when it overlaps the focused input or bottom controls.

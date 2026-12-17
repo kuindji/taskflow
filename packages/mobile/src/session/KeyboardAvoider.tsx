@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type ReactElement, type ReactNode } from "react";
 import {
+    Dimensions,
     Keyboard,
     LayoutAnimation,
     Platform,
@@ -29,7 +30,13 @@ export function KeyboardAvoider(props: { children: ReactNode }): ReactElement {
                 const keyboard = event.endCoordinates;
                 const next = keyboardOverlap(
                     { x, y, width, height },
-                    { x: keyboard.screenX, width: keyboard.width, top: keyboard.screenY },
+                    {
+                        x: keyboard.screenX,
+                        width: keyboard.width,
+                        top: keyboard.screenY,
+                        height: keyboard.height,
+                    },
+                    Dimensions.get("window").height,
                 );
                 LayoutAnimation.configureNext(
                     LayoutAnimation.create(

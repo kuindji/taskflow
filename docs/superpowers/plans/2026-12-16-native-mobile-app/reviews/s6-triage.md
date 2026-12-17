@@ -67,3 +67,11 @@
 |---|---|---|
 | P2 | A reconnect resync leaves `synced` true, so Force stop can hit a newer turn | Confirmed. The screen re-subscribes through `subscribeLive` on `transport.onReconnect` (replacing the store's own handler), so the flag drops until the sync settles |
 | P2 | Kimi's plan review arrives as a `user_input` question whose Approve ignores a truncated plan | Rejected as not fixable on the client: the request carries no plan item reference (only `SdkPendingApprovalRequest.planItemId` exists), and the desktop card has the same behaviour. Recorded in the handoff as a known gap |
+
+## Round 8 (s6-review-8.md) — 3 P2, ceiling reached, no P0/P1: 2 fixed (not re-reviewed), 1 deferred
+
+| # | Finding | Verdict |
+|---|---|---|
+| P2 | A superseded subscribe's `finally` re-enables Stop; server-triggered resyncs bypass the flag | Superseded case confirmed, fixed (only the latest `subscribeLive` marks synced). Server-triggered resyncs without a reconnect remain: the store exposes no sync signal, and the real fix is the backend naming the turn in the interrupt request |
+| P2 | Retried launch selects a session before its pill exists; `prune` can drop the selection | Plausible, deferred: needs a pending-launch target in `HomeSplit` (lost reply + retry + a sidebar update in between). Recorded in the handoff |
+| P2 | A floating keyboard near the top of the pane collapses the chat | Confirmed, fixed: only a docked keyboard (bottom at the screen's bottom) reserves space |
