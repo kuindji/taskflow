@@ -97,15 +97,30 @@ function collect(): RawEntry[] {
     return [...entries.values()];
 }
 
-/** The fenced text block that follows a `## <heading>` section in THIRD_PARTY_LICENSES.md. */
+/** The first fenced text block under a heading (`## t3code`, `### glog`) in THIRD_PARTY_LICENSES.md. */
 function noticeText(heading: string): string {
     const doc = readFileSync(join(REPO_DIR, "THIRD_PARTY_LICENSES.md"), "utf8");
-    const start = doc.indexOf(`\n## ${heading}\n`);
-    if (start < 0) throw new Error(`THIRD_PARTY_LICENSES.md has no "## ${heading}" section`);
+    const start = doc.indexOf(`\n${heading}\n`);
+    if (start < 0) throw new Error(`THIRD_PARTY_LICENSES.md has no "${heading}" section`);
     const block = /```text\n([\s\S]*?)\n```/.exec(doc.slice(start));
-    if (!block?.[1]) throw new Error(`"## ${heading}" has no license text block`);
+    if (!block?.[1]) throw new Error(`"${heading}" has no license text block`);
     return block[1].trim();
 }
+
+/**
+ * Native libraries React Native links into the binary (its prebuilt ReactNativeDependencies
+ * framework and Hermes). No npm manifest lists them; their notices live in
+ * THIRD_PARTY_LICENSES.md under "React Native's native libraries".
+ */
+const NATIVE_LIBRARIES: { name: string; version: string; license: string }[] = [
+    { name: "glog", version: "0.3.5", license: "BSD-3-Clause" },
+    { name: "double-conversion", version: "1.1.6", license: "BSD-3-Clause" },
+    { name: "SocketRocket", version: "native", license: "BSD-3-Clause" },
+    { name: "folly", version: "native", license: "Apache-2.0" },
+    { name: "fmt", version: "native", license: "MIT" },
+    { name: "boost", version: "native", license: "BSL-1.0" },
+    { name: "Hermes", version: "native", license: "MIT" },
+];
 
 /** The leading C block comment of a vendored source file, without the comment markers. */
 function headerComment(file: string): string {
@@ -144,11 +159,12 @@ function vendoredMarkdownEntries(): RawEntry[] {
 function adaptedEntries(): RawEntry[] {
     return [
         ...vendoredMarkdownEntries(),
+        ...NATIVE_LIBRARIES.map((lib) => ({ ...lib, text: noticeText(`### ${lib.name}`) })),
         {
             name: "t3code",
             version: T3CODE_COMMIT.slice(0, 8),
             license: "MIT",
-            text: noticeText("t3code"),
+            text: noticeText("## t3code"),
         },
         {
             name: "JetBrains Mono",

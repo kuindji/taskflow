@@ -200,9 +200,11 @@ export function createAlertDetector(deps: {
         const owner = current.visible.get(sessionId);
         if (!owner || !deps.isForeground()) return;
         const wasWorking =
-            owner.mode === "cli"
+            owner.mode === "cli" && previousHook !== undefined
                 ? previousHook === "working"
-                : before.sessionStatuses[sessionId] === "working";
+                : // SDK sessions, and a CLI session whose hooks this app hasn't heard yet (it
+                  // connected mid-turn): the store's status, from the snapshot.
+                  before.sessionStatuses[sessionId] === "working";
         if (!wasWorking || (before.pendingCountsBySession[sessionId] ?? 0) > 0) return;
         cancelSettle(sessionId);
         settleTimers.set(

@@ -330,6 +330,16 @@ describe("alert detector", () => {
             expect(alerts).toEqual([]);
         });
 
+        test("connected mid-turn: with no hook status yet, the snapshot's working counts", () => {
+            setup({
+                tasks: [task("t1", "Fix login", [session("c1", "codex")])],
+                sessionStatuses: { c1: "working" },
+            });
+            send(status("c1", "attention", { mode: "cli" }));
+            scheduler.advance(ATTENTION_SETTLE_MS);
+            expect(alerts.map((a) => a.kind)).toEqual(["waiting"]);
+        });
+
         test("an exit still emits exited", () => {
             send(exited("c1"));
             expect(alerts).toHaveLength(1);

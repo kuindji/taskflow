@@ -285,6 +285,19 @@ export function findWorkspace(
     return null;
 }
 
+/** The id of the sidebar workspace that shows this session as a pill, if any. */
+export function workspaceOfSession(
+    sections: readonly ProjectSection[],
+    sessionId: string,
+): string | null {
+    for (const section of sections) {
+        for (const workspace of [section.workspace, ...section.tasks]) {
+            if (workspace.pills.some((pill) => pill.sessionId === sessionId)) return workspace.id;
+        }
+    }
+    return null;
+}
+
 export function buildArchivedList(
     archivedTasks: readonly Task[],
     projects: readonly Project[],

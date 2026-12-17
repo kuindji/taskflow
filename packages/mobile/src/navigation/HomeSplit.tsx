@@ -79,6 +79,8 @@ export function HomeSplit(props: {
 
     const [selection, dispatch] = useReducer(reduceSelection, INITIAL_WORKSPACE_SELECTION);
     const [newTaskOpen, setNewTaskOpen] = useState(false);
+    /** An alert tap closed New Task: a submitted task finishes in the background. */
+    const [newTaskKeepRunning, setNewTaskKeepRunning] = useState(false);
     const [newSessionWorkspace, setNewSessionWorkspace] = useState<WorkspaceModel | null>(null);
     const [revealRequest, setRevealRequest] = useState<{ workspaceId: string; seq: number } | null>(
         null,
@@ -168,6 +170,7 @@ export function HomeSplit(props: {
         const target = workspaceTarget.take();
         if (!target) return;
         // A sheet would cover what the tap opens.
+        setNewTaskKeepRunning(true);
         setNewTaskOpen(false);
         setNewSessionWorkspace(null);
         if (!target.reveal) return;
@@ -257,7 +260,10 @@ export function HomeSplit(props: {
             revealRequest={revealRequest}
             onRevealHandled={handleRevealHandled}
             onMachines={props.onMachines}
-            onNewTask={() => setNewTaskOpen(true)}
+            onNewTask={() => {
+                setNewTaskKeepRunning(false);
+                setNewTaskOpen(true);
+            }}
             onArchived={props.onArchived}
             onToggleFold={handleToggleFold}
             onPressWorkspace={handlePressWorkspace}
@@ -312,6 +318,7 @@ export function HomeSplit(props: {
             />
             <NewTaskSheet
                 open={newTaskOpen}
+                keepRunningOnClose={newTaskKeepRunning}
                 defaultProjectId={defaultProjectId}
                 onClose={() => setNewTaskOpen(false)}
                 onOpened={handleTaskOpened}

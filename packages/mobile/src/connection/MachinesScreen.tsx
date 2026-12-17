@@ -146,6 +146,7 @@ export function MachinesScreen(props: {
                 </View>
                 <Pressable
                     accessibilityRole="button"
+                    accessibilityLabel="Open source licenses"
                     onPress={props.onLicenses}
                     style={[styles.list, styles.linkRow, { backgroundColor: theme.card }]}>
                     <Text style={[styles.name, { color: theme.cardForeground }]}>

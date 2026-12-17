@@ -8,7 +8,7 @@ import { FullWindowOverlay } from "react-native-screens";
 import { useConnection } from "../connection/useConnection";
 import { createAlertDetector, type AlertDetector, type MobileAlert } from "../lib/alert-detector";
 import { isRegularWidth } from "../lib/layout";
-import { buildSidebar, findWorkspace } from "../lib/sidebar-model";
+import { buildSidebar, findWorkspace, workspaceOfSession } from "../lib/sidebar-model";
 import { openSession } from "../navigation/open-session";
 import type { RootStackParamList } from "../navigation/types";
 import { workspaceTarget } from "../navigation/workspace-target";
@@ -94,8 +94,14 @@ export function AlertProvider(props: {
         const alert = banner?.alert;
         setBanner(null);
         if (!alert || !navigationRef.isReady()) return;
+        const sections = buildSidebar(useMobileStore.getState());
+        // The desktop may have moved the session since the alert; an exit keeps its workspace.
+        const currentWorkspaceId =
+            alert.target === "session"
+                ? (workspaceOfSession(sections, alert.sessionId) ?? alert.workspaceId)
+                : alert.workspaceId;
         const target = {
-            workspaceId: alert.workspaceId,
+            workspaceId: currentWorkspaceId,
             sessionId: alert.target === "session" ? alert.sessionId : null,
             requestId: alert.requestId,
         };
@@ -106,7 +112,7 @@ export function AlertProvider(props: {
             return;
         }
         // An exited project session can take its workspace out of the sidebar with it.
-        if (findWorkspace(buildSidebar(useMobileStore.getState()), alert.workspaceId) === null) {
+        if (findWorkspace(sections, currentWorkspaceId) === null) {
             Alert.alert("Nothing to open", "That workspace is no longer in the sidebar.");
             return;
         }

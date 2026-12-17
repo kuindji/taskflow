@@ -6,7 +6,7 @@ import {
     type TaskLaunchFlowState,
 } from "@taskflow/mobile-core";
 import { AGENT_DISPLAY_NAMES, supportsSdkMode, type SdkAgentType } from "@taskflow/shared";
-import { useEffect, useMemo, useRef, useState, type ReactElement } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactElement } from "react";
 import {
     ActivityIndicator,
     KeyboardAvoidingView,
@@ -30,12 +30,25 @@ import { Button, TextButton } from "../ui/Button";
 import { Field } from "../ui/Field";
 import { TYPE } from "../ui/type";
 
+/** Phases that finish on their own; the others wait for the owner, so a close cancels them. */
+const RUNNING_PHASES = new Set<TaskLaunchFlowState["phase"]>([
+    "creating",
+    "waiting-worktree",
+    "launching-session",
+    "disabling-worktree",
+]);
+
 /** Page sheet for creating a task, waiting for worktree setup, and optionally launching an SDK agent. */
 export function NewTaskSheet(props: {
     open: boolean;
     defaultProjectId?: string;
     onClose: () => void;
     onOpened: (taskId: string, sessionId?: string) => void;
+    /**
+     * Set when something else (an alert tap) closes the sheet: a submitted task keeps creating
+     * and launching its agent in the background, without opening it.
+     */
+    keepRunningOnClose?: boolean;
 }): ReactElement {
     const theme = useTheme();
     const { transport } = useConnection();
@@ -123,6 +136,12 @@ export function NewTaskSheet(props: {
         installedSdkAgents,
     ]);
 
+    // A layout effect, so the flow effect's cleanup below already sees the closing render's value.
+    const keepRunningRef = useRef(false);
+    useLayoutEffect(() => {
+        keepRunningRef.current = props.keepRunningOnClose === true;
+    }, [props.keepRunningOnClose]);
+
     // Own one TaskLaunchFlow per open session + transport.
     useEffect(() => {
         if (!props.open || !transport) {
@@ -131,10 +150,12 @@ export function NewTaskSheet(props: {
             setFlowState({ phase: "idle" });
             return;
         }
+        let detached = false;
         const flow = createTaskLaunchFlow({
             transport,
             upsertTask,
             onOpened: (taskId, sessionId) => {
+                if (detached) return;
                 onOpenedRef.current(taskId, sessionId);
                 onCloseRef.current();
             },
@@ -144,7 +165,11 @@ export function NewTaskSheet(props: {
         const unsub = flow.subscribe(setFlowState);
         return () => {
             unsub();
-            flow.cancel();
+            if (keepRunningRef.current && RUNNING_PHASES.has(flow.getState().phase)) {
+                detached = true;
+            } else {
+                flow.cancel();
+            }
             if (flowRef.current === flow) flowRef.current = null;
         };
     }, [props.open, transport, upsertTask]);
