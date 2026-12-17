@@ -1,7 +1,7 @@
 import { createNativeStackNavigator } from "@react-navigation/native-stack";
 import { useMobileStore } from "@taskflow/mobile-core";
 import { useEffect, useMemo, useSyncExternalStore, type ReactElement } from "react";
-import { StyleSheet, Text, View } from "react-native";
+import { StyleSheet, Text, useWindowDimensions, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 
 import { IncompatibleScreen } from "../connection/IncompatibleScreen";
@@ -9,6 +9,7 @@ import { MachinesScreen } from "../connection/MachinesScreen";
 import { PairScreen } from "../connection/PairScreen";
 import { RevokedScreen } from "../connection/RevokedScreen";
 import { useConnection } from "../connection/useConnection";
+import { isRegularWidth } from "../lib/layout";
 import { findSessionContext } from "../lib/session-lookup";
 import { SessionScreen } from "../session/SessionScreen";
 import { LicenseScreen, LicensesScreen } from "../settings/LicensesScreen";
@@ -19,6 +20,7 @@ import { TYPE } from "../ui/type";
 import { HomeSplit } from "./HomeSplit";
 import { openSession } from "./open-session";
 import { pendingPairLink } from "./pending-pair-link";
+import { workspaceTarget } from "./workspace-target";
 import type { RootScreenProps, RootStackParamList } from "./types";
 
 const Stack = createNativeStackNavigator<RootStackParamList>();
@@ -79,6 +81,20 @@ function SessionRoute({ navigation, route }: RootScreenProps<"Session">): ReactE
         () => findSessionContext(projects, tasks, sessionId),
         [projects, tasks, sessionId],
     );
+    // A regular width shows sessions in the split's pane: when the window widens (Split View,
+    // rotation), hand this chat to the pane, with its tab selected, and leave the stack.
+    const regular = isRegularWidth(useWindowDimensions().width);
+    const workspaceId = context?.workspaceId ?? null;
+    useEffect(() => {
+        if (!regular || workspaceId === null) return;
+        workspaceTarget.post({
+            workspaceId,
+            sessionId,
+            requestId: requestId ?? null,
+            reveal: true,
+        });
+        navigation.popToTop();
+    }, [regular, workspaceId, sessionId, requestId, navigation]);
 
     return (
         <SafeAreaView

@@ -9,3 +9,12 @@
 | 3 | P2 | An interrupted CLI session (backend restarted, PTY gone) is shown as "Running in a terminal" | **Confirmed** | `cliCardText` (`sidebar-model.ts`): interrupted → "Stopped" and a pointer to resume it on the Mac (mobile can't resume CLI sessions); resuming → "Resuming on <machine>"; live unchanged. 3 tests |
 
 Gates after the fixes: mobile 266 tests, session-ui store tests (component tests pass from the repo root, one file at a time), workspace typecheck, oxlint, `bun fmt`.
+
+## Round 2
+
+| # | Sev | Finding | Verdict | Fix |
+|---|---|---|---|---|
+| 1 | P2 | A New Task retry after a backend restart (or after more than 10 min) creates a second task: the `createId` dedupe is in memory | **Confirmed, deferred.** This is Section 2's design ("idempotent per pairing, 10 min"). Persisting the request-to-task mapping is a backend change, listed in the handoff's follow-ups for the owner | |
+| 2 | P2 | A socket that drops during the first data load reopens through the `!loaded` gate branch, which skips the reconnect handlers: a chat opened meanwhile stays "connection lost" | **Confirmed** | `runGate(l, reopened)`: a reopen runs the registered handlers even before the first load has finished. 2 tests |
+| 3 | P2 | iPad Split View: a chat opened at compact width stays pushed over `HomeSplit` when the window widens past 700 pt | **Confirmed** (by reading the code; agent-device can't resize Split View) | `SessionRoute` watches the width. At regular width it posts a `workspaceTarget` (workspace, session tab, request) and pops to the split, which selects them. An owner check (Split View resize) |
+| 4 | P3 | Back during the pairing's save keeps machine A on screen, but the saved `lastUsedId` makes B the startup machine | **Confirmed** | A cancelled pairing that is already saved restores `lastUsedId` and writes the list again. Test added |

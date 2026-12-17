@@ -283,7 +283,8 @@ export function createConnectionController(deps: ConnectionControllerDeps): Conn
         setState(connectedState(l));
     }
 
-    async function runGate(l: LiveConnection): Promise<void> {
+    /** `reopened`: a later socket of this connection (not its first open). */
+    async function runGate(l: LiveConnection, reopened = false): Promise<void> {
         const run = ++l.gateRun;
         l.gateOpen = false;
         l.readyOnConnected = null;
@@ -321,6 +322,9 @@ export function createConnectionController(deps: ConnectionControllerDeps): Conn
         }
 
         if (!l.loaded) {
+            // The socket dropped during the first load: views that subscribed meanwhile (the
+            // sidebar can show sessions early) still need their reconnect.
+            if (reopened) for (const handler of [...l.reconnectHandlers]) handler();
             try {
                 await deps.loadData(l.scope);
             } catch (err) {
@@ -446,7 +450,7 @@ export function createConnectionController(deps: ConnectionControllerDeps): Conn
             }),
             client.onReconnect(() => {
                 if (live !== l) return;
-                void runGate(l);
+                void runGate(l, true);
             }),
         );
         startUnreachableTimer(l);
@@ -537,7 +541,12 @@ export function createConnectionController(deps: ConnectionControllerDeps): Conn
                     return { ok: false, message: SAVE_FAILED };
                 }
                 if (myIntent !== intent) {
-                    // Saved, but the owner moved on: keep the machine, don't switch to it.
+                    // Saved, but the owner moved on: keep the machine, don't switch to it, and
+                    // don't start on it next launch either.
+                    if (list.lastUsedId === machine.id) {
+                        list = { ...list, lastUsedId: before.lastUsedId };
+                        void persist();
+                    }
                     return { ok: false, message: "Pairing was cancelled." };
                 }
                 teardown();

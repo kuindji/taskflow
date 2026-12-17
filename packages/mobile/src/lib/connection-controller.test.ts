@@ -486,6 +486,47 @@ describe("connection controller: protocol", () => {
     });
 });
 
+describe("connection controller: reopen during the first load", () => {
+    test("a socket that drops during the first load runs the reconnect handlers on reopen", async () => {
+        const h = harness(two);
+        h.autoLoad = false;
+        const c = createConnectionController(h.deps);
+        await c.init();
+        const scope = h.scopes[0];
+        if (!scope) throw new Error("no scope");
+        let resyncs = 0;
+        scope.transport.onReconnect?.(() => {
+            resyncs += 1;
+        });
+        h.clients[0]?.open();
+        await flush();
+        expect(h.loads).toHaveLength(1);
+
+        h.clients[0]?.setStatus("reconnecting");
+        h.clients[0]?.reopen();
+        await flush();
+        expect(resyncs).toBe(1);
+        h.loads[1]?.resolve(undefined);
+        await flush();
+        expect(c.getState()).toMatchObject({ kind: "connected", machine: { id: "a" } });
+    });
+
+    test("the first open doesn't run the reconnect handlers", async () => {
+        const h = harness(two);
+        const c = createConnectionController(h.deps);
+        await c.init();
+        const scope = h.scopes[0];
+        if (!scope) throw new Error("no scope");
+        let resyncs = 0;
+        scope.transport.onReconnect?.(() => {
+            resyncs += 1;
+        });
+        h.clients[0]?.open();
+        await flush();
+        expect(resyncs).toBe(0);
+    });
+});
+
 describe("connection controller: unreachable and retry", () => {
     test("a first connect that hangs → unreachable; opening → connected", async () => {
         const h = harness(two);
@@ -862,6 +903,32 @@ describe("connection controller: pair", () => {
         expect(h.clients.some((cl) => cl.target.token === "orphan" && cl.loggedOut === 1)).toBe(
             true,
         );
+    });
+
+    test("cancelPair() while the pairing saves keeps the machine but not as the startup choice", async () => {
+        const h = harness(two);
+        h.deps.exchange = async () => ok("tok-g");
+        const saveGate = deferred<undefined>();
+        let gated = false;
+        const save = h.deps.save;
+        h.deps.save = async (list) => {
+            if (!gated) {
+                gated = true;
+                await saveGate.promise;
+            }
+            await save(list);
+        };
+        const c = createConnectionController(h.deps);
+        await c.init();
+        const pairing = c.pair("https://gamma.tail1234.ts.net", "AB12CD34");
+        await flush();
+        c.cancelPair();
+        saveGate.resolve(undefined);
+        expect((await pairing).ok).toBe(false);
+        await flush();
+        expect(c.getMachines()).toHaveLength(3);
+        expect(h.stored.at(-1)?.lastUsedId).toBe("a");
+        expect(c.getState()).toMatchObject({ machine: { id: "a" } });
     });
 
     test("cancelPair() with no pairing in flight leaves a switch alone", async () => {
