@@ -10,7 +10,7 @@ Index: `index.md`. Spec: `docs/superpowers/specs/2026-12-16-native-mobile-app-de
 
 ## Next step
 
-**Owner gate (Stage 3 complete).** The Release build of the branch's last fix commit is on the iPhone 15 Pro and the iPad Pro 12.9", both paired with sandbox machine A. Sandboxes A and B are still running for the owner's checks (see "Section 7 facts → Owner checks"). After the owner has done them, or says to, tear the sandboxes down (same section). Nothing is pushed.
+**Owner gate (Stage 3 complete), now on TestFlight.** Sandboxes A and B are torn down and the dev app is uninstalled from both devices. The app ships through TestFlight as `com.bearingkind.taskflow` (see "TestFlight"). The owner expects follow-ups and design changes; the desktop needs this branch's backend before the TestFlight app can pair with it, and the owner said not to merge yet. Nothing is pushed.
 
 ## Status
 
@@ -159,7 +159,7 @@ Index: `index.md`. Spec: `docs/superpowers/specs/2026-12-16-native-mobile-app-de
   2. Open the same `taskflow://pair` QR with the system Camera.
   3. Wi-Fi off/on on the iPhone while a session is open: its feed stays, and no launch repeats.
   4. iPad Split View: open a chat at compact width, then widen past half: the chat moves into the split pane with its tab selected (agent-device can't resize Split View).
-- **Teardown, after the owner checks:**
+- **Teardown: done 2026-12-17** before the owner checks, at the owner's request (owner checks 1–4 now go through the TestFlight build). Steps used:
   - Disable Mobile Access in A and B: `bun <scratch>/tools/ws-req.ts <scratch>/{A,B}/port.txt settings:update '{"mobileAccess":{"enabled":false}}'`.
   - Kill the pids in `<scratch>/A/pid`, `<scratch>/B/pid` and `<scratch>/vite.pid`.
   - Check that `tailscale serve status` shows "No serve config" (that was the state before).
@@ -172,6 +172,14 @@ Index: `index.md`. Spec: `docs/superpowers/specs/2026-12-16-native-mobile-app-de
   - Section 6's known gaps still stand (Kimi plan review, Force stop turn id, retried-launch tab selection). The final review also reproduced the Force stop one through an in-place `SDK_SESSION_RESYNC`.
   - **Owner question:** `TASK_CREATE`'s `createId` dedupe is in memory for 10 min (Section 2). A retry after a backend restart or a longer outage can create a second task. Persist the mapping, or reconcile before offering a retry?
   - A definitive `TASK_CREATE` rejection (project deleted) locks the New Task draft with only a retry; it should show the error and let the owner edit.
+
+## TestFlight
+
+- **Bundle ids:** production `com.bearingkind.taskflow`, development `com.bearingkind.taskflow.dev` (a dev build sits next to the TestFlight install). The old `com.kuindji.taskflow.mobile` builds are uninstalled. Team `9SX8S58CA8`.
+- **App Store Connect:** app "BearingKind Taskflow" (id 6848702737; "Taskflow" is taken), SKU `bearingkind-taskflow-ios`. Internal group "Internal" has access to all builds; the owner is its tester. `ITSAppUsesNonExemptEncryption` is false, so builds need no compliance answer.
+- **Upload:** `LANG=en_US.UTF-8 bun run --cwd packages/mobile ios:testflight` (prebuild production, archive into `ios/testflight`, export with `destination upload`, then delete `ios/testflight`). Xcode signs and uploads through the Apple account in Xcode; it raises the build number past the latest upload. Missing-dSYM warnings for React, Hermes and ExpoCameraBarcodeScanning are expected.
+- **Gotcha:** don't delete `ios/build` between `pod install` and the build: React Native's codegen output lives there.
+- **First upload:** 0.1.0, 2026-12-17.
 
 ## Owner decisions (2026-12-16)
 

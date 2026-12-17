@@ -12,8 +12,7 @@
 import { join } from "node:path";
 import { parseArgs } from "node:util";
 
-const TEAM_ID = "9SX8S58CA8";
-const SCHEME = "Taskflow";
+import { buildEnv, prepareNative, root, run, SCHEME, xcodebuildBase } from "./ios-build";
 
 const { values } = parseArgs({
     options: {
@@ -31,39 +30,23 @@ if (!udid || (configuration !== "Debug" && configuration !== "Release")) {
     process.exit(2);
 }
 
-const root = join(import.meta.dir, "..");
 // Debug loads JS from Metro over the LAN, which needs the development ATS exception.
-const defaultVariant: string = configuration === "Debug" ? "development" : "production";
-const env: Record<string, string | undefined> = { ...process.env };
-env.APP_VARIANT ??= defaultVariant;
+const env = buildEnv(configuration === "Debug" ? "development" : "production");
 const derivedData = join(root, "ios", "build");
 
-async function run(cmd: string[]): Promise<void> {
-    console.log(`$ ${cmd.join(" ")}`);
-    const proc = Bun.spawn(cmd, { cwd: root, env, stdout: "inherit", stderr: "inherit" });
-    const code = await proc.exited;
-    if (code !== 0) throw new Error(`${cmd[0]} exited with ${code}`);
-}
-
-await run(["bunx", "expo", "prebuild", "--platform", "ios", "--no-install"]);
-await run(["pod", "install", "--project-directory=ios"]);
-await run([
-    "xcodebuild",
-    "-workspace",
-    `ios/${SCHEME}.xcworkspace`,
-    "-scheme",
-    SCHEME,
-    "-configuration",
-    configuration,
-    "-destination",
-    values.generic ? "generic/platform=iOS" : `id=${udid}`,
-    "-derivedDataPath",
-    derivedData,
-    "-allowProvisioningUpdates",
-    ...(values.generic ? [] : ["-allowProvisioningDeviceRegistration"]),
-    `DEVELOPMENT_TEAM=${TEAM_ID}`,
-    "build",
-]);
+await prepareNative(env);
+await run(
+    [
+        ...xcodebuildBase(configuration),
+        "-destination",
+        values.generic ? "generic/platform=iOS" : `id=${udid}`,
+        "-derivedDataPath",
+        derivedData,
+        ...(values.generic ? [] : ["-allowProvisioningDeviceRegistration"]),
+        "build",
+    ],
+    env,
+);
 const app = join(derivedData, "Build", "Products", `${configuration}-iphoneos`, `${SCHEME}.app`);
-await run(["xcrun", "devicectl", "device", "install", "app", "--device", udid, app]);
+await run(["xcrun", "devicectl", "device", "install", "app", "--device", udid, app], env);
 console.log(`Installed ${app}`);

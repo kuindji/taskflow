@@ -46,7 +46,7 @@
 - Fonts: the system font for UI. JetBrains Mono (OFL, bundled) only for code: branches, commands, paths, code blocks.
 - No voice input, model selector, git actions, diffs, files, push notifications, terminal view, subtasks, Android, TestFlight or OTA updates.
 - One machine connected at a time. The connection is Tailscale HTTPS only. No hosted relay.
-- iOS deployment target 18.0. Bundle id `com.kuindji.taskflow.mobile`. URL scheme `taskflow`. Team `9SX8S58CA8`. `supportsTablet: true`.
+- iOS deployment target 18.0. Bundle id `com.bearingkind.taskflow` (`.dev` for development builds; was `com.kuindji.taskflow.mobile` until TestFlight). URL scheme `taskflow`. Team `9SX8S58CA8`. `supportsTablet: true`.
 - t3code source commit for MIT attribution: `pingdotgg/t3code@8f52da1d59d9f786251ff0bb2812e632a41fcfde`, "Copyright (c) 2026 T3 Tools Inc.". Every copied file keeps a header naming it, and `THIRD_PARTY_LICENSES.md` lists it.
 - Device work uses `agent-device` with `AGENT_DEVICE_IOS_TEAM_ID=9SX8S58CA8`.
   - iPhone 15 Pro: `00008130-001E1D611ABA001C`. iPad Pro 12.9": `00008112-001615A90CA3C01E`.

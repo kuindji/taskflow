@@ -12,13 +12,18 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
     orientation: "default",
     userInterfaceStyle: "dark",
     ios: {
-        bundleIdentifier: "com.kuindji.taskflow.mobile",
+        // A separate id for development builds, so one can sit next to the TestFlight install.
+        bundleIdentifier: isDevelopment
+            ? "com.bearingkind.taskflow.dev"
+            : "com.bearingkind.taskflow",
         appleTeamId: "9SX8S58CA8",
         supportsTablet: true,
         // Simulator over loopback only; release builds reach Tailscale's valid certificates. Set
         // both ways: prebuild merges into an existing Info.plist, so leaving the key out would
         // keep a development value in a later Release build.
         infoPlist: {
+            // Only HTTPS and the system's own crypto: exempt from export compliance paperwork.
+            ITSAppUsesNonExemptEncryption: false,
             NSAppTransportSecurity: {
                 NSAllowsArbitraryLoads: false,
                 NSAllowsLocalNetworking: isDevelopment,
