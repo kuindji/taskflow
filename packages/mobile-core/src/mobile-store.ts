@@ -4,8 +4,11 @@ import {
     type AgentAvailability,
     type AgentListResponse,
     type AppSettings,
+    type ChangeStats,
+    type ChangeStatsEvent,
     type Project,
     type ProjectListResponse,
+    type SdkPendingAttentionKind,
     type SdkPendingRequestsChangedEvent,
     type SdkPendingRequestsListResponse,
     type SessionExitedEvent,
@@ -24,8 +27,10 @@ export interface MobileStoreState {
     archivedTasks: Task[];
     agents: AgentAvailability[];
     settings: AppSettings | null;
+    changeStats: Record<string, ChangeStats | null>;
     sessionStatuses: Record<string, SessionStatus>;
     pendingCountsBySession: Record<string, number>;
+    pendingKindBySession: Record<string, SdkPendingAttentionKind>;
     loading: boolean;
     initialLoaded: boolean;
     loadError: string | null;
@@ -193,32 +198,40 @@ function applyProjectEventToList(projects: Project[], event: WsEvent): Project[]
     return projects;
 }
 
+function isPendingAttentionKind(value: unknown): value is SdkPendingAttentionKind {
+    return value === "approval" || value === "question" || value === "plan";
+}
+
 function applySessionStatusEvent(
     sessionStatuses: Record<string, SessionStatus>,
     pendingCountsBySession: Record<string, number>,
+    pendingKindBySession: Record<string, SdkPendingAttentionKind>,
     event: WsEvent,
 ): {
     sessionStatuses: Record<string, SessionStatus>;
     pendingCountsBySession: Record<string, number>;
+    pendingKindBySession: Record<string, SdkPendingAttentionKind>;
 } {
     if (event.type === MSG.SESSION_STATUS) {
         const payload = event.payload as SessionStatusEvent | null;
         if (!payload || typeof payload.sessionId !== "string") {
-            return { sessionStatuses, pendingCountsBySession };
+            return { sessionStatuses, pendingCountsBySession, pendingKindBySession };
         }
         return {
             sessionStatuses: { ...sessionStatuses, [payload.sessionId]: payload.status },
             pendingCountsBySession,
+            pendingKindBySession,
         };
     }
     if (event.type === MSG.SESSION_EXITED) {
         const payload = event.payload as SessionExitedEvent | null;
         if (!payload || typeof payload.sessionId !== "string") {
-            return { sessionStatuses, pendingCountsBySession };
+            return { sessionStatuses, pendingCountsBySession, pendingKindBySession };
         }
         return {
             sessionStatuses: omitKey(sessionStatuses, payload.sessionId),
             pendingCountsBySession: omitKey(pendingCountsBySession, payload.sessionId),
+            pendingKindBySession: omitKey(pendingKindBySession, payload.sessionId),
         };
     }
     if (event.type === MSG.SDK_PENDING_REQUESTS_CHANGED) {
@@ -228,7 +241,7 @@ function applySessionStatusEvent(
             typeof payload.sessionId !== "string" ||
             typeof payload.count !== "number"
         ) {
-            return { sessionStatuses, pendingCountsBySession };
+            return { sessionStatuses, pendingCountsBySession, pendingKindBySession };
         }
         return {
             sessionStatuses,
@@ -236,9 +249,13 @@ function applySessionStatusEvent(
                 payload.count > 0
                     ? { ...pendingCountsBySession, [payload.sessionId]: payload.count }
                     : omitKey(pendingCountsBySession, payload.sessionId),
+            pendingKindBySession:
+                payload.count > 0 && isPendingAttentionKind(payload.kind)
+                    ? { ...pendingKindBySession, [payload.sessionId]: payload.kind }
+                    : omitKey(pendingKindBySession, payload.sessionId),
         };
     }
-    return { sessionStatuses, pendingCountsBySession };
+    return { sessionStatuses, pendingCountsBySession, pendingKindBySession };
 }
 
 const initialState = {
@@ -247,8 +264,10 @@ const initialState = {
     archivedTasks: [] as Task[],
     agents: [] as AgentAvailability[],
     settings: null as AppSettings | null,
+    changeStats: {} as Record<string, ChangeStats | null>,
     sessionStatuses: {} as Record<string, SessionStatus>,
     pendingCountsBySession: {} as Record<string, number>,
+    pendingKindBySession: {} as Record<string, SdkPendingAttentionKind>,
     loading: false,
     initialLoaded: false,
     loadError: null as string | null,
@@ -332,13 +351,23 @@ export const useMobileStore = create<MobileStoreState>((set) => ({
                         let nextCounts: Record<string, number> = res.counts
                             ? { ...res.counts }
                             : {};
+                        let nextKinds: Record<string, SdkPendingAttentionKind> = res.kinds
+                            ? { ...res.kinds }
+                            : {};
                         for (const ev of replayed) {
-                            const updated = applySessionStatusEvent(nextStatuses, nextCounts, ev);
+                            const updated = applySessionStatusEvent(
+                                nextStatuses,
+                                nextCounts,
+                                nextKinds,
+                                ev,
+                            );
                             nextStatuses = updated.sessionStatuses;
                             nextCounts = updated.pendingCountsBySession;
+                            nextKinds = updated.pendingKindBySession;
                         }
                         set({
                             pendingCountsBySession: nextCounts,
+                            pendingKindBySession: nextKinds,
                             sessionStatuses: nextStatuses,
                         });
                     }),
@@ -466,9 +495,23 @@ export const useMobileStore = create<MobileStoreState>((set) => ({
                     applySessionStatusEvent(
                         state.sessionStatuses,
                         state.pendingCountsBySession,
+                        state.pendingKindBySession,
                         event,
                     ),
                 );
+                return;
+            }
+            case MSG.GIT_CHANGE_STATS: {
+                const payload = event.payload as ChangeStatsEvent | null;
+                if (!payload || typeof payload.targetId !== "string" || !("stats" in payload)) {
+                    return;
+                }
+                set((state) => ({
+                    changeStats: {
+                        ...state.changeStats,
+                        [payload.targetId]: payload.stats ?? null,
+                    },
+                }));
                 return;
             }
             case MSG.SETTINGS_UPDATED: {

@@ -1,6 +1,18 @@
 import { beforeEach, describe, expect, test } from "bun:test";
-import { MSG, type Project, type Task } from "@taskflow/shared";
+import { MSG, type ChangeStats, type Project, type Task } from "@taskflow/shared";
 import { useMobileStore } from "./mobile-store";
+
+const sampleStats: ChangeStats = {
+    additions: 12,
+    deletions: 4,
+    fileCount: 3,
+    branch: "tsk-11",
+    ahead: 0,
+    behind: 2,
+    hasChanges: true,
+    diffDisabled: false,
+    commitDisabled: false,
+};
 
 const project: Project = {
     id: "p1",
@@ -38,6 +50,8 @@ describe("useMobileStore", () => {
             agents: [{ type: "claude", available: true, path: "/bin/claude", version: "1.0.0" }],
             sessionStatuses: { s1: "working" },
             pendingCountsBySession: { s1: 2 },
+            pendingKindBySession: { s1: "plan" },
+            changeStats: { t1: sampleStats },
             loading: true,
             initialLoaded: true,
             loadError: "boom",
@@ -52,9 +66,44 @@ describe("useMobileStore", () => {
         expect(state.settings).toBeNull();
         expect(state.sessionStatuses).toEqual({});
         expect(state.pendingCountsBySession).toEqual({});
+        expect(state.pendingKindBySession).toEqual({});
+        expect(state.changeStats).toEqual({});
         expect(state.loading).toBe(false);
         expect(state.initialLoaded).toBe(false);
         expect(state.loadError).toBeNull();
+    });
+
+    test("GIT_CHANGE_STATS stores stats and keeps key with null when cleared", () => {
+        const { applyEvent } = useMobileStore.getState();
+        applyEvent({
+            type: MSG.GIT_CHANGE_STATS,
+            payload: { targetId: "t1", stats: sampleStats },
+        });
+        expect(useMobileStore.getState().changeStats).toEqual({ t1: sampleStats });
+
+        applyEvent({
+            type: MSG.GIT_CHANGE_STATS,
+            payload: { targetId: "t1", stats: null },
+        });
+        expect("t1" in useMobileStore.getState().changeStats).toBe(true);
+        expect(useMobileStore.getState().changeStats.t1).toBeNull();
+    });
+
+    test("SDK_PENDING_REQUESTS_CHANGED tracks pendingKindBySession and clears when count drops to 0", () => {
+        const { applyEvent } = useMobileStore.getState();
+        applyEvent({
+            type: MSG.SDK_PENDING_REQUESTS_CHANGED,
+            payload: { sessionId: "s1", count: 1, kind: "plan" },
+        });
+        expect(useMobileStore.getState().pendingCountsBySession).toEqual({ s1: 1 });
+        expect(useMobileStore.getState().pendingKindBySession).toEqual({ s1: "plan" });
+
+        applyEvent({
+            type: MSG.SDK_PENDING_REQUESTS_CHANGED,
+            payload: { sessionId: "s1", count: 0 },
+        });
+        expect(useMobileStore.getState().pendingCountsBySession).toEqual({});
+        expect(useMobileStore.getState().pendingKindBySession).toEqual({});
     });
 
     test("SESSION_STATUS for a session with no SDK record is still stored (CLI pills)", () => {
@@ -65,20 +114,99 @@ describe("useMobileStore", () => {
         expect(useMobileStore.getState().sessionStatuses).toEqual({ "cli-1": "attention" });
     });
 
-    test("SESSION_EXITED drops the status and the pending count", () => {
+    test("SESSION_EXITED drops the status, pending count, and pending kind", () => {
         const { applyEvent } = useMobileStore.getState();
         applyEvent({ type: MSG.SESSION_STATUS, payload: { sessionId: "s1", status: "working" } });
         applyEvent({ type: MSG.SESSION_STATUS, payload: { sessionId: "s2", status: "working" } });
         applyEvent({
             type: MSG.SDK_PENDING_REQUESTS_CHANGED,
-            payload: { sessionId: "s1", count: 1 },
+            payload: { sessionId: "s1", count: 1, kind: "approval" },
         });
         expect(useMobileStore.getState().pendingCountsBySession).toEqual({ s1: 1 });
+        expect(useMobileStore.getState().pendingKindBySession).toEqual({ s1: "approval" });
 
         applyEvent({ type: MSG.SESSION_EXITED, payload: { sessionId: "s1", exitCode: 0 } });
         const state = useMobileStore.getState();
         expect(state.sessionStatuses).toEqual({ s2: "working" });
         expect(state.pendingCountsBySession).toEqual({});
+        expect(state.pendingKindBySession).toEqual({});
+    });
+});
+
+describe("loadInitialData", () => {
+    test("seeds pendingKindBySession from SDK_PENDING_REQUESTS_LIST and replays buffered events", async () => {
+        let resolvePendingList: (value: unknown) => void = () => {
+            throw new Error("SDK_PENDING_REQUESTS_LIST was not requested");
+        };
+        const transport = {
+            sendRequest: <T>(type: string) => {
+                if (type === MSG.PROJECT_LIST) return Promise.resolve({ projects: [project] } as T);
+                if (type === MSG.TASK_LIST) return Promise.resolve({ tasks: [task] } as T);
+                if (type === MSG.AGENTS_LIST) return Promise.resolve({ agents: [] } as T);
+                if (type === MSG.SETTINGS_GET) return Promise.resolve(null as T);
+                if (type === MSG.SDK_PENDING_REQUESTS_LIST) {
+                    return new Promise<T>((resolve) => {
+                        resolvePendingList = (v) => resolve(v as T);
+                    });
+                }
+                return Promise.resolve({} as T);
+            },
+            subscribeEvents: () => () => {},
+        };
+
+        const loading = useMobileStore.getState().loadInitialData(transport);
+        // Buffer an event while SDK_PENDING_REQUESTS_LIST is in flight: s2 opens a question, s1 clears.
+        useMobileStore.getState().applyEvent({
+            type: MSG.SDK_PENDING_REQUESTS_CHANGED,
+            payload: { sessionId: "s2", count: 1, kind: "question" },
+        });
+        useMobileStore.getState().applyEvent({
+            type: MSG.SDK_PENDING_REQUESTS_CHANGED,
+            payload: { sessionId: "s1", count: 0 },
+        });
+
+        resolvePendingList({
+            counts: { s1: 1, s3: 2 },
+            statuses: { s1: "attention", s3: "attention" },
+            kinds: { s1: "approval", s3: "plan" },
+        });
+        await loading;
+
+        const state = useMobileStore.getState();
+        expect(state.pendingCountsBySession).toEqual({ s2: 1, s3: 2 });
+        expect(state.pendingKindBySession).toEqual({ s2: "question", s3: "plan" });
+    });
+
+    test("sets loadError when PROJECT_LIST fails, and a second load clears it and fills projects", async () => {
+        let failProjects = true;
+        const transport = {
+            sendRequest: <T>(type: string) => {
+                if (type === MSG.PROJECT_LIST) {
+                    return failProjects
+                        ? Promise.reject(new Error("project list timeout"))
+                        : Promise.resolve({ projects: [project] } as T);
+                }
+                if (type === MSG.TASK_LIST) return Promise.resolve({ tasks: [task] } as T);
+                if (type === MSG.AGENTS_LIST) return Promise.resolve({ agents: [] } as T);
+                if (type === MSG.SETTINGS_GET) return Promise.resolve(null as T);
+                if (type === MSG.SDK_PENDING_REQUESTS_LIST) {
+                    return Promise.resolve({ counts: {}, statuses: {}, kinds: {} } as T);
+                }
+                return Promise.resolve({} as T);
+            },
+            subscribeEvents: () => () => {},
+        };
+
+        await useMobileStore.getState().loadInitialData(transport);
+        expect(useMobileStore.getState().loadError).toBe("project list timeout");
+        expect(useMobileStore.getState().loading).toBe(false);
+        expect(useMobileStore.getState().projects).toEqual([]);
+
+        failProjects = false;
+        await useMobileStore.getState().loadInitialData(transport);
+        expect(useMobileStore.getState().loadError).toBeNull();
+        expect(useMobileStore.getState().initialLoaded).toBe(true);
+        expect(useMobileStore.getState().projects).toEqual([project]);
     });
 });
 
