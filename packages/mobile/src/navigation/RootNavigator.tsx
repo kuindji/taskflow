@@ -1,5 +1,6 @@
 import { createNativeStackNavigator } from "@react-navigation/native-stack";
 import { useEffect, useSyncExternalStore, type ReactElement } from "react";
+import { StyleSheet, View } from "react-native";
 
 import { IncompatibleScreen } from "../connection/IncompatibleScreen";
 import { MachinesScreen } from "../connection/MachinesScreen";
@@ -7,6 +8,7 @@ import { PairScreen } from "../connection/PairScreen";
 import { RevokedScreen } from "../connection/RevokedScreen";
 import { useConnection } from "../connection/useConnection";
 import { HomeScreen } from "../screens/HomeScreen";
+import { useTheme } from "../theme/useTheme";
 import { pendingPairLink } from "./pending-pair-link";
 import type { RootScreenProps, RootStackParamList } from "./types";
 
@@ -14,8 +16,12 @@ const Stack = createNativeStackNavigator<RootStackParamList>();
 
 function HomeRoute({ navigation }: RootScreenProps<"Home">): ReactElement {
     const { state, controller } = useConnection();
+    const theme = useTheme();
     const openMachines = () => navigation.navigate("Machines");
     switch (state.kind) {
+        case "starting":
+            // Reading the Keychain takes a moment; show nothing rather than the pair screen.
+            return <View style={[styles.fill, { backgroundColor: theme.background }]} />;
         case "no-machines":
             return <PairScreen onPaired={pendingPairLink.clear} />;
         case "revoked":
@@ -83,3 +89,5 @@ export function RootNavigator(): ReactElement {
         </Stack.Navigator>
     );
 }
+
+const styles = StyleSheet.create({ fill: { flex: 1 } });

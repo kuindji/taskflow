@@ -300,6 +300,35 @@ describe("connection controller: start", () => {
 });
 
 describe("connection controller: protocol", () => {
+    test("before the list loads the state is starting, not no-machines", async () => {
+        const h = harness(two);
+        const gate = deferred<MachineList>();
+        h.deps.load = () => gate.promise;
+        const c = createConnectionController(h.deps);
+        expect(c.getState().kind).toBe("starting");
+        const init = c.init();
+        expect(c.getState().kind).toBe("starting");
+        gate.resolve(two);
+        await init;
+        expect(c.getState().kind).toBe("connecting");
+    });
+
+    test("a wake probe that answers after the notice showed clears it without a new handshake", async () => {
+        const h = harness(two);
+        const c = createConnectionController(h.deps);
+        await c.init();
+        h.clients[0]?.open();
+        await flush();
+        h.log.length = 0;
+        h.clients[0]?.setStatus("reconnecting"); // long-wake probe, cancelled by a background
+        h.advance(UNREACHABLE_AFTER_MS);
+        expect(c.getState().kind).toBe("unreachable");
+        h.clients[0]?.setStatus("connected"); // the next probe answered on the same socket
+        await flush();
+        expect(c.getState().kind).toBe("connected");
+        expect(h.log).toEqual([]);
+    });
+
     test("a first load that ends during a foreground probe finishes when the probe succeeds", async () => {
         const h = harness(two);
         h.autoLoad = false;
@@ -725,6 +754,37 @@ describe("connection controller: pair", () => {
         expect(h.clients.some((cl) => cl.target.token === "orphan" && cl.loggedOut === 1)).toBe(
             true,
         );
+    });
+
+    test("a pairing whose write failed is written out again after a later write saved its token", async () => {
+        const h = harness(two);
+        h.deps.exchange = async () => ok("orphan");
+        const c = createConnectionController(h.deps);
+        await c.init();
+        const gates: Array<Deferred<undefined>> = [];
+        const written: MachineList[] = [];
+        h.deps.save = (list) => {
+            const d = deferred<undefined>();
+            gates.push(d);
+            return d.promise.then(() => {
+                written.push(list);
+            });
+        };
+        const pairing = c.pair("https://gamma.tail1234.ts.net", "AB12CD34");
+        await flush();
+        void c.switchTo("b");
+        await flush();
+        gates[0]?.reject(new Error("locked"));
+        await flush();
+        gates[1]?.resolve(undefined);
+        await flush();
+        await pairing;
+        for (let k = 2; k < 5; k += 1) {
+            gates[k]?.resolve(undefined);
+            await flush();
+        }
+        const last = written.at(-1);
+        expect(last?.machines.some((m) => m.token === "orphan")).toBe(false);
     });
 
     test("the same QR twice while the exchange is pending → one exchange, both ok", async () => {

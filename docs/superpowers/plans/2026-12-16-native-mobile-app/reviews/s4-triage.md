@@ -55,3 +55,11 @@ Base `a1bd709c`. Each finding was checked against the code before fixing.
 | 2 | P2 | A first load that ends during a long-wake probe never publishes `connected` (R5 fix regression) | **Confirmed** | The finished run waits for `connected`; a microtask later it completes unless a reopen started a new gate run. Test added |
 | 3 | P2 | Removing an unreachable Mac reports success although the token wasn't revoked | **Confirmed** | `MobileClient.logout()` now resolves whether the machine confirmed (2xx or 401); `remove()` returns `removed` / `removed-not-signed-out` / `save-failed`, and Machines tells the owner to remove the device in Mobile Access. Tests in mobile-core and the controller |
 | 4 | P3 | A cancelled pairing, or one whose save failed, leaves its new session on the machine | **Confirmed** | The returned token is signed out (best effort). Test added |
+
+## Round 7
+
+| # | Sev | Finding | Verdict | Fix |
+|---|---|---|---|---|
+| 1 | P2 | A failed pairing write after a queued switch write leaves the revoked token in the Keychain | **Confirmed** (same pattern as R6 #1) | The rollback writes the list again. Test added |
+| 2 | P2 | A wake probe that answers after the notice showed leaves "Can't reach" on a working socket | **Confirmed** | On `connected` without a reopen (checked a microtask later, after any `onReconnect`), a passed and loaded connection returns to `connected`; a new socket still goes through the gate. Test added |
+| 3 | P3 | The camera prompt can appear under a link confirmation, or on a cold start before the list loads | **Confirmed**, and the cold start also flashed the pair screen | New `starting` state (blank screen) until the list is read; the permission request waits for focus. Test added |

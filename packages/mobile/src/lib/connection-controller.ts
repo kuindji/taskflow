@@ -34,6 +34,8 @@ export type ConnectionClient = Pick<
 >;
 
 export type ConnectionState =
+    /** Reading the saved machines; nothing to show yet. */
+    | { kind: "starting" }
     | { kind: "no-machines" }
     | { kind: "connecting"; machine: SavedMachine }
     | {
@@ -163,7 +165,7 @@ interface LiveConnection {
 
 export function createConnectionController(deps: ConnectionControllerDeps): ConnectionController {
     let list: MachineList = { machines: [], lastUsedId: null };
-    let state: ConnectionState = { kind: "no-machines" };
+    let state: ConnectionState = { kind: "starting" };
     let live: LiveConnection | null = null;
     let generation = 0;
     /** Bumped by pair, switch and remove, so an older intent's late result is dropped. */
@@ -217,6 +219,10 @@ export function createConnectionController(deps: ConnectionControllerDeps): Conn
             },
         );
         return loading;
+    }
+
+    function shownMachineId(): string | null {
+        return "machine" in state ? state.machine.id : null;
     }
 
     function findMachine(id: string): SavedMachine | undefined {
@@ -410,14 +416,18 @@ export function createConnectionController(deps: ConnectionControllerDeps): Conn
                     if (!l.everOpened) {
                         l.everOpened = true;
                         void runGate(l);
-                    } else if (l.readyOnConnected !== null) {
-                        // A reopen fires onReconnect right after this, bumping gateRun; a
-                        // probe that answered doesn't. Decide once that has had its chance.
-                        const run = l.readyOnConnected;
+                    } else {
+                        // Back to connected on the same socket (a long-wake probe answered) or on
+                        // a new one (onReconnect fires right after this and bumps gateRun).
+                        // Decide once that has had its chance; a new socket goes through the gate.
+                        const run = l.gateRun;
                         void Promise.resolve().then(() => {
-                            if (live !== l || l.gateRun !== run || l.readyOnConnected !== run)
-                                return;
-                            if (l.client.getStatus() === "connected") finishFirstLoad(l);
+                            if (live !== l || l.gateRun !== run) return;
+                            if (l.client.getStatus() !== "connected") return;
+                            if (l.readyOnConnected === run) finishFirstLoad(l);
+                            else if (l.gateOpen && l.loaded && state.kind === "unreachable") {
+                                setState(connectedState(l));
+                            }
                         });
                     }
                 } else if (status === "connecting" || status === "reconnecting") {
@@ -511,7 +521,8 @@ export function createConnectionController(deps: ConnectionControllerDeps): Conn
                             : list.machines.filter((m) => m.id !== machine.id),
                         lastUsedId: before.lastUsedId,
                     };
-                    notify();
+                    // A later write may already have saved the token: write the list again.
+                    void persist();
                     void signOut(origin, result.token);
                     return { ok: false, message: SAVE_FAILED };
                 }
@@ -557,7 +568,7 @@ export function createConnectionController(deps: ConnectionControllerDeps): Conn
             if (!(await ensureLoaded())) return "save-failed";
             const machine = findMachine(id);
             if (!machine) return "removed";
-            const shown = state.kind !== "no-machines" && state.machine.id === id;
+            const shown = shownMachineId() === id;
 
             // Commit the removal and the fallback choice in one write before anything else
             // changes; while it runs the machine is already off the list, so it can't be chosen.
@@ -593,7 +604,8 @@ export function createConnectionController(deps: ConnectionControllerDeps): Conn
 
             // Reconcile with whatever is current now: an overlapping action may have changed
             // the list, but Home must never stay on a machine that is gone.
-            if (!live && state.kind !== "no-machines" && !findMachine(state.machine.id)) {
+            const shownId = shownMachineId();
+            if (!live && shownId !== null && !findMachine(shownId)) {
                 const fallback =
                     list.machines.find((m) => m.id === list.lastUsedId) ?? list.machines[0];
                 if (fallback) {

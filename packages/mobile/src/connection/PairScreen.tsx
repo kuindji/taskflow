@@ -55,11 +55,11 @@ export function PairScreen(props: {
         [],
     );
 
+    // Ask only while the scanner is the visible screen, not under a pushed link confirmation.
     useEffect(() => {
-        if (mode === "scan" && permission && !permission.granted && permission.canAskAgain) {
-            void requestPermission();
-        }
-    }, [mode, permission, requestPermission]);
+        if (!focused || mode !== "scan") return;
+        if (permission && !permission.granted && permission.canAskAgain) void requestPermission();
+    }, [focused, mode, permission, requestPermission]);
 
     const pair = async (origin: string, pairCode: string) => {
         setBusy(true);

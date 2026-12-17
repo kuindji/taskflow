@@ -24,7 +24,7 @@ export function MachinesScreen(props: {
     const theme = useTheme();
     const { state, controller, machines } = useConnection();
     const [editing, setEditing] = useState(false);
-    const currentId = state.kind === "no-machines" ? null : state.machine.id;
+    const currentId = "machine" in state ? state.machine.id : null;
 
     const confirmRemove = (machine: SavedMachine) => {
         Alert.alert(
