@@ -1,0 +1,259 @@
+import type { MobileStoreState } from "@taskflow/mobile-core";
+import {
+    getFailedWorktreeRecovery,
+    getWorktreeState,
+    sortTasksByCreatedAtDesc,
+    type ChangeStats,
+    type FailedWorktreeRecovery,
+    type Project,
+    type SdkPendingAttentionKind,
+    type SessionRef,
+    type SessionStatus,
+    type Task,
+} from "@taskflow/shared";
+
+export const PROJECT_WORKSPACE_PREFIX = "project:";
+
+export type PillStatus = SessionStatus | "idle";
+
+export interface PillModel {
+    sessionId: string;
+    type: SessionRef["type"];
+    label: string;
+    mode: "sdk" | "cli";
+    state: "live" | "interrupted" | "resuming";
+    status: PillStatus;
+    pending: number;
+    pendingKind: SdkPendingAttentionKind | null;
+}
+
+export interface GitBadgeModel {
+    failed: boolean;
+    branch: string | null;
+    behind: number;
+    additions: number;
+    deletions: number;
+}
+
+export interface WorkspaceModel {
+    id: string;
+    kind: "project" | "task";
+    projectId: string;
+    taskId: string | null;
+    title: string;
+    description: string;
+    git: GitBadgeModel | null;
+    recovery: FailedWorktreeRecovery | null;
+    pills: PillModel[];
+    pinnedSeparatorBefore: boolean;
+}
+
+export interface ProjectSection {
+    projectId: string;
+    name: string;
+    branch: string | null;
+    taskCount: number;
+    aggregate: PillStatus;
+    workspace: WorkspaceModel;
+    tasks: WorkspaceModel[];
+}
+
+type SidebarInput = Pick<
+    MobileStoreState,
+    | "projects"
+    | "tasks"
+    | "archivedTasks"
+    | "changeStats"
+    | "sessionStatuses"
+    | "pendingCountsBySession"
+    | "pendingKindBySession"
+>;
+
+function buildPills(
+    sessions: readonly SessionRef[],
+    sessionStatuses: Record<string, SessionStatus>,
+    pendingCountsBySession: Record<string, number>,
+    pendingKindBySession: Record<string, SdkPendingAttentionKind>,
+): PillModel[] {
+    return sessions.map((session) => {
+        const mode: "sdk" | "cli" = session.mode === "sdk" ? "sdk" : "cli";
+        const state: "live" | "interrupted" | "resuming" = session.state ?? "live";
+        const status: PillStatus =
+            state === "interrupted" ? "idle" : (sessionStatuses[session.id] ?? "idle");
+        const isLiveSdk = mode === "sdk" && state !== "interrupted";
+        const pending = isLiveSdk ? (pendingCountsBySession[session.id] ?? 0) : 0;
+        const pendingKind =
+            isLiveSdk && pending > 0 ? (pendingKindBySession[session.id] ?? null) : null;
+        return {
+            sessionId: session.id,
+            type: session.type,
+            label: session.label,
+            mode,
+            state,
+            status,
+            pending,
+            pendingKind,
+        };
+    });
+}
+
+function buildTaskGitBadge(task: Task, stats: ChangeStats | null): GitBadgeModel | null {
+    const failed = getWorktreeState(task.worktree) === "failed";
+    if (failed) {
+        return {
+            failed: true,
+            branch: task.worktree.branch ?? stats?.branch ?? null,
+            behind: stats?.behind ?? 0,
+            additions: stats?.additions ?? 0,
+            deletions: stats?.deletions ?? 0,
+        };
+    }
+    if (!task.worktree.enabled && !stats) {
+        return null;
+    }
+    return {
+        failed: false,
+        branch: task.worktree.branch ?? stats?.branch ?? null,
+        behind: stats?.behind ?? 0,
+        additions: stats?.additions ?? 0,
+        deletions: stats?.deletions ?? 0,
+    };
+}
+
+function buildProjectGitBadge(stats: ChangeStats | null): GitBadgeModel | null {
+    if (!stats) return null;
+    return {
+        failed: false,
+        branch: stats.branch,
+        behind: stats.behind,
+        additions: stats.additions,
+        deletions: stats.deletions,
+    };
+}
+
+function aggregateStatus(pills: readonly PillModel[]): PillStatus {
+    let hasWorking = false;
+    let hasInitializing = false;
+    for (const pill of pills) {
+        if (pill.status === "attention") return "attention";
+        if (pill.status === "working") hasWorking = true;
+        else if (pill.status === "initializing") hasInitializing = true;
+    }
+    if (hasWorking) return "working";
+    if (hasInitializing) return "initializing";
+    return "idle";
+}
+
+export function buildSidebar(input: SidebarInput): ProjectSection[] {
+    const {
+        projects,
+        tasks,
+        archivedTasks,
+        changeStats,
+        sessionStatuses,
+        pendingCountsBySession,
+        pendingKindBySession,
+    } = input;
+
+    const topLevelActiveByProject = new Map<string, Task[]>();
+    for (const task of tasks) {
+        if (task.status !== "active" || task.parentId) continue;
+        const list = topLevelActiveByProject.get(task.projectId);
+        if (list) list.push(task);
+        else topLevelActiveByProject.set(task.projectId, [task]);
+    }
+
+    const sections: ProjectSection[] = [];
+    for (const project of projects) {
+        const rawProjectTasks = topLevelActiveByProject.get(project.id) ?? [];
+        if (project.hidden && rawProjectTasks.length === 0 && project.sessions.length === 0) {
+            continue;
+        }
+        const sortedTasks = sortTasksByCreatedAtDesc(rawProjectTasks);
+        const projectStats = changeStats[project.id] ?? null;
+        const projectPills = buildPills(
+            project.sessions,
+            sessionStatuses,
+            pendingCountsBySession,
+            pendingKindBySession,
+        );
+        const projectGit = buildProjectGitBadge(projectStats);
+        const projectWorkspace: WorkspaceModel = {
+            id: `${PROJECT_WORKSPACE_PREFIX}${project.id}`,
+            kind: "project",
+            projectId: project.id,
+            taskId: null,
+            title: project.name,
+            description: "",
+            git: projectGit,
+            recovery: null,
+            pills: projectPills,
+            pinnedSeparatorBefore: false,
+        };
+
+        const taskWorkspaces: WorkspaceModel[] = sortedTasks.map((task, index) => {
+            const prev = index > 0 ? sortedTasks[index - 1] : null;
+            const trimmedTitle = task.title.trim();
+            const trimmedDescription = task.description.trim();
+            const title = trimmedTitle || trimmedDescription || "Untitled";
+            const description = trimmedTitle ? trimmedDescription : "";
+            const stats = changeStats[task.id] ?? null;
+            return {
+                id: task.id,
+                kind: "task",
+                projectId: task.projectId,
+                taskId: task.id,
+                title,
+                description,
+                git: buildTaskGitBadge(task, stats),
+                recovery: getFailedWorktreeRecovery(task, tasks, archivedTasks),
+                pills: buildPills(
+                    task.sessions,
+                    sessionStatuses,
+                    pendingCountsBySession,
+                    pendingKindBySession,
+                ),
+                pinnedSeparatorBefore: prev?.pinned === true && !task.pinned,
+            };
+        });
+
+        const allPills = [...projectPills, ...taskWorkspaces.flatMap((t) => t.pills)];
+        sections.push({
+            projectId: project.id,
+            name: project.name,
+            branch: projectStats?.branch ?? null,
+            taskCount: taskWorkspaces.length,
+            aggregate: aggregateStatus(allPills),
+            workspace: projectWorkspace,
+            tasks: taskWorkspaces,
+        });
+    }
+
+    return sections;
+}
+
+export function buildArchivedList(
+    archivedTasks: readonly Task[],
+    projects: readonly Project[],
+): { projectName: string; task: Task }[] {
+    const projectNameById = new Map(projects.map((p) => [p.id, p.name]));
+    const topLevel = sortTasksByCreatedAtDesc(archivedTasks.filter((task) => !task.parentId));
+    return topLevel.map((task) => ({
+        projectName: projectNameById.get(task.projectId) ?? "Unknown project",
+        task,
+    }));
+}
+
+export function sessionRowLabel(pill: PillModel): { text: string; tone: "warning" | "muted" } {
+    if (pill.mode === "cli") return { text: "terminal", tone: "muted" };
+    if (pill.state === "interrupted") return { text: "interrupted", tone: "muted" };
+    if (pill.status === "working") return { text: "working", tone: "muted" };
+    if (pill.status === "initializing") return { text: "starting", tone: "muted" };
+    if (pill.status === "attention") {
+        if (pill.pendingKind === "approval") return { text: "needs approval", tone: "warning" };
+        if (pill.pendingKind === "question") return { text: "has a question", tone: "warning" };
+        if (pill.pendingKind === "plan") return { text: "plan ready", tone: "warning" };
+        return { text: "your turn", tone: "muted" };
+    }
+    return { text: "idle", tone: "muted" };
+}

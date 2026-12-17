@@ -1,0 +1,157 @@
+import { describe, expect, test } from "bun:test";
+
+import type { ProjectSection, WorkspaceModel } from "./sidebar-model";
+import {
+    activeTabFor,
+    INITIAL_WORKSPACE_SELECTION,
+    reduceSelection,
+    type WorkspaceSelection,
+} from "./workspace-selection";
+
+function makeWorkspace(id: string, pills: WorkspaceModel["pills"] = []): WorkspaceModel {
+    return {
+        id,
+        kind: id.startsWith("project:") ? "project" : "task",
+        projectId: "p1",
+        taskId: id.startsWith("project:") ? null : id,
+        title: id,
+        description: "",
+        git: null,
+        recovery: null,
+        pills,
+        pinnedSeparatorBefore: false,
+    };
+}
+
+describe("reduceSelection", () => {
+    test("toggle-expand keeps at most one workspace expanded", () => {
+        let state: WorkspaceSelection = INITIAL_WORKSPACE_SELECTION;
+        state = reduceSelection(state, { type: "toggle-expand", workspaceId: "t1" });
+        expect(state.expandedId).toBe("t1");
+
+        state = reduceSelection(state, { type: "toggle-expand", workspaceId: "t2" });
+        expect(state.expandedId).toBe("t2");
+
+        state = reduceSelection(state, { type: "toggle-expand", workspaceId: "t2" });
+        expect(state.expandedId).toBeNull();
+    });
+
+    test("select does not change expandedId", () => {
+        let state = reduceSelection(INITIAL_WORKSPACE_SELECTION, {
+            type: "toggle-expand",
+            workspaceId: "t1",
+        });
+        state = reduceSelection(state, { type: "select", workspaceId: "t2" });
+        expect(state.selectedId).toBe("t2");
+        expect(state.expandedId).toBe("t1");
+    });
+
+    test("select-tab is remembered per workspace", () => {
+        let state = reduceSelection(INITIAL_WORKSPACE_SELECTION, {
+            type: "select-tab",
+            workspaceId: "t1",
+            sessionId: "s2",
+        });
+        state = reduceSelection(state, {
+            type: "select-tab",
+            workspaceId: "t2",
+            sessionId: "s9",
+        });
+        expect(state.activeTabByWorkspace).toEqual({ t1: "s2", t2: "s9" });
+    });
+
+    test("toggle-fold folds and unfolds a project", () => {
+        let state = reduceSelection(INITIAL_WORKSPACE_SELECTION, {
+            type: "toggle-fold",
+            projectId: "p1",
+        });
+        expect(state.foldedProjects).toEqual(["p1"]);
+        state = reduceSelection(state, { type: "toggle-fold", projectId: "p1" });
+        expect(state.foldedProjects).toEqual([]);
+    });
+
+    test("prune clears disappeared expandedId, selectedId, foldedProjects, and stale tabs", () => {
+        const ws1 = makeWorkspace("t1", [
+            {
+                sessionId: "s1",
+                type: "claude",
+                label: "c",
+                mode: "sdk",
+                state: "live",
+                status: "working",
+                pending: 0,
+                pendingKind: null,
+            },
+        ]);
+        const sections: ProjectSection[] = [
+            {
+                projectId: "p1",
+                name: "proj",
+                branch: null,
+                taskCount: 1,
+                aggregate: "working",
+                workspace: makeWorkspace("project:p1"),
+                tasks: [ws1],
+            },
+        ];
+
+        const initial: WorkspaceSelection = {
+            expandedId: "t-gone",
+            selectedId: "t-gone",
+            activeTabByWorkspace: { t1: "s-gone", "t-gone": "s9" },
+            foldedProjects: ["p1", "p-gone"],
+        };
+        const pruned = reduceSelection(initial, { type: "prune", sections });
+        expect(pruned).toEqual({
+            expandedId: null,
+            selectedId: null,
+            activeTabByWorkspace: {},
+            foldedProjects: ["p1"],
+        });
+    });
+});
+
+describe("activeTabFor", () => {
+    const workingPill = {
+        sessionId: "s1",
+        type: "claude" as const,
+        label: "a",
+        mode: "sdk" as const,
+        state: "live" as const,
+        status: "working" as const,
+        pending: 0,
+        pendingKind: null,
+    };
+    const attentionPill = {
+        sessionId: "s2",
+        type: "codex" as const,
+        label: "b",
+        mode: "sdk" as const,
+        state: "live" as const,
+        status: "attention" as const,
+        pending: 1,
+        pendingKind: "approval" as const,
+    };
+
+    test("uses stored tab if present, else first attention pill, else first pill, else null", () => {
+        const ws = makeWorkspace("t1", [workingPill, attentionPill]);
+        expect(
+            activeTabFor(
+                { ...INITIAL_WORKSPACE_SELECTION, activeTabByWorkspace: { t1: "s1" } },
+                ws,
+            ),
+        ).toBe("s1");
+        expect(
+            activeTabFor(
+                { ...INITIAL_WORKSPACE_SELECTION, activeTabByWorkspace: { t1: "s-missing" } },
+                ws,
+            ),
+        ).toBe("s2");
+
+        const noAttention = makeWorkspace("t2", [workingPill]);
+        expect(activeTabFor(INITIAL_WORKSPACE_SELECTION, noAttention)).toBe("s1");
+
+        const empty = makeWorkspace("t3", []);
+        expect(activeTabFor(INITIAL_WORKSPACE_SELECTION, empty)).toBeNull();
+    });
+});

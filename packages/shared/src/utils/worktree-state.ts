@@ -9,7 +9,7 @@ export function getWorktreeState(worktree: TaskWorktree): WorktreeState {
     return "pending";
 }
 
-interface FailedWorktreeRecovery {
+export interface FailedWorktreeRecovery {
     rootTaskId: string;
     kind: "root-failed" | "subtask-cleanup";
     error: string;
