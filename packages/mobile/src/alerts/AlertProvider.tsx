@@ -2,11 +2,13 @@ import { StackActions, type NavigationContainerRefWithCurrent } from "@react-nav
 import { useMobileStore } from "@taskflow/mobile-core";
 import * as Haptics from "expo-haptics";
 import { useCallback, useEffect, useRef, useState, type ReactElement, type ReactNode } from "react";
-import { AppState, StyleSheet, useWindowDimensions, View } from "react-native";
+import { Alert, AppState, StyleSheet, useWindowDimensions, View } from "react-native";
+import { FullWindowOverlay } from "react-native-screens";
 
 import { useConnection } from "../connection/useConnection";
 import { createAlertDetector, type AlertDetector, type MobileAlert } from "../lib/alert-detector";
 import { isRegularWidth } from "../lib/layout";
+import { buildSidebar, findWorkspace } from "../lib/sidebar-model";
 import { openSession } from "../navigation/open-session";
 import type { RootStackParamList } from "../navigation/types";
 import { workspaceTarget } from "../navigation/workspace-target";
@@ -82,38 +84,51 @@ export function AlertProvider(props: {
         };
     }, [setEventTap]);
 
-    const dismiss = useCallback(() => setBanner(null), []);
+    const dismiss = useCallback(
+        (alertId: string) => setBanner((prev) => (prev?.alert.id === alertId ? null : prev)),
+        [],
+    );
 
     const { navigationRef } = props;
     const open = useCallback(() => {
         const alert = banner?.alert;
         setBanner(null);
         if (!alert || !navigationRef.isReady()) return;
+        const target = {
+            workspaceId: alert.workspaceId,
+            sessionId: alert.target === "session" ? alert.sessionId : null,
+            requestId: alert.requestId,
+        };
         // An iPhone opens the session as a screen; everything else is the sidebar's selection.
         if (alert.target === "session" && !regularRef.current) {
+            workspaceTarget.post({ ...target, reveal: false });
             openSession(navigationRef, alert.sessionId, alert.requestId ?? undefined);
+            return;
+        }
+        // An exited project session can take its workspace out of the sidebar with it.
+        if (findWorkspace(buildSidebar(useMobileStore.getState()), alert.workspaceId) === null) {
+            Alert.alert("Nothing to open", "That workspace is no longer in the sidebar.");
             return;
         }
         if ((navigationRef.getRootState()?.routes.length ?? 0) > 1) {
             navigationRef.dispatch(StackActions.popToTop());
         }
-        workspaceTarget.post({
-            workspaceId: alert.workspaceId,
-            sessionId: alert.target === "session" ? alert.sessionId : null,
-            requestId: alert.requestId,
-        });
+        workspaceTarget.post({ ...target, reveal: true });
     }, [banner, navigationRef]);
 
     return (
         <View style={styles.fill}>
             {props.children}
             {banner ? (
-                <AlertBanner
-                    alert={banner.alert}
-                    more={banner.more}
-                    onPress={open}
-                    onDismiss={dismiss}
-                />
+                // Its own window, so the banner stays visible and tappable over native sheets.
+                <FullWindowOverlay>
+                    <AlertBanner
+                        alert={banner.alert}
+                        more={banner.more}
+                        onPress={open}
+                        onDismiss={dismiss}
+                    />
+                </FullWindowOverlay>
             ) : null}
         </View>
     );

@@ -170,10 +170,16 @@ export function createAlertDetector(deps: {
         settleTimers.delete(sessionId);
         if (disposed || !deps.isForeground()) return;
         const state = deps.getState();
-        if (state.sessionStatuses[sessionId] !== "attention") return;
-        if ((state.pendingCountsBySession[sessionId] ?? 0) > 0) return;
         const owner = indexFor(state).visible.get(sessionId);
-        if (owner) emit("waiting", sessionId, owner, null);
+        if (!owner) return;
+        // A CLI terminal redraw sets the store's status to "working" without a new turn: only
+        // the agent's hooks say whether the turn still waits.
+        const waiting =
+            owner.mode === "cli"
+                ? hookStatusBySession.get(sessionId) === "attention"
+                : state.sessionStatuses[sessionId] === "attention";
+        if (!waiting || (state.pendingCountsBySession[sessionId] ?? 0) > 0) return;
+        emit("waiting", sessionId, owner, null);
     };
 
     const onStatus = (
@@ -182,14 +188,15 @@ export function createAlertDetector(deps: {
         current: OwnerIndex,
     ) => {
         const { sessionId, status } = payload;
-        const fromActivity = payload.source === "activity";
+        // Activity-derived statuses (terminal output, quiet spells) update the pill only: they
+        // neither alert nor cancel a waiting alert.
+        if (payload.source === "activity") return;
         const previousHook = hookStatusBySession.get(sessionId);
-        if (!fromActivity) hookStatusBySession.set(sessionId, status);
+        hookStatusBySession.set(sessionId, status);
         if (status !== "attention") {
             cancelSettle(sessionId);
             return;
         }
-        if (fromActivity) return;
         const owner = current.visible.get(sessionId);
         if (!owner || !deps.isForeground()) return;
         const wasWorking =

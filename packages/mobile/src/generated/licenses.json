@@ -137,6 +137,7 @@
         "(The MIT License)\n\nCopyright (c) 2015 Titus Wormer <mailto:tituswormer@gmail.com>\n\nPermission is hereby granted, free of charge, to any person obtaining\na copy of this software and associated documentation files (the\n'Software'), to deal in the Software without restriction, including\nwithout limitation the rights to use, copy, modify, merge, publish,\ndistribute, sublicense, and/or sell copies of the Software, and to\npermit persons to whom the Software is furnished to do so, subject to\nthe following conditions:\n\nThe above copyright notice and this permission notice shall be\nincluded in all copies or substantial portions of the Software.\n\nTHE SOFTWARE IS PROVIDED 'AS IS', WITHOUT WARRANTY OF ANY KIND,\nEXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF\nMERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.\nIN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY\nCLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,\nTORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE\nSOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.",
         "The MIT License (MIT)\n\nCopyright (c) 2015 Andres Suarez <zertosh@gmail.com>\n\nPermission is hereby granted, free of charge, to any person obtaining a copy\nof this software and associated documentation files (the \"Software\"), to deal\nin the Software without restriction, including without limitation the rights\nto use, copy, modify, merge, publish, distribute, sublicense, and/or sell\ncopies of the Software, and to permit persons to whom the Software is\nfurnished to do so, subject to the following conditions:\n\nThe above copyright notice and this permission notice shall be included in\nall copies or substantial portions of the Software.\n\nTHE SOFTWARE IS PROVIDED \"AS IS\", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR\nIMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,\nFITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE\nAUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER\nLIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,\nOUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN\nTHE SOFTWARE.",
         "The ISC License\n\nCopyright (c) 2010-2023 Isaac Z. Schlueter and Contributors\n\nPermission to use, copy, modify, and/or distribute this software for any\npurpose with or without fee is hereby granted, provided that the above\ncopyright notice and this permission notice appear in all copies.\n\nTHE SOFTWARE IS PROVIDED \"AS IS\" AND THE AUTHOR DISCLAIMS ALL WARRANTIES\nWITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF\nMERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR\nANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES\nWHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN\nACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF OR\nIN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.",
+        "MD4C: Markdown parser for C\n(https://github.com/mity/md4c)\n\nCopyright (c) 2016-2026 Martin Mitáš\n\nPermission is hereby granted, free of charge, to any person obtaining a\ncopy of this software and associated documentation files (the \"Software\"),\nto deal in the Software without restriction, including without limitation\nthe rights to use, copy, modify, merge, publish, distribute, sublicense,\nand/or sell copies of the Software, and to permit persons to whom the\nSoftware is furnished to do so, subject to the following conditions:\n\nThe above copyright notice and this permission notice shall be included in\nall copies or substantial portions of the Software.\n\nTHE SOFTWARE IS PROVIDED \"AS IS\", WITHOUT WARRANTY OF ANY KIND, EXPRESS\nOR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,\nFITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE\nAUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER\nLIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING\nFROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS\nIN THE SOFTWARE.",
         "(The MIT License)\n\nCopyright (c) 2017 Titus Wormer <tituswormer@gmail.com>\nCopyright (c) 2017 Victor Felder <victor@draft.li>\n\nPermission is hereby granted, free of charge, to any person obtaining\na copy of this software and associated documentation files (the\n'Software'), to deal in the Software without restriction, including\nwithout limitation the rights to use, copy, modify, merge, publish,\ndistribute, sublicense, and/or sell copies of the Software, and to\npermit persons to whom the Software is furnished to do so, subject to\nthe following conditions:\n\nThe above copyright notice and this permission notice shall be\nincluded in all copies or substantial portions of the Software.\n\nTHE SOFTWARE IS PROVIDED 'AS IS', WITHOUT WARRANTY OF ANY KIND,\nEXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF\nMERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.\nIN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY\nCLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,\nTORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE\nSOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.",
         "MIT License\n\nCopyright (c) 2019 Alexander Reardon\n\nPermission is hereby granted, free of charge, to any person obtaining a copy\nof this software and associated documentation files (the \"Software\"), to deal\nin the Software without restriction, including without limitation the rights\nto use, copy, modify, merge, publish, distribute, sublicense, and/or sell\ncopies of the Software, and to permit persons to whom the Software is\nfurnished to do so, subject to the following conditions:\n\nThe above copyright notice and this permission notice shall be included in all\ncopies or substantial portions of the Software.\n\nTHE SOFTWARE IS PROVIDED \"AS IS\", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR\nIMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,\nFITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE\nAUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER\nLIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,\nOUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE\nSOFTWARE.",
         "The MIT License (MIT)\n\nCopyright (c) Michael Mayer <michael@schnittstabil.de>\n\nPermission is hereby granted, free of charge, to any person obtaining a copy\nof this software and associated documentation files (the \"Software\"), to deal\nin the Software without restriction, including without limitation the rights\nto use, copy, modify, merge, publish, distribute, sublicense, and/or sell\ncopies of the Software, and to permit persons to whom the Software is\nfurnished to do so, subject to the following conditions:\n\nThe above copyright notice and this permission notice shall be included in all\ncopies or substantial portions of the Software.\n\nTHE SOFTWARE IS PROVIDED \"AS IS\", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR\nIMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,\nFITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE\nAUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER\nLIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,\nOUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE\nSOFTWARE.",
@@ -183,6 +184,7 @@
         "The MIT License (MIT)\n\nCopyright 2014-2020 Benjamin Tan <https://ofcr.se/>\n\nPermission is hereby granted, free of charge, to any person obtaining\na copy of this software and associated documentation files (the\n\"Software\"), to deal in the Software without restriction, including\nwithout limitation the rights to use, copy, modify, merge, publish,\ndistribute, sublicense, and/or sell copies of the Software, and to\npermit persons to whom the Software is furnished to do so, subject to\nthe following conditions:\n\nThe above copyright notice and this permission notice shall be\nincluded in all copies or substantial portions of the Software.\n\nTHE SOFTWARE IS PROVIDED \"AS IS\", WITHOUT WARRANTY OF ANY KIND,\nEXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF\nMERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND\nNONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE\nLIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION\nOF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION\nWITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.",
         "Copyright (c) Julian Viereck and Contributors, All Rights Reserved.\n\nRedistribution and use in source and binary forms, with or without\nmodification, are permitted provided that the following conditions are met:\n\n  * Redistributions of source code must retain the above copyright\n    notice, this list of conditions and the following disclaimer.\n  * Redistributions in binary form must reproduce the above copyright\n    notice, this list of conditions and the following disclaimer in the\n    documentation and/or other materials provided with the distribution.\n\nTHIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS \"AS IS\"\nAND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE\nIMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE\nARE DISCLAIMED. IN NO EVENT SHALL <COPYRIGHT HOLDER> BE LIABLE FOR ANY\nDIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES\n(INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES;\nLOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND\nON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT\n(INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF\nTHIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.",
         "(The MIT License)\n\nCopyright (c) 2014 Titus Wormer <tituswormer@gmail.com>\n\nPermission is hereby granted, free of charge, to any person obtaining a copy\nof this software and associated documentation files (the \"Software\"), to deal\nin the Software without restriction, including without limitation the rights\nto use, copy, modify, merge, publish, distribute, sublicense, and/or sell\ncopies of the Software, and to permit persons to whom the Software is\nfurnished to do so, subject to the following conditions:\n\nThe above copyright notice and this permission notice shall be included in\nall copies or substantial portions of the Software.\n\nTHE SOFTWARE IS PROVIDED \"AS IS\", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR\nIMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,\nFITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE\nAUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER\nLIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,\nOUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN\nTHE SOFTWARE.",
+        "Copyright 2023 Vercel, Inc.\n\nLicensed under the Apache License, Version 2.0 (the \"License\");\nyou may not use this file except in compliance with the License.\nYou may obtain a copy of the License at\n\n    http://www.apache.org/licenses/LICENSE-2.0\n\nUnless required by applicable law or agreed to in writing, software\ndistributed under the License is distributed on an \"AS IS\" BASIS,\nWITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.\nSee the License for the specific language governing permissions and\nlimitations under the License.",
         "The MIT License (MIT)\n\nCopyright (c) 2011 Troy Goode <troygoode@gmail.com>\n\nPermission is hereby granted, free of charge, to any person obtaining a\ncopy of this software and associated documentation files (the\n\"Software\"), to deal in the Software without restriction, including\nwithout limitation the rights to use, copy, modify, merge, publish,\ndistribute, sublicense, and/or sell copies of the Software, and to\npermit persons to whom the Software is furnished to do so, subject to\nthe following conditions:\n\nThe above copyright notice and this permission notice shall be included\nin all copies or substantial portions of the Software.\n\nTHE SOFTWARE IS PROVIDED \"AS IS\", WITHOUT WARRANTY OF ANY KIND, EXPRESS\nOR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF\nMERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.\nIN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY\nCLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,\nTORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE\nSOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.",
         "MIT License\n\nCopyright (c) 2012 James Halliday\n\nPermission is hereby granted, free of charge, to any person obtaining a copy\nof this software and associated documentation files (the \"Software\"), to deal\nin the Software without restriction, including without limitation the rights\nto use, copy, modify, merge, publish, distribute, sublicense, and/or sell\ncopies of the Software, and to permit persons to whom the Software is\nfurnished to do so, subject to the following conditions:\n\nThe above copyright notice and this permission notice shall be included in all\ncopies or substantial portions of the Software.\n\nTHE SOFTWARE IS PROVIDED \"AS IS\", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR\nIMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,\nFITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE\nAUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER\nLIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,\nOUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE\nSOFTWARE.",
         "# The MIT License (MIT)\n\nCopyright (c) 2024-present Cedric van Putten <me@cedric.dev>\n\n> Permission is hereby granted, free of charge, to any person obtaining a copy\n> of this software and associated documentation files (the \"Software\"), to deal\n> in the Software without restriction, including without limitation the rights\n> to use, copy, modify, merge, publish, distribute, sublicense, and/or sell\n> copies of the Software, and to permit persons to whom the Software is\n> furnished to do so, subject to the following conditions:\n>\n> The above copyright notice and this permission notice shall be included in\n> all copies or substantial portions of the Software.\n>\n> THE SOFTWARE IS PROVIDED \"AS IS\", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR\n> IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,\n> FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE\n> AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER\n> LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,\n> OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN\n> THE SOFTWARE.",
@@ -2986,6 +2988,12 @@
             "text": 78
         },
         {
+            "name": "md4c (in react-native-enriched-markdown)",
+            "version": "enrmrkd",
+            "license": "MIT",
+            "text": 137
+        },
+        {
             "name": "mdast-util-find-and-replace",
             "version": "3.0.2",
             "license": "MIT",
@@ -3061,7 +3069,7 @@
             "name": "mdast-util-phrasing",
             "version": "4.1.0",
             "license": "MIT",
-            "text": 137
+            "text": 138
         },
         {
             "name": "mdast-util-to-hast",
@@ -3085,19 +3093,19 @@
             "name": "memoize-one",
             "version": "5.2.1",
             "license": "MIT",
-            "text": 138
+            "text": 139
         },
         {
             "name": "merge-options",
             "version": "3.0.4",
             "license": "MIT",
-            "text": 139
+            "text": 140
         },
         {
             "name": "merge-stream",
             "version": "2.0.0",
             "license": "MIT",
-            "text": 140
+            "text": 141
         },
         {
             "name": "metro",
@@ -3295,7 +3303,7 @@
             "name": "micromark-extension-gfm-footnote",
             "version": "2.1.0",
             "license": "MIT",
-            "text": 141
+            "text": 142
         },
         {
             "name": "micromark-extension-gfm-strikethrough",
@@ -3451,19 +3459,19 @@
             "name": "mime",
             "version": "1.6.0",
             "license": "MIT",
-            "text": 142
+            "text": 143
         },
         {
             "name": "mime-db",
             "version": "1.52.0",
             "license": "MIT",
-            "text": 143
+            "text": 144
         },
         {
             "name": "mime-db",
             "version": "1.54.0",
             "license": "MIT",
-            "text": 143
+            "text": 144
         },
         {
             "name": "mime-types",
@@ -3487,19 +3495,19 @@
             "name": "minimatch",
             "version": "10.2.6",
             "license": "BlueOak-1.0.0",
-            "text": 144
+            "text": 145
         },
         {
             "name": "ms",
             "version": "2.0.0",
             "license": "MIT",
-            "text": 145
+            "text": 146
         },
         {
             "name": "ms",
             "version": "2.1.3",
             "license": "MIT",
-            "text": 146
+            "text": 147
         },
         {
             "name": "multitars",
@@ -3511,43 +3519,43 @@
             "name": "nanoid",
             "version": "3.3.20",
             "license": "MIT",
-            "text": 147
+            "text": 148
         },
         {
             "name": "negotiator",
             "version": "0.6.5",
             "license": "MIT",
-            "text": 148
+            "text": 149
         },
         {
             "name": "negotiator",
             "version": "1.0.0",
             "license": "MIT",
-            "text": 148
+            "text": 149
         },
         {
             "name": "node-forge",
             "version": "1.4.5",
             "license": "(BSD-3-Clause OR GPL-2.0)",
-            "text": 149
+            "text": 150
         },
         {
             "name": "node-int64",
             "version": "0.4.0",
             "license": "MIT",
-            "text": 150
+            "text": 151
         },
         {
             "name": "node-releases",
             "version": "2.0.36",
             "license": "MIT",
-            "text": 151
+            "text": 152
         },
         {
             "name": "node-releases",
             "version": "2.0.69",
             "license": "MIT",
-            "text": 151
+            "text": 152
         },
         {
             "name": "noxcturnal",
@@ -3559,13 +3567,13 @@
             "name": "npm-package-arg",
             "version": "11.0.3",
             "license": "ISC",
-            "text": 152
+            "text": 153
         },
         {
             "name": "nullthrows",
             "version": "1.1.1",
             "license": "MIT",
-            "text": 153
+            "text": 154
         },
         {
             "name": "ob1",
@@ -3583,19 +3591,19 @@
             "name": "on-finished",
             "version": "2.3.0",
             "license": "MIT",
-            "text": 154
+            "text": 155
         },
         {
             "name": "on-finished",
             "version": "2.4.2",
             "license": "MIT",
-            "text": 154
+            "text": 155
         },
         {
             "name": "on-headers",
             "version": "1.1.0",
             "license": "MIT",
-            "text": 155
+            "text": 156
         },
         {
             "name": "onetime",
@@ -3619,25 +3627,25 @@
             "name": "parse-entities",
             "version": "4.0.2",
             "license": "MIT",
-            "text": 156
+            "text": 157
         },
         {
             "name": "parse-png",
             "version": "2.1.0",
             "license": "MIT",
-            "text": 157
+            "text": 158
         },
         {
             "name": "parse5",
             "version": "7.3.0",
             "license": "MIT",
-            "text": 158
+            "text": 159
         },
         {
             "name": "parseurl",
             "version": "1.3.3",
             "license": "MIT",
-            "text": 159
+            "text": 160
         },
         {
             "name": "path-key",
@@ -3649,49 +3657,49 @@
             "name": "path-parse",
             "version": "1.0.7",
             "license": "MIT",
-            "text": 160
+            "text": 161
         },
         {
             "name": "picocolors",
             "version": "1.1.1",
             "license": "ISC",
-            "text": 161
+            "text": 162
         },
         {
             "name": "picomatch",
             "version": "2.3.2",
             "license": "MIT",
-            "text": 162
+            "text": 163
         },
         {
             "name": "picomatch",
             "version": "4.0.3",
             "license": "MIT",
-            "text": 162
+            "text": 163
         },
         {
             "name": "picomatch",
             "version": "4.0.7",
             "license": "MIT",
-            "text": 162
+            "text": 163
         },
         {
             "name": "plist",
             "version": "3.1.0",
             "license": "MIT",
-            "text": 163
+            "text": 164
         },
         {
             "name": "pngjs",
             "version": "3.4.0",
             "license": "MIT",
-            "text": 164
+            "text": 165
         },
         {
             "name": "postcss",
             "version": "8.5.35",
             "license": "MIT",
-            "text": 165
+            "text": 166
         },
         {
             "name": "pretty-format",
@@ -3703,37 +3711,37 @@
             "name": "prismjs",
             "version": "1.30.0",
             "license": "MIT",
-            "text": 166
+            "text": 167
         },
         {
             "name": "proc-log",
             "version": "4.2.0",
             "license": "ISC",
-            "text": 167
+            "text": 168
         },
         {
             "name": "progress",
             "version": "2.0.3",
             "license": "MIT",
-            "text": 168
+            "text": 169
         },
         {
             "name": "promise",
             "version": "8.3.0",
             "license": "MIT",
-            "text": 169
+            "text": 170
         },
         {
             "name": "prompts",
             "version": "2.4.2",
             "license": "MIT",
-            "text": 170
+            "text": 171
         },
         {
             "name": "property-information",
             "version": "7.1.0",
             "license": "MIT",
-            "text": 156
+            "text": 157
         },
         {
             "name": "radix-ui",
@@ -3745,7 +3753,7 @@
             "name": "range-parser",
             "version": "1.2.1",
             "license": "MIT",
-            "text": 171
+            "text": 172
         },
         {
             "name": "react",
@@ -3775,7 +3783,7 @@
             "name": "react-freeze",
             "version": "1.0.4",
             "license": "MIT",
-            "text": 172
+            "text": 173
         },
         {
             "name": "react-is",
@@ -3793,7 +3801,7 @@
             "name": "react-markdown",
             "version": "10.1.0",
             "license": "MIT",
-            "text": 173
+            "text": 174
         },
         {
             "name": "react-native",
@@ -3805,19 +3813,19 @@
             "name": "react-native-enriched-markdown",
             "version": "1.2.0-t3.21",
             "license": "MIT",
-            "text": 174
+            "text": 175
         },
         {
             "name": "react-native-safe-area-context",
             "version": "5.11.1",
             "license": "MIT",
-            "text": 175
+            "text": 176
         },
         {
             "name": "react-native-screens",
             "version": "4.31.0",
             "license": "MIT",
-            "text": 176
+            "text": 177
         },
         {
             "name": "react-refresh",
@@ -3847,13 +3855,13 @@
             "name": "react-syntax-highlighter",
             "version": "16.1.1",
             "license": "MIT",
-            "text": 177
+            "text": 178
         },
         {
             "name": "refractor",
             "version": "5.0.0",
             "license": "MIT",
-            "text": 178
+            "text": 179
         },
         {
             "name": "regenerate",
@@ -3871,7 +3879,7 @@
             "name": "regenerator-runtime",
             "version": "0.13.11",
             "license": "MIT",
-            "text": 179
+            "text": 180
         },
         {
             "name": "regexpu-core",
@@ -3883,13 +3891,13 @@
             "name": "regjsgen",
             "version": "0.9.0",
             "license": "MIT",
-            "text": 180
+            "text": 181
         },
         {
             "name": "regjsparser",
             "version": "1.0.2",
             "license": "BSD-2-Clause",
-            "text": 181
+            "text": 182
         },
         {
             "name": "rehype-katex",
@@ -3913,7 +3921,7 @@
             "name": "remark-parse",
             "version": "11.0.0",
             "license": "MIT",
-            "text": 182
+            "text": 183
         },
         {
             "name": "remark-rehype",
@@ -3925,19 +3933,25 @@
             "name": "remark-stringify",
             "version": "11.0.0",
             "license": "MIT",
-            "text": 182
+            "text": 183
+        },
+        {
+            "name": "remend (in react-native-enriched-markdown)",
+            "version": "repair",
+            "license": "Apache-2.0",
+            "text": 184
         },
         {
             "name": "require-directory",
             "version": "2.1.1",
             "license": "MIT",
-            "text": 183
+            "text": 185
         },
         {
             "name": "resolve",
             "version": "1.22.14",
             "license": "MIT",
-            "text": 184
+            "text": 186
         },
         {
             "name": "resolve-from",
@@ -3949,7 +3963,7 @@
             "name": "resolve-workspace-root",
             "version": "2.0.1",
             "license": "MIT",
-            "text": 185
+            "text": 187
         },
         {
             "name": "restore-cursor",
@@ -3961,7 +3975,7 @@
             "name": "safe-buffer",
             "version": "5.2.1",
             "license": "MIT",
-            "text": 186
+            "text": 188
         },
         {
             "name": "sandbox-cli-detector",
@@ -3973,7 +3987,7 @@
             "name": "sax",
             "version": "1.5.0",
             "license": "BlueOak-1.0.0",
-            "text": 187
+            "text": 189
         },
         {
             "name": "scheduler",
@@ -4003,7 +4017,7 @@
             "name": "send",
             "version": "0.19.2",
             "license": "MIT",
-            "text": 188
+            "text": 190
         },
         {
             "name": "serialize-error",
@@ -4015,25 +4029,25 @@
             "name": "serve-static",
             "version": "1.16.3",
             "license": "MIT",
-            "text": 189
+            "text": 191
         },
         {
             "name": "setprototypeof",
             "version": "1.2.0",
             "license": "ISC",
-            "text": 190
+            "text": 192
         },
         {
             "name": "sf-symbols-typescript",
             "version": "2.2.0",
             "license": "MIT",
-            "text": 191
+            "text": 193
         },
         {
             "name": "shebang-command",
             "version": "2.0.0",
             "license": "MIT",
-            "text": 157
+            "text": 158
         },
         {
             "name": "shebang-regex",
@@ -4045,61 +4059,61 @@
             "name": "shell-quote",
             "version": "1.12.0",
             "license": "MIT",
-            "text": 192
+            "text": 194
         },
         {
             "name": "signal-exit",
             "version": "3.0.7",
             "license": "ISC",
-            "text": 193
+            "text": 195
         },
         {
             "name": "simple-plist",
             "version": "1.3.1",
             "license": "MIT",
-            "text": 194
+            "text": 196
         },
         {
             "name": "simple-swizzle",
             "version": "0.2.4",
             "license": "MIT",
-            "text": 195
+            "text": 197
         },
         {
             "name": "sisteransi",
             "version": "1.0.5",
             "license": "MIT",
-            "text": 170
+            "text": 171
         },
         {
             "name": "slugify",
             "version": "1.6.9",
             "license": "MIT",
-            "text": 196
+            "text": 198
         },
         {
             "name": "source-map",
             "version": "0.5.7",
             "license": "BSD-3-Clause",
-            "text": 197
+            "text": 199
         },
         {
             "name": "source-map",
             "version": "0.6.1",
             "license": "BSD-3-Clause",
-            "text": 197
+            "text": 199
         },
         {
             "name": "source-map-js",
             "version": "1.3.0",
             "license": "BSD-3-Clause",
-            "text": 197
+            "text": 199
         },
         {
             "name": "source-map-support",
             "version": "0.5.21",
             "license": "MIT",
-            "text": 198
+            "text": 200
         },
         {
             "name": "space-separated-tokens",
@@ -4117,25 +4131,25 @@
             "name": "stacktrace-parser",
             "version": "0.1.11",
             "license": "MIT",
-            "text": 199
+            "text": 201
         },
         {
             "name": "standard-navigation",
             "version": "0.0.9",
             "license": "MIT",
-            "text": 200
+            "text": 202
         },
         {
             "name": "statuses",
             "version": "1.5.0",
             "license": "MIT",
-            "text": 201
+            "text": 203
         },
         {
             "name": "statuses",
             "version": "2.0.2",
             "license": "MIT",
-            "text": 201
+            "text": 203
         },
         {
             "name": "stream-buffers",
@@ -4177,13 +4191,13 @@
             "name": "style-to-js",
             "version": "1.1.21",
             "license": "MIT",
-            "text": 202
+            "text": 204
         },
         {
             "name": "style-to-object",
             "version": "1.0.14",
             "license": "MIT",
-            "text": 203
+            "text": 205
         },
         {
             "name": "supports-color",
@@ -4207,25 +4221,25 @@
             "name": "supports-hyperlinks",
             "version": "2.3.0",
             "license": "MIT",
-            "text": 204
+            "text": 206
         },
         {
             "name": "supports-preserve-symlinks-flag",
             "version": "1.0.0",
             "license": "MIT",
-            "text": 205
+            "text": 207
         },
         {
             "name": "t3code",
             "version": "8f52da1d",
             "license": "MIT",
-            "text": 206
+            "text": 208
         },
         {
             "name": "tailwind-merge",
             "version": "3.5.0",
             "license": "MIT",
-            "text": 207
+            "text": 209
         },
         {
             "name": "terminal-link",
@@ -4237,31 +4251,31 @@
             "name": "terser",
             "version": "5.51.4",
             "license": "BSD-2-Clause",
-            "text": 208
+            "text": 210
         },
         {
             "name": "throat",
             "version": "5.0.0",
             "license": "MIT",
-            "text": 209
+            "text": 211
         },
         {
             "name": "tinyglobby",
             "version": "0.2.15",
             "license": "MIT",
-            "text": 210
+            "text": 212
         },
         {
             "name": "to-regex-range",
             "version": "5.0.1",
             "license": "MIT",
-            "text": 211
+            "text": 213
         },
         {
             "name": "toidentifier",
             "version": "1.0.1",
             "license": "MIT",
-            "text": 212
+            "text": 214
         },
         {
             "name": "toqr",
@@ -4279,19 +4293,19 @@
             "name": "trough",
             "version": "2.2.0",
             "license": "MIT",
-            "text": 213
+            "text": 215
         },
         {
             "name": "tslib",
             "version": "2.8.1",
             "license": "0BSD",
-            "text": 214
+            "text": 216
         },
         {
             "name": "type-fest",
             "version": "0.21.3",
             "license": "(MIT OR CC0-1.0)",
-            "text": 215
+            "text": 217
         },
         {
             "name": "type-fest",
@@ -4303,13 +4317,13 @@
             "name": "ua-parser-js",
             "version": "0.7.42",
             "license": "MIT",
-            "text": 216
+            "text": 218
         },
         {
             "name": "undici-types",
             "version": "7.24.6",
             "license": "MIT",
-            "text": 217
+            "text": 219
         },
         {
             "name": "unicode-canonical-property-names-ecmascript",
@@ -4339,7 +4353,7 @@
             "name": "unified",
             "version": "11.0.5",
             "license": "MIT",
-            "text": 218
+            "text": 220
         },
         {
             "name": "unist-util-find-after",
@@ -4351,7 +4365,7 @@
             "name": "unist-util-is",
             "version": "6.0.1",
             "license": "MIT",
-            "text": 219
+            "text": 221
         },
         {
             "name": "unist-util-position",
@@ -4387,19 +4401,19 @@
             "name": "unpipe",
             "version": "1.0.0",
             "license": "MIT",
-            "text": 220
+            "text": 222
         },
         {
             "name": "update-browserslist-db",
             "version": "1.2.3",
             "license": "MIT",
-            "text": 221
+            "text": 223
         },
         {
             "name": "update-browserslist-db",
             "version": "1.4.0",
             "license": "MIT",
-            "text": 222
+            "text": 224
         },
         {
             "name": "use-callback-ref",
@@ -4411,7 +4425,7 @@
             "name": "use-latest-callback",
             "version": "0.2.6",
             "license": "MIT",
-            "text": 223
+            "text": 225
         },
         {
             "name": "use-sidecar",
@@ -4435,25 +4449,25 @@
             "name": "utils-merge",
             "version": "1.0.1",
             "license": "MIT",
-            "text": 224
+            "text": 226
         },
         {
             "name": "validate-npm-package-name",
             "version": "5.0.1",
             "license": "ISC",
-            "text": 225
+            "text": 227
         },
         {
             "name": "vary",
             "version": "1.1.2",
             "license": "MIT",
-            "text": 226
+            "text": 228
         },
         {
             "name": "vfile",
             "version": "6.0.3",
             "license": "MIT",
-            "text": 218
+            "text": 220
         },
         {
             "name": "vfile-location",
@@ -4471,19 +4485,19 @@
             "name": "vlq",
             "version": "1.0.1",
             "license": "MIT",
-            "text": 227
+            "text": 229
         },
         {
             "name": "warn-once",
             "version": "0.1.1",
             "license": "MIT",
-            "text": 228
+            "text": 230
         },
         {
             "name": "wcwidth",
             "version": "1.0.1",
             "license": "MIT",
-            "text": 229
+            "text": 231
         },
         {
             "name": "web-namespaces",
@@ -4495,13 +4509,13 @@
             "name": "whatwg-fetch",
             "version": "3.6.20",
             "license": "MIT",
-            "text": 230
+            "text": 232
         },
         {
             "name": "whatwg-url-minimum",
             "version": "0.2.0",
             "license": "MIT",
-            "text": 231
+            "text": 233
         },
         {
             "name": "which",
@@ -4519,13 +4533,13 @@
             "name": "ws",
             "version": "7.5.15",
             "license": "MIT",
-            "text": 232
+            "text": 234
         },
         {
             "name": "ws",
             "version": "8.21.1",
             "license": "MIT",
-            "text": 233
+            "text": 235
         },
         {
             "name": "xcode",
@@ -4537,25 +4551,25 @@
             "name": "xml2js",
             "version": "0.6.0",
             "license": "MIT",
-            "text": 234
+            "text": 236
         },
         {
             "name": "xmlbuilder",
             "version": "11.0.1",
             "license": "MIT",
-            "text": 235
+            "text": 237
         },
         {
             "name": "xmlbuilder",
             "version": "15.1.1",
             "license": "MIT",
-            "text": 235
+            "text": 237
         },
         {
             "name": "y18n",
             "version": "5.0.8",
             "license": "ISC",
-            "text": 236
+            "text": 238
         },
         {
             "name": "yallist",
@@ -4567,25 +4581,25 @@
             "name": "yaml",
             "version": "2.8.2",
             "license": "ISC",
-            "text": 237
+            "text": 239
         },
         {
             "name": "yargs",
             "version": "17.7.2",
             "license": "MIT",
-            "text": 238
+            "text": 240
         },
         {
             "name": "yargs-parser",
             "version": "21.1.1",
             "license": "ISC",
-            "text": 239
+            "text": 241
         },
         {
             "name": "zustand",
             "version": "5.0.11",
             "license": "MIT",
-            "text": 240
+            "text": 242
         },
         {
             "name": "zwitch",

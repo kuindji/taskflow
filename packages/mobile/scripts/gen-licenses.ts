@@ -107,8 +107,43 @@ function noticeText(heading: string): string {
     return block[1].trim();
 }
 
+/** The leading C block comment of a vendored source file, without the comment markers. */
+function headerComment(file: string): string {
+    const match = /^\/\*([\s\S]*?)\*\//.exec(readFileSync(file, "utf8"));
+    if (!match?.[1]) throw new Error(`${file} has no license header`);
+    return match[1]
+        .split("\n")
+        .map((line) => line.replace(/^\s*\* ?/, ""))
+        .join("\n")
+        .trim();
+}
+
+/**
+ * Code vendored inside the markdown renderer's package, compiled into the app: its package
+ * LICENSE names only Software Mansion.
+ */
+function vendoredMarkdownEntries(): RawEntry[] {
+    const dir = resolvePackage(APP_DIR, "react-native-enriched-markdown");
+    if (!dir) throw new Error("react-native-enriched-markdown is not installed");
+    return [
+        {
+            name: "md4c (in react-native-enriched-markdown)",
+            version: "enrmrkd",
+            license: "MIT",
+            text: headerComment(join(dir, "cpp/enrmrkd/enrmrkd.h")),
+        },
+        {
+            name: "remend (in react-native-enriched-markdown)",
+            version: "repair",
+            license: "Apache-2.0",
+            text: readFileSync(join(dir, "cpp/repair/LICENSE.remend"), "utf8").trim(),
+        },
+    ];
+}
+
 function adaptedEntries(): RawEntry[] {
     return [
+        ...vendoredMarkdownEntries(),
         {
             name: "t3code",
             version: T3CODE_COMMIT.slice(0, 8),

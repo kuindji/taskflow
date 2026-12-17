@@ -19,19 +19,21 @@ export function AlertBanner(props: {
     /** Alerts this one replaced while it was showing. */
     more: number;
     onPress: () => void;
-    onDismiss: () => void;
+    /** Hides the banner if it still shows `alertId`. Must be stable. */
+    onDismiss: (alertId: string) => void;
 }): ReactElement {
     const theme = useTheme();
     const insets = useSafeAreaInsets();
     const [offset] = useState(() => new Animated.Value(-120));
     const { onDismiss } = props;
+    const alertId = props.alert.id;
 
-    // Slide in, and restart the 5 s timer, for each new alert. `onDismiss` must be stable.
+    // Slide in, and restart the 5 s timer, for each new alert.
     useEffect(() => {
         Animated.spring(offset, { toValue: 0, useNativeDriver: true, bounciness: 4 }).start();
-        const timer = setTimeout(onDismiss, VISIBLE_MS);
+        const timer = setTimeout(() => onDismiss(alertId), VISIBLE_MS);
         return () => clearTimeout(timer);
-    }, [props.alert.id, offset, onDismiss]);
+    }, [alertId, offset, onDismiss]);
 
     const pan = useMemo(
         () =>
@@ -45,13 +47,16 @@ export function AlertBanner(props: {
                             toValue: -160,
                             duration: 160,
                             useNativeDriver: true,
-                        }).start(onDismiss);
+                        }).start(({ finished }) => {
+                            // A newer alert's spring interrupts this; it must stay.
+                            if (finished) onDismiss(alertId);
+                        });
                         return;
                     }
                     Animated.spring(offset, { toValue: 0, useNativeDriver: true }).start();
                 },
             }),
-        [offset, onDismiss],
+        [offset, onDismiss, alertId],
     );
 
     const exited = props.alert.kind === "exited";

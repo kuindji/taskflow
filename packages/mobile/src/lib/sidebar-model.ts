@@ -266,6 +266,25 @@ export function buildSidebar(input: SidebarInput): ProjectSection[] {
     return sections;
 }
 
+/** A workspace (project or top-level task) in the sidebar, with its project's name. */
+export function findWorkspace(
+    sections: readonly ProjectSection[],
+    workspaceId: string | null,
+): { workspace: WorkspaceModel; projectName: string } | null {
+    if (!workspaceId) return null;
+    for (const section of sections) {
+        if (section.workspace.id === workspaceId) {
+            return { workspace: section.workspace, projectName: section.name };
+        }
+        for (const task of section.tasks) {
+            if (task.id === workspaceId) {
+                return { workspace: task, projectName: section.name };
+            }
+        }
+    }
+    return null;
+}
+
 export function buildArchivedList(
     archivedTasks: readonly Task[],
     projects: readonly Project[],

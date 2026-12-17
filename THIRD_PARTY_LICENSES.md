@@ -105,5 +105,9 @@ Copyright 2020 The JetBrains Mono Project Authors (https://github.com/JetBrains/
 - **Source:** https://github.com/pingdotgg/enriched-markdown (fork of https://github.com/software-mansion/enriched-markdown), commit `cc403e259d7b68e8135d408f177ddb2be1510387`, packed by t3code at `pingdotgg/t3code@8f52da1d59d9f786251ff0bb2812e632a41fcfde`
 - **Bundled file:** `packages/mobile/deps/react-native-enriched-markdown-1.2.0-t3.21-cc403e25.tgz` (fork record in `react-native-enriched-markdown.t3-fork.json`)
 - **License:** MIT, full text in `packages/mobile/deps/react-native-enriched-markdown.LICENSE`
+- **Vendored code inside the package, compiled into the app:**
+  - `cpp/enrmrkd/` is MD4C (https://github.com/mity/md4c), MIT, Copyright (c) 2016-2026 Martin Mitáš; the notice is in each file's header.
+  - `cpp/repair/` ports Vercel's remend, Apache-2.0, Copyright 2023 Vercel, Inc.; the notice is in `cpp/repair/LICENSE.remend`.
+  - The app's licenses screen shows both.
 
 Copyright (c) 2025 Software Mansion

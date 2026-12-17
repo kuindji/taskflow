@@ -1,5 +1,7 @@
 /** A workspace (and optionally one of its sessions) that an alert tap asked the sidebar to show. */
 export interface WorkspaceTarget {
+    /** False when the tap opened a session screen itself: the sidebar only closes its sheets. */
+    reveal: boolean;
     workspaceId: string;
     /** Selected as the tab on two panes; null for an exited session's workspace. */
     sessionId: string | null;

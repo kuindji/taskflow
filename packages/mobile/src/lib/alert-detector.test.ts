@@ -314,6 +314,22 @@ describe("alert detector", () => {
             expect(alerts.map((a) => a.kind)).toEqual(["waiting"]);
         });
 
+        test("a terminal redraw after the hook's attention doesn't cancel the waiting alert", () => {
+            send(status("c1", "working", { mode: "cli" }));
+            send(status("c1", "attention", { mode: "cli" }));
+            send(status("c1", "working", { mode: "cli", source: "activity" }));
+            scheduler.advance(ATTENTION_SETTLE_MS);
+            expect(alerts.map((a) => a.kind)).toEqual(["waiting"]);
+        });
+
+        test("a hook working after attention still cancels the waiting alert", () => {
+            send(status("c1", "working", { mode: "cli" }));
+            send(status("c1", "attention", { mode: "cli" }));
+            send(status("c1", "working", { mode: "cli" }));
+            scheduler.advance(ATTENTION_SETTLE_MS);
+            expect(alerts).toEqual([]);
+        });
+
         test("an exit still emits exited", () => {
             send(exited("c1"));
             expect(alerts).toHaveLength(1);

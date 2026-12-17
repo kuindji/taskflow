@@ -15,7 +15,7 @@ import { SafeAreaView } from "react-native-safe-area-context";
 import { useConnection } from "../connection/useConnection";
 import { isRegularWidth } from "../lib/layout";
 import type { SavedMachine } from "../lib/machines";
-import { buildSidebar, type ProjectSection, type WorkspaceModel } from "../lib/sidebar-model";
+import { buildSidebar, findWorkspace, type WorkspaceModel } from "../lib/sidebar-model";
 import {
     activeTabFor,
     defaultProjectIdForSelection,
@@ -30,24 +30,6 @@ import { WorkspacePane } from "../workspace/WorkspacePane";
 import { workspaceTarget } from "./workspace-target";
 
 const SIDEBAR_SPLIT_WIDTH = 360;
-
-function findWorkspace(
-    sections: readonly ProjectSection[],
-    workspaceId: string | null,
-): { workspace: WorkspaceModel; projectName: string } | null {
-    if (!workspaceId) return null;
-    for (const section of sections) {
-        if (section.workspace.id === workspaceId) {
-            return { workspace: section.workspace, projectName: section.name };
-        }
-        for (const task of section.tasks) {
-            if (task.id === workspaceId) {
-                return { workspace: task, projectName: section.name };
-            }
-        }
-    }
-    return null;
-}
 
 /**
  * Owns workspace selection and renders either the compact iPhone sidebar or the 360 pt
@@ -185,6 +167,10 @@ export function HomeSplit(props: {
     useEffect(() => {
         const target = workspaceTarget.take();
         if (!target) return;
+        // A sheet would cover what the tap opens.
+        setNewTaskOpen(false);
+        setNewSessionWorkspace(null);
+        if (!target.reveal) return;
         const entry = findWorkspace(sectionsRef.current, target.workspaceId);
         if (!entry) return;
         const { workspace } = entry;
