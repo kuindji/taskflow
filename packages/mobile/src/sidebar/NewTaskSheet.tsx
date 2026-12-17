@@ -88,23 +88,23 @@ export function NewTaskSheet(props: {
         onCloseRef.current = props.onClose;
     }, [props.onOpened, props.onClose]);
 
-    // Initialize draft fields only on closed -> open so live store updates don't wipe user input.
+    // Initialize draft fields on closed -> open without validating the previous draft;
+    // while already open, clear a removed project (requiring explicit confirmation) and fall back
+    // if an installed agent disappears without wiping the user's draft.
     useEffect(() => {
         const wasOpen = wasOpenRef.current;
         wasOpenRef.current = props.open;
-        if (!props.open || wasOpen) return;
-        setProjectId(initialProjectId);
-        setProjectUnavailable(false);
-        setTitle("");
-        setDescription("");
-        setWorktree(true);
-        setSelectedAgent(defaultAgent);
-    }, [props.open, initialProjectId, defaultAgent]);
-
-    // If the chosen project disappears while editing, clear it so the user must confirm a new target.
-    // If an installed agent disappears, fall back to the current default agent without touching the draft.
-    useEffect(() => {
-        if (!props.open || flowState.phase !== "idle") return;
+        if (!props.open) return;
+        if (!wasOpen) {
+            setProjectId(initialProjectId);
+            setProjectUnavailable(false);
+            setTitle("");
+            setDescription("");
+            setWorktree(true);
+            setSelectedAgent(defaultAgent);
+            return;
+        }
+        if (flowState.phase !== "idle") return;
         if (projectId && !selectableProjects.some((p) => p.id === projectId)) {
             setProjectId("");
             setProjectUnavailable(true);
@@ -114,12 +114,13 @@ export function NewTaskSheet(props: {
         }
     }, [
         props.open,
+        initialProjectId,
+        defaultAgent,
         flowState.phase,
         projectId,
         selectableProjects,
         selectedAgent,
         installedSdkAgents,
-        defaultAgent,
     ]);
 
     // Own one TaskLaunchFlow per open session + transport.

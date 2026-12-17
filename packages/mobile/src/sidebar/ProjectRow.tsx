@@ -2,7 +2,7 @@ import type { ReactElement } from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 
 import {
-    workspaceAccessibilityLabel,
+    projectAccessibilityLabel,
     type PillModel,
     type ProjectSection,
 } from "../lib/sidebar-model";
@@ -56,7 +56,7 @@ export function ProjectRow(props: {
                 </Pressable>
                 <Pressable
                     accessibilityRole="button"
-                    accessibilityLabel={workspaceAccessibilityLabel(section.workspace, countLabel)}
+                    accessibilityLabel={projectAccessibilityLabel(section, folded)}
                     accessibilityState={{ expanded, selected }}
                     onPress={props.onPressWorkspace}
                     style={styles.hit}>

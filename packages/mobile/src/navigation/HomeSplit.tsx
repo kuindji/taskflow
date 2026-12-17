@@ -102,9 +102,15 @@ export function HomeSplit(props: {
     const [revealRequest, setRevealRequest] = useState<{ workspaceId: string; seq: number } | null>(
         null,
     );
+    const revealSeqRef = useRef(0);
     const prevRegularRef = useRef(regular);
     const sectionsRef = useRef(sections);
     const selectedIdRef = useRef(selection.selectedId);
+
+    const requestReveal = useCallback((workspaceId: string) => {
+        revealSeqRef.current += 1;
+        setRevealRequest({ workspaceId, seq: revealSeqRef.current });
+    }, []);
 
     useEffect(() => {
         selectedIdRef.current = selection.selectedId;
@@ -124,10 +130,9 @@ export function HomeSplit(props: {
             sections: sectionsRef.current,
         });
         if (!regular && selectedIdRef.current) {
-            const targetId = selectedIdRef.current;
-            setRevealRequest((prev) => ({ workspaceId: targetId, seq: (prev?.seq ?? 0) + 1 }));
+            requestReveal(selectedIdRef.current);
         }
-    }, [regular]);
+    }, [regular, requestReveal]);
 
     const selectedEntry = useMemo(
         () => (regular ? findWorkspace(sections, selection.selectedId) : null),
@@ -139,18 +144,20 @@ export function HomeSplit(props: {
         [sections, selection, regular],
     );
 
-    const taskWorkspaceOpen = useMemo(() => {
+    const visibleTaskId = useMemo(() => {
         const activeId = regular ? selection.selectedId : selection.expandedId;
         const entry = findWorkspace(sections, activeId);
-        if (!entry || entry.workspace.kind !== "task") return false;
-        if (!regular && selection.foldedProjects.includes(entry.workspace.projectId)) return false;
-        return true;
+        if (!entry || entry.workspace.kind !== "task") return null;
+        if (!regular && selection.foldedProjects.includes(entry.workspace.projectId)) return null;
+        return entry.workspace.id;
     }, [sections, selection, regular]);
 
     useEffect(() => {
-        setTaskWorkspaceOpen(taskWorkspaceOpen);
+        const open = visibleTaskId !== null;
+        setTaskWorkspaceOpen(open);
+        if (open) refreshArchived();
         return () => setTaskWorkspaceOpen(false);
-    }, [taskWorkspaceOpen, setTaskWorkspaceOpen]);
+    }, [visibleTaskId, setTaskWorkspaceOpen, refreshArchived]);
 
     const activeSessionId = useMemo(
         () => (selectedEntry ? activeTabFor(selection, selectedEntry.workspace) : null),
@@ -165,14 +172,11 @@ export function HomeSplit(props: {
         (workspace: WorkspaceModel) => {
             if (regular) {
                 dispatch({ type: "select", workspaceId: workspace.id });
-                if (workspace.kind === "task") refreshArchived();
                 return;
             }
-            const willExpand = selection.expandedId !== workspace.id;
             dispatch({ type: "toggle-expand", workspaceId: workspace.id });
-            if (willExpand && workspace.kind === "task") refreshArchived();
         },
-        [regular, selection.expandedId, refreshArchived],
+        [regular],
     );
 
     const handleNewSession = useCallback((workspace: WorkspaceModel) => {
@@ -184,12 +188,11 @@ export function HomeSplit(props: {
 
     const handleTaskOpened = useCallback(
         (taskId: string, sessionId?: string) => {
-            refreshArchived();
             const task = useMobileStore.getState().tasks.find((t) => t.id === taskId);
             if (task?.projectId) {
                 dispatch({ type: "unfold", projectId: task.projectId });
             }
-            setRevealRequest((prev) => ({ workspaceId: taskId, seq: (prev?.seq ?? 0) + 1 }));
+            requestReveal(taskId);
             if (regular) {
                 dispatch({ type: "select", workspaceId: taskId });
                 if (sessionId) {
@@ -227,7 +230,7 @@ export function HomeSplit(props: {
                 );
             }
         },
-        [regular, refreshArchived, props],
+        [regular, requestReveal, props],
     );
 
     const handleRevealHandled = useCallback((seq: number) => {

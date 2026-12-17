@@ -6,6 +6,7 @@ import {
     buildSidebar,
     getSelectableProjects,
     PROJECT_WORKSPACE_PREFIX,
+    projectAccessibilityLabel,
     sessionRowLabel,
     tabAccessibilityLabel,
     workspaceAccessibilityLabel,
@@ -537,6 +538,10 @@ describe("workspaceAccessibilityLabel", () => {
         );
         expect(workspaceAccessibilityLabel(sections[0].workspace, "1 task")).toBe(
             "taskflow, 1 task",
+        );
+        expect(projectAccessibilityLabel(sections[0], false)).toBe("taskflow, 1 task");
+        expect(projectAccessibilityLabel(sections[0], true)).toBe(
+            "taskflow, 1 task, needs attention",
         );
     });
 });

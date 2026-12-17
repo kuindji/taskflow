@@ -1,0 +1,15 @@
+The sidebar can skip reveals after the first one and show stale worktree recovery after unfolding a project. All 207 focused tests and the mobile typecheck passed; simulator behavior was not verified.
+
+Full review comments:
+
+- [P2] Use a unique token for each sidebar reveal — /Users/kuindji/Projects/taskflow/.worktrees/mobile-companion-app-plan/packages/mobile/src/navigation/HomeSplit.tsx:192-192
+  After the first successful reveal, `handleRevealHandled` clears the request, so the next request starts again at sequence `1`. The mounted sidebar still remembers `1` and skips the scroll. Creating a second offscreen task with “No agent” can therefore close the sheet without showing the task; a later split-to-compact transition can also leave the selected task offscreen. Keep the sequence counter independent of the pending request ([sidebar plan](docs/superpowers/plans/2026-12-16-native-mobile-app/05-sidebar-layout.md#L206-L207)).
+
+- [P2] Refresh archived tasks when unfolding an expanded workspace — /Users/kuindji/Projects/taskflow/.worktrees/mobile-companion-app-plan/packages/mobile/src/navigation/HomeSplit.tsx:150-153
+  In compact mode, folding a project hides its expanded task without clearing the expansion. If the Mac fixes a failed worktree on an archived subtask while the project is folded, unfolding reveals the task again but only re-enables refreshes on future reconnects. The stale recovery banner can still offer an action the backend now rejects. Refresh when the visible task workspace changes, including when unfolding makes it visible again ([archive refresh contract](docs/superpowers/plans/2026-12-16-native-mobile-app/05-sidebar-layout.md#L185-L186)).
+
+- [P3] Do not validate the previous draft when opening a new one — /Users/kuindji/Projects/taskflow/.worktrees/mobile-companion-app-plan/packages/mobile/src/sidebar/NewTaskSheet.tsx:106-110
+  If the user closes the sheet after choosing a project and that project is removed before they reopen it, the validation effect still sees the old `projectId` on the opening render. It clears the valid default queued by the initialization effect and shows “Selected project is no longer available” on a fresh draft. Validate only after the new draft has initialized so it defaults to the current workspace’s project as intended ([picker contract](docs/superpowers/plans/2026-12-16-native-mobile-app/05-sidebar-layout.md#L199-L200)).
+
+- [P3] Announce the aggregate status of folded projects — /Users/kuindji/Projects/taskflow/.worktrees/mobile-companion-app-plan/packages/mobile/src/sidebar/ProjectRow.tsx:59-64
+  When a task under a folded project needs attention, the visible aggregate dot shows it, but VoiceOver reads only the project name, task count, and project-level sessions. A VoiceOver user must unfold every project to discover which one needs attention. Include the aggregate status in the folded row’s accessible label ([sidebar plan](docs/superpowers/plans/2026-12-16-native-mobile-app/05-sidebar-layout.md#L173-L176)).

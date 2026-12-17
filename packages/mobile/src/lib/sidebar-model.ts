@@ -286,6 +286,25 @@ export function workspaceAccessibilityLabel(workspace: WorkspaceModel, extra?: s
     return parts.join(", ");
 }
 
+function aggregateStatusLabel(status: PillStatus): string {
+    if (status === "attention") return "needs attention";
+    if (status === "working") return "working";
+    if (status === "initializing") return "starting";
+    return "idle";
+}
+
+/** Accessible summary for a project row, announcing the aggregate dot status when folded. */
+export function projectAccessibilityLabel(section: ProjectSection, folded: boolean): string {
+    const countLabel = `${section.taskCount} ${section.taskCount === 1 ? "task" : "tasks"}`;
+    const hasAnyPills =
+        section.workspace.pills.length > 0 || section.tasks.some((t) => t.pills.length > 0);
+    const extra =
+        folded && hasAnyPills
+            ? `${countLabel}, ${aggregateStatusLabel(section.aggregate)}`
+            : countLabel;
+    return workspaceAccessibilityLabel(section.workspace, extra);
+}
+
 /** Accessible label for an iPad workspace tab, including attention status and pending count. */
 export function tabAccessibilityLabel(pill: PillModel): string {
     const parts = [`${pill.type} ${pill.label}`, sessionRowLabel(pill).text];

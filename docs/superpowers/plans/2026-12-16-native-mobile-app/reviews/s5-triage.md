@@ -34,5 +34,13 @@
 4. **[P3] Clear `archiveWanted` when no task workspace is open (`app-connection.ts`, `ConnectionProvider.tsx`, `useConnection.ts`, `HomeSplit.tsx`)** — **Confirmed.** `archiveWanted` stayed true forever after the first task opened. Fix: expose `setTaskWorkspaceOpen(open)` on `useConnection()` and keep it synced with whether a task workspace is currently open in `HomeSplit.tsx`.
 5. **[P3] Announce agent status and pending count on iPad workspace tabs (`sidebar-model.ts`, `TabBar.tsx`)** — **Confirmed.** Tab `accessibilityLabel` omitted `sessionRowLabel(pill)` and `pill.pending`. Fix: add `tabAccessibilityLabel(pill)` in `sidebar-model.ts` (with unit tests) and use it in `TabBar.tsx`.
 
+## Round 5 (`s5-review-5.md`)
+
+1. **[P2] Use a monotonically increasing token for each sidebar reveal (`HomeSplit.tsx`)** — **Confirmed.** Clearing `revealRequest` reset `(prev?.seq ?? 0) + 1` back to `1`, which matched `lastRevealSeqRef` and skipped subsequent reveals. Fix: generate reveal tokens from a dedicated `revealSeqRef` counter.
+2. **[P2] Refresh archived tasks whenever a task workspace becomes visible, including on project unfold (`HomeSplit.tsx`)** — **Confirmed.** Folding and unfolding a project in compact mode revealed an already-expanded task without refreshing archived tasks. Fix: drive both `setTaskWorkspaceOpen` and `refreshArchived()` from `visibleTaskId` in a single effect.
+3. **[P3] Skip validating the previous draft on the opening render (`NewTaskSheet.tsx`)** — **Confirmed.** On closed → open, the separate validation effect still observed the previous open's stale `projectId` and overwrote the newly initialized default. Fix: unify open-initialization and live-validation into one effect that returns early on the closed → open transition.
+4. **[P3] Announce folded project aggregate status to VoiceOver (`sidebar-model.ts`, `ProjectRow.tsx`)** — **Confirmed.** Folded projects rendered the aggregate dot visually without announcing its status. Fix: add `projectAccessibilityLabel(section, folded)` in `sidebar-model.ts` (with unit tests) and use it in `ProjectRow.tsx`.
+
+
 
 
