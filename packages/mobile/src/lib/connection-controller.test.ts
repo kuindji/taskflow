@@ -624,6 +624,22 @@ describe("connection controller: pair", () => {
         expect(c.getState().kind).toBe("no-machines");
     });
 
+    test("the old token's revocation during a re-pair's save doesn't erase the new token", async () => {
+        const h = harness(two);
+        h.deps.exchange = async () => ok("fresh");
+        const c = createConnectionController(h.deps);
+        await c.init();
+        const gate = deferred<undefined>();
+        h.deps.save = () => gate.promise;
+        const pairing = c.pair(A, "AB12CD34");
+        await flush();
+        h.clients[0]?.onUnauthorized();
+        gate.resolve(undefined);
+        expect(await pairing).toEqual({ ok: true });
+        expect(c.getMachines().find((m) => m.id === "a")?.token).toBe("fresh");
+        expect(c.getState()).toMatchObject({ kind: "connecting", machine: { id: "a" } });
+    });
+
     test("the same QR twice while the exchange is pending → one exchange, both ok", async () => {
         const h = harness({ machines: [], lastUsedId: null });
         const gate = deferred<PairExchangeResult>();
@@ -694,6 +710,24 @@ describe("connection controller: pair", () => {
 });
 
 describe("connection controller: remove", () => {
+    test("a machine being removed can't be selected while logout is pending", async () => {
+        const h = harness(two);
+        const c = createConnectionController(h.deps);
+        await c.init();
+        const slow = deferred<undefined>();
+        const first = h.clients[0];
+        if (!first) throw new Error("no client");
+        first.logout = () => slow.promise;
+        const removing = c.remove("a");
+        await flush();
+        expect(c.getMachines().map((m) => m.id)).toEqual(["b"]);
+        await c.switchTo("a");
+        slow.resolve(undefined);
+        await removing;
+        expect(c.getState()).toMatchObject({ machine: { id: "b" } });
+        expect(h.clients.filter((cl) => !cl.closed).map((cl) => cl.target.origin)).toEqual([B]);
+    });
+
     test("switching while a slow logout is pending: the old removal doesn't reset the new machine", async () => {
         const h = harness({
             machines: [

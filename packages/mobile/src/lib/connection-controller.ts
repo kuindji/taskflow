@@ -293,8 +293,12 @@ export function createConnectionController(deps: ConnectionControllerDeps): Conn
         if (!l || l.generation !== gen) return;
         const machine = l.machine;
         teardown();
-        list = markRevoked(list, machine.id);
-        void persist();
+        // Only the rejected token: a re-pair may already have saved a new one on this entry.
+        const saved = findMachine(machine.id);
+        if (saved && saved.token === machine.token) {
+            list = markRevoked(list, machine.id);
+            void persist();
+        }
         setState({ kind: "revoked", machine: { ...machine, token: null } });
     }
 
@@ -492,6 +496,11 @@ export function createConnectionController(deps: ConnectionControllerDeps): Conn
             if (!machine) return;
             const shown = state.kind !== "no-machines" && state.machine.id === id;
 
+            // Off the list first, so it can't be selected while a slow sign-out runs.
+            list = removeMachine(list, id);
+            void persist();
+
+            let signingOut: Promise<void>;
             const l = live;
             if (l && l.machine.id === id) {
                 live = null;
@@ -501,25 +510,24 @@ export function createConnectionController(deps: ConnectionControllerDeps): Conn
                 l.detach();
                 // logout() disconnects at once; reset before awaiting it, so a machine the
                 // owner switches to during a slow sign-out keeps its stores.
-                const signingOut = l.client.logout();
+                signingOut = l.client.logout();
                 l.client.close();
                 deps.resetStores();
-                await signingOut;
             } else {
-                await signOut(machine);
+                signingOut = signOut(machine);
             }
 
-            list = removeMachine(list, id);
-            void persist();
-            if (!shown || myIntent !== intent) return;
-            const next = list.machines[0];
-            if (!next) {
-                setState({ kind: "no-machines" });
-                return;
+            if (shown && myIntent === intent) {
+                const next = list.machines[0];
+                if (next) {
+                    list = { ...list, lastUsedId: next.id };
+                    void persist();
+                    startConnection(next);
+                } else {
+                    setState({ kind: "no-machines" });
+                }
             }
-            list = { ...list, lastUsedId: next.id };
-            void persist();
-            startConnection(next);
+            await signingOut.catch(() => {});
         },
 
         retry() {

@@ -11,3 +11,12 @@ Base `a1bd709c`. Each finding was checked against the code before fixing.
 | 3 | P2 | A startup revocation's navigator reset drops an unconfirmed pairing link | **Confirmed** | `navigation/pending-pair-link.ts` holds it until Pair succeeds or Back; `onReady` reopens it after a reset |
 | 4 | P2 | A failed Keychain write still reports pairing success | **Confirmed** | `persist()` resolves false on a failed write; `pair()` waits for it, rolls the list back, and returns "Paired, but this device couldn't save it…". Test added |
 | 5 | P3 | A reimported theme reusing a deleted import's id keeps the stale colours | **Confirmed** (backend can reuse ids) | `themeSelectionNeedsFetch`: a newly selected imported id refetches `THEMES_LIST`. Tests added |
+
+## Round 2
+
+| # | Sev | Finding | Verdict | Fix |
+|---|---|---|---|---|
+| 1 | P2 | The old token's revocation during a re-pair's save nulls the new token | **Confirmed** (`markRevoked` by id while `pair()` awaits the save) | `onUnauthorized` marks the entry revoked only if it still holds the rejected token. Test added |
+| 2 | P2 | A machine being removed stays selectable while logout is pending | **Confirmed** | `remove()` drops the entry and picks the next machine before awaiting the sign-out. Test added |
+| 3 | P2 | A rejected QR left in view is resubmitted until the rate limit trips | **Confirmed** (scanning resumed after a failed exchange) | Scanning pauses after a failed or unreadable scan; "Scan again" resumes |
+| 4 | P3 | Swipe-back leaves a dismissed pairing link pending | **Confirmed** (native pop skips `onBack`) | `PairRoute` clears it on `beforeRemove`, which a navigator reset (unmount) doesn't fire |

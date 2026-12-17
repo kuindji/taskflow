@@ -38,6 +38,8 @@ export function PairScreen(props: {
     );
     const [code, setCode] = useState(formatPairCodeInput(props.initial?.code ?? ""));
     const [busy, setBusy] = useState(false);
+    /** After a failed scan the camera stops reading, so a spent code in view isn't resent. */
+    const [scanPaused, setScanPaused] = useState(false);
     const [error, setError] = useState<string | null>(null);
     const [permission, requestPermission] = useCameraPermissions();
     const mounted = useRef(true);
@@ -60,14 +62,19 @@ export function PairScreen(props: {
         const result = await controller.pair(origin, pairCode);
         if (!mounted.current) return;
         setBusy(false);
-        if (result.ok) props.onPaired();
-        else setError(result.message);
+        if (result.ok) {
+            props.onPaired();
+            return;
+        }
+        setError(result.message);
+        setScanPaused(true);
     };
 
     const onScanned = (scan: BarcodeScanningResult) => {
         const target = parsePairingLink(scan.data, ADDRESS_OPTIONS);
         if (!target) {
             setError("That isn't a Taskflow pairing code.");
+            setScanPaused(true);
             return;
         }
         void pair(target.origin, target.code);
@@ -170,13 +177,30 @@ export function PairScreen(props: {
                                         style={StyleSheet.absoluteFill}
                                         facing="back"
                                         barcodeScannerSettings={{ barcodeTypes: ["qr"] }}
-                                        onBarcodeScanned={busy ? undefined : onScanned}
+                                        onBarcodeScanned={
+                                            busy || scanPaused ? undefined : onScanned
+                                        }
                                     />
                                 ) : null}
                                 <Text style={[styles.hint, { color: theme.foreground }]}>
-                                    {busy ? "Pairing…" : "Looking for a Taskflow code"}
+                                    {busy
+                                        ? "Pairing…"
+                                        : scanPaused
+                                          ? "Paused"
+                                          : "Looking for a Taskflow code"}
                                 </Text>
                             </View>
+                            {scanPaused ? (
+                                <Button
+                                    variant="primary"
+                                    label="Scan again"
+                                    style={styles.gapBelow}
+                                    onPress={() => {
+                                        setError(null);
+                                        setScanPaused(false);
+                                    }}
+                                />
+                            ) : null}
                             <Button
                                 label="Type the code instead"
                                 onPress={() => {
@@ -213,5 +237,6 @@ const styles = StyleSheet.create({
     },
     hint: { textAlign: "center", fontSize: TYPE.caption, marginBottom: 16 },
     gap: { marginTop: 8 },
+    gapBelow: { marginBottom: 8 },
     error: { marginTop: 14, fontSize: TYPE.second, lineHeight: 21 },
 });
