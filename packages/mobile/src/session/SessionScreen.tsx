@@ -38,6 +38,7 @@ function Banner(props: {
     text: string;
     tone: "error" | "info";
     onDismiss?: () => void;
+    onRetry?: () => void;
 }): ReactElement {
     const theme = useTheme();
     return (
@@ -51,6 +52,7 @@ function Banner(props: {
                 },
             ]}>
             <Text style={[styles.bannerText, { color: theme.foreground }]}>{props.text}</Text>
+            {props.onRetry ? <Button label="Try again" onPress={props.onRetry} /> : null}
             {props.onDismiss ? (
                 <Button label="Dismiss" variant="ghost" onPress={props.onDismiss} />
             ) : null}
@@ -66,6 +68,8 @@ function SessionConversation(props: {
     readOnly: boolean;
     focusRequestId: string | null;
     reconnecting: boolean;
+    /** Subscribes again after the first subscription failed. */
+    onRetry?: () => void;
     footer?: ReactElement;
 }): ReactElement {
     const { sessionKey, sessionId, transport, readOnly } = props;
@@ -89,7 +93,13 @@ function SessionConversation(props: {
                         focusRequestId={props.focusRequestId}
                         registerScroll={registerScroll}
                     />
-                    {error ? <Banner tone="error" text={error} /> : null}
+                    {error ? (
+                        <Banner
+                            tone="error"
+                            text={error}
+                            onRetry={sdk?.connectionState === "error" ? props.onRetry : undefined}
+                        />
+                    ) : null}
                     {actionError ? (
                         <Banner tone="error" text={actionError} onDismiss={dismissActionError} />
                     ) : null}
@@ -180,6 +190,13 @@ export function SessionScreen(props: {
             () => undefined,
         );
     }, [transport, backendId, sessionKey, sessionId, holdKind, agentType]);
+
+    const retrySubscribe = useCallback(() => {
+        if (!transport || !backendId) return;
+        void useSdkSessionStore
+            .getState()
+            .subscribe(backendId, sessionId, transport, { agentType });
+    }, [transport, backendId, sessionId, agentType]);
 
     const reloadTranscript = useCallback(() => {
         if (!transport || !backendId) return;
@@ -296,6 +313,7 @@ export function SessionScreen(props: {
                     readOnly={false}
                     focusRequestId={props.focusRequestId ?? null}
                     reconnecting={reconnecting}
+                    onRetry={retrySubscribe}
                 />
             );
             break;

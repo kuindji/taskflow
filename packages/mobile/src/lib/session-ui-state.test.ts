@@ -5,6 +5,7 @@ import {
     pruneRequestState,
     setDenyReason,
     setQuestionDrafts,
+    setSending,
     setWorkOpen,
 } from "./session-ui-state";
 
@@ -34,5 +35,11 @@ describe("session ui state", () => {
     test("pruning returns the same object when nothing is stale", () => {
         const state = setDenyReason(EMPTY_SESSION_UI, "r1", "x");
         expect(pruneRequestState(state, ["r1", "r2"])).toBe(state);
+    });
+    test("tracks an in-flight send and keeps identity when unchanged", () => {
+        const sending = setSending(EMPTY_SESSION_UI, true);
+        expect(sending.sending).toBe(true);
+        expect(setSending(sending, true)).toBe(sending);
+        expect(pruneRequestState(sending, []).sending).toBe(true);
     });
 });

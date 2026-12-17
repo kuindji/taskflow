@@ -29,7 +29,7 @@ export const CommandOutput = memo(function CommandOutput(props: {
     const loading = useSdkSessionStore(
         (state) => state.sessions[actions.sessionKey]?.itemDetailLoading[`${props.itemId}:output`],
     );
-    const rawLines = useMemo(() => props.output.split(/\r\n|\n/), [props.output]);
+    const rawLines = useMemo(() => props.output.split(/\r\n|\r|\n/), [props.output]);
     const lines = useMemo(() => parseAnsi(rawLines.slice(0, shown).join("\n")), [rawLines, shown]);
     const offered = outputActions(
         { status: props.status, outputTruncated: props.outputTruncated },

@@ -8,9 +8,16 @@ export interface SessionUiState {
     drafts: Record<string, Record<string, QuestionDraft>>;
     denyReasons: Record<string, string>;
     workOpen: Record<string, boolean>;
+    /** A prompt send is in flight, so a remounted composer keeps Send disabled. */
+    sending: boolean;
 }
 
-export const EMPTY_SESSION_UI: SessionUiState = { drafts: {}, denyReasons: {}, workOpen: {} };
+export const EMPTY_SESSION_UI: SessionUiState = {
+    drafts: {},
+    denyReasons: {},
+    workOpen: {},
+    sending: false,
+};
 
 export function setQuestionDrafts(
     state: SessionUiState,
@@ -30,6 +37,10 @@ export function setDenyReason(
 
 export function setWorkOpen(state: SessionUiState, groupId: string, open: boolean): SessionUiState {
     return { ...state, workOpen: { ...state.workOpen, [groupId]: open } };
+}
+
+export function setSending(state: SessionUiState, sending: boolean): SessionUiState {
+    return state.sending === sending ? state : { ...state, sending };
 }
 
 /** Drops the answers and reasons of requests that are no longer pending; same object if none. */

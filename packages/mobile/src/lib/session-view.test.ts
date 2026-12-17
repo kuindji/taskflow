@@ -80,4 +80,12 @@ describe("shouldReloadTranscript", () => {
         expect(shouldReloadTranscript("transcript", sdkState())).toBe(false);
         expect(shouldReloadTranscript("chat", failed)).toBe(false);
     });
+    test("a failed first subscription is chat (with its error), not starting", () => {
+        const failed = sdkState([], [], {
+            connectionState: "error",
+            error: "timed out",
+            snapshotMeta: { state: "initializing", turnStatus: null, activeTurnId: null },
+        });
+        expect(resolveSessionView(ref(), "initializing", failed)).toBe("chat");
+    });
 });

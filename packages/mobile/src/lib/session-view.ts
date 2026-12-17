@@ -17,6 +17,9 @@ export function resolveSessionView(
     if (ref.state === "resuming") return "starting";
     // A session with no turn yet reports `initializing` as its global status until the first
     // prompt, so that alone isn't "starting": wait only while the session itself is coming up.
+    // A failed first subscription leaves the snapshot `initializing`; show the chat, which carries
+    // the error and a retry, instead of waiting forever.
+    if (sdk?.connectionState === "error") return "chat";
     const hasItems = (sdk?.itemOrder.length ?? 0) > 0;
     const comingUp =
         sdk === undefined ||

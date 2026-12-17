@@ -15,6 +15,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { composerMode, type ComposerStopState } from "../lib/composer-state";
 import { useTheme } from "../theme/useTheme";
 import { TYPE } from "../ui/type";
+import { sessionUi, useSessionUi } from "./session-ui-store";
 
 const NO_STOP: ComposerStopState = {
     interruptedTurnKey: null,
@@ -54,7 +55,7 @@ export function Composer(props: {
     const meta = useSdkSessionStore((s) => s.sessions[sessionKey]?.snapshotMeta);
     const draft = useSdkSessionStore((s) => s.draftsBySession[sessionKey] ?? "");
     const setDraft = useSdkSessionStore((s) => s.setDraft);
-    const [sending, setSending] = useState(false);
+    const sending = useSessionUi(sessionKey, (ui) => ui.sending);
     const [error, setError] = useState<string | null>(null);
     const [stop, setStop] = useState<ComposerStopState>(NO_STOP);
     const [now, setNow] = useState(() => Date.now());
@@ -88,7 +89,7 @@ export function Composer(props: {
         if (!text || sending || closed) return;
         const store = useSdkSessionStore.getState();
         const revision = store.draftRevisionsBySession[sessionKey] ?? 0;
-        setSending(true);
+        sessionUi.setSending(sessionKey, true);
         setError(null);
         try {
             await store.sendPrompt(transport, sessionId, text);
@@ -96,7 +97,7 @@ export function Composer(props: {
         } catch (failure) {
             setError(errorMessage(failure));
         } finally {
-            setSending(false);
+            sessionUi.setSending(sessionKey, false);
         }
     };
 

@@ -6,6 +6,7 @@ import {
     pruneRequestState,
     setDenyReason,
     setQuestionDrafts,
+    setSending,
     setWorkOpen,
     type SessionUiState,
 } from "../lib/session-ui-state";
@@ -42,6 +43,9 @@ export const sessionUi = {
     },
     setDenyReason(sessionKey: string, requestId: string, reason: string): void {
         update(sessionKey, (ui) => setDenyReason(ui, requestId, reason));
+    },
+    setSending(sessionKey: string, sending: boolean): void {
+        update(sessionKey, (ui) => setSending(ui, sending));
     },
     setWorkOpen(sessionKey: string, groupId: string, open: boolean): void {
         update(sessionKey, (ui) => setWorkOpen(ui, groupId, open));

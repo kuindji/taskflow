@@ -9,6 +9,7 @@ import { Button, TextButton } from "../ui/Button";
 import { TYPE } from "../ui/type";
 import { ThemedMarkdown } from "./AssistantText";
 import { useRequestSubmit, useSessionActions } from "./SessionContexts";
+import { sessionUi, useSessionUi } from "./session-ui-store";
 
 const COLLAPSED_HEIGHT = 288;
 const COLLAPSE_AFTER_CHARS = 900;
@@ -30,7 +31,10 @@ export const PlanCard = memo(function PlanCard(props: {
             state.sessions[actions.sessionKey]?.itemDetailLoading[`${props.itemId}:markdown`],
     );
     const [expanded, setExpanded] = useState(false);
-    const [feedback, setFeedback] = useState("");
+    const feedback = useSessionUi(
+        actions.sessionKey,
+        (ui) => ui.denyReasons[props.approval?.requestId ?? ""] ?? "",
+    );
     if (!item) return null;
 
     const { approval } = props;
@@ -88,7 +92,9 @@ export const PlanCard = memo(function PlanCard(props: {
                             placeholder="What should change? (optional)"
                             placeholderTextColor={theme.mutedForeground}
                             value={feedback}
-                            onChangeText={setFeedback}
+                            onChangeText={(value) =>
+                                sessionUi.setDenyReason(actions.sessionKey, requestId, value)
+                            }
                             editable={actionable}
                             multiline
                             style={[

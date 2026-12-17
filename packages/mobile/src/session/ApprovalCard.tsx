@@ -53,6 +53,8 @@ export const ApprovalCard = memo(function ApprovalCard(props: {
     const submitting = submit.submitting.includes(request.requestId);
     const error = submit.errors[request.requestId];
     const options = DECISION_ORDER.filter((option) => request.options.includes(option));
+    // Clamp only where "Show more" is offered, so no detail is ever hidden without a way to read it.
+    const clampable = request.detail ? detailMayClip(request.detail, DETAIL_LINES) : false;
     const canSendFeedback = request.options.includes("deny") && request.supportsFeedback === true;
 
     const respond = (decision: SdkApprovalDecision) => {
@@ -93,11 +95,11 @@ export const ApprovalCard = memo(function ApprovalCard(props: {
             {request.detail ? (
                 <View>
                     <Text
-                        numberOfLines={detailOpen ? undefined : DETAIL_LINES}
+                        numberOfLines={clampable && !detailOpen ? DETAIL_LINES : undefined}
                         style={[styles.detail, { color: theme.mutedForeground }]}>
                         {request.detail}
                     </Text>
-                    {detailMayClip(request.detail, DETAIL_LINES) ? (
+                    {clampable ? (
                         <TextButton
                             label={detailOpen ? "Show less" : "Show more"}
                             onPress={() => setDetailOpen(!detailOpen)}
