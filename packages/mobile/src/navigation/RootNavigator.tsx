@@ -11,6 +11,7 @@ import { RevokedScreen } from "../connection/RevokedScreen";
 import { useConnection } from "../connection/useConnection";
 import { findSessionContext } from "../lib/session-lookup";
 import { SessionScreen } from "../session/SessionScreen";
+import { LicenseScreen, LicensesScreen } from "../settings/LicensesScreen";
 import { ArchivedScreen } from "../sidebar/ArchivedScreen";
 import { useTheme } from "../theme/useTheme";
 import { NavBar } from "../ui/NavBar";
@@ -99,6 +100,7 @@ function MachinesRoute({ navigation }: RootScreenProps<"Machines">): ReactElemen
             onBack={() => navigation.goBack()}
             onPair={() => navigation.navigate("Pair")}
             onSwitched={() => navigation.popToTop()}
+            onLicenses={() => navigation.navigate("Licenses")}
         />
     );
 }
@@ -124,11 +126,24 @@ function PairRoute({ navigation, route }: RootScreenProps<"Pair">): ReactElement
     );
 }
 
+function LicensesRoute({ navigation }: RootScreenProps<"Licenses">): ReactElement {
+    return (
+        <LicensesScreen
+            onBack={() => navigation.goBack()}
+            onOpen={(entryKey) => navigation.navigate("License", { entryKey })}
+        />
+    );
+}
+
+function LicenseRoute({ navigation, route }: RootScreenProps<"License">): ReactElement {
+    return <LicenseScreen entryKey={route.params.entryKey} onBack={() => navigation.goBack()} />;
+}
+
 function ArchivedRoute({ navigation }: RootScreenProps<"Archived">): ReactElement {
     return <ArchivedScreen onBack={() => navigation.goBack()} />;
 }
 
-/** Native stack: Home (Sidebar or two-pane HomeSplit), Session, Machines, Pair, Archived. */
+/** Native stack: Home (Sidebar or two-pane HomeSplit), Session, Machines, Pair, Archived, Licenses. */
 export function RootNavigator(): ReactElement {
     return (
         <Stack.Navigator screenOptions={{ headerShown: false }}>
@@ -137,6 +152,8 @@ export function RootNavigator(): ReactElement {
             <Stack.Screen name="Machines" component={MachinesRoute} />
             <Stack.Screen name="Pair" component={PairRoute} />
             <Stack.Screen name="Archived" component={ArchivedRoute} />
+            <Stack.Screen name="Licenses" component={LicensesRoute} />
+            <Stack.Screen name="License" component={LicenseRoute} />
         </Stack.Navigator>
     );
 }

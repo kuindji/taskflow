@@ -1,0 +1,147 @@
+// Writes src/generated/licenses.json: every package in the app's production dependency closure,
+// with its license and the text of its first LICENSE file, plus the adapted code and the font
+// listed in THIRD_PARTY_LICENSES.md. The output is sorted, so a second run makes no diff.
+//
+// Usage: bun packages/mobile/scripts/gen-licenses.ts
+import { existsSync, readdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
+
+import type { LicenseEntry, LicenseFile } from "../src/settings/license-entry";
+
+/** An entry before its text is pooled. */
+type RawEntry = Omit<LicenseEntry, "text"> & { text: string | null };
+
+interface PackageJson {
+    name?: string;
+    version?: string;
+    private?: boolean;
+    license?: string | { type?: string };
+    licenses?: { type?: string }[];
+    dependencies?: Record<string, string>;
+    optionalDependencies?: Record<string, string>;
+    peerDependencies?: Record<string, string>;
+    peerDependenciesMeta?: Record<string, { optional?: boolean }>;
+}
+
+const APP_DIR = resolve(import.meta.dir, "..");
+const REPO_DIR = resolve(APP_DIR, "../..");
+const OUT_FILE = join(APP_DIR, "src/generated/licenses.json");
+const T3CODE_COMMIT = "8f52da1d59d9f786251ff0bb2812e632a41fcfde";
+
+function readPackageJson(dir: string): PackageJson {
+    return JSON.parse(readFileSync(join(dir, "package.json"), "utf8")) as PackageJson;
+}
+
+/** Node resolution from `fromDir`: the nearest `node_modules/<name>` walking up. */
+function resolvePackage(fromDir: string, name: string): string | null {
+    let dir = fromDir;
+    for (;;) {
+        const candidate = join(dir, "node_modules", name);
+        if (existsSync(join(candidate, "package.json"))) return realpathSync(candidate);
+        const parent = dirname(dir);
+        if (parent === dir) return null;
+        dir = parent;
+    }
+}
+
+function licenseOf(pkg: PackageJson): string {
+    if (typeof pkg.license === "string") return pkg.license;
+    if (pkg.license?.type) return pkg.license.type;
+    const types = (pkg.licenses ?? []).map((l) => l.type).filter((t): t is string => !!t);
+    return types.length > 0 ? types.join(" OR ") : "UNKNOWN";
+}
+
+function licenseText(dir: string): string | null {
+    const file = readdirSync(dir)
+        .filter((name) => /^licen[cs]e/i.test(name))
+        .sort()[0];
+    return file ? readFileSync(join(dir, file), "utf8").trim() : null;
+}
+
+/** Runtime dependencies plus non-optional peers (the app provides them); never dev ones. */
+function runtimeDependencies(pkg: PackageJson): string[] {
+    const peers = Object.keys(pkg.peerDependencies ?? {}).filter(
+        (name) => !pkg.peerDependenciesMeta?.[name]?.optional,
+    );
+    return [
+        ...Object.keys(pkg.dependencies ?? {}),
+        ...Object.keys(pkg.optionalDependencies ?? {}),
+        ...peers,
+    ];
+}
+
+function collect(): RawEntry[] {
+    const entries = new Map<string, RawEntry>();
+    const seen = new Set<string>();
+    const queue: string[] = [realpathSync(APP_DIR)];
+    while (queue.length > 0) {
+        const dir = queue.shift();
+        if (dir === undefined || seen.has(dir)) continue;
+        seen.add(dir);
+        const pkg = readPackageJson(dir);
+        // The app and the workspace packages are Taskflow's own code.
+        const own = dir === realpathSync(APP_DIR) || pkg.name?.startsWith("@taskflow/") === true;
+        if (!own && pkg.name && pkg.version) {
+            entries.set(`${pkg.name}@${pkg.version}`, {
+                name: pkg.name,
+                version: pkg.version,
+                license: licenseOf(pkg),
+                text: licenseText(dir),
+            });
+        }
+        for (const name of runtimeDependencies(pkg)) {
+            const resolved = resolvePackage(dir, name);
+            if (resolved && !seen.has(resolved)) queue.push(resolved);
+        }
+    }
+    return [...entries.values()];
+}
+
+/** The fenced text block that follows a `## <heading>` section in THIRD_PARTY_LICENSES.md. */
+function noticeText(heading: string): string {
+    const doc = readFileSync(join(REPO_DIR, "THIRD_PARTY_LICENSES.md"), "utf8");
+    const start = doc.indexOf(`\n## ${heading}\n`);
+    if (start < 0) throw new Error(`THIRD_PARTY_LICENSES.md has no "## ${heading}" section`);
+    const block = /```text\n([\s\S]*?)\n```/.exec(doc.slice(start));
+    if (!block?.[1]) throw new Error(`"## ${heading}" has no license text block`);
+    return block[1].trim();
+}
+
+function adaptedEntries(): RawEntry[] {
+    return [
+        {
+            name: "t3code",
+            version: T3CODE_COMMIT.slice(0, 8),
+            license: "MIT",
+            text: noticeText("t3code"),
+        },
+        {
+            name: "JetBrains Mono",
+            version: "2.304",
+            license: "OFL-1.1",
+            text: readFileSync(join(APP_DIR, "assets/fonts/OFL.txt"), "utf8").trim(),
+        },
+    ];
+}
+
+const entries = [...collect(), ...adaptedEntries()].sort(
+    (a, b) => a.name.localeCompare(b.name, "en") || a.version.localeCompare(b.version, "en"),
+);
+const texts: string[] = [];
+const textIndex = new Map<string, number>();
+const file: LicenseFile = {
+    texts,
+    entries: entries.map(({ text, ...rest }) => {
+        if (text === null) return { ...rest, text: null };
+        let index = textIndex.get(text);
+        if (index === undefined) {
+            index = texts.push(text) - 1;
+            textIndex.set(text, index);
+        }
+        return { ...rest, text: index };
+    }),
+};
+writeFileSync(OUT_FILE, `${JSON.stringify(file, null, 4)}\n`);
+const missing = entries.filter((e) => e.text === null).map((e) => `${e.name}@${e.version}`);
+console.log(`${entries.length} entries → ${OUT_FILE}`);
+if (missing.length > 0) console.log(`No LICENSE file (license field only): ${missing.join(", ")}`);

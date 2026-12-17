@@ -20,6 +20,7 @@ export function MachinesScreen(props: {
     onBack: () => void;
     onPair: () => void;
     onSwitched: () => void;
+    onLicenses: () => void;
 }): ReactElement {
     const theme = useTheme();
     const { state, controller, machines } = useConnection();
@@ -143,6 +144,15 @@ export function MachinesScreen(props: {
                 <View style={styles.pad}>
                     <Button variant="primary" label="Pair a machine" onPress={props.onPair} />
                 </View>
+                <Pressable
+                    accessibilityRole="button"
+                    onPress={props.onLicenses}
+                    style={[styles.list, styles.linkRow, { backgroundColor: theme.card }]}>
+                    <Text style={[styles.name, { color: theme.cardForeground }]}>
+                        Open source licenses
+                    </Text>
+                    <Text style={[styles.name, { color: theme.mutedForeground }]}>›</Text>
+                </Pressable>
             </ScrollView>
         </SafeAreaView>
     );
@@ -180,4 +190,13 @@ const styles = StyleSheet.create({
         lineHeight: 19,
     },
     pad: { paddingHorizontal: 16 },
+    linkRow: {
+        marginTop: 28,
+        marginBottom: 24,
+        minHeight: 52,
+        paddingHorizontal: 16,
+        flexDirection: "row",
+        alignItems: "center",
+        justifyContent: "space-between",
+    },
 });

@@ -8,6 +8,9 @@ export type RootStackParamList = {
     /** Filled from a `taskflow://pair` link, or the revoked machine's address. */
     Pair: { origin?: string; code?: string; manual?: boolean } | undefined;
     Archived: undefined;
+    Licenses: undefined;
+    /** `entryKey` is the package's `name@version`. */
+    License: { entryKey: string };
 };
 
 export type RootScreenProps<Name extends keyof RootStackParamList> = NativeStackScreenProps<

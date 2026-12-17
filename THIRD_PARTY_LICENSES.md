@@ -2,6 +2,8 @@
 
 This document lists third-party open-source code adapted into Taskflow and distributed with the application.
 
+The mobile app shows the t3code and JetBrains Mono entries below, plus the license of every package in its production dependency closure, under Machines → Open source licenses. Regenerate that list (`packages/mobile/src/generated/licenses.json`) with `bun packages/mobile/scripts/gen-licenses.ts` after changing the app's dependencies or this file.
+
 ---
 
 ## t3code
