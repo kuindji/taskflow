@@ -78,12 +78,14 @@ function modeOf(ref: SessionRef): "sdk" | "cli" {
 function buildOwnerIndex(source: OwnerSource): OwnerIndex {
     const visible = new Map<string, Owner>();
     const hidden = new Set<string>();
+    const projectIds = new Set(source.projects.map((p) => p.id));
     for (const task of source.tasks) {
         if (task.parentId) {
             for (const ref of task.sessions) hidden.add(ref.id);
             continue;
         }
-        if (task.status !== "active") continue;
+        // The sidebar lists a task under its project; until that loads, the task isn't shown.
+        if (task.status !== "active" || !projectIds.has(task.projectId)) continue;
         const title = taskWorkspaceTitle(task);
         for (const ref of task.sessions) {
             visible.set(ref.id, { type: ref.type, mode: modeOf(ref), workspaceId: task.id, title });
@@ -132,11 +134,22 @@ export function createAlertDetector(deps: {
     const lastVisibleOwner = new Map<string, Owner>();
     /** CLI statuses from agent hooks only (no `source: "activity"`). */
     const hookStatusBySession = new Map<string, SessionStatus>();
+    /**
+     * CLI sessions whose store status said `working` (the snapshot, or the reload after a
+     * reconnect) at some event before this app heard their hooks: the turn's start, if missed.
+     */
+    const snapshotWorking = new Set<string>();
     const settleTimers = new Map<string, () => void>();
     /** Requests whose session no workspace lists yet, by session; each expires on a timer. */
     const awaitingOwner = new Map<
         string,
-        { kind: SdkPendingAttentionKind; requestId: string | null; cancel: () => void }
+        {
+            kind: SdkPendingAttentionKind;
+            /** Null once another request of the session closed: which one is unknown. */
+            requestId: string | null;
+            count: number;
+            cancel: () => void;
+        }
     >();
 
     const dropAwaiting = (sessionId: string) => {
@@ -219,18 +232,24 @@ export function createAlertDetector(deps: {
         current: OwnerIndex,
     ) => {
         const { sessionId, status } = payload;
+        const isCli = current.visible.get(sessionId)?.mode === "cli";
         // Until this app hears a CLI session's hooks (it connected mid-turn, or reconnected),
-        // the store's status from the snapshot is the baseline. Take it before the first
-        // activity status overwrites it, so a quiet spell can't hide the completion hook.
-        if (!hookStatusBySession.has(sessionId) && current.visible.get(sessionId)?.mode === "cli") {
-            const baseline = before.sessionStatuses[sessionId];
-            if (baseline !== undefined) hookStatusBySession.set(sessionId, baseline);
+        // the store's status stands in for the missed start: the snapshot, or the reload once
+        // it lands. Read it at every event, before an activity status overwrites it.
+        if (
+            isCli &&
+            !hookStatusBySession.has(sessionId) &&
+            before.sessionStatuses[sessionId] === "working"
+        ) {
+            snapshotWorking.add(sessionId);
         }
         // Activity-derived statuses (terminal output, quiet spells) update the pill only: they
         // neither alert nor cancel a waiting alert.
         if (payload.source === "activity") return;
         const previousHook = hookStatusBySession.get(sessionId);
+        const missedStart = snapshotWorking.has(sessionId);
         hookStatusBySession.set(sessionId, status);
+        snapshotWorking.delete(sessionId);
         if (status !== "attention") {
             cancelSettle(sessionId);
             return;
@@ -239,9 +258,11 @@ export function createAlertDetector(deps: {
         if (!owner || !deps.isForeground()) return;
         const wasWorking =
             owner.mode === "cli"
-                ? previousHook === "working"
+                ? previousHook === "working" || (previousHook === undefined && missedStart)
                 : before.sessionStatuses[sessionId] === "working";
-        if (!wasWorking || (before.pendingCountsBySession[sessionId] ?? 0) > 0) return;
+        // A pending request blocks the alert, but only at the settle check: a count from
+        // before a reconnect may be cleared by the reload in the meantime.
+        if (!wasWorking) return;
         cancelSettle(sessionId);
         settleTimers.set(
             sessionId,
@@ -259,7 +280,16 @@ export function createAlertDetector(deps: {
                     const payload = event.payload as SdkPendingRequestsChangedEvent | null;
                     if (!payload || typeof payload.sessionId !== "string") return;
                     const { sessionId } = payload;
-                    if (!(payload.count > 0)) dropAwaiting(sessionId);
+                    const awaiting = awaitingOwner.get(sessionId);
+                    if (awaiting) {
+                        if (!(payload.count > 0)) dropAwaiting(sessionId);
+                        else if (payload.count < awaiting.count) {
+                            // A request closed; the event doesn't say which one.
+                            awaiting.requestId = null;
+                            if (payload.kind) awaiting.kind = payload.kind;
+                        }
+                        if (payload.count > 0) awaiting.count = payload.count;
+                    }
                     if (!isAttentionKind(payload.openedKind)) return;
                     cancelSettle(sessionId);
                     if (!deps.isForeground()) return;
@@ -270,6 +300,7 @@ export function createAlertDetector(deps: {
                         awaitingOwner.set(sessionId, {
                             kind: payload.openedKind,
                             requestId: payload.openedRequestId ?? null,
+                            count: payload.count,
                             cancel: deps.schedule(
                                 () => awaitingOwner.delete(sessionId),
                                 OWNER_WAIT_MS,
@@ -298,6 +329,7 @@ export function createAlertDetector(deps: {
                     cancelSettle(sessionId);
                     dropAwaiting(sessionId);
                     hookStatusBySession.delete(sessionId);
+                    snapshotWorking.delete(sessionId);
                     const owner = current.hidden.has(sessionId)
                         ? undefined
                         : (current.visible.get(sessionId) ?? lastVisibleOwner.get(sessionId));
@@ -315,6 +347,7 @@ export function createAlertDetector(deps: {
         },
         resynced() {
             hookStatusBySession.clear();
+            snapshotWorking.clear();
         },
         ownersChanged() {
             if (disposed || awaitingOwner.size === 0) return;
@@ -340,6 +373,7 @@ export function createAlertDetector(deps: {
             dropAllAwaiting();
             lastVisibleOwner.clear();
             hookStatusBySession.clear();
+            snapshotWorking.clear();
         },
     };
 }

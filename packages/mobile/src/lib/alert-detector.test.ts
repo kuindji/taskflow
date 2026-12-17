@@ -153,7 +153,8 @@ describe("alert detector", () => {
     };
 
     const setup = (initial: Partial<StoreSlice>) => {
-        store = makeStore(initial);
+        // Tasks live in project p1; the sidebar shows a task only once its project is loaded.
+        store = makeStore({ projects: [project("p1", "Demo")], ...initial });
         scheduler = makeScheduler();
         alerts = [];
         foreground = true;
@@ -269,6 +270,15 @@ describe("alert detector", () => {
         });
     });
 
+    test("a stale pending count the reload clears during the settle doesn't block waiting", () => {
+        setup({ tasks: [sdkTask()], pendingCountsBySession: { s1: 1 } });
+        send(status("s1", "working"));
+        send(status("s1", "attention"));
+        store.load({ pendingCountsBySession: {} }); // the reload
+        scheduler.advance(ATTENTION_SETTLE_MS);
+        expect(alerts.map((a) => a.kind)).toEqual(["waiting"]);
+    });
+
     test("attention that wasn't preceded by working emits nothing", () => {
         send(status("s1", "initializing"));
         send(status("s1", "attention"));
@@ -356,6 +366,20 @@ describe("alert detector", () => {
             send(status("c1", "attention", { mode: "cli" }));
             scheduler.advance(ATTENTION_SETTLE_MS);
             expect(alerts.map((a) => a.kind)).toEqual(["waiting", "waiting"]);
+        });
+
+        test("a reconnect: terminal output before the reload doesn't pin the stale snapshot", () => {
+            setup({
+                tasks: [task("t1", "Fix login", [session("c1", "codex")])],
+                sessionStatuses: { c1: "attention" },
+            });
+            // The phone was offline while the next turn started.
+            detector.resynced();
+            send(status("c1", "working", { mode: "cli", source: "activity" }));
+            store.load({ sessionStatuses: { c1: "working" } }); // the reload
+            send(status("c1", "attention", { mode: "cli" }));
+            scheduler.advance(ATTENTION_SETTLE_MS);
+            expect(alerts.map((a) => a.kind)).toEqual(["waiting"]);
         });
 
         test("connected mid-turn, then a quiet spell before the completion hook: still alerts", () => {
@@ -615,6 +639,42 @@ describe("alert detector", () => {
             store.load({ tasks: [sdkTask()] });
             detector.ownersChanged();
             expect(alerts).toEqual([]);
+        });
+
+        test("names no request once one of several closed: the oldest open kind is shown", () => {
+            send(
+                pending({
+                    sessionId: "s1",
+                    count: 1,
+                    kind: "question",
+                    openedKind: "question",
+                    openedRequestId: "q1",
+                }),
+            );
+            send(
+                pending({
+                    sessionId: "s1",
+                    count: 2,
+                    kind: "question",
+                    openedKind: "approval",
+                    openedRequestId: "a1",
+                }),
+            );
+            send(pending({ sessionId: "s1", count: 1, kind: "question" })); // a1 approved
+            store.load({ tasks: [sdkTask()] });
+            detector.ownersChanged();
+            expect(alerts.map((a) => [a.kind, a.requestId])).toEqual([["question", null]]);
+        });
+
+        test("waits for the task's project too, as the sidebar does", () => {
+            store.load({ projects: [] });
+            send(opened());
+            store.load({ tasks: [sdkTask()] });
+            detector.ownersChanged();
+            expect(alerts).toEqual([]);
+            store.load({ projects: [project("p1", "Demo")] });
+            detector.ownersChanged();
+            expect(alerts.map((a) => a.requestId)).toEqual(["r1"]);
         });
 
         test("is dropped when the session exits before the workspace loads", () => {

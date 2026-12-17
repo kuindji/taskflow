@@ -1,0 +1,15 @@
+Mobile typechecking and all 256 mobile library tests passed. Targeted checks reproduced missed completion alerts during reconnect and deferred request banners that point to a resolved request or a workspace not yet in the sidebar.
+
+Full review comments:
+
+- [P2] Seed CLI alert tracking from the fresh reconnect snapshot — /Users/kuindji/Projects/taskflow/.worktrees/mobile-companion-app-plan/packages/mobile/src/lib/alert-detector.ts:225-228
+  If a CLI turn starts while the phone is disconnected and terminal output arrives just after the socket reopens, the detector can cache the old `attention` status before the reload reports `working`. The later completion hook then produces no waiting banner. This reproduced with the real tray tracker and mobile store. Keep the reconnect baseline separate from live hook state so the fresh snapshot can replace the stale baseline without erasing new hooks ([CLI alert rules](docs/superpowers/plans/2026-12-16-native-mobile-app/07-alerts-release.md#L54-L58)).
+
+- [P2] Check SDK pending counts after reconnect data settles — /Users/kuindji/Projects/taskflow/.worktrees/mobile-companion-app-plan/packages/mobile/src/lib/alert-detector.ts:244-248
+  If a desktop user resolves an SDK request while the phone is disconnected, the phone retains the old positive count until its reload completes. A live `working` → `attention` transition during that window is discarded before a timer is scheduled, even when the reload clears the count within the settle interval. Defer the pending-count decision until the settle check so stale counts cannot suppress a real completion ([waiting-alert rules](docs/superpowers/plans/2026-12-16-native-mobile-app/07-alerts-release.md#L56-L58)).
+
+- [P3] Verify the specific deferred request is still pending — /Users/kuindji/Projects/taskflow/.worktrees/mobile-companion-app-plan/packages/mobile/src/lib/alert-detector.ts:329-334
+  If a question and then an approval open before the phone loads the session's workspace, and the desktop approves the latter first, the remaining question keeps the session count above zero. The detector then announces the resolved approval, and tapping it cannot focus the card that still needs attention. Validate the deferred `requestId` before emitting rather than treating a positive session count as proof that the request is still open ([pending-alert contract](docs/superpowers/specs/2026-12-16-native-mobile-app-design.md#L219-L221)).
+
+- [P3] Wait until the alert's workspace is in the sidebar — /Users/kuindji/Projects/taskflow/.worktrees/mobile-companion-app-plan/packages/mobile/src/lib/alert-detector.ts:86-90
+  When a task in a newly loaded project appears before its project record, the owner index releases the deferred banner even though `buildSidebar` cannot show the task yet. A tap during that interval dismisses the banner and reports that the session is no longer in the sidebar; the later project update does not re-emit it. Keep the alert deferred until both records are loaded and the workspace is actually reachable ([banner tap rule](docs/superpowers/plans/2026-12-16-native-mobile-app/07-alerts-release.md#L73-L75)).
