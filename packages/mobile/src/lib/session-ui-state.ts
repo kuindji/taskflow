@@ -19,6 +19,8 @@ export interface SessionUiState {
     /** Approval and answer replies in flight, and their errors. */
     submit: SubmitState;
     stop: ComposerStopState;
+    /** The latest live subscribe has finished syncing; the stop control waits for it. */
+    synced: boolean;
 }
 
 export const EMPTY_SESSION_UI: SessionUiState = {
@@ -29,6 +31,7 @@ export const EMPTY_SESSION_UI: SessionUiState = {
     composerError: null,
     submit: EMPTY_SUBMIT_STATE,
     stop: NO_STOP,
+    synced: false,
 };
 
 export function setQuestionDrafts(
@@ -65,6 +68,10 @@ export function setSubmit(state: SessionUiState, submit: SubmitState): SessionUi
 
 export function setStop(state: SessionUiState, stop: ComposerStopState): SessionUiState {
     return state.stop === stop ? state : { ...state, stop };
+}
+
+export function setSynced(state: SessionUiState, synced: boolean): SessionUiState {
+    return state.synced === synced ? state : { ...state, synced };
 }
 
 /** Drops the answers and reasons of requests that are no longer pending; same object if none. */

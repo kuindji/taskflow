@@ -9,6 +9,7 @@ import {
     setQuestionDrafts,
     setSending,
     setStop,
+    setSynced,
     setSubmit,
     setWorkOpen,
 } from "./session-ui-state";
@@ -59,5 +60,12 @@ describe("session ui state", () => {
         const stop = { interruptedTurnKey: "t1", interruptedAt: 5, forceSentTurnKey: null };
         expect(setStop(state, stop).stop).toBe(stop);
         expect(pruneRequestState(setStop(state, stop), []).stop).toBe(stop);
+    });
+    test("tracks whether the live subscribe has synced", () => {
+        expect(EMPTY_SESSION_UI.synced).toBe(false);
+        const synced = setSynced(EMPTY_SESSION_UI, true);
+        expect(synced.synced).toBe(true);
+        expect(setSynced(synced, true)).toBe(synced);
+        expect(pruneRequestState(synced, []).synced).toBe(true);
     });
 });

@@ -48,11 +48,13 @@ export function Composer(props: {
     const keyboardVisible = useKeyboardVisible();
     const { sessionKey, sessionId, transport } = props;
     const meta = useSdkSessionStore((s) => s.sessions[sessionKey]?.snapshotMeta);
-    // The turn this control stops comes from the subscription; until it is current (a remount
-    // while the desktop moved on) the stop request could hit a newer turn, since it names none.
-    const subscriptionCurrent = useSdkSessionStore(
+    // The interrupt names no turn, so the stop control waits until the subscription has caught up:
+    // a remount while the desktop moved on could otherwise stop a newer turn than the one shown.
+    const connectionReady = useSdkSessionStore(
         (s) => s.sessions[sessionKey]?.connectionState === "ready",
     );
+    const synced = useSessionUi(sessionKey, (ui) => ui.synced);
+    const subscriptionCurrent = connectionReady && synced;
     const draft = useSdkSessionStore((s) => s.draftsBySession[sessionKey] ?? "");
     const setDraft = useSdkSessionStore((s) => s.setDraft);
     const sending = useSessionUi(sessionKey, (ui) => ui.sending);

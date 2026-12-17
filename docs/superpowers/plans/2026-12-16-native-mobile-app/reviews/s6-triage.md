@@ -54,3 +54,9 @@
 | P2 | Floating iPad keyboard shrinks the chat | `keyboardOverlap` ignores a keyboard beside the container (x ranges don't intersect) |
 | P3 | Answer drafts survive a machine switch | `sessionUi.clearAll()` in `resetStores` |
 | P3 | Work-log commands/paths clipped to 2 lines | Expanded rows show the full text (selectable) |
+
+## Round 6 (s6-review-6.md) — 1 P2, confirmed, fixed
+
+| # | Finding | Fix |
+|---|---|---|
+| P2 | The `ready` check doesn't cover a delta resync after a remount, so Force stop can target a newer turn | `synced` flag in `session-ui-store`: set false when the live subscribe starts, true when it settles; the stop control needs `ready && synced` |

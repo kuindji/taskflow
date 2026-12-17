@@ -24,11 +24,27 @@ import { KeyboardAvoider } from "./KeyboardAvoider";
 import { sessionHolds } from "./hold";
 import { RequestSubmitContext, SessionActionsContext } from "./SessionContexts";
 import { SessionGone } from "./SessionGone";
+import { sessionUi } from "./session-ui-store";
 import { StartingView } from "./StartingView";
 import { TranscriptBar, TranscriptLoadFailed } from "./TranscriptView";
 import { useSessionController } from "./useSessionController";
 
 const NEW_SESSION_GRACE_MS = 3000;
+
+/** Subscribes and flags the session as syncing until the first snapshot has landed. */
+function subscribeLive(
+    backendId: string,
+    sessionId: string,
+    transport: SdkTransport,
+    agentType: SdkAgentType | undefined,
+): void {
+    const key = makeSdkSessionKey(backendId, sessionId);
+    sessionUi.setSynced(key, false);
+    void useSdkSessionStore
+        .getState()
+        .subscribe(backendId, sessionId, transport, { agentType })
+        .finally(() => sessionUi.setSynced(key, true));
+}
 
 function errorMessage(error: unknown): string {
     return error instanceof Error ? error.message : String(error);
@@ -179,7 +195,7 @@ export function SessionScreen(props: {
             return sessionHolds.acquire(
                 sessionKey,
                 "live",
-                () => void store.subscribe(backendId, sessionId, transport, { agentType }),
+                () => subscribeLive(backendId, sessionId, transport, agentType),
                 () => store.unsubscribe(sessionKey, transport, sessionId),
             );
         }

@@ -12,6 +12,7 @@ import {
     setSending,
     setStop,
     setSubmit,
+    setSynced,
     setWorkOpen,
     type SessionUiState,
 } from "../lib/session-ui-state";
@@ -61,6 +62,9 @@ export const sessionUi = {
     },
     updateStop(sessionKey: string, change: (stop: ComposerStopState) => ComposerStopState): void {
         update(sessionKey, (ui) => setStop(ui, change(ui.stop)));
+    },
+    setSynced(sessionKey: string, synced: boolean): void {
+        update(sessionKey, (ui) => setSynced(ui, synced));
     },
     setSending(sessionKey: string, sending: boolean): void {
         update(sessionKey, (ui) => setSending(ui, sending));
