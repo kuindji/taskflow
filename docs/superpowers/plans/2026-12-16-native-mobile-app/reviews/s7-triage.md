@@ -70,3 +70,10 @@ Rounds 3 and 4's "connect during a quiet turn" case is covered by #1 when the sn
 | 2 | P2 | A stale positive pending count (cleared by the reload during the settle) blocks a real waiting alert | **Confirmed** | The pending check runs only at the settle check, against the store as it is then |
 | 3 | P3 | A held request can be announced after it was resolved while another request of the session stays open | **Confirmed** | The count events don't say which request closed. A held entry tracks the count; once it drops, the alert names no request and shows the oldest open kind (`kind`), so a tap opens the session without focusing a stale card |
 | 4 | P3 | A held alert is released when the task loads before its project, while the sidebar can't show it yet | **Confirmed** | The owner index lists a task only when its project is loaded, as `buildSidebar` does; the store subscription re-checks when the project arrives. Test setup now includes project `p1` |
+
+## Round 8 (ceiling: these fixes are covered by the final review, not a round 9)
+
+| # | Sev | Finding | Verdict | Fix |
+|---|---|---|---|---|
+| 1 | P2 | The Hermes binary includes vendored LLVM (`external/llvh`) and David Gay's `dtoa.c`, whose notices are missing | **Confirmed** (both directories are in Hermes's source tree with their own terms) | `THIRD_PARTY_LICENSES.md` gains "LLVM (llvh, in Hermes)" (Apache-2.0 with LLVM Exceptions plus the legacy NCSA text, from `external/llvh/LICENSE.txt`) and "dtoa (in Hermes)" (the `dtoa.c` header). The generator lists both; 739 entries |
+| 2 | P3 | A held request survives a reconnect and can be announced after the desktop resolved it offline (`TASK_LIST` lands before the pending list) | **Confirmed** | `resynced()` drops held requests. Test added |

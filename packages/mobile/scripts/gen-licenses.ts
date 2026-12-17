@@ -120,6 +120,12 @@ const NATIVE_LIBRARIES: { name: string; version: string; license: string }[] = [
     { name: "fmt", version: "native", license: "MIT" },
     { name: "boost", version: "native", license: "BSL-1.0" },
     { name: "Hermes", version: "native", license: "MIT" },
+    {
+        name: "LLVM (llvh, in Hermes)",
+        version: "native",
+        license: "Apache-2.0 WITH LLVM-exception",
+    },
+    { name: "dtoa (in Hermes)", version: "native", license: "dtoa" },
     { name: "fast_float", version: "8.0.0", license: "MIT" },
     { name: "ZXingObjC", version: "native", license: "Apache-2.0" },
 ];

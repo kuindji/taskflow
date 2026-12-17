@@ -685,6 +685,14 @@ describe("alert detector", () => {
             expect(alerts).toEqual([]);
         });
 
+        test("is dropped on a reconnect: the request may have closed while offline", () => {
+            send(opened());
+            detector.resynced();
+            store.load({ tasks: [sdkTask()] }); // TASK_LIST lands before the pending list
+            detector.ownersChanged();
+            expect(alerts).toEqual([]);
+        });
+
         test("is dropped when the app goes to the background", () => {
             send(opened());
             detector.backgrounded();

@@ -34,7 +34,8 @@ export interface AlertDetector {
     backgrounded(): void;
     /**
      * The socket reopened and the store reloads: hook statuses heard before may be stale (a turn
-     * can start and end while offline), so CLI sessions go back to the snapshot's status.
+     * can start and end while offline), so CLI sessions go back to the snapshot's status, and
+     * requests still waiting for their workspace are dropped.
      */
     resynced(): void;
     /**
@@ -348,6 +349,8 @@ export function createAlertDetector(deps: {
         resynced() {
             hookStatusBySession.clear();
             snapshotWorking.clear();
+            // Held requests may have closed while offline; the reload can't tell this app which.
+            dropAllAwaiting();
         },
         ownersChanged() {
             if (disposed || awaitingOwner.size === 0) return;
