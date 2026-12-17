@@ -10,7 +10,7 @@ Index: `index.md`. Spec: `docs/superpowers/specs/2026-12-16-native-mobile-app-de
 
 ## Next step
 
-**Section 6 (Sonnet): sessions.** Follow `06-sessions.md`. Section 5 is done; read "Section 5 facts" for navigation, selection, `@legendapp/list` import, and the Session / New session plug-in points.
+**Section 7 (Opus): alerts, release, on-device checks.** Follow `07-alerts-release.md`. Section 6 is done; read "Section 6 facts" for `openSession`, the request-focus plug-in points and the known gaps. The section ends in an owner gate: the owner installs and hand-tests; do not ask for them earlier. **Before installing anything on the iPad Pro 12.9" (`00008112-001615A90CA3C01E`), check with the owner: another session may be using it.**
 
 ## Status
 
@@ -25,7 +25,7 @@ Index: `index.md`. Spec: `docs/superpowers/specs/2026-12-16-native-mobile-app-de
 | 3 | Expo scaffold and toolchain gate | done 2026-12-17: simulator and iPhone 15 Pro all green; markdown renderer is the t3code fork (iPhone Release: 0 dropped frames ×3). Sol review 7 rounds (R1–R6: 10 P2 + 9 P3 confirmed and fixed; R7: 2 P3, fixed, not re-reviewed). Triage `reviews/s3-triage.md` | 7525a81a..7f7b5638 (base c58b7c1c) |
 | 4 | Connection, pairing, saved machines | done 2026-12-17: all six simulator checks green (screenshots `reviews/s4/`). Sol review 8 rounds (R1–R7: 21 P2 + 5 P3 confirmed and fixed; R8: 2 P2 + 1 P3, fixed, not re-reviewed). Triage `reviews/s4-triage.md` | 7a276bab..16ecb0e3 (base a1bd709c) |
 | 5 | Sidebar and layout | done 2026-12-17: iPhone and iPad simulator checks green (screenshots `reviews/s5/`). Sol review 8 rounds (R1–R7: 18 P2 + 15 P3 confirmed and fixed; R8: 2 P2 + 1 P3, fixed, not re-reviewed). Triage `reviews/s5-triage.md` | 26f3a1bb..3ee8a1ff (base 5dc7ea22) |
-| 6 | Sessions | – | – |
+| 6 | Sessions | done 2026-12-17: iPhone, iPad and desktop-continuity simulator checks green (screenshots `reviews/s6/`). Sol review 8 rounds (R1–R7: 30 P2 + 6 P3 confirmed and fixed, 1 P2 rejected; R8: 3 P2, 2 fixed, 1 deferred; the R8 fixes are not re-reviewed). Triage `reviews/s6-triage.md` | 18bfd353..3332e313 (base 4f552e4e) |
 | 7 | Alerts, release, on-device checks (owner gate) | – | – |
 
 ## Section 1 facts (for Sections 2–7)
@@ -94,6 +94,28 @@ Index: `index.md`. Spec: `docs/superpowers/specs/2026-12-16-native-mobile-app-de
 - **`useConnection()`** now exposes `refreshArchived(): Promise<boolean>` (shared deduplicated `archiveLoader`, used by `ArchivedScreen` and `HomeSplit`) and `setTaskWorkspaceOpen(open: boolean)` (synced from `HomeSplit` so reconnects reload archived tasks only while a task workspace is visible).
 - **Seed script & simulator checks (2026-12-17):** sandbox on port `47821`, Metro on `8081`. `packages/mobile/scripts/dev-seed.ts --port-file <file> --repos-dir <dir> [--theme <id>]` preflights both repo paths (`taskflow-demo`, `mailtray-demo`), seeds 5 active tasks (pinned + 2 shell sessions, worktree, no-worktree + hidden subtask, plain, failed worktree via `.worktrees` blocker when modern git allows unborn HEAD), a project shell session, and 1 archived task; `--theme <id>` switches the desktop theme via `SETTINGS_UPDATE`. Verified on `TF iPhone` (iOS 27) and `TF iPad 12.9` (iOS 27) via `agent-device` (screenshots in `reviews/s5/`: Catppuccin Mocha, Gruvbox Dark, Nordic, expanded task/project, failed-worktree recovery, NewTaskSheet, iPad split + tab switch); simulators, sandbox, Metro, and `ios/build` DerivedData removed afterwards. **Simulator build note:** do not pass `CODE_SIGNING_ALLOWED=NO` to `xcodebuild` for simulator builds, or `expo-secure-store` Keychain calls fail with `-34018`.
 - **Deviations from preview/plan:** `ProjectRow` uses a non-overlapping 44×44 pt chevron column and `TaskCard` aligns titles and the pinned separator at 44 pt (vs 32 pt in the HTML preview) so iOS taps near the chevron cannot fall through to the adjacent workspace button. `ExpandedWorkspace` says `<n> behind upstream` instead of `<n> behind main` because `ChangeStats.behind` reflects `branch.ab` against the branch's upstream. Icons (`src/ui/Icons.tsx`) are pure RN Views (no extra SVG native dependency).
+
+## Section 6 facts (for Section 7)
+
+- **Plug-in points for alerts:** `openSession(navigation, sessionId, requestId?)` (`navigation/open-session.ts`) resets the stack to `[Home, Session]` (or only focuses a request when the top route already shows the session); `Session` route params are `{ sessionId, requestId? }`. `requestToFocus` and `sessionOpenAction` are in `lib/session-nav.ts`; `ChatFeed` scrolls to a pending request once (`rowIndexForRequest` also matches a plan row's linked approval). On the iPad, `HomeSplit.handleTaskOpened` / `onSelectTab` select a task and tab. `findSessionContext(projects, tasks, sessionId)` (`lib/session-lookup.ts`) gives `{ ref, workspaceId, workspaceTitle, owner }`.
+- **Session screen:** `SessionScreen` (`src/session/`) routes by `resolveSessionView` to chat, transcript (interrupted, Resume/Close), starting, CLI card or gone; one subscription per session key through `sessionHolds` (`session/hold.ts`). The iPad pane remounts it on a tab switch, so row and composer state lives in `session/session-ui-store.ts` (zustand, keyed by session key): question drafts, denial reasons, open work groups, in-flight send and request replies, composer error, Interrupt / Force stop progress, and the `synced` flag. It is cleared on a machine switch. Add new per-session UI state there, not in components.
+- **Pure modules (`src/lib/`):** `session-view`, `feed-rows`, `composer-state`, `subscription-plan`, `request-submit`, `command-output`, `ansi`, `highlight`, `hold-registry`, `launch-retry`, `session-nav`, `session-lookup`, `session-ui-state`, `approval-detail`, `keyboard-overlap`. `session-ui` gained `requests/user-input-answers`, `timeline/turn-key` and core exports (`matchPlanApprovalsToItems`, `isSessionRunning`, `sessionTurnKey`, the user-input helpers).
+- **Dependencies added:** `prismjs` (+ `@types/prismjs`) and `expo-clipboard` (`~58.0.4`).
+- **Deviations:**
+  - The `starting` view needs the session to be actually coming up (`status === "initializing"`, no items, store loading or snapshot `initializing`). A fresh SDK session reports `initializing` globally until its first turn, so the plan's rule left it on "Starting" forever. A failed first subscribe shows the chat with its error and "Try again".
+  - Remote markdown images are blocked (`resolveImageSource` returns an empty source: placeholder, no request) so opening a chat never contacts a third party. There is no tap-to-load.
+  - The CLI card shows live activity (working, idle, your turn, needs approval), not the sidebar's "terminal" tag.
+  - Keyboard avoidance is a measured `KeyboardAvoider` (window coordinates), not `KeyboardAvoidingView`: that needs a vertical offset under the nav bar and misreads the iPad pane.
+  - Approval details clamp to 4 lines only when `detailMayClip` is true (and then "Show more" is offered), so nothing is hidden before a grant.
+  - `useSocketStatus` (`connection/`) is shared by the sidebar and the session banner.
+- **Not rendered yet:** work-log rows show one-line previews for file diffs, file reads, searches and tool JSON; only commands expand to their output.
+- **Known gaps (deferred, all rare):**
+  - A Kimi plan review arrives as a `user_input` question with no plan reference, so a truncated plan can't gate it (the desktop card is the same).
+  - The interrupt request names no turn, so a resync the app can't see (a server-triggered one with no reconnect) can leave Force stop aimed at a newer turn. The real fix is the backend taking an expected turn id.
+  - A retried launch whose first reply was lost can select its tab before the pill exists, and a sidebar update in between can drop the selection (`HomeSplit.handleSessionCreated` has no pending-launch target).
+  - The 10 s Force stop state was not seen live on the simulator (Claude stopped at once); it is covered by `composer-state` tests. The soft keyboard wasn't exercised (the simulator uses the hardware keyboard), so `KeyboardAvoider` is unit-tested only: check it on the iPhone in Section 7.
+- **Simulator notes (2026-12-17):** same sandbox recipe as Section 5 (port `47821`, Metro `8081`, `dev-seed.ts`, `dev-pair.ts` link opened with `xcrun simctl openurl`; the simulator keeps its Keychain pairing across installs, so a revoked screen means pair again). Desktop continuity was checked with Vite on 5199 (`TASKFLOW_UI_ORIGINS=http://localhost:5199`): a prompt typed on the desktop appears on the phone and the reverse. `agent-device`: coordinate `press x y` sometimes didn't register; `snapshot -i` then `press @ref` was reliable, and `fill` fails if the target moved. Simulators, sandbox, Metro, Vite, Playwright and `ios/build` were removed afterwards.
+- **Backend quirk:** `refreshTasks` (mobile-core) refreshes tasks only, not projects; project sessions rely on `PROJECT_UPDATED` events.
 
 ## Owner decisions (2026-12-16)
 
