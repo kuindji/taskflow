@@ -10,7 +10,7 @@ Index: `index.md`. Spec: `docs/superpowers/specs/2026-12-16-native-mobile-app-de
 
 ## Next step
 
-**Section 5 (Neon): sidebar and layout.** Follow `05-sidebar-layout.md`. Section 4 is done; read "Section 4 facts" for what the home screen plugs into.
+**Section 6 (Sonnet): sessions.** Follow `06-sessions.md`. Section 5 is done; read "Section 5 facts" for navigation, selection, `@legendapp/list` import, and the Session / New session plug-in points.
 
 ## Status
 
@@ -24,7 +24,7 @@ Index: `index.md`. Spec: `docs/superpowers/specs/2026-12-16-native-mobile-app-de
 | 2 | Backend and desktop protocol changes | done 2026-12-16; Sol review 3 rounds (R1: 3 P2, R2: 2 P2, all confirmed and fixed; R3 clean). Triage `reviews/s2-triage.md` | 71c08f5b..bb684a75 (base 75001315) |
 | 3 | Expo scaffold and toolchain gate | done 2026-12-17: simulator and iPhone 15 Pro all green; markdown renderer is the t3code fork (iPhone Release: 0 dropped frames ×3). Sol review 7 rounds (R1–R6: 10 P2 + 9 P3 confirmed and fixed; R7: 2 P3, fixed, not re-reviewed). Triage `reviews/s3-triage.md` | 7525a81a..7f7b5638 (base c58b7c1c) |
 | 4 | Connection, pairing, saved machines | done 2026-12-17: all six simulator checks green (screenshots `reviews/s4/`). Sol review 8 rounds (R1–R7: 21 P2 + 5 P3 confirmed and fixed; R8: 2 P2 + 1 P3, fixed, not re-reviewed). Triage `reviews/s4-triage.md` | 7a276bab..16ecb0e3 (base a1bd709c) |
-| 5 | Sidebar and layout | – | – |
+| 5 | Sidebar and layout | done 2026-12-17: iPhone and iPad simulator checks green (screenshots `reviews/s5/`). Sol review 8 rounds (R1–R7: 18 P2 + 15 P3 confirmed and fixed; R8: 2 P2 + 1 P3, fixed, not re-reviewed). Triage `reviews/s5-triage.md` | 26f3a1bb..3ee8a1ff (base 5dc7ea22) |
 | 6 | Sessions | – | – |
 | 7 | Alerts, release, on-device checks (owner gate) | – | – |
 
@@ -83,6 +83,17 @@ Index: `index.md`. Spec: `docs/superpowers/specs/2026-12-16-native-mobile-app-de
 - **Deviations:** Machines shows "Paired <date>" (no last-connected time is stored); a re-pair keeps a renamed label; a new pairing takes `SYSTEM_INFO.hostname` as its label (`IKMax.local` for both local sandboxes). `UNREACHABLE_AFTER_MS` unchanged (8 s).
 - **Simulator run, 2026-12-17** (on the code after review R1; later fixes were checked by unit tests, plus re-pair and the "Trying…" notice by hand): sandboxes A on port 47811 (2 projects) and B on 47812 (1 project), `TASKFLOW_CONFIG_DIR=<scratch>`; redirect pair 18890 → 18891. Checks 1–6 all passed. Restarting a stopped backend reconnected in ~20 s (backoff) with no tap. Simulator, sandboxes, Metro and DerivedData were removed afterwards.
 - **Simulator gotchas:** `pod install` needs `LANG=en_US.UTF-8` (Ruby 4 encoding error otherwise). The Expo dev-menu bubble sits over the top-right corner (Machines/Edit): drag it away with `agent-device gesture pan 366 75 0 685 600`. agent-device `press … --settle` sometimes doesn't dispatch; a plain `press` does. A deep link from `agent-device open <id> <url>` may raise iOS's "Open in Taskflow?" alert the first time.
+
+## Section 5 facts (for Sections 6–7)
+
+- **`@legendapp/list` v3.9.4** has no root `"."` export — import `LegendList` and `LegendListRef` from `@legendapp/list/react-native`.
+- **`mobile-core` & shared additions:** `useMobileStore` adds `changeStats` (`GIT_CHANGE_STATS`) and `pendingKindBySession` (`SDK_PENDING_REQUESTS_CHANGED` / `SDK_PENDING_REQUESTS_LIST.kinds`), pruning task stats on disabled/failed worktrees and reconciling `archivedTasks` on `TASK_LIST`. `createTaskLaunchFlow` adds `{ phase: "task-unavailable", error }`, pauses in `main-checkout-ready` when a requested worktree is disabled externally, and reconciles lost `TASK_DISABLE_FAILED_WORKTREE` replies via `TASK_LIST`. `@taskflow/shared` now exports `FailedWorktreeRecovery` from `utils/worktree-state.ts`.
+- **Polyfill:** `packages/mobile/src/native/polyfills.ts` (imported first in `index.ts`) fills `globalThis.crypto.randomUUID` from `expo-crypto` (`~58.0.9`).
+- **Pure modules (`packages/mobile/src/lib/`):** `sidebar-model.ts` (`buildSidebar`, `buildArchivedList`, `getSelectableProjects`, `sessionRowLabel`, `workspaceAccessibilityLabel`, `projectAccessibilityLabel`, `tabAccessibilityLabel`, `PROJECT_WORKSPACE_PREFIX`), `workspace-selection.ts` (`INITIAL_WORKSPACE_SELECTION`, `reduceSelection`, `activeTabFor`, `defaultProjectIdForSelection`), `layout.ts` (`REGULAR_WIDTH_MIN = 700`, `isRegularWidth`).
+- **Navigation & Section 6 plug-in points:** `RootNavigator` stack is `Home | Session | Machines | Pair | Archived` (`src/navigation/types.ts`). `HomeSplit` (`src/navigation/HomeSplit.tsx`) keeps `SidebarScreen` mounted across compact ↔ split (`360 pt` sidebar) so scroll position and selection survive resize/rotation. `SessionRoute` (`RootNavigator.tsx`) and `WorkspacePane` (`src/workspace/WorkspacePane.tsx`) render `SessionPlaceholder` (CLI sessions already show `"Running in a terminal on <machine>"`). `HomeSplit.handleNewSession` shows a stub Alert until Section 6 replaces it with `NewSessionSheet`.
+- **`useConnection()`** now exposes `refreshArchived(): Promise<boolean>` (shared deduplicated `archiveLoader`, used by `ArchivedScreen` and `HomeSplit`) and `setTaskWorkspaceOpen(open: boolean)` (synced from `HomeSplit` so reconnects reload archived tasks only while a task workspace is visible).
+- **Seed script & simulator checks (2026-12-17):** sandbox on port `47821`, Metro on `8081`. `packages/mobile/scripts/dev-seed.ts --port-file <file> --repos-dir <dir> [--theme <id>]` preflights both repo paths (`taskflow-demo`, `mailtray-demo`), seeds 5 active tasks (pinned + 2 shell sessions, worktree, no-worktree + hidden subtask, plain, failed worktree via `.worktrees` blocker when modern git allows unborn HEAD), a project shell session, and 1 archived task; `--theme <id>` switches the desktop theme via `SETTINGS_UPDATE`. Verified on `TF iPhone` (iOS 27) and `TF iPad 12.9` (iOS 27) via `agent-device` (screenshots in `reviews/s5/`: Catppuccin Mocha, Gruvbox Dark, Nordic, expanded task/project, failed-worktree recovery, NewTaskSheet, iPad split + tab switch); simulators, sandbox, Metro, and `ios/build` DerivedData removed afterwards. **Simulator build note:** do not pass `CODE_SIGNING_ALLOWED=NO` to `xcodebuild` for simulator builds, or `expo-secure-store` Keychain calls fail with `-34018`.
+- **Deviations from preview/plan:** `ProjectRow` uses a non-overlapping 44×44 pt chevron column and `TaskCard` aligns titles and the pinned separator at 44 pt (vs 32 pt in the HTML preview) so iOS taps near the chevron cannot fall through to the adjacent workspace button. `ExpandedWorkspace` says `<n> behind upstream` instead of `<n> behind main` because `ChangeStats.behind` reflects `branch.ab` against the branch's upstream. Icons (`src/ui/Icons.tsx`) are pure RN Views (no extra SVG native dependency).
 
 ## Owner decisions (2026-12-16)
 
