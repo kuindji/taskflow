@@ -6,7 +6,11 @@ import { useTheme } from "../theme/useTheme";
 import { Button } from "../ui/Button";
 import { TYPE } from "../ui/type";
 
-export function UnreachableNotice(props: { label: string; onRetry: () => void }): ReactElement {
+export function UnreachableNotice(props: {
+    label: string;
+    retrying: boolean;
+    onRetry: () => void;
+}): ReactElement {
     const theme = useTheme();
     return (
         <View
@@ -22,7 +26,12 @@ export function UnreachableNotice(props: { label: string; onRetry: () => void })
                 Check that Tailscale is connected on this {deviceKind()} and that {props.label} is
                 awake.
             </Text>
-            <Button label="Try again" onPress={props.onRetry} style={styles.button} />
+            <Button
+                label={props.retrying ? "Trying…" : "Try again"}
+                disabled={props.retrying}
+                onPress={props.onRetry}
+                style={styles.button}
+            />
         </View>
     );
 }

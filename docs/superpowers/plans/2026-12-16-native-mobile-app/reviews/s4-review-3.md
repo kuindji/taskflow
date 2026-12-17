@@ -1,0 +1,15 @@
+The mobile typecheck and 161 focused tests passed, but targeted checks reproduced a removal that left credentials on disk and a retry that reported success before reconnecting. The pairing flow also has route-lifecycle defects that can leave a spent confirmation visible or allow a hidden scanner to act.
+
+Full review comments:
+
+- [P2] Surface failed Keychain writes when removing a machine — /Users/kuindji/Projects/taskflow/.worktrees/mobile-companion-app-plan/packages/mobile/src/lib/connection-controller.ts:499-501
+  If the Keychain write fails, `remove()` still drops the machine from the UI and finishes without reporting the failure. A rejected-save test left the token in persistent storage despite the empty UI. On relaunch, the removed entry comes back and can reconnect if the Mac was offline during sign-out. Check the save result and let the user retry the local removal ([saved-machines contract](docs/superpowers/specs/2026-12-16-native-mobile-app-design.md#L139-L142)).
+
+- [P2] Complete a confirmed pairing link across a navigator reset — /Users/kuindji/Projects/taskflow/.worktrees/mobile-companion-app-plan/packages/mobile/src/connection/PairScreen.tsx:62-66
+  If startup detects that the old token was revoked while the user’s confirmed re-pair is still in flight, the reset opens a new confirmation for the same link. When pairing succeeds, the old screen is unmounted and skips `onPaired()`, so the new screen still asks the user to pair with a code that has already been spent. Track the confirmed attempt and its outcome outside the screen so the replacement route can dismiss on success ([deep-link contract](docs/superpowers/plans/2026-12-16-native-mobile-app/04-connection.md#L196)).
+
+- [P2] Stop scanning when the pairing screen loses focus — /Users/kuindji/Projects/taskflow/.worktrees/mobile-companion-app-plan/packages/mobile/src/connection/PairScreen.tsx:175-183
+  If an unpaired user opens a deep link while the Home scanner is active, navigation pushes the confirmation over that scanner without unmounting it. The hidden camera has no focus guard, so a visible QR code can still start a pairing while the user is looking at a confirmation for a different machine. Disable the camera and ignore scan callbacks when the scanner route is no longer focused ([pairing confirmation contract](docs/superpowers/plans/2026-12-16-native-mobile-app/04-connection.md#L196)).
+
+- [P2] Keep retry in a reconnecting state until the Mac responds — /Users/kuindji/Projects/taskflow/.worktrees/mobile-companion-app-plan/packages/mobile/src/lib/connection-controller.ts:541-546
+  After a previously connected Mac becomes unreachable, tapping Try again immediately publishes `connected`, removes the warning, and labels cached projects as online even if the Mac is still down. I reproduced this without opening a replacement socket. Preserve the existing scope and data, but show a retrying state until the replacement socket passes the protocol check ([retry contract](docs/superpowers/plans/2026-12-16-native-mobile-app/04-connection.md#L142-L143)).

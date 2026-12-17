@@ -43,7 +43,13 @@ export type ConnectionState =
           updateSuggested: boolean;
       }
     /** Also when the very first connect hangs. */
-    | { kind: "unreachable"; machine: SavedMachine; client: ConnectionClient }
+    | {
+          kind: "unreachable";
+          machine: SavedMachine;
+          client: ConnectionClient;
+          /** "Try again" is dialling; cleared when it fails for another 8 s. */
+          retrying: boolean;
+      }
     | { kind: "revoked"; machine: SavedMachine }
     | {
           kind: "incompatible";
@@ -67,8 +73,11 @@ export interface ConnectionController {
      */
     pair(origin: string, code: string): Promise<PairResult>;
     switchTo(id: string): Promise<void>;
-    /** Signs out first when it is the connected machine. */
-    remove(id: string): Promise<void>;
+    /**
+     * Forgets the machine and signs this device out of it. Resolves false when the Keychain
+     * write failed: the entry is back in the list, so the owner can try again.
+     */
+    remove(id: string): Promise<boolean>;
     /** Redials within the same client: stores, drafts and routes stay. */
     retry(): void;
     /** Closes the live client without touching the stores (provider unmount); `init()` reconnects. */
@@ -218,7 +227,12 @@ export function createConnectionController(deps: ConnectionControllerDeps): Conn
         l.cancelUnreachable = deps.schedule(() => {
             l.cancelUnreachable = null;
             if (live !== l || l.client.getStatus() === "connected") return;
-            setState({ kind: "unreachable", machine: l.machine, client: l.client });
+            setState({
+                kind: "unreachable",
+                machine: l.machine,
+                client: l.client,
+                retrying: false,
+            });
         }, UNREACHABLE_AFTER_MS);
     }
 
@@ -493,12 +507,12 @@ export function createConnectionController(deps: ConnectionControllerDeps): Conn
             const myIntent = ++intent;
             await ensureLoaded();
             const machine = findMachine(id);
-            if (!machine) return;
+            if (!machine) return true;
             const shown = state.kind !== "no-machines" && state.machine.id === id;
 
             // Off the list first, so it can't be selected while a slow sign-out runs.
             list = removeMachine(list, id);
-            void persist();
+            const saving = persist();
 
             let signingOut: Promise<void>;
             const l = live;
@@ -527,7 +541,13 @@ export function createConnectionController(deps: ConnectionControllerDeps): Conn
                     setState({ kind: "no-machines" });
                 }
             }
+            const saved = await saving;
+            if (!saved && !findMachine(id)) {
+                list = { ...list, machines: [...list.machines, machine] };
+                notify();
+            }
             await signingOut.catch(() => {});
+            return saved;
         },
 
         retry() {
@@ -538,9 +558,7 @@ export function createConnectionController(deps: ConnectionControllerDeps): Conn
             }
             const l = live;
             if (!l) return;
-            if (state.kind === "unreachable") {
-                setState(l.loaded ? connectedState(l) : { kind: "connecting", machine: l.machine });
-            }
+            if (state.kind === "unreachable") setState({ ...state, retrying: true });
             stopUnreachableTimer(l);
             startUnreachableTimer(l);
             l.client.retry();

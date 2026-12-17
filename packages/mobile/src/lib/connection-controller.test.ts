@@ -429,11 +429,13 @@ describe("connection controller: unreachable and retry", () => {
         });
         h.clients[0]?.setStatus("reconnecting");
         h.advance(UNREACHABLE_AFTER_MS);
-        expect(c.getState().kind).toBe("unreachable");
+        expect(c.getState()).toMatchObject({ kind: "unreachable", retrying: false });
         h.log.length = 0;
 
         c.retry();
         expect(h.clients[0]?.retried).toBe(1);
+        // Still unreachable, marked as retrying, until the new socket passes the handshake.
+        expect(c.getState()).toMatchObject({ kind: "unreachable", retrying: true });
         h.clients[0]?.reopen();
         await flush();
         expect(resyncs).toBe(1);
@@ -710,6 +712,26 @@ describe("connection controller: pair", () => {
 });
 
 describe("connection controller: remove", () => {
+    test("a failed Keychain write on remove reports false and keeps the entry", async () => {
+        const h = harness(two);
+        const c = createConnectionController(h.deps);
+        await c.init();
+        h.deps.save = () => Promise.reject(new Error("locked"));
+        expect(await c.remove("b")).toBe(false);
+        expect(c.getMachines().map((m) => m.id)).toEqual(["a", "b"]);
+    });
+
+    test("a retry that still fails returns to retrying: false after 8 s", async () => {
+        const h = harness(two);
+        const c = createConnectionController(h.deps);
+        await c.init();
+        h.advance(UNREACHABLE_AFTER_MS);
+        c.retry();
+        expect(c.getState()).toMatchObject({ kind: "unreachable", retrying: true });
+        h.advance(UNREACHABLE_AFTER_MS);
+        expect(c.getState()).toMatchObject({ kind: "unreachable", retrying: false });
+    });
+
     test("a machine being removed can't be selected while logout is pending", async () => {
         const h = harness(two);
         const c = createConnectionController(h.deps);

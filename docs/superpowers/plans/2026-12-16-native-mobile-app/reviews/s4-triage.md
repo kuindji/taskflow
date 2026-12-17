@@ -20,3 +20,12 @@ Base `a1bd709c`. Each finding was checked against the code before fixing.
 | 2 | P2 | A machine being removed stays selectable while logout is pending | **Confirmed** | `remove()` drops the entry and picks the next machine before awaiting the sign-out. Test added |
 | 3 | P2 | A rejected QR left in view is resubmitted until the rate limit trips | **Confirmed** (scanning resumed after a failed exchange) | Scanning pauses after a failed or unreadable scan; "Scan again" resumes |
 | 4 | P3 | Swipe-back leaves a dismissed pairing link pending | **Confirmed** (native pop skips `onBack`) | `PairRoute` clears it on `beforeRemove`, which a navigator reset (unmount) doesn't fire |
+
+## Round 3
+
+| # | Sev | Finding | Verdict | Fix |
+|---|---|---|---|---|
+| 1 | P2 | A failed Keychain write on remove is silent, and the entry returns on relaunch | **Confirmed** | `remove()` resolves false and puts the entry back; Machines shows "Couldn't remove …". Test added |
+| 2 | P2 | A reset mid-pairing reopens the confirmation for a code that then pairs | **Confirmed** (rare: revocation found while a confirmed re-pair is in flight) | `pendingPairLink.markPaired`; `PairRoute` pops when its link has paired |
+| 3 | P2 | The Home scanner stays live under a pushed confirmation | **Confirmed** | `CameraView` renders only while the screen is focused (`useIsFocused`) |
+| 4 | P2 | "Try again" shows connected before the Mac answers | **Confirmed** (my reading of "restart the timer" set `connected`) | `unreachable` gains `retrying`; the notice shows "Trying…" until the handshake passes or 8 s pass. Tests updated |

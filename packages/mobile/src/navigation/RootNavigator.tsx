@@ -1,5 +1,5 @@
 import { createNativeStackNavigator } from "@react-navigation/native-stack";
-import { useEffect, type ReactElement } from "react";
+import { useEffect, useSyncExternalStore, type ReactElement } from "react";
 
 import { IncompatibleScreen } from "../connection/IncompatibleScreen";
 import { MachinesScreen } from "../connection/MachinesScreen";
@@ -57,6 +57,11 @@ function PairRoute({ navigation, route }: RootScreenProps<"Pair">): ReactElement
     // Any way out of this route (Back, swipe-back, pairing) dismisses the link; a navigator
     // reset unmounts it without this event, so the link survives a revocation reset.
     useEffect(() => navigation.addListener("beforeRemove", pendingPairLink.clear), [navigation]);
+    // A reset mid-pairing reopened this link; once that pairing succeeds, close it.
+    const pairedVersion = useSyncExternalStore(pendingPairLink.subscribe, pendingPairLink.version);
+    useEffect(() => {
+        if (pendingPairLink.wasPaired(params)) navigation.popToTop();
+    }, [pairedVersion, params, navigation]);
     // A new link while this route shows updates its params; the key gives it a fresh form.
     return (
         <PairScreen

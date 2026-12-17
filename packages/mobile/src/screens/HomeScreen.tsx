@@ -53,7 +53,11 @@ export function HomeScreen(props: { machine: SavedMachine; onMachines: () => voi
                 <TextButton label="Machines" onPress={props.onMachines} />
             </View>
             {state.kind === "unreachable" ? (
-                <UnreachableNotice label={props.machine.label} onRetry={() => controller.retry()} />
+                <UnreachableNotice
+                    label={props.machine.label}
+                    retrying={state.retrying}
+                    onRetry={() => controller.retry()}
+                />
             ) : null}
             <ScrollView style={state.kind === "unreachable" ? styles.offline : undefined}>
                 {loadError ? (

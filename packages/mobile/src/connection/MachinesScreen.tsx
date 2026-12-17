@@ -35,7 +35,15 @@ export function MachinesScreen(props: {
                 {
                     text: "Remove",
                     style: "destructive",
-                    onPress: () => void controller.remove(machine.id),
+                    onPress: () => {
+                        void controller.remove(machine.id).then((removed) => {
+                            if (removed) return;
+                            Alert.alert(
+                                `Couldn't remove ${machine.label}`,
+                                "This device couldn't update its saved machines. Unlock it and try again.",
+                            );
+                        });
+                    },
                 },
             ],
         );

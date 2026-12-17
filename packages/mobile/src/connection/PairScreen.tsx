@@ -1,10 +1,13 @@
 import { parseMachineAddress, parsePairingLink } from "@taskflow/mobile-core";
+import { useIsFocused } from "@react-navigation/native";
+import { normalizePairCode } from "@taskflow/shared";
 import { CameraView, useCameraPermissions, type BarcodeScanningResult } from "expo-camera";
 import { useEffect, useRef, useState, type ReactElement } from "react";
 import { KeyboardAvoidingView, ScrollView, StyleSheet, Text, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 
 import { machineLabelFromOrigin } from "../lib/connection-controller";
+import { pendingPairLink } from "../navigation/pending-pair-link";
 import { formatPairCodeInput } from "../lib/pair-input";
 import { useTheme } from "../theme/useTheme";
 import { Button } from "../ui/Button";
@@ -42,6 +45,8 @@ export function PairScreen(props: {
     const [scanPaused, setScanPaused] = useState(false);
     const [error, setError] = useState<string | null>(null);
     const [permission, requestPermission] = useCameraPermissions();
+    // A route pushed over this one (a pairing link) must not leave a live scanner behind it.
+    const focused = useIsFocused();
     const mounted = useRef(true);
     useEffect(
         () => () => {
@@ -60,6 +65,7 @@ export function PairScreen(props: {
         setBusy(true);
         setError(null);
         const result = await controller.pair(origin, pairCode);
+        if (result.ok) pendingPairLink.markPaired({ origin, code: normalizePairCode(pairCode) });
         if (!mounted.current) return;
         setBusy(false);
         if (result.ok) {
@@ -172,7 +178,7 @@ export function PairScreen(props: {
                                 and scan the code shown there. You only do this once.
                             </Text>
                             <View style={[styles.viewfinder, { backgroundColor: theme.card }]}>
-                                {permission?.granted ? (
+                                {permission?.granted && focused ? (
                                     <CameraView
                                         style={StyleSheet.absoluteFill}
                                         facing="back"
