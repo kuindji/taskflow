@@ -16,9 +16,12 @@ export const INITIAL_WORKSPACE_SELECTION: WorkspaceSelection = {
 
 export type SelectionAction =
     | { type: "toggle-expand"; workspaceId: string }
+    | { type: "expand"; workspaceId: string }
     | { type: "select"; workspaceId: string }
     | { type: "select-tab"; workspaceId: string; sessionId: string }
     | { type: "toggle-fold"; projectId: string }
+    | { type: "unfold"; projectId: string }
+    | { type: "sync-layout"; to: "compact" | "split" }
     | { type: "prune"; sections: ProjectSection[] };
 
 export function reduceSelection(
@@ -30,6 +33,12 @@ export function reduceSelection(
             return {
                 ...state,
                 expandedId: state.expandedId === action.workspaceId ? null : action.workspaceId,
+            };
+        case "expand":
+            if (state.expandedId === action.workspaceId) return state;
+            return {
+                ...state,
+                expandedId: action.workspaceId,
             };
         case "select":
             return {
@@ -53,6 +62,25 @@ export function reduceSelection(
                     ? state.foldedProjects.filter((id) => id !== action.projectId)
                     : [...state.foldedProjects, action.projectId],
             };
+        }
+        case "unfold": {
+            if (!state.foldedProjects.includes(action.projectId)) return state;
+            return {
+                ...state,
+                foldedProjects: state.foldedProjects.filter((id) => id !== action.projectId),
+            };
+        }
+        case "sync-layout": {
+            if (action.to === "compact") {
+                if (state.selectedId === null || state.expandedId === state.selectedId) {
+                    return state;
+                }
+                return { ...state, expandedId: state.selectedId };
+            }
+            if (state.expandedId === null || state.selectedId === state.expandedId) {
+                return state;
+            }
+            return { ...state, selectedId: state.expandedId };
         }
         case "prune": {
             const projectIds = new Set<string>();

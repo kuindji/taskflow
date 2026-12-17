@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import {
+    getWorktreeState,
     MSG,
     type AgentAvailability,
     type AgentListResponse,
@@ -62,6 +63,7 @@ function isTask(value: unknown): value is Task {
 }
 
 function omitKey<T>(record: Record<string, T>, keyToOmit: string): Record<string, T> {
+    if (!(keyToOmit in record)) return record;
     const next: Record<string, T> = {};
     for (const [k, v] of Object.entries(record)) {
         if (k !== keyToOmit) {
@@ -69,6 +71,45 @@ function omitKey<T>(record: Record<string, T>, keyToOmit: string): Record<string
         }
     }
     return next;
+}
+
+function omitKeys<T>(
+    record: Record<string, T>,
+    keysToOmit: ReadonlySet<string>,
+): Record<string, T> {
+    if (keysToOmit.size === 0) return record;
+    let changed = false;
+    const next: Record<string, T> = {};
+    for (const [k, v] of Object.entries(record)) {
+        if (keysToOmit.has(k)) {
+            changed = true;
+        } else {
+            next[k] = v;
+        }
+    }
+    return changed ? next : record;
+}
+
+function taskOwnsWorktreeStats(task: Task): boolean {
+    if (task.status !== "active") return false;
+    const state = getWorktreeState(task.worktree);
+    return state === "ready" || state === "pending";
+}
+
+function pruneChangeStatsForTasks(
+    changeStats: Record<string, ChangeStats | null>,
+    tasks: readonly Task[],
+    archivedTasks: readonly Task[],
+    extraDropIds: readonly string[] = [],
+): Record<string, ChangeStats | null> {
+    const drop = new Set<string>(extraDropIds);
+    for (const task of tasks) {
+        if (!taskOwnsWorktreeStats(task)) drop.add(task.id);
+    }
+    for (const task of archivedTasks) {
+        drop.add(task.id);
+    }
+    return omitKeys(changeStats, drop);
 }
 
 function upsertById<T extends { id: string }>(items: readonly T[], item: T): T[] {
@@ -328,7 +369,15 @@ export const useMobileStore = create<MobileStoreState>((set) => ({
                             nextTasks = updated.tasks;
                             nextArchived = updated.archivedTasks;
                         }
-                        return { tasks: nextTasks, archivedTasks: nextArchived };
+                        return {
+                            tasks: nextTasks,
+                            archivedTasks: nextArchived,
+                            changeStats: pruneChangeStatsForTasks(
+                                state.changeStats,
+                                nextTasks,
+                                nextArchived,
+                            ),
+                        };
                     });
                 }),
                 transport.sendRequest<AgentListResponse>(MSG.AGENTS_LIST, {}).then((res) => {
@@ -405,7 +454,15 @@ export const useMobileStore = create<MobileStoreState>((set) => ({
                     nextTasks = updated.tasks;
                     nextArchived = updated.archivedTasks;
                 }
-                return { tasks: nextTasks, archivedTasks: nextArchived };
+                return {
+                    tasks: nextTasks,
+                    archivedTasks: nextArchived,
+                    changeStats: pruneChangeStatsForTasks(
+                        state.changeStats,
+                        nextTasks,
+                        nextArchived,
+                    ),
+                };
             });
         } catch {
             if (taskRefreshBuffer === buffer) taskRefreshBuffer = null;
@@ -441,15 +498,20 @@ export const useMobileStore = create<MobileStoreState>((set) => ({
 
     upsertTask(task) {
         set((state) => {
+            const nextChangeStats = taskOwnsWorktreeStats(task)
+                ? state.changeStats
+                : omitKey(state.changeStats, task.id);
             if (task.status === "archived") {
                 return {
                     tasks: state.tasks.filter((item) => item.id !== task.id),
                     archivedTasks: upsertById(state.archivedTasks, task),
+                    changeStats: nextChangeStats,
                 };
             }
             return {
                 tasks: upsertById(state.tasks, task),
                 archivedTasks: state.archivedTasks.filter((item) => item.id !== task.id),
+                changeStats: nextChangeStats,
             };
         });
     },
@@ -472,10 +534,24 @@ export const useMobileStore = create<MobileStoreState>((set) => ({
                 archivedTaskBuffer?.push(event);
                 const payload = event.payload as { id?: unknown } | null;
                 if (!payload || typeof payload.id !== "string") return;
-                set((state) => ({
-                    projects: applyProjectEventToList(state.projects, event),
-                    ...applyTaskEventToLists(state.tasks, state.archivedTasks, event),
-                }));
+                const projectId = payload.id;
+                set((state) => {
+                    const dropIds = [
+                        projectId,
+                        ...state.tasks.filter((t) => t.projectId === projectId).map((t) => t.id),
+                    ];
+                    const updated = applyTaskEventToLists(state.tasks, state.archivedTasks, event);
+                    return {
+                        projects: applyProjectEventToList(state.projects, event),
+                        ...updated,
+                        changeStats: pruneChangeStatsForTasks(
+                            state.changeStats,
+                            updated.tasks,
+                            updated.archivedTasks,
+                            dropIds,
+                        ),
+                    };
+                });
                 return;
             }
             case MSG.TASK_CREATED:
@@ -484,7 +560,28 @@ export const useMobileStore = create<MobileStoreState>((set) => ({
                 activeBuffers?.tasks?.push(event);
                 taskRefreshBuffer?.push(event);
                 archivedTaskBuffer?.push(event);
-                set((state) => applyTaskEventToLists(state.tasks, state.archivedTasks, event));
+                set((state) => {
+                    const updated = applyTaskEventToLists(state.tasks, state.archivedTasks, event);
+                    const extraDropIds: string[] = [];
+                    if (event.type === MSG.TASK_DELETED) {
+                        const payload = event.payload as { id?: unknown } | null;
+                        if (payload && typeof payload.id === "string") {
+                            extraDropIds.push(payload.id);
+                            for (const t of state.tasks) {
+                                if (t.parentId === payload.id) extraDropIds.push(t.id);
+                            }
+                        }
+                    }
+                    return {
+                        ...updated,
+                        changeStats: pruneChangeStatsForTasks(
+                            state.changeStats,
+                            updated.tasks,
+                            updated.archivedTasks,
+                            extraDropIds,
+                        ),
+                    };
+                });
                 return;
             }
             case MSG.SESSION_STATUS:

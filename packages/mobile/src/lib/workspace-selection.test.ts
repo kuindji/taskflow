@@ -70,6 +70,42 @@ describe("reduceSelection", () => {
         expect(state.foldedProjects).toEqual([]);
     });
 
+    test("unfold removes a folded project and expand sets expandedId idempotently", () => {
+        let state = reduceSelection(INITIAL_WORKSPACE_SELECTION, {
+            type: "toggle-fold",
+            projectId: "p1",
+        });
+        state = reduceSelection(state, { type: "unfold", projectId: "p1" });
+        expect(state.foldedProjects).toEqual([]);
+        // Unfolding an already unfolded project is a no-op.
+        expect(reduceSelection(state, { type: "unfold", projectId: "p1" })).toBe(state);
+
+        state = reduceSelection(state, { type: "expand", workspaceId: "t1" });
+        expect(state.expandedId).toBe("t1");
+        // Expanding the same workspace again keeps it expanded (unlike toggle-expand).
+        expect(reduceSelection(state, { type: "expand", workspaceId: "t1" })).toBe(state);
+    });
+
+    test("sync-layout carries the active workspace across compact and split transitions", () => {
+        // Split selects t1 -> narrow to compact -> expandedId becomes t1.
+        let state = reduceSelection(INITIAL_WORKSPACE_SELECTION, {
+            type: "select",
+            workspaceId: "t1",
+        });
+        state = reduceSelection(state, { type: "sync-layout", to: "compact" });
+        expect(state.expandedId).toBe("t1");
+
+        // In compact, user opens t2 -> widen back to split -> selectedId becomes t2.
+        state = reduceSelection(state, { type: "toggle-expand", workspaceId: "t2" });
+        state = reduceSelection(state, { type: "sync-layout", to: "split" });
+        expect(state.selectedId).toBe("t2");
+
+        // In split, user selects t3 -> narrow back to compact -> expandedId becomes t3.
+        state = reduceSelection(state, { type: "select", workspaceId: "t3" });
+        state = reduceSelection(state, { type: "sync-layout", to: "compact" });
+        expect(state.expandedId).toBe("t3");
+    });
+
     test("prune clears disappeared expandedId, selectedId, foldedProjects, and stale tabs", () => {
         const ws1 = makeWorkspace("t1", [
             {

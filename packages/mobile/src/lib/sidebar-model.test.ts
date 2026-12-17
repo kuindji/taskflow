@@ -293,6 +293,22 @@ describe("buildSidebar", () => {
             error: "fatal: branch already checked out",
         });
 
+        // Stale cached changeStats on a failed worktree must not leak counts into the failed badge.
+        const withStaleFailedStats = buildSidebar({
+            ...baseInput,
+            changeStats: {
+                ...baseInput.changeStats,
+                t4: makeStats({ branch: "task/failed", behind: 4, additions: 9, deletions: 2 }),
+            },
+        });
+        expect(withStaleFailedStats[1].tasks[0].git).toEqual({
+            failed: true,
+            branch: "task/failed",
+            behind: 0,
+            additions: 0,
+            deletions: 0,
+        });
+
         const disabledRoot = sections[1].tasks[1];
         expect(disabledRoot.git).toBeNull();
         expect(disabledRoot.recovery).toEqual({

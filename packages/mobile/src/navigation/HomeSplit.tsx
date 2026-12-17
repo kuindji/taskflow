@@ -1,5 +1,13 @@
 import { useMobileStore } from "@taskflow/mobile-core";
-import { useCallback, useEffect, useMemo, useReducer, useState, type ReactElement } from "react";
+import {
+    useCallback,
+    useEffect,
+    useMemo,
+    useReducer,
+    useRef,
+    useState,
+    type ReactElement,
+} from "react";
 import { Alert, StyleSheet, useWindowDimensions, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 
@@ -90,28 +98,26 @@ export function HomeSplit(props: {
 
     const [selection, dispatch] = useReducer(reduceSelection, INITIAL_WORKSPACE_SELECTION);
     const [newTaskOpen, setNewTaskOpen] = useState(false);
+    const prevRegularRef = useRef(regular);
 
     useEffect(() => {
         dispatch({ type: "prune", sections });
     }, [sections]);
 
-    const effectiveSelectedId = selection.selectedId ?? selection.expandedId;
-    const effectiveSelection = useMemo(
-        () =>
-            regular && selection.selectedId === null && effectiveSelectedId !== null
-                ? { ...selection, selectedId: effectiveSelectedId }
-                : selection,
-        [regular, selection, effectiveSelectedId],
-    );
+    useEffect(() => {
+        if (prevRegularRef.current === regular) return;
+        prevRegularRef.current = regular;
+        dispatch({ type: "sync-layout", to: regular ? "split" : "compact" });
+    }, [regular]);
 
     const activeWorkspaceEntry = useMemo(
-        () => findWorkspace(sections, regular ? effectiveSelectedId : selection.expandedId),
-        [sections, regular, effectiveSelectedId, selection.expandedId],
+        () => findWorkspace(sections, regular ? selection.selectedId : selection.expandedId),
+        [sections, regular, selection.selectedId, selection.expandedId],
     );
 
     const selectedEntry = useMemo(
-        () => (regular ? findWorkspace(sections, effectiveSelectedId) : null),
-        [regular, sections, effectiveSelectedId],
+        () => (regular ? findWorkspace(sections, selection.selectedId) : null),
+        [regular, sections, selection.selectedId],
     );
 
     const activeSessionId = useMemo(
@@ -147,6 +153,10 @@ export function HomeSplit(props: {
     const handleTaskOpened = useCallback(
         (taskId: string, sessionId?: string) => {
             refreshArchived();
+            const task = useMobileStore.getState().tasks.find((t) => t.id === taskId);
+            if (task?.projectId) {
+                dispatch({ type: "unfold", projectId: task.projectId });
+            }
             if (regular) {
                 dispatch({ type: "select", workspaceId: taskId });
                 if (sessionId) {
@@ -154,11 +164,8 @@ export function HomeSplit(props: {
                 }
                 return;
             }
-            if (selection.expandedId !== taskId) {
-                dispatch({ type: "toggle-expand", workspaceId: taskId });
-            }
+            dispatch({ type: "expand", workspaceId: taskId });
             if (sessionId) {
-                const task = useMobileStore.getState().tasks.find((t) => t.id === taskId);
                 const ref = task?.sessions.find((s) => s.id === sessionId);
                 const title = task?.title.trim() || task?.description.trim() || "New task";
                 props.onOpenSession(
@@ -187,14 +194,14 @@ export function HomeSplit(props: {
                 );
             }
         },
-        [regular, selection.expandedId, refreshArchived, props],
+        [regular, refreshArchived, props],
     );
 
     const sidebar = (
         <SidebarScreen
             machine={props.machine}
             sections={sections}
-            selection={effectiveSelection}
+            selection={selection}
             mode={regular ? "split" : "compact"}
             onMachines={props.onMachines}
             onNewTask={() => setNewTaskOpen(true)}

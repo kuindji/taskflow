@@ -102,10 +102,10 @@ function buildTaskGitBadge(task: Task, stats: ChangeStats | null): GitBadgeModel
     if (failed) {
         return {
             failed: true,
-            branch: task.worktree.branch ?? stats?.branch ?? null,
-            behind: stats?.behind ?? 0,
-            additions: stats?.additions ?? 0,
-            deletions: stats?.deletions ?? 0,
+            branch: task.worktree.branch ?? null,
+            behind: 0,
+            additions: 0,
+            deletions: 0,
         };
     }
     if (!task.worktree.enabled && !stats) {

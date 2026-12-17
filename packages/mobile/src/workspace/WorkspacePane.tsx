@@ -38,7 +38,10 @@ export function WorkspacePane(props: {
             <WorkspaceHeader workspace={workspace} projectName={props.projectName} />
             {workspace.recovery ? (
                 <View style={styles.recoveryWrap}>
-                    <FailedWorktreeRecoveryBox recovery={workspace.recovery} />
+                    <FailedWorktreeRecoveryBox
+                        key={workspace.recovery.rootTaskId}
+                        recovery={workspace.recovery}
+                    />
                 </View>
             ) : null}
             <TabBar

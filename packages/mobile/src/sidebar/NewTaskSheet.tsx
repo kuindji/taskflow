@@ -76,6 +76,7 @@ export function NewTaskSheet(props: {
     const [flowState, setFlowState] = useState<TaskLaunchFlowState>({ phase: "idle" });
 
     const flowRef = useRef<TaskLaunchFlow | null>(null);
+    const wasOpenRef = useRef(false);
     const onOpenedRef = useRef(props.onOpened);
     const onCloseRef = useRef(props.onClose);
 
@@ -84,15 +85,37 @@ export function NewTaskSheet(props: {
         onCloseRef.current = props.onClose;
     }, [props.onOpened, props.onClose]);
 
-    // Reset form fields each time the sheet opens.
+    // Initialize draft fields only on closed -> open so live store updates don't wipe user input.
     useEffect(() => {
-        if (!props.open) return;
+        const wasOpen = wasOpenRef.current;
+        wasOpenRef.current = props.open;
+        if (!props.open || wasOpen) return;
         setProjectId(initialProjectId);
         setTitle("");
         setDescription("");
         setWorktree(true);
         setSelectedAgent(defaultAgent);
     }, [props.open, initialProjectId, defaultAgent]);
+
+    // If the selected project or agent disappears while editing, repair only that field.
+    useEffect(() => {
+        if (!props.open || flowState.phase !== "idle") return;
+        if (!projectId || !selectableProjects.some((p) => p.id === projectId)) {
+            if (initialProjectId !== projectId) setProjectId(initialProjectId);
+        }
+        if (selectedAgent !== null && !installedSdkAgents.includes(selectedAgent)) {
+            setSelectedAgent(defaultAgent);
+        }
+    }, [
+        props.open,
+        flowState.phase,
+        projectId,
+        selectableProjects,
+        initialProjectId,
+        selectedAgent,
+        installedSdkAgents,
+        defaultAgent,
+    ]);
 
     // Own one TaskLaunchFlow per open session + transport.
     useEffect(() => {

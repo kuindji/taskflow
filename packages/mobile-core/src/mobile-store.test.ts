@@ -89,6 +89,54 @@ describe("useMobileStore", () => {
         expect(useMobileStore.getState().changeStats.t1).toBeNull();
     });
 
+    test("drops cached task changeStats when a task worktree is disabled or fails (including reconnect)", async () => {
+        const { applyEvent, upsertTask } = useMobileStore.getState();
+        applyEvent({
+            type: MSG.GIT_CHANGE_STATS,
+            payload: { targetId: "p1", stats: sampleStats },
+        });
+        applyEvent({
+            type: MSG.GIT_CHANGE_STATS,
+            payload: { targetId: "t1", stats: sampleStats },
+        });
+
+        // Reconnect snapshot delivers t1 with worktree disabled (phone missed stats: null while offline).
+        const transport = {
+            sendRequest: <T>(type: string) => {
+                if (type === MSG.PROJECT_LIST) return Promise.resolve({ projects: [project] } as T);
+                if (type === MSG.TASK_LIST) return Promise.resolve({ tasks: [task] } as T);
+                if (type === MSG.AGENTS_LIST) return Promise.resolve({ agents: [] } as T);
+                if (type === MSG.SETTINGS_GET) return Promise.resolve(null as T);
+                if (type === MSG.SDK_PENDING_REQUESTS_LIST) {
+                    return Promise.resolve({ counts: {}, statuses: {}, kinds: {} } as T);
+                }
+                return Promise.resolve({} as T);
+            },
+            subscribeEvents: () => () => {},
+        };
+        await useMobileStore.getState().loadInitialData(transport);
+        expect("t1" in useMobileStore.getState().changeStats).toBe(false);
+        expect(useMobileStore.getState().changeStats.p1).toEqual(sampleStats);
+
+        // Live upsert with a failed worktree also clears stale task stats.
+        applyEvent({
+            type: MSG.GIT_CHANGE_STATS,
+            payload: { targetId: "t1", stats: sampleStats },
+        });
+        upsertTask({
+            ...task,
+            worktree: {
+                enabled: true,
+                path: null,
+                branch: "tsk-11",
+                pr: null,
+                setupError: "init failed",
+            },
+        });
+        expect("t1" in useMobileStore.getState().changeStats).toBe(false);
+        expect(useMobileStore.getState().changeStats.p1).toEqual(sampleStats);
+    });
+
     test("SDK_PENDING_REQUESTS_CHANGED tracks pendingKindBySession and clears when count drops to 0", () => {
         const { applyEvent } = useMobileStore.getState();
         applyEvent({

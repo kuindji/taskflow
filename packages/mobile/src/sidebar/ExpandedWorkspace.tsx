@@ -22,7 +22,10 @@ export function ExpandedWorkspace(props: {
         <View style={styles.container}>
             {workspace.recovery ? (
                 <View style={styles.recoveryWrap}>
-                    <FailedWorktreeRecoveryBox recovery={workspace.recovery} />
+                    <FailedWorktreeRecoveryBox
+                        key={workspace.recovery.rootTaskId}
+                        recovery={workspace.recovery}
+                    />
                 </View>
             ) : workspace.git?.branch ? (
                 <View style={styles.branchRow}>

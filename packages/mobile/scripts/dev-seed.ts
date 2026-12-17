@@ -3,7 +3,7 @@
 //
 // Usage: bun packages/mobile/scripts/dev-seed.ts --port-file <file> --repos-dir <dir> [--theme <id>]
 import { execFileSync } from "node:child_process";
-import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 
@@ -120,7 +120,21 @@ function git(cwd: string, args: string[]): string {
     return execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
 }
 
+async function assertFreshRepoDir(dir: string): Promise<void> {
+    try {
+        const entries = await readdir(dir);
+        if (entries.length > 0) {
+            throw new Error(
+                `Refusing to overwrite non-empty directory ${dir}. Pass a fresh --repos-dir.`,
+            );
+        }
+    } catch (err) {
+        if ((err as { code?: string }).code !== "ENOENT") throw err;
+    }
+}
+
 async function initRepo(dir: string, withCommit: boolean): Promise<void> {
+    await assertFreshRepoDir(dir);
     await mkdir(dir, { recursive: true });
     git(dir, ["init", "-b", "main"]);
     git(dir, ["config", "user.name", "Taskflow Seed"]);
