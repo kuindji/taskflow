@@ -63,3 +63,13 @@ Base `a1bd709c`. Each finding was checked against the code before fixing.
 | 1 | P2 | A failed pairing write after a queued switch write leaves the revoked token in the Keychain | **Confirmed** (same pattern as R6 #1) | The rollback writes the list again. Test added |
 | 2 | P2 | A wake probe that answers after the notice showed leaves "Can't reach" on a working socket | **Confirmed** | On `connected` without a reopen (checked a microtask later, after any `onReconnect`), a passed and loaded connection returns to `connected`; a new socket still goes through the gate. Test added |
 | 3 | P3 | The camera prompt can appear under a link confirmation, or on a cold start before the list loads | **Confirmed**, and the cold start also flashed the pair screen | New `starting` state (blank screen) until the list is read; the permission request waits for focus. Test added |
+
+## Round 8 (ceiling; fixed, not re-reviewed)
+
+No P0/P1 remained, so the loop stops here.
+
+| # | Sev | Finding | Verdict | Fix |
+|---|---|---|---|---|
+| 1 | P2 | Removing a Mac whose re-pair is still saving signs out only the live client's old token | **Confirmed** | `remove()` also signs out the saved token when it differs from the live client's, and reports `removed` only if both are confirmed. Test added |
+| 2 | P2 | A handshake that fails on a socket that stays open leaves Home on "Connecting…" with no Try again | **Confirmed** | The unreachable timer runs until the protocol check on the current socket passes, so this ends in `unreachable` and "Try again" redials. Test added |
+| 3 | P3 | A failed removal of the current Mac leaves `lastUsedId` on the fallback | **Confirmed** | The rollback restores the previous `lastUsedId` unless a newer switch changed it. Test added |

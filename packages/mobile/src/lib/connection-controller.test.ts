@@ -300,6 +300,22 @@ describe("connection controller: start", () => {
 });
 
 describe("connection controller: protocol", () => {
+    test("a handshake that fails on a socket that stays open ends in unreachable, and Try again recovers", async () => {
+        const h = harness(two, { autoHandshake: null });
+        const c = createConnectionController(h.deps);
+        await c.init();
+        h.clients[0]?.open();
+        h.handshakes[0]?.reject(new Error("Request timed out"));
+        await flush();
+        h.advance(UNREACHABLE_AFTER_MS);
+        expect(c.getState().kind).toBe("unreachable");
+        c.retry();
+        h.clients[0]?.reopen();
+        h.handshakes[1]?.resolve(OK);
+        await flush();
+        expect(c.getState().kind).toBe("connected");
+    });
+
     test("before the list loads the state is starting, not no-machines", async () => {
         const h = harness(two);
         const gate = deferred<MachineList>();
@@ -857,6 +873,55 @@ describe("connection controller: pair", () => {
 });
 
 describe("connection controller: remove", () => {
+    test("removing a machine whose re-pair is still saving signs out both tokens", async () => {
+        const h = harness(two);
+        h.deps.exchange = async () => ({
+            ok: true,
+            token: "fresh",
+            device: {
+                id: "d",
+                deviceName: "iPhone",
+                createdAt: "",
+                lastSeenAt: "",
+                expiresAt: "",
+                connected: false,
+            },
+        });
+        const c = createConnectionController(h.deps);
+        await c.init();
+        const gate = deferred<undefined>();
+        let saves = 0;
+        h.deps.save = () => (++saves === 1 ? gate.promise : Promise.resolve());
+        const pairing = c.pair(A, "AB12CD34");
+        await flush();
+        const removing = c.remove("a");
+        gate.resolve(undefined);
+        await pairing;
+        await removing;
+        await flush();
+        const signedOut = h.clients.filter((cl) => cl.loggedOut > 0).map((cl) => cl.target.token);
+        expect(signedOut).toContain("tok-a");
+        expect(signedOut).toContain("fresh");
+    });
+
+    test("a failed removal of the current machine restores lastUsedId", async () => {
+        const h = harness(two);
+        const c = createConnectionController(h.deps);
+        await c.init();
+        let first = true;
+        h.deps.save = (list) => {
+            if (first) {
+                first = false;
+                return Promise.reject(new Error("locked"));
+            }
+            h.stored.push(list);
+            return Promise.resolve();
+        };
+        expect(await c.remove("a")).toBe("save-failed");
+        await flush();
+        expect(h.stored.at(-1)?.lastUsedId).toBe("a");
+    });
+
     test("remove reports when the machine couldn't confirm the sign-out", async () => {
         const h = harness(two);
         const c = createConnectionController(h.deps);

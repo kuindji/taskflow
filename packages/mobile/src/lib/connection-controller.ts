@@ -247,7 +247,8 @@ export function createConnectionController(deps: ConnectionControllerDeps): Conn
         if (l.cancelUnreachable) return;
         l.cancelUnreachable = deps.schedule(() => {
             l.cancelUnreachable = null;
-            if (live !== l || l.client.getStatus() === "connected") return;
+            // Not just the socket: a check that never passed is unreachable too.
+            if (live !== l || (l.client.getStatus() === "connected" && l.gateOpen)) return;
             setState({
                 kind: "unreachable",
                 machine: l.machine,
@@ -280,6 +281,7 @@ export function createConnectionController(deps: ConnectionControllerDeps): Conn
         const run = ++l.gateRun;
         l.gateOpen = false;
         l.readyOnConnected = null;
+        startUnreachableTimer(l);
         const stale = () => live !== l || run !== l.gateRun;
         let info: SystemInfo;
         try {
@@ -299,6 +301,7 @@ export function createConnectionController(deps: ConnectionControllerDeps): Conn
         }
 
         l.gateOpen = true;
+        stopUnreachableTimer(l);
         l.updateSuggested = verdict === "update-suggested";
         if (l.labelFromHost) {
             l.labelFromHost = false;
@@ -411,7 +414,8 @@ export function createConnectionController(deps: ConnectionControllerDeps): Conn
             client.onStatusChange((status) => {
                 if (live !== l) return;
                 if (status === "connected") {
-                    stopUnreachableTimer(l);
+                    // The timer keeps running until the protocol check on this socket passes.
+                    if (l.gateOpen) stopUnreachableTimer(l);
                     // Only a passed handshake moves the state to connected (runGate).
                     if (!l.everOpened) {
                         l.everOpened = true;
@@ -572,6 +576,7 @@ export function createConnectionController(deps: ConnectionControllerDeps): Conn
 
             // Commit the removal and the fallback choice in one write before anything else
             // changes; while it runs the machine is already off the list, so it can't be chosen.
+            const lastUsedBefore = list.lastUsedId;
             list = removeMachine(list, id);
             const next = shown ? list.machines[0] : undefined;
             if (next) list = { ...list, lastUsedId: next.id };
@@ -579,7 +584,9 @@ export function createConnectionController(deps: ConnectionControllerDeps): Conn
                 // Put back only this machine; a later removal's write may already have
                 // committed without it, so write the list again.
                 if (!findMachine(id)) {
-                    list = { ...list, machines: [...list.machines, machine] };
+                    const lastUsedId =
+                        list.lastUsedId === (next?.id ?? null) ? lastUsedBefore : list.lastUsedId;
+                    list = { machines: [...list.machines, machine], lastUsedId };
                     void persist();
                 }
                 return "save-failed";
@@ -595,9 +602,15 @@ export function createConnectionController(deps: ConnectionControllerDeps): Conn
                 l.detach();
                 // logout() disconnects at once; reset before awaiting it, so a machine the
                 // owner switches to during a slow sign-out keeps its stores.
+                const liveToken = l.machine.token;
                 signingOut = l.client.logout();
                 l.client.close();
                 deps.resetStores();
+                // A re-pair may have saved a newer token than the live client holds.
+                if (machine.token !== liveToken) {
+                    const both = Promise.all([signingOut, signOut(machine.origin, machine.token)]);
+                    signingOut = both.then(([a, b]) => a && b);
+                }
             } else {
                 signingOut = signOut(machine.origin, machine.token);
             }
