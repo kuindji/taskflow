@@ -94,7 +94,10 @@ export function NewSessionSheet(props: {
             visible={open}
             animationType="slide"
             presentationStyle="pageSheet"
-            onRequestClose={props.onClose}>
+            onRequestClose={() => {
+                // A launch in flight owns the sheet: closing it would drop its launch id.
+                if (!creating) props.onClose();
+            }}>
             <SafeAreaView style={[styles.sheet, { backgroundColor: theme.card }]}>
                 <View style={[styles.head, { borderBottomColor: theme.hairline }]}>
                     <View style={styles.headSide}>

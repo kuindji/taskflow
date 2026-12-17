@@ -1,8 +1,12 @@
 import type { QuestionDraft } from "@taskflow/session-ui/core";
 
+import { NO_STOP, type ComposerStopState } from "./composer-state";
+import { EMPTY_SUBMIT_STATE, type SubmitState } from "./request-submit";
+
 /**
- * Row state that must outlive the virtualized list recycling a row: question answers, the denial
- * reason typed into an approval card, and which work groups the owner opened or closed.
+ * Screen state that must outlive a recycled row or a tab switch that unmounts the session view:
+ * question answers, denial reasons, open work groups, the in-flight send and request replies, the
+ * composer error and the Interrupt / Force stop progress of the running turn.
  */
 export interface SessionUiState {
     drafts: Record<string, Record<string, QuestionDraft>>;
@@ -12,6 +16,9 @@ export interface SessionUiState {
     sending: boolean;
     /** The last composer error (a failed send, interrupt or setting), shown under the field. */
     composerError: string | null;
+    /** Approval and answer replies in flight, and their errors. */
+    submit: SubmitState;
+    stop: ComposerStopState;
 }
 
 export const EMPTY_SESSION_UI: SessionUiState = {
@@ -20,6 +27,8 @@ export const EMPTY_SESSION_UI: SessionUiState = {
     workOpen: {},
     sending: false,
     composerError: null,
+    submit: EMPTY_SUBMIT_STATE,
+    stop: NO_STOP,
 };
 
 export function setQuestionDrafts(
@@ -48,6 +57,14 @@ export function setSending(state: SessionUiState, sending: boolean): SessionUiSt
 
 export function setComposerError(state: SessionUiState, error: string | null): SessionUiState {
     return state.composerError === error ? state : { ...state, composerError: error };
+}
+
+export function setSubmit(state: SessionUiState, submit: SubmitState): SessionUiState {
+    return state.submit === submit ? state : { ...state, submit };
+}
+
+export function setStop(state: SessionUiState, stop: ComposerStopState): SessionUiState {
+    return state.stop === stop ? state : { ...state, stop };
 }
 
 /** Drops the answers and reasons of requests that are no longer pending; same object if none. */

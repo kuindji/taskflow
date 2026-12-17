@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 
+import { beginSubmit } from "./request-submit";
 import {
     EMPTY_SESSION_UI,
     setComposerError,
@@ -7,6 +8,8 @@ import {
     setDenyReason,
     setQuestionDrafts,
     setSending,
+    setStop,
+    setSubmit,
     setWorkOpen,
 } from "./session-ui-state";
 
@@ -47,5 +50,14 @@ describe("session ui state", () => {
         const failed = setComposerError(EMPTY_SESSION_UI, "offline");
         expect(failed.composerError).toBe("offline");
         expect(setComposerError(failed, null).composerError).toBeNull();
+    });
+    test("keeps request replies in flight and the stop progress", () => {
+        const submit = beginSubmit(EMPTY_SESSION_UI.submit, "r1");
+        const state = setSubmit(EMPTY_SESSION_UI, submit);
+        expect(state.submit.submitting).toEqual(["r1"]);
+        expect(setSubmit(state, submit)).toBe(state);
+        const stop = { interruptedTurnKey: "t1", interruptedAt: 5, forceSentTurnKey: null };
+        expect(setStop(state, stop).stop).toBe(stop);
+        expect(pruneRequestState(setStop(state, stop), []).stop).toBe(stop);
     });
 });

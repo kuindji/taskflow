@@ -292,6 +292,11 @@ export function sessionRowLabel(pill: PillModel): { text: string; tone: "warning
     return { text: "idle", tone: "muted" };
 }
 
+/** A CLI session's live activity for its card (the sidebar tags every CLI row "terminal"). */
+export function cliActivityLabel(pill: PillModel): { text: string; tone: "warning" | "muted" } {
+    return sessionRowLabel({ ...pill, mode: "sdk" });
+}
+
 /** Accessible summary for a sidebar task card or project workspace, including pill statuses. */
 export function workspaceAccessibilityLabel(workspace: WorkspaceModel, extra?: string): string {
     const parts: string[] = [workspace.title];

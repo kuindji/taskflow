@@ -17,11 +17,6 @@ import { useTheme } from "../theme/useTheme";
 import { TYPE } from "../ui/type";
 import { sessionUi, useSessionUi } from "./session-ui-store";
 
-const NO_STOP: ComposerStopState = {
-    interruptedTurnKey: null,
-    interruptedAt: null,
-    forceSentTurnKey: null,
-};
 const MAX_LINES = 6;
 const LINE_HEIGHT = 22;
 
@@ -58,7 +53,13 @@ export function Composer(props: {
     const sending = useSessionUi(sessionKey, (ui) => ui.sending);
     const error = useSessionUi(sessionKey, (ui) => ui.composerError);
     const setError = (message: string | null) => sessionUi.setComposerError(sessionKey, message);
-    const [stop, setStop] = useState<ComposerStopState>(NO_STOP);
+    const stop = useSessionUi(sessionKey, (ui) => ui.stop);
+    const setStop = (
+        change: ComposerStopState | ((current: ComposerStopState) => ComposerStopState),
+    ) =>
+        sessionUi.updateStop(sessionKey, (current) =>
+            typeof change === "function" ? change(current) : change,
+        );
     const [now, setNow] = useState(() => Date.now());
 
     const turnKey = sessionTurnKey(meta);

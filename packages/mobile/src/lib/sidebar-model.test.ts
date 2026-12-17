@@ -6,6 +6,7 @@ import {
     buildSidebar,
     getSelectableProjects,
     PROJECT_WORKSPACE_PREFIX,
+    cliActivityLabel,
     projectAccessibilityLabel,
     sessionRowLabel,
     tabAccessibilityLabel,
@@ -572,5 +573,28 @@ describe("tabAccessibilityLabel", () => {
                 pendingKind: null,
             }),
         ).toBe("shell zsh, terminal");
+    });
+});
+
+describe("cliActivityLabel", () => {
+    const cli = (status: PillModel["status"], pendingKind: PillModel["pendingKind"] = null) =>
+        cliActivityLabel({
+            sessionId: "s1",
+            type: "shell",
+            label: "build",
+            mode: "cli",
+            state: "live",
+            status,
+            pending: 0,
+            pendingKind,
+        });
+
+    test("shows the live activity the row tag hides", () => {
+        expect(cli("working").text).toBe("working");
+        expect(cli("idle").text).toBe("idle");
+        expect(cli("attention").text).toBe("your turn");
+    });
+    test("a CLI session waiting on a request keeps the warning tone", () => {
+        expect(cli("attention", "approval")).toEqual({ text: "needs approval", tone: "warning" });
     });
 });

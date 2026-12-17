@@ -23,6 +23,8 @@ export function KeyboardAvoider(props: { children: ReactNode }): ReactElement {
 
     useEffect(() => {
         const show = Keyboard.addListener(SHOW_EVENT, (event) => {
+            // iOS reports a zero-origin frame during cross-fade transitions; it is not a keyboard.
+            if (event.endCoordinates.screenY === 0) return;
             containerRef.current?.measureInWindow((_x, y, _width, height) => {
                 const next = keyboardOverlap({ y, height }, event.endCoordinates.screenY);
                 LayoutAnimation.configureNext(

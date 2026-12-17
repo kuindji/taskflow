@@ -1,6 +1,8 @@
 import type { QuestionDraft } from "@taskflow/session-ui/core";
 import { create } from "zustand";
 
+import type { ComposerStopState } from "../lib/composer-state";
+import type { SubmitState } from "../lib/request-submit";
 import {
     EMPTY_SESSION_UI,
     pruneRequestState,
@@ -8,6 +10,8 @@ import {
     setComposerError,
     setQuestionDrafts,
     setSending,
+    setStop,
+    setSubmit,
     setWorkOpen,
     type SessionUiState,
 } from "../lib/session-ui-state";
@@ -47,6 +51,12 @@ export const sessionUi = {
     },
     setComposerError(sessionKey: string, error: string | null): void {
         update(sessionKey, (ui) => setComposerError(ui, error));
+    },
+    updateSubmit(sessionKey: string, change: (submit: SubmitState) => SubmitState): void {
+        update(sessionKey, (ui) => setSubmit(ui, change(ui.submit)));
+    },
+    updateStop(sessionKey: string, change: (stop: ComposerStopState) => ComposerStopState): void {
+        update(sessionKey, (ui) => setStop(ui, change(ui.stop)));
     },
     setSending(sessionKey: string, sending: boolean): void {
         update(sessionKey, (ui) => setSending(ui, sending));

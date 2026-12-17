@@ -2,14 +2,9 @@ import { useSdkSessionStore, type SdkTransport } from "@taskflow/session-ui/core
 import type { SdkApprovalDecision, SdkItemDeltaField } from "@taskflow/shared";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
-import {
-    beginSubmit,
-    EMPTY_SUBMIT_STATE,
-    endSubmit,
-    pruneSubmit,
-    type SubmitState,
-} from "../lib/request-submit";
+import { beginSubmit, endSubmit, pruneSubmit, type SubmitState } from "../lib/request-submit";
 import type { SessionActions } from "./SessionContexts";
+import { sessionUi, useSessionUi } from "./session-ui-store";
 
 function errorMessage(error: unknown): string {
     return error instanceof Error ? error.message : String(error);
@@ -31,7 +26,7 @@ export function useSessionController(
     dismissActionError: () => void;
     registerScroll: (scroll: ((requestId: string, offsetY: number) => void) | null) => void;
 } {
-    const [submit, setSubmit] = useState<SubmitState>(EMPTY_SUBMIT_STATE);
+    const submit = useSessionUi(sessionKey, (ui) => ui.submit);
     const [actionError, setActionError] = useState<string | null>(null);
     const scrollRequestRef = useRef<((requestId: string, offsetY: number) => void) | null>(null);
     const registerScroll = useCallback(
@@ -44,8 +39,8 @@ export function useSessionController(
 
     // A request resolved by the backend (reply lost) disappears after resync.
     useEffect(() => {
-        if (pending) setSubmit((state) => pruneSubmit(state, pending));
-    }, [pending]);
+        if (pending) sessionUi.updateSubmit(sessionKey, (state) => pruneSubmit(state, pending));
+    }, [sessionKey, pending]);
 
     const loadDetail = useCallback(
         async (itemId: string, field: SdkItemDeltaField) => {
@@ -71,7 +66,7 @@ export function useSessionController(
             },
         ) => {
             setActionError(null);
-            setSubmit((state) => beginSubmit(state, requestId));
+            sessionUi.updateSubmit(sessionKey, (state) => beginSubmit(state, requestId));
             let failure: string | null = null;
             try {
                 await useSdkSessionStore
@@ -80,10 +75,10 @@ export function useSessionController(
             } catch (error) {
                 failure = errorMessage(error);
             } finally {
-                setSubmit((state) => endSubmit(state, requestId, failure));
+                sessionUi.updateSubmit(sessionKey, (state) => endSubmit(state, requestId, failure));
             }
         },
-        [transport, sessionId],
+        [sessionKey, transport, sessionId],
     );
 
     const actions = useMemo<SessionActions>(

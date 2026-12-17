@@ -9,6 +9,12 @@ export interface ComposerStopState {
     forceSentTurnKey: string | null;
 }
 
+export const NO_STOP: ComposerStopState = {
+    interruptedTurnKey: null,
+    interruptedAt: null,
+    forceSentTurnKey: null,
+};
+
 /** Stop state only counts for the turn it was made for: a new turn key reads as "interrupt" again. */
 export function composerMode(
     turnKey: string | null,

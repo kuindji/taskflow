@@ -32,3 +32,14 @@
 | P2 | Linked plan approval hides its scope | Extracted `ApprovalScope` (command, path, detail with expand, truncation warning), used by `ApprovalCard` and `PlanCard` |
 | P2 | Send error lost when the composer unmounts mid-send | `composerError` lives in `session-ui-store` |
 | P3 | `ESC ( B` leaves a literal `B` | nF escapes (intermediates + final byte) consumed whole |
+
+## Round 4 (s6-review-4.md) — 6 P2, all confirmed, fixed
+
+| # | Finding | Fix |
+|---|---|---|
+| P2 | iPad: an unstored fallback tab moves when another session needs attention, unmounting the chat | `HomeSplit` pins the shown tab with `select-tab` (an effect), so the fallback is chosen once |
+| P2 | Force stop progress reset on a tab switch | `stop` state lives in `session-ui-store` (timestamp survives remount) |
+| P2 | Request submit state (in flight + errors) lost on a tab switch | `submit` lives in `session-ui-store`; the controller writes through `sessionUi.updateSubmit` |
+| P2 | Sheet dismissal while launching | `onRequestClose` ignores the request while `creating` (RN blocks swipe dismissal unless `allowSwipeDismissal`, so this mostly guards Android back; harmless) |
+| P2 | Keyboard frame `screenY: 0` (cross-fade) | Ignored in `KeyboardAvoider` |
+| P2 | CLI card always says "terminal" | `cliActivityLabel` shows working / idle / your turn / needs approval |

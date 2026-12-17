@@ -161,6 +161,18 @@ export function HomeSplit(props: {
         [selection, selectedEntry],
     );
 
+    // Pin the shown tab: a fallback (first attention pill) must not move when another session
+    // later needs attention and unmount the chat being typed into.
+    const pinnedWorkspaceId = regular ? (selectedEntry?.workspace.id ?? null) : null;
+    useEffect(() => {
+        if (pinnedWorkspaceId === null || activeSessionId === null) return;
+        dispatch({
+            type: "select-tab",
+            workspaceId: pinnedWorkspaceId,
+            sessionId: activeSessionId,
+        });
+    }, [pinnedWorkspaceId, activeSessionId]);
+
     const handleToggleFold = useCallback((projectId: string) => {
         dispatch({ type: "toggle-fold", projectId });
     }, []);

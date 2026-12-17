@@ -1,7 +1,7 @@
 import type { ReactElement } from "react";
 import { StyleSheet, Text, View } from "react-native";
 
-import { sessionRowLabel, type PillModel } from "../lib/sidebar-model";
+import { cliActivityLabel, type PillModel } from "../lib/sidebar-model";
 import { useTheme } from "../theme/useTheme";
 import { TYPE } from "../ui/type";
 
@@ -13,7 +13,7 @@ export function CliSessionCard(props: {
 }): ReactElement {
     const theme = useTheme();
     const { pill, machineLabel } = props;
-    const status = sessionRowLabel(pill);
+    const status = cliActivityLabel(pill);
     return (
         <View style={styles.center}>
             <Text style={[styles.heading, { color: theme.foreground }]}>
