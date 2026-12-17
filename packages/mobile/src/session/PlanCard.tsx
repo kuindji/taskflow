@@ -8,6 +8,7 @@ import { useTheme } from "../theme/useTheme";
 import { Button, TextButton } from "../ui/Button";
 import { TYPE } from "../ui/type";
 import { ThemedMarkdown } from "./AssistantText";
+import { ApprovalScope } from "./ApprovalScope";
 import { useRequestSubmit, useSessionActions } from "./SessionContexts";
 import { sessionUi, useSessionUi } from "./session-ui-store";
 
@@ -85,6 +86,16 @@ export const PlanCard = memo(function PlanCard(props: {
                 )
             ) : null}
             {approval ? (
+                <View style={styles.scope}>
+                    {approval.title ? (
+                        <Text style={[styles.scopeTitle, { color: theme.warning }]}>
+                            {approval.title}
+                        </Text>
+                    ) : null}
+                    <ApprovalScope request={approval} />
+                </View>
+            ) : null}
+            {approval ? (
                 <View style={styles.actions}>
                     {approval.supportsFeedback ? (
                         <TextInput
@@ -148,6 +159,8 @@ export const PlanCard = memo(function PlanCard(props: {
 });
 
 const styles = StyleSheet.create({
+    scope: { gap: 8, marginTop: 8 },
+    scopeTitle: { fontSize: 13, fontWeight: "600" },
     card: {
         marginHorizontal: 16,
         marginVertical: 6,

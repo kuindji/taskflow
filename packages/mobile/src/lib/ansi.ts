@@ -120,8 +120,13 @@ export function parseAnsi(input: string): AnsiSpan[][] {
             if (input[end] === ESC && input[end + 1] === "\\") end += 1;
             i = Math.min(end + 1, input.length);
         } else {
-            // Any other two-character escape.
-            i += 2;
+            // nF escapes (ESC ( B selects a character set): intermediates, then one final byte.
+            // Anything else is a two-character escape.
+            let end = i + 1;
+            if (/[\u0020-\u002f]/.test(kind ?? "")) {
+                while (end < input.length && /[\u0020-\u002f]/.test(input[end] ?? "")) end += 1;
+            }
+            i = Math.min(end + 1, input.length);
         }
         cursor = i;
     }

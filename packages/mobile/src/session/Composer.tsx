@@ -56,7 +56,8 @@ export function Composer(props: {
     const draft = useSdkSessionStore((s) => s.draftsBySession[sessionKey] ?? "");
     const setDraft = useSdkSessionStore((s) => s.setDraft);
     const sending = useSessionUi(sessionKey, (ui) => ui.sending);
-    const [error, setError] = useState<string | null>(null);
+    const error = useSessionUi(sessionKey, (ui) => ui.composerError);
+    const setError = (message: string | null) => sessionUi.setComposerError(sessionKey, message);
     const [stop, setStop] = useState<ComposerStopState>(NO_STOP);
     const [now, setNow] = useState(() => Date.now());
 
@@ -114,7 +115,8 @@ export function Composer(props: {
             try {
                 await useSdkSessionStore.getState().interrupt(transport, sessionId, false);
             } catch (failure) {
-                setStop((s) => (s.interruptedTurnKey === turnKey ? NO_STOP : s));
+                // Keep the stop state: a timed-out or refused soft interrupt is exactly when
+                // Force stop must stay reachable for this turn.
                 setError(errorMessage(failure));
             }
         } else if (mode === "force-stop") {

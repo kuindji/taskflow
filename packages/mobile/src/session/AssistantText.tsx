@@ -4,6 +4,7 @@ import { Pressable, StyleSheet, Text, View } from "react-native";
 import {
     EnrichedMarkdownText,
     type MarkdownCodeBlock,
+    type MarkdownImageSource,
     type MarkdownRenderers,
 } from "react-native-enriched-markdown";
 
@@ -19,6 +20,11 @@ const MARKDOWN_RENDERERS: MarkdownRenderers = {
     code: (block: MarkdownCodeBlock) => <CodeBlock code={block.code} language={block.language} />,
 };
 
+// Remote images would contact a third party when a chat opens, outside the Tailscale-only
+// connection. An empty source keeps the placeholder and never requests the Markdown URL.
+const BLOCK_IMAGE: MarkdownImageSource = { uri: "" };
+const blockImages = (): Promise<MarkdownImageSource> => Promise.resolve(BLOCK_IMAGE);
+
 /** Markdown in the machine's theme, with fenced code handed to `CodeBlock`. */
 export function ThemedMarkdown(props: { markdown: string; streaming: boolean }): ReactElement {
     const theme = useTheme();
@@ -31,6 +37,7 @@ export function ThemedMarkdown(props: { markdown: string; streaming: boolean }):
             selectable
             streaming={props.streaming}
             renderers={MARKDOWN_RENDERERS}
+            resolveImageSource={blockImages}
         />
     );
 }

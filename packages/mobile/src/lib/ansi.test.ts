@@ -49,4 +49,9 @@ describe("parseAnsi", () => {
             [{ text: "abc", fg: null, bold: false }],
         ]);
     });
+    test("consumes character-set escapes whole", () => {
+        expect(parseAnsi("Done\u001b(B\u001b[m!")).toEqual([
+            [{ text: "Done!", fg: null, bold: false }],
+        ]);
+    });
 });

@@ -22,3 +22,13 @@
 | P2 | Remounted composer re-enables Send mid-flight | `sending` lives in `session-ui-store` |
 | P2 | Plan feedback lost on row recycling | PlanCard uses `denyReasons` in `session-ui-store` |
 | P3 | CommandOutput counts only LF/CRLF | split on `\r\n\|\r\|\n`, same as `parseAnsi` |
+
+## Round 3 (s6-review-3.md) — all 5 confirmed, fixed
+
+| # | Finding | Fix |
+|---|---|---|
+| P1 | A failed soft interrupt resets to Interrupt, so Force stop is unreachable | Confirmed (the desktop composer keeps its interrupt state regardless of the RPC result). Keep the stop state and show the error; a failed Force stop still re-arms |
+| P2 | Remote markdown images load when a chat opens | `resolveImageSource` answers an empty source: placeholder, URL never requested. Images stay blocked this section (no tap-to-load); noted in the handoff |
+| P2 | Linked plan approval hides its scope | Extracted `ApprovalScope` (command, path, detail with expand, truncation warning), used by `ApprovalCard` and `PlanCard` |
+| P2 | Send error lost when the composer unmounts mid-send | `composerError` lives in `session-ui-store` |
+| P3 | `ESC ( B` leaves a literal `B` | nF escapes (intermediates + final byte) consumed whole |

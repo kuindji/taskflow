@@ -1,13 +1,12 @@
 import type { SdkApprovalDecision, SdkPendingApprovalRequest } from "@taskflow/shared";
-import { memo, useState, type ReactElement } from "react";
+import { memo, type ReactElement } from "react";
 import { StyleSheet, Text, TextInput, View } from "react-native";
 
-import { detailMayClip } from "../lib/approval-detail";
 import { isActionable } from "../lib/request-submit";
-import { FONT_CODE } from "../theme/ThemeProvider";
 import { useTheme } from "../theme/useTheme";
-import { Button, TextButton } from "../ui/Button";
+import { Button } from "../ui/Button";
 import { TYPE } from "../ui/type";
+import { ApprovalScope } from "./ApprovalScope";
 import { useRequestSubmit, useSessionActions } from "./SessionContexts";
 import { sessionUi, useSessionUi } from "./session-ui-store";
 
@@ -34,8 +33,6 @@ const REQUEST_KIND_LABELS: Record<SdkPendingApprovalRequest["requestKind"], stri
     plan: "Plan approval",
 };
 
-const DETAIL_LINES = 4;
-
 /** An approval request: the command or file, the reason, and a button per decision. */
 export const ApprovalCard = memo(function ApprovalCard(props: {
     request: SdkPendingApprovalRequest;
@@ -48,13 +45,10 @@ export const ApprovalCard = memo(function ApprovalCard(props: {
         actions.sessionKey,
         (ui) => ui.denyReasons[request.requestId] ?? "",
     );
-    const [detailOpen, setDetailOpen] = useState(false);
     const actionable = !actions.readOnly && isActionable(submit, request.requestId, pending);
     const submitting = submit.submitting.includes(request.requestId);
     const error = submit.errors[request.requestId];
     const options = DECISION_ORDER.filter((option) => request.options.includes(option));
-    // Clamp only where "Show more" is offered, so no detail is ever hidden without a way to read it.
-    const clampable = request.detail ? detailMayClip(request.detail, DETAIL_LINES) : false;
     const canSendFeedback = request.options.includes("deny") && request.supportsFeedback === true;
 
     const respond = (decision: SdkApprovalDecision) => {
@@ -77,41 +71,7 @@ export const ApprovalCard = memo(function ApprovalCard(props: {
                 {REQUEST_KIND_LABELS[request.requestKind]}
             </Text>
             <Text style={[styles.title, { color: theme.foreground }]}>{request.title}</Text>
-            {request.command ? (
-                <Text
-                    selectable
-                    style={[
-                        styles.code,
-                        { color: theme.foreground, backgroundColor: theme.background },
-                    ]}>
-                    {request.command}
-                </Text>
-            ) : null}
-            {request.filePath ? (
-                <Text selectable style={[styles.path, { color: theme.mutedForeground }]}>
-                    {request.filePath}
-                </Text>
-            ) : null}
-            {request.detail ? (
-                <View>
-                    <Text
-                        numberOfLines={clampable && !detailOpen ? DETAIL_LINES : undefined}
-                        style={[styles.detail, { color: theme.mutedForeground }]}>
-                        {request.detail}
-                    </Text>
-                    {clampable ? (
-                        <TextButton
-                            label={detailOpen ? "Show less" : "Show more"}
-                            onPress={() => setDetailOpen(!detailOpen)}
-                        />
-                    ) : null}
-                </View>
-            ) : null}
-            {request.detailTruncated ? (
-                <Text style={[styles.detail, { color: theme.warning }]}>
-                    Request details were truncated due to size limits.
-                </Text>
-            ) : null}
+            <ApprovalScope request={request} />
             {canSendFeedback ? (
                 <TextInput
                     accessibilityLabel="Reason for denying"
@@ -165,9 +125,6 @@ const styles = StyleSheet.create({
     },
     kicker: { fontSize: TYPE.caption, fontWeight: "700" },
     title: { fontSize: TYPE.body, fontWeight: "600" },
-    code: { fontFamily: FONT_CODE, fontSize: 14, padding: 10, borderRadius: 10 },
-    path: { fontFamily: FONT_CODE, fontSize: 13 },
-    detail: { fontSize: TYPE.caption, lineHeight: 18 },
     input: {
         minHeight: 44,
         paddingHorizontal: 12,

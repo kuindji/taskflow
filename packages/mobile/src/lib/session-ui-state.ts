@@ -10,6 +10,8 @@ export interface SessionUiState {
     workOpen: Record<string, boolean>;
     /** A prompt send is in flight, so a remounted composer keeps Send disabled. */
     sending: boolean;
+    /** The last composer error (a failed send, interrupt or setting), shown under the field. */
+    composerError: string | null;
 }
 
 export const EMPTY_SESSION_UI: SessionUiState = {
@@ -17,6 +19,7 @@ export const EMPTY_SESSION_UI: SessionUiState = {
     denyReasons: {},
     workOpen: {},
     sending: false,
+    composerError: null,
 };
 
 export function setQuestionDrafts(
@@ -41,6 +44,10 @@ export function setWorkOpen(state: SessionUiState, groupId: string, open: boolea
 
 export function setSending(state: SessionUiState, sending: boolean): SessionUiState {
     return state.sending === sending ? state : { ...state, sending };
+}
+
+export function setComposerError(state: SessionUiState, error: string | null): SessionUiState {
+    return state.composerError === error ? state : { ...state, composerError: error };
 }
 
 /** Drops the answers and reasons of requests that are no longer pending; same object if none. */

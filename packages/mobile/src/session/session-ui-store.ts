@@ -5,6 +5,7 @@ import {
     EMPTY_SESSION_UI,
     pruneRequestState,
     setDenyReason,
+    setComposerError,
     setQuestionDrafts,
     setSending,
     setWorkOpen,
@@ -43,6 +44,9 @@ export const sessionUi = {
     },
     setDenyReason(sessionKey: string, requestId: string, reason: string): void {
         update(sessionKey, (ui) => setDenyReason(ui, requestId, reason));
+    },
+    setComposerError(sessionKey: string, error: string | null): void {
+        update(sessionKey, (ui) => setComposerError(ui, error));
     },
     setSending(sessionKey: string, sending: boolean): void {
         update(sessionKey, (ui) => setSending(ui, sending));

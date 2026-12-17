@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 
 import {
     EMPTY_SESSION_UI,
+    setComposerError,
     pruneRequestState,
     setDenyReason,
     setQuestionDrafts,
@@ -41,5 +42,10 @@ describe("session ui state", () => {
         expect(sending.sending).toBe(true);
         expect(setSending(sending, true)).toBe(sending);
         expect(pruneRequestState(sending, []).sending).toBe(true);
+    });
+    test("keeps the composer error and clears it", () => {
+        const failed = setComposerError(EMPTY_SESSION_UI, "offline");
+        expect(failed.composerError).toBe("offline");
+        expect(setComposerError(failed, null).composerError).toBeNull();
     });
 });
