@@ -32,3 +32,14 @@ Also from the simulator run: the licenses row's accessibility label included the
 | 3 | P2 | fast_float and ZXingObjC (expo-camera) notices missing | **Confirmed** | Both added to `THIRD_PARTY_LICENSES.md` ("Native libraries in the iOS app") and the generator |
 | 4 | P3 | A New Session launch closed by an alert and the sheet reopened: the old reply closes the new sheet or selects the old session | **Confirmed** | `NewSessionSheet` counts opens and closes; a reply from an earlier sheet only starts the session, it doesn't touch the current sheet |
 | 5 | P3 | A session moved into a subtask before the tap falls back to the old workspace | **Confirmed** | Session alerts need a current visible owner, or the tap says "That session is no longer in the sidebar" (both layouts) |
+
+## Round 4
+
+Findings 1–3 all come from letting an alert tap close a sheet that holds a submission (rounds 1–3 kept patching that). The design changes instead: **a New Task or New Session sheet with a submission in progress, or a failed one waiting for its retry, owns the screen. A banner tap then only dismisses the banner.** Sheets report this through `workspaceTarget.setSheetBusy`; `AlertProvider` checks `isSheetBusy()` first. This matches Section 6's rule that a launch in flight owns its sheet. The round 2–3 machinery (`keepRunningOnClose`, detached flows, `onCreatingChange`, New Session's sheet generation) is removed. Idle sheets still close on a tap.
+
+| # | Sev | Finding | Verdict | Fix |
+|---|---|---|---|---|
+| 1 | P2 | A tap during `TASK_CREATE` leaves New Task in front, and its completion opens the new session instead of the tapped one | **Confirmed** | Busy sheets keep the screen; the tap doesn't navigate |
+| 2 | P2 | An alert closing New Task in `create-failed`/`launching-session` loses the `createId`/`launchId` | **Confirmed** | Every non-idle New Task phase is busy |
+| 3 | P2 | An alert closing New Session mid-launch drops the launch id | **Confirmed** | `creating` or a shown error is busy |
+| 4 | P2 | Connect during a quiet CLI turn: the snapshot's `attention` is activity-derived, so the completion hook doesn't alert | **Confirmed, deferred** (same as round 3 #1): needs the backend to report hook status apart from the tracker's activity status. Listed in the handoff's follow-ups | |

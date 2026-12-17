@@ -6,7 +6,7 @@ import {
     type TaskLaunchFlowState,
 } from "@taskflow/mobile-core";
 import { AGENT_DISPLAY_NAMES, supportsSdkMode, type SdkAgentType } from "@taskflow/shared";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactElement } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactElement } from "react";
 import {
     ActivityIndicator,
     KeyboardAvoidingView,
@@ -24,21 +24,12 @@ import { SafeAreaView } from "react-native-safe-area-context";
 
 import { useConnection } from "../connection/useConnection";
 import { getSelectableProjects } from "../lib/sidebar-model";
+import { workspaceTarget } from "../navigation/workspace-target";
 import { FONT_CODE } from "../theme/ThemeProvider";
 import { useTheme } from "../theme/useTheme";
 import { Button, TextButton } from "../ui/Button";
 import { Field } from "../ui/Field";
 import { TYPE } from "../ui/type";
-
-/**
- * Phases after the task exists that finish on their own; the others wait for the owner, so a
- * close cancels them. "creating" isn't one: a failed create needs this sheet to retry it.
- */
-const RUNNING_PHASES = new Set<TaskLaunchFlowState["phase"]>([
-    "waiting-worktree",
-    "launching-session",
-    "disabling-worktree",
-]);
 
 /** Page sheet for creating a task, waiting for worktree setup, and optionally launching an SDK agent. */
 export function NewTaskSheet(props: {
@@ -46,13 +37,6 @@ export function NewTaskSheet(props: {
     defaultProjectId?: string;
     onClose: () => void;
     onOpened: (taskId: string, sessionId?: string) => void;
-    /**
-     * Set when something else (an alert tap) closes the sheet: a submitted task keeps creating
-     * and launching its agent in the background, without opening it.
-     */
-    keepRunningOnClose?: boolean;
-    /** True while `TASK_CREATE` is in flight; an alert tap leaves the sheet open then. */
-    onCreatingChange?: (creating: boolean) => void;
 }): ReactElement {
     const theme = useTheme();
     const { transport } = useConnection();
@@ -140,12 +124,6 @@ export function NewTaskSheet(props: {
         installedSdkAgents,
     ]);
 
-    // A layout effect, so the flow effect's cleanup below already sees the closing render's value.
-    const keepRunningRef = useRef(false);
-    useLayoutEffect(() => {
-        keepRunningRef.current = props.keepRunningOnClose === true;
-    }, [props.keepRunningOnClose]);
-
     // Own one TaskLaunchFlow per open session + transport.
     useEffect(() => {
         if (!props.open || !transport) {
@@ -154,12 +132,10 @@ export function NewTaskSheet(props: {
             setFlowState({ phase: "idle" });
             return;
         }
-        let detached = false;
         const flow = createTaskLaunchFlow({
             transport,
             upsertTask,
             onOpened: (taskId, sessionId) => {
-                if (detached) return;
                 onOpenedRef.current(taskId, sessionId);
                 onCloseRef.current();
             },
@@ -169,11 +145,7 @@ export function NewTaskSheet(props: {
         const unsub = flow.subscribe(setFlowState);
         return () => {
             unsub();
-            if (keepRunningRef.current && RUNNING_PHASES.has(flow.getState().phase)) {
-                detached = true;
-            } else {
-                flow.cancel();
-            }
+            flow.cancel();
             if (flowRef.current === flow) flowRef.current = null;
         };
     }, [props.open, transport, upsertTask]);
@@ -200,11 +172,12 @@ export function NewTaskSheet(props: {
         });
     };
 
-    const creatingNow = flowState.phase === "creating";
-    const { onCreatingChange } = props;
+    // Any phase past idle is a submission an alert tap must not drop (see `workspaceTarget`).
+    const busy = props.open && flowState.phase !== "idle";
     useEffect(() => {
-        onCreatingChange?.(creatingNow);
-    }, [creatingNow, onCreatingChange]);
+        workspaceTarget.setSheetBusy("new-task", busy);
+        return () => workspaceTarget.setSheetBusy("new-task", false);
+    }, [busy]);
 
     const inputsLocked = flowState.phase !== "idle";
     const showForm =

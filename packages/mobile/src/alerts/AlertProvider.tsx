@@ -95,6 +95,8 @@ export function AlertProvider(props: {
         const alert = banner?.alert;
         setBanner(null);
         if (!alert || !navigationRef.isReady()) return;
+        // New Task or New Session holds a submission it can't drop; it stays on top.
+        if (workspaceTarget.isSheetBusy()) return;
         const sections = buildSidebar(useMobileStore.getState());
         // The desktop may have moved the session since the alert (into a subtask, it's hidden);
         // an exit keeps its workspace.

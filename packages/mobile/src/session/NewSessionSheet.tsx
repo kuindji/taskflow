@@ -12,6 +12,7 @@ import { SafeAreaView } from "react-native-safe-area-context";
 import { useConnection } from "../connection/useConnection";
 import { launchIdFor, type LaunchRequest } from "../lib/launch-retry";
 import type { WorkspaceModel } from "../lib/sidebar-model";
+import { workspaceTarget } from "../navigation/workspace-target";
 import { useTheme } from "../theme/useTheme";
 import { Button, TextButton } from "../ui/Button";
 import { TYPE } from "../ui/type";
@@ -49,14 +50,11 @@ export function NewSessionSheet(props: {
     const [error, setError] = useState<string | null>(null);
     const lastFailed = useRef<{ request: string; launchId: string } | null>(null);
     const wasOpen = useRef(false);
-    /** Bumped on every open and close: a launch's reply only touches the sheet it came from. */
-    const sheetGen = useRef(0);
     const open = props.workspace !== null;
 
     // A fresh open starts from the default agent; a failed launch from before is forgotten.
     useEffect(() => {
         const opened = open && !wasOpen.current;
-        if (open !== wasOpen.current) sheetGen.current += 1;
         wasOpen.current = open;
         if (!opened) return;
         setAgent(defaultAgent);
@@ -70,6 +68,14 @@ export function NewSessionSheet(props: {
         if (open && agent !== null && !installed.includes(agent)) setAgent(defaultAgent);
     }, [open, agent, installed, defaultAgent]);
 
+    // A launch in flight, or a failed one whose retry reuses its launch id, isn't dropped by an
+    // alert tap (see `workspaceTarget`).
+    const busy = open && (creating || error !== null);
+    useEffect(() => {
+        workspaceTarget.setSheetBusy("new-session", busy);
+        return () => workspaceTarget.setSheetBusy("new-session", false);
+    }, [busy]);
+
     const create = async () => {
         const { workspace } = props;
         if (!workspace || !transport || agent === null || creating) return;
@@ -81,23 +87,19 @@ export function NewSessionSheet(props: {
             agentType: agent,
         };
         const launchId = launchIdFor(request, lastFailed.current, newLaunchId);
-        const gen = sheetGen.current;
         setCreating(true);
         setError(null);
         try {
             const sessionId = await launchSdkSession(transport, { ...request, launchId });
-            // An alert tap closed the sheet meanwhile: the session starts, nothing opens.
-            if (gen !== sheetGen.current) return;
             lastFailed.current = null;
             // The layout may have changed while the launch ran: call the latest callback.
             onCreatedRef.current(sessionId);
             props.onClose();
         } catch (failure) {
-            if (gen !== sheetGen.current) return;
             lastFailed.current = { request: JSON.stringify(request), launchId };
             setError(errorMessage(failure));
         } finally {
-            if (gen === sheetGen.current) setCreating(false);
+            setCreating(false);
         }
     };
 

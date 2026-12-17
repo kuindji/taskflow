@@ -11,6 +11,7 @@ export interface WorkspaceTarget {
 
 let pending: WorkspaceTarget | null = null;
 let version = 0;
+const busySheets = new Set<string>();
 const listeners = new Set<() => void>();
 
 /**
@@ -33,6 +34,18 @@ export const workspaceTarget = {
     version: () => version,
     clear(): void {
         pending = null;
+        busySheets.clear();
+    },
+    /**
+     * A sheet with a submission in progress, or a failed one waiting for its retry, owns the
+     * screen: an alert tap then only dismisses the banner, so the request's ids aren't lost.
+     */
+    setSheetBusy(sheet: string, busy: boolean): void {
+        if (busy) busySheets.add(sheet);
+        else busySheets.delete(sheet);
+    },
+    isSheetBusy(): boolean {
+        return busySheets.size > 0;
     },
     subscribe(listener: () => void): () => void {
         listeners.add(listener);
