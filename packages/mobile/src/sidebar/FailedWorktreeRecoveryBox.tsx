@@ -55,6 +55,9 @@ export function FailedWorktreeRecoveryBox(props: {
                 setNeedsArchiveRetry(false);
             }
         } catch (err) {
+            // If the Mac already resolved an archived subtask's failure, reloading archived tasks
+            // clears the stale recovery banner without leaving the user stuck on a rejection.
+            await loadArchivedTasks(transport);
             if (mountedRef.current) {
                 setActionError(
                     err instanceof Error && err.message

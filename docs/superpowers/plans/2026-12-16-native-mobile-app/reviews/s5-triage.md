@@ -54,6 +54,13 @@
 2. **[P3] Say `"behind upstream"` instead of `"behind main"` (`ExpandedWorkspace.tsx`)** — **Confirmed.** `ChangeStats.behind` comes from `branch.ab` against the branch's configured upstream, not always `main`. Fix: change the label to `${behind} behind upstream` (noted in handoff).
 3. **[P3] Virtualize `ArchivedScreen` with `LegendList` (`ArchivedScreen.tsx`)** — **Confirmed.** Rendering the full archive inside a `ScrollView` mounted all cards at once. Fix: switch `ArchivedScreen` to `@legendapp/list/react-native` `LegendList`.
 
+## Round 8 (`s5-review-8.md`) — ceiling reached, fixed, not re-reviewed
+
+1. **[P2] Refresh archived subtasks when recovery mutation is rejected (`FailedWorktreeRecoveryBox.tsx`)** — **Confirmed.** If the Mac already cleared an archived subtask's failed worktree, the stale banner stayed up after rejection. Fix: call `loadArchivedTasks(transport)` on mutation rejection so the banner clears when the failure is already resolved.
+2. **[P2] End task launch flow when waiting task is archived, deleted, or missing after reconnect (`task-launch-flow.ts`, `NewTaskSheet.tsx`)** — **Confirmed.** Archiving or deleting the task while waiting left `NewTaskSheet` stuck on "Preparing worktree…". Fix: handle archived `TASK_UPDATED`, `TASK_DELETED`, `PROJECT_REMOVED`, and missing task on reconnect `TASK_LIST` by transitioning to `task-unavailable` (with unit tests) and rendering a clear closeable notice in `NewTaskSheet`.
+3. **[P3] Don't open a folded-away compact task when widening to split (`workspace-selection.ts`)** — **Confirmed.** Expanding a task in compact mode, folding its project, and widening past 700 pt copied the hidden `expandedId` into `selectedId`. Fix: in `sync-layout` to `"split"`, treat a task inside a folded project as `null` (with unit test).
+
+
 
 
 

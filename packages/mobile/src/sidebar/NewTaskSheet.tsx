@@ -528,6 +528,24 @@ export function NewTaskSheet(props: {
                                     onPress={() => handleOpenNow(flowState.task.id)}
                                 />
                             </View>
+                        ) : flowState.phase === "task-unavailable" ? (
+                            <View
+                                accessibilityRole="alert"
+                                style={[
+                                    styles.statusCard,
+                                    {
+                                        backgroundColor: theme.background,
+                                        borderColor: theme.hairline,
+                                    },
+                                ]}>
+                                <Text style={[styles.statusTitle, { color: theme.foreground }]}>
+                                    Task is no longer active
+                                </Text>
+                                <Text style={[styles.statusBody, { color: theme.mutedForeground }]}>
+                                    {flowState.error}
+                                </Text>
+                                <Button variant="primary" label="Close" onPress={handleClose} />
+                            </View>
                         ) : (
                             <View
                                 accessibilityRole="alert"

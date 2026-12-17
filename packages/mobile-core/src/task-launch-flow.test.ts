@@ -217,6 +217,46 @@ describe("createTaskLaunchFlow", () => {
         expect(opened).toEqual([{ taskId: "t1", sessionId: "s1" }]);
     });
 
+    test("stops waiting with task-unavailable if the task is archived, deleted, or missing after reconnect", async () => {
+        // 1. Archived via TASK_UPDATED
+        {
+            const { transport, flow } = setup();
+            void flow.start(INPUT);
+            transport.last(MSG.TASK_CREATE).resolve(makeTask());
+            await flush();
+            transport.emit({
+                type: MSG.TASK_UPDATED,
+                payload: makeTask({ status: "archived", archivedAt: "2026-12-17T00:00:00Z" }),
+            });
+            expect(flow.getState().phase).toBe("task-unavailable");
+            expect(transport.subscriberCount).toBe(0);
+        }
+
+        // 2. Deleted via TASK_DELETED
+        {
+            const { transport, flow } = setup();
+            void flow.start(INPUT);
+            transport.last(MSG.TASK_CREATE).resolve(makeTask());
+            await flush();
+            transport.emit({ type: MSG.TASK_DELETED, payload: { id: "t1" } });
+            expect(flow.getState().phase).toBe("task-unavailable");
+            expect(transport.subscriberCount).toBe(0);
+        }
+
+        // 3. Absent from TASK_LIST after reconnect
+        {
+            const { transport, flow } = setup();
+            void flow.start(INPUT);
+            transport.last(MSG.TASK_CREATE).resolve(makeTask());
+            await flush();
+            transport.reconnect();
+            transport.last(MSG.TASK_LIST).resolve({ tasks: [] });
+            await flush();
+            expect(flow.getState().phase).toBe("task-unavailable");
+            expect(transport.subscriberCount).toBe(0);
+        }
+    });
+
     test("a failed disable returns to worktree-failed with the error", async () => {
         const { transport, flow } = setup();
         void flow.start(INPUT);

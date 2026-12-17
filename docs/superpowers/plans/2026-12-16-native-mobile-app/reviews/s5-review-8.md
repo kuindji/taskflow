@@ -1,0 +1,12 @@
+Desktop changes can leave the mobile task sheet waiting indefinitely or leave worktree recovery offering an action the backend will reject. The mobile typecheck and 209 focused tests passed with the repository-wide test preloads bypassed; no simulator was run.
+
+Full review comments:
+
+- [P2] Refresh archived subtasks when recovery is rejected — /Users/kuindji/Projects/taskflow/.worktrees/mobile-companion-app-plan/packages/mobile/src/sidebar/FailedWorktreeRecoveryBox.tsx:57-64
+  If the Mac fixes an archived subtask’s failed worktree while its parent is open on mobile, the phone receives the parent update but not the rewritten archived subtask. The stale banner keeps offering “Use the main checkout,” and every tap is rejected because there is no failed worktree left. Refresh the archive after a rejection before deciding whether to keep the banner and offer another attempt ([archive recovery contract](docs/superpowers/plans/2026-12-16-native-mobile-app/05-sidebar-layout.md#L185-L186)).
+
+- [P2] Stop waiting when the new task is archived or deleted — /Users/kuindji/Projects/taskflow/.worktrees/mobile-companion-app-plan/packages/mobile/src/sidebar/NewTaskSheet.tsx:436-442
+  If someone archives a task on the Mac while New Task is waiting for its worktree, the sheet keeps showing “Preparing worktree,” and “Open task without waiting” closes the sheet without revealing anything because the sidebar only shows active tasks. A fake transport reproduced the stuck state even after a successful reconnect returned an empty `TASK_LIST`. End the flow with a clear message when the task is archived, deleted, or absent from a successful reconnect snapshot ([launch reconnect contract](docs/superpowers/plans/2026-12-16-native-mobile-app/01-mobile-core.md#L220)).
+
+- [P3] Keep folded-away tasks closed when widening the window — /Users/kuindji/Projects/taskflow/.worktrees/mobile-companion-app-plan/packages/mobile/src/lib/workspace-selection.ts:95-98
+  Expand a task in compact mode, fold its project, then widen the window past 700 pt. The reducer copies the hidden task’s saved `expandedId` into `selectedId`, so the split pane opens a workspace the compact layout was no longer showing. Transfer only the visible compact workspace on resize; the saved expansion can still be used when unfolding in compact mode ([layout contract](docs/superpowers/plans/2026-12-16-native-mobile-app/05-sidebar-layout.md#L207)).

@@ -92,10 +92,22 @@ export function reduceSelection(
                     foldedProjects: nextFolded,
                 };
             }
-            if (state.selectedId === state.expandedId) {
+            let nextSelectedId = state.expandedId;
+            if (nextSelectedId !== null) {
+                for (const section of action.sections) {
+                    if (
+                        section.tasks.some((task) => task.id === nextSelectedId) &&
+                        state.foldedProjects.includes(section.projectId)
+                    ) {
+                        nextSelectedId = null;
+                        break;
+                    }
+                }
+            }
+            if (state.selectedId === nextSelectedId) {
                 return state;
             }
-            return { ...state, selectedId: state.expandedId };
+            return { ...state, selectedId: nextSelectedId };
         }
         case "prune": {
             const projectIds = new Set<string>();

@@ -42,7 +42,8 @@ export type TaskLaunchFlowState =
           actionError?: string;
       }
     | { phase: "disabling-worktree"; task: Task; agentType: SdkAgentType }
-    | { phase: "main-checkout-ready"; task: Task; agentType: SdkAgentType };
+    | { phase: "main-checkout-ready"; task: Task; agentType: SdkAgentType }
+    | { phase: "task-unavailable"; error: string };
 
 export interface TaskLaunchFlow {
     getState(): TaskLaunchFlowState;
@@ -150,11 +151,24 @@ export function createTaskLaunchFlow(deps: TaskLaunchFlowDeps): TaskLaunchFlow {
         let targetTaskId: string | null = null;
         let settled = false;
         const buffered: Task[] = [];
+        const bufferedDeletedIds = new Set<string>();
+        let bufferedProjectRemoved = false;
+
+        const markUnavailable = (message: string) => {
+            if (run !== runId || settled) return;
+            settled = true;
+            stopRun();
+            setState({ phase: "task-unavailable", error: message });
+        };
 
         const evaluate = (candidate: Task) => {
             if (run !== runId || settled) return;
             deps.upsertTask(candidate);
 
+            if (candidate.status !== "active") {
+                markUnavailable("This task was archived before setup finished.");
+                return;
+            }
             if (agentType === null) {
                 settled = true;
                 finish(run, candidate.id);
@@ -190,6 +204,28 @@ export function createTaskLaunchFlow(deps: TaskLaunchFlowDeps): TaskLaunchFlow {
         // Subscribe before TASK_CREATE so a fast worktree update can't slip past.
         const unsubEvents = transport.subscribeEvents((event: WsEvent) => {
             if (run !== runId) return;
+            if (event.type === MSG.TASK_DELETED) {
+                const payload = event.payload as { id?: unknown } | null;
+                if (!payload || typeof payload.id !== "string") return;
+                if (targetTaskId === null) {
+                    bufferedDeletedIds.add(payload.id);
+                    return;
+                }
+                if (payload.id === targetTaskId) {
+                    markUnavailable("This task was deleted before setup finished.");
+                }
+                return;
+            }
+            if (event.type === MSG.PROJECT_REMOVED) {
+                const payload = event.payload as { id?: unknown } | null;
+                if (!payload || payload.id !== input.projectId) return;
+                if (targetTaskId === null) {
+                    bufferedProjectRemoved = true;
+                    return;
+                }
+                markUnavailable("This project was removed before setup finished.");
+                return;
+            }
             if (event.type !== MSG.TASK_UPDATED || !isTaskPayload(event.payload)) return;
             if (targetTaskId === null) {
                 buffered.push(event.payload);
@@ -205,6 +241,7 @@ export function createTaskLaunchFlow(deps: TaskLaunchFlowDeps): TaskLaunchFlow {
                     if (run !== runId) return;
                     const found = (res.tasks ?? []).find((task) => task.id === taskId);
                     if (found) evaluate(found);
+                    else markUnavailable("This task is no longer active.");
                 },
                 () => {
                     // Wait for the next reconnect or TASK_UPDATED broadcast.
@@ -230,6 +267,14 @@ export function createTaskLaunchFlow(deps: TaskLaunchFlowDeps): TaskLaunchFlow {
             const created = await transport.sendRequest<Task>(MSG.TASK_CREATE, payload);
             if (run !== runId) return;
             targetTaskId = created.id;
+            if (bufferedProjectRemoved) {
+                markUnavailable("This project was removed before setup finished.");
+                return;
+            }
+            if (bufferedDeletedIds.has(created.id)) {
+                markUnavailable("This task was deleted before setup finished.");
+                return;
+            }
             let latest = created;
             for (const update of buffered) {
                 if (update.id === created.id) latest = update;
@@ -291,7 +336,14 @@ export function createTaskLaunchFlow(deps: TaskLaunchFlowDeps): TaskLaunchFlow {
                     const res = await transport.sendRequest<TaskListResponse>(MSG.TASK_LIST, {});
                     if (run !== runId) return;
                     const found = (res.tasks ?? []).find((candidate) => candidate.id === task.id);
-                    if (found && getWorktreeState(found.worktree) === "disabled") {
+                    if (!found || found.status !== "active") {
+                        setState({
+                            phase: "task-unavailable",
+                            error: "This task is no longer active.",
+                        });
+                        return;
+                    }
+                    if (getWorktreeState(found.worktree) === "disabled") {
                         deps.upsertTask(found);
                         setState({ phase: "main-checkout-ready", task: found, agentType });
                         return;
