@@ -36,12 +36,18 @@ export function MachinesScreen(props: {
                     text: "Remove",
                     style: "destructive",
                     onPress: () => {
-                        void controller.remove(machine.id).then((removed) => {
-                            if (removed) return;
-                            Alert.alert(
-                                `Couldn't remove ${machine.label}`,
-                                "This device couldn't update its saved machines. Unlock it and try again.",
-                            );
+                        void controller.remove(machine.id).then((result) => {
+                            if (result === "save-failed") {
+                                Alert.alert(
+                                    `Couldn't remove ${machine.label}`,
+                                    "This device couldn't update its saved machines. Unlock it and try again.",
+                                );
+                            } else if (result === "removed-not-signed-out") {
+                                Alert.alert(
+                                    `${machine.label} still lists this device`,
+                                    `${machine.label} couldn't be reached to sign this device out. Remove it there in Settings, then Mobile Access.`,
+                                );
+                            }
                         });
                     },
                 },

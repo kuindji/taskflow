@@ -186,7 +186,12 @@ export class MobileClient implements SdkTransport {
         this.redialNow();
     }
 
-    async logout(): Promise<void> {
+    /**
+     * Disconnects at once, then asks the machine to revoke the token. Resolves true when the
+     * machine confirmed it (a 401 means it was already revoked), false when it couldn't be
+     * reached in time.
+     */
+    async logout(): Promise<boolean> {
         const token = this.target.token;
         // Disconnect at once so signing out does not wait on an offline phone or backend.
         this.stopForUnauthorized();
@@ -194,11 +199,12 @@ export class MobileClient implements SdkTransport {
         const controller =
             typeof AbortController !== "undefined" ? new AbortController() : undefined;
         let cancelTimeout: () => void = () => {};
+        let confirmed = false;
         try {
-            const timeoutPromise = new Promise<void>((resolve) => {
+            const timeoutPromise = new Promise<"timeout">((resolve) => {
                 cancelTimeout = this.schedule(() => {
                     controller?.abort();
-                    resolve();
+                    resolve("timeout");
                 }, this.authProbeTimeoutMs);
             });
             const fetchPromise = this.fetchFn(`${this.target.origin}/api/mobile/auth/logout`, {
@@ -208,13 +214,15 @@ export class MobileClient implements SdkTransport {
                 ...(controller ? { signal: controller.signal } : {}),
             });
             void fetchPromise.catch(() => {});
-            await Promise.race([fetchPromise, timeoutPromise]);
+            const raced = await Promise.race([fetchPromise, timeoutPromise]);
+            confirmed = raced !== "timeout" && (raced.ok || raced.status === 401);
         } catch {
             // The local session is already closed even if remote revocation fails.
         } finally {
             cancelTimeout();
         }
         this.notifyUnauthorized();
+        return confirmed;
     }
 
     sendRequest<TRes>(type: string, payload: unknown): Promise<TRes> {

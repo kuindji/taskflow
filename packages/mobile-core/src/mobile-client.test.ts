@@ -202,7 +202,7 @@ describe("MobileClient", () => {
         expect(calls[0].url).toBe("https://studio.tail4c21.ts.net:8443/api/mobile/auth/status");
         expect(calls[0].init.headers?.Authorization).toBe("Bearer tok");
 
-        await client.logout();
+        expect(await client.logout()).toBe(true);
         expect(calls[1].url).toBe("https://studio.tail4c21.ts.net:8443/api/mobile/auth/logout");
         expect(calls[1].init.method).toBe("POST");
         expect(calls[1].init.headers?.Authorization).toBe("Bearer tok");
@@ -399,8 +399,21 @@ describe("MobileClient", () => {
         expect(unauthorizedCalls()).toBe(0);
 
         expect(scheduler.runByDelay(5_000)).toBe(true);
-        await logoutPromise;
+        expect(await logoutPromise).toBe(false);
         expect(unauthorizedCalls()).toBe(1);
+    });
+
+    test("logout reports a 401 as confirmed (already revoked) and a failure as not", async () => {
+        let status = 401;
+        const { client } = setup({
+            fetch: async () => new Response("{}", { status }),
+        });
+        expect(await client.logout()).toBe(true);
+        status = 500;
+        const second = setup({ fetch: async () => new Response("{}", { status }) });
+        expect(await second.client.logout()).toBe(false);
+        const third = setup({ fetch: () => Promise.reject(new Error("offline")) });
+        expect(await third.client.logout()).toBe(false);
     });
 
     test("foreground-probe sends one SYSTEM_INFO while connected", () => {

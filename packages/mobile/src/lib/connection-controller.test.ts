@@ -49,6 +49,7 @@ class FakeClient implements ConnectionClient {
     connected = 0;
     retried = 0;
     loggedOut = 0;
+    logoutConfirms = true;
     sent: string[] = [];
     private statusHandlers = new Set<(s: MobileConnectionStatus) => void>();
     private eventHandlers = new Set<(e: WsEvent) => void>();
@@ -90,9 +91,10 @@ class FakeClient implements ConnectionClient {
         this.reconnectHandlers.add(handler);
         return () => this.reconnectHandlers.delete(handler);
     }
-    async logout(): Promise<void> {
+    async logout(): Promise<boolean> {
         this.loggedOut += 1;
         this.log.push(`logout:${this.target.origin}`);
+        return this.logoutConfirms;
     }
 
     setStatus(next: MobileConnectionStatus): void {
@@ -298,6 +300,22 @@ describe("connection controller: start", () => {
 });
 
 describe("connection controller: protocol", () => {
+    test("a first load that ends during a foreground probe finishes when the probe succeeds", async () => {
+        const h = harness(two);
+        h.autoLoad = false;
+        const c = createConnectionController(h.deps);
+        await c.init();
+        h.clients[0]?.open();
+        await flush();
+        h.clients[0]?.setStatus("reconnecting"); // long-wake probe on the same socket
+        h.loads[0]?.resolve(undefined);
+        await flush();
+        expect(c.getState().kind).toBe("connecting");
+        h.clients[0]?.setStatus("connected"); // probe answered, no reopen
+        await flush();
+        expect(c.getState().kind).toBe("connected");
+    });
+
     test("a socket that drops during the first load doesn't publish connected", async () => {
         const h = harness(two);
         h.autoLoad = false;
@@ -657,7 +675,9 @@ describe("connection controller: pair", () => {
         const result = await c.pair(A, "AB12CD34");
         expect(result.ok).toBe(false);
         expect(result.ok ? "" : result.message).toContain("couldn't save");
-        expect(h.clients).toHaveLength(0);
+        await flush();
+        // Nothing connects; the spent token is only signed out.
+        expect(h.clients.map((cl) => [cl.connected, cl.loggedOut])).toEqual([[0, 1]]);
         expect(c.getMachines()).toEqual([]);
         expect(c.getState().kind).toBe("no-machines");
     });
@@ -688,6 +708,23 @@ describe("connection controller: pair", () => {
         const old = h.clients.find((cl) => cl.target.token === "tok-a" && cl.loggedOut > 0);
         expect(old).toBeDefined();
         expect(c.getMachines().find((m) => m.id === "a")?.token).toBe("fresh");
+    });
+
+    test("a cancelled pairing signs its new token out instead of keeping it", async () => {
+        const h = harness(two);
+        const gate = deferred<PairExchangeResult>();
+        h.deps.exchange = () => gate.promise;
+        const c = createConnectionController(h.deps);
+        await c.init();
+        const pairing = c.pair("https://gamma.tail1234.ts.net", "AB12CD34");
+        await flush();
+        await c.switchTo("b");
+        gate.resolve(ok("orphan"));
+        await pairing;
+        await flush();
+        expect(h.clients.some((cl) => cl.target.token === "orphan" && cl.loggedOut === 1)).toBe(
+            true,
+        );
     });
 
     test("the same QR twice while the exchange is pending → one exchange, both ok", async () => {
@@ -760,6 +797,61 @@ describe("connection controller: pair", () => {
 });
 
 describe("connection controller: remove", () => {
+    test("remove reports when the machine couldn't confirm the sign-out", async () => {
+        const h = harness(two);
+        const c = createConnectionController(h.deps);
+        await c.init();
+        const first = h.clients[0];
+        if (!first) throw new Error("no client");
+        first.logoutConfirms = false;
+        expect(await c.remove("a")).toBe("removed-not-signed-out");
+        expect(await c.remove("b")).toBe("removed");
+    });
+
+    test("when only the first of two overlapping removals fails to save, memory and the next write keep that machine", async () => {
+        const C = "https://gamma.tail1234.ts.net";
+        const h = harness({
+            machines: [machine("a", A), machine("b", B), machine("c", C)],
+            lastUsedId: "c",
+        });
+        const c = createConnectionController(h.deps);
+        await c.init();
+        const gates: Array<Deferred<undefined>> = [];
+        const written: MachineList[] = [];
+        h.deps.save = (list) => {
+            const d = deferred<undefined>();
+            gates.push(d);
+            return d.promise.then(() => {
+                written.push(list);
+            });
+        };
+        const first = c.remove("a");
+        await flush();
+        const second = c.remove("b");
+        await flush();
+        gates[0]?.reject(new Error("locked"));
+        await flush();
+        gates[1]?.resolve(undefined);
+        await flush();
+        expect(await first).toBe("save-failed");
+        expect(await second).toBe("removed");
+        await flush();
+        gates[2]?.resolve(undefined);
+        await flush();
+        expect(
+            c
+                .getMachines()
+                .map((m) => m.id)
+                .sort(),
+        ).toEqual(["a", "c"]);
+        expect(
+            written
+                .at(-1)
+                ?.machines.map((m) => m.id)
+                .sort(),
+        ).toEqual(["a", "c"]);
+    });
+
     test("overlapping removals still move Home off the removed machine", async () => {
         const C = "https://gamma.tail1234.ts.net";
         const h = harness({
@@ -794,7 +886,7 @@ describe("connection controller: remove", () => {
         h.clients[0]?.open();
         await flush();
         h.deps.save = () => Promise.reject(new Error("locked"));
-        expect(await c.remove("a")).toBe(false);
+        expect(await c.remove("a")).toBe("save-failed");
         expect(c.getMachines().map((m) => m.id)).toEqual(["a"]);
         expect(c.getState()).toMatchObject({ kind: "connected", machine: { id: "a" } });
         expect(h.clients[0]?.loggedOut).toBe(0);
@@ -826,7 +918,7 @@ describe("connection controller: remove", () => {
         const c = createConnectionController(h.deps);
         await c.init();
         h.deps.save = () => Promise.reject(new Error("locked"));
-        expect(await c.remove("b")).toBe(false);
+        expect(await c.remove("b")).toBe("save-failed");
         expect(c.getMachines().map((m) => m.id)).toEqual(["a", "b"]);
     });
 
@@ -848,7 +940,7 @@ describe("connection controller: remove", () => {
         const slow = deferred<undefined>();
         const first = h.clients[0];
         if (!first) throw new Error("no client");
-        first.logout = () => slow.promise;
+        first.logout = () => slow.promise.then(() => true);
         const removing = c.remove("a");
         await flush();
         expect(c.getMachines().map((m) => m.id)).toEqual(["b"]);
@@ -876,6 +968,7 @@ describe("connection controller: remove", () => {
         first.logout = async () => {
             h.log.push("logout-start");
             await slow.promise;
+            return true;
         };
         const removing = c.remove("a");
         await flush();

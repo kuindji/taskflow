@@ -59,6 +59,12 @@ export type ConnectionState =
 
 export type PairResult = { ok: true } | { ok: false; message: string };
 
+/**
+ * `removed-not-signed-out`: forgotten here, but the machine couldn't be reached to revoke the
+ * token, so it still lists this device until removed in its Settings → Mobile Access.
+ */
+export type RemoveResult = "removed" | "removed-not-signed-out" | "save-failed";
+
 export interface ConnectionController {
     getState(): ConnectionState;
     getMachines(): SavedMachine[];
@@ -74,10 +80,10 @@ export interface ConnectionController {
     pair(origin: string, code: string): Promise<PairResult>;
     switchTo(id: string): Promise<void>;
     /**
-     * Forgets the machine and signs this device out of it. Resolves false when the Keychain
-     * write failed: the entry is back in the list, so the owner can try again.
+     * Forgets the machine and signs this device out of it. `save-failed`: the Keychain write
+     * failed and the entry is back in the list, so the owner can try again.
      */
-    remove(id: string): Promise<boolean>;
+    remove(id: string): Promise<RemoveResult>;
     /** Redials within the same client: stores, drafts and routes stay. */
     retry(): void;
     /** Closes the live client without touching the stores (provider unmount); `init()` reconnects. */
@@ -151,6 +157,8 @@ interface LiveConnection {
     labelFromHost: boolean;
     reconnectHandlers: Set<() => void>;
     cancelUnreachable: (() => void) | null;
+    /** The gate run whose first load finished while the client was probing a long wake. */
+    readyOnConnected: number | null;
 }
 
 export function createConnectionController(deps: ConnectionControllerDeps): ConnectionController {
@@ -256,9 +264,16 @@ export function createConnectionController(deps: ConnectionControllerDeps): Conn
         deps.resetStores();
     }
 
+    function finishFirstLoad(l: LiveConnection): void {
+        l.readyOnConnected = null;
+        l.loaded = true;
+        setState(connectedState(l));
+    }
+
     async function runGate(l: LiveConnection): Promise<void> {
         const run = ++l.gateRun;
         l.gateOpen = false;
+        l.readyOnConnected = null;
         const stale = () => live !== l || run !== l.gateRun;
         let info: SystemInfo;
         try {
@@ -296,11 +311,15 @@ export function createConnectionController(deps: ConnectionControllerDeps): Conn
             } catch (err) {
                 console.warn("[taskflow] loading the machine's data failed", err);
             }
-            // The socket that passed the check dropped during the load: the next open runs
-            // the gate again and loads from scratch.
-            if (stale() || l.client.getStatus() !== "connected") return;
-            l.loaded = true;
-            setState(connectedState(l));
+            if (stale()) return;
+            if (l.client.getStatus() !== "connected") {
+                // Either a long-wake probe on the same socket (it returns to connected without
+                // a reopen) or a dropped socket (its reopen starts a new gate run). Finish when
+                // connected comes back, unless a new run started by then.
+                l.readyOnConnected = run;
+                return;
+            }
+            finishFirstLoad(l);
             return;
         }
 
@@ -375,6 +394,7 @@ export function createConnectionController(deps: ConnectionControllerDeps): Conn
             labelFromHost: opts.labelFromHost ?? false,
             reconnectHandlers,
             cancelUnreachable: null,
+            readyOnConnected: null,
         };
         live = l;
         setState({ kind: "connecting", machine });
@@ -390,6 +410,15 @@ export function createConnectionController(deps: ConnectionControllerDeps): Conn
                     if (!l.everOpened) {
                         l.everOpened = true;
                         void runGate(l);
+                    } else if (l.readyOnConnected !== null) {
+                        // A reopen fires onReconnect right after this, bumping gateRun; a
+                        // probe that answered doesn't. Decide once that has had its chance.
+                        const run = l.readyOnConnected;
+                        void Promise.resolve().then(() => {
+                            if (live !== l || l.gateRun !== run || l.readyOnConnected !== run)
+                                return;
+                            if (l.client.getStatus() === "connected") finishFirstLoad(l);
+                        });
                     }
                 } else if (status === "connecting" || status === "reconnecting") {
                     startUnreachableTimer(l);
@@ -404,14 +433,13 @@ export function createConnectionController(deps: ConnectionControllerDeps): Conn
         client.connect();
     }
 
-    async function signOut(machine: SavedMachine): Promise<void> {
-        if (machine.token === null) return;
+    /** Best-effort revocation of a token this device no longer keeps. True when confirmed. */
+    async function signOut(origin: string, token: string | null): Promise<boolean> {
+        if (token === null) return true;
         try {
-            await deps
-                .createClient({ origin: machine.origin, token: machine.token }, () => {})
-                .logout();
+            return await deps.createClient({ origin, token }, () => {}).logout();
         } catch {
-            // Best effort: the machine can still remove the device from its own Settings.
+            return false;
         }
     }
 
@@ -458,6 +486,8 @@ export function createConnectionController(deps: ConnectionControllerDeps): Conn
                 if (!(await ensureLoaded())) return { ok: false, message: READ_FAILED };
                 const result = await deps.exchange(origin, code);
                 if (myIntent !== intent) {
+                    // The code is spent; don't leave a session behind on the machine.
+                    if (result.ok) void signOut(origin, result.token);
                     return { ok: false, message: "Pairing was cancelled." };
                 }
                 if (!result.ok) return { ok: false, message: pairFailureMessage(result, origin) };
@@ -482,13 +512,19 @@ export function createConnectionController(deps: ConnectionControllerDeps): Conn
                         lastUsedId: before.lastUsedId,
                     };
                     notify();
+                    void signOut(origin, result.token);
                     return { ok: false, message: SAVE_FAILED };
                 }
-                if (myIntent !== intent) return { ok: false, message: "Pairing was cancelled." };
+                if (myIntent !== intent) {
+                    // Saved, but the owner moved on: keep the machine, don't switch to it.
+                    return { ok: false, message: "Pairing was cancelled." };
+                }
                 teardown();
                 startConnection(machine, { labelFromHost: !existing });
                 // The backend keeps a session per exchange: retire the replaced token too.
-                if (existing?.token && existing.token !== result.token) void signOut(existing);
+                if (existing?.token && existing.token !== result.token) {
+                    void signOut(origin, existing.token);
+                }
                 return { ok: true };
             })().finally(() => {
                 inflightPairs.delete(key);
@@ -518,11 +554,10 @@ export function createConnectionController(deps: ConnectionControllerDeps): Conn
 
         async remove(id) {
             intent += 1;
-            if (!(await ensureLoaded())) return false;
+            if (!(await ensureLoaded())) return "save-failed";
             const machine = findMachine(id);
-            if (!machine) return true;
+            if (!machine) return "removed";
             const shown = state.kind !== "no-machines" && state.machine.id === id;
-            const before = list;
 
             // Commit the removal and the fallback choice in one write before anything else
             // changes; while it runs the machine is already off the list, so it can't be chosen.
@@ -530,14 +565,16 @@ export function createConnectionController(deps: ConnectionControllerDeps): Conn
             const next = shown ? list.machines[0] : undefined;
             if (next) list = { ...list, lastUsedId: next.id };
             if (!(await persist())) {
+                // Put back only this machine; a later removal's write may already have
+                // committed without it, so write the list again.
                 if (!findMachine(id)) {
-                    list = { ...list, machines: before.machines, lastUsedId: before.lastUsedId };
-                    notify();
+                    list = { ...list, machines: [...list.machines, machine] };
+                    void persist();
                 }
-                return false;
+                return "save-failed";
             }
 
-            let signingOut: Promise<void>;
+            let signingOut: Promise<boolean>;
             const l = live;
             if (l && l.machine.id === id) {
                 live = null;
@@ -551,7 +588,7 @@ export function createConnectionController(deps: ConnectionControllerDeps): Conn
                 l.client.close();
                 deps.resetStores();
             } else {
-                signingOut = signOut(machine);
+                signingOut = signOut(machine.origin, machine.token);
             }
 
             // Reconcile with whatever is current now: an overlapping action may have changed
@@ -569,8 +606,8 @@ export function createConnectionController(deps: ConnectionControllerDeps): Conn
                     setState({ kind: "no-machines" });
                 }
             }
-            await signingOut.catch(() => {});
-            return true;
+            const confirmed = await signingOut.catch(() => false);
+            return confirmed ? "removed" : "removed-not-signed-out";
         },
 
         retry() {

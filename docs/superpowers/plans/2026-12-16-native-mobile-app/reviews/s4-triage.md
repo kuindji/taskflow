@@ -46,3 +46,12 @@ Base `a1bd709c`. Each finding was checked against the code before fixing.
 | 1 | P2 | Re-pairing a Mac with a live token leaves the old device session authorized | **Confirmed** (one backend session per exchange) | After the new token is saved, the replaced token is signed out (best effort). Test added |
 | 2 | P2 | Overlapping removals leave Home on a deleted machine with no client | **Confirmed** (intent check skipped the fallback) | After a committed removal, Home is reconciled: if nothing is live and the shown machine is gone, connect to `lastUsedId` or the first machine, else `no-machines`. Test added |
 | 3 | P2 | A socket dropping during the first load still publishes `connected` | **Confirmed** | The first load publishes `connected` only if the client is still connected; otherwise the next open reloads. Test added |
+
+## Round 6
+
+| # | Sev | Finding | Verdict | Fix |
+|---|---|---|---|---|
+| 1 | P2 | Overlapping removals: a later write commits an earlier removal whose own write failed | **Confirmed** (needs a failing Keychain during two removals) | A failed removal puts back only its machine and writes the list again, so memory and the next write agree. Test added |
+| 2 | P2 | A first load that ends during a long-wake probe never publishes `connected` (R5 fix regression) | **Confirmed** | The finished run waits for `connected`; a microtask later it completes unless a reopen started a new gate run. Test added |
+| 3 | P2 | Removing an unreachable Mac reports success although the token wasn't revoked | **Confirmed** | `MobileClient.logout()` now resolves whether the machine confirmed (2xx or 401); `remove()` returns `removed` / `removed-not-signed-out` / `save-failed`, and Machines tells the owner to remove the device in Mobile Access. Tests in mobile-core and the controller |
+| 4 | P3 | A cancelled pairing, or one whose save failed, leaves its new session on the machine | **Confirmed** | The returned token is signed out (best effort). Test added |
