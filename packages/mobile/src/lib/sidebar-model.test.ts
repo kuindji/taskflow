@@ -7,6 +7,7 @@ import {
     getSelectableProjects,
     PROJECT_WORKSPACE_PREFIX,
     sessionRowLabel,
+    tabAccessibilityLabel,
     workspaceAccessibilityLabel,
     type PillModel,
 } from "./sidebar-model";
@@ -537,5 +538,34 @@ describe("workspaceAccessibilityLabel", () => {
         expect(workspaceAccessibilityLabel(sections[0].workspace, "1 task")).toBe(
             "taskflow, 1 task",
         );
+    });
+});
+
+describe("tabAccessibilityLabel", () => {
+    test("includes status label and pending count when present", () => {
+        expect(
+            tabAccessibilityLabel({
+                sessionId: "s1",
+                type: "codex",
+                label: "Review",
+                mode: "sdk",
+                state: "live",
+                status: "attention",
+                pending: 2,
+                pendingKind: "approval",
+            }),
+        ).toBe("codex Review, needs approval, 2 pending");
+        expect(
+            tabAccessibilityLabel({
+                sessionId: "s2",
+                type: "shell",
+                label: "zsh",
+                mode: "cli",
+                state: "live",
+                status: "working",
+                pending: 0,
+                pendingKind: null,
+            }),
+        ).toBe("shell zsh, terminal");
     });
 });

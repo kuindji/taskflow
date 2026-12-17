@@ -1,7 +1,7 @@
 import type { ReactElement } from "react";
 import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 
-import type { PillModel } from "../lib/sidebar-model";
+import { tabAccessibilityLabel, type PillModel } from "../lib/sidebar-model";
 import { PendingCountBadge } from "../sidebar/AgentPill";
 import { StatusDot } from "../sidebar/StatusDot";
 import { useTheme } from "../theme/useTheme";
@@ -28,7 +28,7 @@ export function TabBar(props: {
                         <Pressable
                             key={pill.sessionId}
                             accessibilityRole="tab"
-                            accessibilityLabel={`${pill.type} ${pill.label}`}
+                            accessibilityLabel={tabAccessibilityLabel(pill)}
                             accessibilityState={{ selected }}
                             onPress={() => props.onSelectTab(pill.sessionId)}
                             style={[styles.tab, selected && { backgroundColor: theme.secondary }]}>

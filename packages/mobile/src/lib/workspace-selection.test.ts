@@ -3,6 +3,7 @@ import { describe, expect, test } from "bun:test";
 import type { ProjectSection, WorkspaceModel } from "./sidebar-model";
 import {
     activeTabFor,
+    defaultProjectIdForSelection,
     INITIAL_WORKSPACE_SELECTION,
     reduceSelection,
     type WorkspaceSelection,
@@ -210,5 +211,49 @@ describe("activeTabFor", () => {
 
         const empty = makeWorkspace("t3", []);
         expect(activeTabFor(INITIAL_WORKSPACE_SELECTION, empty)).toBeNull();
+    });
+});
+
+describe("defaultProjectIdForSelection", () => {
+    const sections: ProjectSection[] = [
+        {
+            projectId: "p1",
+            name: "proj1",
+            branch: null,
+            taskCount: 1,
+            aggregate: "idle",
+            workspace: makeWorkspace("project:p1"),
+            tasks: [makeWorkspace("t1")],
+        },
+        {
+            projectId: "p2",
+            name: "proj2",
+            branch: null,
+            taskCount: 1,
+            aggregate: "idle",
+            workspace: { ...makeWorkspace("project:p2"), projectId: "p2" },
+            tasks: [{ ...makeWorkspace("t2"), projectId: "p2" }],
+        },
+    ];
+
+    test("ignores a folded-away task in compact mode, keeps project workspace and split selection", () => {
+        const expandedAndFolded: WorkspaceSelection = {
+            ...INITIAL_WORKSPACE_SELECTION,
+            expandedId: "t1",
+            selectedId: "t2",
+            foldedProjects: ["p1", "p2"],
+        };
+        // Compact: t1 is inside folded p1, so it is hidden -> undefined.
+        expect(defaultProjectIdForSelection(sections, expandedAndFolded, false)).toBeUndefined();
+        // Split: t2 is visible in the right pane even when p2 is folded in the sidebar -> p2.
+        expect(defaultProjectIdForSelection(sections, expandedAndFolded, true)).toBe("p2");
+
+        // Compact: project workspace itself stays visible when its task list is folded -> p1.
+        const projectExpanded: WorkspaceSelection = {
+            ...INITIAL_WORKSPACE_SELECTION,
+            expandedId: "project:p1",
+            foldedProjects: ["p1"],
+        };
+        expect(defaultProjectIdForSelection(sections, projectExpanded, false)).toBe("p1");
     });
 });

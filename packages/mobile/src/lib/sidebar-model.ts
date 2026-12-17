@@ -285,3 +285,10 @@ export function workspaceAccessibilityLabel(workspace: WorkspaceModel, extra?: s
     }
     return parts.join(", ");
 }
+
+/** Accessible label for an iPad workspace tab, including attention status and pending count. */
+export function tabAccessibilityLabel(pill: PillModel): string {
+    const parts = [`${pill.type} ${pill.label}`, sessionRowLabel(pill).text];
+    if (pill.pending > 0) parts.push(`${pill.pending} pending`);
+    return parts.join(", ");
+}

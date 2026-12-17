@@ -44,6 +44,7 @@ export function SidebarScreen(props: {
     selection: WorkspaceSelection;
     mode: "compact" | "split";
     revealRequest?: { workspaceId: string; seq: number } | null;
+    onRevealHandled?: (seq: number) => void;
     onMachines: () => void;
     onNewTask: () => void;
     onArchived: () => void;
@@ -145,15 +146,17 @@ export function SidebarScreen(props: {
     }, [props.sections, props.selection, props.mode, initialLoaded, loading, loadError]);
 
     const revealRequest = props.revealRequest;
+    const onRevealHandled = props.onRevealHandled;
     useEffect(() => {
         if (!revealRequest || lastRevealSeqRef.current === revealRequest.seq) return;
         const index = rows.findIndex((row) => row.key === revealRequest.workspaceId);
         if (index === -1) return;
         lastRevealSeqRef.current = revealRequest.seq;
+        onRevealHandled?.(revealRequest.seq);
         void listRef.current
             ?.scrollToIndex({ index, animated: true, viewPosition: 0.2 })
             ?.catch(() => {});
-    }, [revealRequest, rows]);
+    }, [revealRequest, onRevealHandled, rows]);
 
     const isUnreachable = state.kind === "unreachable";
     const isReconnecting =

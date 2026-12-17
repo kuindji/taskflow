@@ -22,6 +22,7 @@ import {
 } from "../lib/sidebar-model";
 import {
     activeTabFor,
+    defaultProjectIdForSelection,
     INITIAL_WORKSPACE_SELECTION,
     reduceSelection,
 } from "../lib/workspace-selection";
@@ -64,7 +65,7 @@ export function HomeSplit(props: {
     const theme = useTheme();
     const { width } = useWindowDimensions();
     const regular = isRegularWidth(width);
-    const { refreshArchived } = useConnection();
+    const { refreshArchived, setTaskWorkspaceOpen } = useConnection();
 
     const projects = useMobileStore((s) => s.projects);
     const tasks = useMobileStore((s) => s.tasks);
@@ -103,6 +104,11 @@ export function HomeSplit(props: {
     );
     const prevRegularRef = useRef(regular);
     const sectionsRef = useRef(sections);
+    const selectedIdRef = useRef(selection.selectedId);
+
+    useEffect(() => {
+        selectedIdRef.current = selection.selectedId;
+    }, [selection.selectedId]);
 
     useEffect(() => {
         sectionsRef.current = sections;
@@ -117,17 +123,34 @@ export function HomeSplit(props: {
             to: regular ? "split" : "compact",
             sections: sectionsRef.current,
         });
+        if (!regular && selectedIdRef.current) {
+            const targetId = selectedIdRef.current;
+            setRevealRequest((prev) => ({ workspaceId: targetId, seq: (prev?.seq ?? 0) + 1 }));
+        }
     }, [regular]);
-
-    const activeWorkspaceEntry = useMemo(
-        () => findWorkspace(sections, regular ? selection.selectedId : selection.expandedId),
-        [sections, regular, selection.selectedId, selection.expandedId],
-    );
 
     const selectedEntry = useMemo(
         () => (regular ? findWorkspace(sections, selection.selectedId) : null),
         [regular, sections, selection.selectedId],
     );
+
+    const defaultProjectId = useMemo(
+        () => defaultProjectIdForSelection(sections, selection, regular),
+        [sections, selection, regular],
+    );
+
+    const taskWorkspaceOpen = useMemo(() => {
+        const activeId = regular ? selection.selectedId : selection.expandedId;
+        const entry = findWorkspace(sections, activeId);
+        if (!entry || entry.workspace.kind !== "task") return false;
+        if (!regular && selection.foldedProjects.includes(entry.workspace.projectId)) return false;
+        return true;
+    }, [sections, selection, regular]);
+
+    useEffect(() => {
+        setTaskWorkspaceOpen(taskWorkspaceOpen);
+        return () => setTaskWorkspaceOpen(false);
+    }, [taskWorkspaceOpen, setTaskWorkspaceOpen]);
 
     const activeSessionId = useMemo(
         () => (selectedEntry ? activeTabFor(selection, selectedEntry.workspace) : null),
@@ -207,6 +230,10 @@ export function HomeSplit(props: {
         [regular, refreshArchived, props],
     );
 
+    const handleRevealHandled = useCallback((seq: number) => {
+        setRevealRequest((prev) => (prev?.seq === seq ? null : prev));
+    }, []);
+
     const sidebar = (
         <SidebarScreen
             machine={props.machine}
@@ -214,6 +241,7 @@ export function HomeSplit(props: {
             selection={selection}
             mode={regular ? "split" : "compact"}
             revealRequest={revealRequest}
+            onRevealHandled={handleRevealHandled}
             onMachines={props.onMachines}
             onNewTask={() => setNewTaskOpen(true)}
             onArchived={props.onArchived}
@@ -228,11 +256,14 @@ export function HomeSplit(props: {
         <SafeAreaView
             edges={["top", "left", "right"]}
             style={[styles.root, { backgroundColor: theme.background }]}>
-            {regular ? (
-                <View style={styles.split}>
-                    <View style={[styles.side, { borderRightColor: theme.hairline }]}>
-                        {sidebar}
-                    </View>
+            <View style={regular ? styles.split : styles.root}>
+                <View
+                    style={
+                        regular ? [styles.side, { borderRightColor: theme.hairline }] : styles.root
+                    }>
+                    {sidebar}
+                </View>
+                {regular ? (
                     <View style={styles.main}>
                         <WorkspacePane
                             workspace={selectedEntry?.workspace ?? null}
@@ -252,14 +283,12 @@ export function HomeSplit(props: {
                             }}
                         />
                     </View>
-                </View>
-            ) : (
-                sidebar
-            )}
+                ) : null}
+            </View>
 
             <NewTaskSheet
                 open={newTaskOpen}
-                defaultProjectId={activeWorkspaceEntry?.workspace.projectId}
+                defaultProjectId={defaultProjectId}
                 onClose={() => setNewTaskOpen(false)}
                 onOpened={handleTaskOpened}
             />

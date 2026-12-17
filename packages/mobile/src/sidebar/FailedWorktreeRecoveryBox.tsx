@@ -21,6 +21,7 @@ export function FailedWorktreeRecoveryBox(props: {
     const upsertTask = useMobileStore((s) => s.upsertTask);
     const loadArchivedTasks = useMobileStore((s) => s.loadArchivedTasks);
     const [busy, setBusy] = useState(false);
+    const [needsArchiveRetry, setNeedsArchiveRetry] = useState(false);
     const [actionError, setActionError] = useState<string | null>(null);
     const mountedRef = useRef(true);
 
@@ -36,12 +37,23 @@ export function FailedWorktreeRecoveryBox(props: {
         setBusy(true);
         setActionError(null);
         try {
-            const updated = await transport.sendRequest<Task>(MSG.TASK_DISABLE_FAILED_WORKTREE, {
-                taskId: props.recovery.rootTaskId,
-            });
-            upsertTask(updated);
+            if (!needsArchiveRetry) {
+                const updated = await transport.sendRequest<Task>(
+                    MSG.TASK_DISABLE_FAILED_WORKTREE,
+                    { taskId: props.recovery.rootTaskId },
+                );
+                upsertTask(updated);
+            }
             // Archived subtask records are rewritten on disk without a broadcast; reload archived tasks.
-            await loadArchivedTasks(transport);
+            const archivedOk = await loadArchivedTasks(transport);
+            if (!archivedOk && mountedRef.current) {
+                setNeedsArchiveRetry(true);
+                setActionError(
+                    "Switched to the main checkout, but couldn't refresh archived tasks.",
+                );
+            } else if (mountedRef.current) {
+                setNeedsArchiveRetry(false);
+            }
         } catch (err) {
             if (mountedRef.current) {
                 setActionError(
@@ -54,6 +66,14 @@ export function FailedWorktreeRecoveryBox(props: {
             if (mountedRef.current) setBusy(false);
         }
     };
+
+    const buttonLabel = busy
+        ? needsArchiveRetry
+            ? "Refreshing…"
+            : "Switching…"
+        : needsArchiveRetry
+          ? "Refresh archived tasks"
+          : "Use the main checkout";
 
     return (
         <View
@@ -70,7 +90,7 @@ export function FailedWorktreeRecoveryBox(props: {
                 </Text>
             ) : null}
             <Button
-                label={busy ? "Switching…" : "Use the main checkout"}
+                label={buttonLabel}
                 disabled={busy || !transport}
                 onPress={() => void handleRecover()}
                 style={styles.button}

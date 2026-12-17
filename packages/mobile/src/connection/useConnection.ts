@@ -12,8 +12,10 @@ export interface ConnectionContextValue {
     backendId: string | null;
     /** The gated transport of the live connection; features never get the raw client. */
     transport: SdkTransport | null;
-    /** Loads archived tasks now; Section 5 calls it whenever a task workspace opens. */
+    /** Loads archived tasks now; called whenever a task workspace opens. */
     refreshArchived: () => void;
+    /** Tracks whether a task workspace is open so reconnects reload archived tasks only then. */
+    setTaskWorkspaceOpen: (open: boolean) => void;
     /** Bumped on every machine switch, remove or revoke: key the navigator on it. */
     resetKey: number;
 }

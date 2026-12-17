@@ -47,6 +47,7 @@ export interface AppConnection {
     getSnapshot(): AppConnectionSnapshot;
     subscribe(listener: () => void): () => void;
     refreshArchived(): void;
+    setTaskWorkspaceOpen(open: boolean): void;
 }
 
 function schedule(run: () => void, delayMs: number): () => void {
@@ -205,8 +206,10 @@ export function createAppConnection(): AppConnection {
             };
         },
         refreshArchived() {
-            archiveWanted = true;
             void archiveLoader.refresh();
+        },
+        setTaskWorkspaceOpen(open) {
+            archiveWanted = open;
         },
     };
 }

@@ -163,3 +163,26 @@ export function activeTabFor(state: WorkspaceSelection, workspace: WorkspaceMode
     if (attention) return attention.sessionId;
     return workspace.pills[0]?.sessionId ?? null;
 }
+
+/**
+ * Default project for New Task based on the currently visible workspace.
+ * In compact mode, an expanded task whose project was folded is hidden and not used as a default.
+ */
+export function defaultProjectIdForSelection(
+    sections: readonly ProjectSection[],
+    selection: WorkspaceSelection,
+    regular: boolean,
+): string | undefined {
+    const activeId = regular ? selection.selectedId : selection.expandedId;
+    if (!activeId) return undefined;
+    for (const section of sections) {
+        if (section.workspace.id === activeId) return section.projectId;
+        if (section.tasks.some((task) => task.id === activeId)) {
+            if (!regular && selection.foldedProjects.includes(section.projectId)) {
+                return undefined;
+            }
+            return section.projectId;
+        }
+    }
+    return undefined;
+}
