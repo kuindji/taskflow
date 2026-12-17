@@ -4,6 +4,20 @@ function findTheme(id: string, records: readonly ThemeRecord[]): ThemeRecord | u
     return bundledThemes.find((t) => t.id === id) ?? records.find((t) => t.id === id);
 }
 
+/**
+ * Whether a settings change must fetch THEMES_LIST again: the selected id is unknown here, or
+ * a newly selected imported id (the desktop can reuse a deleted import's id for a new import).
+ */
+export function themeSelectionNeedsFetch(
+    previousId: string | undefined,
+    themeId: string | undefined,
+    records: readonly ThemeRecord[],
+): boolean {
+    if (themeId === undefined) return false;
+    if (needsThemeRefetch(themeId, records)) return true;
+    return themeId !== previousId && !bundledThemes.some((t) => t.id === themeId);
+}
+
 /** The machine's selected theme: bundled, or one of its imported `records`; else the default. */
 export function pickThemeRecord(
     themeId: string | undefined,

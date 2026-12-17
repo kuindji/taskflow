@@ -6,13 +6,14 @@ import {
     NavigationContainer,
     type Theme,
 } from "@react-navigation/native";
-import { lazy, Suspense, useEffect, useMemo, useRef, type ReactElement } from "react";
+import { lazy, Suspense, useEffect, useMemo, type ReactElement } from "react";
 import { Linking } from "react-native";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 
 import { ConnectionProvider } from "./connection/ConnectionProvider";
 import { useConnection } from "./connection/useConnection";
 import { RootNavigator } from "./navigation/RootNavigator";
+import { pendingPairLink } from "./navigation/pending-pair-link";
 import type { RootStackParamList } from "./navigation/types";
 import { ThemeProvider } from "./theme/ThemeProvider";
 import { mobileThemeById } from "./theme/theme";
@@ -29,23 +30,22 @@ const navigationRef = createNavigationContainerRef<RootStackParamList>();
 
 /** Routes `taskflow://pair?...` to the Pair screen, filled in; it pairs only after a tap. */
 function usePairingLinks(): { onReady: () => void } {
-    const pending = useRef<{ origin: string; code: string } | null>(null);
     useEffect(() => {
         const open = (url: string | null | undefined) => {
             if (!url) return;
             const target = parsePairingLink(url, { allowLoopbackHttp: __DEV__ });
             if (!target) return;
+            pendingPairLink.set(target);
             if (navigationRef.isReady()) navigationRef.navigate("Pair", target);
-            else pending.current = target;
         };
         void Linking.getInitialURL().then(open, () => {});
         const sub = Linking.addEventListener("url", (event) => open(event.url));
         return () => sub.remove();
     }, []);
     return {
+        // Also after a reset remounts the navigator: an unconfirmed link comes back.
         onReady: () => {
-            const target = pending.current;
-            pending.current = null;
+            const target = pendingPairLink.get();
             if (target) navigationRef.navigate("Pair", target);
         },
     };

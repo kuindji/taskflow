@@ -23,7 +23,7 @@ import {
     type ConnectionScope,
 } from "../lib/connection-controller";
 import type { MachineList } from "../lib/machines";
-import { needsThemeRefetch } from "../lib/theme-pick";
+import { themeSelectionNeedsFetch } from "../lib/theme-pick";
 import { deviceName } from "../native/device-name";
 import { createAppLifecycleSource } from "../native/lifecycle";
 import { loadLastMachineId, saveLastMachineId } from "../native/preferences";
@@ -112,9 +112,10 @@ export function createAppConnection(): AppConnection {
     };
 
     const onSettingsUpdated = (scope: ConnectionScope) => {
+        const previousId = snapshot.themeId;
         takeThemeId();
         const themeId = selectedThemeId();
-        if (!needsThemeRefetch(themeId, snapshot.themeRecords)) return;
+        if (!themeSelectionNeedsFetch(previousId, themeId, snapshot.themeRecords)) return;
         // Just imported and selected on the desktop: apply the reply only if this machine is
         // still current and the selection held.
         scope.transport.sendRequest<ThemeListResponse>(MSG.THEMES_LIST, {}).then(

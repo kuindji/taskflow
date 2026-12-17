@@ -106,6 +106,8 @@ export interface ConnectionControllerDeps {
 const CODE_FAILED = "That code didn't work. Codes last 5 minutes and work once.";
 const TOO_MANY = "Too many tries. Wait a minute and try again.";
 const NOT_READY = "not ready";
+const SAVE_FAILED =
+    "Paired, but this device couldn't save it. Unlock it, then get a new code and pair again.";
 
 /** `https://studio.tail1234.ts.net` → `studio`; anything else keeps `host[:port]`. */
 export function machineLabelFromOrigin(origin: string): string {
@@ -162,16 +164,21 @@ export function createConnectionController(deps: ConnectionControllerDeps): Conn
         notify();
     }
 
-    /** Writes go through one serial queue, in call order. */
-    function persist(): Promise<void> {
+    /** Writes go through one serial queue, in call order. Resolves false if this write failed. */
+    function persist(): Promise<boolean> {
         const snapshot = list;
-        saveQueue = saveQueue
+        const write = saveQueue
             .then(() => deps.save(snapshot))
-            .catch((err: unknown) => {
-                console.warn("[taskflow] couldn't save machines", err);
-            });
+            .then(
+                () => true,
+                (err: unknown) => {
+                    console.warn("[taskflow] couldn't save machines", err);
+                    return false;
+                },
+            );
+        saveQueue = write.then(() => {});
         notify();
-        return saveQueue;
+        return write;
     }
 
     /** Loads the stored list once; every action that edits the list waits for it. */
@@ -426,6 +433,7 @@ export function createConnectionController(deps: ConnectionControllerDeps): Conn
                 if (!result.ok) return { ok: false, message: pairFailureMessage(result, origin) };
 
                 const existing = list.machines.find((m) => m.origin === origin);
+                const before = list;
                 list = upsertMachine(list, {
                     label: existing?.label ?? machineLabelFromOrigin(origin),
                     origin,
@@ -435,7 +443,18 @@ export function createConnectionController(deps: ConnectionControllerDeps): Conn
                 const machine = list.machines.find((m) => m.origin === origin);
                 if (!machine) return { ok: false, message: CODE_FAILED };
                 list = { ...list, lastUsedId: machine.id };
-                void persist();
+                // The code is spent: report a lost token now rather than on the next launch.
+                if (!(await persist())) {
+                    list = {
+                        machines: existing
+                            ? list.machines.map((m) => (m.id === existing.id ? existing : m))
+                            : list.machines.filter((m) => m.id !== machine.id),
+                        lastUsedId: before.lastUsedId,
+                    };
+                    notify();
+                    return { ok: false, message: SAVE_FAILED };
+                }
+                if (myIntent !== intent) return { ok: false, message: "Pairing was cancelled." };
                 teardown();
                 startConnection(machine, { labelFromHost: !existing });
                 return { ok: true };
@@ -480,9 +499,12 @@ export function createConnectionController(deps: ConnectionControllerDeps): Conn
                 stopUnreachableTimer(l);
                 for (const off of l.unsubscribe) off();
                 l.detach();
-                await l.client.logout();
+                // logout() disconnects at once; reset before awaiting it, so a machine the
+                // owner switches to during a slow sign-out keeps its stores.
+                const signingOut = l.client.logout();
                 l.client.close();
                 deps.resetStores();
+                await signingOut;
             } else {
                 await signOut(machine);
             }

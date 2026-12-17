@@ -610,6 +610,20 @@ describe("connection controller: pair", () => {
         expect(h.stored.at(-1)?.machines[0]?.label).toBe("Studio Mac");
     });
 
+    test("a failed Keychain write reports failure and doesn't connect", async () => {
+        const h = harness({ machines: [], lastUsedId: null });
+        h.deps.exchange = async () => ok("tok");
+        h.deps.save = () => Promise.reject(new Error("locked"));
+        const c = createConnectionController(h.deps);
+        await c.init();
+        const result = await c.pair(A, "AB12CD34");
+        expect(result.ok).toBe(false);
+        expect(result.ok ? "" : result.message).toContain("couldn't save");
+        expect(h.clients).toHaveLength(0);
+        expect(c.getMachines()).toEqual([]);
+        expect(c.getState().kind).toBe("no-machines");
+    });
+
     test("the same QR twice while the exchange is pending → one exchange, both ok", async () => {
         const h = harness({ machines: [], lastUsedId: null });
         const gate = deferred<PairExchangeResult>();
@@ -680,6 +694,35 @@ describe("connection controller: pair", () => {
 });
 
 describe("connection controller: remove", () => {
+    test("switching while a slow logout is pending: the old removal doesn't reset the new machine", async () => {
+        const h = harness({
+            machines: [
+                machine("a", A),
+                machine("b", B),
+                machine("c", "https://gamma.tail1234.ts.net"),
+            ],
+            lastUsedId: "a",
+        });
+        const c = createConnectionController(h.deps);
+        await c.init();
+        const slow = deferred<undefined>();
+        const first = h.clients[0];
+        if (!first) throw new Error("no client");
+        first.logout = async () => {
+            h.log.push("logout-start");
+            await slow.promise;
+        };
+        const removing = c.remove("a");
+        await flush();
+        await c.switchTo("c");
+        h.log.length = 0;
+        slow.resolve(undefined);
+        await removing;
+        expect(h.log.includes("reset")).toBe(false);
+        expect(c.getState()).toMatchObject({ machine: { id: "c" } });
+        expect(c.getMachines().map((m) => m.id)).toEqual(["b", "c"]);
+    });
+
     test("removing the connected machine: logout, reset, then the next machine", async () => {
         const h = harness(two);
         const c = createConnectionController(h.deps);

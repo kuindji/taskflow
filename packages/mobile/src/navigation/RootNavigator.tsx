@@ -7,6 +7,7 @@ import { PairScreen } from "../connection/PairScreen";
 import { RevokedScreen } from "../connection/RevokedScreen";
 import { useConnection } from "../connection/useConnection";
 import { HomeScreen } from "../screens/HomeScreen";
+import { pendingPairLink } from "./pending-pair-link";
 import type { RootScreenProps, RootStackParamList } from "./types";
 
 const Stack = createNativeStackNavigator<RootStackParamList>();
@@ -16,7 +17,7 @@ function HomeRoute({ navigation }: RootScreenProps<"Home">): ReactElement {
     const openMachines = () => navigation.navigate("Machines");
     switch (state.kind) {
         case "no-machines":
-            return <PairScreen onPaired={() => {}} />;
+            return <PairScreen onPaired={pendingPairLink.clear} />;
         case "revoked":
             return (
                 <RevokedScreen
@@ -52,11 +53,21 @@ function MachinesRoute({ navigation }: RootScreenProps<"Machines">): ReactElemen
 }
 
 function PairRoute({ navigation, route }: RootScreenProps<"Pair">): ReactElement {
+    const params = route.params;
+    const done = () => {
+        pendingPairLink.clear();
+        navigation.popToTop();
+    };
+    // A new link while this route shows updates its params; the key gives it a fresh form.
     return (
         <PairScreen
-            initial={route.params}
-            onBack={() => navigation.goBack()}
-            onPaired={() => navigation.popToTop()}
+            key={`${params?.origin ?? ""}|${params?.code ?? ""}|${params?.manual ? "m" : ""}`}
+            initial={params}
+            onBack={() => {
+                pendingPairLink.clear();
+                navigation.goBack();
+            }}
+            onPaired={done}
         />
     );
 }
