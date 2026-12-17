@@ -1,0 +1,512 @@
+import {
+    checkMobileProtocol,
+    mobileBackendId,
+    type MobileClient,
+    type MobileTarget,
+    type PairExchangeResult,
+} from "@taskflow/mobile-core";
+import type { SdkTransport } from "@taskflow/session-ui/core";
+import { MOBILE_PROTOCOL_VERSION, normalizePairCode, type SystemInfo } from "@taskflow/shared";
+import {
+    markRevoked,
+    removeMachine,
+    renameMachine,
+    upsertMachine,
+    type MachineList,
+    type SavedMachine,
+} from "./machines";
+
+/** "reconnecting" (or a first "connecting") this long becomes "unreachable". */
+export const UNREACHABLE_AFTER_MS = 8_000;
+
+/** The parts of `MobileClient` the controller uses, so tests can pass a fake. */
+export type ConnectionClient = Pick<
+    MobileClient,
+    | "connect"
+    | "close"
+    | "retry"
+    | "getStatus"
+    | "onStatusChange"
+    | "sendRequest"
+    | "subscribeEvents"
+    | "onReconnect"
+    | "logout"
+>;
+
+export type ConnectionState =
+    | { kind: "no-machines" }
+    | { kind: "connecting"; machine: SavedMachine }
+    | {
+          kind: "connected";
+          machine: SavedMachine;
+          client: ConnectionClient;
+          updateSuggested: boolean;
+      }
+    /** Also when the very first connect hangs. */
+    | { kind: "unreachable"; machine: SavedMachine; client: ConnectionClient }
+    | { kind: "revoked"; machine: SavedMachine }
+    | {
+          kind: "incompatible";
+          machine: SavedMachine;
+          verdict: "app-outdated" | "backend-outdated";
+      };
+
+export type PairResult = { ok: true } | { ok: false; message: string };
+
+export interface ConnectionController {
+    getState(): ConnectionState;
+    getMachines(): SavedMachine[];
+    /** Called on every state change and every change to the machine list. */
+    subscribe(listener: (s: ConnectionState) => void): () => void;
+    /** Loads the list and connects to `lastUsedId` (or the first machine). */
+    init(): Promise<void>;
+    /**
+     * A second call with the same normalised origin and code while one is in flight returns
+     * the same promise: the camera reports one QR many times, and the backend spends the code
+     * on the first exchange.
+     */
+    pair(origin: string, code: string): Promise<PairResult>;
+    switchTo(id: string): Promise<void>;
+    /** Signs out first when it is the connected machine. */
+    remove(id: string): Promise<void>;
+    /** Redials within the same client: stores, drafts and routes stay. */
+    retry(): void;
+    /** Closes the live client without touching the stores (provider unmount). */
+    dispose(): void;
+}
+
+export interface ConnectionScope {
+    machine: SavedMachine;
+    client: ConnectionClient;
+    /** False the moment a switch, remove or revoke begins (before close()). */
+    isCurrent: () => boolean;
+    /** `mobileBackendId("<machine id>:<generation>")`: A → B → A gets a fresh session-store key. */
+    backendId: string;
+    /** The gated transport every feature uses; never the raw client. */
+    transport: SdkTransport;
+}
+
+export interface ConnectionControllerDeps {
+    load: () => Promise<MachineList>;
+    save: (list: MachineList) => Promise<void>;
+    createClient: (target: MobileTarget, onUnauthorized: () => void) => ConnectionClient;
+    exchange: (origin: string, code: string) => Promise<PairExchangeResult>;
+    /** Runs before `client.connect()`: event and reconnect wiring. Returns detach. */
+    attach: (scope: ConnectionScope) => () => void;
+    /** `SYSTEM_INFO` only: nothing else is sent before the protocol check. */
+    handshake: (scope: ConnectionScope) => Promise<SystemInfo>;
+    /** Stores and theme, after the check passes; again on every reconnect. */
+    loadData: (scope: ConnectionScope) => Promise<void>;
+    /** Machine stores, session-store backend, alerts, selection, open sheets and routes. */
+    resetStores: () => void;
+    now: () => number;
+    schedule: (run: () => void, delayMs: number) => () => void;
+}
+
+const CODE_FAILED = "That code didn't work. Codes last 5 minutes and work once.";
+const TOO_MANY = "Too many tries. Wait a minute and try again.";
+const NOT_READY = "not ready";
+
+/** `https://studio.tail1234.ts.net` → `studio`; anything else keeps `host[:port]`. */
+export function machineLabelFromOrigin(origin: string): string {
+    const authority = origin.replace(/^[a-z][a-z0-9+.-]*:\/\//i, "").replace(/\/+$/, "");
+    if (/\.ts\.net$/i.test(authority)) return authority.split(".")[0] ?? authority;
+    return authority;
+}
+
+function pairFailureMessage(result: Extract<PairExchangeResult, { ok: false }>, origin: string) {
+    if (result.status === 429) return TOO_MANY;
+    if (result.status === 0) {
+        return `Can't reach ${machineLabelFromOrigin(origin)}. Check that Tailscale is connected and that the machine is awake.`;
+    }
+    if (result.status >= 300 && result.status < 500) return CODE_FAILED;
+    return result.error;
+}
+
+interface LiveConnection {
+    generation: number;
+    machine: SavedMachine;
+    client: ConnectionClient;
+    scope: ConnectionScope;
+    detach: () => void;
+    unsubscribe: Array<() => void>;
+    gateOpen: boolean;
+    gateRun: number;
+    everOpened: boolean;
+    loaded: boolean;
+    updateSuggested: boolean;
+    /** A new pairing: take the label from `SYSTEM_INFO.hostname` on the first handshake. */
+    labelFromHost: boolean;
+    reconnectHandlers: Set<() => void>;
+    cancelUnreachable: (() => void) | null;
+}
+
+export function createConnectionController(deps: ConnectionControllerDeps): ConnectionController {
+    let list: MachineList = { machines: [], lastUsedId: null };
+    let state: ConnectionState = { kind: "no-machines" };
+    let live: LiveConnection | null = null;
+    let generation = 0;
+    /** Bumped by pair, switch and remove, so an older intent's late result is dropped. */
+    let intent = 0;
+    let saveQueue: Promise<void> = Promise.resolve();
+    const inflightPairs = new Map<string, Promise<PairResult>>();
+    const listeners = new Set<(s: ConnectionState) => void>();
+
+    function notify(): void {
+        for (const listener of listeners) listener(state);
+    }
+
+    function setState(next: ConnectionState): void {
+        state = next;
+        notify();
+    }
+
+    /** Writes go through one serial queue, in call order. */
+    function persist(): Promise<void> {
+        const snapshot = list;
+        saveQueue = saveQueue
+            .then(() => deps.save(snapshot))
+            .catch((err: unknown) => {
+                console.warn("[taskflow] couldn't save machines", err);
+            });
+        notify();
+        return saveQueue;
+    }
+
+    function findMachine(id: string): SavedMachine | undefined {
+        return list.machines.find((m) => m.id === id);
+    }
+
+    function connectedState(l: LiveConnection): ConnectionState {
+        return {
+            kind: "connected",
+            machine: l.machine,
+            client: l.client,
+            updateSuggested: l.updateSuggested,
+        };
+    }
+
+    function stopUnreachableTimer(l: LiveConnection): void {
+        l.cancelUnreachable?.();
+        l.cancelUnreachable = null;
+    }
+
+    function startUnreachableTimer(l: LiveConnection): void {
+        if (l.cancelUnreachable) return;
+        l.cancelUnreachable = deps.schedule(() => {
+            l.cancelUnreachable = null;
+            if (live !== l || l.client.getStatus() === "connected") return;
+            setState({ kind: "unreachable", machine: l.machine, client: l.client });
+        }, UNREACHABLE_AFTER_MS);
+    }
+
+    /** Bump the generation, detach, close, then reset the stores, in that order. */
+    function teardown(): void {
+        const l = live;
+        if (!l) return;
+        live = null;
+        generation += 1;
+        stopUnreachableTimer(l);
+        for (const off of l.unsubscribe) off();
+        l.detach();
+        l.client.close();
+        deps.resetStores();
+    }
+
+    async function runGate(l: LiveConnection): Promise<void> {
+        const run = ++l.gateRun;
+        l.gateOpen = false;
+        const stale = () => live !== l || run !== l.gateRun;
+        let info: SystemInfo;
+        try {
+            info = await deps.handshake(l.scope);
+        } catch {
+            // The socket dropped mid-handshake; the next open runs the gate again.
+            return;
+        }
+        if (stale()) return;
+
+        const verdict = checkMobileProtocol(info, MOBILE_PROTOCOL_VERSION);
+        if (verdict === "app-outdated" || verdict === "backend-outdated") {
+            const machine = l.machine;
+            teardown();
+            setState({ kind: "incompatible", machine, verdict });
+            return;
+        }
+
+        l.gateOpen = true;
+        l.updateSuggested = verdict === "update-suggested";
+        if (l.labelFromHost) {
+            l.labelFromHost = false;
+            const hostname = info.hostname?.trim();
+            if (hostname) {
+                list = renameMachine(list, l.machine.id, hostname);
+                l.machine = findMachine(l.machine.id) ?? l.machine;
+                l.scope.machine = l.machine;
+                void persist();
+            }
+        }
+
+        if (!l.loaded) {
+            try {
+                await deps.loadData(l.scope);
+            } catch (err) {
+                console.warn("[taskflow] loading the machine's data failed", err);
+            }
+            if (stale()) return;
+            l.loaded = true;
+            setState(connectedState(l));
+            return;
+        }
+
+        setState(connectedState(l));
+        for (const handler of [...l.reconnectHandlers]) handler();
+        void deps.loadData(l.scope).catch((err: unknown) => {
+            console.warn("[taskflow] reloading the machine's data failed", err);
+        });
+    }
+
+    function onUnauthorized(gen: number): void {
+        const l = live;
+        if (!l || l.generation !== gen) return;
+        const machine = l.machine;
+        teardown();
+        list = markRevoked(list, machine.id);
+        void persist();
+        setState({ kind: "revoked", machine: { ...machine, token: null } });
+    }
+
+    function startConnection(machine: SavedMachine, opts: { labelFromHost?: boolean } = {}): void {
+        if (machine.token === null) {
+            setState({ kind: "revoked", machine });
+            return;
+        }
+        const gen = ++generation;
+        const client = deps.createClient({ origin: machine.origin, token: machine.token }, () =>
+            onUnauthorized(gen),
+        );
+        const reconnectHandlers = new Set<() => void>();
+        const isCurrent = () => generation === gen && live?.generation === gen;
+        const transport: SdkTransport = {
+            sendRequest<TRes>(type: string, payload: unknown): Promise<TRes> {
+                if (!isCurrent() || !l.gateOpen) return Promise.reject(new Error(NOT_READY));
+                return client.sendRequest<TRes>(type, payload);
+            },
+            subscribeEvents(handler) {
+                return client.subscribeEvents((event) => {
+                    if (isCurrent()) handler(event);
+                });
+            },
+            onReconnect(handler) {
+                reconnectHandlers.add(handler);
+                return () => {
+                    reconnectHandlers.delete(handler);
+                };
+            },
+        };
+        const scope: ConnectionScope = {
+            machine,
+            client,
+            isCurrent,
+            backendId: mobileBackendId(`${machine.id}:${gen}`),
+            transport,
+        };
+        const l: LiveConnection = {
+            generation: gen,
+            machine,
+            client,
+            scope,
+            detach: () => {},
+            unsubscribe: [],
+            gateOpen: false,
+            gateRun: 0,
+            everOpened: false,
+            loaded: false,
+            updateSuggested: false,
+            labelFromHost: opts.labelFromHost ?? false,
+            reconnectHandlers,
+            cancelUnreachable: null,
+        };
+        live = l;
+        setState({ kind: "connecting", machine });
+
+        l.detach = deps.attach(scope);
+        if (live !== l) return; // attach tore it down (it shouldn't, but stay safe)
+        l.unsubscribe.push(
+            client.onStatusChange((status) => {
+                if (live !== l) return;
+                if (status === "connected") {
+                    stopUnreachableTimer(l);
+                    if (!l.everOpened) {
+                        l.everOpened = true;
+                        void runGate(l);
+                    } else if (l.gateOpen && l.loaded && state.kind === "unreachable") {
+                        setState(connectedState(l));
+                    }
+                } else if (status === "connecting" || status === "reconnecting") {
+                    startUnreachableTimer(l);
+                }
+            }),
+            client.onReconnect(() => {
+                if (live !== l) return;
+                void runGate(l);
+            }),
+        );
+        startUnreachableTimer(l);
+        client.connect();
+    }
+
+    async function signOut(machine: SavedMachine): Promise<void> {
+        if (machine.token === null) return;
+        try {
+            await deps
+                .createClient({ origin: machine.origin, token: machine.token }, () => {})
+                .logout();
+        } catch {
+            // Best effort: the machine can still remove the device from its own Settings.
+        }
+    }
+
+    return {
+        getState: () => state,
+        getMachines: () => list.machines,
+
+        subscribe(listener) {
+            listeners.add(listener);
+            return () => {
+                listeners.delete(listener);
+            };
+        },
+
+        async init() {
+            const loaded = await deps.load();
+            // A pairing that finished while the list loaded wins.
+            if (live || state.kind !== "no-machines") return;
+            list = loaded;
+            const machine = list.machines.find((m) => m.id === list.lastUsedId) ?? list.machines[0];
+            if (!machine) {
+                setState({ kind: "no-machines" });
+                return;
+            }
+            if (list.lastUsedId !== machine.id) {
+                list = { ...list, lastUsedId: machine.id };
+                void persist();
+            }
+            startConnection(machine);
+        },
+
+        pair(origin, rawCode) {
+            const code = normalizePairCode(rawCode);
+            if (!code) return Promise.resolve({ ok: false, message: CODE_FAILED });
+            const key = `${origin}|${code}`;
+            const inflight = inflightPairs.get(key);
+            if (inflight) return inflight;
+
+            const myIntent = ++intent;
+            const run = (async (): Promise<PairResult> => {
+                const result = await deps.exchange(origin, code);
+                if (myIntent !== intent) {
+                    return { ok: false, message: "Pairing was cancelled." };
+                }
+                if (!result.ok) return { ok: false, message: pairFailureMessage(result, origin) };
+
+                const existing = list.machines.find((m) => m.origin === origin);
+                list = upsertMachine(list, {
+                    label: existing?.label ?? machineLabelFromOrigin(origin),
+                    origin,
+                    token: result.token,
+                    pairedAt: new Date(deps.now()).toISOString(),
+                });
+                const machine = list.machines.find((m) => m.origin === origin);
+                if (!machine) return { ok: false, message: CODE_FAILED };
+                list = { ...list, lastUsedId: machine.id };
+                void persist();
+                teardown();
+                startConnection(machine, { labelFromHost: !existing });
+                return { ok: true };
+            })().finally(() => {
+                inflightPairs.delete(key);
+            });
+            inflightPairs.set(key, run);
+            return run;
+        },
+
+        async switchTo(id) {
+            intent += 1;
+            const machine = findMachine(id);
+            if (!machine) return;
+            if (
+                live?.machine.id === id &&
+                (state.kind === "connecting" ||
+                    state.kind === "connected" ||
+                    state.kind === "unreachable")
+            ) {
+                return;
+            }
+            teardown();
+            list = { ...list, lastUsedId: id };
+            void persist();
+            startConnection(machine);
+        },
+
+        async remove(id) {
+            const myIntent = ++intent;
+            const machine = findMachine(id);
+            if (!machine) return;
+            const shown = state.kind !== "no-machines" && state.machine.id === id;
+
+            const l = live;
+            if (l && l.machine.id === id) {
+                live = null;
+                generation += 1;
+                stopUnreachableTimer(l);
+                for (const off of l.unsubscribe) off();
+                l.detach();
+                await l.client.logout();
+                l.client.close();
+                deps.resetStores();
+            } else {
+                await signOut(machine);
+            }
+
+            list = removeMachine(list, id);
+            void persist();
+            if (!shown || myIntent !== intent) return;
+            const next = list.machines[0];
+            if (!next) {
+                setState({ kind: "no-machines" });
+                return;
+            }
+            list = { ...list, lastUsedId: next.id };
+            void persist();
+            startConnection(next);
+        },
+
+        retry() {
+            if (state.kind === "incompatible") {
+                const machine = findMachine(state.machine.id) ?? state.machine;
+                startConnection(machine);
+                return;
+            }
+            const l = live;
+            if (!l) return;
+            if (state.kind === "unreachable") {
+                setState(l.loaded ? connectedState(l) : { kind: "connecting", machine: l.machine });
+            }
+            stopUnreachableTimer(l);
+            startUnreachableTimer(l);
+            l.client.retry();
+        },
+
+        dispose() {
+            const l = live;
+            if (!l) return;
+            live = null;
+            generation += 1;
+            stopUnreachableTimer(l);
+            for (const off of l.unsubscribe) off();
+            l.detach();
+            l.client.close();
+        },
+    };
+}

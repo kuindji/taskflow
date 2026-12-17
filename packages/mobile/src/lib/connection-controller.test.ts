@@ -1,0 +1,713 @@
+import { describe, expect, test } from "bun:test";
+import type {
+    MobileConnectionStatus,
+    MobileTarget,
+    PairExchangeResult,
+} from "@taskflow/mobile-core";
+import type { SystemInfo, WsEvent } from "@taskflow/shared";
+import {
+    UNREACHABLE_AFTER_MS,
+    createConnectionController,
+    type ConnectionClient,
+    type ConnectionControllerDeps,
+    type ConnectionScope,
+} from "./connection-controller";
+import type { MachineList, SavedMachine } from "./machines";
+
+interface Deferred<T> {
+    promise: Promise<T>;
+    resolve: (value: T) => void;
+    reject: (err: Error) => void;
+}
+
+function deferred<T>(): Deferred<T> {
+    let resolve!: (value: T) => void;
+    let reject!: (err: Error) => void;
+    const promise = new Promise<T>((res, rej) => {
+        resolve = res;
+        reject = rej;
+    });
+    return { promise, resolve, reject };
+}
+
+async function rejection(promise: Promise<unknown>): Promise<string> {
+    try {
+        await promise;
+    } catch (err) {
+        return err instanceof Error ? err.message : String(err);
+    }
+    return "resolved";
+}
+
+async function flush(): Promise<void> {
+    for (let i = 0; i < 10; i += 1) await Promise.resolve();
+}
+
+class FakeClient implements ConnectionClient {
+    status: MobileConnectionStatus = "connecting";
+    closed = false;
+    connected = 0;
+    retried = 0;
+    loggedOut = 0;
+    sent: string[] = [];
+    private statusHandlers = new Set<(s: MobileConnectionStatus) => void>();
+    private eventHandlers = new Set<(e: WsEvent) => void>();
+    private reconnectHandlers = new Set<() => void>();
+
+    constructor(
+        readonly target: MobileTarget,
+        readonly onUnauthorized: () => void,
+        private readonly log: string[],
+    ) {}
+
+    connect(): void {
+        this.connected += 1;
+        this.log.push(`connect:${this.target.origin}`);
+    }
+    close(): void {
+        this.closed = true;
+        this.log.push(`close:${this.target.origin}`);
+    }
+    retry(): void {
+        this.retried += 1;
+    }
+    getStatus(): MobileConnectionStatus {
+        return this.status;
+    }
+    onStatusChange(listener: (s: MobileConnectionStatus) => void): () => void {
+        this.statusHandlers.add(listener);
+        return () => this.statusHandlers.delete(listener);
+    }
+    sendRequest<TRes>(type: string): Promise<TRes> {
+        this.sent.push(type);
+        return Promise.resolve({} as TRes);
+    }
+    subscribeEvents(handler: (e: WsEvent) => void): () => void {
+        this.eventHandlers.add(handler);
+        return () => this.eventHandlers.delete(handler);
+    }
+    onReconnect(handler: () => void): () => void {
+        this.reconnectHandlers.add(handler);
+        return () => this.reconnectHandlers.delete(handler);
+    }
+    async logout(): Promise<void> {
+        this.loggedOut += 1;
+        this.log.push(`logout:${this.target.origin}`);
+    }
+
+    setStatus(next: MobileConnectionStatus): void {
+        this.status = next;
+        for (const h of this.statusHandlers) h(next);
+    }
+    /** First open: status → connected. */
+    open(): void {
+        this.setStatus("connected");
+    }
+    /** A later open: status → connected, then the reconnect handlers. */
+    reopen(): void {
+        this.setStatus("connected");
+        for (const h of this.reconnectHandlers) h();
+    }
+    emit(event: WsEvent): void {
+        for (const h of this.eventHandlers) h(event);
+    }
+}
+
+const A = "https://alpha.tail1234.ts.net";
+const B = "https://beta.tail1234.ts.net";
+
+function machine(id: string, origin: string, token: string | null = `tok-${id}`): SavedMachine {
+    return { id, label: id, origin, token, pairedAt: "2026-12-17T00:00:00.000Z" };
+}
+
+function info(range: { current: number; minSupported: number } | null, hostname = "host") {
+    const base = { editors: [], homedir: "/", schedulerEnabled: false, hostname };
+    return (range ? { ...base, mobileProtocol: range } : base) as SystemInfo;
+}
+
+const OK = info({ current: 1, minSupported: 1 });
+
+interface Harness {
+    deps: ConnectionControllerDeps;
+    log: string[];
+    clients: FakeClient[];
+    stored: MachineList[];
+    scopes: ConnectionScope[];
+    handshakes: Array<Deferred<SystemInfo>>;
+    loads: Array<Deferred<undefined>>;
+    applied: WsEvent[];
+    advance: (ms: number) => void;
+    autoHandshake: SystemInfo | null;
+    autoLoad: boolean;
+}
+
+function harness(initial: MachineList, opts: { autoHandshake?: SystemInfo | null } = {}): Harness {
+    const log: string[] = [];
+    const clients: FakeClient[] = [];
+    const stored: MachineList[] = [];
+    const scopes: ConnectionScope[] = [];
+    const handshakes: Array<Deferred<SystemInfo>> = [];
+    const loads: Array<Deferred<undefined>> = [];
+    const applied: WsEvent[] = [];
+    let clock = 0;
+    const timers: Array<{ at: number; run: () => void; cancelled: boolean }> = [];
+    const h: Harness = {
+        log,
+        clients,
+        stored,
+        scopes,
+        handshakes,
+        loads,
+        applied,
+        autoHandshake: opts.autoHandshake === undefined ? OK : opts.autoHandshake,
+        autoLoad: true,
+        advance(ms) {
+            clock += ms;
+            for (const t of timers) {
+                if (!t.cancelled && t.at <= clock) {
+                    t.cancelled = true;
+                    t.run();
+                }
+            }
+        },
+        deps: {
+            load: async () => initial,
+            save: async (list) => {
+                stored.push(list);
+            },
+            createClient: (target, onUnauthorized) => {
+                log.push(`create:${target.origin}`);
+                const c = new FakeClient(target, onUnauthorized, log);
+                clients.push(c);
+                return c;
+            },
+            exchange: async () => ({ ok: false, error: "x", status: 500 }),
+            attach: (scope) => {
+                log.push(`attach:${scope.machine.origin}`);
+                scopes.push(scope);
+                const off = scope.client.subscribeEvents((e) => {
+                    if (!scope.isCurrent()) return;
+                    applied.push(e);
+                });
+                return () => {
+                    log.push(`detach:${scope.machine.origin}`);
+                    off();
+                };
+            },
+            handshake: (scope) => {
+                log.push(`handshake:${scope.machine.origin}`);
+                if (h.autoHandshake) return Promise.resolve(h.autoHandshake);
+                const d = deferred<SystemInfo>();
+                handshakes.push(d);
+                return d.promise;
+            },
+            loadData: (scope) => {
+                log.push(`load:${scope.machine.origin}`);
+                if (h.autoLoad) return Promise.resolve();
+                const d = deferred<undefined>();
+                loads.push(d);
+                return d.promise;
+            },
+            resetStores: () => {
+                log.push("reset");
+            },
+            now: () => clock,
+            schedule: (run, delayMs) => {
+                const t = { at: clock + delayMs, run, cancelled: false };
+                timers.push(t);
+                return () => {
+                    t.cancelled = true;
+                };
+            },
+        },
+    };
+    return h;
+}
+
+const two: MachineList = { machines: [machine("a", A), machine("b", B)], lastUsedId: "a" };
+
+describe("connection controller: start", () => {
+    test("init() with no machines → no-machines", async () => {
+        const h = harness({ machines: [], lastUsedId: null });
+        const c = createConnectionController(h.deps);
+        await c.init();
+        expect(c.getState().kind).toBe("no-machines");
+        expect(h.clients).toHaveLength(0);
+    });
+
+    test("init() connects to lastUsedId: connecting → connected after handshake and load", async () => {
+        const h = harness(two);
+        h.autoLoad = false;
+        const c = createConnectionController(h.deps);
+        await c.init();
+        expect(c.getState().kind).toBe("connecting");
+        h.clients[0]?.open();
+        await flush();
+        expect(c.getState().kind).toBe("connecting");
+        h.loads[0]?.resolve(undefined);
+        await flush();
+        const s = c.getState();
+        expect(s.kind).toBe("connected");
+        if (s.kind === "connected") {
+            expect(s.machine.id).toBe("a");
+            expect(s.updateSuggested).toBe(false);
+        }
+    });
+
+    test("attach runs before connect; handshake before loadData", async () => {
+        const h = harness(two);
+        const c = createConnectionController(h.deps);
+        await c.init();
+        h.clients[0]?.open();
+        await flush();
+        expect(h.log).toEqual([
+            `create:${A}`,
+            `attach:${A}`,
+            `connect:${A}`,
+            `handshake:${A}`,
+            `load:${A}`,
+        ]);
+    });
+
+    test("a lastUsedId that names no machine → the first machine", async () => {
+        const h = harness({ machines: [machine("b", B)], lastUsedId: "gone" });
+        const c = createConnectionController(h.deps);
+        await c.init();
+        expect(c.getState()).toMatchObject({ kind: "connecting", machine: { id: "b" } });
+        expect(h.stored.at(-1)?.lastUsedId).toBe("b");
+    });
+
+    test("init() with a revoked lastUsedId → revoked, no client", async () => {
+        const h = harness({ machines: [machine("a", A, null)], lastUsedId: "a" });
+        const c = createConnectionController(h.deps);
+        await c.init();
+        expect(c.getState().kind).toBe("revoked");
+        expect(h.clients).toHaveLength(0);
+    });
+});
+
+describe("connection controller: protocol", () => {
+    test("{2,2} → incompatible / app-outdated; client closed, loadData never called, nothing sent", async () => {
+        const h = harness(two, { autoHandshake: info({ current: 2, minSupported: 2 }) });
+        const c = createConnectionController(h.deps);
+        await c.init();
+        h.clients[0]?.open();
+        await flush();
+        expect(c.getState()).toMatchObject({ kind: "incompatible", verdict: "app-outdated" });
+        expect(h.clients[0]?.closed).toBe(true);
+        expect(h.log.some((l) => l.startsWith("load:"))).toBe(false);
+        expect(h.clients[0]?.sent).toEqual([]);
+    });
+
+    test("{2,1} → connected with updateSuggested", async () => {
+        const h = harness(two, { autoHandshake: info({ current: 2, minSupported: 1 }) });
+        const c = createConnectionController(h.deps);
+        await c.init();
+        h.clients[0]?.open();
+        await flush();
+        expect(c.getState()).toMatchObject({ kind: "connected", updateSuggested: true });
+    });
+
+    test("cold start on an incompatible A (no mobileProtocol), then switchTo(b) → connected to B", async () => {
+        const h = harness(two, { autoHandshake: info(null) });
+        const c = createConnectionController(h.deps);
+        await c.init();
+        h.clients[0]?.open();
+        await flush();
+        expect(c.getState()).toMatchObject({ kind: "incompatible", verdict: "backend-outdated" });
+        h.autoHandshake = OK;
+        await c.switchTo("b");
+        h.clients[1]?.open();
+        await flush();
+        expect(c.getState()).toMatchObject({ kind: "connected", machine: { id: "b" } });
+    });
+
+    test("gated transport: rejects until the handshake passes; an incompatible reconnect keeps it shut", async () => {
+        const h = harness(two, { autoHandshake: null });
+        const c = createConnectionController(h.deps);
+        await c.init();
+        const scope = h.scopes[0];
+        if (!scope) throw new Error("no scope");
+        let resyncs = 0;
+        scope.transport.onReconnect?.(() => {
+            resyncs += 1;
+        });
+        expect(await rejection(scope.transport.sendRequest("x", {}))).toBe("not ready");
+
+        h.clients[0]?.open();
+        h.handshakes[0]?.resolve(OK);
+        await flush();
+        await scope.transport.sendRequest("x", {});
+        expect(h.clients[0]?.sent).toEqual(["x"]);
+
+        h.clients[0]?.setStatus("reconnecting");
+        h.clients[0]?.reopen();
+        expect(await rejection(scope.transport.sendRequest("y", {}))).toBe("not ready");
+        expect(resyncs).toBe(0);
+        h.handshakes[1]?.resolve(info({ current: 3, minSupported: 3 }));
+        await flush();
+        expect(c.getState()).toMatchObject({ kind: "incompatible", verdict: "app-outdated" });
+        expect(resyncs).toBe(0);
+        expect(await rejection(scope.transport.sendRequest("z", {}))).toBe("not ready");
+        expect(h.clients[0]?.sent).toEqual(["x"]);
+    });
+
+    test("a compatible reconnect runs the handlers once, after the handshake, and loads again", async () => {
+        const h = harness(two, { autoHandshake: null });
+        const c = createConnectionController(h.deps);
+        await c.init();
+        const scope = h.scopes[0];
+        if (!scope) throw new Error("no scope");
+        const order: string[] = [];
+        scope.transport.onReconnect?.(() => order.push("resync"));
+        h.clients[0]?.open();
+        h.handshakes[0]?.resolve(OK);
+        await flush();
+        h.log.length = 0;
+
+        h.clients[0]?.setStatus("reconnecting");
+        h.clients[0]?.reopen();
+        await flush();
+        expect(order).toEqual([]);
+        h.handshakes[1]?.resolve(OK);
+        await flush();
+        expect(order).toEqual(["resync"]);
+        expect(h.log).toEqual([`handshake:${A}`, `load:${A}`]);
+    });
+});
+
+describe("connection controller: unreachable and retry", () => {
+    test("a first connect that hangs → unreachable; opening → connected", async () => {
+        const h = harness(two);
+        const c = createConnectionController(h.deps);
+        await c.init();
+        h.advance(UNREACHABLE_AFTER_MS - 1);
+        expect(c.getState().kind).toBe("connecting");
+        h.advance(1);
+        expect(c.getState().kind).toBe("unreachable");
+        h.clients[0]?.open();
+        await flush();
+        expect(c.getState().kind).toBe("connected");
+    });
+
+    test("reconnecting for 8 s → unreachable; reconnecting → connected", async () => {
+        const h = harness(two);
+        const c = createConnectionController(h.deps);
+        await c.init();
+        h.clients[0]?.open();
+        await flush();
+        h.clients[0]?.setStatus("reconnecting");
+        h.advance(UNREACHABLE_AFTER_MS);
+        expect(c.getState().kind).toBe("unreachable");
+        h.clients[0]?.reopen();
+        await flush();
+        expect(c.getState().kind).toBe("connected");
+    });
+
+    test("retry() keeps the scope: no reset, detach or new client; same backendId", async () => {
+        const h = harness(two);
+        const c = createConnectionController(h.deps);
+        await c.init();
+        h.clients[0]?.open();
+        await flush();
+        const scope = h.scopes[0];
+        if (!scope) throw new Error("no scope");
+        let resyncs = 0;
+        scope.transport.onReconnect?.(() => {
+            resyncs += 1;
+        });
+        h.clients[0]?.setStatus("reconnecting");
+        h.advance(UNREACHABLE_AFTER_MS);
+        expect(c.getState().kind).toBe("unreachable");
+        h.log.length = 0;
+
+        c.retry();
+        expect(h.clients[0]?.retried).toBe(1);
+        h.clients[0]?.reopen();
+        await flush();
+        expect(resyncs).toBe(1);
+        expect(c.getState().kind).toBe("connected");
+        expect(h.log.includes("reset")).toBe(false);
+        expect(h.log.some((l) => l.startsWith("detach:") || l.startsWith("create:"))).toBe(false);
+        expect(h.scopes).toHaveLength(1);
+    });
+});
+
+describe("connection controller: revoke", () => {
+    test("onUnauthorized → revoked; markRevoked saved; stores reset", async () => {
+        const h = harness(two);
+        const c = createConnectionController(h.deps);
+        await c.init();
+        h.clients[0]?.open();
+        await flush();
+        h.clients[0]?.onUnauthorized();
+        await flush();
+        expect(c.getState()).toMatchObject({ kind: "revoked", machine: { id: "a", token: null } });
+        expect(h.stored.at(-1)?.machines.find((m) => m.id === "a")?.token).toBeNull();
+        expect(h.stored.at(-1)?.lastUsedId).toBe("a");
+        expect(h.log).toContain("reset");
+    });
+
+    test("switchTo a revoked machine → revoked, no client", async () => {
+        const h = harness({ machines: [machine("a", A), machine("b", B, null)], lastUsedId: "a" });
+        const c = createConnectionController(h.deps);
+        await c.init();
+        await c.switchTo("b");
+        expect(c.getState()).toMatchObject({ kind: "revoked", machine: { id: "b" } });
+        expect(h.clients).toHaveLength(1);
+    });
+});
+
+describe("connection controller: generations", () => {
+    test("switchTo(b) while a's handshake is pending: a's late result is dropped", async () => {
+        const h = harness(two, { autoHandshake: null });
+        const c = createConnectionController(h.deps);
+        await c.init();
+        h.clients[0]?.open();
+        await c.switchTo("b");
+        h.handshakes[0]?.resolve(OK);
+        await flush();
+        expect(h.log.some((l) => l === `load:${A}`)).toBe(false);
+        expect(c.getState()).toMatchObject({ kind: "connecting", machine: { id: "b" } });
+    });
+
+    test("switchTo(b) while a's loadData is pending: the state stays b's", async () => {
+        const h = harness(two);
+        h.autoLoad = false;
+        const c = createConnectionController(h.deps);
+        await c.init();
+        h.clients[0]?.open();
+        await flush();
+        await c.switchTo("b");
+        h.loads[0]?.resolve(undefined);
+        await flush();
+        expect(c.getState()).toMatchObject({ kind: "connecting", machine: { id: "b" } });
+    });
+
+    test("A → B → A: only the last load counts, one live client, three backend ids", async () => {
+        const h = harness(two);
+        h.autoLoad = false;
+        const c = createConnectionController(h.deps);
+        await c.init();
+        h.clients[0]?.open();
+        await c.switchTo("b");
+        h.clients[1]?.open();
+        await c.switchTo("a");
+        h.clients[2]?.open();
+        await flush();
+        for (const d of h.loads) d.resolve(undefined);
+        await flush();
+        expect(c.getState()).toMatchObject({ kind: "connected", machine: { id: "a" } });
+        expect(h.clients.filter((cl) => !cl.closed)).toHaveLength(1);
+        const ids = h.scopes.map((s) => s.backendId);
+        expect(new Set(ids).size).toBe(3);
+        expect(ids[0]).toContain("a");
+        expect(ids[1]).toContain("b");
+    });
+
+    test("switchTo closes the old client before resetStores, then creates the next", async () => {
+        const h = harness(two);
+        const c = createConnectionController(h.deps);
+        await c.init();
+        h.clients[0]?.open();
+        await flush();
+        h.log.length = 0;
+        await c.switchTo("b");
+        expect(h.log.slice(0, 4)).toEqual([`detach:${A}`, `close:${A}`, "reset", `create:${B}`]);
+    });
+
+    test("an event from the old client after close() doesn't reach the stores", async () => {
+        const h = harness(two);
+        const c = createConnectionController(h.deps);
+        await c.init();
+        h.clients[0]?.open();
+        await flush();
+        const scope = h.scopes[0];
+        if (!scope) throw new Error("no scope");
+        const seen: WsEvent[] = [];
+        scope.transport.subscribeEvents((e) => seen.push(e));
+        await c.switchTo("b");
+        h.clients[0]?.emit({ type: "task:updated", payload: {} });
+        expect(h.applied).toEqual([]);
+        expect(seen).toEqual([]);
+    });
+
+    test("two saves resolving in reverse order leave the second list stored", async () => {
+        const h = harness(two);
+        const gates: Array<Deferred<undefined>> = [];
+        const written: MachineList[] = [];
+        h.deps.save = (list) => {
+            const d = deferred<undefined>();
+            gates.push(d);
+            return d.promise.then(() => {
+                written.push(list);
+            });
+        };
+        const c = createConnectionController(h.deps);
+        await c.init();
+        await c.switchTo("b");
+        void c.switchTo("a");
+        await flush();
+        // The queue is serial: only the first write has started.
+        expect(gates).toHaveLength(1);
+        gates[0]?.resolve(undefined);
+        await flush();
+        gates[1]?.resolve(undefined);
+        await flush();
+        expect(written.at(-1)?.lastUsedId).toBe("a");
+    });
+});
+
+describe("connection controller: pair", () => {
+    const ok = (token: string): PairExchangeResult => ({
+        ok: true,
+        token,
+        device: {
+            id: "d",
+            deviceName: "iPhone",
+            createdAt: "",
+            lastSeenAt: "",
+            expiresAt: "",
+            connected: false,
+        },
+    });
+
+    test("normalises the code, saves with the MagicDNS label, connects, then takes the hostname", async () => {
+        const h = harness(
+            { machines: [], lastUsedId: null },
+            { autoHandshake: info({ current: 1, minSupported: 1 }, "Studio Mac") },
+        );
+        const codes: string[] = [];
+        h.deps.exchange = async (_origin, code) => {
+            codes.push(code);
+            return ok("tok");
+        };
+        const c = createConnectionController(h.deps);
+        await c.init();
+        expect(await c.pair(A, "ab12 cd-34")).toEqual({ ok: true });
+        expect(codes).toEqual(["AB12CD34"]);
+        await flush();
+        expect(h.stored.at(-1)?.machines[0]).toMatchObject({
+            label: "alpha",
+            origin: A,
+            token: "tok",
+        });
+        expect(c.getState().kind).toBe("connecting");
+        h.clients[0]?.open();
+        await flush();
+        expect(c.getState()).toMatchObject({ kind: "connected", machine: { label: "Studio Mac" } });
+        expect(h.stored.at(-1)?.machines[0]?.label).toBe("Studio Mac");
+    });
+
+    test("the same QR twice while the exchange is pending → one exchange, both ok", async () => {
+        const h = harness({ machines: [], lastUsedId: null });
+        const gate = deferred<PairExchangeResult>();
+        let calls = 0;
+        h.deps.exchange = () => {
+            calls += 1;
+            return gate.promise;
+        };
+        const c = createConnectionController(h.deps);
+        await c.init();
+        const first = c.pair(A, "AB12CD34");
+        const second = c.pair(A, "ab12-cd34");
+        gate.resolve(ok("tok"));
+        expect(await first).toEqual({ ok: true });
+        expect(await second).toEqual({ ok: true });
+        expect(calls).toBe(1);
+        expect(h.clients).toHaveLength(1);
+    });
+
+    test("401 and 429 map to the owner-facing messages", async () => {
+        const h = harness({ machines: [], lastUsedId: null });
+        let status = 401;
+        h.deps.exchange = async () => ({ ok: false, error: "nope", status });
+        const c = createConnectionController(h.deps);
+        await c.init();
+        expect(await c.pair(A, "AB12CD34")).toEqual({
+            ok: false,
+            message: "That code didn't work. Codes last 5 minutes and work once.",
+        });
+        status = 429;
+        expect(await c.pair(A, "AB12CD34")).toEqual({
+            ok: false,
+            message: "Too many tries. Wait a minute and try again.",
+        });
+        status = 307;
+        const redirected = await c.pair(A, "AB12CD34");
+        expect(redirected.ok ? "" : redirected.message).toContain("didn't work");
+    });
+
+    test("pair() for A, then switchTo(b) before it resolves: the late result changes nothing", async () => {
+        const h = harness(two);
+        const gate = deferred<PairExchangeResult>();
+        h.deps.exchange = () => gate.promise;
+        const c = createConnectionController(h.deps);
+        await c.init();
+        const pairing = c.pair("https://gamma.tail1234.ts.net", "AB12CD34");
+        await c.switchTo("b");
+        const savesBefore = h.stored.length;
+        gate.resolve(ok("tok"));
+        expect((await pairing).ok).toBe(false);
+        await flush();
+        expect(h.stored.length).toBe(savesBefore);
+        expect(c.getMachines()).toHaveLength(2);
+        expect(c.getState()).toMatchObject({ machine: { id: "b" } });
+    });
+
+    test("re-pairing a revoked machine restores its token on the same id and connects", async () => {
+        const h = harness({ machines: [machine("a", A, null)], lastUsedId: "a" });
+        h.deps.exchange = async () => ok("fresh");
+        const c = createConnectionController(h.deps);
+        await c.init();
+        expect(c.getState().kind).toBe("revoked");
+        await c.pair(A, "AB12CD34");
+        expect(c.getMachines()).toHaveLength(1);
+        expect(c.getMachines()[0]).toMatchObject({ id: "a", token: "fresh", label: "a" });
+        expect(c.getState()).toMatchObject({ kind: "connecting", machine: { id: "a" } });
+    });
+});
+
+describe("connection controller: remove", () => {
+    test("removing the connected machine: logout, reset, then the next machine", async () => {
+        const h = harness(two);
+        const c = createConnectionController(h.deps);
+        await c.init();
+        h.clients[0]?.open();
+        await flush();
+        h.log.length = 0;
+        await c.remove("a");
+        expect(h.log.slice(0, 5)).toEqual([
+            `detach:${A}`,
+            `logout:${A}`,
+            `close:${A}`,
+            "reset",
+            `create:${B}`,
+        ]);
+        expect(c.getState()).toMatchObject({ kind: "connecting", machine: { id: "b" } });
+        expect(c.getMachines().map((m) => m.id)).toEqual(["b"]);
+    });
+
+    test("removing the only machine → no-machines", async () => {
+        const h = harness({ machines: [machine("a", A)], lastUsedId: "a" });
+        const c = createConnectionController(h.deps);
+        await c.init();
+        await c.remove("a");
+        expect(c.getState().kind).toBe("no-machines");
+        expect(h.stored.at(-1)).toEqual({ machines: [], lastUsedId: null });
+    });
+
+    test("removing another machine signs it out and leaves the connection alone", async () => {
+        const h = harness(two);
+        const c = createConnectionController(h.deps);
+        await c.init();
+        h.clients[0]?.open();
+        await flush();
+        await c.remove("b");
+        expect(h.clients[1]?.loggedOut).toBe(1);
+        expect(h.clients[1]?.connected).toBe(0);
+        expect(h.clients[0]?.closed).toBe(false);
+        expect(c.getState()).toMatchObject({ kind: "connected", machine: { id: "a" } });
+        expect(c.getMachines().map((m) => m.id)).toEqual(["a"]);
+    });
+});
