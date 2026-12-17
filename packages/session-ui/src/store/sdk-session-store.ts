@@ -55,6 +55,11 @@ export interface SdkSessionState {
 
 export interface SdkSubscribeOptions {
     agentType?: SdkAgentType;
+    /**
+     * Default true: the store resyncs the session when the transport reconnects. False when the
+     * caller subscribes again on reconnect itself, so the backend isn't asked twice.
+     */
+    resyncOnReconnect?: boolean;
 }
 
 export interface SdkSessionStoreState {
@@ -1065,7 +1070,7 @@ export const useSdkSessionStore = create<SdkSessionStoreState>((set, get) => {
                 handleLiveEvent(runtime, event);
             });
 
-            if (transport.onReconnect) {
+            if (transport.onReconnect && options?.resyncOnReconnect !== false) {
                 runtime.unsubscribeReconnect = transport.onReconnect(() => {
                     if (runtime.disposed) return;
                     void runSync(runtime, {

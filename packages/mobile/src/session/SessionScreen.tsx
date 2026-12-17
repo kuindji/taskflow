@@ -44,9 +44,11 @@ function subscribeLive(
     const token = (latestSubscribe.get(key) ?? 0) + 1;
     latestSubscribe.set(key, token);
     sessionUi.setSynced(key, false);
+    // The hold resubscribes on reconnect itself (through here, so the sync flag stays honest):
+    // the store must not resync on its own as well, or the backend is asked twice.
     void useSdkSessionStore
         .getState()
-        .subscribe(backendId, sessionId, transport, { agentType })
+        .subscribe(backendId, sessionId, transport, { agentType, resyncOnReconnect: false })
         .finally(() => {
             // A newer subscribe replaced this one: only the latest may mark the session synced.
             if (latestSubscribe.get(key) === token) sessionUi.setSynced(key, true);
@@ -199,11 +201,22 @@ export function SessionScreen(props: {
         if (!transport || !backendId || !sessionKey || holdKind === "none") return undefined;
         const store = useSdkSessionStore.getState();
         if (holdKind === "live") {
+            // One reconnect handler per hold, however many views show the session. It keeps the
+            // stop control disabled until the cached turn is current again.
+            let offReconnect: (() => void) | undefined;
             return sessionHolds.acquire(
                 sessionKey,
                 "live",
-                () => subscribeLive(backendId, sessionId, transport, agentType),
-                () => store.unsubscribe(sessionKey, transport, sessionId),
+                () => {
+                    subscribeLive(backendId, sessionId, transport, agentType);
+                    offReconnect = transport.onReconnect?.(() =>
+                        subscribeLive(backendId, sessionId, transport, agentType),
+                    );
+                },
+                () => {
+                    offReconnect?.();
+                    store.unsubscribe(sessionKey, transport, sessionId);
+                },
             );
         }
         return sessionHolds.acquire(
@@ -214,21 +227,9 @@ export function SessionScreen(props: {
         );
     }, [transport, backendId, sessionKey, sessionId, holdKind, agentType]);
 
-    // After a reconnect the store resyncs on its own, with nothing to observe. Subscribing through
-    // `subscribeLive` instead (it replaces the store's handler) keeps the sync flag honest, so the
-    // stop control stays disabled until the cached turn is current again.
-    useEffect(() => {
-        if (holdKind !== "live" || !transport?.onReconnect || !backendId) return undefined;
-        return transport.onReconnect(() =>
-            subscribeLive(backendId, sessionId, transport, agentType),
-        );
-    }, [holdKind, transport, backendId, sessionId, agentType]);
-
     const retrySubscribe = useCallback(() => {
         if (!transport || !backendId) return;
-        void useSdkSessionStore
-            .getState()
-            .subscribe(backendId, sessionId, transport, { agentType });
+        subscribeLive(backendId, sessionId, transport, agentType);
     }, [transport, backendId, sessionId, agentType]);
 
     const reloadTranscript = useCallback(() => {

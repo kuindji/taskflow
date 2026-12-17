@@ -842,6 +842,38 @@ describe("connection controller: pair", () => {
         expect(redirected.ok ? "" : redirected.message).toContain("didn't work");
     });
 
+    test("cancelPair() while the exchange runs: the reply switches nothing and is signed out", async () => {
+        const h = harness(two);
+        const gate = deferred<PairExchangeResult>();
+        h.deps.exchange = () => gate.promise;
+        const c = createConnectionController(h.deps);
+        await c.init();
+        const shownBefore = c.getState();
+        const shownId = "machine" in shownBefore ? shownBefore.machine.id : null;
+        const pairing = c.pair("https://gamma.tail1234.ts.net", "AB12CD34");
+        await flush();
+        c.cancelPair();
+        gate.resolve(ok("orphan"));
+        expect((await pairing).ok).toBe(false);
+        await flush();
+        expect(c.getMachines()).toHaveLength(2);
+        expect(shownId).not.toBeNull();
+        expect(c.getState()).toMatchObject({ machine: { id: shownId } });
+        expect(h.clients.some((cl) => cl.target.token === "orphan" && cl.loggedOut === 1)).toBe(
+            true,
+        );
+    });
+
+    test("cancelPair() with no pairing in flight leaves a switch alone", async () => {
+        const h = harness(two);
+        const c = createConnectionController(h.deps);
+        await c.init();
+        const switching = c.switchTo("b");
+        c.cancelPair();
+        await switching;
+        expect(c.getState()).toMatchObject({ machine: { id: "b" } });
+    });
+
     test("pair() for A, then switchTo(b) before it resolves: the late result changes nothing", async () => {
         const h = harness(two);
         const gate = deferred<PairExchangeResult>();

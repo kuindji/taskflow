@@ -329,6 +329,33 @@ export function cliActivityLabel(pill: PillModel): { text: string; tone: "warnin
     return sessionRowLabel({ ...pill, mode: "sdk" });
 }
 
+/** The CLI session card's text: this app can only show where the session runs and its state. */
+export function cliCardText(
+    pill: PillModel,
+    machineLabel: string,
+    workspaceTitle: string,
+): { heading: string; body: string; status: { text: string; tone: "warning" | "muted" } | null } {
+    if (pill.state === "interrupted") {
+        return {
+            heading: "Stopped",
+            body: `${pill.type}'s terminal closed when Taskflow on ${machineLabel} restarted. Open ${workspaceTitle} on the Mac to resume it.`,
+            status: null,
+        };
+    }
+    if (pill.state === "resuming") {
+        return {
+            heading: `Resuming on ${machineLabel}`,
+            body: `${pill.type} is starting again in a terminal tab on ${machineLabel}.`,
+            status: null,
+        };
+    }
+    return {
+        heading: `Running in a terminal on ${machineLabel}`,
+        body: `${pill.type} runs in a terminal tab on ${machineLabel}, so this app can only show its status. Open ${workspaceTitle} on the Mac to type into it.`,
+        status: cliActivityLabel(pill),
+    };
+}
+
 /** Accessible summary for a sidebar task card or project workspace, including pill statuses. */
 export function workspaceAccessibilityLabel(workspace: WorkspaceModel, extra?: string): string {
     const parts: string[] = [workspace.title];

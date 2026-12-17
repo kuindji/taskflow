@@ -112,9 +112,18 @@ function MachinesRoute({ navigation }: RootScreenProps<"Machines">): ReactElemen
 
 function PairRoute({ navigation, route }: RootScreenProps<"Pair">): ReactElement {
     const params = route.params;
-    // Any way out of this route (Back, swipe-back, pairing) dismisses the link; a navigator
-    // reset unmounts it without this event, so the link survives a revocation reset.
-    useEffect(() => navigation.addListener("beforeRemove", pendingPairLink.clear), [navigation]);
+    const { controller } = useConnection();
+    // Any way out of this route (Back, swipe-back, pairing) dismisses the link and stops a
+    // pairing in flight from switching machines; a navigator reset unmounts it without this
+    // event, so the link survives a revocation reset.
+    useEffect(
+        () =>
+            navigation.addListener("beforeRemove", () => {
+                pendingPairLink.clear();
+                controller.cancelPair();
+            }),
+        [navigation, controller],
+    );
     // A reset mid-pairing reopened this link; once that pairing succeeds, close it.
     const pairedVersion = useSyncExternalStore(pendingPairLink.subscribe, pendingPairLink.version);
     useEffect(() => {

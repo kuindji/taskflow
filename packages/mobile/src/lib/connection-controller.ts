@@ -80,6 +80,12 @@ export interface ConnectionController {
      * on the first exchange.
      */
     pair(origin: string, code: string): Promise<PairResult>;
+    /**
+     * The owner left the pairing screen: a pairing in flight won't switch machines. A reply
+     * that comes after this is signed out; one already being saved stays in the list. Does
+     * nothing when no pairing is in flight.
+     */
+    cancelPair(): void;
     switchTo(id: string): Promise<void>;
     /**
      * Forgets the machine and signs this device out of it. `save-failed`: the Keychain write
@@ -546,6 +552,10 @@ export function createConnectionController(deps: ConnectionControllerDeps): Conn
             });
             inflightPairs.set(key, run);
             return run;
+        },
+
+        cancelPair() {
+            if (inflightPairs.size > 0) intent += 1;
         },
 
         async switchTo(id) {

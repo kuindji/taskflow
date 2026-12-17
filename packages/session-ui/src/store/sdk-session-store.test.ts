@@ -378,6 +378,25 @@ describe("useSdkSessionStore", () => {
         expect(useSdkSessionStore.getState().sessions[key]?.snapshotMeta.state).toBe("idle");
     });
 
+    test("resyncOnReconnect: false leaves reconnects to the caller", async () => {
+        const fake = createFakeTransport((type) => {
+            if (type === MSG.SDK_SESSION_SUBSCRIBE) {
+                return {
+                    kind: "snapshot",
+                    snapshot: makeSnapshot({ generation: "gen-1", lastSequence: 1 }),
+                } satisfies SdkSessionSubscribeResponse;
+            }
+            return {};
+        });
+        await useSdkSessionStore
+            .getState()
+            .subscribe("local", "sess-1", fake.transport, { resyncOnReconnect: false });
+        fake.triggerReconnect();
+        await Promise.resolve();
+        await Promise.resolve();
+        expect(fake.requests.filter((r) => r.type === MSG.SDK_SESSION_SUBSCRIBE)).toHaveLength(1);
+    });
+
     test("loadOlderHistory calls SDK_SESSION_HISTORY_PAGE and prepends older items without duplicates", async () => {
         const olderItems: SdkTurnItem[] = [
             {

@@ -1,35 +1,38 @@
 import type { ReactElement } from "react";
 import { StyleSheet, Text, View } from "react-native";
 
-import { cliActivityLabel, type PillModel } from "../lib/sidebar-model";
+import { cliCardText, type PillModel } from "../lib/sidebar-model";
 import { useTheme } from "../theme/useTheme";
 import { TYPE } from "../ui/type";
 
-/** A CLI session: this app can only show where it runs and its status. */
+/** A CLI session: this app can only show where it runs and its state. */
 export function CliSessionCard(props: {
     pill: PillModel;
     machineLabel: string;
     workspaceTitle: string;
 }): ReactElement {
     const theme = useTheme();
-    const { pill, machineLabel } = props;
-    const status = cliActivityLabel(pill);
+    const { heading, body, status } = cliCardText(
+        props.pill,
+        props.machineLabel,
+        props.workspaceTitle,
+    );
     return (
         <View style={styles.center}>
-            <Text style={[styles.heading, { color: theme.foreground }]}>
-                Running in a terminal on {machineLabel}
-            </Text>
-            <Text style={[styles.body, { color: theme.mutedForeground }]}>
-                {pill.type} runs in a terminal tab on {machineLabel}, so this app can only show its
-                status. Open {props.workspaceTitle} on the Mac to type into it.
-            </Text>
-            <Text
-                style={[
-                    styles.status,
-                    { color: status.tone === "warning" ? theme.warning : theme.mutedForeground },
-                ]}>
-                {status.text}
-            </Text>
+            <Text style={[styles.heading, { color: theme.foreground }]}>{heading}</Text>
+            <Text style={[styles.body, { color: theme.mutedForeground }]}>{body}</Text>
+            {status ? (
+                <Text
+                    style={[
+                        styles.status,
+                        {
+                            color:
+                                status.tone === "warning" ? theme.warning : theme.mutedForeground,
+                        },
+                    ]}>
+                    {status.text}
+                </Text>
+            ) : null}
         </View>
     );
 }

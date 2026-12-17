@@ -7,6 +7,7 @@ import {
     getSelectableProjects,
     PROJECT_WORKSPACE_PREFIX,
     cliActivityLabel,
+    cliCardText,
     projectAccessibilityLabel,
     sessionRowLabel,
     tabAccessibilityLabel,
@@ -596,5 +597,45 @@ describe("cliActivityLabel", () => {
     });
     test("a CLI session waiting on a request keeps the warning tone", () => {
         expect(cli("attention", "approval")).toEqual({ text: "needs approval", tone: "warning" });
+    });
+});
+
+describe("cliCardText", () => {
+    const card = (state: PillModel["state"]) =>
+        cliCardText(
+            {
+                sessionId: "s1",
+                type: "codex",
+                label: "codex",
+                mode: "cli",
+                state,
+                status: "idle",
+                pending: 0,
+                pendingKind: null,
+            },
+            "Studio",
+            "Fix login",
+        );
+
+    test("a live session runs in a terminal and shows its activity", () => {
+        expect(card("live")).toEqual({
+            heading: "Running in a terminal on Studio",
+            body: "codex runs in a terminal tab on Studio, so this app can only show its status. Open Fix login on the Mac to type into it.",
+            status: { text: "idle", tone: "muted" },
+        });
+    });
+    test("an interrupted session is stopped, not running, and points to resuming on the Mac", () => {
+        expect(card("interrupted")).toEqual({
+            heading: "Stopped",
+            body: "codex's terminal closed when Taskflow on Studio restarted. Open Fix login on the Mac to resume it.",
+            status: null,
+        });
+    });
+    test("a resuming session says so", () => {
+        expect(card("resuming")).toEqual({
+            heading: "Resuming on Studio",
+            body: "codex is starting again in a terminal tab on Studio.",
+            status: null,
+        });
     });
 });
