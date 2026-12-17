@@ -98,6 +98,9 @@ export function HomeSplit(props: {
 
     const [selection, dispatch] = useReducer(reduceSelection, INITIAL_WORKSPACE_SELECTION);
     const [newTaskOpen, setNewTaskOpen] = useState(false);
+    const [revealRequest, setRevealRequest] = useState<{ workspaceId: string; seq: number } | null>(
+        null,
+    );
     const prevRegularRef = useRef(regular);
     const sectionsRef = useRef(sections);
 
@@ -163,6 +166,7 @@ export function HomeSplit(props: {
             if (task?.projectId) {
                 dispatch({ type: "unfold", projectId: task.projectId });
             }
+            setRevealRequest((prev) => ({ workspaceId: taskId, seq: (prev?.seq ?? 0) + 1 }));
             if (regular) {
                 dispatch({ type: "select", workspaceId: taskId });
                 if (sessionId) {
@@ -209,6 +213,7 @@ export function HomeSplit(props: {
             sections={sections}
             selection={selection}
             mode={regular ? "split" : "compact"}
+            revealRequest={revealRequest}
             onMachines={props.onMachines}
             onNewTask={() => setNewTaskOpen(true)}
             onArchived={props.onArchived}

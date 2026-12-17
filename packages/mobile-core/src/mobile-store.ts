@@ -540,20 +540,18 @@ export const useMobileStore = create<MobileStoreState>((set) => ({
                 if (!payload || typeof payload.id !== "string") return;
                 const projectId = payload.id;
                 set((state) => {
-                    const dropIds = [
-                        projectId,
-                        ...state.tasks.filter((t) => t.projectId === projectId).map((t) => t.id),
-                    ];
+                    const dropIds = new Set<string>([projectId]);
+                    for (const t of state.tasks) {
+                        if (t.projectId === projectId) dropIds.add(t.id);
+                    }
+                    for (const t of state.archivedTasks) {
+                        if (t.projectId === projectId) dropIds.add(t.id);
+                    }
                     const updated = applyTaskEventToLists(state.tasks, state.archivedTasks, event);
                     return {
                         projects: applyProjectEventToList(state.projects, event),
                         ...updated,
-                        changeStats: pruneChangeStatsForTasks(
-                            state.changeStats,
-                            updated.tasks,
-                            updated.archivedTasks,
-                            dropIds,
-                        ),
+                        changeStats: omitKeys(state.changeStats, dropIds),
                     };
                 });
                 return;
@@ -566,24 +564,32 @@ export const useMobileStore = create<MobileStoreState>((set) => ({
                 archivedTaskBuffer?.push(event);
                 set((state) => {
                     const updated = applyTaskEventToLists(state.tasks, state.archivedTasks, event);
-                    const extraDropIds: string[] = [];
+                    const dropIds = new Set<string>();
                     if (event.type === MSG.TASK_DELETED) {
                         const payload = event.payload as { id?: unknown } | null;
                         if (payload && typeof payload.id === "string") {
-                            extraDropIds.push(payload.id);
+                            dropIds.add(payload.id);
                             for (const t of state.tasks) {
-                                if (t.parentId === payload.id) extraDropIds.push(t.id);
+                                if (t.parentId === payload.id) dropIds.add(t.id);
+                            }
+                            for (const t of state.archivedTasks) {
+                                if (t.parentId === payload.id) dropIds.add(t.id);
+                            }
+                        }
+                    } else if (isTask(event.payload)) {
+                        const task = event.payload;
+                        if (!taskOwnsWorktreeStats(task)) {
+                            dropIds.add(task.id);
+                        }
+                        if (task.status === "archived" && !task.parentId) {
+                            for (const t of state.tasks) {
+                                if (t.parentId === task.id) dropIds.add(t.id);
                             }
                         }
                     }
                     return {
                         ...updated,
-                        changeStats: pruneChangeStatsForTasks(
-                            state.changeStats,
-                            updated.tasks,
-                            updated.archivedTasks,
-                            extraDropIds,
-                        ),
+                        changeStats: omitKeys(state.changeStats, dropIds),
                     };
                 });
                 return;

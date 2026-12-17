@@ -119,6 +119,12 @@ describe("reduceSelection", () => {
         state = reduceSelection(state, { type: "select", workspaceId: "t3" });
         state = reduceSelection(state, { type: "sync-layout", to: "compact", sections });
         expect(state.expandedId).toBe("t3");
+
+        // In compact, user collapses t3 (expandedId becomes null) -> widen back to split -> selectedId clears too.
+        state = reduceSelection(state, { type: "toggle-expand", workspaceId: "t3" });
+        expect(state.expandedId).toBeNull();
+        state = reduceSelection(state, { type: "sync-layout", to: "split", sections });
+        expect(state.selectedId).toBeNull();
     });
 
     test("prune clears disappeared expandedId, selectedId, foldedProjects, and stale tabs", () => {

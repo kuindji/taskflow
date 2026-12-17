@@ -1,6 +1,6 @@
-import { LegendList } from "@legendapp/list/react-native";
+import { LegendList, type LegendListRef } from "@legendapp/list/react-native";
 import { useMobileStore, type MobileConnectionStatus } from "@taskflow/mobile-core";
-import { useCallback, useEffect, useMemo, useState, type ReactElement } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement } from "react";
 import { Pressable, RefreshControl, StyleSheet, Text, View } from "react-native";
 
 import { UnreachableNotice } from "../connection/UnreachableNotice";
@@ -43,6 +43,7 @@ export function SidebarScreen(props: {
     sections: readonly ProjectSection[];
     selection: WorkspaceSelection;
     mode: "compact" | "split";
+    revealRequest?: { workspaceId: string; seq: number } | null;
     onMachines: () => void;
     onNewTask: () => void;
     onArchived: () => void;
@@ -61,6 +62,8 @@ export function SidebarScreen(props: {
 
     const [refreshing, setRefreshing] = useState(false);
     const [socketStatus, setSocketStatus] = useState<MobileConnectionStatus | null>(null);
+    const listRef = useRef<LegendListRef | null>(null);
+    const lastRevealSeqRef = useRef(0);
 
     const connectedClient = state.kind === "connected" ? state.client : null;
     useEffect(() => {
@@ -140,6 +143,17 @@ export function SidebarScreen(props: {
         list.push({ kind: "archived", key: "archived" });
         return list;
     }, [props.sections, props.selection, props.mode, initialLoaded, loading, loadError]);
+
+    const revealRequest = props.revealRequest;
+    useEffect(() => {
+        if (!revealRequest || lastRevealSeqRef.current === revealRequest.seq) return;
+        const index = rows.findIndex((row) => row.key === revealRequest.workspaceId);
+        if (index === -1) return;
+        lastRevealSeqRef.current = revealRequest.seq;
+        void listRef.current
+            ?.scrollToIndex({ index, animated: true, viewPosition: 0.2 })
+            ?.catch(() => {});
+    }, [revealRequest, rows]);
 
     const isUnreachable = state.kind === "unreachable";
     const isReconnecting =
@@ -294,6 +308,7 @@ export function SidebarScreen(props: {
 
             <View style={[styles.listWrap, isUnreachable && styles.offline]}>
                 <LegendList
+                    ref={listRef}
                     data={rows}
                     keyExtractor={(item) => item.key}
                     renderItem={renderItem}

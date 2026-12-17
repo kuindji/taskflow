@@ -210,6 +210,9 @@ try {
         const repo1Path = join(reposDir, "taskflow-demo");
         const repo2Path = join(reposDir, "mailtray-demo");
 
+        // Preflight both target paths before creating or mutating either repository.
+        await Promise.all([assertFreshRepoDir(repo1Path), assertFreshRepoDir(repo2Path)]);
+
         await initRepo(repo1Path, true);
         // Leave repo2 with an unborn HEAD so `git worktree add` fails cleanly.
         await initRepo(repo2Path, false);

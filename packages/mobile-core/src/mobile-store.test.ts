@@ -155,6 +155,12 @@ describe("useMobileStore", () => {
             type: MSG.GIT_CHANGE_STATS,
             payload: { targetId: "t1", stats: sampleStats },
         });
+        // An unrelated TASK_UPDATED arriving before TASK_LIST must not drop t1's replayed stats.
+        useMobileStore.getState().applyEvent({
+            type: MSG.TASK_UPDATED,
+            payload: { ...task, id: "t-other", title: "Unrelated update" },
+        });
+        expect(useMobileStore.getState().changeStats.t1).toEqual(sampleStats);
 
         const transport = {
             sendRequest: <T>(type: string) => {

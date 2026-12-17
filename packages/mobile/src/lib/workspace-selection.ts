@@ -72,14 +72,15 @@ export function reduceSelection(
         }
         case "sync-layout": {
             if (action.to === "compact") {
-                if (state.selectedId === null) return state;
                 let nextFolded = state.foldedProjects;
-                for (const section of action.sections) {
-                    if (
-                        section.tasks.some((task) => task.id === state.selectedId) &&
-                        nextFolded.includes(section.projectId)
-                    ) {
-                        nextFolded = nextFolded.filter((id) => id !== section.projectId);
+                if (state.selectedId !== null) {
+                    for (const section of action.sections) {
+                        if (
+                            section.tasks.some((task) => task.id === state.selectedId) &&
+                            nextFolded.includes(section.projectId)
+                        ) {
+                            nextFolded = nextFolded.filter((id) => id !== section.projectId);
+                        }
                     }
                 }
                 if (state.expandedId === state.selectedId && nextFolded === state.foldedProjects) {
@@ -91,7 +92,7 @@ export function reduceSelection(
                     foldedProjects: nextFolded,
                 };
             }
-            if (state.expandedId === null || state.selectedId === state.expandedId) {
+            if (state.selectedId === state.expandedId) {
                 return state;
             }
             return { ...state, selectedId: state.expandedId };

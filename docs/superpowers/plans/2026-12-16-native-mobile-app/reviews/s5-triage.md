@@ -19,3 +19,11 @@
 5. **[P3] Preserve replayed Git stats for tasks restored while offline (`mobile-store.ts`)** — **Confirmed.** A stale `archivedTasks` entry caused `TASK_LIST` pruning to drop fresh replayed `changeStats` for a task unarchived while offline. Fix: reconcile `archivedTasks` against active `tasks` on `TASK_LIST` load/refresh before pruning `changeStats` (with unit test).
 6. **[P3] Load Archived once first connection is ready (`ArchivedScreen.tsx`)** — **Confirmed.** Opening Archived during initial `connecting` hit the closed protocol gate and stayed failed after first `connected` (since `onReconnect` does not fire on first open). Fix: wait for `state.kind !== "connecting"` and reload whenever `state.kind === "connected"` or `onReconnect` fires.
 
+## Round 3 (`s5-review-3.md`)
+
+1. **[P2] Scroll newly created tasks into view on compact layouts (`HomeSplit.tsx`, `SidebarScreen.tsx`)** — **Confirmed.** Creating a task in an off-screen project expanded it without scrolling the list to reveal it. Fix: pass a `revealRequest` token from `HomeSplit.tsx` to `SidebarScreen.tsx` and call `listRef.current?.scrollToIndex(...)` once the row appears in `rows`.
+2. **[P2] Carry a cleared workspace selection across layout changes (`workspace-selection.ts`)** — **Confirmed.** Narrowing from split, collapsing the expanded workspace (`expandedId: null`), and widening back treated `null` as a no-op and reopened the stale `selectedId`. Fix: `sync-layout` copies the active workspace id in both directions even when `null` (with unit test).
+3. **[P3] Limit live Git-stat pruning to tasks affected by the event (`mobile-store.ts`)** — **Confirmed.** An unrelated live `TASK_UPDATED` arriving during reconnect before `TASK_LIST` scanned `state.archivedTasks` and deleted fresh replayed stats for an offline-restored task. Fix: live `TASK_CREATED`/`TASK_UPDATED`/`TASK_DELETED` events prune `changeStats` only for the tasks affected by that event (with unit test).
+4. **[P3] Validate both seed directories before creating either repository (`dev-seed.ts`)** — **Confirmed.** Checking `mailtray-demo` only after initializing `taskflow-demo` left `taskflow-demo` behind on failure. Fix: preflight both repo directories with `assertFreshRepoDir` before creating either repo.
+
+
