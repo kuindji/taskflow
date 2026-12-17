@@ -6,6 +6,7 @@ import {
     useReducer,
     useRef,
     useState,
+    useSyncExternalStore,
     type ReactElement,
 } from "react";
 import { StyleSheet, useWindowDimensions, View } from "react-native";
@@ -26,6 +27,7 @@ import { NewTaskSheet } from "../sidebar/NewTaskSheet";
 import { SidebarScreen } from "../sidebar/SidebarScreen";
 import { useTheme } from "../theme/useTheme";
 import { WorkspacePane } from "../workspace/WorkspacePane";
+import { workspaceTarget } from "./workspace-target";
 
 const SIDEBAR_SPLIT_WIDTH = 360;
 
@@ -97,6 +99,10 @@ export function HomeSplit(props: {
     const [newTaskOpen, setNewTaskOpen] = useState(false);
     const [newSessionWorkspace, setNewSessionWorkspace] = useState<WorkspaceModel | null>(null);
     const [revealRequest, setRevealRequest] = useState<{ workspaceId: string; seq: number } | null>(
+        null,
+    );
+    /** The request card an alert tap asked the two-pane session to scroll to. */
+    const [paneFocus, setPaneFocus] = useState<{ sessionId: string; requestId: string } | null>(
         null,
     );
     const revealSeqRef = useRef(0);
@@ -173,6 +179,31 @@ export function HomeSplit(props: {
         });
     }, [pinnedWorkspaceId, activeSessionId]);
 
+    // An alert tap: show its workspace (expanded on the iPhone, selected with its tab on two
+    // panes). The iPhone opens a session itself through `openSession`.
+    const targetVersion = useSyncExternalStore(workspaceTarget.subscribe, workspaceTarget.version);
+    useEffect(() => {
+        const target = workspaceTarget.take();
+        if (!target) return;
+        const entry = findWorkspace(sectionsRef.current, target.workspaceId);
+        if (!entry) return;
+        const { workspace } = entry;
+        dispatch({ type: "unfold", projectId: workspace.projectId });
+        requestReveal(workspace.id);
+        if (!regular) {
+            dispatch({ type: "expand", workspaceId: workspace.id });
+            return;
+        }
+        dispatch({ type: "select", workspaceId: workspace.id });
+        if (target.sessionId === null) return;
+        dispatch({ type: "select-tab", workspaceId: workspace.id, sessionId: target.sessionId });
+        setPaneFocus(
+            target.requestId === null
+                ? null
+                : { sessionId: target.sessionId, requestId: target.requestId },
+        );
+    }, [targetVersion, regular, requestReveal]);
+
     const handleToggleFold = useCallback((projectId: string) => {
         dispatch({ type: "toggle-fold", projectId });
     }, []);
@@ -180,6 +211,7 @@ export function HomeSplit(props: {
     const handlePressWorkspace = useCallback(
         (workspace: WorkspaceModel) => {
             if (regular) {
+                setPaneFocus(null);
                 dispatch({ type: "select", workspaceId: workspace.id });
                 return;
             }
@@ -265,8 +297,14 @@ export function HomeSplit(props: {
                             workspace={selectedEntry?.workspace ?? null}
                             projectName={selectedEntry?.projectName ?? ""}
                             activeSessionId={activeSessionId}
+                            focusRequestId={
+                                paneFocus !== null && paneFocus.sessionId === activeSessionId
+                                    ? paneFocus.requestId
+                                    : null
+                            }
                             onSelectTab={(sessionId) => {
                                 if (!selectedEntry) return;
+                                setPaneFocus(null);
                                 dispatch({
                                     type: "select-tab",
                                     workspaceId: selectedEntry.workspace.id,

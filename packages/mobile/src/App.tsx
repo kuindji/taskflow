@@ -10,6 +10,7 @@ import { lazy, Suspense, useEffect, useMemo, type ReactElement } from "react";
 import { Linking } from "react-native";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 
+import { AlertProvider } from "./alerts/AlertProvider";
 import { ConnectionProvider } from "./connection/ConnectionProvider";
 import { useConnection } from "./connection/useConnection";
 import { RootNavigator } from "./navigation/RootNavigator";
@@ -72,13 +73,15 @@ function Navigation(): ReactElement {
     );
     // Keyed on resetKey: a machine switch, remove or revoke starts with clean routes and sheets.
     return (
-        <NavigationContainer
-            key={resetKey}
-            ref={navigationRef}
-            theme={navTheme}
-            onReady={links.onReady}>
-            <RootNavigator />
-        </NavigationContainer>
+        <AlertProvider navigationRef={navigationRef}>
+            <NavigationContainer
+                key={resetKey}
+                ref={navigationRef}
+                theme={navTheme}
+                onReady={links.onReady}>
+                <RootNavigator />
+            </NavigationContainer>
+        </AlertProvider>
     );
 }
 

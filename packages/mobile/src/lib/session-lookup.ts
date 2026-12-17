@@ -7,6 +7,11 @@ export interface SessionContext {
     owner: { taskId: string } | { projectId: string };
 }
 
+/** A task's workspace title, as the sidebar shows it. */
+export function taskWorkspaceTitle(task: Task): string {
+    return task.title.trim() || task.description.trim() || "Untitled";
+}
+
 /** Finds a session among active tasks and project-level sessions, with its workspace. */
 export function findSessionContext(
     projects: readonly Project[],
@@ -19,7 +24,7 @@ export function findSessionContext(
             return {
                 ref,
                 workspaceId: task.id,
-                workspaceTitle: task.title.trim() || task.description.trim() || "Untitled",
+                workspaceTitle: taskWorkspaceTitle(task),
                 owner: { taskId: task.id },
             };
         }

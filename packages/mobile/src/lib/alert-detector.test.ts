@@ -1,0 +1,503 @@
+import { beforeEach, describe, expect, test } from "bun:test";
+import type { MobileStoreState } from "@taskflow/mobile-core";
+import {
+    MSG,
+    type Project,
+    type SdkPendingRequestsChangedEvent,
+    type SessionExitedEvent,
+    type SessionRef,
+    type SessionStatusEvent,
+    type Task,
+    type WsEvent,
+} from "@taskflow/shared";
+
+import {
+    ATTENTION_SETTLE_MS,
+    createAlertDetector,
+    type AlertDetector,
+    type MobileAlert,
+} from "./alert-detector";
+
+function session(id: string, type: SessionRef["type"], mode?: "sdk"): SessionRef {
+    return { id, type, label: type, createdAt: "2026-12-17T10:00:00Z", ...(mode ? { mode } : {}) };
+}
+
+function task(id: string, title: string, sessions: SessionRef[], parentId?: string): Task {
+    return {
+        id,
+        projectId: "p1",
+        ...(parentId ? { parentId } : {}),
+        title,
+        description: "",
+        notes: "",
+        worktree: { enabled: false, path: null, branch: null, pr: null },
+        sessions,
+        attributes: [],
+        createdAt: "2026-12-17T10:00:00Z",
+        status: "active",
+        archivedAt: null,
+        pinned: false,
+    };
+}
+
+function project(id: string, name: string, sessions: SessionRef[] = []): Project {
+    return { id, name, path: `/src/${id}`, sessions, attributes: [], createdAt: "2026-12-17" };
+}
+
+type StoreSlice = Pick<
+    MobileStoreState,
+    "projects" | "tasks" | "sessionStatuses" | "pendingCountsBySession" | "pendingKindBySession"
+>;
+
+function without<T>(record: Record<string, T>, key: string): Record<string, T> {
+    return Object.fromEntries(Object.entries(record).filter(([k]) => k !== key));
+}
+
+/** A tiny store: `apply` mirrors the mobile store's handling of the events these tests send. */
+function makeStore(initial: Partial<StoreSlice>) {
+    let state: StoreSlice = {
+        projects: [],
+        tasks: [],
+        sessionStatuses: {},
+        pendingCountsBySession: {},
+        pendingKindBySession: {},
+        ...initial,
+    };
+    return {
+        get: () => state as MobileStoreState,
+        apply(event: WsEvent) {
+            if (event.type === MSG.SESSION_STATUS) {
+                const p = event.payload as SessionStatusEvent;
+                state = {
+                    ...state,
+                    sessionStatuses: { ...state.sessionStatuses, [p.sessionId]: p.status },
+                };
+            } else if (event.type === MSG.SESSION_EXITED) {
+                const p = event.payload as SessionExitedEvent;
+                state = {
+                    ...state,
+                    sessionStatuses: without(state.sessionStatuses, p.sessionId),
+                    pendingCountsBySession: without(state.pendingCountsBySession, p.sessionId),
+                };
+            } else if (event.type === MSG.SDK_PENDING_REQUESTS_CHANGED) {
+                const p = event.payload as SdkPendingRequestsChangedEvent;
+                state = {
+                    ...state,
+                    pendingCountsBySession:
+                        p.count > 0
+                            ? { ...state.pendingCountsBySession, [p.sessionId]: p.count }
+                            : without(state.pendingCountsBySession, p.sessionId),
+                };
+            } else if (event.type === MSG.TASK_UPDATED) {
+                const t = event.payload as Task;
+                state = { ...state, tasks: state.tasks.map((x) => (x.id === t.id ? t : x)) };
+            }
+        },
+    };
+}
+
+function makeScheduler() {
+    let now = 0;
+    let timers: { at: number; run: () => void; cancelled: boolean }[] = [];
+    return {
+        schedule(run: () => void, delayMs: number) {
+            const timer = { at: now + delayMs, run, cancelled: false };
+            timers.push(timer);
+            return () => {
+                timer.cancelled = true;
+            };
+        },
+        advance(ms: number) {
+            now += ms;
+            const due = timers.filter((t) => t.at <= now && !t.cancelled);
+            timers = timers.filter((t) => t.at > now && !t.cancelled);
+            for (const t of due) t.run();
+        },
+        pending: () => timers.filter((t) => !t.cancelled).length,
+    };
+}
+
+const status = (
+    sessionId: string,
+    s: SessionStatusEvent["status"],
+    extra: Partial<SessionStatusEvent> = {},
+): WsEvent => ({
+    type: MSG.SESSION_STATUS,
+    payload: { sessionId, status: s, ...extra },
+});
+const pending = (payload: SdkPendingRequestsChangedEvent): WsEvent => ({
+    type: MSG.SDK_PENDING_REQUESTS_CHANGED,
+    payload,
+});
+const exited = (sessionId: string): WsEvent => ({
+    type: MSG.SESSION_EXITED,
+    payload: { sessionId, exitCode: 0 },
+});
+
+describe("alert detector", () => {
+    let store: ReturnType<typeof makeStore>;
+    let scheduler: ReturnType<typeof makeScheduler>;
+    let alerts: MobileAlert[];
+    let foreground: boolean;
+    let detector: AlertDetector;
+    let nextId: number;
+
+    const send = (event: WsEvent) => {
+        detector.handle(event, store.get());
+        store.apply(event);
+    };
+
+    const setup = (initial: Partial<StoreSlice>) => {
+        store = makeStore(initial);
+        scheduler = makeScheduler();
+        alerts = [];
+        foreground = true;
+        nextId = 0;
+        detector = createAlertDetector({
+            emit: (alert) => alerts.push(alert),
+            getState: store.get,
+            isForeground: () => foreground,
+            schedule: scheduler.schedule,
+            newId: () => `a${++nextId}`,
+        });
+    };
+
+    const sdkTask = () => task("t1", "Fix login", [session("s1", "claude", "sdk")]);
+
+    beforeEach(() => setup({ tasks: [sdkTask()] }));
+
+    test("a pending request opening emits one approval alert", () => {
+        send(
+            pending({
+                sessionId: "s1",
+                count: 1,
+                kind: "approval",
+                openedKind: "approval",
+                openedRequestId: "r1",
+            }),
+        );
+        expect(alerts).toEqual([
+            {
+                id: "a1",
+                kind: "approval",
+                sessionId: "s1",
+                workspaceId: "t1",
+                text: "claude in Fix login needs approval",
+                requestId: "r1",
+                target: "session",
+            },
+        ]);
+    });
+
+    test("the alert kind is openedKind, not the oldest request's kind", () => {
+        setup({ tasks: [sdkTask()], pendingCountsBySession: { s1: 1 } });
+        send(
+            pending({
+                sessionId: "s1",
+                count: 2,
+                kind: "approval",
+                openedKind: "question",
+                openedRequestId: "r2",
+            }),
+        );
+        expect(alerts).toHaveLength(1);
+        expect(alerts[0]?.kind).toBe("question");
+        expect(alerts[0]?.text).toBe("claude in Fix login has a question");
+        expect(alerts[0]?.requestId).toBe("r2");
+    });
+
+    test("two approvals in one session: the second alert carries the second request", () => {
+        send(
+            pending({
+                sessionId: "s1",
+                count: 1,
+                kind: "approval",
+                openedKind: "approval",
+                openedRequestId: "r1",
+            }),
+        );
+        send(
+            pending({
+                sessionId: "s1",
+                count: 2,
+                kind: "approval",
+                openedKind: "approval",
+                openedRequestId: "r2",
+            }),
+        );
+        expect(alerts.map((a) => a.requestId)).toEqual(["r1", "r2"]);
+    });
+
+    test("a plan alert says the plan is ready", () => {
+        send(
+            pending({
+                sessionId: "s1",
+                count: 1,
+                kind: "plan",
+                openedKind: "plan",
+                openedRequestId: "r1",
+            }),
+        );
+        expect(alerts[0]?.text).toBe("claude in Fix login has a plan ready");
+    });
+
+    test("a broadcast without openedKind emits nothing", () => {
+        setup({ tasks: [sdkTask()], pendingCountsBySession: { s1: 2 } });
+        send(pending({ sessionId: "s1", count: 1, kind: "approval" }));
+        send(pending({ sessionId: "s1", count: 0 }));
+        expect(alerts).toEqual([]);
+    });
+
+    test("working → attention with nothing pending waits the settle time, then emits waiting", () => {
+        send(status("s1", "working"));
+        send(status("s1", "attention"));
+        expect(alerts).toEqual([]);
+        scheduler.advance(ATTENTION_SETTLE_MS - 1);
+        expect(alerts).toEqual([]);
+        scheduler.advance(1);
+        expect(alerts).toHaveLength(1);
+        expect(alerts[0]).toMatchObject({
+            kind: "waiting",
+            text: "claude in Fix login is waiting for you",
+            requestId: null,
+            target: "session",
+        });
+    });
+
+    test("attention that wasn't preceded by working emits nothing", () => {
+        send(status("s1", "initializing"));
+        send(status("s1", "attention"));
+        scheduler.advance(ATTENTION_SETTLE_MS);
+        expect(alerts).toEqual([]);
+    });
+
+    test("attention followed by an opened question emits only the question", () => {
+        send(status("s1", "working"));
+        send(status("s1", "attention"));
+        scheduler.advance(100);
+        send(
+            pending({
+                sessionId: "s1",
+                count: 1,
+                kind: "question",
+                openedKind: "question",
+                openedRequestId: "q1",
+            }),
+        );
+        scheduler.advance(ATTENTION_SETTLE_MS * 2);
+        expect(alerts.map((a) => a.kind)).toEqual(["question"]);
+    });
+
+    describe("CLI sessions", () => {
+        beforeEach(() => setup({ tasks: [task("t1", "Fix login", [session("c1", "codex")])] }));
+
+        test("hook working → attention emits waiting", () => {
+            send(status("c1", "working", { mode: "cli" }));
+            send(status("c1", "attention", { mode: "cli" }));
+            scheduler.advance(ATTENTION_SETTLE_MS);
+            expect(alerts.map((a) => a.text)).toEqual(["codex in Fix login is waiting for you"]);
+        });
+
+        test("an activity-derived attention emits nothing", () => {
+            send(status("c1", "working", { mode: "cli", source: "activity" }));
+            send(status("c1", "attention", { mode: "cli", source: "activity" }));
+            scheduler.advance(ATTENTION_SETTLE_MS);
+            expect(alerts).toEqual([]);
+        });
+
+        test("hook working → activity attention → hook attention emits exactly one waiting", () => {
+            send(status("c1", "working", { mode: "cli" }));
+            send(status("c1", "attention", { mode: "cli", source: "activity" }));
+            scheduler.advance(ATTENTION_SETTLE_MS);
+            send(status("c1", "attention", { mode: "cli" }));
+            scheduler.advance(ATTENTION_SETTLE_MS);
+            expect(alerts.map((a) => a.kind)).toEqual(["waiting"]);
+        });
+
+        test("an exit still emits exited", () => {
+            send(exited("c1"));
+            expect(alerts).toHaveLength(1);
+            expect(alerts[0]).toMatchObject({ kind: "exited", text: "codex in Fix login exited" });
+        });
+    });
+
+    test("an exit of a known session opens its workspace; an unknown id emits nothing", () => {
+        send(exited("nope"));
+        expect(alerts).toEqual([]);
+        send(exited("s1"));
+        expect(alerts).toEqual([
+            {
+                id: "a1",
+                kind: "exited",
+                sessionId: "s1",
+                workspaceId: "t1",
+                text: "claude in Fix login exited",
+                requestId: null,
+                target: "workspace",
+            },
+        ]);
+    });
+
+    test("an explicit close (TASK_UPDATED drops the session, then SESSION_EXITED) still names the task", () => {
+        send({ type: MSG.TASK_UPDATED, payload: task("t1", "Fix login", []) });
+        send(exited("s1"));
+        expect(alerts.map((a) => a.text)).toEqual(["claude in Fix login exited"]);
+    });
+
+    test("an exit's owner memory is forgotten once handled", () => {
+        send({ type: MSG.TASK_UPDATED, payload: task("t1", "Fix login", []) });
+        send(exited("s1"));
+        send(exited("s1"));
+        expect(alerts).toHaveLength(1);
+    });
+
+    describe("a pending waiting timer is dropped", () => {
+        beforeEach(() => {
+            send(status("s1", "working"));
+            send(status("s1", "attention"));
+        });
+
+        test("when the session goes back to working", () => {
+            send(status("s1", "working"));
+            scheduler.advance(ATTENTION_SETTLE_MS);
+            expect(alerts).toEqual([]);
+        });
+
+        test("when the session exits (only exited is emitted)", () => {
+            send(exited("s1"));
+            scheduler.advance(ATTENTION_SETTLE_MS);
+            expect(alerts.map((a) => a.kind)).toEqual(["exited"]);
+        });
+
+        test("when the app leaves the foreground and comes back", () => {
+            foreground = false;
+            detector.backgrounded();
+            foreground = true;
+            scheduler.advance(ATTENTION_SETTLE_MS);
+            expect(alerts).toEqual([]);
+            expect(scheduler.pending()).toBe(0);
+        });
+
+        test("when dispose() runs", () => {
+            detector.dispose();
+            scheduler.advance(ATTENTION_SETTLE_MS);
+            expect(alerts).toEqual([]);
+            expect(scheduler.pending()).toBe(0);
+        });
+    });
+
+    test("in the background nothing is emitted, and a timer firing there emits nothing", () => {
+        foreground = false;
+        send(
+            pending({
+                sessionId: "s1",
+                count: 1,
+                kind: "approval",
+                openedKind: "approval",
+                openedRequestId: "r1",
+            }),
+        );
+        send(exited("s1"));
+        expect(alerts).toEqual([]);
+
+        setup({ tasks: [sdkTask()] });
+        send(status("s1", "working"));
+        send(status("s1", "attention"));
+        foreground = false;
+        scheduler.advance(ATTENTION_SETTLE_MS);
+        expect(alerts).toEqual([]);
+    });
+
+    test("after dispose() handle() does nothing", () => {
+        detector.dispose();
+        send(
+            pending({
+                sessionId: "s1",
+                count: 1,
+                kind: "approval",
+                openedKind: "approval",
+                openedRequestId: "r1",
+            }),
+        );
+        expect(alerts).toEqual([]);
+    });
+
+    test("a project-level session uses the project name", () => {
+        setup({ projects: [project("p1", "taskflow", [session("ps", "codex", "sdk")])] });
+        send(
+            pending({
+                sessionId: "ps",
+                count: 1,
+                kind: "approval",
+                openedKind: "approval",
+                openedRequestId: "r1",
+            }),
+        );
+        expect(alerts[0]).toMatchObject({
+            text: "codex in taskflow needs approval",
+            workspaceId: "project:p1",
+        });
+    });
+
+    test("a subtask's session never alerts, while a top-level task's in the same batch does", () => {
+        setup({
+            tasks: [sdkTask(), task("sub", "Child", [session("x1", "claude", "sdk")], "t1")],
+        });
+        send(
+            pending({
+                sessionId: "x1",
+                count: 1,
+                kind: "approval",
+                openedKind: "approval",
+                openedRequestId: "r1",
+            }),
+        );
+        send(status("x1", "working"));
+        send(status("x1", "attention"));
+        send(
+            pending({
+                sessionId: "s1",
+                count: 1,
+                kind: "approval",
+                openedKind: "approval",
+                openedRequestId: "r2",
+            }),
+        );
+        scheduler.advance(ATTENTION_SETTLE_MS);
+        send(exited("x1"));
+        expect(alerts.map((a) => a.sessionId)).toEqual(["s1"]);
+    });
+
+    test("a session moved into a subtask stops alerting, including its exit", () => {
+        setup({ tasks: [sdkTask(), task("sub", "Child", [], "t1")] });
+        send({ type: MSG.TASK_UPDATED, payload: task("t1", "Fix login", []) });
+        send({
+            type: MSG.TASK_UPDATED,
+            payload: task("sub", "Child", [session("s1", "claude", "sdk")], "t1"),
+        });
+        send(
+            pending({
+                sessionId: "s1",
+                count: 1,
+                kind: "approval",
+                openedKind: "approval",
+                openedRequestId: "r1",
+            }),
+        );
+        send(exited("s1"));
+        expect(alerts).toEqual([]);
+    });
+
+    test("a waiting alert whose session moved into a subtask during the settle is dropped", () => {
+        setup({ tasks: [sdkTask(), task("sub", "Child", [], "t1")] });
+        send(status("s1", "working"));
+        send(status("s1", "attention"));
+        send({ type: MSG.TASK_UPDATED, payload: task("t1", "Fix login", []) });
+        send({
+            type: MSG.TASK_UPDATED,
+            payload: task("sub", "Child", [session("s1", "claude", "sdk")], "t1"),
+        });
+        scheduler.advance(ATTENTION_SETTLE_MS);
+        expect(alerts).toEqual([]);
+    });
+});

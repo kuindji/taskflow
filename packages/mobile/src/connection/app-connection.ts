@@ -43,8 +43,17 @@ export interface AppConnectionSnapshot {
     resetKey: number;
 }
 
+/** Sees each live event before the store applies it (the alert detector). */
+export interface EventTap {
+    /** `before` is the store as it was before the event. */
+    handle(event: WsEvent, before: MobileStoreState): void;
+    /** The stores were reset (machine switch, remove, revoke). */
+    reset(): void;
+}
+
 export interface AppConnection {
     controller: ConnectionController;
+    setEventTap(tap: EventTap | null): void;
     getSnapshot(): AppConnectionSnapshot;
     subscribe(listener: () => void): () => void;
     refreshArchived(): Promise<boolean>;
@@ -113,6 +122,7 @@ export function createAppConnection(): AppConnection {
             return useMobileStore.getState().loadArchivedTasks(scope.transport);
         });
     let archiveLoader = newArchiveLoader();
+    let eventTap: EventTap | null = null;
 
     const takeThemeId = () => {
         const themeId = selectedThemeId();
@@ -164,6 +174,7 @@ export function createAppConnection(): AppConnection {
                 if (!scope.isCurrent()) return;
                 const store = useMobileStore.getState();
                 const restored = isUnseenActiveParentRestore(event, store);
+                eventTap?.handle(event, store);
                 store.applyEvent(event);
                 forgetExitedSdkSession(event, scope.backendId);
                 if (restored) void store.refreshTasks(scope.transport);
@@ -190,6 +201,7 @@ export function createAppConnection(): AppConnection {
             useMobileStore.getState().reset();
             if (previous) useSdkSessionStore.getState().clearBackend(previous.backendId);
             sessionUi.clearAll();
+            eventTap?.reset();
             archiveWanted = false;
             archiveLoader = newArchiveLoader();
             update({ scope: null, resetKey: snapshot.resetKey + 1 });
@@ -212,6 +224,9 @@ export function createAppConnection(): AppConnection {
         },
         setTaskWorkspaceOpen(open) {
             archiveWanted = open;
+        },
+        setEventTap(tap) {
+            eventTap = tap;
         },
     };
 }

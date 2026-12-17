@@ -47,6 +47,7 @@ export function ConnectionProvider(props: { children: ReactNode }): ReactElement
             transport: snapshot.scope?.transport ?? null,
             refreshArchived: app.refreshArchived,
             setTaskWorkspaceOpen: app.setTaskWorkspaceOpen,
+            setEventTap: app.setEventTap,
             resetKey: snapshot.resetKey,
         }),
         [state, controller, machines, snapshot.scope, snapshot.resetKey, app],

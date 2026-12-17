@@ -14,6 +14,8 @@ export function WorkspacePane(props: {
     workspace: WorkspaceModel | null;
     projectName: string;
     activeSessionId: string | null;
+    /** A pending request card to scroll the active session to (an alert tap). */
+    focusRequestId: string | null;
     onSelectTab: (sessionId: string) => void;
     onNewSession: () => void;
 }): ReactElement {
@@ -50,7 +52,11 @@ export function WorkspacePane(props: {
                 onNewSession={props.onNewSession}
             />
             {activePill ? (
-                <SessionScreen key={activePill.sessionId} sessionId={activePill.sessionId} />
+                <SessionScreen
+                    key={activePill.sessionId}
+                    sessionId={activePill.sessionId}
+                    focusRequestId={props.focusRequestId}
+                />
             ) : (
                 <View style={styles.empty}>
                     <Text style={[styles.emptyText, { color: theme.mutedForeground }]}>

@@ -1,6 +1,16 @@
-import { CommonActions, type NavigationProp, type ParamListBase } from "@react-navigation/native";
+import {
+    CommonActions,
+    type NavigationAction,
+    type NavigationState,
+} from "@react-navigation/native";
 
 import { sessionOpenAction, type StackRoute } from "../lib/session-nav";
+
+/** A screen's `navigation` or the container's ref: both open sessions in the root stack. */
+interface RootNavigator {
+    getState(): Pick<NavigationState, "routes"> | undefined;
+    dispatch(action: NavigationAction): void;
+}
 
 function routeSessionId(params: unknown): string | undefined {
     if (typeof params !== "object" || params === null || !("sessionId" in params)) return undefined;
@@ -14,11 +24,12 @@ function routeSessionId(params: unknown): string | undefined {
  * so its selection and scroll position survive.
  */
 export function openSession(
-    navigation: NavigationProp<ParamListBase>,
+    navigation: RootNavigator,
     sessionId: string,
     requestId?: string,
 ): void {
     const state = navigation.getState();
+    if (!state) return;
     const stack: StackRoute[] = state.routes.map((route) => ({
         name: route.name,
         sessionId: routeSessionId(route.params),

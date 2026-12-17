@@ -3,6 +3,7 @@ import { createContext, useContext } from "react";
 
 import type { ConnectionController, ConnectionState } from "../lib/connection-controller";
 import type { SavedMachine } from "../lib/machines";
+import type { EventTap } from "./app-connection";
 
 export interface ConnectionContextValue {
     state: ConnectionState;
@@ -16,6 +17,8 @@ export interface ConnectionContextValue {
     refreshArchived: () => Promise<boolean>;
     /** Tracks whether a task workspace is open so reconnects reload archived tasks only then. */
     setTaskWorkspaceOpen: (open: boolean) => void;
+    /** Routes live events through `tap` before the store applies them; null removes it. */
+    setEventTap: (tap: EventTap | null) => void;
     /** Bumped on every machine switch, remove or revoke: key the navigator on it. */
     resetKey: number;
 }

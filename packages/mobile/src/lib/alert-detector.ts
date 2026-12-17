@@ -1,0 +1,261 @@
+import type { MobileStoreState } from "@taskflow/mobile-core";
+import {
+    MSG,
+    type SdkPendingAttentionKind,
+    type SdkPendingRequestsChangedEvent,
+    type SessionExitedEvent,
+    type SessionRef,
+    type SessionStatus,
+    type SessionStatusEvent,
+    type WsEvent,
+} from "@taskflow/shared";
+
+import { taskWorkspaceTitle } from "./session-lookup";
+import { PROJECT_WORKSPACE_PREFIX } from "./sidebar-model";
+
+export type AlertKind = SdkPendingAttentionKind | "waiting" | "exited";
+
+export interface MobileAlert {
+    id: string;
+    kind: AlertKind;
+    sessionId: string;
+    workspaceId: string;
+    text: string;
+    /** The request that opened, for request alerts; the tap focuses its card while it's pending. */
+    requestId: string | null;
+    /** Exited alerts open the workspace: the session is gone. */
+    target: "session" | "workspace";
+}
+
+export interface AlertDetector {
+    /** Call before the store applies the event; `before` is the store as it was. */
+    handle(event: WsEvent, before: MobileStoreState): void;
+    /** AppState left "active" for "background": cancels every pending settle timer. */
+    backgrounded(): void;
+    /** Cancels pending settle timers; later handle() calls do nothing. */
+    dispose(): void;
+}
+
+/** The backend sends `attention` just before the pending count when a request opens. */
+export const ATTENTION_SETTLE_MS = 750;
+
+interface Owner {
+    type: SessionRef["type"];
+    mode: "sdk" | "cli";
+    workspaceId: string;
+    title: string;
+}
+
+type OwnerSource = Pick<MobileStoreState, "projects" | "tasks">;
+
+interface OwnerIndex {
+    /** Sessions of the workspaces the sidebar shows: projects and top-level active tasks. */
+    visible: Map<string, Owner>;
+    /** Sessions of subtasks, which the sidebar doesn't show. */
+    hidden: Set<string>;
+}
+
+function modeOf(ref: SessionRef): "sdk" | "cli" {
+    return ref.mode === "sdk" ? "sdk" : "cli";
+}
+
+function buildOwnerIndex(source: OwnerSource): OwnerIndex {
+    const visible = new Map<string, Owner>();
+    const hidden = new Set<string>();
+    for (const task of source.tasks) {
+        if (task.parentId) {
+            for (const ref of task.sessions) hidden.add(ref.id);
+            continue;
+        }
+        if (task.status !== "active") continue;
+        const title = taskWorkspaceTitle(task);
+        for (const ref of task.sessions) {
+            visible.set(ref.id, { type: ref.type, mode: modeOf(ref), workspaceId: task.id, title });
+        }
+    }
+    for (const project of source.projects) {
+        for (const ref of project.sessions) {
+            visible.set(ref.id, {
+                type: ref.type,
+                mode: modeOf(ref),
+                workspaceId: `${PROJECT_WORKSPACE_PREFIX}${project.id}`,
+                title: project.name,
+            });
+        }
+    }
+    return { visible, hidden };
+}
+
+const SUFFIX: Record<AlertKind, string> = {
+    approval: "needs approval",
+    question: "has a question",
+    plan: "has a plan ready",
+    waiting: "is waiting for you",
+    exited: "exited",
+};
+
+function isAttentionKind(value: unknown): value is SdkPendingAttentionKind {
+    return value === "approval" || value === "question" || value === "plan";
+}
+
+/**
+ * Turns live events into foreground alerts for sessions that need the owner. Pure: timers,
+ * foreground state and the store come in through `deps`.
+ */
+export function createAlertDetector(deps: {
+    emit: (alert: MobileAlert) => void;
+    getState: () => MobileStoreState;
+    isForeground: () => boolean;
+    schedule: (run: () => void, delayMs: number) => () => void;
+    newId: () => string;
+}): AlertDetector {
+    let disposed = false;
+    let indexSource: OwnerSource | null = null;
+    let index: OwnerIndex = { visible: new Map(), hidden: new Set() };
+    /** The last visible owner of each session, for labelling an exit after an explicit close. */
+    const lastVisibleOwner = new Map<string, Owner>();
+    /** CLI statuses from agent hooks only (no `source: "activity"`). */
+    const hookStatusBySession = new Map<string, SessionStatus>();
+    const settleTimers = new Map<string, () => void>();
+
+    const indexFor = (source: OwnerSource): OwnerIndex => {
+        if (
+            indexSource === null ||
+            indexSource.tasks !== source.tasks ||
+            indexSource.projects !== source.projects
+        ) {
+            indexSource = { tasks: source.tasks, projects: source.projects };
+            index = buildOwnerIndex(source);
+        }
+        return index;
+    };
+
+    const remember = (current: OwnerIndex) => {
+        for (const [sessionId, owner] of current.visible) lastVisibleOwner.set(sessionId, owner);
+        for (const sessionId of current.hidden) {
+            if (!current.visible.has(sessionId)) lastVisibleOwner.delete(sessionId);
+        }
+    };
+
+    const cancelSettle = (sessionId: string) => {
+        const cancel = settleTimers.get(sessionId);
+        if (!cancel) return;
+        cancel();
+        settleTimers.delete(sessionId);
+    };
+
+    const cancelAll = () => {
+        for (const cancel of settleTimers.values()) cancel();
+        settleTimers.clear();
+    };
+
+    const emit = (
+        kind: AlertKind,
+        sessionId: string,
+        owner: Owner,
+        requestId: string | null,
+    ): void => {
+        deps.emit({
+            id: deps.newId(),
+            kind,
+            sessionId,
+            workspaceId: owner.workspaceId,
+            text: `${owner.type} in ${owner.title} ${SUFFIX[kind]}`,
+            requestId,
+            target: kind === "exited" ? "workspace" : "session",
+        });
+    };
+
+    const settleWaiting = (sessionId: string) => {
+        settleTimers.delete(sessionId);
+        if (disposed || !deps.isForeground()) return;
+        const state = deps.getState();
+        if (state.sessionStatuses[sessionId] !== "attention") return;
+        if ((state.pendingCountsBySession[sessionId] ?? 0) > 0) return;
+        const owner = indexFor(state).visible.get(sessionId);
+        if (owner) emit("waiting", sessionId, owner, null);
+    };
+
+    const onStatus = (
+        payload: SessionStatusEvent,
+        before: MobileStoreState,
+        current: OwnerIndex,
+    ) => {
+        const { sessionId, status } = payload;
+        const fromActivity = payload.source === "activity";
+        const previousHook = hookStatusBySession.get(sessionId);
+        if (!fromActivity) hookStatusBySession.set(sessionId, status);
+        if (status !== "attention") {
+            cancelSettle(sessionId);
+            return;
+        }
+        if (fromActivity) return;
+        const owner = current.visible.get(sessionId);
+        if (!owner || !deps.isForeground()) return;
+        const wasWorking =
+            owner.mode === "cli"
+                ? previousHook === "working"
+                : before.sessionStatuses[sessionId] === "working";
+        if (!wasWorking || (before.pendingCountsBySession[sessionId] ?? 0) > 0) return;
+        cancelSettle(sessionId);
+        settleTimers.set(
+            sessionId,
+            deps.schedule(() => settleWaiting(sessionId), ATTENTION_SETTLE_MS),
+        );
+    };
+
+    return {
+        handle(event, before) {
+            if (disposed) return;
+            const current = indexFor(before);
+            remember(current);
+            switch (event.type) {
+                case MSG.SDK_PENDING_REQUESTS_CHANGED: {
+                    const payload = event.payload as SdkPendingRequestsChangedEvent | null;
+                    if (!payload || typeof payload.sessionId !== "string") return;
+                    if (!isAttentionKind(payload.openedKind)) return;
+                    cancelSettle(payload.sessionId);
+                    const owner = current.visible.get(payload.sessionId);
+                    if (!owner || !deps.isForeground()) return;
+                    emit(
+                        payload.openedKind,
+                        payload.sessionId,
+                        owner,
+                        payload.openedRequestId ?? null,
+                    );
+                    return;
+                }
+                case MSG.SESSION_STATUS: {
+                    const payload = event.payload as SessionStatusEvent | null;
+                    if (!payload || typeof payload.sessionId !== "string") return;
+                    onStatus(payload, before, current);
+                    return;
+                }
+                case MSG.SESSION_EXITED: {
+                    const payload = event.payload as SessionExitedEvent | null;
+                    if (!payload || typeof payload.sessionId !== "string") return;
+                    const { sessionId } = payload;
+                    cancelSettle(sessionId);
+                    hookStatusBySession.delete(sessionId);
+                    const owner = current.hidden.has(sessionId)
+                        ? undefined
+                        : (current.visible.get(sessionId) ?? lastVisibleOwner.get(sessionId));
+                    lastVisibleOwner.delete(sessionId);
+                    if (owner && deps.isForeground()) emit("exited", sessionId, owner, null);
+                    return;
+                }
+                default:
+                    return;
+            }
+        },
+        backgrounded() {
+            cancelAll();
+        },
+        dispose() {
+            disposed = true;
+            cancelAll();
+            lastVisibleOwner.clear();
+            hookStatusBySession.clear();
+        },
+    };
+}
