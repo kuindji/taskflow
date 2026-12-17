@@ -3,6 +3,7 @@ import type { SdkSessionConfig, SdkSessionSetConfigPayload } from "@taskflow/sha
 import type { SdkComposerConfigOptions, SdkConfigOption } from "../types";
 import { cn } from "../utils/cn";
 import { FORCE_STOP_AFTER_MS } from "../timeline/segments";
+import { turnKeyFor } from "../timeline/turn-key";
 
 export type SdkConfigPatch = Omit<SdkSessionSetConfigPayload, "sessionId">;
 
@@ -72,7 +73,7 @@ export const SdkComposer = memo(function SdkComposer({
     const [forceReadyTurnKey, setForceReadyTurnKey] = useState<string | null>(null);
     const textareaRef = useRef<HTMLTextAreaElement>(null);
 
-    const turnKey = isRunning ? (activeTurnId ?? "running") : null;
+    const turnKey = turnKeyFor(isRunning, activeTurnId);
     const interruptInProgress = turnKey !== null && interruptedTurnKey === turnKey;
     const showForceStop = turnKey !== null && forceReadyTurnKey === turnKey;
 

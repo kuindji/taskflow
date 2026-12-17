@@ -2,6 +2,11 @@
 import { memo, useState } from "react";
 import type { SdkPendingUserInputRequest, SdkUserInputQuestion } from "@taskflow/shared";
 import { cn } from "../utils/cn";
+import {
+    resolveUserInputAnswers,
+    showsFreeText,
+    type QuestionDraft,
+} from "../requests/user-input-answers";
 
 export interface SdkPendingUserInputCardProps {
     request: SdkPendingUserInputRequest;
@@ -12,35 +17,6 @@ export interface SdkPendingUserInputCardProps {
         answers: Record<string, string | string[]>,
     ) => Promise<void> | void;
     className?: string;
-}
-
-interface QuestionDraft {
-    selected: string[];
-    freeText: string;
-}
-
-function buildSubmittedAnswer(
-    question: SdkUserInputQuestion,
-    draft: QuestionDraft | undefined,
-): string | string[] | null {
-    const selected = draft?.selected ?? [];
-    const trimmedFree = draft?.freeText.trim() ?? "";
-
-    if (question.multiSelect) {
-        const combined = [...selected];
-        if (trimmedFree.length > 0 && !combined.includes(trimmedFree)) {
-            combined.push(trimmedFree);
-        }
-        return combined.length > 0 ? combined : null;
-    }
-
-    if (trimmedFree.length > 0) {
-        return trimmedFree;
-    }
-    if (selected.length > 0) {
-        return selected[0] ?? null;
-    }
-    return null;
 }
 
 export const SdkPendingUserInputCard = memo(function SdkPendingUserInputCard({
@@ -99,22 +75,11 @@ export const SdkPendingUserInputCard = memo(function SdkPendingUserInputCard({
         });
     };
 
-    const resolvedAnswers: Record<string, string | string[]> = {};
-    let allRequiredAnswered = true;
-    for (const question of request.questions) {
-        const answer = buildSubmittedAnswer(question, drafts[question.id]);
-        if (answer === null) {
-            if (question.required !== false) {
-                if (question.allowEmpty === true) {
-                    resolvedAnswers[question.id] = question.multiSelect ? [] : "";
-                } else {
-                    allRequiredAnswered = false;
-                }
-            }
-        } else {
-            resolvedAnswers[question.id] = answer;
-        }
-    }
+    const { answers: resolvedAnswers, missingQuestionId } = resolveUserInputAnswers(
+        request,
+        drafts,
+    );
+    const allRequiredAnswered = missingQuestionId === null;
 
     const handleSubmit = (event: React.SyntheticEvent<HTMLFormElement>) => {
         event.preventDefault();
@@ -142,7 +107,7 @@ export const SdkPendingUserInputCard = memo(function SdkPendingUserInputCard({
                 {request.questions.map((question, qIndex) => {
                     const draft = drafts[question.id] ?? { selected: [], freeText: "" };
                     const options = question.options ?? [];
-                    const showFreeText = question.allowFreeText !== false || options.length === 0;
+                    const showFreeText = showsFreeText(question);
 
                     return (
                         <fieldset

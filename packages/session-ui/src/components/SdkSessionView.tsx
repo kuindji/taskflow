@@ -17,6 +17,7 @@ import {
     matchPlanApprovalsToItems,
     serializePlanItemRefs,
 } from "./plan-approval-link";
+import { isSessionRunning } from "../timeline/turn-key";
 import { cn } from "../utils/cn";
 
 const EMPTY_PENDING_REQUESTS: SdkPendingRequest[] = [];
@@ -274,9 +275,7 @@ export const SdkSessionView = memo(function SdkSessionView({
         [sessionKey, transport, sessionId],
     );
 
-    const isRunning =
-        snapshotMeta?.state === "working" ||
-        (snapshotMeta?.activeTurnId !== null && snapshotMeta?.activeTurnId !== undefined);
+    const isRunning = isSessionRunning(snapshotMeta);
     const isClosed = snapshotMeta?.state === "closed";
 
     if (connectionState === "loading") {

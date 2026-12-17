@@ -28,3 +28,14 @@ export {
     isWorkLogKind,
     type TimelineSegment,
 } from "./timeline/segments";
+
+export { matchPlanApprovalsToItems, type PlanItemRef } from "./components/plan-approval-link";
+
+export {
+    buildSubmittedAnswer,
+    resolveUserInputAnswers,
+    showsFreeText,
+    type QuestionDraft,
+} from "./requests/user-input-answers";
+
+export { isSessionRunning, sessionTurnKey } from "./timeline/turn-key";
