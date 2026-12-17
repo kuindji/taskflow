@@ -102,12 +102,14 @@ function pruneChangeStatsForTasks(
     archivedTasks: readonly Task[],
     extraDropIds: readonly string[] = [],
 ): Record<string, ChangeStats | null> {
+    const ownedIds = new Set<string>();
     const drop = new Set<string>(extraDropIds);
     for (const task of tasks) {
-        if (!taskOwnsWorktreeStats(task)) drop.add(task.id);
+        if (taskOwnsWorktreeStats(task)) ownedIds.add(task.id);
+        else drop.add(task.id);
     }
     for (const task of archivedTasks) {
-        drop.add(task.id);
+        if (!ownedIds.has(task.id)) drop.add(task.id);
     }
     return omitKeys(changeStats, drop);
 }
@@ -363,7 +365,8 @@ export const useMobileStore = create<MobileStoreState>((set) => ({
                     buffers.tasks = null;
                     set((state) => {
                         let nextTasks = res.tasks ?? [];
-                        let nextArchived = state.archivedTasks;
+                        const activeIds = new Set(nextTasks.map((t) => t.id));
+                        let nextArchived = state.archivedTasks.filter((t) => !activeIds.has(t.id));
                         for (const ev of replayed) {
                             const updated = applyTaskEventToLists(nextTasks, nextArchived, ev);
                             nextTasks = updated.tasks;
@@ -448,7 +451,8 @@ export const useMobileStore = create<MobileStoreState>((set) => ({
             if (taskRefreshBuffer === buffer) taskRefreshBuffer = null;
             set((state) => {
                 let nextTasks = res.tasks ?? [];
-                let nextArchived = state.archivedTasks;
+                const activeIds = new Set(nextTasks.map((t) => t.id));
+                let nextArchived = state.archivedTasks.filter((t) => !activeIds.has(t.id));
                 for (const ev of buffer) {
                     const updated = applyTaskEventToLists(nextTasks, nextArchived, ev);
                     nextTasks = updated.tasks;

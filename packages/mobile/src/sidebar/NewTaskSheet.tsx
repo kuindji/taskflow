@@ -23,6 +23,7 @@ import {
 import { SafeAreaView } from "react-native-safe-area-context";
 
 import { useConnection } from "../connection/useConnection";
+import { getSelectableProjects } from "../lib/sidebar-model";
 import { FONT_CODE } from "../theme/ThemeProvider";
 import { useTheme } from "../theme/useTheme";
 import { Button, TextButton } from "../ui/Button";
@@ -39,14 +40,15 @@ export function NewTaskSheet(props: {
     const theme = useTheme();
     const { transport } = useConnection();
     const projects = useMobileStore((s) => s.projects);
+    const tasks = useMobileStore((s) => s.tasks);
     const agents = useMobileStore((s) => s.agents);
     const settings = useMobileStore((s) => s.settings);
     const upsertTask = useMobileStore((s) => s.upsertTask);
 
-    const selectableProjects = useMemo(() => {
-        const visible = projects.filter((p) => !p.hidden);
-        return visible.length > 0 ? visible : projects;
-    }, [projects]);
+    const selectableProjects = useMemo(
+        () => getSelectableProjects(projects, tasks),
+        [projects, tasks],
+    );
 
     const installedSdkAgents = useMemo(() => getInstalledSdkAgents(agents), [agents]);
 
@@ -69,6 +71,7 @@ export function NewTaskSheet(props: {
     }, [props.defaultProjectId, selectableProjects]);
 
     const [projectId, setProjectId] = useState(initialProjectId);
+    const [projectUnavailable, setProjectUnavailable] = useState(false);
     const [title, setTitle] = useState("");
     const [description, setDescription] = useState("");
     const [worktree, setWorktree] = useState(true);
@@ -91,17 +94,20 @@ export function NewTaskSheet(props: {
         wasOpenRef.current = props.open;
         if (!props.open || wasOpen) return;
         setProjectId(initialProjectId);
+        setProjectUnavailable(false);
         setTitle("");
         setDescription("");
         setWorktree(true);
         setSelectedAgent(defaultAgent);
     }, [props.open, initialProjectId, defaultAgent]);
 
-    // If the selected project or agent disappears while editing, repair only that field.
+    // If the chosen project disappears while editing, clear it so the user must confirm a new target.
+    // If an installed agent disappears, fall back to the current default agent without touching the draft.
     useEffect(() => {
         if (!props.open || flowState.phase !== "idle") return;
-        if (!projectId || !selectableProjects.some((p) => p.id === projectId)) {
-            if (initialProjectId !== projectId) setProjectId(initialProjectId);
+        if (projectId && !selectableProjects.some((p) => p.id === projectId)) {
+            setProjectId("");
+            setProjectUnavailable(true);
         }
         if (selectedAgent !== null && !installedSdkAgents.includes(selectedAgent)) {
             setSelectedAgent(defaultAgent);
@@ -111,7 +117,6 @@ export function NewTaskSheet(props: {
         flowState.phase,
         projectId,
         selectableProjects,
-        initialProjectId,
         selectedAgent,
         installedSdkAgents,
         defaultAgent,
@@ -223,7 +228,10 @@ export function NewTaskSheet(props: {
                                                             disabled: inputsLocked,
                                                         }}
                                                         disabled={inputsLocked}
-                                                        onPress={() => setProjectId(project.id)}
+                                                        onPress={() => {
+                                                            setProjectId(project.id);
+                                                            setProjectUnavailable(false);
+                                                        }}
                                                         style={[
                                                             styles.chip,
                                                             {
@@ -252,6 +260,16 @@ export function NewTaskSheet(props: {
                                             })}
                                         </View>
                                     )}
+                                    {projectUnavailable ? (
+                                        <Text
+                                            style={[
+                                                styles.projectWarning,
+                                                { color: theme.destructive },
+                                            ]}>
+                                            Selected project is no longer available. Choose a
+                                            project.
+                                        </Text>
+                                    ) : null}
                                 </View>
 
                                 <Field
@@ -588,6 +606,7 @@ const styles = StyleSheet.create({
     body: { padding: 16, paddingBottom: 24 },
     section: { marginBottom: 14 },
     label: { fontSize: TYPE.caption, marginBottom: 6 },
+    projectWarning: { fontSize: TYPE.caption, marginTop: 6 },
     hint: { fontSize: TYPE.second },
     chips: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
     chip: {

@@ -4,8 +4,10 @@ import type { ChangeStats, Project, SessionRef, Task } from "@taskflow/shared";
 import {
     buildArchivedList,
     buildSidebar,
+    getSelectableProjects,
     PROJECT_WORKSPACE_PREFIX,
     sessionRowLabel,
+    workspaceAccessibilityLabel,
     type PillModel,
 } from "./sidebar-model";
 
@@ -474,5 +476,66 @@ describe("sessionRowLabel", () => {
             text: "idle",
             tone: "muted",
         });
+    });
+});
+
+describe("getSelectableProjects", () => {
+    test("includes visible projects and hidden projects that have active tasks or project sessions", () => {
+        const visible = makeProject({ id: "p1", name: "visible" });
+        const hiddenWithTask = makeProject({ id: "p2", name: "hidden-task", hidden: true });
+        const hiddenWithSession = makeProject({
+            id: "p3",
+            name: "hidden-session",
+            hidden: true,
+            sessions: [makeSession({ id: "s1", type: "shell" })],
+        });
+        const hiddenEmpty = makeProject({ id: "p4", name: "hidden-empty", hidden: true });
+        const tasks = [
+            makeTask({ id: "t1", projectId: "p2", title: "Active" }),
+            makeTask({ id: "t2", projectId: "p4", title: "Archived", status: "archived" }),
+        ];
+
+        const selectable = getSelectableProjects(
+            [visible, hiddenWithTask, hiddenWithSession, hiddenEmpty],
+            tasks,
+        );
+        expect(selectable.map((p) => p.id)).toEqual(["p1", "p2", "p3"]);
+    });
+});
+
+describe("workspaceAccessibilityLabel", () => {
+    test("includes workspace title, failed worktree state, and every pill status for VoiceOver", () => {
+        const sections = buildSidebar({
+            projects: [makeProject({ id: "p1", name: "taskflow" })],
+            tasks: [
+                makeTask({
+                    id: "t1",
+                    projectId: "p1",
+                    title: "Fix auth",
+                    worktree: {
+                        enabled: true,
+                        path: null,
+                        branch: "task/auth",
+                        pr: null,
+                        setupError: "boom",
+                    },
+                    sessions: [
+                        makeSession({ id: "s1", type: "codex", mode: "sdk", label: "review" }),
+                        makeSession({ id: "s2", type: "shell", label: "zsh" }),
+                    ],
+                }),
+            ],
+            archivedTasks: [],
+            changeStats: {},
+            sessionStatuses: { s1: "attention", s2: "working" },
+            pendingCountsBySession: { s1: 1 },
+            pendingKindBySession: { s1: "approval" },
+        });
+        expect(workspaceAccessibilityLabel(sections[0].tasks[0])).toBe(
+            "Fix auth, worktree setup failed, codex, needs approval, shell, terminal",
+        );
+        expect(workspaceAccessibilityLabel(sections[0].workspace, "1 task")).toBe(
+            "taskflow, 1 task",
+        );
     });
 });

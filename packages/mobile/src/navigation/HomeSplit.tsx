@@ -99,15 +99,21 @@ export function HomeSplit(props: {
     const [selection, dispatch] = useReducer(reduceSelection, INITIAL_WORKSPACE_SELECTION);
     const [newTaskOpen, setNewTaskOpen] = useState(false);
     const prevRegularRef = useRef(regular);
+    const sectionsRef = useRef(sections);
 
     useEffect(() => {
+        sectionsRef.current = sections;
         dispatch({ type: "prune", sections });
     }, [sections]);
 
     useEffect(() => {
         if (prevRegularRef.current === regular) return;
         prevRegularRef.current = regular;
-        dispatch({ type: "sync-layout", to: regular ? "split" : "compact" });
+        dispatch({
+            type: "sync-layout",
+            to: regular ? "split" : "compact",
+            sections: sectionsRef.current,
+        });
     }, [regular]);
 
     const activeWorkspaceEntry = useMemo(

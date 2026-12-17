@@ -21,7 +21,7 @@ export type SelectionAction =
     | { type: "select-tab"; workspaceId: string; sessionId: string }
     | { type: "toggle-fold"; projectId: string }
     | { type: "unfold"; projectId: string }
-    | { type: "sync-layout"; to: "compact" | "split" }
+    | { type: "sync-layout"; to: "compact" | "split"; sections: readonly ProjectSection[] }
     | { type: "prune"; sections: ProjectSection[] };
 
 export function reduceSelection(
@@ -72,10 +72,24 @@ export function reduceSelection(
         }
         case "sync-layout": {
             if (action.to === "compact") {
-                if (state.selectedId === null || state.expandedId === state.selectedId) {
+                if (state.selectedId === null) return state;
+                let nextFolded = state.foldedProjects;
+                for (const section of action.sections) {
+                    if (
+                        section.tasks.some((task) => task.id === state.selectedId) &&
+                        nextFolded.includes(section.projectId)
+                    ) {
+                        nextFolded = nextFolded.filter((id) => id !== section.projectId);
+                    }
+                }
+                if (state.expandedId === state.selectedId && nextFolded === state.foldedProjects) {
                     return state;
                 }
-                return { ...state, expandedId: state.selectedId };
+                return {
+                    ...state,
+                    expandedId: state.selectedId,
+                    foldedProjects: nextFolded,
+                };
             }
             if (state.expandedId === null || state.selectedId === state.expandedId) {
                 return state;

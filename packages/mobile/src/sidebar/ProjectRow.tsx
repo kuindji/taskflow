@@ -1,7 +1,11 @@
 import type { ReactElement } from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 
-import type { PillModel, ProjectSection } from "../lib/sidebar-model";
+import {
+    workspaceAccessibilityLabel,
+    type PillModel,
+    type ProjectSection,
+} from "../lib/sidebar-model";
 import { FONT_CODE } from "../theme/ThemeProvider";
 import { useTheme } from "../theme/useTheme";
 import { ChevronIcon } from "../ui/Icons";
@@ -52,7 +56,7 @@ export function ProjectRow(props: {
                 </Pressable>
                 <Pressable
                     accessibilityRole="button"
-                    accessibilityLabel={section.name}
+                    accessibilityLabel={workspaceAccessibilityLabel(section.workspace, countLabel)}
                     accessibilityState={{ expanded, selected }}
                     onPress={props.onPressWorkspace}
                     style={styles.hit}>

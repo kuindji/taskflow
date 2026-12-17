@@ -137,6 +137,44 @@ describe("useMobileStore", () => {
         expect(useMobileStore.getState().changeStats.p1).toEqual(sampleStats);
     });
 
+    test("preserves replayed changeStats when a cached archived task is restored while offline", async () => {
+        const archivedWorktreeTask: Task = {
+            ...task,
+            status: "archived",
+            archivedAt: "2026-12-16T12:00:00Z",
+            worktree: { enabled: true, path: "/wt/t1", branch: "tsk-11", pr: null },
+        };
+        const restoredTask: Task = {
+            ...archivedWorktreeTask,
+            status: "active",
+            archivedAt: null,
+        };
+        // Phone cached t1 as archived before going offline; on reconnect, changeStats replays first.
+        useMobileStore.setState({ archivedTasks: [archivedWorktreeTask] });
+        useMobileStore.getState().applyEvent({
+            type: MSG.GIT_CHANGE_STATS,
+            payload: { targetId: "t1", stats: sampleStats },
+        });
+
+        const transport = {
+            sendRequest: <T>(type: string) => {
+                if (type === MSG.PROJECT_LIST) return Promise.resolve({ projects: [project] } as T);
+                if (type === MSG.TASK_LIST) return Promise.resolve({ tasks: [restoredTask] } as T);
+                if (type === MSG.AGENTS_LIST) return Promise.resolve({ agents: [] } as T);
+                if (type === MSG.SETTINGS_GET) return Promise.resolve(null as T);
+                if (type === MSG.SDK_PENDING_REQUESTS_LIST) {
+                    return Promise.resolve({ counts: {}, statuses: {}, kinds: {} } as T);
+                }
+                return Promise.resolve({} as T);
+            },
+            subscribeEvents: () => () => {},
+        };
+
+        await useMobileStore.getState().loadInitialData(transport);
+        expect(useMobileStore.getState().changeStats.t1).toEqual(sampleStats);
+        expect(useMobileStore.getState().archivedTasks).toEqual([]);
+    });
+
     test("SDK_PENDING_REQUESTS_CHANGED tracks pendingKindBySession and clears when count drops to 0", () => {
         const { applyEvent } = useMobileStore.getState();
         applyEvent({

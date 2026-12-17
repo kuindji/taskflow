@@ -86,23 +86,38 @@ describe("reduceSelection", () => {
         expect(reduceSelection(state, { type: "expand", workspaceId: "t1" })).toBe(state);
     });
 
-    test("sync-layout carries the active workspace across compact and split transitions", () => {
-        // Split selects t1 -> narrow to compact -> expandedId becomes t1.
+    test("sync-layout carries the active workspace across compact and split transitions and unfolds its project", () => {
+        const sections: ProjectSection[] = [
+            {
+                projectId: "p1",
+                name: "proj",
+                branch: null,
+                taskCount: 3,
+                aggregate: "idle",
+                workspace: makeWorkspace("project:p1"),
+                tasks: [makeWorkspace("t1"), makeWorkspace("t2"), makeWorkspace("t3")],
+            },
+        ];
+
+        // Split selects t1, user folds p1, then narrows to compact -> expandedId becomes t1 and p1 unfolds.
         let state = reduceSelection(INITIAL_WORKSPACE_SELECTION, {
             type: "select",
             workspaceId: "t1",
         });
-        state = reduceSelection(state, { type: "sync-layout", to: "compact" });
+        state = reduceSelection(state, { type: "toggle-fold", projectId: "p1" });
+        expect(state.foldedProjects).toEqual(["p1"]);
+        state = reduceSelection(state, { type: "sync-layout", to: "compact", sections });
         expect(state.expandedId).toBe("t1");
+        expect(state.foldedProjects).toEqual([]);
 
         // In compact, user opens t2 -> widen back to split -> selectedId becomes t2.
         state = reduceSelection(state, { type: "toggle-expand", workspaceId: "t2" });
-        state = reduceSelection(state, { type: "sync-layout", to: "split" });
+        state = reduceSelection(state, { type: "sync-layout", to: "split", sections });
         expect(state.selectedId).toBe("t2");
 
         // In split, user selects t3 -> narrow back to compact -> expandedId becomes t3.
         state = reduceSelection(state, { type: "select", workspaceId: "t3" });
-        state = reduceSelection(state, { type: "sync-layout", to: "compact" });
+        state = reduceSelection(state, { type: "sync-layout", to: "compact", sections });
         expect(state.expandedId).toBe("t3");
     });
 

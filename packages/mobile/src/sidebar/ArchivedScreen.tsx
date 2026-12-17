@@ -17,16 +17,19 @@ function formatArchivedDate(value: string | null): string | null {
     return Number.isNaN(date.getTime()) ? null : date.toLocaleDateString();
 }
 
-/** Read-only list of top-level archived tasks; always refreshes on open and reconnect. */
+/** Read-only list of top-level archived tasks; loads when ready and refreshes on reconnect. */
 export function ArchivedScreen(props: { onBack: () => void }): ReactElement {
     const theme = useTheme();
-    const { transport } = useConnection();
+    const { state, transport } = useConnection();
     const projects = useMobileStore((s) => s.projects);
     const archivedTasks = useMobileStore((s) => s.archivedTasks);
     const loadArchivedTasks = useMobileStore((s) => s.loadArchivedTasks);
     const [loading, setLoading] = useState(false);
     const [loadFailed, setLoadFailed] = useState(false);
     const requestSeqRef = useRef(0);
+
+    const waitingForConnection =
+        !transport || state.kind === "starting" || state.kind === "connecting";
 
     const refresh = useCallback(async () => {
         if (!transport) {
@@ -45,6 +48,10 @@ export function ArchivedScreen(props: { onBack: () => void }): ReactElement {
     }, [transport, loadArchivedTasks]);
 
     useEffect(() => {
+        if (waitingForConnection) {
+            setLoadFailed(false);
+            return;
+        }
         void refresh();
         const offReconnect = transport?.onReconnect?.(() => {
             void refresh();
@@ -53,7 +60,7 @@ export function ArchivedScreen(props: { onBack: () => void }): ReactElement {
             requestSeqRef.current += 1;
             offReconnect?.();
         };
-    }, [transport, refresh]);
+    }, [waitingForConnection, state.kind, transport, refresh]);
 
     const items = useMemo(
         () => buildArchivedList(archivedTasks, projects),
@@ -109,7 +116,9 @@ export function ArchivedScreen(props: { onBack: () => void }): ReactElement {
                     ) : (
                         <View style={styles.emptyWrap}>
                             <Text style={[styles.empty, { color: theme.mutedForeground }]}>
-                                {loading ? "Loading archived tasks…" : "No archived tasks."}
+                                {loading || waitingForConnection
+                                    ? "Loading archived tasks…"
+                                    : "No archived tasks."}
                             </Text>
                         </View>
                     )

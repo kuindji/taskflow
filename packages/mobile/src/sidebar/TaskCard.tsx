@@ -1,7 +1,11 @@
 import type { ReactElement } from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 
-import type { PillModel, WorkspaceModel } from "../lib/sidebar-model";
+import {
+    workspaceAccessibilityLabel,
+    type PillModel,
+    type WorkspaceModel,
+} from "../lib/sidebar-model";
 import { useTheme } from "../theme/useTheme";
 import { TYPE } from "../ui/type";
 import { AgentPill } from "./AgentPill";
@@ -35,7 +39,7 @@ export function TaskCard(props: {
             <View style={[styles.card, active && { backgroundColor: theme.selected }]}>
                 <Pressable
                     accessibilityRole="button"
-                    accessibilityLabel={workspace.title}
+                    accessibilityLabel={workspaceAccessibilityLabel(workspace)}
                     accessibilityState={{ expanded, selected }}
                     onPress={props.onPress}
                     style={styles.hit}>

@@ -144,6 +144,25 @@ function aggregateStatus(pills: readonly PillModel[]): PillStatus {
     return "idle";
 }
 
+/** Projects shown in the sidebar and available as New Task targets. */
+export function getSelectableProjects(
+    projects: readonly Project[],
+    tasks: readonly Task[],
+): Project[] {
+    const projectsWithActiveTasks = new Set<string>();
+    for (const task of tasks) {
+        if (task.status === "active" && !task.parentId) {
+            projectsWithActiveTasks.add(task.projectId);
+        }
+    }
+    return projects.filter(
+        (project) =>
+            !project.hidden ||
+            projectsWithActiveTasks.has(project.id) ||
+            project.sessions.length > 0,
+    );
+}
+
 export function buildSidebar(input: SidebarInput): ProjectSection[] {
     const {
         projects,
@@ -163,12 +182,10 @@ export function buildSidebar(input: SidebarInput): ProjectSection[] {
         else topLevelActiveByProject.set(task.projectId, [task]);
     }
 
+    const visibleProjects = getSelectableProjects(projects, tasks);
     const sections: ProjectSection[] = [];
-    for (const project of projects) {
+    for (const project of visibleProjects) {
         const rawProjectTasks = topLevelActiveByProject.get(project.id) ?? [];
-        if (project.hidden && rawProjectTasks.length === 0 && project.sessions.length === 0) {
-            continue;
-        }
         const sortedTasks = sortTasksByCreatedAtDesc(rawProjectTasks);
         const projectStats = changeStats[project.id] ?? null;
         const projectPills = buildPills(
@@ -256,4 +273,15 @@ export function sessionRowLabel(pill: PillModel): { text: string; tone: "warning
         return { text: "your turn", tone: "muted" };
     }
     return { text: "idle", tone: "muted" };
+}
+
+/** Accessible summary for a sidebar task card or project workspace, including pill statuses. */
+export function workspaceAccessibilityLabel(workspace: WorkspaceModel, extra?: string): string {
+    const parts: string[] = [workspace.title];
+    if (extra) parts.push(extra);
+    if (workspace.git?.failed) parts.push("worktree setup failed");
+    for (const pill of workspace.pills) {
+        parts.push(`${pill.type}, ${sessionRowLabel(pill).text}`);
+    }
+    return parts.join(", ");
 }
