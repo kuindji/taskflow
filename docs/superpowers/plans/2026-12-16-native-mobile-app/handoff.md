@@ -10,7 +10,7 @@ Index: `index.md`. Spec: `docs/superpowers/specs/2026-12-16-native-mobile-app-de
 
 ## Next step
 
-**Section 7 (Opus): alerts, release, on-device checks.** Follow `07-alerts-release.md`. Section 6 is done; read "Section 6 facts" for `openSession`, the request-focus plug-in points and the known gaps. The section ends in an owner gate: the owner installs and hand-tests; do not ask for them earlier. **Before installing anything on the iPad Pro 12.9" (`00008112-001615A90CA3C01E`), check with the owner: another session may be using it.**
+**Owner gate (Stage 3 complete).** The Release build of the branch's last fix commit is on the iPhone 15 Pro and the iPad Pro 12.9", both paired with sandbox machine A. Sandboxes A and B are still running for the owner's checks (see "Section 7 facts → Owner checks"). After the owner has done them, or says to, tear the sandboxes down (same section). Nothing is pushed.
 
 ## Status
 
@@ -26,7 +26,7 @@ Index: `index.md`. Spec: `docs/superpowers/specs/2026-12-16-native-mobile-app-de
 | 4 | Connection, pairing, saved machines | done 2026-12-17: all six simulator checks green (screenshots `reviews/s4/`). Sol review 8 rounds (R1–R7: 21 P2 + 5 P3 confirmed and fixed; R8: 2 P2 + 1 P3, fixed, not re-reviewed). Triage `reviews/s4-triage.md` | 7a276bab..16ecb0e3 (base a1bd709c) |
 | 5 | Sidebar and layout | done 2026-12-17: iPhone and iPad simulator checks green (screenshots `reviews/s5/`). Sol review 8 rounds (R1–R7: 18 P2 + 15 P3 confirmed and fixed; R8: 2 P2 + 1 P3, fixed, not re-reviewed). Triage `reviews/s5-triage.md` | 26f3a1bb..3ee8a1ff (base 5dc7ea22) |
 | 6 | Sessions | done 2026-12-17: iPhone, iPad and desktop-continuity simulator checks green (screenshots `reviews/s6/`). Sol review 8 rounds (R1–R7: 30 P2 + 6 P3 confirmed and fixed, 1 P2 rejected; R8: 3 P2, 2 fixed, 1 deferred; the R8 fixes are not re-reviewed). Triage `reviews/s6-triage.md` | 18bfd353..3332e313 (base 4f552e4e) |
-| 7 | Alerts, release, on-device checks (owner gate) | – | – |
+| 7 | Alerts, release, on-device checks (owner gate) | done 2026-12-17, waiting on the owner: device checks 1 and 3–7 green on the iPhone and iPad (screenshots `reviews/s7/`), check 2's Wi-Fi toggle and the two camera checks left to the owner. Sol review 8 rounds (R1–R7: 26 P2 + 9 P3 confirmed and fixed, 2 deferred; R8: 1 P2 + 1 P3, fixed, not re-reviewed). Triage `reviews/s7-triage.md`. Final review of Stage 3 (base 8569cecd), 4 rounds (`reviews/final-triage.md`): 7 P2 + 4 P3 fixed; the `createId` restart dedupe (P2), the Force stop resync gap (P2, Section 6's) and a New Task draft rejection (P3) deferred. R4's fixes are not re-reviewed | 0e9629c5..bd7e2e1f (base 733df759) |
 
 ## Section 1 facts (for Sections 2–7)
 
@@ -116,6 +116,62 @@ Index: `index.md`. Spec: `docs/superpowers/specs/2026-12-16-native-mobile-app-de
   - The 10 s Force stop state was not seen live on the simulator (Claude stopped at once); it is covered by `composer-state` tests. The soft keyboard wasn't exercised (the simulator uses the hardware keyboard), so `KeyboardAvoider` is unit-tested only: check it on the iPhone in Section 7.
 - **Simulator notes (2026-12-17):** same sandbox recipe as Section 5 (port `47821`, Metro `8081`, `dev-seed.ts`, `dev-pair.ts` link opened with `xcrun simctl openurl`; the simulator keeps its Keychain pairing across installs, so a revoked screen means pair again). Desktop continuity was checked with Vite on 5199 (`TASKFLOW_UI_ORIGINS=http://localhost:5199`): a prompt typed on the desktop appears on the phone and the reverse. `agent-device`: coordinate `press x y` sometimes didn't register; `snapshot -i` then `press @ref` was reliable, and `fill` fails if the target moved. Simulators, sandbox, Metro, Vite, Playwright and `ios/build` were removed afterwards.
 - **Backend quirk:** `refreshTasks` (mobile-core) refreshes tasks only, not projects; project sessions rely on `PROJECT_UPDATED` events.
+
+## Section 7 facts (owner gate)
+
+- **Alerts:** `src/lib/alert-detector.ts` (pure, 44 tests) and `src/alerts/AlertProvider.tsx` / `AlertBanner.tsx`.
+  - The detector sees each live event before the store applies it, through `EventTap` (`connection/app-connection.ts`).
+  - Its `reconnected()` runs from the raw client's `onReconnect`, at socket open, before the new socket's events. The gated transport's handler fires only after the handshake.
+  - CLI sessions alert on hook statuses only. Until a hook is heard, the store saying `working` (snapshot or reload) stands in for a missed turn start.
+  - A request for a session no sidebar workspace lists yet waits 10 s (`OWNER_WAIT_MS`) for the reload. A task counts only once its project is loaded.
+  - The banner is a `FullWindowOverlay`, so it shows over native sheets. It is not modal for VoiceOver.
+  - A tap on the banner:
+    - while New Task or New Session is busy: only dismisses it (`workspaceTarget.setSheetBusy`);
+    - on the iPhone: opens the session (`openSession`);
+    - on the iPad: selects the workspace and tab.
+- **Licenses:** `scripts/gen-licenses.ts` → `src/generated/licenses.json` (739 entries).
+  - Run it after any dependency change.
+  - Native and vendored notices come from `THIRD_PARTY_LICENSES.md` sections ("Native libraries in the iOS app", including LLVM and dtoa inside Hermes).
+  - The screen is reachable from Machines and from the unpaired pair screen.
+- **Icon:** `assets/icon.png` (1024², opaque), rendered from `electron/build/icon.svg`.
+- **Behaviour added by the final review:**
+  - `controller.cancelPair()`: leaving Pair cancels a pairing in flight; one already saved is rolled back and its token signed out.
+  - `runGate(l, reopened)`: a socket reopened during the first load still runs the reconnect handlers.
+  - `SessionRoute` moves its chat into the split pane when the width becomes regular (Split View, rotation).
+  - Markdown links open in the browser (http/https only, `lib/web-link.ts`); the renderer opens nothing itself.
+  - `useConnection().reloadData()`: the sidebar's retry reloads data and theme together.
+  - `SdkSubscribeOptions.resyncOnReconnect` (session-ui; mobile passes `false`): the session hold owns one reconnect resubscribe per session.
+  - `cliCardText`: an interrupted CLI session shows "Stopped".
+- **Device checks, 2026-12-17.** Sandboxes: A on port 18801 (Tailscale Serve `https://ikmax.tail1f2f21.ts.net:8443`), B on port 18802 (`:8444`). Builds: Release via `ios:device`. The Release build of bd7e2e1f is installed on both devices and connects to A (checked 18:17).
+  1. Pair, typed code: iPhone and iPad green. The in-app QR scan is left to the owner.
+  2. Reconnect: 30 s in the background, then back: reconnected with no tap, and a fresh RPC worked. **Wi-Fi off/on is left to the owner** (Control Center).
+  3. Continuity: a desktop Claude SDK session; prompts from the iPhone, then the iPad, then the desktop all land in one transcript. The soft keyboard kept the composer visible on both devices (the Section 6 `KeyboardAvoider` gap is closed).
+  4. Approval:
+     - The "waiting for you" and "needs approval" banners showed on the iPhone sidebar.
+     - Allow once on the iPhone's card ran the command, and the desktop showed the turn done.
+     - The prompt was sent from the desktop, not the iPhone (a deviation).
+     - `date` ran without asking (Claude allows read-only commands); `touch` asked.
+  5. Theme: Gruvbox Dark on the desktop was followed live by both devices.
+  6. Revoke: the iPad showed "IKMax.local removed this iPad"; "Pair again" with a fresh code worked.
+  7. Switcher: the iPhone paired with B (`machine-b-demo` only), then switched back to A.
+- **Owner checks:**
+  1. In the app on either device, Machines → Pair a machine → scan the QR from the dev desktop (Vite on `http://localhost:5199` with A, or A's Settings → Mobile Access).
+  2. Open the same `taskflow://pair` QR with the system Camera.
+  3. Wi-Fi off/on on the iPhone while a session is open: its feed stays, and no launch repeats.
+  4. iPad Split View: open a chat at compact width, then widen past half: the chat moves into the split pane with its tab selected (agent-device can't resize Split View).
+- **Teardown, after the owner checks:**
+  - Disable Mobile Access in A and B: `bun <scratch>/tools/ws-req.ts <scratch>/{A,B}/port.txt settings:update '{"mobileAccess":{"enabled":false}}'`.
+  - Kill the pids in `<scratch>/A/pid`, `<scratch>/B/pid` and `<scratch>/vite.pid`.
+  - Check that `tailscale serve status` shows "No serve config" (that was the state before).
+  - Delete the scratch dirs. Scratch: `/private/tmp/claude-501/-Users-kuindji-Projects-taskflow--worktrees-mobile-companion-app-plan/afa9738c-8192-4f8b-8465-480d7ca5bc65/scratchpad`.
+- **Follow-ups (deferred):**
+  - Connecting after a quiet CLI spell has already set the snapshot to `attention` can miss that turn's completion alert. The backend would need to report hook status separately from the tray tracker's activity status.
+  - Two backends enabling Mobile Access at the same moment can race on the Tailscale Serve config. A restart left A in `state:"error"` until it was toggled off and on.
+  - Two machines with the same hostname look identical in Machines. Show the address when labels collide.
+  - The Claude mode label says "default" where the picker says "Manual".
+  - Section 6's known gaps still stand (Kimi plan review, Force stop turn id, retried-launch tab selection). The final review also reproduced the Force stop one through an in-place `SDK_SESSION_RESYNC`.
+  - **Owner question:** `TASK_CREATE`'s `createId` dedupe is in memory for 10 min (Section 2). A retry after a backend restart or a longer outage can create a second task. Persist the mapping, or reconcile before offering a retry?
+  - A definitive `TASK_CREATE` rejection (project deleted) locks the New Task draft with only a retry; it should show the error and let the owner edit.
 
 ## Owner decisions (2026-12-16)
 
