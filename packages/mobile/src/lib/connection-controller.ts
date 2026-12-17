@@ -296,7 +296,9 @@ export function createConnectionController(deps: ConnectionControllerDeps): Conn
             } catch (err) {
                 console.warn("[taskflow] loading the machine's data failed", err);
             }
-            if (stale()) return;
+            // The socket that passed the check dropped during the load: the next open runs
+            // the gate again and loads from scratch.
+            if (stale() || l.client.getStatus() !== "connected") return;
             l.loaded = true;
             setState(connectedState(l));
             return;
@@ -485,6 +487,8 @@ export function createConnectionController(deps: ConnectionControllerDeps): Conn
                 if (myIntent !== intent) return { ok: false, message: "Pairing was cancelled." };
                 teardown();
                 startConnection(machine, { labelFromHost: !existing });
+                // The backend keeps a session per exchange: retire the replaced token too.
+                if (existing?.token && existing.token !== result.token) void signOut(existing);
                 return { ok: true };
             })().finally(() => {
                 inflightPairs.delete(key);
@@ -513,7 +517,7 @@ export function createConnectionController(deps: ConnectionControllerDeps): Conn
         },
 
         async remove(id) {
-            const myIntent = ++intent;
+            intent += 1;
             if (!(await ensureLoaded())) return false;
             const machine = findMachine(id);
             if (!machine) return true;
@@ -550,10 +554,20 @@ export function createConnectionController(deps: ConnectionControllerDeps): Conn
                 signingOut = signOut(machine);
             }
 
-            if (shown && myIntent === intent) {
-                const fallback = next ? findMachine(next.id) : undefined;
-                if (fallback) startConnection(fallback);
-                else setState({ kind: "no-machines" });
+            // Reconcile with whatever is current now: an overlapping action may have changed
+            // the list, but Home must never stay on a machine that is gone.
+            if (!live && state.kind !== "no-machines" && !findMachine(state.machine.id)) {
+                const fallback =
+                    list.machines.find((m) => m.id === list.lastUsedId) ?? list.machines[0];
+                if (fallback) {
+                    if (list.lastUsedId !== fallback.id) {
+                        list = { ...list, lastUsedId: fallback.id };
+                        void persist();
+                    }
+                    startConnection(fallback);
+                } else {
+                    setState({ kind: "no-machines" });
+                }
             }
             await signingOut.catch(() => {});
             return true;

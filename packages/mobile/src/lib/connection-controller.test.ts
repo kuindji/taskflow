@@ -298,6 +298,24 @@ describe("connection controller: start", () => {
 });
 
 describe("connection controller: protocol", () => {
+    test("a socket that drops during the first load doesn't publish connected", async () => {
+        const h = harness(two);
+        h.autoLoad = false;
+        const c = createConnectionController(h.deps);
+        await c.init();
+        h.clients[0]?.open();
+        await flush();
+        h.clients[0]?.setStatus("reconnecting");
+        h.loads[0]?.resolve(undefined);
+        await flush();
+        expect(c.getState().kind).toBe("connecting");
+        h.clients[0]?.reopen();
+        await flush();
+        h.loads[1]?.resolve(undefined);
+        await flush();
+        expect(c.getState().kind).toBe("connected");
+    });
+
     test("a reopened socket stays unreachable until its handshake passes", async () => {
         const h = harness(two, { autoHandshake: null });
         const c = createConnectionController(h.deps);
@@ -660,6 +678,18 @@ describe("connection controller: pair", () => {
         expect(c.getState()).toMatchObject({ kind: "connecting", machine: { id: "a" } });
     });
 
+    test("re-pairing a machine with a live token signs the old token out", async () => {
+        const h = harness(two);
+        h.deps.exchange = async () => ok("fresh");
+        const c = createConnectionController(h.deps);
+        await c.init();
+        await c.pair(A, "AB12CD34");
+        await flush();
+        const old = h.clients.find((cl) => cl.target.token === "tok-a" && cl.loggedOut > 0);
+        expect(old).toBeDefined();
+        expect(c.getMachines().find((m) => m.id === "a")?.token).toBe("fresh");
+    });
+
     test("the same QR twice while the exchange is pending → one exchange, both ok", async () => {
         const h = harness({ machines: [], lastUsedId: null });
         const gate = deferred<PairExchangeResult>();
@@ -730,6 +760,33 @@ describe("connection controller: pair", () => {
 });
 
 describe("connection controller: remove", () => {
+    test("overlapping removals still move Home off the removed machine", async () => {
+        const C = "https://gamma.tail1234.ts.net";
+        const h = harness({
+            machines: [machine("a", A), machine("b", B), machine("c", C)],
+            lastUsedId: "a",
+        });
+        const c = createConnectionController(h.deps);
+        await c.init();
+        const gates: Array<Deferred<undefined>> = [];
+        h.deps.save = () => {
+            const d = deferred<undefined>();
+            gates.push(d);
+            return d.promise;
+        };
+        const first = c.remove("a");
+        await flush();
+        const second = c.remove("b");
+        await flush();
+        for (let i = 0; i < 4; i += 1) {
+            for (const g of gates) g.resolve(undefined);
+            await flush();
+        }
+        await Promise.all([first, second]);
+        expect(c.getMachines().map((m) => m.id)).toEqual(["c"]);
+        expect(c.getState()).toMatchObject({ kind: "connecting", machine: { id: "c" } });
+    });
+
     test("removing the only machine with a failed save keeps it connected and listed", async () => {
         const h = harness({ machines: [machine("a", A)], lastUsedId: "a" });
         const c = createConnectionController(h.deps);

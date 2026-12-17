@@ -38,3 +38,11 @@ Base `a1bd709c`. Each finding was checked against the code before fixing.
 | 2 | P2 | A failed save on removing the only machine leaves the pair screen with the entry restored; two writes can disagree | **Confirmed** | `remove()` commits the deletion and the fallback in one write before tearing anything down; on failure nothing changes. Test added |
 | 3 | P2 | A reopened socket publishes `connected` before its handshake | **Confirmed** (status handler path) | Only `runGate` moves to `connected`. Test added |
 | 4 | P2 | An AsyncStorage failure rolls back a pairing whose token is already in the Keychain | **Confirmed** | The Keychain write is the commit; `lastUsedId` is best effort and logged |
+
+## Round 5
+
+| # | Sev | Finding | Verdict | Fix |
+|---|---|---|---|---|
+| 1 | P2 | Re-pairing a Mac with a live token leaves the old device session authorized | **Confirmed** (one backend session per exchange) | After the new token is saved, the replaced token is signed out (best effort). Test added |
+| 2 | P2 | Overlapping removals leave Home on a deleted machine with no client | **Confirmed** (intent check skipped the fallback) | After a committed removal, Home is reconciled: if nothing is live and the shown machine is gone, connect to `lastUsedId` or the first machine, else `no-machines`. Test added |
+| 3 | P2 | A socket dropping during the first load still publishes `connected` | **Confirmed** | The first load publishes `connected` only if the client is still connected; otherwise the next open reloads. Test added |
