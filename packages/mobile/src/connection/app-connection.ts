@@ -59,6 +59,8 @@ export interface AppConnection {
     getSnapshot(): AppConnectionSnapshot;
     subscribe(listener: () => void): () => void;
     refreshArchived(): Promise<boolean>;
+    /** Loads the machine's data and theme again, as on connect (a failed first load's retry). */
+    reloadData(): Promise<void>;
     setTaskWorkspaceOpen(open: boolean): void;
 }
 
@@ -148,6 +150,14 @@ export function createAppConnection(): AppConnection {
     };
 
     const lifecycle = createAppLifecycleSource();
+    async function loadData(scope: ConnectionScope): Promise<void> {
+        await useMobileStore.getState().loadInitialData(scope.transport);
+        if (!scope.isCurrent()) return;
+        takeThemeId();
+        const res = await scope.transport.sendRequest<ThemeListResponse>(MSG.THEMES_LIST, {});
+        if (scope.isCurrent()) update({ themeRecords: res.themes ?? [] });
+    }
+
     const controller = createConnectionController({
         load: loadMachineList,
         save: saveMachineList,
@@ -198,13 +208,7 @@ export function createAppConnection(): AppConnection {
             };
         },
         handshake: (scope) => scope.client.sendRequest<SystemInfo>(MSG.SYSTEM_INFO, {}),
-        loadData: async (scope) => {
-            await useMobileStore.getState().loadInitialData(scope.transport);
-            if (!scope.isCurrent()) return;
-            takeThemeId();
-            const res = await scope.transport.sendRequest<ThemeListResponse>(MSG.THEMES_LIST, {});
-            if (scope.isCurrent()) update({ themeRecords: res.themes ?? [] });
-        },
+        loadData,
         resetStores: () => {
             const previous = snapshot.scope;
             useMobileStore.getState().reset();
@@ -230,6 +234,10 @@ export function createAppConnection(): AppConnection {
         },
         refreshArchived() {
             return archiveLoader.refresh();
+        },
+        async reloadData() {
+            const scope = snapshot.scope;
+            if (scope) await loadData(scope);
         },
         setTaskWorkspaceOpen(open) {
             archiveWanted = open;

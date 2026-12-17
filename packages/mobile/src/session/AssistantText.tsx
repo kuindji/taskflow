@@ -1,14 +1,16 @@
 import { useSdkSessionStore } from "@taskflow/session-ui/core";
 import { memo, useMemo, type ReactElement } from "react";
-import { Pressable, StyleSheet, Text, View } from "react-native";
+import { Linking, Pressable, StyleSheet, Text, View } from "react-native";
 import {
     EnrichedMarkdownText,
+    type LinkPressEvent,
     type MarkdownCodeBlock,
     type MarkdownImageSource,
     type MarkdownRenderers,
 } from "react-native-enriched-markdown";
 
 import type { FeedRow } from "../lib/feed-rows";
+import { webLinkUrl } from "../lib/web-link";
 import { useTheme } from "../theme/useTheme";
 import { TYPE } from "../ui/type";
 import { CodeBlock } from "./CodeBlock";
@@ -25,6 +27,12 @@ const MARKDOWN_RENDERERS: MarkdownRenderers = {
 const BLOCK_IMAGE: MarkdownImageSource = { uri: "" };
 const blockImages = (): Promise<MarkdownImageSource> => Promise.resolve(BLOCK_IMAGE);
 
+// The renderer opens nothing itself: every link tap (text, tables, quotes) arrives here.
+const openLink = (event: LinkPressEvent): void => {
+    const url = webLinkUrl(event.url);
+    if (url) Linking.openURL(url).catch(() => {});
+};
+
 /** Markdown in the machine's theme, with fenced code handed to `CodeBlock`. */
 export function ThemedMarkdown(props: { markdown: string; streaming: boolean }): ReactElement {
     const theme = useTheme();
@@ -38,6 +46,7 @@ export function ThemedMarkdown(props: { markdown: string; streaming: boolean }):
             streaming={props.streaming}
             renderers={MARKDOWN_RENDERERS}
             resolveImageSource={blockImages}
+            onLinkPress={openLink}
         />
     );
 }

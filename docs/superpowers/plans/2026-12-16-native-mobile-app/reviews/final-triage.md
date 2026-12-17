@@ -25,3 +25,14 @@ Gates after the fixes: mobile 266 tests, session-ui store tests (component tests
 |---|---|---|---|---|
 | 1 | P2 | `createId` dedupe lost on backend restart (repeat of round 2 #1) | **Deferred**, as in round 2 | |
 | 2 | P2 | A first pairing cancelled during its save: restoring `lastUsedId` to null isn't enough, startup falls back to the only saved machine | **Confirmed** | A pairing cancelled after its save is undone the way a failed save is: the entry is removed (or a re-paired machine restored), the token signed out, and `lastUsedId` restored unless a switch changed it meanwhile. The round 2 test now expects the rollback, plus a first-pairing test |
+
+## Round 4 (last: only a known deferred P2 and minor findings remain)
+
+| # | Sev | Finding | Verdict | Fix |
+|---|---|---|---|---|
+| 1 | P2 | During an in-place `SDK_SESSION_RESYNC` (backpressure), Force stop can still show for the old turn and the session-wide interrupt can stop a newer one | **Confirmed, deferred.** This is Section 6's known gap ("the interrupt request names no turn… the real fix is the backend taking an expected turn id"). The store's in-place resync isn't observable without a session-ui API change. Kept in the handoff's follow-ups | |
+| 2 | P3 | A definitive `TASK_CREATE` rejection (project deleted) locks the New Task draft with only a retry | **Confirmed, deferred** (needs the launch flow to tell definitive rejections from lost replies). Follow-up | |
+| 3 | P3 | Links in Markdown tables don't open | **Confirmed, and wider than reported:** the renderer never opens a URL itself. Every link tap (text, tables, quotes) only fires `onLinkPress`, which we didn't handle, so no link opened | `ThemedMarkdown` passes a stable `onLinkPress` that opens http/https links (`webLinkUrl`, `lib/web-link.ts`, tested). Other schemes, `taskflow://` included, stay inert |
+| 4 | P3 | The sidebar's Try again (and pull to refresh after a failed load) reloads data but not the machine's theme | **Confirmed** | `useConnection().reloadData()` runs the connect-time load (data, theme id, theme records); the sidebar uses it for both |
+
+The final review stops here: no confirmed major remains apart from the deferred ones above.

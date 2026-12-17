@@ -15,6 +15,8 @@ export interface ConnectionContextValue {
     transport: SdkTransport | null;
     /** Loads archived tasks through the shared deduplicated loader; resolves true on success. */
     refreshArchived: () => Promise<boolean>;
+    /** Loads the machine's data and theme again, as on connect; use it to retry a failed load. */
+    reloadData: () => Promise<void>;
     /** Tracks whether a task workspace is open so reconnects reload archived tasks only then. */
     setTaskWorkspaceOpen: (open: boolean) => void;
     /** Routes live events through `tap` before the store applies them; null removes it. */

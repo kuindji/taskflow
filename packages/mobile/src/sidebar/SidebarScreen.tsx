@@ -55,12 +55,11 @@ export function SidebarScreen(props: {
     onNewSession: (workspace: WorkspaceModel) => void;
 }): ReactElement {
     const theme = useTheme();
-    const { state, controller, transport, refreshArchived } = useConnection();
+    const { state, controller, transport, refreshArchived, reloadData } = useConnection();
     const loading = useMobileStore((s) => s.loading);
     const initialLoaded = useMobileStore((s) => s.initialLoaded);
     const loadError = useMobileStore((s) => s.loadError);
     const refreshTasks = useMobileStore((s) => s.refreshTasks);
-    const loadInitialData = useMobileStore((s) => s.loadInitialData);
 
     const [refreshing, setRefreshing] = useState(false);
     const socketStatus = useSocketStatus();
@@ -72,7 +71,8 @@ export function SidebarScreen(props: {
         setRefreshing(true);
         try {
             if (loadError) {
-                await loadInitialData(transport);
+                // The store records a failed load; a failed theme list keeps the last theme.
+                await reloadData().catch(() => {});
             } else {
                 await refreshTasks(transport);
                 const openId =
@@ -89,7 +89,7 @@ export function SidebarScreen(props: {
     }, [
         transport,
         loadError,
-        loadInitialData,
+        reloadData,
         refreshTasks,
         refreshArchived,
         props.mode,
@@ -99,8 +99,9 @@ export function SidebarScreen(props: {
 
     const handleRetryLoad = useCallback(() => {
         if (!transport) return;
-        void loadInitialData(transport);
-    }, [transport, loadInitialData]);
+        // Through the connection, so the machine's theme comes with the data.
+        reloadData().catch(() => {});
+    }, [transport, reloadData]);
 
     const rows = useMemo<SidebarItem[]>(() => {
         const foldedSet = new Set(props.selection.foldedProjects);
