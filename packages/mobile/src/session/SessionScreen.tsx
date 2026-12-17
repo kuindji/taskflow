@@ -1,0 +1,316 @@
+import { useMobileStore } from "@taskflow/mobile-core";
+import {
+    makeSdkSessionKey,
+    useSdkSessionStore,
+    type SdkTransport,
+} from "@taskflow/session-ui/core";
+import { MSG, supportsSdkMode, type SdkAgentType } from "@taskflow/shared";
+import { useCallback, useEffect, useMemo, useState, type ReactElement } from "react";
+import { Alert, KeyboardAvoidingView, StyleSheet, Text, View } from "react-native";
+
+import { useConnection } from "../connection/useConnection";
+import { findSessionContext } from "../lib/session-lookup";
+import { resolveSessionView, sessionErrorText, shouldReloadTranscript } from "../lib/session-view";
+import type { PillModel } from "../lib/sidebar-model";
+import { sessionHold } from "../lib/subscription-plan";
+import { useTheme } from "../theme/useTheme";
+import { Button } from "../ui/Button";
+import { TYPE } from "../ui/type";
+import { ChatFeed } from "./ChatFeed";
+import { CliSessionCard } from "./CliSessionCard";
+import { Composer } from "./Composer";
+import { sessionHolds } from "./hold";
+import { RequestSubmitContext, SessionActionsContext } from "./SessionContexts";
+import { SessionGone } from "./SessionGone";
+import { StartingView } from "./StartingView";
+import { TranscriptBar, TranscriptLoadFailed } from "./TranscriptView";
+import { useSessionController } from "./useSessionController";
+
+const NEW_SESSION_GRACE_MS = 3000;
+
+function errorMessage(error: unknown): string {
+    return error instanceof Error ? error.message : String(error);
+}
+
+function Banner(props: {
+    text: string;
+    tone: "error" | "info";
+    onDismiss?: () => void;
+}): ReactElement {
+    const theme = useTheme();
+    return (
+        <View
+            accessibilityRole="alert"
+            style={[
+                styles.banner,
+                {
+                    backgroundColor:
+                        props.tone === "error" ? theme.destructiveTint : theme.infoTint,
+                },
+            ]}>
+            <Text style={[styles.bannerText, { color: theme.foreground }]}>{props.text}</Text>
+            {props.onDismiss ? (
+                <Button label="Dismiss" variant="ghost" onPress={props.onDismiss} />
+            ) : null}
+        </View>
+    );
+}
+
+/** The live chat or read-only transcript of one SDK session, with its banners and composer. */
+function SessionConversation(props: {
+    sessionKey: string;
+    sessionId: string;
+    transport: SdkTransport;
+    readOnly: boolean;
+    focusRequestId: string | null;
+    reconnecting: boolean;
+    footer?: ReactElement;
+}): ReactElement {
+    const { sessionKey, sessionId, transport, readOnly } = props;
+    const { actions, submit, actionError, dismissActionError, registerScroll } =
+        useSessionController(sessionKey, sessionId, transport, readOnly);
+    const sdk = useSdkSessionStore((s) => s.sessions[sessionKey]);
+    const error = sessionErrorText(sdk);
+    const requestSubmit = useMemo(
+        () => ({ submit, pending: sdk?.pendingRequests ?? [] }),
+        [submit, sdk?.pendingRequests],
+    );
+
+    return (
+        <SessionActionsContext.Provider value={actions}>
+            <RequestSubmitContext.Provider value={requestSubmit}>
+                <KeyboardAvoidingView behavior="padding" style={styles.fill}>
+                    <ChatFeed
+                        sessionKey={sessionKey}
+                        sessionId={sessionId}
+                        transport={transport}
+                        focusRequestId={props.focusRequestId}
+                        registerScroll={registerScroll}
+                    />
+                    {error ? <Banner tone="error" text={error} /> : null}
+                    {actionError ? (
+                        <Banner tone="error" text={actionError} onDismiss={dismissActionError} />
+                    ) : null}
+                    {props.reconnecting ? <Banner tone="info" text="Reconnecting…" /> : null}
+                    {readOnly ? (
+                        props.footer
+                    ) : (
+                        <Composer
+                            sessionKey={sessionKey}
+                            sessionId={sessionId}
+                            transport={transport}
+                        />
+                    )}
+                </KeyboardAvoidingView>
+            </RequestSubmitContext.Provider>
+        </SessionActionsContext.Provider>
+    );
+}
+
+/**
+ * Routes one session to its view: chat, interrupted transcript, starting, CLI card or gone. Used by
+ * the stack route and by the iPad pane; the subscription is shared through the app's hold registry.
+ */
+export function SessionScreen(props: {
+    sessionId: string;
+    focusRequestId?: string | null;
+    /** The iPhone route pops back when the session ends; the iPad pane omits it. */
+    onGone?: () => void;
+}): ReactElement {
+    const theme = useTheme();
+    const { sessionId } = props;
+    const { backendId, transport, state } = useConnection();
+    const initialLoaded = useMobileStore((s) => s.initialLoaded);
+    const projects = useMobileStore((s) => s.projects);
+    const tasks = useMobileStore((s) => s.tasks);
+    const status = useMobileStore((s) => s.sessionStatuses[sessionId] ?? "idle");
+    const refreshTasks = useMobileStore((s) => s.refreshTasks);
+    const sessionKey = backendId ? makeSdkSessionKey(backendId, sessionId) : null;
+    const sdk = useSdkSessionStore((s) => (sessionKey ? s.sessions[sessionKey] : undefined));
+
+    const context = useMemo(
+        () => findSessionContext(projects, tasks, sessionId),
+        [projects, tasks, sessionId],
+    );
+    const ref = context?.ref;
+    const view = resolveSessionView(ref, status, sdk);
+    const holdKind = sessionHold(view).kind;
+    const agentType: SdkAgentType | undefined =
+        ref && supportsSdkMode(ref.type) ? ref.type : undefined;
+    const machineLabel = "machine" in state ? state.machine.label : "this machine";
+    const reconnecting = state.kind === "unreachable" || state.kind === "connecting";
+
+    // A session just created can reach the task list a moment after its launch reply.
+    const [graceOver, setGraceOver] = useState(false);
+    const [seen, setSeen] = useState(false);
+    useEffect(() => {
+        if (ref) setSeen(true);
+    }, [ref]);
+    useEffect(() => {
+        const timer = setTimeout(() => setGraceOver(true), NEW_SESSION_GRACE_MS);
+        return () => clearTimeout(timer);
+    }, []);
+
+    const [resuming, setResuming] = useState(false);
+    const [resumeError, setResumeError] = useState<string | null>(null);
+
+    // One hold per session key, shared by every mounted view of it.
+    useEffect(() => {
+        if (!transport || !backendId || !sessionKey || holdKind === "none") return undefined;
+        const store = useSdkSessionStore.getState();
+        if (holdKind === "live") {
+            return sessionHolds.acquire(
+                sessionKey,
+                "live",
+                () => void store.subscribe(backendId, sessionId, transport, { agentType }),
+                () => store.unsubscribe(sessionKey, transport, sessionId),
+            );
+        }
+        return sessionHolds.acquire(
+            sessionKey,
+            "transcript",
+            () => void store.loadTranscript(backendId, sessionId, transport, { agentType }),
+            () => undefined,
+        );
+    }, [transport, backendId, sessionKey, sessionId, holdKind, agentType]);
+
+    const reloadTranscript = useCallback(() => {
+        if (!transport || !backendId) return;
+        void useSdkSessionStore
+            .getState()
+            .loadTranscript(backendId, sessionId, transport, { agentType });
+    }, [transport, backendId, sessionId, agentType]);
+
+    const transcriptFailed = shouldReloadTranscript(view, sdk);
+    useEffect(() => {
+        if (!transcriptFailed || !transport?.onReconnect) return undefined;
+        return transport.onReconnect(reloadTranscript);
+    }, [transcriptFailed, transport, reloadTranscript]);
+
+    const resume = async () => {
+        if (!transport || resuming) return;
+        setResuming(true);
+        setResumeError(null);
+        try {
+            await transport.sendRequest(MSG.SESSION_RESUME, { sessionId });
+            await refreshTasks(transport);
+        } catch (error) {
+            setResumeError(errorMessage(error));
+        } finally {
+            setResuming(false);
+        }
+    };
+
+    const close = () => {
+        if (!transport) return;
+        Alert.alert(
+            `Close ${ref?.label ?? "this session"}?`,
+            "The transcript is removed from this machine.",
+            [
+                { text: "Cancel", style: "cancel" },
+                {
+                    text: "Close session",
+                    style: "destructive",
+                    onPress: () => {
+                        setResumeError(null);
+                        transport
+                            .sendRequest(MSG.SESSION_CLOSE, { sessionId })
+                            .then(() => refreshTasks(transport))
+                            .catch((error: unknown) => setResumeError(errorMessage(error)));
+                    },
+                },
+            ],
+        );
+    };
+
+    if (!initialLoaded || !transport || !sessionKey || (view === "gone" && !seen && !graceOver)) {
+        return <StartingView text="Loading…" />;
+    }
+
+    let body: ReactElement;
+    switch (view) {
+        case "gone":
+            body = <SessionGone onGone={props.onGone} />;
+            break;
+        case "cli": {
+            const pill: PillModel = {
+                sessionId,
+                type: ref?.type ?? "shell",
+                label: ref?.label ?? "",
+                mode: "cli",
+                state: ref?.state ?? "live",
+                status,
+                pending: 0,
+                pendingKind: null,
+            };
+            body = (
+                <CliSessionCard
+                    pill={pill}
+                    machineLabel={machineLabel}
+                    workspaceTitle={context?.workspaceTitle ?? ""}
+                />
+            );
+            break;
+        }
+        case "starting":
+            body = <StartingView text={`Starting ${ref?.type ?? "session"}…`} />;
+            break;
+        case "transcript":
+            body = (
+                <View style={styles.fill}>
+                    {transcriptFailed ? <TranscriptLoadFailed onRetry={reloadTranscript} /> : null}
+                    <SessionConversation
+                        sessionKey={sessionKey}
+                        sessionId={sessionId}
+                        transport={transport}
+                        readOnly
+                        focusRequestId={null}
+                        reconnecting={reconnecting}
+                        footer={
+                            <TranscriptBar
+                                label={ref?.label ?? "This session"}
+                                resumeAvailable={Boolean(ref?.nativeSessionId)}
+                                resuming={resuming}
+                                error={resumeError}
+                                onResume={() => void resume()}
+                                onClose={close}
+                            />
+                        }
+                    />
+                </View>
+            );
+            break;
+        case "chat":
+            body = (
+                <SessionConversation
+                    sessionKey={sessionKey}
+                    sessionId={sessionId}
+                    transport={transport}
+                    readOnly={false}
+                    focusRequestId={props.focusRequestId ?? null}
+                    reconnecting={reconnecting}
+                />
+            );
+            break;
+    }
+
+    return (
+        <View key={sessionKey} style={[styles.fill, { backgroundColor: theme.background }]}>
+            {body}
+        </View>
+    );
+}
+
+const styles = StyleSheet.create({
+    fill: { flex: 1 },
+    banner: {
+        marginHorizontal: 12,
+        marginBottom: 8,
+        padding: 12,
+        borderRadius: 12,
+        flexDirection: "row",
+        alignItems: "center",
+        gap: 10,
+    },
+    bannerText: { flex: 1, fontSize: TYPE.caption },
+});

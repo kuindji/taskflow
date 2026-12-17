@@ -4,11 +4,10 @@ import {
     EnrichedMarkdownText,
     type MarkdownCodeBlock,
     type MarkdownRenderers,
-    type MarkdownStyle,
 } from "react-native-enriched-markdown";
 import { SafeAreaView } from "react-native-safe-area-context";
 
-import type { MobileTheme } from "../lib/theme-build";
+import { buildMarkdownStyle } from "../session/markdown-style";
 import { FONT_CODE } from "../theme/ThemeProvider";
 import { useTheme } from "../theme/useTheme";
 import { PROBE_REPLY } from "./probe-reply";
@@ -16,42 +15,6 @@ import { PROBE_REPLY } from "./probe-reply";
 const STREAM_MS = 10_000;
 const TICK_MS = 50;
 const DROPPED_FRAME_GAP_MS = 20;
-
-function markdownStyle(theme: MobileTheme): MarkdownStyle {
-    const body = { color: theme.foreground, fontSize: 16, lineHeight: 23 };
-    const heading = (fontSize: number) => ({
-        color: theme.foreground,
-        fontSize,
-        fontWeight: "600",
-        marginTop: 8,
-        marginBottom: 6,
-    });
-    return {
-        paragraph: { ...body, marginBottom: 8 },
-        h2: heading(20),
-        h3: heading(18),
-        h4: heading(16),
-        list: { ...body, bulletColor: theme.mutedForeground, markerColor: theme.mutedForeground },
-        blockquote: {
-            ...body,
-            color: theme.mutedForeground,
-            borderColor: theme.border,
-            backgroundColor: theme.card,
-        },
-        link: { color: theme.accent },
-        code: { color: theme.foreground, backgroundColor: theme.card, fontFamily: FONT_CODE },
-        strong: { color: theme.foreground },
-        table: {
-            ...body,
-            fontSize: 14,
-            borderColor: theme.border,
-            headerBackgroundColor: theme.card,
-            headerTextColor: theme.foreground,
-            rowEvenBackgroundColor: theme.background,
-            rowOddBackgroundColor: theme.card,
-        },
-    };
-}
 
 /** Stand-in for Section 6's CodeBlock: proves fenced code reaches our own component. */
 function ProbeCodeBlock(props: { block: MarkdownCodeBlock }): ReactElement {
@@ -73,7 +36,7 @@ const RENDERERS: MarkdownRenderers = {
 /** Streams a fixed reply at 20 Hz for 10 s and counts JS frames that took longer than 20 ms. */
 export function MarkdownProbe(): ReactElement {
     const theme = useTheme();
-    const style = useMemo(() => markdownStyle(theme), [theme]);
+    const style = useMemo(() => buildMarkdownStyle(theme), [theme]);
     const [length, setLength] = useState(PROBE_REPLY.length);
     const [running, setRunning] = useState(false);
     const [dropped, setDropped] = useState<number | null>(null);

@@ -1,6 +1,7 @@
 import { createNativeStackNavigator } from "@react-navigation/native-stack";
-import { useEffect, useSyncExternalStore, type ReactElement } from "react";
-import { StyleSheet, View } from "react-native";
+import { useMobileStore } from "@taskflow/mobile-core";
+import { useEffect, useMemo, useSyncExternalStore, type ReactElement } from "react";
+import { StyleSheet, Text, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 
 import { IncompatibleScreen } from "../connection/IncompatibleScreen";
@@ -8,11 +9,14 @@ import { MachinesScreen } from "../connection/MachinesScreen";
 import { PairScreen } from "../connection/PairScreen";
 import { RevokedScreen } from "../connection/RevokedScreen";
 import { useConnection } from "../connection/useConnection";
+import { findSessionContext } from "../lib/session-lookup";
+import { SessionScreen } from "../session/SessionScreen";
 import { ArchivedScreen } from "../sidebar/ArchivedScreen";
 import { useTheme } from "../theme/useTheme";
 import { NavBar } from "../ui/NavBar";
-import { SessionPlaceholder } from "../workspace/SessionPlaceholder";
+import { TYPE } from "../ui/type";
 import { HomeSplit } from "./HomeSplit";
+import { openSession } from "./open-session";
 import { pendingPairLink } from "./pending-pair-link";
 import type { RootScreenProps, RootStackParamList } from "./types";
 
@@ -54,16 +58,7 @@ function HomeRoute({ navigation }: RootScreenProps<"Home">): ReactElement {
                     machine={state.machine}
                     onMachines={openMachines}
                     onArchived={() => navigation.navigate("Archived")}
-                    onOpenSession={(workspace, pill) =>
-                        navigation.navigate("Session", {
-                            workspaceId: workspace.id,
-                            sessionId: pill.sessionId,
-                            label: pill.label,
-                            type: pill.type,
-                            mode: pill.mode,
-                            workspaceTitle: workspace.title,
-                        })
-                    }
+                    onOpenSession={(sessionId) => openSession(navigation, sessionId)}
                 />
             );
     }
@@ -71,19 +66,28 @@ function HomeRoute({ navigation }: RootScreenProps<"Home">): ReactElement {
 
 function SessionRoute({ navigation, route }: RootScreenProps<"Session">): ReactElement {
     const theme = useTheme();
-    const { state } = useConnection();
-    const machineLabel = "machine" in state ? state.machine.label : "this machine";
-    const { label, type, mode, workspaceTitle } = route.params;
+    const { sessionId, requestId } = route.params;
+    const projects = useMobileStore((s) => s.projects);
+    const tasks = useMobileStore((s) => s.tasks);
+    const context = useMemo(
+        () => findSessionContext(projects, tasks, sessionId),
+        [projects, tasks, sessionId],
+    );
 
     return (
-        <SafeAreaView style={[styles.fill, { backgroundColor: theme.background }]}>
-            <NavBar title={label} onBack={() => navigation.goBack()} />
-            <SessionPlaceholder
-                label={label}
-                type={type}
-                mode={mode}
-                workspaceTitle={workspaceTitle}
-                machineLabel={machineLabel}
+        <SafeAreaView
+            edges={["top", "left", "right"]}
+            style={[styles.fill, { backgroundColor: theme.background }]}>
+            <NavBar title={context?.ref.label ?? "Session"} onBack={() => navigation.goBack()} />
+            {context ? (
+                <Text numberOfLines={1} style={[styles.subtitle, { color: theme.mutedForeground }]}>
+                    {context.ref.type} · {context.workspaceTitle}
+                </Text>
+            ) : null}
+            <SessionScreen
+                sessionId={sessionId}
+                focusRequestId={requestId ?? null}
+                onGone={() => navigation.goBack()}
             />
         </SafeAreaView>
     );
@@ -137,4 +141,12 @@ export function RootNavigator(): ReactElement {
     );
 }
 
-const styles = StyleSheet.create({ fill: { flex: 1 } });
+const styles = StyleSheet.create({
+    fill: { flex: 1 },
+    subtitle: {
+        fontSize: TYPE.caption,
+        textAlign: "center",
+        paddingBottom: 6,
+        paddingHorizontal: 16,
+    },
+});

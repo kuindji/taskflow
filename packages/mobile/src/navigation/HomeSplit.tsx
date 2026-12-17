@@ -8,24 +8,20 @@ import {
     useState,
     type ReactElement,
 } from "react";
-import { Alert, StyleSheet, useWindowDimensions, View } from "react-native";
+import { StyleSheet, useWindowDimensions, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 
 import { useConnection } from "../connection/useConnection";
 import { isRegularWidth } from "../lib/layout";
 import type { SavedMachine } from "../lib/machines";
-import {
-    buildSidebar,
-    type PillModel,
-    type ProjectSection,
-    type WorkspaceModel,
-} from "../lib/sidebar-model";
+import { buildSidebar, type ProjectSection, type WorkspaceModel } from "../lib/sidebar-model";
 import {
     activeTabFor,
     defaultProjectIdForSelection,
     INITIAL_WORKSPACE_SELECTION,
     reduceSelection,
 } from "../lib/workspace-selection";
+import { NewSessionSheet } from "../session/NewSessionSheet";
 import { NewTaskSheet } from "../sidebar/NewTaskSheet";
 import { SidebarScreen } from "../sidebar/SidebarScreen";
 import { useTheme } from "../theme/useTheme";
@@ -60,7 +56,7 @@ export function HomeSplit(props: {
     machine: SavedMachine;
     onMachines: () => void;
     onArchived: () => void;
-    onOpenSession: (workspace: WorkspaceModel, pill: PillModel) => void;
+    onOpenSession: (sessionId: string) => void;
 }): ReactElement {
     const theme = useTheme();
     const { width } = useWindowDimensions();
@@ -99,6 +95,7 @@ export function HomeSplit(props: {
 
     const [selection, dispatch] = useReducer(reduceSelection, INITIAL_WORKSPACE_SELECTION);
     const [newTaskOpen, setNewTaskOpen] = useState(false);
+    const [newSessionWorkspace, setNewSessionWorkspace] = useState<WorkspaceModel | null>(null);
     const [revealRequest, setRevealRequest] = useState<{ workspaceId: string; seq: number } | null>(
         null,
     );
@@ -180,11 +177,22 @@ export function HomeSplit(props: {
     );
 
     const handleNewSession = useCallback((workspace: WorkspaceModel) => {
-        Alert.alert(
-            "New session",
-            `Starting a new session in "${workspace.title}" arrives in the next section.`,
-        );
+        setNewSessionWorkspace(workspace);
     }, []);
+
+    const handleSessionCreated = useCallback(
+        (sessionId: string) => {
+            const workspace = newSessionWorkspace;
+            if (!workspace) return;
+            if (regular) {
+                dispatch({ type: "select", workspaceId: workspace.id });
+                dispatch({ type: "select-tab", workspaceId: workspace.id, sessionId });
+                return;
+            }
+            props.onOpenSession(sessionId);
+        },
+        [newSessionWorkspace, regular, props],
+    );
 
     const handleTaskOpened = useCallback(
         (taskId: string, sessionId?: string) => {
@@ -201,34 +209,7 @@ export function HomeSplit(props: {
                 return;
             }
             dispatch({ type: "expand", workspaceId: taskId });
-            if (sessionId) {
-                const ref = task?.sessions.find((s) => s.id === sessionId);
-                const title = task?.title.trim() || task?.description.trim() || "New task";
-                props.onOpenSession(
-                    {
-                        id: taskId,
-                        kind: "task",
-                        projectId: task?.projectId ?? "",
-                        taskId,
-                        title,
-                        description: "",
-                        git: null,
-                        recovery: null,
-                        pills: [],
-                        pinnedSeparatorBefore: false,
-                    },
-                    {
-                        sessionId,
-                        type: ref?.type ?? "claude",
-                        label: ref?.label ?? "Session",
-                        mode: ref?.mode === "cli" ? "cli" : "sdk",
-                        state: ref?.state ?? "live",
-                        status: "initializing",
-                        pending: 0,
-                        pendingKind: null,
-                    },
-                );
-            }
+            if (sessionId) props.onOpenSession(sessionId);
         },
         [regular, requestReveal, props],
     );
@@ -250,7 +231,7 @@ export function HomeSplit(props: {
             onArchived={props.onArchived}
             onToggleFold={handleToggleFold}
             onPressWorkspace={handlePressWorkspace}
-            onOpenSession={props.onOpenSession}
+            onOpenSession={(_workspace, pill) => props.onOpenSession(pill.sessionId)}
             onNewSession={handleNewSession}
         />
     );
@@ -272,7 +253,6 @@ export function HomeSplit(props: {
                             workspace={selectedEntry?.workspace ?? null}
                             projectName={selectedEntry?.projectName ?? ""}
                             activeSessionId={activeSessionId}
-                            machineLabel={props.machine.label}
                             onSelectTab={(sessionId) => {
                                 if (!selectedEntry) return;
                                 dispatch({
@@ -289,6 +269,11 @@ export function HomeSplit(props: {
                 ) : null}
             </View>
 
+            <NewSessionSheet
+                workspace={newSessionWorkspace}
+                onClose={() => setNewSessionWorkspace(null)}
+                onCreated={handleSessionCreated}
+            />
             <NewTaskSheet
                 open={newTaskOpen}
                 defaultProjectId={defaultProjectId}

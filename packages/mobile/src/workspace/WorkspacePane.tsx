@@ -1,11 +1,11 @@
 import type { ReactElement } from "react";
 import { StyleSheet, Text, View } from "react-native";
 
-import { sessionRowLabel, type WorkspaceModel } from "../lib/sidebar-model";
+import type { WorkspaceModel } from "../lib/sidebar-model";
+import { SessionScreen } from "../session/SessionScreen";
 import { FailedWorktreeRecoveryBox } from "../sidebar/FailedWorktreeRecoveryBox";
 import { useTheme } from "../theme/useTheme";
 import { TYPE } from "../ui/type";
-import { SessionPlaceholder } from "./SessionPlaceholder";
 import { TabBar } from "./TabBar";
 import { WorkspaceHeader } from "./WorkspaceHeader";
 
@@ -14,7 +14,6 @@ export function WorkspacePane(props: {
     workspace: WorkspaceModel | null;
     projectName: string;
     activeSessionId: string | null;
-    machineLabel: string;
     onSelectTab: (sessionId: string) => void;
     onNewSession: () => void;
 }): ReactElement {
@@ -51,14 +50,7 @@ export function WorkspacePane(props: {
                 onNewSession={props.onNewSession}
             />
             {activePill ? (
-                <SessionPlaceholder
-                    label={activePill.label}
-                    type={activePill.type}
-                    mode={activePill.mode}
-                    workspaceTitle={workspace.title}
-                    machineLabel={props.machineLabel}
-                    statusText={sessionRowLabel(activePill).text}
-                />
+                <SessionScreen key={activePill.sessionId} sessionId={activePill.sessionId} />
             ) : (
                 <View style={styles.empty}>
                     <Text style={[styles.emptyText, { color: theme.mutedForeground }]}>

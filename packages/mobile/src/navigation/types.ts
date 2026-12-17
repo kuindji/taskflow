@@ -1,16 +1,9 @@
 import type { NativeStackScreenProps } from "@react-navigation/native-stack";
-import type { SessionRef } from "@taskflow/shared";
 
 export type RootStackParamList = {
     Home: undefined;
-    Session: {
-        workspaceId: string;
-        sessionId: string;
-        label: string;
-        type: SessionRef["type"];
-        mode: "sdk" | "cli";
-        workspaceTitle: string;
-    };
+    /** `requestId` focuses a pending request card (from an alert). */
+    Session: { sessionId: string; requestId?: string };
     Machines: undefined;
     /** Filled from a `taskflow://pair` link, or the revoked machine's address. */
     Pair: { origin?: string; code?: string; manual?: boolean } | undefined;

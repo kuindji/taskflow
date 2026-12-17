@@ -1,0 +1,169 @@
+import { LegendList, type LegendListRef } from "@legendapp/list/react-native";
+import { isSessionRunning, useSdkSessionStore, type SdkTransport } from "@taskflow/session-ui/core";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement } from "react";
+import { ActivityIndicator, Pressable, StyleSheet, Text, View } from "react-native";
+
+import { buildFeedRows, type FeedRow } from "../lib/feed-rows";
+import { requestToFocus } from "../lib/session-nav";
+import { useTheme } from "../theme/useTheme";
+import { TYPE } from "../ui/type";
+import { ApprovalCard } from "./ApprovalCard";
+import { AssistantText } from "./AssistantText";
+import { PlanCard } from "./PlanCard";
+import { QuestionCard } from "./QuestionCard";
+import { UserTurn } from "./UserTurn";
+import { WorkGroup } from "./WorkGroup";
+
+const AT_END_SLACK_PX = 120;
+
+function renderRow(row: FeedRow, theme: ReturnType<typeof useTheme>): ReactElement {
+    switch (row.kind) {
+        case "user":
+            return <UserTurn row={row} />;
+        case "assistant":
+            return <AssistantText row={row} />;
+        case "work":
+            return <WorkGroup row={row} />;
+        case "plan":
+            return <PlanCard itemId={row.itemId} approval={row.approval} />;
+        case "approval":
+            return <ApprovalCard request={row.request} />;
+        case "question":
+            return <QuestionCard request={row.request} />;
+        case "error":
+            return (
+                <View style={[styles.error, { backgroundColor: theme.destructiveTint }]}>
+                    <Text style={[styles.errorText, { color: theme.foreground }]}>
+                        {row.message}
+                    </Text>
+                </View>
+            );
+    }
+}
+
+/** The chat: a virtualized list over `buildFeedRows` that follows the end while rows arrive. */
+export function ChatFeed(props: {
+    sessionKey: string;
+    sessionId: string;
+    transport: SdkTransport;
+    /** A pending request to scroll to once, e.g. from an alert. */
+    focusRequestId: string | null;
+    registerScroll: (scroll: ((requestId: string, offsetY: number) => void) | null) => void;
+}): ReactElement {
+    const theme = useTheme();
+    const { sessionKey, sessionId, transport } = props;
+    const state = useSdkSessionStore((s) => s.sessions[sessionKey]);
+    const working = isSessionRunning(state?.snapshotMeta);
+    const listRef = useRef<LegendListRef | null>(null);
+    const [atEnd, setAtEnd] = useState(true);
+    const focusedRef = useRef<string | null>(null);
+
+    const rows = useMemo(() => (state ? buildFeedRows(state, working) : []), [state, working]);
+    const rowsRef = useRef(rows);
+    useEffect(() => {
+        rowsRef.current = rows;
+    }, [rows]);
+
+    const { registerScroll } = props;
+    useEffect(() => {
+        registerScroll((requestId, offsetY) => {
+            const index = rowsRef.current.findIndex((row) => row.id === requestId);
+            if (index >= 0) {
+                void listRef.current?.scrollToIndex({
+                    index,
+                    animated: true,
+                    viewOffset: -offsetY,
+                });
+            }
+        });
+        return () => registerScroll(null);
+    }, [registerScroll]);
+
+    const pending = state?.pendingRequests;
+    useEffect(() => {
+        const target = pending ? requestToFocus(props.focusRequestId, pending) : null;
+        if (target === null || focusedRef.current === target) return;
+        const index = rows.findIndex((row) => row.id === target);
+        if (index < 0) return;
+        focusedRef.current = target;
+        void listRef.current?.scrollToIndex({ index, animated: true });
+    }, [props.focusRequestId, pending, rows]);
+
+    const loadOlder = useCallback(() => {
+        const current = useSdkSessionStore.getState().sessions[sessionKey];
+        if (!current?.hasMoreHistory || current.loadingHistory) return;
+        void useSdkSessionStore
+            .getState()
+            .loadOlderHistory(sessionKey, transport, sessionId)
+            .catch(() => undefined);
+    }, [sessionKey, transport, sessionId]);
+
+    const jumpToLatest = () => {
+        void listRef.current?.scrollToEnd({ animated: true });
+    };
+
+    return (
+        <View style={styles.fill}>
+            <LegendList
+                ref={listRef}
+                data={rows}
+                keyExtractor={(row) => row.id}
+                renderItem={({ item }) => renderRow(item, theme)}
+                estimatedItemSize={90}
+                initialScrollAtEnd
+                maintainScrollAtEnd
+                maintainScrollAtEndThreshold={0.2}
+                maintainVisibleContentPosition
+                onStartReached={loadOlder}
+                onStartReachedThreshold={0.5}
+                onScroll={(event) => {
+                    const { contentOffset, contentSize, layoutMeasurement } = event.nativeEvent;
+                    const distance =
+                        contentSize.height - contentOffset.y - layoutMeasurement.height;
+                    setAtEnd(distance <= AT_END_SLACK_PX);
+                }}
+                scrollEventThrottle={64}
+                keyboardDismissMode="interactive"
+                keyboardShouldPersistTaps="handled"
+                ListHeaderComponent={
+                    state?.loadingHistory ? (
+                        <ActivityIndicator style={styles.loading} color={theme.mutedForeground} />
+                    ) : null
+                }
+                contentContainerStyle={styles.content}
+            />
+            {atEnd ? null : (
+                <Pressable
+                    accessibilityRole="button"
+                    onPress={jumpToLatest}
+                    style={[
+                        styles.jump,
+                        { backgroundColor: theme.secondary, borderColor: theme.hairline },
+                    ]}>
+                    <Text style={[styles.jumpLabel, { color: theme.secondaryForeground }]}>
+                        Jump to latest
+                    </Text>
+                </Pressable>
+            )}
+        </View>
+    );
+}
+
+const styles = StyleSheet.create({
+    fill: { flex: 1 },
+    content: { paddingVertical: 8 },
+    loading: { padding: 12 },
+    error: { marginHorizontal: 16, marginVertical: 6, padding: 12, borderRadius: 12 },
+    errorText: { fontSize: TYPE.second },
+    jump: {
+        position: "absolute",
+        alignSelf: "center",
+        bottom: 12,
+        minHeight: 36,
+        paddingHorizontal: 16,
+        borderRadius: 18,
+        borderWidth: StyleSheet.hairlineWidth,
+        justifyContent: "center",
+    },
+    jumpLabel: { fontSize: TYPE.caption, fontWeight: "600" },
+});
