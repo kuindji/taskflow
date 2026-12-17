@@ -1,0 +1,73 @@
+import { createNativeStackNavigator } from "@react-navigation/native-stack";
+import type { ReactElement } from "react";
+
+import { IncompatibleScreen } from "../connection/IncompatibleScreen";
+import { MachinesScreen } from "../connection/MachinesScreen";
+import { PairScreen } from "../connection/PairScreen";
+import { RevokedScreen } from "../connection/RevokedScreen";
+import { useConnection } from "../connection/useConnection";
+import { HomeScreen } from "../screens/HomeScreen";
+import type { RootScreenProps, RootStackParamList } from "./types";
+
+const Stack = createNativeStackNavigator<RootStackParamList>();
+
+function HomeRoute({ navigation }: RootScreenProps<"Home">): ReactElement {
+    const { state, controller } = useConnection();
+    const openMachines = () => navigation.navigate("Machines");
+    switch (state.kind) {
+        case "no-machines":
+            return <PairScreen onPaired={() => {}} />;
+        case "revoked":
+            return (
+                <RevokedScreen
+                    machine={state.machine}
+                    onPairAgain={() =>
+                        navigation.navigate("Pair", { origin: state.machine.origin, manual: true })
+                    }
+                    onSwitch={openMachines}
+                />
+            );
+        case "incompatible":
+            return (
+                <IncompatibleScreen
+                    machine={state.machine}
+                    verdict={state.verdict}
+                    onRetry={() => controller.retry()}
+                    onSwitch={openMachines}
+                />
+            );
+        default:
+            return <HomeScreen machine={state.machine} onMachines={openMachines} />;
+    }
+}
+
+function MachinesRoute({ navigation }: RootScreenProps<"Machines">): ReactElement {
+    return (
+        <MachinesScreen
+            onBack={() => navigation.goBack()}
+            onPair={() => navigation.navigate("Pair")}
+            onSwitched={() => navigation.popToTop()}
+        />
+    );
+}
+
+function PairRoute({ navigation, route }: RootScreenProps<"Pair">): ReactElement {
+    return (
+        <PairScreen
+            initial={route.params}
+            onBack={() => navigation.goBack()}
+            onPaired={() => navigation.popToTop()}
+        />
+    );
+}
+
+/** One stack: Home (whatever the connection state shows), Machines and Pair. */
+export function RootNavigator(): ReactElement {
+    return (
+        <Stack.Navigator screenOptions={{ headerShown: false }}>
+            <Stack.Screen name="Home" component={HomeRoute} />
+            <Stack.Screen name="Machines" component={MachinesRoute} />
+            <Stack.Screen name="Pair" component={PairRoute} />
+        </Stack.Navigator>
+    );
+}

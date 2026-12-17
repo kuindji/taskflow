@@ -1,9 +1,22 @@
+import { parsePairingLink } from "@taskflow/mobile-core";
 import { DEFAULT_THEME_ID } from "@taskflow/shared";
-import { lazy, Suspense, useMemo, useState, type ReactElement } from "react";
+import {
+    createNavigationContainerRef,
+    DarkTheme,
+    NavigationContainer,
+    type Theme,
+} from "@react-navigation/native";
+import { lazy, Suspense, useEffect, useMemo, useRef, type ReactElement } from "react";
+import { Linking } from "react-native";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 
+import { ConnectionProvider } from "./connection/ConnectionProvider";
+import { useConnection } from "./connection/useConnection";
+import { RootNavigator } from "./navigation/RootNavigator";
+import type { RootStackParamList } from "./navigation/types";
 import { ThemeProvider } from "./theme/ThemeProvider";
 import { mobileThemeById } from "./theme/theme";
+import { useTheme } from "./theme/useTheme";
 
 // Bundled only when EXPO_PUBLIC_PROBE=1 at bundle time: Metro inlines the variable and the
 // minifier drops the branch, so a Release build without it carries no probe code.
@@ -12,28 +25,77 @@ const MarkdownProbe =
         ? lazy(() => import("./dev/MarkdownProbe").then((m) => ({ default: m.MarkdownProbe })))
         : null;
 
-// Dev-only, and loaded lazily so a Release bundle carries none of it.
-const GateScreen = __DEV__
-    ? lazy(() => import("./dev/GateScreen").then((m) => ({ default: m.GateScreen })))
-    : null;
+const navigationRef = createNavigationContainerRef<RootStackParamList>();
+
+/** Routes `taskflow://pair?...` to the Pair screen, filled in; it pairs only after a tap. */
+function usePairingLinks(): { onReady: () => void } {
+    const pending = useRef<{ origin: string; code: string } | null>(null);
+    useEffect(() => {
+        const open = (url: string | null | undefined) => {
+            if (!url) return;
+            const target = parsePairingLink(url, { allowLoopbackHttp: __DEV__ });
+            if (!target) return;
+            if (navigationRef.isReady()) navigationRef.navigate("Pair", target);
+            else pending.current = target;
+        };
+        void Linking.getInitialURL().then(open, () => {});
+        const sub = Linking.addEventListener("url", (event) => open(event.url));
+        return () => sub.remove();
+    }, []);
+    return {
+        onReady: () => {
+            const target = pending.current;
+            pending.current = null;
+            if (target) navigationRef.navigate("Pair", target);
+        },
+    };
+}
+
+function Navigation(): ReactElement {
+    const theme = useTheme();
+    const { resetKey } = useConnection();
+    const links = usePairingLinks();
+    const navTheme = useMemo<Theme>(
+        () => ({
+            ...DarkTheme,
+            colors: {
+                ...DarkTheme.colors,
+                primary: theme.accent,
+                background: theme.background,
+                card: theme.card,
+                text: theme.foreground,
+                border: theme.border,
+                notification: theme.destructive,
+            },
+        }),
+        [theme],
+    );
+    // Keyed on resetKey: a machine switch, remove or revoke starts with clean routes and sheets.
+    return (
+        <NavigationContainer
+            key={resetKey}
+            ref={navigationRef}
+            theme={navTheme}
+            onReady={links.onReady}>
+            <RootNavigator />
+        </NavigationContainer>
+    );
+}
 
 export default function App(): ReactElement {
-    // Section 4 replaces this with the connected machine's theme.
-    const [themeId, setThemeId] = useState(DEFAULT_THEME_ID);
-    const theme = useMemo(() => mobileThemeById(themeId), [themeId]);
     return (
         <SafeAreaProvider>
-            <ThemeProvider theme={theme}>
-                {MarkdownProbe ? (
+            {MarkdownProbe ? (
+                <ThemeProvider theme={mobileThemeById(DEFAULT_THEME_ID)}>
                     <Suspense fallback={null}>
                         <MarkdownProbe />
                     </Suspense>
-                ) : GateScreen ? (
-                    <Suspense fallback={null}>
-                        <GateScreen themeId={themeId} onThemeChange={setThemeId} />
-                    </Suspense>
-                ) : null}
-            </ThemeProvider>
+                </ThemeProvider>
+            ) : (
+                <ConnectionProvider>
+                    <Navigation />
+                </ConnectionProvider>
+            )}
         </SafeAreaProvider>
     );
 }
