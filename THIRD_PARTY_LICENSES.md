@@ -28,6 +28,7 @@ This document lists third-party open-source code adapted into Taskflow and distr
   - `packages/mobile/modules/taskflow-websocket/ios/TaskflowWebSocketModule.swift` and `TaskflowWebSocket.podspec` (from `apps/mobile/modules/t3-web-socket/ios/`)
   - `packages/mobile/modules/taskflow-background-grace/ios/TaskflowBackgroundGraceSubscriber.swift` (from `apps/mobile/modules/t3-native-controls/ios/T3BackgroundGraceSubscriber.swift`) and `TaskflowBackgroundGrace.podspec` (from `T3NativeControls.podspec`)
   - `packages/mobile/src/lib/websocket-events.ts` (adapted from `apps/mobile/src/native/nativeWebSocket.ios.ts`)
+  - `packages/mobile/src/lib/app-state-wakeups.ts` (adapted from `apps/mobile/src/connection/app-state-wakeups.ts`)
 
 ```text
 MIT License
