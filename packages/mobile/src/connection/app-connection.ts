@@ -46,7 +46,7 @@ export interface AppConnection {
     controller: ConnectionController;
     getSnapshot(): AppConnectionSnapshot;
     subscribe(listener: () => void): () => void;
-    refreshArchived(): void;
+    refreshArchived(): Promise<boolean>;
     setTaskWorkspaceOpen(open: boolean): void;
 }
 
@@ -206,7 +206,7 @@ export function createAppConnection(): AppConnection {
             };
         },
         refreshArchived() {
-            void archiveLoader.refresh();
+            return archiveLoader.refresh();
         },
         setTaskWorkspaceOpen(open) {
             archiveWanted = open;

@@ -155,7 +155,7 @@ export function HomeSplit(props: {
     useEffect(() => {
         const open = visibleTaskId !== null;
         setTaskWorkspaceOpen(open);
-        if (open) refreshArchived();
+        if (open) void refreshArchived();
         return () => setTaskWorkspaceOpen(false);
     }, [visibleTaskId, setTaskWorkspaceOpen, refreshArchived]);
 

@@ -89,7 +89,7 @@ export function SidebarScreen(props: {
                         ? props.selection.selectedId
                         : props.selection.expandedId;
                 if (openId && !openId.startsWith("project:")) {
-                    refreshArchived();
+                    await refreshArchived();
                 }
             }
         } finally {

@@ -175,11 +175,27 @@ export function buildSidebar(input: SidebarInput): ProjectSection[] {
     } = input;
 
     const topLevelActiveByProject = new Map<string, Task[]>();
+    const failedSubtasksByParent = new Map<string, Task[]>();
     for (const task of tasks) {
-        if (task.status !== "active" || task.parentId) continue;
+        if (task.parentId) {
+            if (getWorktreeState(task.worktree) === "failed") {
+                const list = failedSubtasksByParent.get(task.parentId);
+                if (list) list.push(task);
+                else failedSubtasksByParent.set(task.parentId, [task]);
+            }
+            continue;
+        }
+        if (task.status !== "active") continue;
         const list = topLevelActiveByProject.get(task.projectId);
         if (list) list.push(task);
         else topLevelActiveByProject.set(task.projectId, [task]);
+    }
+    for (const task of archivedTasks) {
+        if (task.parentId && getWorktreeState(task.worktree) === "failed") {
+            const list = failedSubtasksByParent.get(task.parentId);
+            if (list) list.push(task);
+            else failedSubtasksByParent.set(task.parentId, [task]);
+        }
     }
 
     const visibleProjects = getSelectableProjects(projects, tasks);
@@ -215,6 +231,7 @@ export function buildSidebar(input: SidebarInput): ProjectSection[] {
             const title = trimmedTitle || trimmedDescription || "Untitled";
             const description = trimmedTitle ? trimmedDescription : "";
             const stats = changeStats[task.id] ?? null;
+            const failedSubtasks = failedSubtasksByParent.get(task.id) ?? [];
             return {
                 id: task.id,
                 kind: "task",
@@ -223,7 +240,7 @@ export function buildSidebar(input: SidebarInput): ProjectSection[] {
                 title,
                 description,
                 git: buildTaskGitBadge(task, stats),
-                recovery: getFailedWorktreeRecovery(task, tasks, archivedTasks),
+                recovery: getFailedWorktreeRecovery(task, [task], failedSubtasks),
                 pills: buildPills(
                     task.sessions,
                     sessionStatuses,

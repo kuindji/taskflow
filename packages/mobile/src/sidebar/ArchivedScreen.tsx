@@ -20,10 +20,9 @@ function formatArchivedDate(value: string | null): string | null {
 /** Read-only list of top-level archived tasks; loads when ready and refreshes on reconnect. */
 export function ArchivedScreen(props: { onBack: () => void }): ReactElement {
     const theme = useTheme();
-    const { state, transport } = useConnection();
+    const { state, transport, refreshArchived } = useConnection();
     const projects = useMobileStore((s) => s.projects);
     const archivedTasks = useMobileStore((s) => s.archivedTasks);
-    const loadArchivedTasks = useMobileStore((s) => s.loadArchivedTasks);
     const [loading, setLoading] = useState(false);
     const [loadFailed, setLoadFailed] = useState(false);
     const requestSeqRef = useRef(0);
@@ -39,13 +38,13 @@ export function ArchivedScreen(props: { onBack: () => void }): ReactElement {
         const seq = ++requestSeqRef.current;
         setLoading(true);
         try {
-            const ok = await loadArchivedTasks(transport);
+            const ok = await refreshArchived();
             if (seq !== requestSeqRef.current) return;
             setLoadFailed(!ok);
         } finally {
             if (seq === requestSeqRef.current) setLoading(false);
         }
-    }, [transport, loadArchivedTasks]);
+    }, [transport, refreshArchived]);
 
     useEffect(() => {
         if (waitingForConnection) {

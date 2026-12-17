@@ -15,11 +15,9 @@ import { ExpandedWorkspace } from "./ExpandedWorkspace";
 import { GitBadge } from "./GitBadge";
 import { StatusDot } from "./StatusDot";
 
-const CHEVRON_HIT_SLOP = { top: 8, bottom: 8, left: 8, right: 8 };
-
 /**
  * Project row mirroring desktop `ProjectGroup`:
- * chevron (28 pt column with 44 pt hitSlop) folds tasks; tapping anywhere else opens
+ * chevron (non-overlapping 44×44 pt column) folds tasks; tapping anywhere else opens
  * the project workspace (expands on iPhone, selects on two panes).
  */
 export function ProjectRow(props: {
@@ -49,7 +47,6 @@ export function ProjectRow(props: {
                         folded ? `Show ${section.name} tasks` : `Hide ${section.name} tasks`
                     }
                     accessibilityState={{ expanded: !folded }}
-                    hitSlop={CHEVRON_HIT_SLOP}
                     onPress={props.onToggleFold}
                     style={styles.chevronBtn}>
                     <ChevronIcon color={theme.foreground} size={8} rotated={!folded} />
@@ -100,9 +97,9 @@ export function ProjectRow(props: {
 }
 
 const styles = StyleSheet.create({
-    // 4 pt margin + 28 pt chevron = 32 pt left alignment shared with task titles.
+    // 0 pt margin + 44 pt non-overlapping chevron column = 44 pt left alignment shared with task titles.
     card: {
-        marginLeft: 4,
+        marginLeft: 0,
         marginRight: 8,
         marginTop: 6,
         marginBottom: 2,
@@ -110,7 +107,7 @@ const styles = StyleSheet.create({
     },
     head: { flexDirection: "row", alignItems: "flex-start" },
     chevronBtn: {
-        width: 28,
+        width: 44,
         minHeight: 44,
         alignItems: "center",
         justifyContent: "center",

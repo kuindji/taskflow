@@ -296,6 +296,31 @@ describe("createTaskLaunchFlow", () => {
         expect(flow.getState().phase).toBe("launching-session");
     });
 
+    test("a requested worktree disabled externally while waiting requires explicit main-checkout confirmation", async () => {
+        const { transport, flow, opened } = setup();
+        void flow.start(INPUT); // INPUT.worktree === true
+        transport.last(MSG.TASK_CREATE).resolve(makeTask());
+        await flush();
+        expect(flow.getState().phase).toBe("waiting-worktree");
+
+        // Reconnect discovers the worktree was disabled on the Mac while offline.
+        transport.reconnect();
+        transport
+            .last(MSG.TASK_LIST)
+            .resolve({ tasks: [makeTask({ worktree: worktree({ enabled: false }) })] });
+        await flush();
+
+        expect(flow.getState().phase).toBe("main-checkout-ready");
+        expect(transport.ofType(MSG.SESSION_CREATE)).toHaveLength(0);
+        expect(opened).toEqual([]);
+
+        void flow.startInMainCheckout();
+        expect(flow.getState().phase).toBe("launching-session");
+        transport.last(MSG.SESSION_CREATE).resolve({ sessionId: "s1" });
+        await flush();
+        expect(opened).toEqual([{ taskId: "t1", sessionId: "s1" }]);
+    });
+
     test("cancel drops late replies and stays idle", async () => {
         const { transport, flow, opened, upserts } = setup();
         void flow.start(INPUT);

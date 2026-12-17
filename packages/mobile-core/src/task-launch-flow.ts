@@ -161,10 +161,16 @@ export function createTaskLaunchFlow(deps: TaskLaunchFlowDeps): TaskLaunchFlow {
                 return;
             }
             const worktreeState = getWorktreeState(candidate.worktree);
-            if (worktreeState === "disabled" || worktreeState === "ready") {
+            if (worktreeState === "ready" || (!input.worktree && worktreeState === "disabled")) {
                 settled = true;
                 stopRun();
                 void launch(run, candidate, agentType);
+                return;
+            }
+            if (input.worktree && worktreeState === "disabled") {
+                settled = true;
+                stopRun();
+                setState({ phase: "main-checkout-ready", task: candidate, agentType });
                 return;
             }
             if (worktreeState === "failed") {

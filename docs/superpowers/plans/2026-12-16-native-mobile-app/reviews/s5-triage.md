@@ -41,6 +41,14 @@
 3. **[P3] Skip validating the previous draft on the opening render (`NewTaskSheet.tsx`)** — **Confirmed.** On closed → open, the separate validation effect still observed the previous open's stale `projectId` and overwrote the newly initialized default. Fix: unify open-initialization and live-validation into one effect that returns early on the closed → open transition.
 4. **[P3] Announce folded project aggregate status to VoiceOver (`sidebar-model.ts`, `ProjectRow.tsx`)** — **Confirmed.** Folded projects rendered the aggregate dot visually without announcing its status. Fix: add `projectAccessibilityLabel(section, folded)` in `sidebar-model.ts` (with unit tests) and use it in `ProjectRow.tsx`.
 
+## Round 6 (`s5-review-6.md`)
+
+1. **[P2] Require explicit confirmation when a requested worktree is disabled externally (`task-launch-flow.ts`)** — **Confirmed.** If `input.worktree` was `true` and the worktree was disabled on the Mac while waiting, `evaluate` launched straight into the main checkout instead of pausing in `main-checkout-ready`. Fix: only auto-launch on `disabled` when `!input.worktree`; when `input.worktree && worktreeState === "disabled"`, enter `main-checkout-ready` (with unit test).
+2. **[P2] Index failed subtasks once per `buildSidebar` pass (`sidebar-model.ts`)** — **Confirmed.** Calling `getFailedWorktreeRecovery(task, tasks, archivedTasks)` per visible task rescanned active + archived lists per disabled task (`O(T × (T + A))`). Fix: index failed subtasks by `parentId` once in `buildSidebar` and pass only that task's failed subtasks to `getFailedWorktreeRecovery`.
+3. **[P3] Share the provider's deduplicated archive loader in `ArchivedScreen` (`app-connection.ts`, `useConnection.ts`, `ArchivedScreen.tsx`)** — **Confirmed.** `ArchivedScreen` bypassed `archiveLoader`, issuing duplicate `TASK_LIST_ARCHIVED` requests alongside reconnect handlers. Fix: return `Promise<boolean>` from `refreshArchived()` and route `ArchivedScreen` through it.
+4. **[P3] Give the project chevron a non-overlapping 44 pt touch target (`ProjectRow.tsx`, `TaskCard.tsx`)** — **Confirmed.** The 28 pt chevron's left `hitSlop` was clipped and its right `hitSlop` lost to the sibling workspace `Pressable`. Fix: give the chevron its own non-overlapping 44×44 pt column and align `TaskCard` titles with the project name at 44 pt (noted in handoff).
+
+
 
 
 

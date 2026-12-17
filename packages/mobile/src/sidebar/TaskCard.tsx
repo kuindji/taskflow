@@ -14,7 +14,7 @@ import { GitBadge } from "./GitBadge";
 
 /**
  * Task card mirroring desktop `TaskCard`:
- * left edge aligns with the project name (20 pt margin + 12 pt padding = 32 pt).
+ * left edge aligns with the project name (32 pt margin + 12 pt padding = 44 pt).
  */
 export function TaskCard(props: {
     workspace: WorkspaceModel;
@@ -77,13 +77,13 @@ export function TaskCard(props: {
 const styles = StyleSheet.create({
     separator: {
         height: StyleSheet.hairlineWidth,
-        marginLeft: 32,
+        marginLeft: 44,
         marginRight: 20,
         marginVertical: 4,
     },
-    // 20 pt margin + 12 pt padding = 32 pt left edge aligned with project name.
+    // 32 pt margin + 12 pt padding = 44 pt left edge aligned with project name.
     card: {
-        marginLeft: 20,
+        marginLeft: 32,
         marginRight: 8,
         marginBottom: 2,
         borderRadius: 12,
