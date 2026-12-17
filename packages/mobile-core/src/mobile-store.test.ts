@@ -81,3 +81,22 @@ describe("useMobileStore", () => {
         expect(state.pendingCountsBySession).toEqual({});
     });
 });
+
+describe("loadArchivedTasks", () => {
+    test("resolves true on success and stores the list", async () => {
+        const transport = {
+            sendRequest: <T>() => Promise.resolve({ tasks: [task] } as T),
+            subscribeEvents: () => () => {},
+        };
+        expect(await useMobileStore.getState().loadArchivedTasks(transport)).toBe(true);
+        expect(useMobileStore.getState().archivedTasks).toEqual([task]);
+    });
+
+    test("resolves false when the request fails", async () => {
+        const transport = {
+            sendRequest: () => Promise.reject(new Error("not ready")),
+            subscribeEvents: () => () => {},
+        };
+        expect(await useMobileStore.getState().loadArchivedTasks(transport)).toBe(false);
+    });
+});

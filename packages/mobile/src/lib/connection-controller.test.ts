@@ -284,6 +284,17 @@ describe("connection controller: start", () => {
         expect(c.getState().kind).toBe("revoked");
         expect(h.clients).toHaveLength(0);
     });
+    test("dispose() then init() reconnects to the same machine with a fresh client", async () => {
+        const h = harness(two);
+        const c = createConnectionController(h.deps);
+        await c.init();
+        c.dispose();
+        expect(h.clients[0]?.closed).toBe(true);
+        await c.init();
+        expect(h.clients).toHaveLength(2);
+        expect(c.getState()).toMatchObject({ kind: "connecting", machine: { id: "a" } });
+        expect(h.log.includes("reset")).toBe(false);
+    });
 });
 
 describe("connection controller: protocol", () => {

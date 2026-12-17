@@ -1,0 +1,59 @@
+import { DEFAULT_THEME_ID } from "@taskflow/shared";
+import {
+    useEffect,
+    useMemo,
+    useState,
+    useSyncExternalStore,
+    type ReactElement,
+    type ReactNode,
+} from "react";
+
+import { buildMobileTheme } from "../lib/theme-build";
+import { pickThemeRecord } from "../lib/theme-pick";
+import { ThemeProvider } from "../theme/ThemeProvider";
+import { createAppConnection } from "./app-connection";
+import { ConnectionContext, type ConnectionContextValue } from "./useConnection";
+
+/**
+ * Owns the app's connection, provides `useConnection()`, and themes everything below it with
+ * the connected machine's theme.
+ */
+export function ConnectionProvider(props: { children: ReactNode }): ReactElement {
+    const [app] = useState(createAppConnection);
+    const { controller } = app;
+    const state = useSyncExternalStore(controller.subscribe, controller.getState);
+    const machines = useSyncExternalStore(controller.subscribe, controller.getMachines);
+    const snapshot = useSyncExternalStore(app.subscribe, app.getSnapshot);
+
+    useEffect(() => {
+        void controller.init();
+        return () => controller.dispose();
+    }, [controller]);
+
+    const theme = useMemo(
+        () =>
+            buildMobileTheme(
+                pickThemeRecord(snapshot.themeId ?? DEFAULT_THEME_ID, snapshot.themeRecords).source,
+            ),
+        [snapshot.themeId, snapshot.themeRecords],
+    );
+
+    const value = useMemo<ConnectionContextValue>(
+        () => ({
+            state,
+            controller,
+            machines,
+            backendId: snapshot.scope?.backendId ?? null,
+            transport: snapshot.scope?.transport ?? null,
+            refreshArchived: app.refreshArchived,
+            resetKey: snapshot.resetKey,
+        }),
+        [state, controller, machines, snapshot.scope, snapshot.resetKey, app],
+    );
+
+    return (
+        <ConnectionContext.Provider value={value}>
+            <ThemeProvider theme={theme}>{props.children}</ThemeProvider>
+        </ConnectionContext.Provider>
+    );
+}

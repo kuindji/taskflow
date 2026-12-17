@@ -31,7 +31,8 @@ export interface MobileStoreState {
     loadError: string | null;
     loadInitialData: (transport: SdkTransport) => Promise<void>;
     refreshTasks: (transport: SdkTransport) => Promise<void>;
-    loadArchivedTasks: (transport: SdkTransport) => Promise<void>;
+    /** Resolves true on success, false when the request failed (the error stays non-fatal). */
+    loadArchivedTasks: (transport: SdkTransport) => Promise<boolean>;
     applyEvent: (event: WsEvent) => void;
     upsertTask: (task: Task) => void;
     reset: () => void;
@@ -388,7 +389,8 @@ export const useMobileStore = create<MobileStoreState>((set) => ({
         archivedTaskBuffer = buffer;
         try {
             const res = await transport.sendRequest<TaskListResponse>(MSG.TASK_LIST_ARCHIVED, {});
-            if (gen !== archivedLoadGeneration) return;
+            // A newer load owns the list; this request itself succeeded.
+            if (gen !== archivedLoadGeneration) return true;
             if (archivedTaskBuffer === buffer) archivedTaskBuffer = null;
             set((state) => {
                 let nextTasks = state.tasks;
@@ -400,9 +402,11 @@ export const useMobileStore = create<MobileStoreState>((set) => ({
                 }
                 return { archivedTasks: nextArchived };
             });
+            return true;
         } catch {
             if (archivedTaskBuffer === buffer) archivedTaskBuffer = null;
             // Non-fatal: active tasks remain available even if archived listing fails.
+            return false;
         }
     },
 

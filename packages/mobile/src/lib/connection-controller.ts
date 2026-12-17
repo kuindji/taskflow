@@ -71,7 +71,7 @@ export interface ConnectionController {
     remove(id: string): Promise<void>;
     /** Redials within the same client: stores, drafts and routes stay. */
     retry(): void;
-    /** Closes the live client without touching the stores (provider unmount). */
+    /** Closes the live client without touching the stores (provider unmount); `init()` reconnects. */
     dispose(): void;
 }
 
@@ -149,6 +149,7 @@ export function createConnectionController(deps: ConnectionControllerDeps): Conn
     /** Bumped by pair, switch and remove, so an older intent's late result is dropped. */
     let intent = 0;
     let saveQueue: Promise<void> = Promise.resolve();
+    let loading: Promise<void> | null = null;
     const inflightPairs = new Map<string, Promise<PairResult>>();
     const listeners = new Set<(s: ConnectionState) => void>();
 
@@ -171,6 +172,20 @@ export function createConnectionController(deps: ConnectionControllerDeps): Conn
             });
         notify();
         return saveQueue;
+    }
+
+    /** Loads the stored list once; every action that edits the list waits for it. */
+    function ensureLoaded(): Promise<void> {
+        loading ??= deps.load().then(
+            (loaded) => {
+                list = loaded;
+                notify();
+            },
+            (err: unknown) => {
+                console.warn("[taskflow] couldn't load machines", err);
+            },
+        );
+        return loading;
     }
 
     function findMachine(id: string): SavedMachine | undefined {
@@ -379,10 +394,9 @@ export function createConnectionController(deps: ConnectionControllerDeps): Conn
         },
 
         async init() {
-            const loaded = await deps.load();
-            // A pairing that finished while the list loaded wins.
-            if (live || state.kind !== "no-machines") return;
-            list = loaded;
+            await ensureLoaded();
+            // Already connected (a pairing finished while the list loaded, or a re-init).
+            if (live) return;
             const machine = list.machines.find((m) => m.id === list.lastUsedId) ?? list.machines[0];
             if (!machine) {
                 setState({ kind: "no-machines" });
@@ -405,6 +419,7 @@ export function createConnectionController(deps: ConnectionControllerDeps): Conn
             const myIntent = ++intent;
             const run = (async (): Promise<PairResult> => {
                 const result = await deps.exchange(origin, code);
+                await ensureLoaded();
                 if (myIntent !== intent) {
                     return { ok: false, message: "Pairing was cancelled." };
                 }
@@ -432,7 +447,9 @@ export function createConnectionController(deps: ConnectionControllerDeps): Conn
         },
 
         async switchTo(id) {
-            intent += 1;
+            const myIntent = ++intent;
+            await ensureLoaded();
+            if (myIntent !== intent) return;
             const machine = findMachine(id);
             if (!machine) return;
             if (
@@ -451,6 +468,7 @@ export function createConnectionController(deps: ConnectionControllerDeps): Conn
 
         async remove(id) {
             const myIntent = ++intent;
+            await ensureLoaded();
             const machine = findMachine(id);
             if (!machine) return;
             const shown = state.kind !== "no-machines" && state.machine.id === id;

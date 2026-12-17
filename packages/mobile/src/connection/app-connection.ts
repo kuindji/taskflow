@@ -1,0 +1,205 @@
+import {
+    exchangeMobilePairCode,
+    forgetExitedSdkSession,
+    MobileClient,
+    useMobileStore,
+    type MobileStoreState,
+} from "@taskflow/mobile-core";
+import { useSdkSessionStore } from "@taskflow/session-ui/core";
+import {
+    MSG,
+    type SystemInfo,
+    type Task,
+    type ThemeListResponse,
+    type ThemeRecord,
+    type WsEvent,
+} from "@taskflow/shared";
+import { fetch as expoFetch } from "expo/fetch";
+
+import { createArchiveLoader, type ArchiveLoader } from "../lib/archive-loader";
+import {
+    createConnectionController,
+    type ConnectionController,
+    type ConnectionScope,
+} from "../lib/connection-controller";
+import type { MachineList } from "../lib/machines";
+import { needsThemeRefetch } from "../lib/theme-pick";
+import { deviceName } from "../native/device-name";
+import { createAppLifecycleSource } from "../native/lifecycle";
+import { loadLastMachineId, saveLastMachineId } from "../native/preferences";
+import { loadSavedMachines, saveSavedMachines } from "../native/secure-store";
+import { createNativeWebSocket } from "../native/websocket";
+
+const EXCHANGE_DEADLINE_MS = 15_000;
+
+/** What the provider renders from, replaced as a whole on every change. */
+export interface AppConnectionSnapshot {
+    scope: ConnectionScope | null;
+    /** The connected machine's imported themes (THEMES_LIST); kept across a switch until replaced. */
+    themeRecords: readonly ThemeRecord[];
+    /** The last selected theme id seen from any machine, so a switch doesn't flash the default. */
+    themeId: string | undefined;
+    resetKey: number;
+}
+
+export interface AppConnection {
+    controller: ConnectionController;
+    getSnapshot(): AppConnectionSnapshot;
+    subscribe(listener: () => void): () => void;
+    refreshArchived(): void;
+}
+
+function schedule(run: () => void, delayMs: number): () => void {
+    const timer = setTimeout(run, delayMs);
+    return () => clearTimeout(timer);
+}
+
+async function loadMachineList(): Promise<MachineList> {
+    const [machines, lastUsedId] = await Promise.all([loadSavedMachines(), loadLastMachineId()]);
+    return { machines, lastUsedId };
+}
+
+async function saveMachineList(list: MachineList): Promise<void> {
+    await Promise.all([saveSavedMachines(list.machines), saveLastMachineId(list.lastUsedId)]);
+}
+
+/** A parent task restored from the archive: its subtasks come back only with a task refresh. */
+function isUnseenActiveParentRestore(event: WsEvent, store: MobileStoreState): boolean {
+    if (event.type !== MSG.TASK_UPDATED || !store.initialLoaded) return false;
+    const task = event.payload as Partial<Task> | null;
+    return (
+        typeof task?.id === "string" &&
+        !task.parentId &&
+        task.status === "active" &&
+        !store.tasks.some((t) => t.id === task.id)
+    );
+}
+
+function selectedThemeId(): string | undefined {
+    return useMobileStore.getState().settings?.appearance.theme;
+}
+
+/**
+ * The app's one connection controller, wired to the real stores, the native socket, the
+ * Keychain and the machine's theme. Plain TypeScript; `ConnectionProvider` renders from it.
+ */
+export function createAppConnection(): AppConnection {
+    let snapshot: AppConnectionSnapshot = {
+        scope: null,
+        themeRecords: [],
+        themeId: undefined,
+        resetKey: 0,
+    };
+    const listeners = new Set<() => void>();
+    const update = (patch: Partial<AppConnectionSnapshot>) => {
+        snapshot = { ...snapshot, ...patch };
+        for (const listener of listeners) listener();
+    };
+
+    /** Set once a workspace asked for archived tasks; gated reconnects then reload them. */
+    let archiveWanted = false;
+    const newArchiveLoader = (): ArchiveLoader =>
+        createArchiveLoader(() => {
+            const scope = snapshot.scope;
+            if (!scope?.isCurrent()) return Promise.resolve(false);
+            return useMobileStore.getState().loadArchivedTasks(scope.transport);
+        });
+    let archiveLoader = newArchiveLoader();
+
+    const takeThemeId = () => {
+        const themeId = selectedThemeId();
+        if (themeId !== undefined && themeId !== snapshot.themeId) update({ themeId });
+    };
+
+    const onSettingsUpdated = (scope: ConnectionScope) => {
+        takeThemeId();
+        const themeId = selectedThemeId();
+        if (!needsThemeRefetch(themeId, snapshot.themeRecords)) return;
+        // Just imported and selected on the desktop: apply the reply only if this machine is
+        // still current and the selection held.
+        scope.transport.sendRequest<ThemeListResponse>(MSG.THEMES_LIST, {}).then(
+            (res) => {
+                if (!scope.isCurrent() || selectedThemeId() !== themeId) return;
+                update({ themeRecords: res.themes ?? [] });
+            },
+            () => {},
+        );
+    };
+
+    const lifecycle = createAppLifecycleSource();
+    const controller = createConnectionController({
+        load: loadMachineList,
+        save: saveMachineList,
+        createClient: (target, onUnauthorized) =>
+            new MobileClient({
+                target,
+                createWebSocket: createNativeWebSocket,
+                fetch: expoFetch,
+                lifecycle,
+                onUnauthorized,
+            }),
+        exchange: async (origin, code) => {
+            const abort = new AbortController();
+            const deadline = setTimeout(() => abort.abort(), EXCHANGE_DEADLINE_MS);
+            try {
+                return await exchangeMobilePairCode(origin, code, deviceName(), (url, init) =>
+                    expoFetch(url, { ...init, signal: abort.signal }),
+                );
+            } finally {
+                clearTimeout(deadline);
+            }
+        },
+        attach: (scope) => {
+            update({ scope });
+            const offEvents = scope.transport.subscribeEvents((event) => {
+                if (!scope.isCurrent()) return;
+                const store = useMobileStore.getState();
+                const restored = isUnseenActiveParentRestore(event, store);
+                store.applyEvent(event);
+                forgetExitedSdkSession(event, scope.backendId);
+                if (restored) void store.refreshTasks(scope.transport);
+                if (event.type === MSG.SETTINGS_UPDATED) onSettingsUpdated(scope);
+            });
+            const offReconnect =
+                scope.transport.onReconnect?.(() => archiveLoader.reconnected(archiveWanted)) ??
+                (() => {});
+            return () => {
+                offEvents();
+                offReconnect();
+            };
+        },
+        handshake: (scope) => scope.client.sendRequest<SystemInfo>(MSG.SYSTEM_INFO, {}),
+        loadData: async (scope) => {
+            await useMobileStore.getState().loadInitialData(scope.transport);
+            if (!scope.isCurrent()) return;
+            takeThemeId();
+            const res = await scope.transport.sendRequest<ThemeListResponse>(MSG.THEMES_LIST, {});
+            if (scope.isCurrent()) update({ themeRecords: res.themes ?? [] });
+        },
+        resetStores: () => {
+            const previous = snapshot.scope;
+            useMobileStore.getState().reset();
+            if (previous) useSdkSessionStore.getState().clearBackend(previous.backendId);
+            archiveWanted = false;
+            archiveLoader = newArchiveLoader();
+            update({ scope: null, resetKey: snapshot.resetKey + 1 });
+        },
+        now: Date.now,
+        schedule,
+    });
+
+    return {
+        controller,
+        getSnapshot: () => snapshot,
+        subscribe(listener) {
+            listeners.add(listener);
+            return () => {
+                listeners.delete(listener);
+            };
+        },
+        refreshArchived() {
+            archiveWanted = true;
+            void archiveLoader.refresh();
+        },
+    };
+}

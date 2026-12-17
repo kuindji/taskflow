@@ -1,0 +1,27 @@
+import type { SdkTransport } from "@taskflow/session-ui/core";
+import { createContext, useContext } from "react";
+
+import type { ConnectionController, ConnectionState } from "../lib/connection-controller";
+import type { SavedMachine } from "../lib/machines";
+
+export interface ConnectionContextValue {
+    state: ConnectionState;
+    controller: ConnectionController;
+    machines: SavedMachine[];
+    /** The session-store key of the live connection. */
+    backendId: string | null;
+    /** The gated transport of the live connection; features never get the raw client. */
+    transport: SdkTransport | null;
+    /** Loads archived tasks now; Section 5 calls it whenever a task workspace opens. */
+    refreshArchived: () => void;
+    /** Bumped on every machine switch, remove or revoke: key the navigator on it. */
+    resetKey: number;
+}
+
+export const ConnectionContext = createContext<ConnectionContextValue | null>(null);
+
+export function useConnection(): ConnectionContextValue {
+    const value = useContext(ConnectionContext);
+    if (!value) throw new Error("useConnection() needs a ConnectionProvider");
+    return value;
+}
