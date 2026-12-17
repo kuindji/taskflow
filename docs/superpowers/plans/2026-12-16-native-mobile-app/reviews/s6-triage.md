@@ -60,3 +60,10 @@
 | # | Finding | Fix |
 |---|---|---|
 | P2 | The `ready` check doesn't cover a delta resync after a remount, so Force stop can target a newer turn | `synced` flag in `session-ui-store`: set false when the live subscribe starts, true when it settles; the stop control needs `ready && synced` |
+
+## Round 7 (s6-review-7.md) — 2 P2: 1 fixed, 1 rejected
+
+| # | Finding | Verdict |
+|---|---|---|
+| P2 | A reconnect resync leaves `synced` true, so Force stop can hit a newer turn | Confirmed. The screen re-subscribes through `subscribeLive` on `transport.onReconnect` (replacing the store's own handler), so the flag drops until the sync settles |
+| P2 | Kimi's plan review arrives as a `user_input` question whose Approve ignores a truncated plan | Rejected as not fixable on the client: the request carries no plan item reference (only `SdkPendingApprovalRequest.planItemId` exists), and the desktop card has the same behaviour. Recorded in the handoff as a known gap |

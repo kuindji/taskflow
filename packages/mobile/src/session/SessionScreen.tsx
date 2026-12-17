@@ -207,6 +207,16 @@ export function SessionScreen(props: {
         );
     }, [transport, backendId, sessionKey, sessionId, holdKind, agentType]);
 
+    // After a reconnect the store resyncs on its own, with nothing to observe. Subscribing through
+    // `subscribeLive` instead (it replaces the store's handler) keeps the sync flag honest, so the
+    // stop control stays disabled until the cached turn is current again.
+    useEffect(() => {
+        if (holdKind !== "live" || !transport?.onReconnect || !backendId) return undefined;
+        return transport.onReconnect(() =>
+            subscribeLive(backendId, sessionId, transport, agentType),
+        );
+    }, [holdKind, transport, backendId, sessionId, agentType]);
+
     const retrySubscribe = useCallback(() => {
         if (!transport || !backendId) return;
         void useSdkSessionStore
