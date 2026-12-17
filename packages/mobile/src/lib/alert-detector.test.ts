@@ -346,10 +346,22 @@ describe("alert detector", () => {
             scheduler.advance(ATTENTION_SETTLE_MS);
             // Offline while the next turn started; the reload says working.
             detector.resynced();
-            send(status("c1", "working", { mode: "cli", source: "activity" }));
+            store.apply(status("c1", "working", { mode: "cli" })); // the reload, not an event
+            send(status("c1", "attention", { mode: "cli", source: "activity" }));
             send(status("c1", "attention", { mode: "cli" }));
             scheduler.advance(ATTENTION_SETTLE_MS);
             expect(alerts.map((a) => a.kind)).toEqual(["waiting", "waiting"]);
+        });
+
+        test("connected mid-turn, then a quiet spell before the completion hook: still alerts", () => {
+            setup({
+                tasks: [task("t1", "Fix login", [session("c1", "codex")])],
+                sessionStatuses: { c1: "working" },
+            });
+            send(status("c1", "attention", { mode: "cli", source: "activity" }));
+            send(status("c1", "attention", { mode: "cli" }));
+            scheduler.advance(ATTENTION_SETTLE_MS);
+            expect(alerts.map((a) => a.kind)).toEqual(["waiting"]);
         });
 
         test("an exit still emits exited", () => {

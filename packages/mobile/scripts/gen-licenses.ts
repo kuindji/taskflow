@@ -153,7 +153,8 @@ function vendoredMarkdownEntries(): RawEntry[] {
             name: "remend (in react-native-enriched-markdown)",
             version: "repair",
             license: "Apache-2.0",
-            text: readFileSync(join(dir, "cpp/repair/LICENSE.remend"), "utf8").trim(),
+            // LICENSE.remend is only the notice; the section adds the Apache-2.0 terms.
+            text: noticeText("### remend"),
         },
     ];
 }

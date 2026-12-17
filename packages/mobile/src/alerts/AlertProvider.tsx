@@ -135,7 +135,8 @@ export function AlertProvider(props: {
             {props.children}
             {banner ? (
                 // Its own window, so the banner stays visible and tappable over native sheets.
-                <FullWindowOverlay>
+                // Not modal for VoiceOver: the screen under the banner stays reachable.
+                <FullWindowOverlay unstable_accessibilityContainerViewIsModal={false}>
                     <AlertBanner
                         alert={banner.alert}
                         more={banner.more}

@@ -193,6 +193,13 @@ export function createAlertDetector(deps: {
         current: OwnerIndex,
     ) => {
         const { sessionId, status } = payload;
+        // Until this app hears a CLI session's hooks (it connected mid-turn, or reconnected),
+        // the store's status from the snapshot is the baseline. Take it before the first
+        // activity status overwrites it, so a quiet spell can't hide the completion hook.
+        if (!hookStatusBySession.has(sessionId) && current.visible.get(sessionId)?.mode === "cli") {
+            const baseline = before.sessionStatuses[sessionId];
+            if (baseline !== undefined) hookStatusBySession.set(sessionId, baseline);
+        }
         // Activity-derived statuses (terminal output, quiet spells) update the pill only: they
         // neither alert nor cancel a waiting alert.
         if (payload.source === "activity") return;
@@ -205,11 +212,9 @@ export function createAlertDetector(deps: {
         const owner = current.visible.get(sessionId);
         if (!owner || !deps.isForeground()) return;
         const wasWorking =
-            owner.mode === "cli" && previousHook !== undefined
+            owner.mode === "cli"
                 ? previousHook === "working"
-                : // SDK sessions, and a CLI session whose hooks this app hasn't heard yet (it
-                  // connected mid-turn): the store's status, from the snapshot.
-                  before.sessionStatuses[sessionId] === "working";
+                : before.sessionStatuses[sessionId] === "working";
         if (!wasWorking || (before.pendingCountsBySession[sessionId] ?? 0) > 0) return;
         cancelSettle(sessionId);
         settleTimers.set(

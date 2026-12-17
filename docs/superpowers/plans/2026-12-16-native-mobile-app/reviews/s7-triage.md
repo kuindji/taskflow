@@ -43,3 +43,13 @@ Findings 1–3 all come from letting an alert tap close a sheet that holds a sub
 | 2 | P2 | An alert closing New Task in `create-failed`/`launching-session` loses the `createId`/`launchId` | **Confirmed** | Every non-idle New Task phase is busy |
 | 3 | P2 | An alert closing New Session mid-launch drops the launch id | **Confirmed** | `creating` or a shown error is busy |
 | 4 | P2 | Connect during a quiet CLI turn: the snapshot's `attention` is activity-derived, so the completion hook doesn't alert | **Confirmed, deferred** (same as round 3 #1): needs the backend to report hook status apart from the tracker's activity status. Listed in the handoff's follow-ups | |
+
+## Round 5
+
+| # | Sev | Finding | Verdict | Fix |
+|---|---|---|---|---|
+| 1 | P2 | Connected mid-turn (`working` snapshot), then a quiet spell (activity `attention`) before the completion hook: no alert | **Confirmed** | Until a CLI session's hooks are heard, the detector takes the store's snapshot status as the hook baseline on the first status event, before an activity status can overwrite it. Test added; the reconnect test now models the reload |
+| 2 | P2 | The remend entry shows only the attribution header, not the Apache-2.0 terms | **Confirmed** | New "remend" section in `THIRD_PARTY_LICENSES.md` with the notice and the license; the generator reads it |
+| 3 | P3 | `FullWindowOverlay` is modal for VoiceOver by default, hiding the screen under the banner | **Confirmed** | `unstable_accessibilityContainerViewIsModal={false}` |
+
+Rounds 3 and 4's "connect during a quiet turn" case is covered by #1 when the snapshot said `working`; only a connect after the quiet spell already set the snapshot to `attention` still needs a backend hook status (follow-up).
