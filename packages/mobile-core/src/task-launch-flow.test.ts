@@ -224,12 +224,40 @@ describe("createTaskLaunchFlow", () => {
         await flush();
         const disabling = flow.useMainCheckout();
         transport.last(MSG.TASK_DISABLE_FAILED_WORKTREE).reject(new Error("busy"));
+        await flush();
+        transport.last(MSG.TASK_LIST).resolve({ tasks: [makeTask({ worktree: FAILED })] });
         await disabling;
         expect(flow.getState()).toMatchObject({
             phase: "worktree-failed",
             error: "git worktree add failed",
             actionError: "busy",
         });
+    });
+
+    test("a disable whose reply was lost reconciles via TASK_LIST into main-checkout-ready", async () => {
+        const { transport, flow, opened } = setup();
+        void flow.start(INPUT);
+        transport.last(MSG.TASK_CREATE).resolve(makeTask({ worktree: FAILED }));
+        await flush();
+
+        // Backend succeeded, reply lost; retry gets rejected because worktree is already disabled.
+        const disabling = flow.useMainCheckout();
+        transport
+            .last(MSG.TASK_DISABLE_FAILED_WORKTREE)
+            .reject(new Error("Task does not have a failed worktree to disable"));
+        await flush();
+        transport
+            .last(MSG.TASK_LIST)
+            .resolve({ tasks: [makeTask({ worktree: worktree({ enabled: false }) })] });
+        await disabling;
+
+        expect(flow.getState().phase).toBe("main-checkout-ready");
+        expect(transport.ofType(MSG.SESSION_CREATE)).toHaveLength(0);
+
+        void flow.startInMainCheckout();
+        transport.last(MSG.SESSION_CREATE).resolve({ sessionId: "s1" });
+        await flush();
+        expect(opened).toEqual([{ taskId: "t1", sessionId: "s1" }]);
     });
 
     test("retryLaunch reuses the failed launch's launchId", async () => {

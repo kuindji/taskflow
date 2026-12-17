@@ -1,6 +1,8 @@
+import { LegendList } from "@legendapp/list/react-native";
 import { useMobileStore } from "@taskflow/mobile-core";
+import type { Task } from "@taskflow/shared";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement } from "react";
-import { RefreshControl, ScrollView, StyleSheet, Text, View } from "react-native";
+import { RefreshControl, StyleSheet, Text, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 
 import { useConnection } from "../connection/useConnection";
@@ -10,6 +12,11 @@ import { useTheme } from "../theme/useTheme";
 import { Button } from "../ui/Button";
 import { NavBar } from "../ui/NavBar";
 import { TYPE } from "../ui/type";
+
+interface ArchivedItem {
+    projectName: string;
+    task: Task;
+}
 
 function formatArchivedDate(value: string | null): string | null {
     if (!value) return null;
@@ -61,15 +68,66 @@ export function ArchivedScreen(props: { onBack: () => void }): ReactElement {
         };
     }, [waitingForConnection, state.kind, transport, refresh]);
 
-    const items = useMemo(
+    const items = useMemo<ArchivedItem[]>(
         () => buildArchivedList(archivedTasks, projects),
         [archivedTasks, projects],
+    );
+
+    const renderItem = useCallback(
+        ({ item: { projectName, task } }: { item: ArchivedItem }): ReactElement => {
+            const title = task.title.trim() || task.description.trim() || "Untitled";
+            const desc =
+                task.title.trim() && task.description.trim() !== title
+                    ? task.description.trim()
+                    : "";
+            const archivedOn = formatArchivedDate(task.archivedAt);
+            return (
+                <View
+                    style={[
+                        styles.card,
+                        { backgroundColor: theme.card, borderColor: theme.hairline },
+                    ]}>
+                    <View style={styles.metaRow}>
+                        <Text
+                            numberOfLines={1}
+                            style={[styles.project, { color: theme.mutedForeground }]}>
+                            {projectName}
+                        </Text>
+                        {archivedOn ? (
+                            <Text style={[styles.date, { color: theme.mutedForeground }]}>
+                                {archivedOn}
+                            </Text>
+                        ) : null}
+                    </View>
+                    <Text style={[styles.title, { color: theme.cardForeground }]}>{title}</Text>
+                    {desc ? (
+                        <Text
+                            numberOfLines={2}
+                            style={[styles.desc, { color: theme.mutedForeground }]}>
+                            {desc}
+                        </Text>
+                    ) : null}
+                    {task.worktree.branch ? (
+                        <Text
+                            numberOfLines={1}
+                            style={[styles.branch, { color: theme.mutedForeground }]}>
+                            {task.worktree.branch}
+                        </Text>
+                    ) : null}
+                </View>
+            );
+        },
+        [theme],
     );
 
     return (
         <SafeAreaView style={[styles.screen, { backgroundColor: theme.background }]}>
             <NavBar title="Archived" onBack={props.onBack} />
-            <ScrollView
+            <LegendList
+                data={items}
+                keyExtractor={(item) => item.task.id}
+                renderItem={renderItem}
+                estimatedItemSize={96}
                 contentContainerStyle={styles.content}
                 refreshControl={
                     <RefreshControl
@@ -77,29 +135,31 @@ export function ArchivedScreen(props: { onBack: () => void }): ReactElement {
                         onRefresh={() => void refresh()}
                         tintColor={theme.mutedForeground}
                     />
-                }>
-                {loadFailed && items.length > 0 ? (
-                    <View
-                        accessibilityRole="alert"
-                        style={[
-                            styles.errorStrip,
-                            {
-                                backgroundColor: theme.destructiveTint,
-                                borderColor: theme.destructive,
-                            },
-                        ]}>
-                        <Text style={[styles.errorText, { color: theme.foreground }]}>
-                            Couldn't refresh archived tasks.
-                        </Text>
-                        <Button
-                            label="Try again"
-                            disabled={loading || !transport}
-                            onPress={() => void refresh()}
-                            style={styles.retryBtn}
-                        />
-                    </View>
-                ) : null}
-                {items.length === 0 ? (
+                }
+                ListHeaderComponent={
+                    loadFailed && items.length > 0 ? (
+                        <View
+                            accessibilityRole="alert"
+                            style={[
+                                styles.errorStrip,
+                                {
+                                    backgroundColor: theme.destructiveTint,
+                                    borderColor: theme.destructive,
+                                },
+                            ]}>
+                            <Text style={[styles.errorText, { color: theme.foreground }]}>
+                                Couldn't refresh archived tasks.
+                            </Text>
+                            <Button
+                                label="Try again"
+                                disabled={loading || !transport}
+                                onPress={() => void refresh()}
+                                style={styles.retryBtn}
+                            />
+                        </View>
+                    ) : null
+                }
+                ListEmptyComponent={
                     loadFailed && !loading ? (
                         <View style={styles.emptyWrap}>
                             <Text style={[styles.empty, { color: theme.foreground }]}>
@@ -121,63 +181,15 @@ export function ArchivedScreen(props: { onBack: () => void }): ReactElement {
                             </Text>
                         </View>
                     )
-                ) : (
-                    items.map(({ projectName, task }) => {
-                        const title = task.title.trim() || task.description.trim() || "Untitled";
-                        const desc =
-                            task.title.trim() && task.description.trim() !== title
-                                ? task.description.trim()
-                                : "";
-                        const archivedOn = formatArchivedDate(task.archivedAt);
-                        return (
-                            <View
-                                key={task.id}
-                                style={[
-                                    styles.card,
-                                    { backgroundColor: theme.card, borderColor: theme.hairline },
-                                ]}>
-                                <View style={styles.metaRow}>
-                                    <Text
-                                        numberOfLines={1}
-                                        style={[styles.project, { color: theme.mutedForeground }]}>
-                                        {projectName}
-                                    </Text>
-                                    {archivedOn ? (
-                                        <Text
-                                            style={[styles.date, { color: theme.mutedForeground }]}>
-                                            {archivedOn}
-                                        </Text>
-                                    ) : null}
-                                </View>
-                                <Text style={[styles.title, { color: theme.cardForeground }]}>
-                                    {title}
-                                </Text>
-                                {desc ? (
-                                    <Text
-                                        numberOfLines={2}
-                                        style={[styles.desc, { color: theme.mutedForeground }]}>
-                                        {desc}
-                                    </Text>
-                                ) : null}
-                                {task.worktree.branch ? (
-                                    <Text
-                                        numberOfLines={1}
-                                        style={[styles.branch, { color: theme.mutedForeground }]}>
-                                        {task.worktree.branch}
-                                    </Text>
-                                ) : null}
-                            </View>
-                        );
-                    })
-                )}
-            </ScrollView>
+                }
+            />
         </SafeAreaView>
     );
 }
 
 const styles = StyleSheet.create({
     screen: { flex: 1 },
-    content: { padding: 16, gap: 10, flexGrow: 1 },
+    content: { padding: 16, paddingBottom: 32 },
     emptyWrap: { alignItems: "center", gap: 12, marginTop: 48 },
     empty: {
         fontSize: TYPE.second,
@@ -185,6 +197,7 @@ const styles = StyleSheet.create({
     },
     errorStrip: {
         padding: 12,
+        marginBottom: 10,
         borderRadius: 12,
         borderWidth: StyleSheet.hairlineWidth,
         gap: 8,
@@ -194,6 +207,7 @@ const styles = StyleSheet.create({
     card: {
         paddingHorizontal: 14,
         paddingVertical: 12,
+        marginBottom: 10,
         borderRadius: 12,
         borderWidth: StyleSheet.hairlineWidth,
         gap: 4,

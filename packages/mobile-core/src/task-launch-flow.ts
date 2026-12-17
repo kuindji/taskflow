@@ -285,6 +285,20 @@ export function createTaskLaunchFlow(deps: TaskLaunchFlowDeps): TaskLaunchFlow {
                 setState({ phase: "main-checkout-ready", task: updated, agentType });
             } catch (err) {
                 if (run !== runId) return;
+                // If the backend already disabled the worktree (e.g. a lost reply on an earlier
+                // attempt), reconcile via TASK_LIST instead of trapping the user on an error.
+                try {
+                    const res = await transport.sendRequest<TaskListResponse>(MSG.TASK_LIST, {});
+                    if (run !== runId) return;
+                    const found = (res.tasks ?? []).find((candidate) => candidate.id === task.id);
+                    if (found && getWorktreeState(found.worktree) === "disabled") {
+                        deps.upsertTask(found);
+                        setState({ phase: "main-checkout-ready", task: found, agentType });
+                        return;
+                    }
+                } catch {
+                    if (run !== runId) return;
+                }
                 setState({
                     phase: "worktree-failed",
                     task,

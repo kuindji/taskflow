@@ -39,7 +39,7 @@ export function ExpandedWorkspace(props: {
                     </Text>
                     {workspace.git.behind > 0 ? (
                         <Text style={[styles.behind, { color: theme.info }]}>
-                            {workspace.git.behind} behind main
+                            {workspace.git.behind} behind upstream
                         </Text>
                     ) : null}
                 </View>

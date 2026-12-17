@@ -48,6 +48,13 @@
 3. **[P3] Share the provider's deduplicated archive loader in `ArchivedScreen` (`app-connection.ts`, `useConnection.ts`, `ArchivedScreen.tsx`)** — **Confirmed.** `ArchivedScreen` bypassed `archiveLoader`, issuing duplicate `TASK_LIST_ARCHIVED` requests alongside reconnect handlers. Fix: return `Promise<boolean>` from `refreshArchived()` and route `ArchivedScreen` through it.
 4. **[P3] Give the project chevron a non-overlapping 44 pt touch target (`ProjectRow.tsx`, `TaskCard.tsx`)** — **Confirmed.** The 28 pt chevron's left `hitSlop` was clipped and its right `hitSlop` lost to the sibling workspace `Pressable`. Fix: give the chevron its own non-overlapping 44×44 pt column and align `TaskCard` titles with the project name at 44 pt (noted in handoff).
 
+## Round 7 (`s5-review-7.md`)
+
+1. **[P2] Reconcile checkout state on failed `useMainCheckout()` (`task-launch-flow.ts`)** — **Confirmed.** If `TASK_DISABLE_FAILED_WORKTREE` succeeded on the Mac but the reply was lost, retrying failed with "Task does not have a failed worktree to disable" and trapped the user in `worktree-failed`. Fix: when `TASK_DISABLE_FAILED_WORKTREE` fails, inspect `TASK_LIST` and transition to `main-checkout-ready` if the task's worktree is already `disabled` (with unit test).
+2. **[P3] Say `"behind upstream"` instead of `"behind main"` (`ExpandedWorkspace.tsx`)** — **Confirmed.** `ChangeStats.behind` comes from `branch.ab` against the branch's configured upstream, not always `main`. Fix: change the label to `${behind} behind upstream` (noted in handoff).
+3. **[P3] Virtualize `ArchivedScreen` with `LegendList` (`ArchivedScreen.tsx`)** — **Confirmed.** Rendering the full archive inside a `ScrollView` mounted all cards at once. Fix: switch `ArchivedScreen` to `@legendapp/list/react-native` `LegendList`.
+
+
 
 
 
