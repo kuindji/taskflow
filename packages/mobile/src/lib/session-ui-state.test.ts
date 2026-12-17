@@ -1,0 +1,38 @@
+import { describe, expect, test } from "bun:test";
+
+import {
+    EMPTY_SESSION_UI,
+    pruneRequestState,
+    setDenyReason,
+    setQuestionDrafts,
+    setWorkOpen,
+} from "./session-ui-state";
+
+describe("session ui state", () => {
+    test("keeps drafts per request and question", () => {
+        const state = setQuestionDrafts(EMPTY_SESSION_UI, "r1", {
+            q1: { selected: ["a"], freeText: "" },
+        });
+        expect(state.drafts.r1?.q1?.selected).toEqual(["a"]);
+        expect(EMPTY_SESSION_UI.drafts).toEqual({});
+    });
+    test("remembers a work group's manual open state, including closed", () => {
+        const state = setWorkOpen(setWorkOpen(EMPTY_SESSION_UI, "g1", true), "g2", false);
+        expect(state.workOpen).toEqual({ g1: true, g2: false });
+    });
+    test("pruning drops resolved requests' drafts and reasons but keeps work state", () => {
+        let state = setQuestionDrafts(EMPTY_SESSION_UI, "r1", {});
+        state = setQuestionDrafts(state, "r2", {});
+        state = setDenyReason(state, "r1", "no");
+        state = setDenyReason(state, "r2", "later");
+        state = setWorkOpen(state, "g1", true);
+        const pruned = pruneRequestState(state, ["r2"]);
+        expect(Object.keys(pruned.drafts)).toEqual(["r2"]);
+        expect(pruned.denyReasons).toEqual({ r2: "later" });
+        expect(pruned.workOpen).toEqual({ g1: true });
+    });
+    test("pruning returns the same object when nothing is stale", () => {
+        const state = setDenyReason(EMPTY_SESSION_UI, "r1", "x");
+        expect(pruneRequestState(state, ["r1", "r2"])).toBe(state);
+    });
+});

@@ -2,12 +2,14 @@ import type { SdkApprovalDecision, SdkPendingApprovalRequest } from "@taskflow/s
 import { memo, useState, type ReactElement } from "react";
 import { StyleSheet, Text, TextInput, View } from "react-native";
 
+import { detailMayClip } from "../lib/approval-detail";
 import { isActionable } from "../lib/request-submit";
 import { FONT_CODE } from "../theme/ThemeProvider";
 import { useTheme } from "../theme/useTheme";
 import { Button, TextButton } from "../ui/Button";
 import { TYPE } from "../ui/type";
 import { useRequestSubmit, useSessionActions } from "./SessionContexts";
+import { sessionUi, useSessionUi } from "./session-ui-store";
 
 const DECISION_LABELS: Record<SdkApprovalDecision, string> = {
     allow_once: "Allow once",
@@ -42,7 +44,10 @@ export const ApprovalCard = memo(function ApprovalCard(props: {
     const actions = useSessionActions();
     const { submit, pending } = useRequestSubmit();
     const { request } = props;
-    const [feedback, setFeedback] = useState("");
+    const feedback = useSessionUi(
+        actions.sessionKey,
+        (ui) => ui.denyReasons[request.requestId] ?? "",
+    );
     const [detailOpen, setDetailOpen] = useState(false);
     const actionable = !actions.readOnly && isActionable(submit, request.requestId, pending);
     const submitting = submit.submitting.includes(request.requestId);
@@ -92,7 +97,7 @@ export const ApprovalCard = memo(function ApprovalCard(props: {
                         style={[styles.detail, { color: theme.mutedForeground }]}>
                         {request.detail}
                     </Text>
-                    {request.detail.length > 160 ? (
+                    {detailMayClip(request.detail, DETAIL_LINES) ? (
                         <TextButton
                             label={detailOpen ? "Show less" : "Show more"}
                             onPress={() => setDetailOpen(!detailOpen)}
@@ -111,7 +116,9 @@ export const ApprovalCard = memo(function ApprovalCard(props: {
                     placeholder="Reason for denying (optional)"
                     placeholderTextColor={theme.mutedForeground}
                     value={feedback}
-                    onChangeText={setFeedback}
+                    onChangeText={(value) =>
+                        sessionUi.setDenyReason(actions.sessionKey, request.requestId, value)
+                    }
                     editable={actionable}
                     style={[
                         styles.input,

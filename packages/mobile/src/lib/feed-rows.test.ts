@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import type { SdkPendingRequest, SdkTurnItem } from "@taskflow/shared";
 
-import { buildFeedRows } from "./feed-rows";
+import { buildFeedRows, rowIndexForRequest } from "./feed-rows";
 import { sdkState } from "./session-test-fixtures";
 
 const base = { turnId: "t1", createdAt: "2026-01-01T00:00:00Z" };
@@ -122,5 +122,20 @@ describe("buildFeedRows", () => {
             false,
         );
         expect(rows).toEqual([{ kind: "error", id: "e1", message: "bad" }]);
+    });
+});
+
+describe("rowIndexForRequest", () => {
+    test("finds a standalone request row by its request id", () => {
+        const rows = buildFeedRows(sdkState([assistant("a1")], [planApproval("missing")]), false);
+        expect(rowIndexForRequest(rows, "ra")).toBe(1);
+    });
+    test("finds the plan row that carries a linked approval", () => {
+        const rows = buildFeedRows(sdkState([plan("p1")], [planApproval("p1")]), false);
+        expect(rows[0]?.id).toBe("p1");
+        expect(rowIndexForRequest(rows, "ra")).toBe(0);
+    });
+    test("is -1 when no row holds the request", () => {
+        expect(rowIndexForRequest(buildFeedRows(sdkState([assistant("a1")]), false), "x")).toBe(-1);
     });
 });

@@ -1,0 +1,52 @@
+import type { QuestionDraft } from "@taskflow/session-ui/core";
+import { create } from "zustand";
+
+import {
+    EMPTY_SESSION_UI,
+    pruneRequestState,
+    setDenyReason,
+    setQuestionDrafts,
+    setWorkOpen,
+    type SessionUiState,
+} from "../lib/session-ui-state";
+
+interface SessionUiStore {
+    byKey: Record<string, SessionUiState>;
+}
+
+const useStore = create<SessionUiStore>(() => ({ byKey: {} }));
+
+function update(sessionKey: string, change: (state: SessionUiState) => SessionUiState): void {
+    useStore.setState((store) => {
+        const current = store.byKey[sessionKey] ?? EMPTY_SESSION_UI;
+        const next = change(current);
+        return next === current ? store : { byKey: { ...store.byKey, [sessionKey]: next } };
+    });
+}
+
+/** Reads one slice of a session's row state; select values that keep their identity. */
+export function useSessionUi<T>(sessionKey: string, select: (ui: SessionUiState) => T): T {
+    return useStore((store) => select(store.byKey[sessionKey] ?? EMPTY_SESSION_UI));
+}
+
+/** Writes row state outside React renders (event handlers and effects). */
+export const sessionUi = {
+    updateDrafts(
+        sessionKey: string,
+        requestId: string,
+        change: (drafts: Record<string, QuestionDraft>) => Record<string, QuestionDraft>,
+    ): void {
+        update(sessionKey, (ui) =>
+            setQuestionDrafts(ui, requestId, change(ui.drafts[requestId] ?? {})),
+        );
+    },
+    setDenyReason(sessionKey: string, requestId: string, reason: string): void {
+        update(sessionKey, (ui) => setDenyReason(ui, requestId, reason));
+    },
+    setWorkOpen(sessionKey: string, groupId: string, open: boolean): void {
+        update(sessionKey, (ui) => setWorkOpen(ui, groupId, open));
+    },
+    prune(sessionKey: string, pendingIds: readonly string[]): void {
+        update(sessionKey, (ui) => pruneRequestState(ui, pendingIds));
+    },
+};

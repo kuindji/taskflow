@@ -1,10 +1,12 @@
-import { memo, useState, type ReactElement } from "react";
+import { memo, type ReactElement } from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 
 import type { FeedRow } from "../lib/feed-rows";
 import { useTheme } from "../theme/useTheme";
 import { ChevronIcon } from "../ui/Icons";
 import { TYPE } from "../ui/type";
+import { useSessionActions } from "./SessionContexts";
+import { sessionUi, useSessionUi } from "./session-ui-store";
 import { WorkItemRow } from "./WorkItemRow";
 
 /**
@@ -15,7 +17,8 @@ export const WorkGroup = memo(
     function WorkGroup(props: { row: Extract<FeedRow, { kind: "work" }> }): ReactElement {
         const theme = useTheme();
         const { row } = props;
-        const [manual, setManual] = useState<boolean | null>(null);
+        const { sessionKey } = useSessionActions();
+        const manual = useSessionUi(sessionKey, (ui) => ui.workOpen[row.id]);
         const open = manual ?? row.autoExpanded;
         const more = row.count - 1;
         return (
@@ -24,7 +27,7 @@ export const WorkGroup = memo(
                     accessibilityRole="button"
                     accessibilityState={{ expanded: open }}
                     accessibilityLabel={`Work log, ${row.count} ${row.count === 1 ? "step" : "steps"}`}
-                    onPress={() => setManual(!open)}
+                    onPress={() => sessionUi.setWorkOpen(sessionKey, row.id, !open)}
                     style={styles.toggle}>
                     <ChevronIcon color={theme.mutedForeground} rotated={open} />
                     <Text

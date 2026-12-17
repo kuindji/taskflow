@@ -35,9 +35,18 @@ interface Style {
 }
 
 function applySgr(style: Style, params: string): Style {
-    const codes = params === "" ? [0] : params.split(";").map((p) => Number.parseInt(p || "0", 10));
+    const codes = params === "" ? ["0"] : params.split(";");
     let { fg, bold } = style;
-    for (const code of codes) {
+    for (let index = 0; index < codes.length; index += 1) {
+        const raw = codes[index] ?? "";
+        // A colon form (38:2::r:g:b, 4:3) is one parameter this renderer does not support.
+        if (raw.includes(":")) continue;
+        const code = Number.parseInt(raw || "0", 10);
+        if (code === 38 || code === 48 || code === 58) {
+            // Extended colour: 5;n or 2;r;g;b. Skip the group so its components are not read as SGR.
+            index += codes[index + 1] === "2" ? 4 : codes[index + 1] === "5" ? 2 : 0;
+            continue;
+        }
         if (code === 0) {
             fg = null;
             bold = false;
@@ -96,7 +105,7 @@ export function parseAnsi(input: string): AnsiSpan[][] {
         if (kind === "[") {
             // CSI: parameter bytes, intermediate bytes, then one final byte.
             let end = i + 2;
-            while (end < input.length && /[0-9;?]/.test(input[end] ?? "")) end += 1;
+            while (end < input.length && /[0-9;:?]/.test(input[end] ?? "")) end += 1;
             const params = input.slice(i + 2, end);
             while (end < input.length && /[\u0020-\u002f]/.test(input[end] ?? "")) end += 1;
             const final = input[end];

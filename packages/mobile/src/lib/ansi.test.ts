@@ -39,4 +39,14 @@ describe("parseAnsi", () => {
     test("empty input is one empty line", () => {
         expect(parseAnsi("")).toEqual([[]]);
     });
+    test("skips extended colour groups whole so their 0 components do not reset the style", () => {
+        expect(parseAnsi("\u001b[31;1m\u001b[48;2;0;0;0mx\u001b[38;5;0my")).toEqual([
+            [{ text: "xy", fg: "red", bold: true }],
+        ]);
+    });
+    test("consumes colon-form colour sequences without leaking their parameters", () => {
+        expect(parseAnsi("a\u001b[38:2::255:0:0mb\u001b[4:3mc")).toEqual([
+            [{ text: "abc", fg: null, bold: false }],
+        ]);
+    });
 });

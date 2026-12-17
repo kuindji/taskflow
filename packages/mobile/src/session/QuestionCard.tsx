@@ -12,8 +12,10 @@ import { useTheme } from "../theme/useTheme";
 import { Button } from "../ui/Button";
 import { TYPE } from "../ui/type";
 import { useRequestSubmit, useSessionActions } from "./SessionContexts";
+import { sessionUi, useSessionUi } from "./session-ui-store";
 
 const EMPTY_DRAFT: QuestionDraft = { selected: [], freeText: "" };
+const NO_DRAFTS: Record<string, QuestionDraft> = {};
 
 /** A question from the agent: option rows (check marks for multi-select) and a free-text field. */
 export const QuestionCard = memo(function QuestionCard(props: {
@@ -23,7 +25,14 @@ export const QuestionCard = memo(function QuestionCard(props: {
     const actions = useSessionActions();
     const { submit, pending } = useRequestSubmit();
     const { request } = props;
-    const [drafts, setDrafts] = useState<Record<string, QuestionDraft>>({});
+    // Answers live in the session's UI state: a recycled row must not lose them.
+    const drafts = useSessionUi(
+        actions.sessionKey,
+        (ui) => ui.drafts[request.requestId] ?? NO_DRAFTS,
+    );
+    const setDrafts = (
+        change: (prev: Record<string, QuestionDraft>) => Record<string, QuestionDraft>,
+    ) => sessionUi.updateDrafts(actions.sessionKey, request.requestId, change);
     const [missingId, setMissingId] = useState<string | null>(null);
     const questionY = useRef<Record<string, number>>({});
     const actionable = !actions.readOnly && isActionable(submit, request.requestId, pending);

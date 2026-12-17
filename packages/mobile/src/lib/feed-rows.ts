@@ -113,3 +113,11 @@ export function buildFeedRows(state: SdkSessionState, sessionWorking: boolean): 
     }
     return rows;
 }
+
+/** The row that shows a pending request: its own row, or the plan row a plan approval is linked to. */
+export function rowIndexForRequest(rows: readonly FeedRow[], requestId: string): number {
+    return rows.findIndex(
+        (row) =>
+            row.id === requestId || (row.kind === "plan" && row.approval?.requestId === requestId),
+    );
+}

@@ -6,9 +6,10 @@ import {
 } from "@taskflow/session-ui/core";
 import { MSG, supportsSdkMode, type SdkAgentType } from "@taskflow/shared";
 import { useCallback, useEffect, useMemo, useState, type ReactElement } from "react";
-import { Alert, KeyboardAvoidingView, StyleSheet, Text, View } from "react-native";
+import { Alert, StyleSheet, Text, View } from "react-native";
 
 import { useConnection } from "../connection/useConnection";
+import { useSocketStatus } from "../connection/useSocketStatus";
 import { findSessionContext } from "../lib/session-lookup";
 import { resolveSessionView, sessionErrorText, shouldReloadTranscript } from "../lib/session-view";
 import type { PillModel } from "../lib/sidebar-model";
@@ -19,6 +20,7 @@ import { TYPE } from "../ui/type";
 import { ChatFeed } from "./ChatFeed";
 import { CliSessionCard } from "./CliSessionCard";
 import { Composer } from "./Composer";
+import { KeyboardAvoider } from "./KeyboardAvoider";
 import { sessionHolds } from "./hold";
 import { RequestSubmitContext, SessionActionsContext } from "./SessionContexts";
 import { SessionGone } from "./SessionGone";
@@ -79,7 +81,7 @@ function SessionConversation(props: {
     return (
         <SessionActionsContext.Provider value={actions}>
             <RequestSubmitContext.Provider value={requestSubmit}>
-                <KeyboardAvoidingView behavior="padding" style={styles.fill}>
+                <KeyboardAvoider>
                     <ChatFeed
                         sessionKey={sessionKey}
                         sessionId={sessionId}
@@ -101,7 +103,7 @@ function SessionConversation(props: {
                             transport={transport}
                         />
                     )}
-                </KeyboardAvoidingView>
+                </KeyboardAvoider>
             </RequestSubmitContext.Provider>
         </SessionActionsContext.Provider>
     );
@@ -138,7 +140,12 @@ export function SessionScreen(props: {
     const agentType: SdkAgentType | undefined =
         ref && supportsSdkMode(ref.type) ? ref.type : undefined;
     const machineLabel = "machine" in state ? state.machine.label : "this machine";
-    const reconnecting = state.kind === "unreachable" || state.kind === "connecting";
+    const socketStatus = useSocketStatus();
+    const reconnecting =
+        state.kind === "unreachable" ||
+        state.kind === "connecting" ||
+        socketStatus === "reconnecting" ||
+        socketStatus === "connecting";
 
     // A session just created can reach the task list a moment after its launch reply.
     const [graceOver, setGraceOver] = useState(false);

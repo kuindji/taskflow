@@ -1,10 +1,11 @@
 import { LegendList, type LegendListRef } from "@legendapp/list/react-native";
-import { useMobileStore, type MobileConnectionStatus } from "@taskflow/mobile-core";
+import { useMobileStore } from "@taskflow/mobile-core";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement } from "react";
 import { Pressable, RefreshControl, StyleSheet, Text, View } from "react-native";
 
 import { UnreachableNotice } from "../connection/UnreachableNotice";
 import { useConnection } from "../connection/useConnection";
+import { useSocketStatus } from "../connection/useSocketStatus";
 import type { SavedMachine } from "../lib/machines";
 import type { PillModel, ProjectSection, WorkspaceModel } from "../lib/sidebar-model";
 import type { WorkspaceSelection } from "../lib/workspace-selection";
@@ -62,19 +63,9 @@ export function SidebarScreen(props: {
     const loadInitialData = useMobileStore((s) => s.loadInitialData);
 
     const [refreshing, setRefreshing] = useState(false);
-    const [socketStatus, setSocketStatus] = useState<MobileConnectionStatus | null>(null);
+    const socketStatus = useSocketStatus();
     const listRef = useRef<LegendListRef | null>(null);
     const lastRevealSeqRef = useRef(0);
-
-    const connectedClient = state.kind === "connected" ? state.client : null;
-    useEffect(() => {
-        if (!connectedClient) {
-            setSocketStatus(null);
-            return;
-        }
-        setSocketStatus(connectedClient.getStatus());
-        return connectedClient.onStatusChange(setSocketStatus);
-    }, [connectedClient]);
 
     const handleRefresh = useCallback(async () => {
         if (!transport) return;

@@ -3,7 +3,7 @@ import { isSessionRunning, useSdkSessionStore, type SdkTransport } from "@taskfl
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement } from "react";
 import { ActivityIndicator, Pressable, StyleSheet, Text, View } from "react-native";
 
-import { buildFeedRows, type FeedRow } from "../lib/feed-rows";
+import { buildFeedRows, rowIndexForRequest, type FeedRow } from "../lib/feed-rows";
 import { requestToFocus } from "../lib/session-nav";
 import { useTheme } from "../theme/useTheme";
 import { TYPE } from "../ui/type";
@@ -12,6 +12,7 @@ import { AssistantText } from "./AssistantText";
 import { PlanCard } from "./PlanCard";
 import { QuestionCard } from "./QuestionCard";
 import { UserTurn } from "./UserTurn";
+import { sessionUi } from "./session-ui-store";
 import { WorkGroup } from "./WorkGroup";
 
 const AT_END_SLACK_PX = 120;
@@ -67,11 +68,12 @@ export function ChatFeed(props: {
     const { registerScroll } = props;
     useEffect(() => {
         registerScroll((requestId, offsetY) => {
-            const index = rowsRef.current.findIndex((row) => row.id === requestId);
+            const index = rowIndexForRequest(rowsRef.current, requestId);
             if (index >= 0) {
                 void listRef.current?.scrollToIndex({
                     index,
                     animated: true,
+                    viewPosition: 0,
                     viewOffset: -offsetY,
                 });
             }
@@ -83,11 +85,21 @@ export function ChatFeed(props: {
     useEffect(() => {
         const target = pending ? requestToFocus(props.focusRequestId, pending) : null;
         if (target === null || focusedRef.current === target) return;
-        const index = rows.findIndex((row) => row.id === target);
+        const index = rowIndexForRequest(rows, target);
         if (index < 0) return;
         focusedRef.current = target;
-        void listRef.current?.scrollToIndex({ index, animated: true });
+        void listRef.current?.scrollToIndex({ index, animated: true, viewPosition: 0 });
     }, [props.focusRequestId, pending, rows]);
+
+    // Drop the answers typed into requests that are no longer pending.
+    useEffect(() => {
+        if (pending) {
+            sessionUi.prune(
+                sessionKey,
+                pending.map((request) => request.requestId),
+            );
+        }
+    }, [sessionKey, pending]);
 
     const loadOlder = useCallback(() => {
         const current = useSdkSessionStore.getState().sessions[sessionKey];
