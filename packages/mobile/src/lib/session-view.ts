@@ -15,8 +15,14 @@ export function resolveSessionView(
     if (ref.mode !== "sdk") return "cli";
     if (ref.state === "interrupted") return "transcript";
     if (ref.state === "resuming") return "starting";
+    // A session with no turn yet reports `initializing` as its global status until the first
+    // prompt, so that alone isn't "starting": wait only while the session itself is coming up.
     const hasItems = (sdk?.itemOrder.length ?? 0) > 0;
-    if (status === "initializing" && !hasItems) return "starting";
+    const comingUp =
+        sdk === undefined ||
+        sdk.connectionState === "loading" ||
+        sdk.snapshotMeta.state === "initializing";
+    if (status === "initializing" && !hasItems && comingUp) return "starting";
     return "chat";
 }
 

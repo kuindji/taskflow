@@ -31,13 +31,21 @@ describe("resolveSessionView", () => {
     test("a resuming SDK session is starting", () => {
         expect(resolveSessionView(ref({ state: "resuming" }), "idle", undefined)).toBe("starting");
     });
-    test("initializing with no items is starting; with items it is chat", () => {
-        expect(resolveSessionView(ref(), "initializing", sdkState())).toBe("starting");
+    test("a session that is still coming up is starting; with items it is chat", () => {
+        const loading = sdkState([], [], { connectionState: "loading" });
+        expect(resolveSessionView(ref(), "initializing", loading)).toBe("starting");
         expect(resolveSessionView(ref(), "initializing", undefined)).toBe("starting");
+        const booting = sdkState([], [], {
+            snapshotMeta: { state: "initializing", turnStatus: null, activeTurnId: null },
+        });
+        expect(resolveSessionView(ref(), "initializing", booting)).toBe("starting");
         const withItem = sdkState([
             { id: "i1", turnId: "t", createdAt: "x", kind: "user_message", text: "hi" },
         ]);
         expect(resolveSessionView(ref(), "initializing", withItem)).toBe("chat");
+    });
+    test("a ready session with no turn yet is chat, though its global status is initializing", () => {
+        expect(resolveSessionView(ref(), "initializing", sdkState())).toBe("chat");
     });
     test("a live SDK session with items is chat", () => {
         const live = sdkState([
