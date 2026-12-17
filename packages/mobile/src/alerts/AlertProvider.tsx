@@ -67,6 +67,7 @@ export function AlertProvider(props: {
         let detector = create();
         setEventTap({
             handle: (event, before) => detector.handle(event, before),
+            reconnected: () => detector.resynced(),
             reset: () => {
                 detector.dispose();
                 detector = create();
@@ -95,11 +96,21 @@ export function AlertProvider(props: {
         setBanner(null);
         if (!alert || !navigationRef.isReady()) return;
         const sections = buildSidebar(useMobileStore.getState());
-        // The desktop may have moved the session since the alert; an exit keeps its workspace.
+        // The desktop may have moved the session since the alert (into a subtask, it's hidden);
+        // an exit keeps its workspace.
         const currentWorkspaceId =
             alert.target === "session"
-                ? (workspaceOfSession(sections, alert.sessionId) ?? alert.workspaceId)
+                ? workspaceOfSession(sections, alert.sessionId)
                 : alert.workspaceId;
+        if (currentWorkspaceId === null || findWorkspace(sections, currentWorkspaceId) === null) {
+            Alert.alert(
+                "Nothing to open",
+                alert.target === "session"
+                    ? "That session is no longer in the sidebar."
+                    : "That workspace is no longer in the sidebar.",
+            );
+            return;
+        }
         const target = {
             workspaceId: currentWorkspaceId,
             sessionId: alert.target === "session" ? alert.sessionId : null,
@@ -109,11 +120,6 @@ export function AlertProvider(props: {
         if (alert.target === "session" && !regularRef.current) {
             workspaceTarget.post({ ...target, reveal: false });
             openSession(navigationRef, alert.sessionId, alert.requestId ?? undefined);
-            return;
-        }
-        // An exited project session can take its workspace out of the sidebar with it.
-        if (findWorkspace(sections, currentWorkspaceId) === null) {
-            Alert.alert("Nothing to open", "That workspace is no longer in the sidebar.");
             return;
         }
         if ((navigationRef.getRootState()?.routes.length ?? 0) > 1) {

@@ -81,6 +81,11 @@ export function HomeSplit(props: {
     const [newTaskOpen, setNewTaskOpen] = useState(false);
     /** An alert tap closed New Task: a submitted task finishes in the background. */
     const [newTaskKeepRunning, setNewTaskKeepRunning] = useState(false);
+    /** New Task's create request is in flight: an alert tap leaves the sheet open for its reply. */
+    const newTaskCreatingRef = useRef(false);
+    const handleNewTaskCreating = useCallback((creating: boolean) => {
+        newTaskCreatingRef.current = creating;
+    }, []);
     const [newSessionWorkspace, setNewSessionWorkspace] = useState<WorkspaceModel | null>(null);
     const [revealRequest, setRevealRequest] = useState<{ workspaceId: string; seq: number } | null>(
         null,
@@ -170,8 +175,10 @@ export function HomeSplit(props: {
         const target = workspaceTarget.take();
         if (!target) return;
         // A sheet would cover what the tap opens.
-        setNewTaskKeepRunning(true);
-        setNewTaskOpen(false);
+        if (!newTaskCreatingRef.current) {
+            setNewTaskKeepRunning(true);
+            setNewTaskOpen(false);
+        }
         setNewSessionWorkspace(null);
         if (!target.reveal) return;
         const entry = findWorkspace(sectionsRef.current, target.workspaceId);
@@ -319,6 +326,7 @@ export function HomeSplit(props: {
             <NewTaskSheet
                 open={newTaskOpen}
                 keepRunningOnClose={newTaskKeepRunning}
+                onCreatingChange={handleNewTaskCreating}
                 defaultProjectId={defaultProjectId}
                 onClose={() => setNewTaskOpen(false)}
                 onOpened={handleTaskOpened}

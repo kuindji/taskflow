@@ -100,6 +100,7 @@
         "(The MIT License)\n\nCopyright (c) 2014-2016 Douglas Christopher Wilson\n\nPermission is hereby granted, free of charge, to any person obtaining\na copy of this software and associated documentation files (the\n'Software'), to deal in the Software without restriction, including\nwithout limitation the rights to use, copy, modify, merge, publish,\ndistribute, sublicense, and/or sell copies of the Software, and to\npermit persons to whom the Software is furnished to do so, subject to\nthe following conditions:\n\nThe above copyright notice and this permission notice shall be\nincluded in all copies or substantial portions of the Software.\n\nTHE SOFTWARE IS PROVIDED 'AS IS', WITHOUT WARRANTY OF ANY KIND,\nEXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF\nMERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.\nIN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY\nCLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,\nTORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE\nSOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.",
         "Apache License\n                           Version 2.0, January 2004\n                        http://www.apache.org/licenses/\n\n   TERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION\n\n   1. Definitions.\n\n      \"License\" shall mean the terms and conditions for use, reproduction,\n      and distribution as defined by Sections 1 through 9 of this document.\n\n      \"Licensor\" shall mean the copyright owner or entity authorized by\n      the copyright owner that is granting the License.\n\n      \"Legal Entity\" shall mean the union of the acting entity and all\n      other entities that control, are controlled by, or are under common\n      control with that entity. For the purposes of this definition,\n      \"control\" means (i) the power, direct or indirect, to cause the\n      direction or management of such entity, whether by contract or\n      otherwise, or (ii) ownership of fifty percent (50%) or more of the\n      outstanding shares, or (iii) beneficial ownership of such entity.\n\n      \"You\" (or \"Your\") shall mean an individual or Legal Entity\n      exercising permissions granted by this License.\n\n      \"Source\" form shall mean the preferred form for making modifications,\n      including but not limited to software source code, documentation\n      source, and configuration files.\n\n      \"Object\" form shall mean any form resulting from mechanical\n      transformation or translation of a Source form, including but\n      not limited to compiled object code, generated documentation,\n      and conversions to other media types.\n\n      \"Work\" shall mean the work of authorship, whether in Source or\n      Object form, made available under the License, as indicated by a\n      copyright notice that is included in or attached to the work\n      (an example is provided in the Appendix below).\n\n      \"Derivative Works\" shall mean any work, whether in Source or Object\n      form, that is based on (or derived from) the Work and for which the\n      editorial revisions, annotations, elaborations, or other modifications\n      represent, as a whole, an original work of authorship. For the purposes\n      of this License, Derivative Works shall not include works that remain\n      separable from, or merely link (or bind by name) to the interfaces of,\n      the Work and Derivative Works thereof.\n\n      \"Contribution\" shall mean any work of authorship, including\n      the original version of the Work and any modifications or additions\n      to that Work or Derivative Works thereof, that is intentionally\n      submitted to Licensor for inclusion in the Work by the copyright owner\n      or by an individual or Legal Entity authorized to submit on behalf of\n      the copyright owner. For the purposes of this definition, \"submitted\"\n      means any form of electronic, verbal, or written communication sent\n      to the Licensor or its representatives, including but not limited to\n      communication on electronic mailing lists, source code control systems,\n      and issue tracking systems that are managed by, or on behalf of, the\n      Licensor for the purpose of discussing and improving the Work, but\n      excluding communication that is conspicuously marked or otherwise\n      designated in writing by the copyright owner as \"Not a Contribution.\"\n\n      \"Contributor\" shall mean Licensor and any individual or Legal Entity\n      on behalf of whom a Contribution has been received by Licensor and\n      subsequently incorporated within the Work.\n\n   2. Grant of Copyright License. Subject to the terms and conditions of\n      this License, each Contributor hereby grants to You a perpetual,\n      worldwide, non-exclusive, no-charge, royalty-free, irrevocable\n      copyright license to reproduce, prepare Derivative Works of,\n      publicly display, publicly perform, sublicense, and distribute the\n      Work and such Derivative Works in Source or Object form.\n\n   3. Grant of Patent License. Subject to the terms and conditions of\n      this License, each Contributor hereby grants to You a perpetual,\n      worldwide, non-exclusive, no-charge, royalty-free, irrevocable\n      (except as stated in this section) patent license to make, have made,\n      use, offer to sell, sell, import, and otherwise transfer the Work,\n      where such license applies only to those patent claims licensable\n      by such Contributor that are necessarily infringed by their\n      Contribution(s) alone or by combination of their Contribution(s)\n      with the Work to which such Contribution(s) was submitted. If You\n      institute patent litigation against any entity (including a\n      cross-claim or counterclaim in a lawsuit) alleging that the Work\n      or a Contribution incorporated within the Work constitutes direct\n      or contributory patent infringement, then any patent licenses\n      granted to You under this License for that Work shall terminate\n      as of the date such litigation is filed.\n\n   4. Redistribution. You may reproduce and distribute copies of the\n      Work or Derivative Works thereof in any medium, with or without\n      modifications, and in Source or Object form, provided that You\n      meet the following conditions:\n\n      (a) You must give any other recipients of the Work or\n          Derivative Works a copy of this License; and\n\n      (b) You must cause any modified files to carry prominent notices\n          stating that You changed the files; and\n\n      (c) You must retain, in the Source form of any Derivative Works\n          that You distribute, all copyright, patent, trademark, and\n          attribution notices from the Source form of the Work,\n          excluding those notices that do not pertain to any part of\n          the Derivative Works; and\n\n      (d) If the Work includes a \"NOTICE\" text file as part of its\n          distribution, then any Derivative Works that You distribute must\n          include a readable copy of the attribution notices contained\n          within such NOTICE file, excluding those notices that do not\n          pertain to any part of the Derivative Works, in at least one\n          of the following places: within a NOTICE text file distributed\n          as part of the Derivative Works; within the Source form or\n          documentation, if provided along with the Derivative Works; or,\n          within a display generated by the Derivative Works, if and\n          wherever such third-party notices normally appear. The contents\n          of the NOTICE file are for informational purposes only and\n          do not modify the License. You may add Your own attribution\n          notices within Derivative Works that You distribute, alongside\n          or as an addendum to the NOTICE text from the Work, provided\n          that such additional attribution notices cannot be construed\n          as modifying the License.\n\n      You may add Your own copyright statement to Your modifications and\n      may provide additional or different license terms and conditions\n      for use, reproduction, or distribution of Your modifications, or\n      for any such Derivative Works as a whole, provided Your use,\n      reproduction, and distribution of the Work otherwise complies with\n      the conditions stated in this License.\n\n   5. Submission of Contributions. Unless You explicitly state otherwise,\n      any Contribution intentionally submitted for inclusion in the Work\n      by You to the Licensor shall be under the terms and conditions of\n      this License, without any additional terms or conditions.\n      Notwithstanding the above, nothing herein shall supersede or modify\n      the terms of any separate license agreement you may have executed\n      with Licensor regarding such Contributions.\n\n   6. Trademarks. This License does not grant permission to use the trade\n      names, trademarks, service marks, or product names of the Licensor,\n      except as required for reasonable and customary use in describing the\n      origin of the Work and reproducing the content of the NOTICE file.\n\n   7. Disclaimer of Warranty. Unless required by applicable law or\n      agreed to in writing, Licensor provides the Work (and each\n      Contributor provides its Contributions) on an \"AS IS\" BASIS,\n      WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or\n      implied, including, without limitation, any warranties or conditions\n      of TITLE, NON-INFRINGEMENT, MERCHANTABILITY, or FITNESS FOR A\n      PARTICULAR PURPOSE. You are solely responsible for determining the\n      appropriateness of using or redistributing the Work and assume any\n      risks associated with Your exercise of permissions under this License.\n\n   8. Limitation of Liability. In no event and under no legal theory,\n      whether in tort (including negligence), contract, or otherwise,\n      unless required by applicable law (such as deliberate and grossly\n      negligent acts) or agreed to in writing, shall any Contributor be\n      liable to You for damages, including any direct, indirect, special,\n      incidental, or consequential damages of any character arising as a\n      result of this License or out of the use or inability to use the\n      Work (including but not limited to damages for loss of goodwill,\n      work stoppage, computer failure or malfunction, or any and all\n      other commercial damages or losses), even if such Contributor\n      has been advised of the possibility of such damages.\n\n   9. Accepting Warranty or Additional Liability. While redistributing\n      the Work or Derivative Works thereof, You may choose to offer,\n      and charge a fee for, acceptance of support, warranty, indemnity,\n      or other liability obligations and/or rights consistent with this\n      License. However, in accepting such obligations, You may act only\n      on Your own behalf and on Your sole responsibility, not on behalf\n      of any other Contributor, and only if You agree to indemnify,\n      defend, and hold each Contributor harmless for any liability\n      incurred by, or claims asserted against, such Contributor by reason\n      of your accepting any such warranty or additional liability.\n\n   END OF TERMS AND CONDITIONS\n\n   APPENDIX: How to apply the Apache License to your work.\n\n      To apply the Apache License to your work, attach the following\n      boilerplate notice, with the fields enclosed by brackets \"[]\"\n      replaced with your own identifying information. (Don't include\n      the brackets!)  The text should be enclosed in the appropriate\n      comment syntax for the file format. We also recommend that a\n      file or class name and description of purpose be included on the\n      same \"printed page\" as the copyright notice for easier\n      identification within third-party archives.\n\n   Copyright 2019 Coveo Solutions Inc.\n\n   Licensed under the Apache License, Version 2.0 (the \"License\");\n   you may not use this file except in compliance with the License.\n   You may obtain a copy of the License at\n\n       http://www.apache.org/licenses/LICENSE-2.0\n\n   Unless required by applicable law or agreed to in writing, software\n   distributed under the License is distributed on an \"AS IS\" BASIS,\n   WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.\n   See the License for the specific language governing permissions and\n   limitations under the License.",
         "The MIT License (MIT)\n\nCopyright (c) 2014 Stefan Thomas\n\nPermission is hereby granted, free of charge, to any person obtaining\na copy of this software and associated documentation files (the\n\"Software\"), to deal in the Software without restriction, including\nwithout limitation the rights to use, copy, modify, merge, publish,\ndistribute, sublicense, and/or sell copies of the Software, and to\npermit persons to whom the Software is furnished to do so, subject to\nthe following conditions:\n\nThe above copyright notice and this permission notice shall be\nincluded in all copies or substantial portions of the Software.\n\nTHE SOFTWARE IS PROVIDED \"AS IS\", WITHOUT WARRANTY OF ANY KIND,\nEXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF\nMERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND\nNONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE\nLIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION\nOF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION\nWITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.",
+        "MIT License\n\nCopyright (c) 2021 The fast_float authors\n\nPermission is hereby granted, free of charge, to any person obtaining a copy\nof this software and associated documentation files (the \"Software\"), to deal\nin the Software without restriction, including without limitation the rights\nto use, copy, modify, merge, publish, distribute, sublicense, and/or sell\ncopies of the Software, and to permit persons to whom the Software is\nfurnished to do so, subject to the following conditions:\n\nThe above copyright notice and this permission notice shall be included in all\ncopies or substantial portions of the Software.\n\nTHE SOFTWARE IS PROVIDED \"AS IS\", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR\nIMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,\nFITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE\nAUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER\nLIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,\nOUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE\nSOFTWARE.",
         "MIT License\n\nCopyright (c) 2017 Evgeny Poberezkin\n\nPermission is hereby granted, free of charge, to any person obtaining a copy\nof this software and associated documentation files (the \"Software\"), to deal\nin the Software without restriction, including without limitation the rights\nto use, copy, modify, merge, publish, distribute, sublicense, and/or sell\ncopies of the Software, and to permit persons to whom the Software is\nfurnished to do so, subject to the following conditions:\n\nThe above copyright notice and this permission notice shall be included in all\ncopies or substantial portions of the Software.\n\nTHE SOFTWARE IS PROVIDED \"AS IS\", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR\nIMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,\nFITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE\nAUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER\nLIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,\nOUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE\nSOFTWARE.",
         "Copyright 2023 Abdullah Atta\n\nPermission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the \"Software\"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:\n\nThe above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.\n\nTHE SOFTWARE IS PROVIDED \"AS IS\", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.",
         "MIT License\n\nCopyright (c) Phil Pluckthun,\nCopyright (c) 650 Industries, Inc. (aka Expo),\nCopyright (c) 2016 - 2020 Node Fetch Team,\nCopyright (c) Remix Software Inc. 2020-2021,\nCopyright (c) Shopify Inc. 2022-2024\n\nPermission is hereby granted, free of charge, to any person obtaining a copy\nof this software and associated documentation files (the \"Software\"), to deal\nin the Software without restriction, including without limitation the rights\nto use, copy, modify, merge, publish, distribute, sublicense, and/or sell\ncopies of the Software, and to permit persons to whom the Software is\nfurnished to do so, subject to the following conditions:\n\nThe above copyright notice and this permission notice shall be included in all\ncopies or substantial portions of the Software.\n\nTHE SOFTWARE IS PROVIDED \"AS IS\", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR\nIMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,\nFITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE\nAUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER\nLIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,\nOUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE\nSOFTWARE.",
@@ -248,7 +249,8 @@
         "Copyright Eemeli Aro <eemeli@gmail.com>\n\nPermission to use, copy, modify, and/or distribute this software for any purpose\nwith or without fee is hereby granted, provided that the above copyright notice\nand this permission notice appear in all copies.\n\nTHE SOFTWARE IS PROVIDED \"AS IS\" AND THE AUTHOR DISCLAIMS ALL WARRANTIES WITH\nREGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF MERCHANTABILITY AND\nFITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR ANY SPECIAL, DIRECT,\nINDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES WHATSOEVER RESULTING FROM LOSS\nOF USE, DATA OR PROFITS, WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE OR OTHER\nTORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF\nTHIS SOFTWARE.",
         "MIT License\n\nCopyright 2010 James Halliday (mail@substack.net); Modified work Copyright 2014 Contributors (ben@npmjs.com)\n\nPermission is hereby granted, free of charge, to any person obtaining a copy\nof this software and associated documentation files (the \"Software\"), to deal\nin the Software without restriction, including without limitation the rights\nto use, copy, modify, merge, publish, distribute, sublicense, and/or sell\ncopies of the Software, and to permit persons to whom the Software is\nfurnished to do so, subject to the following conditions:\n\nThe above copyright notice and this permission notice shall be included in\nall copies or substantial portions of the Software.\n\nTHE SOFTWARE IS PROVIDED \"AS IS\", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR\nIMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,\nFITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE\nAUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER\nLIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,\nOUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN\nTHE SOFTWARE.",
         "Copyright (c) 2016, Contributors\n\nPermission to use, copy, modify, and/or distribute this software\nfor any purpose with or without fee is hereby granted, provided\nthat the above copyright notice and this permission notice\nappear in all copies.\n\nTHE SOFTWARE IS PROVIDED \"AS IS\" AND THE AUTHOR DISCLAIMS ALL WARRANTIES\nWITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES\nOF MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE\nLIABLE FOR ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES\nOR ANY DAMAGES WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS,\nWHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION,\nARISING OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.",
-        "MIT License\n\nCopyright (c) 2019 Paul Henschel\n\nPermission is hereby granted, free of charge, to any person obtaining a copy\nof this software and associated documentation files (the \"Software\"), to deal\nin the Software without restriction, including without limitation the rights\nto use, copy, modify, merge, publish, distribute, sublicense, and/or sell\ncopies of the Software, and to permit persons to whom the Software is\nfurnished to do so, subject to the following conditions:\n\nThe above copyright notice and this permission notice shall be included in all\ncopies or substantial portions of the Software.\n\nTHE SOFTWARE IS PROVIDED \"AS IS\", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR\nIMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,\nFITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE\nAUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER\nLIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,\nOUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE\nSOFTWARE."
+        "MIT License\n\nCopyright (c) 2019 Paul Henschel\n\nPermission is hereby granted, free of charge, to any person obtaining a copy\nof this software and associated documentation files (the \"Software\"), to deal\nin the Software without restriction, including without limitation the rights\nto use, copy, modify, merge, publish, distribute, sublicense, and/or sell\ncopies of the Software, and to permit persons to whom the Software is\nfurnished to do so, subject to the following conditions:\n\nThe above copyright notice and this permission notice shall be included in all\ncopies or substantial portions of the Software.\n\nTHE SOFTWARE IS PROVIDED \"AS IS\", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR\nIMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,\nFITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE\nAUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER\nLIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,\nOUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE\nSOFTWARE.",
+        "Copyright 2012 ZXing authors\n\nLicensed under the Apache License, Version 2.0 (the \"License\");\nyou may not use this file except in compliance with the License.\nYou may obtain a copy of the License at\n\n     http://www.apache.org/licenses/LICENSE-2.0\n\nUnless required by applicable law or agreed to in writing, software\ndistributed under the License is distributed on an \"AS IS\" BASIS,\nWITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.\nSee the License for the specific language governing permissions and\nlimitations under the License.\n\nApache License\n                           Version 2.0, January 2004\n                        http://www.apache.org/licenses/\n\n   TERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION\n\n   1. Definitions.\n\n      \"License\" shall mean the terms and conditions for use, reproduction,\n      and distribution as defined by Sections 1 through 9 of this document.\n\n      \"Licensor\" shall mean the copyright owner or entity authorized by\n      the copyright owner that is granting the License.\n\n      \"Legal Entity\" shall mean the union of the acting entity and all\n      other entities that control, are controlled by, or are under common\n      control with that entity. For the purposes of this definition,\n      \"control\" means (i) the power, direct or indirect, to cause the\n      direction or management of such entity, whether by contract or\n      otherwise, or (ii) ownership of fifty percent (50%) or more of the\n      outstanding shares, or (iii) beneficial ownership of such entity.\n\n      \"You\" (or \"Your\") shall mean an individual or Legal Entity\n      exercising permissions granted by this License.\n\n      \"Source\" form shall mean the preferred form for making modifications,\n      including but not limited to software source code, documentation\n      source, and configuration files.\n\n      \"Object\" form shall mean any form resulting from mechanical\n      transformation or translation of a Source form, including but\n      not limited to compiled object code, generated documentation,\n      and conversions to other media types.\n\n      \"Work\" shall mean the work of authorship, whether in Source or\n      Object form, made available under the License, as indicated by a\n      copyright notice that is included in or attached to the work\n      (an example is provided in the Appendix below).\n\n      \"Derivative Works\" shall mean any work, whether in Source or Object\n      form, that is based on (or derived from) the Work and for which the\n      editorial revisions, annotations, elaborations, or other modifications\n      represent, as a whole, an original work of authorship. For the purposes\n      of this License, Derivative Works shall not include works that remain\n      separable from, or merely link (or bind by name) to the interfaces of,\n      the Work and Derivative Works thereof.\n\n      \"Contribution\" shall mean any work of authorship, including\n      the original version of the Work and any modifications or additions\n      to that Work or Derivative Works thereof, that is intentionally\n      submitted to Licensor for inclusion in the Work by the copyright owner\n      or by an individual or Legal Entity authorized to submit on behalf of\n      the copyright owner. For the purposes of this definition, \"submitted\"\n      means any form of electronic, verbal, or written communication sent\n      to the Licensor or its representatives, including but not limited to\n      communication on electronic mailing lists, source code control systems,\n      and issue tracking systems that are managed by, or on behalf of, the\n      Licensor for the purpose of discussing and improving the Work, but\n      excluding communication that is conspicuously marked or otherwise\n      designated in writing by the copyright owner as \"Not a Contribution.\"\n\n      \"Contributor\" shall mean Licensor and any individual or Legal Entity\n      on behalf of whom a Contribution has been received by Licensor and\n      subsequently incorporated within the Work.\n\n   2. Grant of Copyright License. Subject to the terms and conditions of\n      this License, each Contributor hereby grants to You a perpetual,\n      worldwide, non-exclusive, no-charge, royalty-free, irrevocable\n      copyright license to reproduce, prepare Derivative Works of,\n      publicly display, publicly perform, sublicense, and distribute the\n      Work and such Derivative Works in Source or Object form.\n\n   3. Grant of Patent License. Subject to the terms and conditions of\n      this License, each Contributor hereby grants to You a perpetual,\n      worldwide, non-exclusive, no-charge, royalty-free, irrevocable\n      (except as stated in this section) patent license to make, have made,\n      use, offer to sell, sell, import, and otherwise transfer the Work,\n      where such license applies only to those patent claims licensable\n      by such Contributor that are necessarily infringed by their\n      Contribution(s) alone or by combination of their Contribution(s)\n      with the Work to which such Contribution(s) was submitted. If You\n      institute patent litigation against any entity (including a\n      cross-claim or counterclaim in a lawsuit) alleging that the Work\n      or a Contribution incorporated within the Work constitutes direct\n      or contributory patent infringement, then any patent licenses\n      granted to You under this License for that Work shall terminate\n      as of the date such litigation is filed.\n\n   4. Redistribution. You may reproduce and distribute copies of the\n      Work or Derivative Works thereof in any medium, with or without\n      modifications, and in Source or Object form, provided that You\n      meet the following conditions:\n\n      (a) You must give any other recipients of the Work or\n          Derivative Works a copy of this License; and\n\n      (b) You must cause any modified files to carry prominent notices\n          stating that You changed the files; and\n\n      (c) You must retain, in the Source form of any Derivative Works\n          that You distribute, all copyright, patent, trademark, and\n          attribution notices from the Source form of the Work,\n          excluding those notices that do not pertain to any part of\n          the Derivative Works; and\n\n      (d) If the Work includes a \"NOTICE\" text file as part of its\n          distribution, then any Derivative Works that You distribute must\n          include a readable copy of the attribution notices contained\n          within such NOTICE file, excluding those notices that do not\n          pertain to any part of the Derivative Works, in at least one\n          of the following places: within a NOTICE text file distributed\n          as part of the Derivative Works; within the Source form or\n          documentation, if provided along with the Derivative Works; or,\n          within a display generated by the Derivative Works, if and\n          wherever such third-party notices normally appear. The contents\n          of the NOTICE file are for informational purposes only and\n          do not modify the License. You may add Your own attribution\n          notices within Derivative Works that You distribute, alongside\n          or as an addendum to the NOTICE text from the Work, provided\n          that such additional attribution notices cannot be construed\n          as modifying the License.\n\n      You may add Your own copyright statement to Your modifications and\n      may provide additional or different license terms and conditions\n      for use, reproduction, or distribution of Your modifications, or\n      for any such Derivative Works as a whole, provided Your use,\n      reproduction, and distribution of the Work otherwise complies with\n      the conditions stated in this License.\n\n   5. Submission of Contributions. Unless You explicitly state otherwise,\n      any Contribution intentionally submitted for inclusion in the Work\n      by You to the Licensor shall be under the terms and conditions of\n      this License, without any additional terms or conditions.\n      Notwithstanding the above, nothing herein shall supersede or modify\n      the terms of any separate license agreement you may have executed\n      with Licensor regarding such Contributions.\n\n   6. Trademarks. This License does not grant permission to use the trade\n      names, trademarks, service marks, or product names of the Licensor,\n      except as required for reasonable and customary use in describing the\n      origin of the Work and reproducing the content of the NOTICE file.\n\n   7. Disclaimer of Warranty. Unless required by applicable law or\n      agreed to in writing, Licensor provides the Work (and each\n      Contributor provides its Contributions) on an \"AS IS\" BASIS,\n      WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or\n      implied, including, without limitation, any warranties or conditions\n      of TITLE, NON-INFRINGEMENT, MERCHANTABILITY, or FITNESS FOR A\n      PARTICULAR PURPOSE. You are solely responsible for determining the\n      appropriateness of using or redistributing the Work and assume any\n      risks associated with Your exercise of permissions under this License.\n\n   8. Limitation of Liability. In no event and under no legal theory,\n      whether in tort (including negligence), contract, or otherwise,\n      unless required by applicable law (such as deliberate and grossly\n      negligent acts) or agreed to in writing, shall any Contributor be\n      liable to You for damages, including any direct, indirect, special,\n      incidental, or consequential damages of any character arising as a\n      result of this License or out of the use or inability to use the\n      Work (including but not limited to damages for loss of goodwill,\n      work stoppage, computer failure or malfunction, or any and all\n      other commercial damages or losses), even if such Contributor\n      has been advised of the possibility of such damages.\n\n   9. Accepting Warranty or Additional Liability. While redistributing\n      the Work or Derivative Works thereof, You may choose to offer,\n      and charge a fee for, acceptance of support, warranty, indemnity,\n      or other liability obligations and/or rights consistent with this\n      License. However, in accepting such obligations, You may act only\n      on Your own behalf and on Your sole responsibility, not on behalf\n      of any other Contributor, and only if You agree to indemnify,\n      defend, and hold each Contributor harmless for any liability\n      incurred by, or claims asserted against, such Contributor by reason\n      of your accepting any such warranty or additional liability.\n\n   END OF TERMS AND CONDITIONS\n\n   APPENDIX: How to apply the Apache License to your work.\n\n      To apply the Apache License to your work, attach the following\n      boilerplate notice, with the fields enclosed by brackets \"{}\"\n      replaced with your own identifying information. (Don't include\n      the brackets!)  The text should be enclosed in the appropriate\n      comment syntax for the file format. We also recommend that a\n      file or class name and description of purpose be included on the\n      same \"printed page\" as the copyright notice for easier\n      identification within third-party archives.\n\n   Copyright {yyyy} {name of copyright owner}\n\n   Licensed under the Apache License, Version 2.0 (the \"License\");\n   you may not use this file except in compliance with the License.\n   You may obtain a copy of the License at\n\n       http://www.apache.org/licenses/LICENSE-2.0\n\n   Unless required by applicable law or agreed to in writing, software\n   distributed under the License is distributed on an \"AS IS\" BASIS,\n   WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.\n   See the License for the specific language governing permissions and\n   limitations under the License."
     ],
     "entries": [
         {
@@ -2478,10 +2480,16 @@
             "text": 99
         },
         {
+            "name": "fast_float",
+            "version": "8.0.0",
+            "license": "MIT",
+            "text": 100
+        },
+        {
             "name": "fast-deep-equal",
             "version": "3.1.3",
             "license": "MIT",
-            "text": 100
+            "text": 101
         },
         {
             "name": "fault",
@@ -2505,13 +2513,13 @@
             "name": "fdir",
             "version": "6.5.0",
             "license": "MIT",
-            "text": 101
+            "text": 102
         },
         {
             "name": "fetch-nodeshim",
             "version": "0.4.12",
             "license": "MIT",
-            "text": 102
+            "text": 103
         },
         {
             "name": "fill-range",
@@ -2523,7 +2531,7 @@
             "name": "finalhandler",
             "version": "1.1.2",
             "license": "MIT",
-            "text": 103
+            "text": 104
         },
         {
             "name": "flow-enums-runtime",
@@ -2571,13 +2579,13 @@
             "name": "fmt",
             "version": "native",
             "license": "MIT",
-            "text": 104
+            "text": 105
         },
         {
             "name": "folly",
             "version": "native",
             "license": "Apache-2.0",
-            "text": 105
+            "text": 106
         },
         {
             "name": "format",
@@ -2589,49 +2597,49 @@
             "name": "fresh",
             "version": "0.5.2",
             "license": "MIT",
-            "text": 106
+            "text": 107
         },
         {
             "name": "function-bind",
             "version": "1.1.2",
             "license": "MIT",
-            "text": 107
+            "text": 108
         },
         {
             "name": "gensync",
             "version": "1.0.0-beta.2",
             "license": "MIT",
-            "text": 108
+            "text": 109
         },
         {
             "name": "get-caller-file",
             "version": "2.0.5",
             "license": "ISC",
-            "text": 109
+            "text": 110
         },
         {
             "name": "get-nonce",
             "version": "1.0.1",
             "license": "MIT",
-            "text": 110
+            "text": 111
         },
         {
             "name": "github-slugger",
             "version": "2.0.0",
             "license": "ISC",
-            "text": 111
+            "text": 112
         },
         {
             "name": "glog",
             "version": "0.3.5",
             "license": "BSD-3-Clause",
-            "text": 112
+            "text": 113
         },
         {
             "name": "graceful-fs",
             "version": "4.2.11",
             "license": "ISC",
-            "text": 113
+            "text": 114
         },
         {
             "name": "has-flag",
@@ -2649,25 +2657,25 @@
             "name": "hasown",
             "version": "2.0.4",
             "license": "MIT",
-            "text": 114
+            "text": 115
         },
         {
             "name": "hast-util-from-dom",
             "version": "5.0.1",
             "license": "ISC",
-            "text": 115
+            "text": 116
         },
         {
             "name": "hast-util-from-html",
             "version": "2.0.3",
             "license": "MIT",
-            "text": 116
+            "text": 117
         },
         {
             "name": "hast-util-from-html-isomorphic",
             "version": "2.0.0",
             "license": "MIT",
-            "text": 117
+            "text": 118
         },
         {
             "name": "hast-util-from-parse5",
@@ -2697,7 +2705,7 @@
             "name": "hast-util-to-text",
             "version": "4.0.2",
             "license": "MIT",
-            "text": 118
+            "text": 119
         },
         {
             "name": "hast-util-whitespace",
@@ -2739,7 +2747,7 @@
             "name": "highlight.js",
             "version": "10.7.3",
             "license": "BSD-3-Clause",
-            "text": 119
+            "text": 120
         },
         {
             "name": "highlightjs-vue",
@@ -2751,19 +2759,19 @@
             "name": "hosted-git-info",
             "version": "7.0.2",
             "license": "ISC",
-            "text": 120
+            "text": 121
         },
         {
             "name": "html-url-attributes",
             "version": "3.0.1",
             "license": "MIT",
-            "text": 121
+            "text": 122
         },
         {
             "name": "http-errors",
             "version": "2.0.1",
             "license": "MIT",
-            "text": 122
+            "text": 123
         },
         {
             "name": "https-proxy-agent",
@@ -2775,25 +2783,25 @@
             "name": "ignore",
             "version": "5.3.2",
             "license": "MIT",
-            "text": 123
+            "text": 124
         },
         {
             "name": "inherits",
             "version": "2.0.4",
             "license": "ISC",
-            "text": 124
+            "text": 125
         },
         {
             "name": "inline-style-parser",
             "version": "0.2.7",
             "license": "MIT",
-            "text": 125
+            "text": 126
         },
         {
             "name": "invariant",
             "version": "2.2.4",
             "license": "MIT",
-            "text": 126
+            "text": 127
         },
         {
             "name": "is-alphabetical",
@@ -2811,13 +2819,13 @@
             "name": "is-arrayish",
             "version": "0.3.4",
             "license": "MIT",
-            "text": 127
+            "text": 128
         },
         {
             "name": "is-core-module",
             "version": "2.19.0",
             "license": "MIT",
-            "text": 128
+            "text": 129
         },
         {
             "name": "is-decimal",
@@ -2871,7 +2879,7 @@
             "name": "isexe",
             "version": "2.0.0",
             "license": "ISC",
-            "text": 129
+            "text": 130
         },
         {
             "name": "jest-get-type",
@@ -2901,7 +2909,7 @@
             "name": "JetBrains Mono",
             "version": "2.304",
             "license": "OFL-1.1",
-            "text": 130
+            "text": 131
         },
         {
             "name": "jimp-compact",
@@ -2913,19 +2921,19 @@
             "name": "js-tokens",
             "version": "4.0.0",
             "license": "MIT",
-            "text": 131
+            "text": 132
         },
         {
             "name": "js-yaml",
             "version": "4.1.1",
             "license": "MIT",
-            "text": 132
+            "text": 133
         },
         {
             "name": "jsc-safe-url",
             "version": "0.2.4",
             "license": "0BSD",
-            "text": 133
+            "text": 134
         },
         {
             "name": "jsesc",
@@ -2937,13 +2945,13 @@
             "name": "json5",
             "version": "2.2.3",
             "license": "MIT",
-            "text": 134
+            "text": 135
         },
         {
             "name": "katex",
             "version": "0.16.47",
             "license": "MIT",
-            "text": 135
+            "text": 136
         },
         {
             "name": "kleur",
@@ -2955,7 +2963,7 @@
             "name": "lan-network",
             "version": "0.2.1",
             "license": "MIT",
-            "text": 136
+            "text": 137
         },
         {
             "name": "leven",
@@ -2967,25 +2975,25 @@
             "name": "lightningcss",
             "version": "1.31.1",
             "license": "MPL-2.0",
-            "text": 137
+            "text": 138
         },
         {
             "name": "lightningcss-darwin-arm64",
             "version": "1.31.1",
             "license": "MPL-2.0",
-            "text": 137
+            "text": 138
         },
         {
             "name": "lodash.debounce",
             "version": "4.0.8",
             "license": "MIT",
-            "text": 138
+            "text": 139
         },
         {
             "name": "lodash.throttle",
             "version": "4.1.1",
             "license": "MIT",
-            "text": 138
+            "text": 139
         },
         {
             "name": "log-symbols",
@@ -2997,13 +3005,13 @@
             "name": "longest-streak",
             "version": "3.1.0",
             "license": "MIT",
-            "text": 139
+            "text": 140
         },
         {
             "name": "loose-envify",
             "version": "1.4.0",
             "license": "MIT",
-            "text": 140
+            "text": 141
         },
         {
             "name": "lowlight",
@@ -3015,13 +3023,13 @@
             "name": "lru-cache",
             "version": "10.4.3",
             "license": "ISC",
-            "text": 141
+            "text": 142
         },
         {
             "name": "lru-cache",
             "version": "5.1.1",
             "license": "ISC",
-            "text": 129
+            "text": 130
         },
         {
             "name": "markdown-table",
@@ -3033,7 +3041,7 @@
             "name": "md4c (in react-native-enriched-markdown)",
             "version": "enrmrkd",
             "license": "MIT",
-            "text": 142
+            "text": 143
         },
         {
             "name": "mdast-util-find-and-replace",
@@ -3111,7 +3119,7 @@
             "name": "mdast-util-phrasing",
             "version": "4.1.0",
             "license": "MIT",
-            "text": 143
+            "text": 144
         },
         {
             "name": "mdast-util-to-hast",
@@ -3135,19 +3143,19 @@
             "name": "memoize-one",
             "version": "5.2.1",
             "license": "MIT",
-            "text": 144
+            "text": 145
         },
         {
             "name": "merge-options",
             "version": "3.0.4",
             "license": "MIT",
-            "text": 145
+            "text": 146
         },
         {
             "name": "merge-stream",
             "version": "2.0.0",
             "license": "MIT",
-            "text": 146
+            "text": 147
         },
         {
             "name": "metro",
@@ -3345,7 +3353,7 @@
             "name": "micromark-extension-gfm-footnote",
             "version": "2.1.0",
             "license": "MIT",
-            "text": 147
+            "text": 148
         },
         {
             "name": "micromark-extension-gfm-strikethrough",
@@ -3501,19 +3509,19 @@
             "name": "mime",
             "version": "1.6.0",
             "license": "MIT",
-            "text": 148
+            "text": 149
         },
         {
             "name": "mime-db",
             "version": "1.52.0",
             "license": "MIT",
-            "text": 149
+            "text": 150
         },
         {
             "name": "mime-db",
             "version": "1.54.0",
             "license": "MIT",
-            "text": 149
+            "text": 150
         },
         {
             "name": "mime-types",
@@ -3537,19 +3545,19 @@
             "name": "minimatch",
             "version": "10.2.6",
             "license": "BlueOak-1.0.0",
-            "text": 150
+            "text": 151
         },
         {
             "name": "ms",
             "version": "2.0.0",
             "license": "MIT",
-            "text": 151
+            "text": 152
         },
         {
             "name": "ms",
             "version": "2.1.3",
             "license": "MIT",
-            "text": 152
+            "text": 153
         },
         {
             "name": "multitars",
@@ -3561,43 +3569,43 @@
             "name": "nanoid",
             "version": "3.3.20",
             "license": "MIT",
-            "text": 153
+            "text": 154
         },
         {
             "name": "negotiator",
             "version": "0.6.5",
             "license": "MIT",
-            "text": 154
+            "text": 155
         },
         {
             "name": "negotiator",
             "version": "1.0.0",
             "license": "MIT",
-            "text": 154
+            "text": 155
         },
         {
             "name": "node-forge",
             "version": "1.4.5",
             "license": "(BSD-3-Clause OR GPL-2.0)",
-            "text": 155
+            "text": 156
         },
         {
             "name": "node-int64",
             "version": "0.4.0",
             "license": "MIT",
-            "text": 156
+            "text": 157
         },
         {
             "name": "node-releases",
             "version": "2.0.36",
             "license": "MIT",
-            "text": 157
+            "text": 158
         },
         {
             "name": "node-releases",
             "version": "2.0.69",
             "license": "MIT",
-            "text": 157
+            "text": 158
         },
         {
             "name": "noxcturnal",
@@ -3609,13 +3617,13 @@
             "name": "npm-package-arg",
             "version": "11.0.3",
             "license": "ISC",
-            "text": 158
+            "text": 159
         },
         {
             "name": "nullthrows",
             "version": "1.1.1",
             "license": "MIT",
-            "text": 159
+            "text": 160
         },
         {
             "name": "ob1",
@@ -3633,19 +3641,19 @@
             "name": "on-finished",
             "version": "2.3.0",
             "license": "MIT",
-            "text": 160
+            "text": 161
         },
         {
             "name": "on-finished",
             "version": "2.4.2",
             "license": "MIT",
-            "text": 160
+            "text": 161
         },
         {
             "name": "on-headers",
             "version": "1.1.0",
             "license": "MIT",
-            "text": 161
+            "text": 162
         },
         {
             "name": "onetime",
@@ -3669,25 +3677,25 @@
             "name": "parse-entities",
             "version": "4.0.2",
             "license": "MIT",
-            "text": 162
+            "text": 163
         },
         {
             "name": "parse-png",
             "version": "2.1.0",
             "license": "MIT",
-            "text": 163
+            "text": 164
         },
         {
             "name": "parse5",
             "version": "7.3.0",
             "license": "MIT",
-            "text": 164
+            "text": 165
         },
         {
             "name": "parseurl",
             "version": "1.3.3",
             "license": "MIT",
-            "text": 165
+            "text": 166
         },
         {
             "name": "path-key",
@@ -3699,49 +3707,49 @@
             "name": "path-parse",
             "version": "1.0.7",
             "license": "MIT",
-            "text": 166
+            "text": 167
         },
         {
             "name": "picocolors",
             "version": "1.1.1",
             "license": "ISC",
-            "text": 167
+            "text": 168
         },
         {
             "name": "picomatch",
             "version": "2.3.2",
             "license": "MIT",
-            "text": 168
+            "text": 169
         },
         {
             "name": "picomatch",
             "version": "4.0.3",
             "license": "MIT",
-            "text": 168
+            "text": 169
         },
         {
             "name": "picomatch",
             "version": "4.0.7",
             "license": "MIT",
-            "text": 168
+            "text": 169
         },
         {
             "name": "plist",
             "version": "3.1.0",
             "license": "MIT",
-            "text": 169
+            "text": 170
         },
         {
             "name": "pngjs",
             "version": "3.4.0",
             "license": "MIT",
-            "text": 170
+            "text": 171
         },
         {
             "name": "postcss",
             "version": "8.5.35",
             "license": "MIT",
-            "text": 171
+            "text": 172
         },
         {
             "name": "pretty-format",
@@ -3753,37 +3761,37 @@
             "name": "prismjs",
             "version": "1.30.0",
             "license": "MIT",
-            "text": 172
+            "text": 173
         },
         {
             "name": "proc-log",
             "version": "4.2.0",
             "license": "ISC",
-            "text": 173
+            "text": 174
         },
         {
             "name": "progress",
             "version": "2.0.3",
             "license": "MIT",
-            "text": 174
+            "text": 175
         },
         {
             "name": "promise",
             "version": "8.3.0",
             "license": "MIT",
-            "text": 175
+            "text": 176
         },
         {
             "name": "prompts",
             "version": "2.4.2",
             "license": "MIT",
-            "text": 176
+            "text": 177
         },
         {
             "name": "property-information",
             "version": "7.1.0",
             "license": "MIT",
-            "text": 162
+            "text": 163
         },
         {
             "name": "radix-ui",
@@ -3795,7 +3803,7 @@
             "name": "range-parser",
             "version": "1.2.1",
             "license": "MIT",
-            "text": 177
+            "text": 178
         },
         {
             "name": "react",
@@ -3825,7 +3833,7 @@
             "name": "react-freeze",
             "version": "1.0.4",
             "license": "MIT",
-            "text": 178
+            "text": 179
         },
         {
             "name": "react-is",
@@ -3843,7 +3851,7 @@
             "name": "react-markdown",
             "version": "10.1.0",
             "license": "MIT",
-            "text": 179
+            "text": 180
         },
         {
             "name": "react-native",
@@ -3855,19 +3863,19 @@
             "name": "react-native-enriched-markdown",
             "version": "1.2.0-t3.21",
             "license": "MIT",
-            "text": 180
+            "text": 181
         },
         {
             "name": "react-native-safe-area-context",
             "version": "5.11.1",
             "license": "MIT",
-            "text": 181
+            "text": 182
         },
         {
             "name": "react-native-screens",
             "version": "4.31.0",
             "license": "MIT",
-            "text": 182
+            "text": 183
         },
         {
             "name": "react-refresh",
@@ -3897,13 +3905,13 @@
             "name": "react-syntax-highlighter",
             "version": "16.1.1",
             "license": "MIT",
-            "text": 183
+            "text": 184
         },
         {
             "name": "refractor",
             "version": "5.0.0",
             "license": "MIT",
-            "text": 184
+            "text": 185
         },
         {
             "name": "regenerate",
@@ -3921,7 +3929,7 @@
             "name": "regenerator-runtime",
             "version": "0.13.11",
             "license": "MIT",
-            "text": 185
+            "text": 186
         },
         {
             "name": "regexpu-core",
@@ -3933,13 +3941,13 @@
             "name": "regjsgen",
             "version": "0.9.0",
             "license": "MIT",
-            "text": 186
+            "text": 187
         },
         {
             "name": "regjsparser",
             "version": "1.0.2",
             "license": "BSD-2-Clause",
-            "text": 187
+            "text": 188
         },
         {
             "name": "rehype-katex",
@@ -3963,7 +3971,7 @@
             "name": "remark-parse",
             "version": "11.0.0",
             "license": "MIT",
-            "text": 188
+            "text": 189
         },
         {
             "name": "remark-rehype",
@@ -3975,25 +3983,25 @@
             "name": "remark-stringify",
             "version": "11.0.0",
             "license": "MIT",
-            "text": 188
+            "text": 189
         },
         {
             "name": "remend (in react-native-enriched-markdown)",
             "version": "repair",
             "license": "Apache-2.0",
-            "text": 189
+            "text": 190
         },
         {
             "name": "require-directory",
             "version": "2.1.1",
             "license": "MIT",
-            "text": 190
+            "text": 191
         },
         {
             "name": "resolve",
             "version": "1.22.14",
             "license": "MIT",
-            "text": 191
+            "text": 192
         },
         {
             "name": "resolve-from",
@@ -4005,7 +4013,7 @@
             "name": "resolve-workspace-root",
             "version": "2.0.1",
             "license": "MIT",
-            "text": 192
+            "text": 193
         },
         {
             "name": "restore-cursor",
@@ -4017,7 +4025,7 @@
             "name": "safe-buffer",
             "version": "5.2.1",
             "license": "MIT",
-            "text": 193
+            "text": 194
         },
         {
             "name": "sandbox-cli-detector",
@@ -4029,7 +4037,7 @@
             "name": "sax",
             "version": "1.5.0",
             "license": "BlueOak-1.0.0",
-            "text": 194
+            "text": 195
         },
         {
             "name": "scheduler",
@@ -4047,19 +4055,19 @@
             "name": "semver",
             "version": "6.3.1",
             "license": "ISC",
-            "text": 129
+            "text": 130
         },
         {
             "name": "semver",
             "version": "7.7.4",
             "license": "ISC",
-            "text": 129
+            "text": 130
         },
         {
             "name": "send",
             "version": "0.19.2",
             "license": "MIT",
-            "text": 195
+            "text": 196
         },
         {
             "name": "serialize-error",
@@ -4071,25 +4079,25 @@
             "name": "serve-static",
             "version": "1.16.3",
             "license": "MIT",
-            "text": 196
+            "text": 197
         },
         {
             "name": "setprototypeof",
             "version": "1.2.0",
             "license": "ISC",
-            "text": 197
+            "text": 198
         },
         {
             "name": "sf-symbols-typescript",
             "version": "2.2.0",
             "license": "MIT",
-            "text": 198
+            "text": 199
         },
         {
             "name": "shebang-command",
             "version": "2.0.0",
             "license": "MIT",
-            "text": 163
+            "text": 164
         },
         {
             "name": "shebang-regex",
@@ -4101,67 +4109,67 @@
             "name": "shell-quote",
             "version": "1.12.0",
             "license": "MIT",
-            "text": 199
+            "text": 200
         },
         {
             "name": "signal-exit",
             "version": "3.0.7",
             "license": "ISC",
-            "text": 200
+            "text": 201
         },
         {
             "name": "simple-plist",
             "version": "1.3.1",
             "license": "MIT",
-            "text": 201
+            "text": 202
         },
         {
             "name": "simple-swizzle",
             "version": "0.2.4",
             "license": "MIT",
-            "text": 202
+            "text": 203
         },
         {
             "name": "sisteransi",
             "version": "1.0.5",
             "license": "MIT",
-            "text": 176
+            "text": 177
         },
         {
             "name": "slugify",
             "version": "1.6.9",
             "license": "MIT",
-            "text": 203
+            "text": 204
         },
         {
             "name": "SocketRocket",
             "version": "native",
             "license": "BSD-3-Clause",
-            "text": 204
+            "text": 205
         },
         {
             "name": "source-map",
             "version": "0.5.7",
             "license": "BSD-3-Clause",
-            "text": 205
+            "text": 206
         },
         {
             "name": "source-map",
             "version": "0.6.1",
             "license": "BSD-3-Clause",
-            "text": 205
+            "text": 206
         },
         {
             "name": "source-map-js",
             "version": "1.3.0",
             "license": "BSD-3-Clause",
-            "text": 205
+            "text": 206
         },
         {
             "name": "source-map-support",
             "version": "0.5.21",
             "license": "MIT",
-            "text": 206
+            "text": 207
         },
         {
             "name": "space-separated-tokens",
@@ -4179,25 +4187,25 @@
             "name": "stacktrace-parser",
             "version": "0.1.11",
             "license": "MIT",
-            "text": 207
+            "text": 208
         },
         {
             "name": "standard-navigation",
             "version": "0.0.9",
             "license": "MIT",
-            "text": 208
+            "text": 209
         },
         {
             "name": "statuses",
             "version": "1.5.0",
             "license": "MIT",
-            "text": 209
+            "text": 210
         },
         {
             "name": "statuses",
             "version": "2.0.2",
             "license": "MIT",
-            "text": 209
+            "text": 210
         },
         {
             "name": "stream-buffers",
@@ -4215,7 +4223,7 @@
             "name": "stringify-entities",
             "version": "4.0.4",
             "license": "MIT",
-            "text": 139
+            "text": 140
         },
         {
             "name": "strip-ansi",
@@ -4239,13 +4247,13 @@
             "name": "style-to-js",
             "version": "1.1.21",
             "license": "MIT",
-            "text": 210
+            "text": 211
         },
         {
             "name": "style-to-object",
             "version": "1.0.14",
             "license": "MIT",
-            "text": 211
+            "text": 212
         },
         {
             "name": "supports-color",
@@ -4269,25 +4277,25 @@
             "name": "supports-hyperlinks",
             "version": "2.3.0",
             "license": "MIT",
-            "text": 212
+            "text": 213
         },
         {
             "name": "supports-preserve-symlinks-flag",
             "version": "1.0.0",
             "license": "MIT",
-            "text": 213
+            "text": 214
         },
         {
             "name": "t3code",
             "version": "8f52da1d",
             "license": "MIT",
-            "text": 214
+            "text": 215
         },
         {
             "name": "tailwind-merge",
             "version": "3.5.0",
             "license": "MIT",
-            "text": 215
+            "text": 216
         },
         {
             "name": "terminal-link",
@@ -4299,31 +4307,31 @@
             "name": "terser",
             "version": "5.51.4",
             "license": "BSD-2-Clause",
-            "text": 216
+            "text": 217
         },
         {
             "name": "throat",
             "version": "5.0.0",
             "license": "MIT",
-            "text": 217
+            "text": 218
         },
         {
             "name": "tinyglobby",
             "version": "0.2.15",
             "license": "MIT",
-            "text": 218
+            "text": 219
         },
         {
             "name": "to-regex-range",
             "version": "5.0.1",
             "license": "MIT",
-            "text": 219
+            "text": 220
         },
         {
             "name": "toidentifier",
             "version": "1.0.1",
             "license": "MIT",
-            "text": 220
+            "text": 221
         },
         {
             "name": "toqr",
@@ -4335,25 +4343,25 @@
             "name": "trim-lines",
             "version": "3.0.1",
             "license": "MIT",
-            "text": 139
+            "text": 140
         },
         {
             "name": "trough",
             "version": "2.2.0",
             "license": "MIT",
-            "text": 221
+            "text": 222
         },
         {
             "name": "tslib",
             "version": "2.8.1",
             "license": "0BSD",
-            "text": 222
+            "text": 223
         },
         {
             "name": "type-fest",
             "version": "0.21.3",
             "license": "(MIT OR CC0-1.0)",
-            "text": 223
+            "text": 224
         },
         {
             "name": "type-fest",
@@ -4365,13 +4373,13 @@
             "name": "ua-parser-js",
             "version": "0.7.42",
             "license": "MIT",
-            "text": 224
+            "text": 225
         },
         {
             "name": "undici-types",
             "version": "7.24.6",
             "license": "MIT",
-            "text": 225
+            "text": 226
         },
         {
             "name": "unicode-canonical-property-names-ecmascript",
@@ -4401,7 +4409,7 @@
             "name": "unified",
             "version": "11.0.5",
             "license": "MIT",
-            "text": 226
+            "text": 227
         },
         {
             "name": "unist-util-find-after",
@@ -4413,7 +4421,7 @@
             "name": "unist-util-is",
             "version": "6.0.1",
             "license": "MIT",
-            "text": 227
+            "text": 228
         },
         {
             "name": "unist-util-position",
@@ -4449,19 +4457,19 @@
             "name": "unpipe",
             "version": "1.0.0",
             "license": "MIT",
-            "text": 228
+            "text": 229
         },
         {
             "name": "update-browserslist-db",
             "version": "1.2.3",
             "license": "MIT",
-            "text": 229
+            "text": 230
         },
         {
             "name": "update-browserslist-db",
             "version": "1.4.0",
             "license": "MIT",
-            "text": 230
+            "text": 231
         },
         {
             "name": "use-callback-ref",
@@ -4473,7 +4481,7 @@
             "name": "use-latest-callback",
             "version": "0.2.6",
             "license": "MIT",
-            "text": 231
+            "text": 232
         },
         {
             "name": "use-sidecar",
@@ -4497,25 +4505,25 @@
             "name": "utils-merge",
             "version": "1.0.1",
             "license": "MIT",
-            "text": 232
+            "text": 233
         },
         {
             "name": "validate-npm-package-name",
             "version": "5.0.1",
             "license": "ISC",
-            "text": 233
+            "text": 234
         },
         {
             "name": "vary",
             "version": "1.1.2",
             "license": "MIT",
-            "text": 234
+            "text": 235
         },
         {
             "name": "vfile",
             "version": "6.0.3",
             "license": "MIT",
-            "text": 226
+            "text": 227
         },
         {
             "name": "vfile-location",
@@ -4533,19 +4541,19 @@
             "name": "vlq",
             "version": "1.0.1",
             "license": "MIT",
-            "text": 235
+            "text": 236
         },
         {
             "name": "warn-once",
             "version": "0.1.1",
             "license": "MIT",
-            "text": 236
+            "text": 237
         },
         {
             "name": "wcwidth",
             "version": "1.0.1",
             "license": "MIT",
-            "text": 237
+            "text": 238
         },
         {
             "name": "web-namespaces",
@@ -4557,19 +4565,19 @@
             "name": "whatwg-fetch",
             "version": "3.6.20",
             "license": "MIT",
-            "text": 238
+            "text": 239
         },
         {
             "name": "whatwg-url-minimum",
             "version": "0.2.0",
             "license": "MIT",
-            "text": 239
+            "text": 240
         },
         {
             "name": "which",
             "version": "2.0.2",
             "license": "ISC",
-            "text": 129
+            "text": 130
         },
         {
             "name": "wrap-ansi",
@@ -4581,13 +4589,13 @@
             "name": "ws",
             "version": "7.5.15",
             "license": "MIT",
-            "text": 240
+            "text": 241
         },
         {
             "name": "ws",
             "version": "8.21.1",
             "license": "MIT",
-            "text": 241
+            "text": 242
         },
         {
             "name": "xcode",
@@ -4599,55 +4607,55 @@
             "name": "xml2js",
             "version": "0.6.0",
             "license": "MIT",
-            "text": 242
+            "text": 243
         },
         {
             "name": "xmlbuilder",
             "version": "11.0.1",
             "license": "MIT",
-            "text": 243
+            "text": 244
         },
         {
             "name": "xmlbuilder",
             "version": "15.1.1",
             "license": "MIT",
-            "text": 243
+            "text": 244
         },
         {
             "name": "y18n",
             "version": "5.0.8",
             "license": "ISC",
-            "text": 244
+            "text": 245
         },
         {
             "name": "yallist",
             "version": "3.1.1",
             "license": "ISC",
-            "text": 129
+            "text": 130
         },
         {
             "name": "yaml",
             "version": "2.8.2",
             "license": "ISC",
-            "text": 245
+            "text": 246
         },
         {
             "name": "yargs",
             "version": "17.7.2",
             "license": "MIT",
-            "text": 246
+            "text": 247
         },
         {
             "name": "yargs-parser",
             "version": "21.1.1",
             "license": "ISC",
-            "text": 247
+            "text": 248
         },
         {
             "name": "zustand",
             "version": "5.0.11",
             "license": "MIT",
-            "text": 248
+            "text": 249
         },
         {
             "name": "zwitch",
@@ -4660,6 +4668,12 @@
             "version": "3.1.9",
             "license": "MIT",
             "text": 45
+        },
+        {
+            "name": "ZXingObjC",
+            "version": "native",
+            "license": "Apache-2.0",
+            "text": 250
         }
     ]
 }

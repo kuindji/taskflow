@@ -108,9 +108,9 @@ function noticeText(heading: string): string {
 }
 
 /**
- * Native libraries React Native links into the binary (its prebuilt ReactNativeDependencies
- * framework and Hermes). No npm manifest lists them; their notices live in
- * THIRD_PARTY_LICENSES.md under "React Native's native libraries".
+ * Native libraries linked into the binary that no npm manifest lists: React Native's prebuilt
+ * ReactNativeDependencies framework, Hermes, and expo-camera's ZXingObjC. Their notices live in
+ * THIRD_PARTY_LICENSES.md under "Native libraries in the iOS app".
  */
 const NATIVE_LIBRARIES: { name: string; version: string; license: string }[] = [
     { name: "glog", version: "0.3.5", license: "BSD-3-Clause" },
@@ -120,6 +120,8 @@ const NATIVE_LIBRARIES: { name: string; version: string; license: string }[] = [
     { name: "fmt", version: "native", license: "MIT" },
     { name: "boost", version: "native", license: "BSL-1.0" },
     { name: "Hermes", version: "native", license: "MIT" },
+    { name: "fast_float", version: "8.0.0", license: "MIT" },
+    { name: "ZXingObjC", version: "native", license: "Apache-2.0" },
 ];
 
 /** The leading C block comment of a vendored source file, without the comment markers. */

@@ -32,6 +32,11 @@ export interface AlertDetector {
     handle(event: WsEvent, before: MobileStoreState): void;
     /** AppState left "active" for "background": cancels every pending settle timer. */
     backgrounded(): void;
+    /**
+     * The socket reopened and the store reloads: hook statuses heard before may be stale (a turn
+     * can start and end while offline), so CLI sessions go back to the snapshot's status.
+     */
+    resynced(): void;
     /** Cancels pending settle timers; later handle() calls do nothing. */
     dispose(): void;
 }
@@ -259,6 +264,9 @@ export function createAlertDetector(deps: {
         },
         backgrounded() {
             cancelAll();
+        },
+        resynced() {
+            hookStatusBySession.clear();
         },
         dispose() {
             disposed = true;

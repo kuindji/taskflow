@@ -49,6 +49,8 @@ export interface EventTap {
     handle(event: WsEvent, before: MobileStoreState): void;
     /** The stores were reset (machine switch, remove, revoke). */
     reset(): void;
+    /** The socket reopened after a drop; the stores reload. */
+    reconnected(): void;
 }
 
 export interface AppConnection {
@@ -181,8 +183,10 @@ export function createAppConnection(): AppConnection {
                 if (event.type === MSG.SETTINGS_UPDATED) onSettingsUpdated(scope);
             });
             const offReconnect =
-                scope.transport.onReconnect?.(() => archiveLoader.reconnected(archiveWanted)) ??
-                (() => {});
+                scope.transport.onReconnect?.(() => {
+                    eventTap?.reconnected();
+                    archiveLoader.reconnected(archiveWanted);
+                }) ?? (() => {});
             return () => {
                 offEvents();
                 offReconnect();

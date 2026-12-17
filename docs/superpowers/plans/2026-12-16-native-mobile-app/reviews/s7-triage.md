@@ -22,3 +22,13 @@ Base `733df759`. Reviews: `s7-review-<k>.md`.
 | 4 | P3 | On two panes a session moved to another workspace before the tap opens the old workspace | **Confirmed** | The tap resolves the session's current workspace (`workspaceOfSession`) for session alerts; exits keep theirs |
 
 Also from the simulator run: the licenses row's accessibility label included the chevron; it is now "Open source licenses".
+
+## Round 3
+
+| # | Sev | Finding | Verdict | Fix |
+|---|---|---|---|---|
+| 1 | P2 | CLI hook state isn't synced on connect/reconnect: a cached pre-drop hook status outranks the fresh snapshot, and a 3 s-quiet turn at connect already reads `attention` | **Partly confirmed.** The reconnect case is fixed: `AlertDetector.resynced()` (called from the transport's `onReconnect` through `EventTap.reconnected`) drops cached hook statuses, so the snapshot decides. Test added. The connect-while-quiet case needs the backend to report hook status separately from the tracker's activity status (a protocol change); **deferred** to the handoff's follow-ups | |
+| 2 | P2 | An alert closing New Task during `TASK_CREATE` leaves a detached `create-failed` flow nobody can retry; a resubmit gets a new `createId` and can duplicate | **Confirmed** | "creating" is no longer detached. While the create request is in flight (`onCreatingChange`), an alert tap leaves New Task open, so a failure keeps its retry with the original `createId` |
+| 3 | P2 | fast_float and ZXingObjC (expo-camera) notices missing | **Confirmed** | Both added to `THIRD_PARTY_LICENSES.md` ("Native libraries in the iOS app") and the generator |
+| 4 | P3 | A New Session launch closed by an alert and the sheet reopened: the old reply closes the new sheet or selects the old session | **Confirmed** | `NewSessionSheet` counts opens and closes; a reply from an earlier sheet only starts the session, it doesn't touch the current sheet |
+| 5 | P3 | A session moved into a subtask before the tap falls back to the old workspace | **Confirmed** | Session alerts need a current visible owner, or the tap says "That session is no longer in the sidebar" (both layouts) |

@@ -30,9 +30,11 @@ import { Button, TextButton } from "../ui/Button";
 import { Field } from "../ui/Field";
 import { TYPE } from "../ui/type";
 
-/** Phases that finish on their own; the others wait for the owner, so a close cancels them. */
+/**
+ * Phases after the task exists that finish on their own; the others wait for the owner, so a
+ * close cancels them. "creating" isn't one: a failed create needs this sheet to retry it.
+ */
 const RUNNING_PHASES = new Set<TaskLaunchFlowState["phase"]>([
-    "creating",
     "waiting-worktree",
     "launching-session",
     "disabling-worktree",
@@ -49,6 +51,8 @@ export function NewTaskSheet(props: {
      * and launching its agent in the background, without opening it.
      */
     keepRunningOnClose?: boolean;
+    /** True while `TASK_CREATE` is in flight; an alert tap leaves the sheet open then. */
+    onCreatingChange?: (creating: boolean) => void;
 }): ReactElement {
     const theme = useTheme();
     const { transport } = useConnection();
@@ -195,6 +199,12 @@ export function NewTaskSheet(props: {
             agentType: selectedAgent,
         });
     };
+
+    const creatingNow = flowState.phase === "creating";
+    const { onCreatingChange } = props;
+    useEffect(() => {
+        onCreatingChange?.(creatingNow);
+    }, [creatingNow, onCreatingChange]);
 
     const inputsLocked = flowState.phase !== "idle";
     const showForm =

@@ -340,6 +340,18 @@ describe("alert detector", () => {
             expect(alerts.map((a) => a.kind)).toEqual(["waiting"]);
         });
 
+        test("after a reconnect, hook statuses from before it give way to the snapshot", () => {
+            send(status("c1", "working", { mode: "cli" }));
+            send(status("c1", "attention", { mode: "cli" }));
+            scheduler.advance(ATTENTION_SETTLE_MS);
+            // Offline while the next turn started; the reload says working.
+            detector.resynced();
+            send(status("c1", "working", { mode: "cli", source: "activity" }));
+            send(status("c1", "attention", { mode: "cli" }));
+            scheduler.advance(ATTENTION_SETTLE_MS);
+            expect(alerts.map((a) => a.kind)).toEqual(["waiting", "waiting"]);
+        });
+
         test("an exit still emits exited", () => {
             send(exited("c1"));
             expect(alerts).toHaveLength(1);
