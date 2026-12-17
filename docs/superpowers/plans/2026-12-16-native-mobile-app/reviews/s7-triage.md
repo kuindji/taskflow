@@ -53,3 +53,11 @@ Findings 1–3 all come from letting an alert tap close a sheet that holds a sub
 | 3 | P3 | `FullWindowOverlay` is modal for VoiceOver by default, hiding the screen under the banner | **Confirmed** | `unstable_accessibilityContainerViewIsModal={false}` |
 
 Rounds 3 and 4's "connect during a quiet turn" case is covered by #1 when the snapshot said `working`; only a connect after the quiet spell already set the snapshot to `attention` still needs a backend hook status (follow-up).
+
+## Round 6
+
+| # | Sev | Finding | Verdict | Fix |
+|---|---|---|---|---|
+| 1 | P2 | A CLI completion hook that arrives on the new socket before the `SYSTEM_INFO` handshake is wiped by `resynced()`, which ran from the gated transport's `onReconnect` (post-handshake) | **Confirmed** (`connection-controller.ts` fires transport reconnect handlers after `runGate`'s handshake, while events pass through on `isCurrent` alone) | `app-connection` calls the tap's `reconnected()` from the raw client's `onReconnect`, which fires in `ws.onopen`, before any of the new socket's events. The archive reload stays on the gated transport |
+| 2 | P2 | A request that opens for a session the store doesn't list yet (it started while offline; the reload is in flight) is dropped for good | **Confirmed** | The detector holds such requests for `OWNER_WAIT_MS` (10 s). `AlertProvider` calls `ownersChanged()` when the store's tasks or projects change; once the session's workspace is visible, the alert fires if the app is in front and the store still has a pending request. The hold is dropped on a closing count, an exit, a subtask owner or backgrounding. 8 tests |
+| 3 | P3 | The licenses screen is unreachable before the first pairing | **Confirmed** | The unpaired root `PairScreen` gets an "Open source licenses" link (optional `onLicenses`) |

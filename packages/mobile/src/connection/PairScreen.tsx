@@ -29,6 +29,8 @@ export function PairScreen(props: {
     initial?: { origin?: string; code?: string; manual?: boolean };
     onBack?: () => void;
     onPaired: () => void;
+    /** Before the first pairing the Machines screen, with its licenses link, isn't reachable. */
+    onLicenses?: () => void;
 }): ReactElement {
     const theme = useTheme();
     const { controller } = useConnection();
@@ -222,6 +224,14 @@ export function PairScreen(props: {
                             style={[styles.error, { color: theme.destructive }]}>
                             {error}
                         </Text>
+                    ) : null}
+                    {props.onLicenses ? (
+                        <Button
+                            variant="ghost"
+                            label="Open source licenses"
+                            style={styles.gap}
+                            onPress={props.onLicenses}
+                        />
                     ) : null}
                 </ScrollView>
             </KeyboardAvoidingView>

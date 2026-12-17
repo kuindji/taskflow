@@ -49,7 +49,7 @@ export interface EventTap {
     handle(event: WsEvent, before: MobileStoreState): void;
     /** The stores were reset (machine switch, remove, revoke). */
     reset(): void;
-    /** The socket reopened after a drop; the stores reload. */
+    /** A new socket opened after a drop, before any of its events; the stores reload next. */
     reconnected(): void;
 }
 
@@ -182,13 +182,18 @@ export function createAppConnection(): AppConnection {
                 if (restored) void store.refreshTasks(scope.transport);
                 if (event.type === MSG.SETTINGS_UPDATED) onSettingsUpdated(scope);
             });
+            // The raw client reports a new socket as it opens, before any of its events; the
+            // gated transport reports it after the handshake, when events may already be in.
+            const offSocketReopened = scope.client.onReconnect(() => {
+                if (scope.isCurrent()) eventTap?.reconnected();
+            });
             const offReconnect =
                 scope.transport.onReconnect?.(() => {
-                    eventTap?.reconnected();
                     archiveLoader.reconnected(archiveWanted);
                 }) ?? (() => {});
             return () => {
                 offEvents();
+                offSocketReopened();
                 offReconnect();
             };
         },

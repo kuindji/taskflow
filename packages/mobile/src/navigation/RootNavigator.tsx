@@ -33,7 +33,12 @@ function HomeRoute({ navigation }: RootScreenProps<"Home">): ReactElement {
             // Reading the Keychain takes a moment; show nothing rather than the pair screen.
             return <View style={[styles.fill, { backgroundColor: theme.background }]} />;
         case "no-machines":
-            return <PairScreen onPaired={pendingPairLink.clear} />;
+            return (
+                <PairScreen
+                    onPaired={pendingPairLink.clear}
+                    onLicenses={() => navigation.navigate("Licenses")}
+                />
+            );
         case "revoked":
             return (
                 <RevokedScreen

@@ -14,6 +14,7 @@ import {
 import {
     ATTENTION_SETTLE_MS,
     createAlertDetector,
+    OWNER_WAIT_MS,
     type AlertDetector,
     type MobileAlert,
 } from "./alert-detector";
@@ -65,6 +66,10 @@ function makeStore(initial: Partial<StoreSlice>) {
     };
     return {
         get: () => state as MobileStoreState,
+        /** A reload replacing part of the store, as loadInitialData does after a reconnect. */
+        load(next: Partial<StoreSlice>) {
+            state = { ...state, ...next };
+        },
         apply(event: WsEvent) {
             if (event.type === MSG.SESSION_STATUS) {
                 const p = event.payload as SessionStatusEvent;
@@ -549,5 +554,92 @@ describe("alert detector", () => {
         });
         scheduler.advance(ATTENTION_SETTLE_MS);
         expect(alerts).toEqual([]);
+    });
+
+    describe("a request for a session the store doesn't list yet", () => {
+        const opened = () =>
+            pending({
+                sessionId: "s1",
+                count: 1,
+                kind: "approval",
+                openedKind: "approval",
+                openedRequestId: "r1",
+            });
+
+        beforeEach(() => setup({ tasks: [] }));
+
+        test("alerts once the reload brings its workspace", () => {
+            send(opened());
+            expect(alerts).toEqual([]);
+            store.load({ tasks: [sdkTask()] });
+            detector.ownersChanged();
+            expect(alerts.map((a) => [a.kind, a.workspaceId, a.requestId])).toEqual([
+                ["approval", "t1", "r1"],
+            ]);
+            detector.ownersChanged();
+            expect(alerts).toHaveLength(1);
+        });
+
+        test("is dropped when the request closed before the workspace loaded", () => {
+            send(opened());
+            send(pending({ sessionId: "s1", count: 0 }));
+            store.load({ tasks: [sdkTask()] });
+            detector.ownersChanged();
+            expect(alerts).toEqual([]);
+        });
+
+        test("is dropped when the reload has no pending request for it", () => {
+            send(opened());
+            store.load({ tasks: [sdkTask()], pendingCountsBySession: {} });
+            detector.ownersChanged();
+            expect(alerts).toEqual([]);
+        });
+
+        test("is dropped when the workspace takes longer than the wait", () => {
+            send(opened());
+            scheduler.advance(OWNER_WAIT_MS);
+            store.load({ tasks: [sdkTask()] });
+            detector.ownersChanged();
+            expect(alerts).toEqual([]);
+        });
+
+        test("is dropped when the session turns out to be a subtask's", () => {
+            send(opened());
+            store.load({
+                tasks: [
+                    task("t1", "Fix login", []),
+                    task("sub", "Child", [session("s1", "claude", "sdk")], "t1"),
+                ],
+            });
+            detector.ownersChanged();
+            store.load({ tasks: [sdkTask()] });
+            detector.ownersChanged();
+            expect(alerts).toEqual([]);
+        });
+
+        test("is dropped when the session exits before the workspace loads", () => {
+            send(opened());
+            send(exited("s1"));
+            store.load({ tasks: [sdkTask()], pendingCountsBySession: { s1: 1 } });
+            detector.ownersChanged();
+            expect(alerts).toEqual([]);
+        });
+
+        test("is dropped when the app goes to the background", () => {
+            send(opened());
+            detector.backgrounded();
+            store.load({ tasks: [sdkTask()] });
+            detector.ownersChanged();
+            expect(alerts).toEqual([]);
+        });
+
+        test("is not held while the app is in the background", () => {
+            foreground = false;
+            send(opened());
+            foreground = true;
+            store.load({ tasks: [sdkTask()] });
+            detector.ownersChanged();
+            expect(alerts).toEqual([]);
+        });
     });
 });

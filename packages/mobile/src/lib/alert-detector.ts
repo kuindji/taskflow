@@ -37,12 +37,23 @@ export interface AlertDetector {
      * can start and end while offline), so CLI sessions go back to the snapshot's status.
      */
     resynced(): void;
+    /**
+     * The store's projects or tasks changed: a request that opened before its session's
+     * workspace loaded alerts now, if the request is still pending.
+     */
+    ownersChanged(): void;
     /** Cancels pending settle timers; later handle() calls do nothing. */
     dispose(): void;
 }
 
 /** The backend sends `attention` just before the pending count when a request opens. */
 export const ATTENTION_SETTLE_MS = 750;
+
+/**
+ * How long a request for a session the store doesn't list yet waits for its workspace: the
+ * session started while the app was offline and the reload is still in flight.
+ */
+export const OWNER_WAIT_MS = 10_000;
 
 interface Owner {
     type: SessionRef["type"];
@@ -122,6 +133,21 @@ export function createAlertDetector(deps: {
     /** CLI statuses from agent hooks only (no `source: "activity"`). */
     const hookStatusBySession = new Map<string, SessionStatus>();
     const settleTimers = new Map<string, () => void>();
+    /** Requests whose session no workspace lists yet, by session; each expires on a timer. */
+    const awaitingOwner = new Map<
+        string,
+        { kind: SdkPendingAttentionKind; requestId: string | null; cancel: () => void }
+    >();
+
+    const dropAwaiting = (sessionId: string) => {
+        awaitingOwner.get(sessionId)?.cancel();
+        awaitingOwner.delete(sessionId);
+    };
+
+    const dropAllAwaiting = () => {
+        for (const entry of awaitingOwner.values()) entry.cancel();
+        awaitingOwner.clear();
+    };
 
     const indexFor = (source: OwnerSource): OwnerIndex => {
         if (
@@ -232,10 +258,25 @@ export function createAlertDetector(deps: {
                 case MSG.SDK_PENDING_REQUESTS_CHANGED: {
                     const payload = event.payload as SdkPendingRequestsChangedEvent | null;
                     if (!payload || typeof payload.sessionId !== "string") return;
+                    const { sessionId } = payload;
+                    if (!(payload.count > 0)) dropAwaiting(sessionId);
                     if (!isAttentionKind(payload.openedKind)) return;
-                    cancelSettle(payload.sessionId);
-                    const owner = current.visible.get(payload.sessionId);
-                    if (!owner || !deps.isForeground()) return;
+                    cancelSettle(sessionId);
+                    if (!deps.isForeground()) return;
+                    const owner = current.visible.get(sessionId);
+                    if (!owner) {
+                        if (current.hidden.has(sessionId)) return;
+                        dropAwaiting(sessionId);
+                        awaitingOwner.set(sessionId, {
+                            kind: payload.openedKind,
+                            requestId: payload.openedRequestId ?? null,
+                            cancel: deps.schedule(
+                                () => awaitingOwner.delete(sessionId),
+                                OWNER_WAIT_MS,
+                            ),
+                        });
+                        return;
+                    }
                     emit(
                         payload.openedKind,
                         payload.sessionId,
@@ -255,6 +296,7 @@ export function createAlertDetector(deps: {
                     if (!payload || typeof payload.sessionId !== "string") return;
                     const { sessionId } = payload;
                     cancelSettle(sessionId);
+                    dropAwaiting(sessionId);
                     hookStatusBySession.delete(sessionId);
                     const owner = current.hidden.has(sessionId)
                         ? undefined
@@ -269,13 +311,33 @@ export function createAlertDetector(deps: {
         },
         backgrounded() {
             cancelAll();
+            dropAllAwaiting();
         },
         resynced() {
             hookStatusBySession.clear();
         },
+        ownersChanged() {
+            if (disposed || awaitingOwner.size === 0) return;
+            const state = deps.getState();
+            const current = indexFor(state);
+            remember(current);
+            for (const [sessionId, entry] of [...awaitingOwner]) {
+                if (current.hidden.has(sessionId)) {
+                    dropAwaiting(sessionId);
+                    continue;
+                }
+                const owner = current.visible.get(sessionId);
+                if (!owner) continue;
+                dropAwaiting(sessionId);
+                if (!deps.isForeground()) continue;
+                if ((state.pendingCountsBySession[sessionId] ?? 0) === 0) continue;
+                emit(entry.kind, sessionId, owner, entry.requestId);
+            }
+        },
         dispose() {
             disposed = true;
             cancelAll();
+            dropAllAwaiting();
             lastVisibleOwner.clear();
             hookStatusBySession.clear();
         },

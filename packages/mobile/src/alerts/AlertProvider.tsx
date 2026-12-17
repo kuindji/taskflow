@@ -78,9 +78,16 @@ export function AlertProvider(props: {
         const sub = AppState.addEventListener("change", (next) => {
             if (next === "background") detector.backgrounded();
         });
+        // A request can open before the reload lists its session's workspace.
+        const offStore = useMobileStore.subscribe((state, prev) => {
+            if (state.tasks !== prev.tasks || state.projects !== prev.projects) {
+                detector.ownersChanged();
+            }
+        });
         return () => {
             setEventTap(null);
             sub.remove();
+            offStore();
             detector.dispose();
         };
     }, [setEventTap]);
