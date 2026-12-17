@@ -59,8 +59,14 @@ async function loadMachineList(): Promise<MachineList> {
     return { machines, lastUsedId };
 }
 
+/** The Keychain write is the commit; the last-used preference is best effort. */
 async function saveMachineList(list: MachineList): Promise<void> {
-    await Promise.all([saveSavedMachines(list.machines), saveLastMachineId(list.lastUsedId)]);
+    await saveSavedMachines(list.machines);
+    try {
+        await saveLastMachineId(list.lastUsedId);
+    } catch (err) {
+        console.warn("[taskflow] couldn't save the last machine", err);
+    }
 }
 
 /** A parent task restored from the archive: its subtasks come back only with a task refresh. */

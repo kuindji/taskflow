@@ -5,15 +5,12 @@ const OPTIONS: SecureStore.SecureStoreOptions = {
     keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY,
 };
 
-/** The saved machines, tokens included, live in the Keychain. */
+/**
+ * The saved machines, tokens included, live in the Keychain. A failed read throws (the
+ * controller retries it and never saves over it); unreadable contents give an empty list.
+ */
 export async function loadSavedMachines(): Promise<SavedMachine[]> {
-    let raw: string | null = null;
-    try {
-        raw = await SecureStore.getItemAsync(MACHINES_STORAGE_KEY, OPTIONS);
-    } catch (err) {
-        console.warn("[taskflow] couldn't read saved machines", err);
-        return [];
-    }
+    const raw = await SecureStore.getItemAsync(MACHINES_STORAGE_KEY, OPTIONS);
     const machines = parseSavedMachines(raw);
     if (raw && machines.length === 0) console.warn("[taskflow] saved machines were unreadable");
     return machines;

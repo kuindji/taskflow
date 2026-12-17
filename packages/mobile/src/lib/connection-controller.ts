@@ -115,6 +115,7 @@ export interface ConnectionControllerDeps {
 const CODE_FAILED = "That code didn't work. Codes last 5 minutes and work once.";
 const TOO_MANY = "Too many tries. Wait a minute and try again.";
 const NOT_READY = "not ready";
+const READ_FAILED = "This device couldn't read its saved machines. Unlock it and try again.";
 const SAVE_FAILED =
     "Paired, but this device couldn't save it. Unlock it, then get a new code and pair again.";
 
@@ -160,7 +161,7 @@ export function createConnectionController(deps: ConnectionControllerDeps): Conn
     /** Bumped by pair, switch and remove, so an older intent's late result is dropped. */
     let intent = 0;
     let saveQueue: Promise<void> = Promise.resolve();
-    let loading: Promise<void> | null = null;
+    let loading: Promise<boolean> | null = null;
     const inflightPairs = new Map<string, Promise<PairResult>>();
     const listeners = new Set<(s: ConnectionState) => void>();
 
@@ -190,15 +191,21 @@ export function createConnectionController(deps: ConnectionControllerDeps): Conn
         return write;
     }
 
-    /** Loads the stored list once; every action that edits the list waits for it. */
-    function ensureLoaded(): Promise<void> {
+    /**
+     * Loads the stored list; every action that edits the list waits for it. A failed read is
+     * retried by the next action, and nothing is saved over a list that was never read.
+     */
+    function ensureLoaded(): Promise<boolean> {
         loading ??= deps.load().then(
             (loaded) => {
                 list = loaded;
                 notify();
+                return true;
             },
             (err: unknown) => {
                 console.warn("[taskflow] couldn't load machines", err);
+                loading = null;
+                return false;
             },
         );
         return loading;
@@ -377,11 +384,10 @@ export function createConnectionController(deps: ConnectionControllerDeps): Conn
                 if (live !== l) return;
                 if (status === "connected") {
                     stopUnreachableTimer(l);
+                    // Only a passed handshake moves the state to connected (runGate).
                     if (!l.everOpened) {
                         l.everOpened = true;
                         void runGate(l);
-                    } else if (l.gateOpen && l.loaded && state.kind === "unreachable") {
-                        setState(connectedState(l));
                     }
                 } else if (status === "connecting" || status === "reconnecting") {
                     startUnreachableTimer(l);
@@ -419,7 +425,10 @@ export function createConnectionController(deps: ConnectionControllerDeps): Conn
         },
 
         async init() {
-            await ensureLoaded();
+            if (!(await ensureLoaded())) {
+                setState({ kind: "no-machines" });
+                return;
+            }
             // Already connected (a pairing finished while the list loaded, or a re-init).
             if (live) return;
             const machine = list.machines.find((m) => m.id === list.lastUsedId) ?? list.machines[0];
@@ -443,8 +452,9 @@ export function createConnectionController(deps: ConnectionControllerDeps): Conn
 
             const myIntent = ++intent;
             const run = (async (): Promise<PairResult> => {
+                // Read the list before spending the code, so a save can't overwrite it.
+                if (!(await ensureLoaded())) return { ok: false, message: READ_FAILED };
                 const result = await deps.exchange(origin, code);
-                await ensureLoaded();
                 if (myIntent !== intent) {
                     return { ok: false, message: "Pairing was cancelled." };
                 }
@@ -485,8 +495,7 @@ export function createConnectionController(deps: ConnectionControllerDeps): Conn
 
         async switchTo(id) {
             const myIntent = ++intent;
-            await ensureLoaded();
-            if (myIntent !== intent) return;
+            if (!(await ensureLoaded()) || myIntent !== intent) return;
             const machine = findMachine(id);
             if (!machine) return;
             if (
@@ -505,14 +514,24 @@ export function createConnectionController(deps: ConnectionControllerDeps): Conn
 
         async remove(id) {
             const myIntent = ++intent;
-            await ensureLoaded();
+            if (!(await ensureLoaded())) return false;
             const machine = findMachine(id);
             if (!machine) return true;
             const shown = state.kind !== "no-machines" && state.machine.id === id;
+            const before = list;
 
-            // Off the list first, so it can't be selected while a slow sign-out runs.
+            // Commit the removal and the fallback choice in one write before anything else
+            // changes; while it runs the machine is already off the list, so it can't be chosen.
             list = removeMachine(list, id);
-            const saving = persist();
+            const next = shown ? list.machines[0] : undefined;
+            if (next) list = { ...list, lastUsedId: next.id };
+            if (!(await persist())) {
+                if (!findMachine(id)) {
+                    list = { ...list, machines: before.machines, lastUsedId: before.lastUsedId };
+                    notify();
+                }
+                return false;
+            }
 
             let signingOut: Promise<void>;
             const l = live;
@@ -532,22 +551,12 @@ export function createConnectionController(deps: ConnectionControllerDeps): Conn
             }
 
             if (shown && myIntent === intent) {
-                const next = list.machines[0];
-                if (next) {
-                    list = { ...list, lastUsedId: next.id };
-                    void persist();
-                    startConnection(next);
-                } else {
-                    setState({ kind: "no-machines" });
-                }
-            }
-            const saved = await saving;
-            if (!saved && !findMachine(id)) {
-                list = { ...list, machines: [...list.machines, machine] };
-                notify();
+                const fallback = next ? findMachine(next.id) : undefined;
+                if (fallback) startConnection(fallback);
+                else setState({ kind: "no-machines" });
             }
             await signingOut.catch(() => {});
-            return saved;
+            return true;
         },
 
         retry() {

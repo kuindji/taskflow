@@ -298,6 +298,24 @@ describe("connection controller: start", () => {
 });
 
 describe("connection controller: protocol", () => {
+    test("a reopened socket stays unreachable until its handshake passes", async () => {
+        const h = harness(two, { autoHandshake: null });
+        const c = createConnectionController(h.deps);
+        await c.init();
+        h.clients[0]?.open();
+        h.handshakes[0]?.resolve(OK);
+        await flush();
+        h.clients[0]?.setStatus("reconnecting");
+        h.advance(UNREACHABLE_AFTER_MS);
+        c.retry();
+        h.clients[0]?.reopen();
+        await flush();
+        expect(c.getState()).toMatchObject({ kind: "unreachable", retrying: true });
+        h.handshakes[1]?.resolve(OK);
+        await flush();
+        expect(c.getState().kind).toBe("connected");
+    });
+
     test("{2,2} → incompatible / app-outdated; client closed, loadData never called, nothing sent", async () => {
         const h = harness(two, { autoHandshake: info({ current: 2, minSupported: 2 }) });
         const c = createConnectionController(h.deps);
@@ -712,6 +730,40 @@ describe("connection controller: pair", () => {
 });
 
 describe("connection controller: remove", () => {
+    test("removing the only machine with a failed save keeps it connected and listed", async () => {
+        const h = harness({ machines: [machine("a", A)], lastUsedId: "a" });
+        const c = createConnectionController(h.deps);
+        await c.init();
+        h.clients[0]?.open();
+        await flush();
+        h.deps.save = () => Promise.reject(new Error("locked"));
+        expect(await c.remove("a")).toBe(false);
+        expect(c.getMachines().map((m) => m.id)).toEqual(["a"]);
+        expect(c.getState()).toMatchObject({ kind: "connected", machine: { id: "a" } });
+        expect(h.clients[0]?.loggedOut).toBe(0);
+    });
+
+    test("a failed list read is retried before pairing, and a pairing never overwrites unread machines", async () => {
+        const h = harness(two);
+        let fail = true;
+        const real = h.deps.load;
+        h.deps.load = () => (fail ? Promise.reject(new Error("keychain")) : real());
+        let exchanged = 0;
+        h.deps.exchange = async () => {
+            exchanged += 1;
+            return { ok: false, error: "x", status: 401 };
+        };
+        const c = createConnectionController(h.deps);
+        await c.init();
+        const first = await c.pair("https://gamma.tail1234.ts.net", "AB12CD34");
+        expect(first.ok).toBe(false);
+        expect(exchanged).toBe(0);
+        expect(h.stored).toEqual([]);
+        fail = false;
+        await c.switchTo("b");
+        expect(c.getMachines().map((m) => m.id)).toEqual(["a", "b"]);
+    });
+
     test("a failed Keychain write on remove reports false and keeps the entry", async () => {
         const h = harness(two);
         const c = createConnectionController(h.deps);

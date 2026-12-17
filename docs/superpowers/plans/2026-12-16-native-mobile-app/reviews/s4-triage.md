@@ -29,3 +29,12 @@ Base `a1bd709c`. Each finding was checked against the code before fixing.
 | 2 | P2 | A reset mid-pairing reopens the confirmation for a code that then pairs | **Confirmed** (rare: revocation found while a confirmed re-pair is in flight) | `pendingPairLink.markPaired`; `PairRoute` pops when its link has paired |
 | 3 | P2 | The Home scanner stays live under a pushed confirmation | **Confirmed** | `CameraView` renders only while the screen is focused (`useIsFocused`) |
 | 4 | P2 | "Try again" shows connected before the Mac answers | **Confirmed** (my reading of "restart the timer" set `connected`) | `unreachable` gains `retrying`; the notice shows "Trying…" until the handshake passes or 8 s pass. Tests updated |
+
+## Round 4
+
+| # | Sev | Finding | Verdict | Fix |
+|---|---|---|---|---|
+| 1 | P2 | A failed Keychain read is cached as an empty list; the next pairing overwrites every saved machine | **Confirmed** | `loadSavedMachines` throws on a failed read; `ensureLoaded` reports it and retries on the next action; `pair()` reads before exchanging (the code isn't spent) and fails with "couldn't read its saved machines". Test added |
+| 2 | P2 | A failed save on removing the only machine leaves the pair screen with the entry restored; two writes can disagree | **Confirmed** | `remove()` commits the deletion and the fallback in one write before tearing anything down; on failure nothing changes. Test added |
+| 3 | P2 | A reopened socket publishes `connected` before its handshake | **Confirmed** (status handler path) | Only `runGate` moves to `connected`. Test added |
+| 4 | P2 | An AsyncStorage failure rolls back a pairing whose token is already in the Keychain | **Confirmed** | The Keychain write is the commit; `lastUsedId` is best effort and logged |

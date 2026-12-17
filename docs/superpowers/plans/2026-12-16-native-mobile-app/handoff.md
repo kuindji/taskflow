@@ -10,7 +10,7 @@ Index: `index.md`. Spec: `docs/superpowers/specs/2026-12-16-native-mobile-app-de
 
 ## Next step
 
-**Section 4 (Opus): connection, pairing, saved machines.** Follow `04-connection.md`. Section 3 is done, the iPhone checks included (see Section 3 facts).
+**Section 5 (Neon): sidebar and layout.** Follow `05-sidebar-layout.md`. Section 4 is done; read "Section 4 facts" for what the home screen plugs into.
 
 ## Status
 
@@ -23,7 +23,7 @@ Index: `index.md`. Spec: `docs/superpowers/specs/2026-12-16-native-mobile-app-de
 | 1 | Mobile core, session-ui core, PWA removal | done 2026-12-16; Sol review 7 rounds (R1–R6: 12 P2 + 2 P3 confirmed and fixed, 1 rejected by design; R7 clean). Triage `reviews/s1-triage.md` | c16b14de..52109784 (base 8569cecd) |
 | 2 | Backend and desktop protocol changes | done 2026-12-16; Sol review 3 rounds (R1: 3 P2, R2: 2 P2, all confirmed and fixed; R3 clean). Triage `reviews/s2-triage.md` | 71c08f5b..bb684a75 (base 75001315) |
 | 3 | Expo scaffold and toolchain gate | done 2026-12-17: simulator and iPhone 15 Pro all green; markdown renderer is the t3code fork (iPhone Release: 0 dropped frames ×3). Sol review 7 rounds (R1–R6: 10 P2 + 9 P3 confirmed and fixed; R7: 2 P3, fixed, not re-reviewed). Triage `reviews/s3-triage.md` | 7525a81a..7f7b5638 (base c58b7c1c) |
-| 4 | Connection, pairing, saved machines | – | – |
+| 4 | Connection, pairing, saved machines | done 2026-12-17: all six simulator checks green (screenshots `reviews/s4/`). Sol review: see `reviews/s4-triage.md` | 7a276bab..REVIEWEND (base a1bd709c) |
 | 5 | Sidebar and layout | – | – |
 | 6 | Sessions | – | – |
 | 7 | Alerts, release, on-device checks (owner gate) | – | – |
@@ -64,6 +64,20 @@ Index: `index.md`. Spec: `docs/superpowers/specs/2026-12-16-native-mobile-app-de
 - **Metro gotcha:** `CI=1 expo start` disables file watching; run Metro without `CI` (stdin from `/dev/null`). `EXPO_PUBLIC_*` is read when Metro starts, so restart it to toggle the probe.
 - **Deviations:** Tasks 1, 2 and 4 landed in one commit (`c26141d9`), because GateScreen needs the theme and the socket. The theme hook file split is described above. `expo` warns that 58.1.3 is available; it is pinned to `~58.0.26` as planned.
 - **Cleanup done:** the simulator was deleted with its DerivedData, the sandbox backend and Metro were stopped, and the `.worktrees/@kuindji` symlink was removed.
+
+## Section 4 facts (for Sections 5–7)
+
+- **`useConnection()`** (`src/connection/useConnection.ts`) returns `{ state, controller, machines, backendId, transport, refreshArchived, resetKey }`. Use `transport` (gated) and `backendId` for every feature request and for `useSdkSessionStore`; never the raw client. `transport`/`backendId` are null between a reset and the next attach.
+- **`ConnectionState`** (`src/lib/connection-controller.ts`): `unreachable` carries `retrying: boolean` (beyond the plan, review R3): "Try again" keeps the state `unreachable` with `retrying: true` until the handshake passes; `UnreachableNotice` takes `retrying`. The controller's client type is `ConnectionClient` (a `Pick` of `MobileClient`), so tests use fakes. `remove()` resolves `false` when the Keychain write failed. `dispose()` exists for provider unmount; `init()` after it reconnects.
+- **Wiring** lives in plain TS: `src/connection/app-connection.ts` (`createAppConnection`), rendered by `ConnectionProvider` through `useSyncExternalStore` (oxlint forbids reading refs during render). The provider also supplies the machine's theme (`ThemeProvider`); the theme id survives a switch until the next machine's settings load.
+- **Archived refresh:** "a workspace is open" is approximated as "`refreshArchived()` was called since the last reset"; gated reconnects reload archived tasks then. Section 5 may make this precise.
+- **Navigation:** `src/navigation/RootNavigator.tsx`, one native stack `Home | Machines | Pair` with `headerShown: false`; `NavigationContainer` is keyed on `resetKey` (`App.tsx`). `HomeRoute` switches on the state: `no-machines` → `PairScreen`, `revoked` → `RevokedScreen`, `incompatible` → `IncompatibleScreen`, else **`src/screens/HomeScreen.tsx`, a placeholder** (machine head + project names + `UnreachableNotice`) that Section 5 replaces with the sidebar; keep its machine head behaviour (title opens Machines).
+- **Pairing links:** `src/navigation/pending-pair-link.ts` keeps an unconfirmed link across a navigator reset and remembers paired links; `PairRoute` clears it on `beforeRemove`. A link never pairs without a tap.
+- **UI primitives** for later sections: `src/ui/Button.tsx` (`Button` default/primary/danger/ghost, `TextButton`), `src/ui/Field.tsx`, `src/ui/NavBar.tsx`, `src/ui/type.ts` (`TYPE` sizes from the preview), `src/connection/CenterState.tsx`.
+- **Removed:** `src/dev/GateScreen.tsx` and `LoopbackPairCheck.tsx` (superseded by the real pairing flow). `MarkdownProbe` stays behind `EXPO_PUBLIC_PROBE=1` with a plain `ThemeProvider`.
+- **Deviations:** Machines shows "Paired <date>" (no last-connected time is stored); a re-pair keeps a renamed label; a new pairing takes `SYSTEM_INFO.hostname` as its label (`IKMax.local` for both local sandboxes). `UNREACHABLE_AFTER_MS` unchanged (8 s).
+- **Simulator run, 2026-12-17:** sandboxes A on port 47811 (2 projects) and B on 47812 (1 project), `TASKFLOW_CONFIG_DIR=<scratch>`; redirect pair 18890 → 18891. Checks 1–6 all passed. Restarting a stopped backend reconnected in ~20 s (backoff) with no tap. Simulator, sandboxes, Metro and DerivedData were removed afterwards.
+- **Simulator gotchas:** `pod install` needs `LANG=en_US.UTF-8` (Ruby 4 encoding error otherwise). The Expo dev-menu bubble sits over the top-right corner (Machines/Edit): drag it away with `agent-device gesture pan 366 75 0 685 600`. agent-device `press … --settle` sometimes doesn't dispatch; a plain `press` does. A deep link from `agent-device open <id> <url>` may raise iOS's "Open in Taskflow?" alert the first time.
 
 ## Owner decisions (2026-12-16)
 
