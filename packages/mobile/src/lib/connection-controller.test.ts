@@ -905,7 +905,7 @@ describe("connection controller: pair", () => {
         );
     });
 
-    test("cancelPair() while the pairing saves keeps the machine but not as the startup choice", async () => {
+    test("cancelPair() while the pairing saves undoes the save and signs the token out", async () => {
         const h = harness(two);
         h.deps.exchange = async () => ok("tok-g");
         const saveGate = deferred<undefined>();
@@ -926,9 +926,34 @@ describe("connection controller: pair", () => {
         saveGate.resolve(undefined);
         expect((await pairing).ok).toBe(false);
         await flush();
-        expect(c.getMachines()).toHaveLength(3);
-        expect(h.stored.at(-1)?.lastUsedId).toBe("a");
+        expect(c.getMachines()).toHaveLength(2);
+        expect(h.stored.at(-1)).toEqual(two);
         expect(c.getState()).toMatchObject({ machine: { id: "a" } });
+        expect(h.clients.some((cl) => cl.target.token === "tok-g" && cl.loggedOut === 1)).toBe(
+            true,
+        );
+    });
+
+    test("cancelPair() during a first pairing's save leaves no machine to start on", async () => {
+        const h = harness({ machines: [], lastUsedId: null });
+        h.deps.exchange = async () => ok("tok-g");
+        const saveGate = deferred<undefined>();
+        const save = h.deps.save;
+        h.deps.save = async (list) => {
+            if (list.machines.length > 0) await saveGate.promise;
+            await save(list);
+        };
+        const c = createConnectionController(h.deps);
+        await c.init();
+        const pairing = c.pair("https://gamma.tail1234.ts.net", "AB12CD34");
+        await flush();
+        c.cancelPair();
+        saveGate.resolve(undefined);
+        expect((await pairing).ok).toBe(false);
+        await flush();
+        expect(c.getMachines()).toHaveLength(0);
+        expect(h.stored.at(-1)?.machines).toEqual([]);
+        expect(c.getState().kind).toBe("no-machines");
     });
 
     test("cancelPair() with no pairing in flight leaves a switch alone", async () => {

@@ -527,26 +527,28 @@ export function createConnectionController(deps: ConnectionControllerDeps): Conn
                 const machine = list.machines.find((m) => m.origin === origin);
                 if (!machine) return { ok: false, message: CODE_FAILED };
                 list = { ...list, lastUsedId: machine.id };
-                // The code is spent: report a lost token now rather than on the next launch.
-                if (!(await persist())) {
+                // Puts the list back as it was before this pairing and signs its token out.
+                const rollBack = () => {
                     list = {
                         machines: existing
                             ? list.machines.map((m) => (m.id === existing.id ? existing : m))
                             : list.machines.filter((m) => m.id !== machine.id),
-                        lastUsedId: before.lastUsedId,
+                        // A switch made meanwhile keeps its choice.
+                        lastUsedId:
+                            list.lastUsedId === machine.id ? before.lastUsedId : list.lastUsedId,
                     };
-                    // A later write may already have saved the token: write the list again.
                     void persist();
                     void signOut(origin, result.token);
+                };
+                // The code is spent: report a lost token now rather than on the next launch.
+                if (!(await persist())) {
+                    // A later write may already have saved the token: write the list again.
+                    rollBack();
                     return { ok: false, message: SAVE_FAILED };
                 }
                 if (myIntent !== intent) {
-                    // Saved, but the owner moved on: keep the machine, don't switch to it, and
-                    // don't start on it next launch either.
-                    if (list.lastUsedId === machine.id) {
-                        list = { ...list, lastUsedId: before.lastUsedId };
-                        void persist();
-                    }
+                    // Saved, but the owner moved on: undo it, so no later launch starts on it.
+                    rollBack();
                     return { ok: false, message: "Pairing was cancelled." };
                 }
                 teardown();

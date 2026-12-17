@@ -18,3 +18,10 @@ Gates after the fixes: mobile 266 tests, session-ui store tests (component tests
 | 2 | P2 | A socket that drops during the first data load reopens through the `!loaded` gate branch, which skips the reconnect handlers: a chat opened meanwhile stays "connection lost" | **Confirmed** | `runGate(l, reopened)`: a reopen runs the registered handlers even before the first load has finished. 2 tests |
 | 3 | P2 | iPad Split View: a chat opened at compact width stays pushed over `HomeSplit` when the window widens past 700 pt | **Confirmed** (by reading the code; agent-device can't resize Split View) | `SessionRoute` watches the width. At regular width it posts a `workspaceTarget` (workspace, session tab, request) and pops to the split, which selects them. An owner check (Split View resize) |
 | 4 | P3 | Back during the pairing's save keeps machine A on screen, but the saved `lastUsedId` makes B the startup machine | **Confirmed** | A cancelled pairing that is already saved restores `lastUsedId` and writes the list again. Test added |
+
+## Round 3
+
+| # | Sev | Finding | Verdict | Fix |
+|---|---|---|---|---|
+| 1 | P2 | `createId` dedupe lost on backend restart (repeat of round 2 #1) | **Deferred**, as in round 2 | |
+| 2 | P2 | A first pairing cancelled during its save: restoring `lastUsedId` to null isn't enough, startup falls back to the only saved machine | **Confirmed** | A pairing cancelled after its save is undone the way a failed save is: the entry is removed (or a re-paired machine restored), the token signed out, and `lastUsedId` restored unless a switch changed it meanwhile. The round 2 test now expects the rollback, plus a first-pairing test |
