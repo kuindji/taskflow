@@ -2558,6 +2558,56 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
         return isOwnerActiveForMobile(found.owner);
     }
 
+    /** The launch cwd of a session whose ref names none: the task's worktree, else the project root. */
+    async function ownerWorkspaceDir(owner: SessionOwner): Promise<string | null> {
+        if (owner.taskId) {
+            const task = await taskStore.getTask(owner.taskId);
+            if (!task) return null;
+            if (task.worktree.enabled && task.worktree.path) return task.worktree.path;
+            return (await taskStore.getProject(task.projectId))?.path ?? null;
+        }
+        if (owner.projectId) return (await taskStore.getProject(owner.projectId))?.path ?? null;
+        return null;
+    }
+
+    /**
+     * Media mint and redemption (`MediaAccessDeps.sessionContext`): live sessions,
+     * published or not, and saved transcripts alike, owned by a task or project
+     * that is not being removed. Null when the session is gone, closing, or owned
+     * by master. Not `loadSdkTranscript`, which refuses live sessions.
+     */
+    async function getMediaSessionContext(
+        sessionId: string,
+    ): Promise<{ cwd: string | null } | null> {
+        if (!getLiveOrStartingOwner(sessionId)) {
+            // Saved transcript: resolve and validate the persisted owner under
+            // `sessionQueue`, as the transcript loader does.
+            const saved = await sessionQueue.run(sessionId, async () => {
+                if (getLiveOrStartingOwner(sessionId)) return "live" as const;
+                const found = await findSession(sessionId);
+                if (!found || !isOwnerVisibleToMobileBroadcast(found.owner)) return null;
+                const cwd = found.session.cwd ?? (await ownerWorkspaceDir(found.owner));
+                if (getLiveOrStartingOwner(sessionId)) return "live" as const;
+                return isOwnerVisibleToMobileBroadcast(found.owner) ? { cwd } : null;
+            });
+            if (saved !== "live") return saved;
+        }
+
+        const owner = getLiveOrStartingOwner(sessionId);
+        if (!owner || !isOwnerVisibleToMobileBroadcast(owner)) return null;
+        const found = await findSession(sessionId);
+        const refCwd =
+            found && ownerKey(found.owner) === ownerKey(owner) ? found.session.cwd : undefined;
+        const cwd = refCwd ?? (await ownerWorkspaceDir(owner));
+        // Synchronously after the last await (the SDK read path's pattern): the
+        // session's current owner, not master, not being removed, not closing.
+        const current = getLiveOrStartingOwner(sessionId);
+        if (!current || ownerKey(current) !== ownerKey(owner)) return null;
+        if (!isOwnerVisibleToMobileBroadcast(current)) return null;
+        if (sdkSessionManager?.isClosing(sessionId)) return null;
+        return { cwd };
+    }
+
     /** See `SdkTranscriptLoader`. Runs inside `sessionQueue` for the whole read. */
     function loadSdkTranscript<T>(
         sessionId: string,
@@ -3386,6 +3436,7 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
         getLiveOrStartingOwner,
         isSdkSession,
         isSessionMobileEligible,
+        getMediaSessionContext,
         loadSdkTranscript,
         isSessionVisibleToMobileBroadcast,
         getCliStatuses,

@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { expectRejects } from "../../tests/expect-rejects";
-import { mkdir, mkdtemp, realpath, rm } from "fs/promises";
+import { mkdir, mkdtemp, realpath, rm, writeFile } from "fs/promises";
 import { tmpdir } from "os";
 import { join } from "path";
 import {
@@ -13,6 +13,7 @@ import {
     type SessionCreateResponse,
     type SessionRef,
     type SessionStatusEvent,
+    type MediaUrlCreateResponse,
     type Task,
     type WsEvent,
     type WsResponse,
@@ -31,6 +32,9 @@ import type {
     SdkSessionDriver,
 } from "../services/sdk/types";
 import { MobileAuthService } from "../services/mobile-auth";
+import { createMediaAccess } from "../services/media/media-access";
+import { createMediaStore } from "../services/media/media-store";
+import { createPayloadSigner } from "../services/media/payload-signer";
 import {
     TailscaleServeService,
     type TailscaleAuthority,
@@ -358,6 +362,22 @@ async function createHarness(opts?: {
         }),
     );
 
+    const mediaStore = createMediaStore(join(tempDir, "data"), "test");
+    await mediaStore.init();
+    const mediaAccess = createMediaAccess({
+        signer: createPayloadSigner("auth-mobile-media-key"),
+        store: mediaStore,
+        now: () => currentNow,
+        forbiddenRoots: [join(tempDir, "data")],
+        sessionContext: (id) => lifecycle.getMediaSessionContext(id),
+        mobileAllowed: async (mobileSessionId, sessionId) =>
+            (await lifecycle.isSessionMobileEligible(sessionId)) &&
+            mobileAuth.isSessionActive(mobileSessionId) &&
+            isMobileEnabled(),
+        toolOutputImage: async () => null,
+        attachment: async () => null,
+    });
+
     const browserTabService = {
         closeForOwner: async () => {},
         list: () => [],
@@ -377,6 +397,7 @@ async function createHarness(opts?: {
         taskStore: store,
         sessionLifecycle: lifecycle,
         sdkSessionManager: sdkManager,
+        mediaAccess,
     });
     registerTaskHandlers({
         router,
@@ -438,6 +459,7 @@ async function createHarness(opts?: {
         remoteAgentService: {} as RemoteAgentService,
         mobileAuth,
         connectedMobileSessionIds: () => server.connectedMobileSessionIds(),
+        mediaAccess,
     });
 
     const started = await server.start();
@@ -1040,6 +1062,55 @@ describe("Mobile auth, authority checks, and principal allowlists", () => {
                 /not accessible from mobile/i,
             );
         }
+    });
+
+    test("MEDIA_URL_CREATE is session-scoped for mobile: eligible SDK sessions mint and the URL loads on the Tailnet host", async () => {
+        h = await createHarness({ servePort: 443 });
+        const { token } = await h.pairDevice("iPhone");
+        const mobile = await h.openMobileWs(token);
+        const local = await h.openLocalWs();
+        const task = await h.store.createTask({
+            projectId: h.projectId,
+            title: "Media",
+            description: "d",
+        });
+        const imagePath = join(h.tempDir, "shot.gif");
+        await writeFile(imagePath, "GIF89a\x01\x00\x01\x00");
+        const resource = { kind: "file", path: imagePath };
+
+        const masterSdk = await local.request<SessionCreateResponse>(MSG.SESSION_CREATE, {
+            master: true,
+            type: "claude",
+            mode: "sdk",
+        });
+        const cliSession = await local.request<SessionCreateResponse>(MSG.SESSION_CREATE, {
+            taskId: task.id,
+            type: "claude",
+            mode: "cli",
+        });
+        for (const sessionId of [masterSdk.sessionId, cliSession.sessionId]) {
+            await expectRejects(
+                mobile.request(MSG.MEDIA_URL_CREATE, { sessionId, resource }),
+                /not accessible from mobile/i,
+            );
+        }
+        await expectRejects(mobile.request(MSG.MEDIA_URL_CREATE, { resource }), /sessionId/);
+
+        const sdk = await local.request<SessionCreateResponse>(MSG.SESSION_CREATE, {
+            taskId: task.id,
+            type: "claude",
+            mode: "sdk",
+        });
+        const minted = await mobile.request<MediaUrlCreateResponse>(MSG.MEDIA_URL_CREATE, {
+            sessionId: sdk.sessionId,
+            resource,
+        });
+        const res = await fetch(`http://127.0.0.1:${h.port}${minted.url}`, {
+            headers: { Host: MAGIC_DNS },
+        });
+        expect(res.status).toBe(200);
+        expect(res.headers.get("cache-control")).toBe("private, no-store");
+        expect(await res.text()).toStartWith("GIF89a");
     });
 
     test("move-during-request regression: moving active SDK session to master rejects in-flight rename/history, stops direct transcript delivery, and hides from SDK_PENDING_REQUESTS_LIST", async () => {

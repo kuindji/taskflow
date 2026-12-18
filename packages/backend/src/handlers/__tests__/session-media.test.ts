@@ -1,0 +1,249 @@
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { mkdir, rm, writeFile } from "fs/promises";
+import { join } from "path";
+import {
+    MSG,
+    type MediaUrlCreateResponse,
+    type SessionCreateResponse,
+    type SessionRef,
+    type Task,
+} from "@taskflow/shared";
+import { TestRouter } from "../../../tests/test-router";
+import { expectRejects } from "../../../tests/expect-rejects";
+import { createSdkSessionHarness, type FakePtyManager } from "../../../tests/fake-sdk";
+import type { TaskStore } from "../../services/task-store";
+import type { createSessionLifecycle } from "../../services/session-lifecycle";
+import type { SdkSessionManager } from "../../services/sdk/sdk-session-manager";
+import type { PtyManager } from "../../services/pty-manager";
+import { createMediaAccess } from "../../services/media/media-access";
+import { createMediaStore } from "../../services/media/media-store";
+import { createPayloadSigner } from "../../services/media/payload-signer";
+import type { ClientContext } from "../../ws/router";
+import { registerSessionHandlers } from "../session";
+
+const MOBILE: ClientContext = { clientId: "m1", principal: "mobile", mobileSessionId: "mob-1" };
+
+/** A PNG header: signature + IHDR with the given size. */
+function png(width: number, height: number): Uint8Array {
+    const bytes = new Uint8Array(33);
+    bytes.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+    const data = new DataView(bytes.buffer);
+    data.setUint32(8, 13);
+    bytes.set([0x49, 0x48, 0x44, 0x52], 12);
+    data.setUint32(16, width);
+    data.setUint32(20, height);
+    return bytes;
+}
+
+describe("MEDIA_URL_CREATE", () => {
+    let tempDir: string;
+    let projectPath: string;
+    let store: TaskStore;
+    let lifecycle: ReturnType<typeof createSessionLifecycle>;
+    let sdkManager: SdkSessionManager;
+    let ptyManager: FakePtyManager;
+    let router: TestRouter;
+    let mobileEnabled: boolean;
+    let task: Task;
+    let imagePath: string;
+
+    beforeEach(async () => {
+        const h = await createSdkSessionHarness("taskflow-session-media-");
+        ({ tempDir, projectPath, store, lifecycle, sdkManager, ptyManager } = h);
+        mobileEnabled = true;
+        const mediaStore = createMediaStore(join(tempDir, "data"), "test");
+        await mediaStore.init();
+        const mediaAccess = createMediaAccess({
+            signer: createPayloadSigner("session-media-test-key"),
+            store: mediaStore,
+            now: () => Date.now(),
+            forbiddenRoots: [join(tempDir, "data")],
+            sessionContext: (sessionId) => lifecycle.getMediaSessionContext(sessionId),
+            mobileAllowed: async (mobileSessionId, sessionId) =>
+                (await lifecycle.isSessionMobileEligible(sessionId)) &&
+                h.activeMobileSessions.has(mobileSessionId) &&
+                mobileEnabled,
+            toolOutputImage: async () => null,
+            attachment: async () => null,
+        });
+        router = new TestRouter();
+        registerSessionHandlers({
+            router,
+            ptyManager: ptyManager as unknown as PtyManager,
+            taskStore: store,
+            sessionLifecycle: lifecycle,
+            sdkSessionManager: sdkManager,
+            mediaAccess,
+        });
+
+        const project = await store.addProject({ name: "proj", path: projectPath });
+        task = await store.createTask({ projectId: project.id, title: "T", description: "" });
+        imagePath = join(tempDir, "shot.png");
+        await writeFile(imagePath, png(4, 3));
+    });
+
+    afterEach(async () => {
+        await sdkManager.stopAllSessions();
+        await rm(tempDir, { recursive: true, force: true });
+    });
+
+    async function createSession(payload: Record<string, unknown>): Promise<string> {
+        const created = (await router.handle(MSG.SESSION_CREATE, payload)) as SessionCreateResponse;
+        return created.sessionId;
+    }
+
+    const liveSdkSession = () => createSession({ taskId: task.id, type: "claude", mode: "sdk" });
+
+    function mint(payload: unknown, ctx?: ClientContext): Promise<MediaUrlCreateResponse> {
+        return router.handle(MSG.MEDIA_URL_CREATE, payload, ctx) as Promise<MediaUrlCreateResponse>;
+    }
+
+    test("local mints for an image file in the temp dir", async () => {
+        const sessionId = await liveSdkSession();
+        const result = await mint({ sessionId, resource: { kind: "file", path: imagePath } });
+        expect(result.url).toStartWith("/api/media/");
+        expect(result.url).toEndWith("/shot.png");
+        expect(result.width).toBe(4);
+        expect(result.height).toBe(3);
+        expect(Date.parse(result.expiresAt)).toBeGreaterThan(Date.now());
+    });
+
+    test("a relative path resolves against the workspace of a live session", async () => {
+        const sessionId = await liveSdkSession();
+        await writeFile(join(projectPath, "rel.png"), png(2, 2));
+        const result = await mint({ sessionId, resource: { kind: "file", path: "rel.png" } });
+        expect(result.url).toEndWith("/rel.png");
+    });
+
+    test("a saved (not live) session mints against its SessionRef cwd; moved to master it does not", async () => {
+        const cwd = join(tempDir, "saved-cwd");
+        await mkdir(cwd);
+        await writeFile(join(cwd, "saved.png"), png(2, 2));
+        const ref: SessionRef = {
+            id: "saved-1",
+            type: "claude",
+            label: "Saved",
+            createdAt: new Date().toISOString(),
+            mode: "sdk",
+            state: "interrupted",
+            cwd,
+        };
+        await store.updateTask(task.id, { sessions: [ref] });
+        const result = await mint({
+            sessionId: "saved-1",
+            resource: { kind: "file", path: "saved.png" },
+        });
+        expect(result.url).toEndWith("/saved.png");
+
+        await store.updateTask(task.id, { sessions: [] });
+        await store.addMasterSession(ref);
+        await expectRejects(
+            mint({ sessionId: "saved-1", resource: { kind: "file", path: imagePath } }),
+            "Media not-found",
+        );
+    });
+
+    test("a master session and a closing session cannot mint", async () => {
+        const masterId = await createSession({ master: true, type: "claude", mode: "sdk" });
+        await expectRejects(
+            mint({ sessionId: masterId, resource: { kind: "file", path: imagePath } }),
+            "Media not-found",
+        );
+        const sessionId = await liveSdkSession();
+        sdkManager.markClosing(sessionId);
+        await expectRejects(
+            mint({ sessionId, resource: { kind: "file", path: imagePath } }),
+            "Media not-found",
+        );
+        sdkManager.clearClosing(sessionId);
+    });
+
+    test("mobile mints for an eligible session", async () => {
+        const sessionId = await liveSdkSession();
+        const result = await mint(
+            { sessionId, resource: { kind: "file", path: imagePath } },
+            MOBILE,
+        );
+        expect(result.url).toStartWith("/api/media/");
+    });
+
+    test("mobile is refused for an ineligible session, a revoked pairing and Mobile Access off", async () => {
+        const cliId = await createSession({ taskId: task.id, type: "claude", mode: "cli" });
+        await expectRejects(
+            mint({ sessionId: cliId, resource: { kind: "file", path: imagePath } }, MOBILE),
+            "Media forbidden",
+        );
+        const sessionId = await liveSdkSession();
+        await expectRejects(
+            mint(
+                { sessionId, resource: { kind: "file", path: imagePath } },
+                { ...MOBILE, mobileSessionId: "revoked" },
+            ),
+            "Media forbidden",
+        );
+        mobileEnabled = false;
+        await expectRejects(
+            mint({ sessionId, resource: { kind: "file", path: imagePath } }, MOBILE),
+            "Media forbidden",
+        );
+    });
+
+    test("an sdk-agent principal and a mobile principal without a pairing are refused", async () => {
+        const sessionId = await liveSdkSession();
+        const payload = { sessionId, resource: { kind: "file", path: imagePath } };
+        // WS connections never carry `sdk-agent`; the handler still refuses it.
+        const agent = { clientId: "a1", principal: "sdk-agent" } as unknown as ClientContext;
+        await expectRejects(mint(payload, agent), /not permitted/);
+        await expectRejects(
+            mint(payload, { clientId: "m2", principal: "mobile" }),
+            /not permitted/,
+        );
+    });
+
+    test("an unknown session is an error", async () => {
+        await expectRejects(
+            mint({ sessionId: "nope", resource: { kind: "file", path: imagePath } }),
+            "Media not-found",
+        );
+    });
+
+    test("tool-output and attachment resolve to not-found until their stores exist", async () => {
+        const sessionId = await liveSdkSession();
+        await expectRejects(
+            mint({ sessionId, resource: { kind: "tool-output", itemId: "i1", index: 0 } }),
+            "Media not-found",
+        );
+        await expectRejects(
+            mint({ sessionId, resource: { kind: "attachment", attachmentId: "a1" } }),
+            "Media not-found",
+        );
+    });
+
+    test("malformed payloads are refused before any lookup", async () => {
+        const sessionId = await liveSdkSession();
+        const file = { kind: "file", path: imagePath };
+        const bad: unknown[] = [
+            null,
+            "x",
+            { resource: file },
+            { sessionId: 1, resource: file },
+            { sessionId: "", resource: file },
+            { sessionId },
+            { sessionId, resource: null },
+            { sessionId, resource: { kind: "folder", path: imagePath } },
+            { sessionId, resource: { kind: "file" } },
+            { sessionId, resource: { kind: "file", path: 1 } },
+            { sessionId, resource: { kind: "tool-output", itemId: "i", index: -1 } },
+            { sessionId, resource: { kind: "tool-output", itemId: "i", index: 1.5 } },
+            { sessionId, resource: { kind: "tool-output", itemId: "i", index: "0" } },
+            { sessionId, resource: { kind: "tool-output", index: 0 } },
+            { sessionId, resource: { kind: "attachment" } },
+            { sessionId, resource: file, download: "yes" },
+        ];
+        for (const payload of bad) {
+            await expectRejects(mint(payload), /Invalid media request/);
+        }
+        const ok = await mint({ sessionId, resource: file, download: true });
+        expect(ok.url).toEndWith("/shot.png");
+    });
+});

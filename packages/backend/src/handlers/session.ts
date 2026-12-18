@@ -1,5 +1,7 @@
 import { isSessionMode, MSG } from "@taskflow/shared";
 import type {
+    MediaUrlCreatePayload,
+    SdkMediaResource,
     SdkSessionHistoryPagePayload,
     SdkSessionInterruptPayload,
     SdkSessionVisitPayload,
@@ -21,7 +23,7 @@ import type {
     SessionSnapshotPayload,
     TerminalResizePayload,
 } from "@taskflow/shared";
-import type { Router } from "../ws/router";
+import type { ClientContext, Router } from "../ws/router";
 import type { PtyManager } from "../services/pty-manager";
 import type { TaskStore } from "../services/task-store";
 import type { createSessionLifecycle } from "../services/session-lifecycle";
@@ -29,6 +31,7 @@ import type { SdkSessionManager } from "../services/sdk/sdk-session-manager";
 import { filterMasterSessions } from "../services/instance-filter";
 import { assertLaunchKey, createLaunchDedupe, launchScope } from "../services/launch-dedupe";
 import { config } from "../config";
+import type { MediaAccess, MintPrincipal } from "../services/media/media-access";
 
 interface SessionHandlerDeps {
     router: Router;
@@ -36,14 +39,60 @@ interface SessionHandlerDeps {
     taskStore: TaskStore;
     sessionLifecycle: ReturnType<typeof createSessionLifecycle>;
     sdkSessionManager?: SdkSessionManager;
+    mediaAccess?: MediaAccess;
 }
 
 function isValidSessionMode(mode: unknown): mode is SessionMode | undefined {
     return mode === undefined || isSessionMode(mode);
 }
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+    return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function parseMediaResource(value: unknown): SdkMediaResource | null {
+    if (!isRecord(value)) return null;
+    switch (value.kind) {
+        case "file":
+            return typeof value.path === "string" ? { kind: "file", path: value.path } : null;
+        case "tool-output": {
+            const { itemId, index } = value;
+            if (typeof itemId !== "string" || typeof index !== "number") return null;
+            if (!Number.isSafeInteger(index) || index < 0) return null;
+            return { kind: "tool-output", itemId, index };
+        }
+        case "attachment":
+            return typeof value.attachmentId === "string"
+                ? { kind: "attachment", attachmentId: value.attachmentId }
+                : null;
+        default:
+            return null;
+    }
+}
+
+function parseMediaUrlCreate(payload: unknown): MediaUrlCreatePayload {
+    const invalid = new Error("Invalid media request");
+    if (!isRecord(payload)) throw invalid;
+    const { sessionId, download } = payload;
+    if (typeof sessionId !== "string" || sessionId.length === 0) throw invalid;
+    if (download !== undefined && typeof download !== "boolean") throw invalid;
+    const resource = parseMediaResource(payload.resource);
+    if (!resource) throw invalid;
+    return { sessionId, resource, ...(download !== undefined ? { download } : {}) };
+}
+
+/** Local desktop clients mint for any session, mobile only through its pairing; nobody else. */
+function mintPrincipalOf(ctx: ClientContext): MintPrincipal {
+    if (ctx.principal === undefined || ctx.principal === "local") return { kind: "local" };
+    if (ctx.principal === "mobile" && ctx.mobileSessionId) {
+        return { kind: "mobile", mobileSessionId: ctx.mobileSessionId };
+    }
+    throw new Error("Media URLs are not permitted for this client");
+}
+
 export function registerSessionHandlers(deps: SessionHandlerDeps): void {
-    const { router, ptyManager, taskStore, sessionLifecycle, sdkSessionManager } = deps;
+    const { router, ptyManager, taskStore, sessionLifecycle, sdkSessionManager, mediaAccess } =
+        deps;
     const sessionLaunches = createLaunchDedupe<{ sessionId: string; mode: SessionMode }>({
         ttlMs: 10 * 60_000,
         maxEntries: 200,
@@ -304,6 +353,15 @@ export function registerSessionHandlers(deps: SessionHandlerDeps): void {
         const { sessionId, itemId, field, offset, limit } = payload as SdkSessionItemDetailPayload;
         return requireSdkManager().getItemDetail(sessionId, itemId, field, offset, limit, ctx);
     });
+
+    if (mediaAccess) {
+        // `MediaError` reaches the client as `Media <code>` (not-found | forbidden | not-media).
+        router.register(MSG.MEDIA_URL_CREATE, async (payload, ctx) => {
+            const principal = mintPrincipalOf(ctx);
+            const { sessionId, resource, download } = parseMediaUrlCreate(payload);
+            return mediaAccess.mint(principal, sessionId, resource, { download });
+        });
+    }
 
     router.register(MSG.SDK_PENDING_REQUESTS_LIST, async (_payload, ctx) => {
         const sdkManager = requireSdkManager();

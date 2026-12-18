@@ -32,7 +32,7 @@ export class MediaError extends Error {
     }
 }
 
-type MintPrincipal = { kind: "local" } | { kind: "mobile"; mobileSessionId: string };
+export type MintPrincipal = { kind: "local" } | { kind: "mobile"; mobileSessionId: string };
 
 export interface MediaAccessDeps {
     signer: PayloadSigner;

@@ -48,6 +48,7 @@ describe("system handlers", () => {
                 current: MOBILE_PROTOCOL_VERSION,
                 minSupported: MOBILE_PROTOCOL_MIN_SUPPORTED,
             },
+            media: { version: 1, attachments: false },
         });
     });
 });

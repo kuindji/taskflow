@@ -37,6 +37,8 @@ export function registerSystemHandlers(deps: SystemHandlerDeps): void {
             backendUid,
             os,
             mobileProtocol,
+            // Section 4.2 turns `attachments` on once uploads and prompt dispatch exist.
+            media: { version: 1, attachments: false },
         };
     });
 }

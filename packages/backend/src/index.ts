@@ -10,7 +10,7 @@ import {
 import type { NetworkSettings, SystemClientsEvent } from "@taskflow/shared";
 import { createAdvertiser } from "@taskflow/shared/discovery";
 import appPackage from "../../../electron/package.json";
-import { ensureDirectories, config } from "./config";
+import { ensureDirectories, config, readOrCreateMediaSigningKey } from "./config";
 import { Router } from "./ws/router";
 import { createServer } from "./ws/server";
 import { cdpKey, parseUiOrigins } from "./ws/auth";
@@ -21,6 +21,8 @@ import { TailscaleServeService } from "./services/tailscale-serve";
 import { registerMobileHandlers } from "./handlers/mobile";
 import { TaskStore } from "./services/task-store";
 import { createMediaStore } from "./services/media/media-store";
+import { createMediaAccess } from "./services/media/media-access";
+import { createPayloadSigner } from "./services/media/payload-signer";
 import { PtyManager } from "./services/pty-manager";
 import { GitService } from "./services/git-service";
 import { FileWatcher } from "./services/file-watcher";
@@ -381,6 +383,26 @@ async function main() {
             sdkSessionManager.releaseClient(clientId);
         });
 
+        // One instance mints (MEDIA_URL_CREATE) and redeems (/api/media).
+        const mediaAccess = createMediaAccess({
+            signer: createPayloadSigner(
+                readOrCreateMediaSigningKey(config.baseDir, config.instanceId),
+            ),
+            store: mediaStore,
+            now: () => Date.now(),
+            // config.baseDir is the config dir; the data dir moves independently of it.
+            forbiddenRoots: [config.baseDir, config.dataDir, mediaStore.root, "/dev", "/proc"],
+            sessionContext: (sessionId) => sessionLifecycle.getMediaSessionContext(sessionId),
+            // The async eligibility lookup first, then pairing and Mobile Access with no await after.
+            mobileAllowed: async (mobileSessionId, sessionId) =>
+                (await sessionLifecycle.isSessionMobileEligible(sessionId)) &&
+                mobileAuth.isSessionActive(mobileSessionId) &&
+                isMobileEnabled(),
+            // Section 3 fills the tool-image index, Section 4 the attachment index.
+            toolOutputImage: async () => null,
+            attachment: async () => null,
+        });
+
         const connectivityService = new ConnectivityService();
         // Awaited only before the scheduler starts, after the handshake.
         const connectivityReady = connectivityService.init();
@@ -589,6 +611,7 @@ async function main() {
             taskStore: store,
             sessionLifecycle,
             sdkSessionManager,
+            mediaAccess,
         });
         registerFileHandlers({
             router,
@@ -737,6 +760,7 @@ async function main() {
             isShutdownSignaling: () => sessionLifecycle.isShutdownSignaling() || simTeardownActive,
             mobileAuth,
             connectedMobileSessionIds: () => server.connectedMobileSessionIds(),
+            mediaAccess,
         });
 
         registerSystemHandlers({
