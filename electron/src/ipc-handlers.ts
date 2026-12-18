@@ -7,6 +7,7 @@ import { join } from "path";
 import type { TunnelFailure } from "@taskflow/shared";
 import { downloadArtifact, isArtifactUrl } from "./artifact-download";
 import { createLastPathTracker } from "./dialog-last-path";
+import { downloadMediaUrl } from "./media-download";
 import { LOCAL_BACKEND_ID, listAttachedBackends } from "./attached-backends";
 import type { BackendRegistry, TunnelManager } from "@taskflow/shared/remote";
 import { backendOrigin } from "./backend-url";
@@ -34,6 +35,13 @@ interface IpcHandlersDeps {
 }
 
 function registerIpcHandlers(deps: IpcHandlersDeps): void {
+    const attachedBackends = () =>
+        listAttachedBackends(
+            deps.getBackendPort(),
+            deps.getBackendToken(),
+            deps.registry.attached(),
+        );
+
     ipcMain.handle("get-backend-port", () => deps.getBackendPort());
     ipcMain.handle("take-pending-notification-click", () => deps.takePendingNotificationClick());
 
@@ -71,13 +79,7 @@ function registerIpcHandlers(deps: IpcHandlersDeps): void {
         ): Promise<{ success: boolean; error?: string }> => {
             // A file artifact lives on the machine that ran the flow, so its bytes come
             // from that backend's raw-artifact route; only attached origins are fetched.
-            const attached = () =>
-                listAttachedBackends(
-                    deps.getBackendPort(),
-                    deps.getBackendToken(),
-                    deps.registry.attached(),
-                );
-            if (typeof opts.url === "string" && !isArtifactUrl(opts.url, attached())) {
+            if (typeof opts.url === "string" && !isArtifactUrl(opts.url, attachedBackends())) {
                 return { success: false, error: "Invalid artifact URL" };
             }
             const defaultPath = opts.defaultName
@@ -91,7 +93,12 @@ function registerIpcHandlers(deps: IpcHandlersDeps): void {
             if (result.canceled || !result.filePath) return { success: false };
             try {
                 if (typeof opts.url === "string") {
-                    await downloadArtifact(opts.url, attached, result.filePath, deps.backendFetch);
+                    await downloadArtifact(
+                        opts.url,
+                        attachedBackends,
+                        result.filePath,
+                        deps.backendFetch,
+                    );
                 } else if (typeof opts.text === "string") {
                     await writeFile(result.filePath, opts.text, "utf-8");
                 } else {
@@ -108,6 +115,12 @@ function registerIpcHandlers(deps: IpcHandlersDeps): void {
                 return { success: false, error: message };
             }
         },
+    );
+
+    // A chat image or video saved from the chat: the backend serves it as an attachment, so
+    // Chromium streams it to disk (asking where) instead of the renderer holding the bytes.
+    ipcMain.handle("download-media-url", (event, url: unknown) =>
+        downloadMediaUrl(url, attachedBackends(), event.sender),
     );
 
     ipcMain.handle(

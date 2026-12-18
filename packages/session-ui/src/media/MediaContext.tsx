@@ -1,6 +1,11 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import type { SdkSessionMedia, SdkTransport } from "../types";
-import { SessionMediaContext, type MediaViewerOptions, type SessionMedia } from "./media-context";
+import {
+    SessionMediaContext,
+    type MediaHostCallbacks,
+    type MediaViewerOptions,
+    type SessionMedia,
+} from "./media-context";
 import type { MediaItem } from "./media-items";
 import { createMediaUrlCache, type MediaUrlCache } from "./media-url-cache";
 import { MediaLightbox } from "./MediaLightbox";
@@ -61,6 +66,8 @@ interface SdkMediaProviderProps {
     media: SdkSessionMedia | undefined;
     /** Overrides the built-in lightbox (tests, hosts with their own viewer). */
     openViewer?: SessionMedia["openViewer"];
+    /** Open in editor and Save in the media actions; each is hidden when absent. */
+    host?: MediaHostCallbacks;
     children: ReactNode;
 }
 
@@ -74,6 +81,7 @@ export function SdkMediaProvider({
     transport,
     media,
     openViewer: openViewerOverride,
+    host,
     children,
 }: SdkMediaProviderProps) {
     const origin = media?.origin ?? "";
@@ -114,9 +122,17 @@ export function SdkMediaProvider({
     const closeLightbox = useCallback(() => setViewer(null), []);
     const openViewer = openViewerOverride ?? openLightbox;
 
+    const onOpenFile = host?.onOpenFile;
+    const onDownloadMedia = host?.onDownloadMedia;
     const value = useMemo<SessionMedia>(
-        () => ({ sessionId, cache, attachmentsSupported, openViewer }),
-        [cache, sessionId, attachmentsSupported, openViewer],
+        () => ({
+            sessionId,
+            cache,
+            attachmentsSupported,
+            openViewer,
+            host: { onOpenFile, onDownloadMedia },
+        }),
+        [cache, sessionId, attachmentsSupported, openViewer, onOpenFile, onDownloadMedia],
     );
     return (
         <SessionMediaContext.Provider value={value}>

@@ -22,6 +22,7 @@ import { useProjectStore } from "@/stores/project-store";
 import { useTaskStore } from "@/stores/task-store";
 import { useUIStore } from "@/stores/ui-store";
 import { useSettingsStore } from "@/stores/settings-store";
+import { useBackendStore } from "@/stores/backend-store";
 import { settingsWith } from "@/lib/test-settings";
 import { SessionBadge } from "@/components/sidebar/SessionBadge";
 import { terminalCache, type CachedTerminal } from "@/components/panes/terminal/terminal-lifecycle";
@@ -30,6 +31,7 @@ import { TabContent } from "./TabContent";
 import { TabItem } from "./TabItem";
 
 const BACKEND = "sdk-ui";
+const OTHER_BACKEND = "sdk-ui-primary";
 const WORKSPACE = "project:p1";
 
 let root: Root | null = null;
@@ -47,6 +49,8 @@ afterEach(() => {
     container = null;
     closeConnection(BACKEND, "detach");
     resetBackend(BACKEND);
+    closeConnection(OTHER_BACKEND, "detach");
+    resetBackend(OTHER_BACKEND);
     servers.splice(0).forEach((server) => server.stop());
     useSessionStore.setState({
         tabsByWorkspace: {},
@@ -332,6 +336,98 @@ describe("SdkSessionPane", () => {
             repoPath: "/repo/p1",
             filePath: "p1/src/a.ts",
         });
+    });
+
+    test("saving an image downloads it from the pane's own backend while another is primary", async () => {
+        const mints: unknown[] = [];
+        const { server } = await attach((type, payload) => {
+            if (type === MSG.SDK_SESSION_SUBSCRIBE) {
+                return {
+                    kind: "snapshot",
+                    snapshot: snapshot({
+                        items: [
+                            {
+                                id: "a-1",
+                                turnId: "turn-1",
+                                createdAt: "2026-12-16T00:00:02.000Z",
+                                kind: "assistant_message",
+                                text: "Here: ![shot](/repo/p1/shot.png)",
+                                streaming: false,
+                            },
+                        ],
+                    }),
+                } satisfies SdkSessionSubscribeResponse;
+            }
+            if (type === MSG.MEDIA_URL_CREATE) {
+                mints.push(payload);
+                return {
+                    url: `/api/media/tok${mints.length}/shot.png`,
+                    expiresAt: new Date(Date.now() + 3_600_000).toISOString(),
+                };
+            }
+            return {};
+        });
+        // The pane's backend is reached through its own (tunnel) origin; another one is primary.
+        useBackendStore.setState((state) => ({
+            mediaById: {
+                ...state.mediaById,
+                [BACKEND]: {
+                    origin: server.origin,
+                    readSupported: true,
+                    attachmentsSupported: false,
+                },
+            },
+        }));
+        const primary = startTestServer(OTHER_BACKEND, (type) => {
+            if (type === MSG.SYSTEM_INFO) return { editors: [] };
+            if (type === MSG.MASTER_SESSIONS_LIST) return { sessions: [] };
+            if (type === MSG.TASK_LIST) return { tasks: [] };
+            if (type === MSG.PROJECT_LIST) return { projects: [] };
+            return {};
+        });
+        servers.push(primary);
+        await openConnection(OTHER_BACKEND, primary.origin);
+        setPrimary(OTHER_BACKEND);
+        const el = showTabs([sdkTab], sdkTab.id);
+        await settle();
+        await settle();
+
+        const img = el.querySelector("img");
+        if (!img) throw new Error("no chat image");
+        await act(async () => {
+            img.dispatchEvent(
+                new MouseEvent("contextmenu", {
+                    bubbles: true,
+                    cancelable: true,
+                    clientX: 4,
+                    clientY: 4,
+                }),
+            );
+        });
+        await settle();
+        const save = document.querySelector<HTMLElement>('[data-media-action="save"]');
+        if (!save) throw new Error("no Save image");
+
+        const downloads: string[] = [];
+        const bridge = {
+            downloadMediaUrl: (url: string) => (downloads.push(url), Promise.resolve(true)),
+        };
+        Object.assign(window, { taskflow: bridge });
+        try {
+            await act(async () => {
+                save.click();
+                await Bun.sleep(30);
+            });
+        } finally {
+            Reflect.deleteProperty(window, "taskflow");
+        }
+        expect(mints.at(-1)).toEqual({
+            sessionId: "sdk-1",
+            resource: { kind: "file", path: "/repo/p1/shot.png" },
+            download: true,
+        });
+        expect(downloads).toEqual([`${server.origin}/api/media/tok${mints.length}/shot.png`]);
+        expect(server.origin).not.toBe(primary.origin);
     });
 
     test("Open diff against stale status refreshes it before giving up", async () => {

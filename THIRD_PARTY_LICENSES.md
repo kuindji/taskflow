@@ -51,6 +51,8 @@ The mobile app shows the t3code and JetBrains Mono entries below, plus the licen
   - `packages/session-ui/src/media/work-group-media.ts` (adapted from `apps/web/src/components/chat/MessagesTimeline.logic.ts`)
   - `packages/session-ui/src/media/ZoomableImage.tsx` and `zoom-math.ts` (adapted from `apps/web/src/components/chat/ZoomableImage.tsx`)
   - `packages/session-ui/src/media/MediaLightbox.tsx` (adapted from `apps/web/src/components/chat/ExpandedImageDialog.tsx`)
+  - `packages/session-ui/src/media/MediaActions.tsx` (adapted from `apps/web/src/components/media/MediaActions.tsx`)
+  - `packages/session-ui/src/media/media-download.ts` (adapted from `apps/web/src/components/media/mediaContent.ts`)
   - `packages/session-ui/src/components/SdkTimeline.tsx` (the user-message image collage, from `apps/web/src/components/chat/TimelineUserMessageRow.tsx`)
   - `packages/backend/src/services/sdk/codex-driver.ts` (the image data-URL pattern, from `apps/server/src/orchestration-v2/Adapters/CodexAdapter.ts`)
 

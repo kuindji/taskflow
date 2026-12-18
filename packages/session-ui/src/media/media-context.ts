@@ -7,6 +7,7 @@ import {
     useSyncExternalStore,
 } from "react";
 import { mediaResourceKey, type SdkMediaResource } from "@taskflow/shared";
+import type { SdkSessionHostCallbacks } from "../types";
 import type { MediaItem } from "./media-items";
 import type { MediaUrlCache, MediaUrlState } from "./media-url-cache";
 
@@ -21,7 +22,11 @@ export interface SessionMedia {
      * appended to that item's URL when it is a video or audio.
      */
     openViewer(items: MediaItem[], index: number, opts?: MediaViewerOptions): void;
+    /** The host's callbacks the media actions use; absent ones hide their actions. */
+    host: MediaHostCallbacks;
 }
+
+export type MediaHostCallbacks = Pick<SdkSessionHostCallbacks, "onOpenFile" | "onDownloadMedia">;
 
 export interface MediaViewerOptions {
     fragment?: string;

@@ -90,8 +90,17 @@ function SdkSessionPane({
                 if (resolved) focusChangesFile(base, resolved);
                 openSingletonTab(base, "changes", "Changes");
             },
+            onDownloadMedia(url) {
+                // Minted against this pane's backend (an SSH machine's tunnel too), whichever
+                // backend is primary.
+                if (!media || !url.startsWith(`${media.origin.replace(/\/+$/, "")}/api/media/`))
+                    return;
+                if (window.taskflow) void window.taskflow.downloadMediaUrl(url);
+                // Served as an attachment: the page stays, the browser downloads.
+                else window.location.assign(url);
+            },
         };
-    }, [backendId, cwd, workspaceKey]);
+    }, [backendId, cwd, workspaceKey, media]);
 
     const interrupted = tab.sessionState === "interrupted" || tab.sessionState === "resuming";
     const conversationShowing = useSdkSessionStore(

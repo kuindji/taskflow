@@ -328,7 +328,11 @@ export const SdkSessionView = memo(function SdkSessionView({
     }
 
     return (
-        <SdkMediaProvider sessionId={sessionId} transport={transport} media={media}>
+        <SdkMediaProvider
+            sessionId={sessionId}
+            transport={transport}
+            media={media}
+            host={callbacks}>
             <div
                 className={cn(
                     "bg-background flex h-full min-h-0 min-w-0 flex-1 flex-col",

@@ -4,6 +4,7 @@ import { flushSync } from "react-dom";
 import { Dialog } from "radix-ui";
 import { cn } from "../utils/cn";
 import { MediaUnavailable } from "./ChatImage";
+import { MediaActions } from "./MediaActions";
 import { useSessionMedia } from "./media-context";
 import type { MediaItem } from "./media-items";
 import { ZoomableImage, type ZoomableImageHandle } from "./ZoomableImage";
@@ -247,7 +248,13 @@ export function MediaLightbox({
                                 <Icon path="M18 6 6 18M6 6l12 12" />
                             </button>
                         </div>
-                        {content}
+                        {shownUrl === null ? (
+                            content
+                        ) : (
+                            <MediaActions item={item}>
+                                <div className="contents">{content}</div>
+                            </MediaActions>
+                        )}
                     </div>
                     {count > 1 ? (
                         <NavButton side="right" label="Next media" onClick={() => navigate(1)} />

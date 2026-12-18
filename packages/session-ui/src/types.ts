@@ -26,6 +26,11 @@ export interface SdkSessionMedia {
 export interface SdkSessionHostCallbacks {
     onOpenFile?: (path: string, line?: number) => void;
     onOpenDiff?: (path: string) => void;
+    /**
+     * Downloads a minted media URL (absolute, on this chat's backend, served as an attachment)
+     * as a streaming download, never through a renderer blob.
+     */
+    onDownloadMedia?: (url: string) => void;
 }
 
 export interface SdkSessionMeta {

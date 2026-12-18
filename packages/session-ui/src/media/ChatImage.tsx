@@ -2,6 +2,7 @@
 import type { CSSProperties, KeyboardEvent, MouseEvent } from "react";
 import { cn } from "../utils/cn";
 import { fitImageBox } from "./lone-image-frame";
+import { MediaActions } from "./MediaActions";
 import { useMediaItemUrl } from "./media-item-url";
 import { galleryAt, type MediaItem } from "./media-items";
 import { useSessionMedia } from "./media-context";
@@ -142,7 +143,7 @@ export function ChatImage({
         sizeStyle = { width: box.width, aspectRatio: `${box.width} / ${box.height}` };
     }
 
-    return (
+    const img = (
         <img
             {...interactiveProps}
             src={state.url}
@@ -168,4 +169,6 @@ export function ChatImage({
             )}
         />
     );
+    // Inside a link the link's own menu stays.
+    return interactive ? <MediaActions item={item}>{img}</MediaActions> : img;
 }

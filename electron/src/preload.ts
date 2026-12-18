@@ -244,6 +244,8 @@ contextBridge.exposeInMainWorld("taskflow", {
     getPathForFile: (file: File) => webUtils.getPathForFile(file),
     saveArtifact: (opts: { url?: string; text?: string; defaultName?: string }) =>
         ipcRenderer.invoke("save-artifact", opts) as Promise<{ success: boolean; error?: string }>,
+    downloadMediaUrl: (url: string) =>
+        ipcRenderer.invoke("download-media-url", url) as Promise<boolean>,
     onNotificationClicked: (callback: (payload: NotificationClickPayload) => void) => {
         const listener = (_event: Electron.IpcRendererEvent, payload: NotificationClickPayload) =>
             callback(payload);

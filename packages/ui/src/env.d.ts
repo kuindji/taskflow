@@ -75,6 +75,11 @@ interface TaskflowBridge {
         text?: string;
         defaultName?: string;
     }): Promise<{ success: boolean; error?: string }>;
+    /**
+     * Streams a minted chat media URL (`<attached backend origin>/api/media/<token>/<name>`) to a
+     * download; false when main refuses the URL.
+     */
+    downloadMediaUrl(url: string): Promise<boolean>;
     onNotificationClicked(
         callback: (payload: {
             id: string;
