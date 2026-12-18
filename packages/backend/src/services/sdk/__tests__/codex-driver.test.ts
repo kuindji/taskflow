@@ -3686,3 +3686,263 @@ describe("CodexAppServerDriver tool-output images", () => {
         await handle.close();
     });
 });
+
+describe("CodexAppServerDriver generated images", () => {
+    // `ImageGenerationThreadItem` from `codex app-server generate-json-schema` (codex-cli 0.179.0),
+    // trimmed to the fields the driver reads; fixtures below are validated against it.
+    const IMAGE_GENERATION_ITEM_SCHEMA: JsonSchema = {
+        type: "object",
+        required: ["id", "status", "type"],
+        properties: {
+            type: { enum: ["imageGeneration"] },
+            id: { type: "string" },
+            status: { type: "string" },
+            revisedPrompt: { type: ["string", "null"] },
+            failure: {
+                anyOf: [
+                    {
+                        type: "object",
+                        required: ["type", "limitId"],
+                        properties: {
+                            type: { enum: ["usageLimitExceeded"] },
+                            limitId: { type: "string" },
+                            resetsAt: { type: ["integer", "null"] },
+                        },
+                    },
+                    { type: "null" },
+                ],
+            },
+            savedPath: { anyOf: [{ type: "string" }, { type: "null" }] },
+            generationId: { type: ["string", "null"] },
+            result: { type: "string" },
+        },
+    };
+
+    function imageItem(
+        id: string,
+        savedPath: string | null,
+        overrides: Record<string, unknown> = {},
+    ): Record<string, unknown> {
+        const item = {
+            type: "imageGeneration",
+            id,
+            status: "completed",
+            revisedPrompt: "a red fox",
+            failure: null,
+            savedPath,
+            generationId: `gen-${id}`,
+            result: "",
+            ...overrides,
+        };
+        assertValidSchema(item, IMAGE_GENERATION_ITEM_SCHEMA, `imageGeneration ${id}`);
+        return item;
+    }
+
+    async function startTurn(): Promise<{
+        cb: ReturnType<typeof makeCallbacks>;
+        handle: Awaited<ReturnType<CodexAppServerDriver["start"]>>;
+        image: (item: Record<string, unknown>) => void;
+        answer: (id: string, text: string, phase?: string) => void;
+        completeTurn: () => void;
+    }> {
+        const rpcFactory = createFakeRpcFactory((method) => {
+            if (method === "initialize") return {};
+            if (method === "thread/start") return { thread: { id: "thr-gen" } };
+            if (method === "turn/start") {
+                return { turn: { id: "turn-gen-1", status: "inProgress", items: [] } };
+            }
+            return {};
+        });
+        const driver = new CodexAppServerDriver({
+            createRpcClient: rpcFactory.createRpcClient,
+            resolveExecutable: () => "/usr/local/bin/codex",
+            buildPath: () => "/usr/local/bin",
+        });
+        const cb = makeCallbacks();
+        const handle = await driver.start(makeStartCtx(), cb.callbacks);
+        await handle.sendPrompt("Draw a fox");
+        const h = rpcFactory.getHarness();
+        return {
+            cb,
+            handle,
+            image(item) {
+                h.emitNotification("item/started", {
+                    threadId: "thr-gen",
+                    turnId: "turn-gen-1",
+                    item: { ...item, status: "inProgress", savedPath: null },
+                });
+                h.emitNotification("item/completed", {
+                    threadId: "thr-gen",
+                    turnId: "turn-gen-1",
+                    item,
+                });
+            },
+            answer(id, text, phase = "final_answer") {
+                h.emitNotification("item/completed", {
+                    threadId: "thr-gen",
+                    turnId: "turn-gen-1",
+                    item: { type: "agentMessage", id, text, phase },
+                });
+            },
+            completeTurn() {
+                h.emitNotification("turn/completed", {
+                    threadId: "thr-gen",
+                    turn: { id: "turn-gen-1", status: "completed", items: [] },
+                });
+            },
+        };
+    }
+
+    function assistantUpserts(events: SdkStreamEvent[]): SdkTurnItem[] {
+        const items: SdkTurnItem[] = [];
+        for (const event of events) {
+            if (event.type === "item.upsert" && event.item.kind === "assistant_message") {
+                items.push(event.item);
+            }
+        }
+        return items;
+    }
+
+    function indexOfTurnCompleted(events: SdkStreamEvent[]): number {
+        return events.findIndex((e) => e.type === "turn.completed" && e.turnId === "turn-gen-1");
+    }
+
+    test("an image before the answer rides on the completed answer; text untouched", async () => {
+        const t = await startTurn();
+        t.image(imageItem("ig-1", "/Users/me/.codex/generated_images/fox.png"));
+        expect(assistantUpserts(t.cb.events)).toEqual([]);
+        t.answer("msg-1", "Here is your fox.");
+        t.completeTurn();
+
+        const upserts = assistantUpserts(t.cb.events);
+        expect(upserts.length).toBe(1);
+        expect(upserts[0]).toMatchObject({
+            id: "msg-1",
+            text: "Here is your fox.",
+            streaming: false,
+            generatedImages: [{ path: "/Users/me/.codex/generated_images/fox.png" }],
+        });
+        await t.handle.close();
+    });
+
+    test("an image after the answer re-emits that same answer; a duplicate path adds nothing", async () => {
+        const t = await startTurn();
+        t.answer("msg-1", "Drawing it now.");
+        t.image(imageItem("ig-1", "/tmp/fox.png"));
+        t.image(imageItem("ig-2", "/tmp/fox.png"));
+        t.image(imageItem("ig-3", "/tmp/fox-2.png"));
+
+        const upserts = assistantUpserts(t.cb.events);
+        expect(upserts.map((item) => item.id)).toEqual(["msg-1", "msg-1", "msg-1"]);
+        expect("generatedImages" in upserts[0]).toBe(false);
+        expect(upserts[1]).toMatchObject({ generatedImages: [{ path: "/tmp/fox.png" }] });
+        expect(upserts[2]).toMatchObject({
+            text: "Drawing it now.",
+            generatedImages: [{ path: "/tmp/fox.png" }, { path: "/tmp/fox-2.png" }],
+        });
+        await t.handle.close();
+    });
+
+    test("a failed generation adds nothing", async () => {
+        const t = await startTurn();
+        t.image(
+            imageItem("ig-limit", null, {
+                status: "failed",
+                failure: { type: "usageLimitExceeded", limitId: "images", resetsAt: null },
+            }),
+        );
+        t.image(imageItem("ig-nopath", null));
+        t.image(imageItem("ig-failed-with-path", "/tmp/x.png", { status: "failed" }));
+        t.answer("msg-1", "Sorry, that failed.");
+        t.completeTurn();
+
+        const upserts = assistantUpserts(t.cb.events);
+        expect(upserts.length).toBe(1);
+        expect("generatedImages" in upserts[0]).toBe(false);
+        await t.handle.close();
+    });
+
+    test("images with no answer settle as one standalone item before turn.completed", async () => {
+        const t = await startTurn();
+        t.image(imageItem("ig-1", "/tmp/a.png"));
+        t.image(imageItem("ig-2", "/tmp/b.png"));
+        t.answer("msg-c", "Generating...", "commentary");
+        expect(assistantUpserts(t.cb.events).length).toBe(1);
+        t.completeTurn();
+
+        const upserts = assistantUpserts(t.cb.events);
+        const standalone = upserts.find((item) => item.id === "turn-gen-1:generated-images");
+        expect(standalone).toMatchObject({
+            turnId: "turn-gen-1",
+            kind: "assistant_message",
+            text: "",
+            streaming: false,
+            generatedImages: [{ path: "/tmp/a.png" }, { path: "/tmp/b.png" }],
+        });
+        const standaloneIdx = t.cb.events.findIndex(
+            (e) => e.type === "item.upsert" && e.item.id === "turn-gen-1:generated-images",
+        );
+        expect(standaloneIdx).toBeLessThan(indexOfTurnCompleted(t.cb.events));
+        const commentary = upserts.find((item) => item.id === "msg-c");
+        expect(commentary !== undefined && "generatedImages" in commentary).toBe(false);
+        await t.handle.close();
+    });
+
+    test("turn/completed then a successful generation with no answer emits the standalone item", async () => {
+        const t = await startTurn();
+        t.completeTurn();
+        t.image(imageItem("ig-late", "/tmp/late.png"));
+        t.image(imageItem("ig-late-2", "/tmp/late-2.png"));
+
+        const standalone = assistantUpserts(t.cb.events).filter(
+            (item) => item.id === "turn-gen-1:generated-images",
+        );
+        expect(standalone.length).toBe(2);
+        expect(standalone[0].createdAt).toBe(standalone[1].createdAt);
+        expect(standalone[1]).toMatchObject({
+            text: "",
+            generatedImages: [{ path: "/tmp/late.png" }, { path: "/tmp/late-2.png" }],
+        });
+        await t.handle.close();
+    });
+
+    test("a late image after a settled turn with an answer updates that answer", async () => {
+        const t = await startTurn();
+        t.answer("msg-1", "Done.");
+        t.completeTurn();
+        t.image(imageItem("ig-late", "/tmp/late.png"));
+
+        const upserts = assistantUpserts(t.cb.events);
+        expect(upserts.map((item) => item.id)).toEqual(["msg-1", "msg-1"]);
+        expect(upserts[1]).toMatchObject({
+            text: "Done.",
+            generatedImages: [{ path: "/tmp/late.png" }],
+        });
+        expect(upserts.some((item) => item.id === "turn-gen-1:generated-images")).toBe(false);
+        await t.handle.close();
+    });
+
+    test("at most 8 generated images are kept", async () => {
+        const t = await startTurn();
+        t.answer("msg-1", "Many foxes.");
+        for (let i = 0; i < 10; i += 1) t.image(imageItem(`ig-${i}`, `/tmp/fox-${i}.png`));
+
+        const last = assistantUpserts(t.cb.events).at(-1);
+        expect(last?.kind === "assistant_message" && last.generatedImages?.length).toBe(8);
+        await t.handle.close();
+    });
+
+    test("a later answer takes the images from an earlier one", async () => {
+        const t = await startTurn();
+        t.image(imageItem("ig-1", "/tmp/a.png"));
+        t.answer("msg-1", "First.");
+        t.answer("msg-2", "Second.");
+
+        const upserts = assistantUpserts(t.cb.events);
+        expect(upserts.map((item) => item.id)).toEqual(["msg-1", "msg-1", "msg-2"]);
+        expect(upserts[0]).toMatchObject({ generatedImages: [{ path: "/tmp/a.png" }] });
+        expect("generatedImages" in upserts[1]).toBe(false);
+        expect(upserts[2]).toMatchObject({ generatedImages: [{ path: "/tmp/a.png" }] });
+        await t.handle.close();
+    });
+});

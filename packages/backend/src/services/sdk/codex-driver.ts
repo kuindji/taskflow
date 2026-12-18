@@ -3,11 +3,13 @@ import {
     CODEX_APPROVAL_POLICIES,
     CODEX_REASONING_EFFORTS,
     CODEX_SANDBOX_MODES,
+    MEDIA_LIMITS,
     type CodexApprovalPolicy,
     type CodexLaunchOptions,
     type CodexReasoningEffort,
     type CodexSandboxMode,
     type SdkApprovalDecision,
+    type SdkAssistantMessageItem,
     type SdkFileChangeItem,
     type SdkItemStatus,
     type SdkOutputImage,
@@ -436,6 +438,27 @@ function formatDynamicToolOutput(contentItems: unknown): string | undefined {
         }
     }
     return parts.length > 0 ? parts.join("\n") : undefined;
+}
+
+/** Turns whose generated-image state outlives settlement, for images that complete late. */
+const MAX_GENERATED_IMAGE_TURNS = 16;
+
+interface GeneratedImagesTurn {
+    /** Saved paths, de-duplicated, at most `MEDIA_LIMITS.maxOutputImages`. */
+    paths: string[];
+    /** The turn's latest completed answer, as emitted without images. */
+    answer?: SdkAssistantMessageItem;
+    settled: boolean;
+    /** Set once the `<turnId>:generated-images` item exists; images then stay on it. */
+    standaloneCreatedAt?: string;
+}
+
+/** The `savedPath` of a successful `imageGeneration` item, if any. */
+function generatedImagePath(rawItem: Record<string, unknown>): string | null {
+    if (rawItem.status !== "completed") return null;
+    if (rawItem.failure !== undefined && rawItem.failure !== null) return null;
+    const savedPath = asString(rawItem.savedPath)?.trim();
+    return savedPath ? savedPath : null;
 }
 
 type ToolOutputImageBlocks = ReturnType<typeof extractToolOutputImageBlocks>;
@@ -1247,6 +1270,7 @@ export class CodexAppServerDriver implements SdkSessionDriver {
                 const turnId = activeTurnId;
                 activeTurnId = null;
                 completedTurnIds.add(turnId);
+                settleGeneratedImages(turnId, callbacks.onEvent);
                 callbacks.onEvent({
                     type: "turn.completed",
                     turnId,
@@ -1277,6 +1301,105 @@ export class CodexAppServerDriver implements SdkSessionDriver {
             });
             if (byIndex.size === 0) return undefined;
             return [...byIndex.values()].sort((a, b) => a.index - b.index);
+        };
+
+        const generatedImagesByTurn = new Map<string, GeneratedImagesTurn>();
+
+        const generatedImagesTurn = (turnId: string): GeneratedImagesTurn => {
+            let state = generatedImagesByTurn.get(turnId);
+            if (!state) {
+                state = { paths: [], settled: completedTurnIds.has(turnId) };
+                generatedImagesByTurn.set(turnId, state);
+                for (const oldest of generatedImagesByTurn.keys()) {
+                    if (generatedImagesByTurn.size <= MAX_GENERATED_IMAGE_TURNS) break;
+                    generatedImagesByTurn.delete(oldest);
+                }
+            }
+            return state;
+        };
+
+        const withGeneratedImages = (
+            item: SdkAssistantMessageItem,
+            paths: string[],
+        ): SdkAssistantMessageItem =>
+            paths.length > 0 ? { ...item, generatedImages: paths.map((path) => ({ path })) } : item;
+
+        /** Puts the turn's images on its answer or, with no answer after settlement, on one standalone item. */
+        const publishGeneratedImages = (
+            turnId: string,
+            state: GeneratedImagesTurn,
+            publish: (event: SdkStreamEvent) => void,
+        ): void => {
+            if (state.paths.length === 0) return;
+            if (state.answer && state.standaloneCreatedAt === undefined) {
+                publish({
+                    type: "item.upsert",
+                    item: withGeneratedImages(state.answer, state.paths),
+                });
+                return;
+            }
+            if (!state.settled && state.standaloneCreatedAt === undefined) return;
+            state.standaloneCreatedAt ??= new Date().toISOString();
+            publish({
+                type: "item.upsert",
+                item: withGeneratedImages(
+                    {
+                        id: `${turnId}:generated-images`,
+                        turnId,
+                        createdAt: state.standaloneCreatedAt,
+                        kind: "assistant_message",
+                        text: "",
+                        streaming: false,
+                    },
+                    state.paths,
+                ),
+            });
+        };
+
+        /** Before `turn.completed`: a turn with images and no answer gets its standalone item. */
+        const settleGeneratedImages = (
+            turnId: string,
+            publish: (event: SdkStreamEvent) => void,
+        ): void => {
+            const state = generatedImagesByTurn.get(turnId);
+            if (!state) {
+                // No answer or image yet: remember the settled turn for late images.
+                generatedImagesTurn(turnId).settled = true;
+                return;
+            }
+            if (state.settled) return;
+            state.settled = true;
+            if (!state.answer) publishGeneratedImages(turnId, state, publish);
+        };
+
+        const recordGeneratedImage = (turnId: string, rawItem: Record<string, unknown>): void => {
+            const path = generatedImagePath(rawItem);
+            if (path === null) return;
+            const state = generatedImagesTurn(turnId);
+            if (state.paths.includes(path) || state.paths.length >= MEDIA_LIMITS.maxOutputImages) {
+                return;
+            }
+            state.paths.push(path);
+            publishGeneratedImages(turnId, state, emitEvent);
+        };
+
+        /** A completed answer takes the turn's images; an earlier answer that had them loses them. */
+        const completeAnswer = (item: SdkAssistantMessageItem, phase: unknown): void => {
+            if (phase === "commentary") {
+                emitEvent({ type: "item.upsert", item });
+                return;
+            }
+            const state = generatedImagesTurn(item.turnId);
+            const previous = state.answer;
+            state.answer = item;
+            if (state.paths.length === 0 || state.standaloneCreatedAt !== undefined) {
+                emitEvent({ type: "item.upsert", item });
+                return;
+            }
+            if (previous && previous.id !== item.id) {
+                emitEvent({ type: "item.upsert", item: previous });
+            }
+            publishGeneratedImages(item.turnId, state, emitEvent);
         };
 
         const mapAndEmitThreadItem = (
@@ -1319,7 +1442,7 @@ export class CodexAppServerDriver implements SdkSessionDriver {
                         existing?.kind === "assistant_message" ? existing.text : "";
                     const rawText = asString(rawItem.text) ?? "";
                     const text = rawText.length > 0 ? rawText : existingText;
-                    const item: SdkTurnItem = {
+                    const item: SdkAssistantMessageItem = {
                         id: rawId,
                         turnId,
                         createdAt,
@@ -1330,10 +1453,11 @@ export class CodexAppServerDriver implements SdkSessionDriver {
                     if (completed) {
                         activeItemsById.delete(rawId);
                         itemCreatedAt.delete(rawId);
+                        completeAnswer(item, rawItem.phase);
                     } else {
                         activeItemsById.set(rawId, item);
+                        emitEvent({ type: "item.upsert", item });
                     }
-                    emitEvent({ type: "item.upsert", item });
                     return;
                 }
                 case "reasoning": {
@@ -1596,6 +1720,11 @@ export class CodexAppServerDriver implements SdkSessionDriver {
                     emitEvent({ type: "item.upsert", item });
                     return;
                 }
+                case "imageGeneration": {
+                    itemCreatedAt.delete(rawId);
+                    if (completed) recordGeneratedImage(turnId, rawItem);
+                    return;
+                }
                 case "imageView": {
                     const path = asString(rawItem.path) ?? "";
                     const item: SdkTurnItem = {
@@ -1795,6 +1924,7 @@ export class CodexAppServerDriver implements SdkSessionDriver {
                     // then evict completed turn payloads from the driver's in-memory cache.
                     settleUnfinishedItems(turnId, status, false);
                     evictTurnCache(turnId);
+                    settleGeneratedImages(turnId, emitEvent);
                     emitEvent({
                         type: "turn.completed",
                         turnId,

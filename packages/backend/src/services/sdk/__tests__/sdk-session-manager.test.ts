@@ -1111,6 +1111,70 @@ describe("SdkSessionManager", () => {
         }
     });
 
+    test("an answer over the field cap keeps generatedImages live, in a history page and after replay", async () => {
+        owners.set("s-gen", { taskId: "t1" });
+        const reg = manager.registerLiveSession({
+            sessionId: "s-gen",
+            agentType: "codex",
+            handle: new FakeHandle(),
+        });
+        await manager.subscribe("c-gen", "s-gen");
+        const generatedImages = [{ path: "/tmp/fox.png" }, { path: "/tmp/fox-2.png" }];
+        reg.onEvent({
+            type: "turn.started",
+            turnId: "turn-gen",
+            startedAt: "2026-12-18T10:00:00.000Z",
+        });
+        reg.onEvent({
+            type: "item.upsert",
+            item: {
+                id: "msg-gen",
+                turnId: "turn-gen",
+                createdAt: "2026-12-18T10:00:00.000Z",
+                kind: "assistant_message",
+                text: "F".repeat(SDK_MAX_FIELD_BYTES + 1024),
+                streaming: false,
+                generatedImages,
+            },
+        });
+        reg.onEvent({
+            type: "turn.completed",
+            turnId: "turn-gen",
+            status: "completed",
+            finishedAt: "2026-12-18T10:00:01.000Z",
+        });
+
+        const live = unicastEvents
+            .filter((e) => e.clientId === "c-gen" && e.event.type === MSG.SDK_SESSION_EVENT)
+            .map((e) => (e.event.payload as SdkStreamEnvelope).event)
+            .find((event) => event.type === "item.upsert" && event.item.id === "msg-gen");
+        expect(live?.type === "item.upsert" && live.item).toMatchObject({
+            textTruncated: true,
+            generatedImages,
+        });
+
+        const page = await manager.getHistoryPage("s-gen", "1", 16 * 1024);
+        const paged = page.items.find((item) => item.id === "msg-gen");
+        expect(paged).toMatchObject({ textTruncated: true, generatedImages });
+
+        await queue.drain();
+        const persistedLines = await store.readSdkSessionEvents("t1", "s-gen");
+        manager.registerLiveSession({
+            sessionId: "s-gen-restored",
+            agentType: "codex",
+            handle: new FakeHandle(),
+            initialRecords: persistedLines,
+        });
+        const sub = await manager.subscribe("c-gen-2", "s-gen-restored");
+        expect(sub.kind).toBe("snapshot");
+        if (sub.kind === "snapshot") {
+            const item = sub.snapshot.items.find((i) => i.id === "msg-gen");
+            expect(item?.kind === "assistant_message" && item.generatedImages).toEqual(
+                generatedImages,
+            );
+        }
+    });
+
     test("flushes uncheckpointed delta tails on turn completion, keeps checkpoints O(N), and enforces serialized JSON frame budgets", async () => {
         owners.set("s-replay", { taskId: "t1" });
         const handle = new FakeHandle();
