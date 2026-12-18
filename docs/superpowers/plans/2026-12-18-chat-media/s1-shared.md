@@ -30,13 +30,14 @@ t3code sources (HEAD `9fee7d719e`): `packages/shared/src/mediaPreview.ts`, `vide
 Port t3 `mediaPreview.ts:22-111` and `video.ts:3-13`: image `.apng .avif .bmp .gif .ico .heic .heif .jfif .jpeg .jpg .png .svg .tif .tiff .webp`; video `avi m2t m2ts m4v mkv mov mp4 ogv webm`; audio `mp3 wav ogg oga flac aac m4a opus aiff weba`.
 
 **Produces:**
-- `mediaMimeType(pathOrUrl: string): string | null` (reads `data:` headers; for URLs uses the pathname; decodes; basename extension)
-- `mediaKindFromPath(pathOrUrl: string): "image" | "video" | "audio" | null`
+- `mediaMimeType(url: string): string | null` (for **authored URLs/destinations** only: reads `data:` headers; for URLs uses the pathname; decodes; basename extension)
+- `fileMediaMimeType(path: string): string | null` (for **literal filesystem paths**: the extension of the name exactly as given, no decoding, no `?`/`#` handling — used by the backend checks, viewed paths, generated paths and their gallery items)
+- `mediaKindFromPath(path: string)` (literal) and `mediaKindFromUrl(url: string)` (authored): `"image" | "video" | "audio" | null`
 - `isSendableImageMime(mime: string): boolean`
 - `sniffImageMime(bytes: Uint8Array): "image/png" | "image/jpeg" | "image/gif" | "image/webp" | null` (magic bytes; port t3 `image.ts`)
 - `readImageSize(bytes: Uint8Array): { width: number; height: number } | null` for png/jpeg/gif/webp headers (port from t3 server `imageMime.ts` / `MessageMediaSizes.ts`; header bytes only)
 
-Tests: `.PNG` upper case → image; `https://x.test/a.mp4?x=1` → video; `data:image/webp;base64,…` → `image/webp`; `/a/b.txt` → null; `sniffImageMime` on the 8 PNG signature bytes; `readImageSize` on a 1×1 PNG and a 2×3 JPEG fixture built in the test.
+Tests: `.PNG` upper case → image; `https://x.test/a.mp4?x=1` → video; `data:image/webp;base64,…` → `image/webp`; `/a/b.txt` → null; `fileMediaMimeType("/tmp/shot#1.png")` → `image/png`; `fileMediaMimeType("/tmp/report%2Epng")` → null; `sniffImageMime` on the 8 PNG signature bytes; `readImageSize` on a 1×1 PNG and a 2×3 JPEG fixture built in the test.
 
 - [ ] Steps: failing tests → implement → `bun test packages/shared/src/utils/media-kind.test.ts` → commit `feat(shared): media kind tables and image header readers`.
 

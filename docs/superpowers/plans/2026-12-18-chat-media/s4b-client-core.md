@@ -45,7 +45,7 @@ type AttachmentDraft = { localId: string; name: string; mimeType: string; sizeBy
 type UploadFn = (url: string, body: unknown, mimeType: string, sizeBytes: number, signal: AbortSignal) => Promise<void>;
 createAttachmentDrafts(opts: { transport: SdkTransport; origin: string; sessionId: string; upload: UploadFn }): {
   add(file: { name: string; mimeType: string; sizeBytes: number; body: unknown; previewUri: string }): { localId: string } | { error: string };
-  remove(localId: string): void; retry(localId: string): void;  // remove of an uploaded draft sends ATTACHMENT_DISCARD
+  remove(localId: string): void; retry(localId: string): void;  // the pending id is recorded as soon as the reservation reply arrives; remove/dispose discard it whatever state the upload is in, also when the id arrives after removal
   list(): AttachmentDraft[]; subscribe(l: () => void): () => void;
   readyIds(): string[] | null;   // null while any draft is uploading or failed
   clear(): void;   // after a successful send: forget drafts (they were claimed)
@@ -53,7 +53,7 @@ createAttachmentDrafts(opts: { transport: SdkTransport; origin: string; sessionI
 }
 canSendPrompt(text: string, drafts: AttachmentDraft[]): boolean;   // text non-blank, or ≥1 draft and all ready
 ```
-Tests: an 11th image → `"Up to 10 images per message"`; a TIFF → `"PNG, JPEG, GIF or WebP only"`; a 4 MiB file → `"Images must be 3.75 MB or smaller"` (the composer downscales before `add`, so this only shows for images it couldn't shrink); a batch over 20 MiB → `"Too much image data for one message"`; `readyIds` null while uploading; a failed upload keeps the draft with its error and `retry` re-uploads; `canSendPrompt("", [ready])` true, `("", [])` false, `("hi", [uploading])` false; `dispose` aborts an in-flight upload's signal, discards a ready draft through `ATTACHMENT_DISCARD`, and a result arriving afterwards changes nothing; `remove` of a ready draft discards it; each upload requests a fresh upload URL right before transferring.
+Tests: an 11th image → `"Up to 10 images per message"`; a TIFF → `"PNG, JPEG, GIF or WebP only"`; a 4 MiB file → `"Images must be 3.75 MB or smaller"` (the composer downscales before `add`, so this only shows for images it couldn't shrink); a batch over 20 MiB → `"Too much image data for one message"`; `readyIds` null while uploading; a failed upload keeps the draft with its error and `retry` re-uploads; `canSendPrompt("", [ready])` true, `("", [])` false, `("hi", [uploading])` false; `dispose` aborts an in-flight upload's signal, discards a ready draft through `ATTACHMENT_DISCARD`, and a result arriving afterwards changes nothing; `remove` of a ready draft discards it; `remove` before the reservation reply discards the id when it arrives; `remove` while the POST is in flight discards it; each upload requests a fresh upload URL right before transferring.
 
 - [ ] failing tests → implement → run → commit `feat(session-ui): composer attachment drafts`.
 
@@ -66,6 +66,7 @@ Tests: an 11th image → `"Up to 10 images per message"`; a TIFF → `"PNG, JPEG
 - `mediaItemFromDestination(dest: string, opts?: { name?: string; kind?: "image" | "video" | "audio" }): MediaItem | null` — the one item factory for markdown images, links to media, direct URLs and file paths. Image embeds pass `kind` from the extension or default `"image"`, so `![](https://host/render?id=42)` is an image; plain links infer the kind from the extension (null when blocked or not media).
 - `localMediaItem(uri: string, name: string, mimeType: string): MediaItem` — drafts.
 - `markdownImageSources(markdown: string): string[]` — image destinations in document order, **including reference-style images** (`![a][ref]` resolved through definitions), parsed with `unified` + `remark-parse` + `remark-gfm` (add them to `packages/session-ui/package.json` explicitly; they are already in the tree through `react-markdown`); code fences ignored.
+- Viewed and generated paths become items through `mediaItemFromFilePath(path)` (literal name, `fileMediaMimeType`), never through the URL classifier; `![](</tmp/shot%231.png>)` and a viewed `/tmp/shot#1.png` reach the same resource.
 - `messageMediaItems(input: { markdown?: string; attachments?: SdkImageAttachment[]; viewedPaths?: string[]; outputImages?: { itemId: string; images: SdkOutputImage[] }[]; generatedImages?: { path: string }[] }): MediaItem[]` — document order, de-duplicated by `key`; markdown sources via `markdownImageSources` + `mediaItemFromDestination`.
 - `galleryAt(items: MediaItem[], tapped: MediaItem): { items: MediaItem[]; index: number }` — when `tapped` is not in `items` (a link-only message), it is inserted at the front.
 - `loneImageFrameSize(natural: { width: number; height: number } | null, maxHeight = 192): { width: number; height: number }` (port: ≤ 192 tall, never upscaled, ≥ 24 wide; unknown size → 192×192).
