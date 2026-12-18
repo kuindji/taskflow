@@ -155,6 +155,19 @@ describe("createToolImageSink", () => {
         expect(sink.saveToolImage("item-2", 0, tenMiB, "image/png")).not.toBeNull();
     });
 
+    test("the 32 MiB cap counts files a previous sink stored for the item", () => {
+        const tenMiB = b64(pngBytes(MEDIA_LIMITS.maxImageBytes));
+        const first = createToolImageSink(store, "s-1");
+        for (let index = 0; index < 3; index += 1) {
+            expect(first.saveToolImage("item-1", index, tenMiB, "image/png")).not.toBeNull();
+        }
+        // A resumed session gets a new sink; the 30 MiB already stored still counts.
+        const resumed = createToolImageSink(store, "s-1");
+        expect(resumed.saveToolImage("item-1", 3, tenMiB, "image/png")).toBeNull();
+        expect(resumed.saveToolImage("item-1", 3, b64(pngBytes(1024)), "image/png")).not.toBe(null);
+        expect(resumed.saveToolImage("item-2", 0, tenMiB, "image/png")).not.toBeNull();
+    });
+
     test("saving an index already stored returns it without writing again", async () => {
         const sink = createToolImageSink(store, "s-1");
         const first = sink.saveToolImage("item-1", 0, b64(pngBytes(64)), "image/png");

@@ -3557,6 +3557,21 @@ describe("CodexAppServerDriver tool-output images", () => {
         });
         expect(await toolOutputImageLookup(store)("sess-1", "mcp-img-1", 0)).not.toBeNull();
 
+        // A later re-emit of the completed item, without the result, still carries the image.
+        const before = cb.events.length;
+        h.emitNotification("item/completed", {
+            threadId: "thr-img",
+            turnId: "turn-img-1",
+            item: mcpItem("completed", null),
+        });
+        const later = cb.events
+            .slice(before)
+            .filter((e) => e.type === "item.upsert" && e.item.id === "mcp-img-1");
+        expect(later.length).toBe(1);
+        expect(later[0]?.type === "item.upsert" ? later[0].item : null).toMatchObject({
+            outputImages: [{ index: 0, mimeType: "image/png" }],
+        });
+
         await handle.close();
     });
 
@@ -3930,6 +3945,85 @@ describe("CodexAppServerDriver generated images", () => {
         const last = assistantUpserts(t.cb.events).at(-1);
         expect(last?.kind === "assistant_message" && last.generatedImages?.length).toBe(8);
         await t.handle.close();
+    });
+
+    test("a partial answer never takes the images; settlement uses the standalone item", async () => {
+        const t = await startTurn();
+        t.image(imageItem("ig-1", "/tmp/a.png"));
+        t.answer("msg-p", "Halfway there", "partial_answer");
+        t.completeTurn();
+
+        const upserts = assistantUpserts(t.cb.events);
+        const partial = upserts.filter((item) => item.id === "msg-p");
+        expect(partial.length).toBe(1);
+        expect("generatedImages" in partial[0]).toBe(false);
+        expect(upserts.find((item) => item.id === "turn-gen-1:generated-images")).toMatchObject({
+            generatedImages: [{ path: "/tmp/a.png" }],
+        });
+        await t.handle.close();
+    });
+
+    test("an empty final answer leaves the images on the earlier text answer", async () => {
+        const t = await startTurn();
+        t.image(imageItem("ig-1", "/tmp/a.png"));
+        t.answer("msg-1", "Here it is.");
+        t.answer("msg-2", "");
+        t.completeTurn();
+
+        const upserts = assistantUpserts(t.cb.events);
+        expect(upserts.map((item) => item.id)).toEqual(["msg-1", "msg-2"]);
+        expect(upserts[0]).toMatchObject({ generatedImages: [{ path: "/tmp/a.png" }] });
+        expect("generatedImages" in upserts[1]).toBe(false);
+        expect(upserts.some((item) => item.id === "turn-gen-1:generated-images")).toBe(false);
+        await t.handle.close();
+    });
+
+    test("a late image for a settled turn evicted from the image cache is ignored", async () => {
+        let turnCount = 0;
+        const rpcFactory = createFakeRpcFactory((method) => {
+            if (method === "initialize") return {};
+            if (method === "thread/start") return { thread: { id: "thr-gen" } };
+            if (method === "turn/start") {
+                turnCount += 1;
+                return { turn: { id: `turn-${turnCount}`, status: "inProgress", items: [] } };
+            }
+            return {};
+        });
+        const driver = new CodexAppServerDriver({
+            createRpcClient: rpcFactory.createRpcClient,
+            resolveExecutable: () => "/usr/local/bin/codex",
+            buildPath: () => "/usr/local/bin",
+        });
+        const cb = makeCallbacks();
+        const handle = await driver.start(makeStartCtx(), cb.callbacks);
+        const h = rpcFactory.getHarness();
+        const completeTurn = (turnId: string) =>
+            h.emitNotification("turn/completed", {
+                threadId: "thr-gen",
+                turn: { id: turnId, status: "completed", items: [] },
+            });
+        const image = (turnId: string, id: string, path: string) =>
+            h.emitNotification("item/completed", {
+                threadId: "thr-gen",
+                turnId,
+                item: imageItem(id, path),
+            });
+
+        await handle.sendPrompt("Draw");
+        image("turn-1", "ig-1", "/tmp/first.png");
+        completeTurn("turn-1");
+        for (let i = 2; i <= 18; i += 1) {
+            await handle.sendPrompt(`Turn ${i}`);
+            completeTurn(`turn-${i}`);
+        }
+        const before = cb.events.length;
+        image("turn-1", "ig-late", "/tmp/late.png");
+        expect(
+            cb.events
+                .slice(before)
+                .some((e) => e.type === "item.upsert" && e.item.id === "turn-1:generated-images"),
+        ).toBe(false);
+        await handle.close();
     });
 
     test("a later answer takes the images from an earlier one", async () => {

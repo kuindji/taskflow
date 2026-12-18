@@ -66,6 +66,18 @@ export function extractToolOutputImageBlocks(content: unknown): ToolOutputImageB
     return blocks;
 }
 
+/**
+ * Identity of an image block for de-duplication: the SHA-256 of its decoded bytes, so padded and
+ * unpadded encodings of one image match. A body too long to fit `maxImageBytes` is never decoded
+ * (the sink rejects it anyway) and is keyed by its encoded text instead.
+ */
+export function toolImageDigest(base64: string): string {
+    if (base64.length > MAX_BASE64_LENGTH) {
+        return createHash("sha256").update("encoded:").update(base64).digest("hex");
+    }
+    return createHash("sha256").update(Buffer.from(base64, "base64")).digest("hex");
+}
+
 function itemPrefix(itemId: string): string {
     return createHash("sha256").update(itemId).digest("hex").slice(0, 16);
 }
@@ -89,8 +101,22 @@ function removeQuietly(path: string): void {
 
 /** The session's tool-image writer. Synchronous: see `SdkMediaSink`. */
 export function createToolImageSink(store: MediaStore, sessionId: string): SdkMediaSink {
-    /** Bytes stored per item in this process, for the per-item cap. */
+    /** Bytes stored per item, for the per-item cap: seeded from disk on first sight, then kept here. */
     const itemBytes = new Map<string, number>();
+
+    /** Sizes of every file already stored for the item (all indices, any extension). Throws on a bad session id. */
+    const storedItemBytes = (itemId: string): number => {
+        let total = 0;
+        for (let index = 0; index < MEDIA_LIMITS.maxOutputImages; index += 1) {
+            for (const name of storedNames(itemId, index)) {
+                const info = lstatSync(store.path(sessionId, "tool", name), {
+                    throwIfNoEntry: false,
+                });
+                if (info?.isFile()) total += info.size;
+            }
+        }
+        return total;
+    };
 
     const storedEntry = (itemId: string, index: number): SdkOutputImage | null => {
         for (const name of storedNames(itemId, index)) {
@@ -110,8 +136,13 @@ export function createToolImageSink(store: MediaStore, sessionId: string): SdkMe
                 return null;
             }
             let existing: SdkOutputImage | null;
+            let usedByItem = itemBytes.get(itemId);
             try {
                 existing = storedEntry(itemId, index);
+                if (usedByItem === undefined) {
+                    usedByItem = storedItemBytes(itemId);
+                    itemBytes.set(itemId, usedByItem);
+                }
             } catch {
                 return null;
             }
@@ -122,7 +153,6 @@ export function createToolImageSink(store: MediaStore, sessionId: string): SdkMe
             if (bytes.length === 0 || bytes.length > MEDIA_LIMITS.maxImageBytes) return null;
             const mimeType = sniffImageMime(bytes);
             if (mimeType === null) return null;
-            const usedByItem = itemBytes.get(itemId) ?? 0;
             if (usedByItem + bytes.length > MEDIA_LIMITS.maxToolImageBytesPerItem) return null;
 
             const reservation = store.reserve(sessionId, bytes.length);

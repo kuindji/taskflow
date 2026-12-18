@@ -5897,13 +5897,20 @@ describe("ClaudeSdkDriver tool-output images", () => {
         }
         expect(await toolOutputImageLookup(store)("sess-1", "tool_mcp_1", 0)).not.toBeNull();
 
-        // A later re-emit of the same tool_use carries the images forward.
+        // A later re-emit of the same tool_use produces a new upsert that carries the images.
+        const before = collector.events.length;
         pushToolUse(ctrl, "tool_mcp_1", "mcp__shots__capture", { url: "x" });
         await flushMicrotasks();
-        const reEmitted = lastUpsert(collector.events, "tool_mcp_1");
-        expect(reEmitted?.kind === "tool_call" && reEmitted.outputImages).toEqual([
-            { index: 0, mimeType: "image/png", sizeBytes: 80 },
-        ]);
+        const reEmits = collector.events
+            .slice(before)
+            .filter((e) => e.type === "item.upsert" && e.item.id === "tool_mcp_1");
+        expect(reEmits.length).toBeGreaterThan(0);
+        for (const event of reEmits) {
+            const reEmitted = event.type === "item.upsert" ? event.item : undefined;
+            expect(reEmitted?.kind === "tool_call" && reEmitted.outputImages).toEqual([
+                { index: 0, mimeType: "image/png", sizeBytes: 80 },
+            ]);
+        }
         await handle.close();
     });
 

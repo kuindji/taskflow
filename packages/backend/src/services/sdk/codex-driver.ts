@@ -440,6 +440,9 @@ function formatDynamicToolOutput(contentItems: unknown): string | undefined {
     return parts.length > 0 ? parts.join("\n") : undefined;
 }
 
+/** Tool items whose stored images are remembered for re-emits after they complete. */
+const MAX_TOOL_IMAGE_ITEMS = 64;
+
 /** Turns whose generated-image state outlives settlement, for images that complete late. */
 const MAX_GENERATED_IMAGE_TURNS = 16;
 
@@ -1282,25 +1285,39 @@ export class CodexAppServerDriver implements SdkSessionDriver {
         };
 
         /**
-         * Stores a tool call's image blocks synchronously, merged with the images its
-         * previous upsert already carried, so every re-emit keeps them.
+         * Images each tool item has carried, kept apart from `activeItemsById` (which drops an
+         * item once it completes) so any re-emit of the id carries them. Insertion-ordered and
+         * capped at `MAX_TOOL_IMAGE_ITEMS`; the oldest item is forgotten first.
+         */
+        const toolImagesByItemId = new Map<string, SdkOutputImage[]>();
+
+        /**
+         * Stores a tool call's image blocks synchronously, merged with the images the item
+         * already carried, so every re-emit keeps them.
          */
         const saveToolOutputImages = (
             itemId: string,
             blocks: ToolOutputImageBlocks,
         ): SdkOutputImage[] | undefined => {
-            const previous = activeItemsById.get(itemId);
+            const known = toolImagesByItemId.get(itemId);
             const byIndex = new Map<number, SdkOutputImage>();
-            if (previous?.kind === "tool_call") {
-                for (const image of previous.outputImages ?? []) byIndex.set(image.index, image);
-            }
+            for (const image of known ?? []) byIndex.set(image.index, image);
             blocks.forEach((block, index) => {
                 if (byIndex.has(index)) return;
                 const saved = ctx.media.saveToolImage(itemId, index, block.base64, block.mimeType);
                 if (saved) byIndex.set(index, saved);
             });
             if (byIndex.size === 0) return undefined;
-            return [...byIndex.values()].sort((a, b) => a.index - b.index);
+            const images = [...byIndex.values()].sort((a, b) => a.index - b.index);
+            if (images.length !== known?.length) {
+                toolImagesByItemId.delete(itemId);
+                toolImagesByItemId.set(itemId, images);
+                for (const oldest of toolImagesByItemId.keys()) {
+                    if (toolImagesByItemId.size <= MAX_TOOL_IMAGE_ITEMS) break;
+                    toolImagesByItemId.delete(oldest);
+                }
+            }
+            return images;
         };
 
         const generatedImagesByTurn = new Map<string, GeneratedImagesTurn>();
@@ -1375,6 +1392,8 @@ export class CodexAppServerDriver implements SdkSessionDriver {
         const recordGeneratedImage = (turnId: string, rawItem: Record<string, unknown>): void => {
             const path = generatedImagePath(rawItem);
             if (path === null) return;
+            // A settled turn evicted from the cache: new state would overwrite its standalone item.
+            if (completedTurnIds.has(turnId) && !generatedImagesByTurn.has(turnId)) return;
             const state = generatedImagesTurn(turnId);
             if (state.paths.includes(path) || state.paths.length >= MEDIA_LIMITS.maxOutputImages) {
                 return;
@@ -1383,9 +1402,16 @@ export class CodexAppServerDriver implements SdkSessionDriver {
             publishGeneratedImages(turnId, state, emitEvent);
         };
 
-        /** A completed answer takes the turn's images; an earlier answer that had them loses them. */
+        /**
+         * A completed answer takes the turn's images; an earlier answer that had them loses them.
+         * Only a non-empty answer whose phase is `final_answer` or unknown is eligible: commentary,
+         * partial answers and empty messages are emitted plainly.
+         */
         const completeAnswer = (item: SdkAssistantMessageItem, phase: unknown): void => {
-            if (phase === "commentary") {
+            const eligible =
+                (phase === undefined || phase === null || phase === "final_answer") &&
+                item.text.trim().length > 0;
+            if (!eligible) {
                 emitEvent({ type: "item.upsert", item });
                 return;
             }

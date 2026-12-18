@@ -2,7 +2,7 @@
 //   packages/effect-acp/src/client.ts
 //   packages/provider-acp/src/server/AcpSessionRuntime.ts
 //   apps/server/src/provider/acp/AntigravityAcpSupport.ts
-import { createHash, randomUUID } from "crypto";
+import { randomUUID } from "crypto";
 import { readFile, unlink } from "fs/promises";
 import { dirname, join } from "path";
 import type {
@@ -29,6 +29,7 @@ import type {
 import { MEDIA_LIMITS, type SdkOutputImage } from "@taskflow/shared";
 import appPackage from "../../../../../electron/package.json";
 import { writeAgentInstructionFile } from "../internal-agent-skill";
+import { toolImageDigest } from "../media/tool-images";
 import type { StopProcess } from "../process-stopper";
 import { buildShellPath } from "../shell-path";
 import {
@@ -697,37 +698,47 @@ function isGenericToolKind(kind: string | undefined): boolean {
     }
 }
 
+function withoutRawImages(toolCall: AcpNormalizedToolCall): AcpNormalizedToolCall {
+    if (toolCall.images === undefined) return toolCall;
+    const stripped = { ...toolCall };
+    delete stripped.images;
+    return stripped;
+}
+
 /**
  * Stores the new distinct images of an update or chunk synchronously. Images are de-duplicated
- * by the SHA-256 of their base64 body, so a cumulative update repeating an image already seen
+ * by `toolImageDigest` (the SHA-256 of their decoded bytes), so a cumulative update repeating an image already seen
  * (in a chunk or an earlier update) neither re-adds it nor uses up a slot. An image's index is
  * its position among the tool call's distinct images, saved or not; past
- * `MEDIA_LIMITS.maxOutputImages` images are ignored. Returns `toolCall` itself when nothing new.
+ * `MEDIA_LIMITS.maxOutputImages` images are ignored. Returns `toolCall` itself (minus raw `images`)
+ * when nothing new.
  */
-function recordToolImages(
+export function recordToolImages(
     toolCall: AcpNormalizedToolCall,
     incoming: AcpNormalizedToolCall["images"],
     itemId: string,
     media: SdkMediaSink,
 ): AcpNormalizedToolCall {
-    if (!incoming || incoming.length === 0 || !isGenericToolKind(toolCall.kind)) {
-        return toolCall;
+    // The stored call never keeps raw base64 bodies: only digests and stored entries.
+    const base = withoutRawImages(toolCall);
+    if (!incoming || incoming.length === 0 || !isGenericToolKind(base.kind)) {
+        return base;
     }
-    const keys = [...(toolCall.imageKeys ?? [])];
-    const outputImages = [...(toolCall.outputImages ?? [])];
+    const keys = [...(base.imageKeys ?? [])];
+    const outputImages = [...(base.outputImages ?? [])];
     const knownCount = keys.length;
     for (const block of incoming) {
         if (keys.length >= MEDIA_LIMITS.maxOutputImages) break;
-        const key = createHash("sha256").update(block.base64).digest("hex");
+        const key = toolImageDigest(block.base64);
         if (keys.includes(key)) continue;
         const index = keys.length;
         keys.push(key);
         const saved = media.saveToolImage(itemId, index, block.base64, block.mimeType);
         if (saved) outputImages.push(saved);
     }
-    if (keys.length === knownCount) return toolCall;
+    if (keys.length === knownCount) return base;
     return {
-        ...toolCall,
+        ...base,
         imageKeys: keys,
         ...(outputImages.length > 0 ? { outputImages } : {}),
     };
@@ -1443,8 +1454,7 @@ function mergeAcpToolCall(
         command: mergedExplicitCommand ?? next.command ?? previous.command,
         ...(mergedCwd !== undefined ? { cwd: mergedCwd } : {}),
         outputText: next.outputText ?? previous.outputText,
-        // `images` belong to `next` only; the accumulated image state carries forward.
-        ...(next.images !== undefined ? { images: next.images } : {}),
+        // Raw `images` are consumed by `recordToolImages`; only the accumulated state carries forward.
         ...(previous.imageKeys !== undefined ? { imageKeys: previous.imageKeys } : {}),
         ...(previous.outputImages !== undefined ? { outputImages: previous.outputImages } : {}),
         diffs: resolveDiffOperationsFromRawInput(
@@ -1960,6 +1970,16 @@ export class AcpDriver implements SdkSessionDriver {
             }
         };
         let setConfigQueue: Promise<void> = Promise.resolve();
+
+        /** `ctx.media` behind a synchronous teardown guard: nothing is written once close, force-stop, exit or launch cancellation has begun. */
+        const media: SdkMediaSink = {
+            saveToolImage: (itemId, index, base64, claimedMime) => {
+                if (closing || closed || forceStopping || exitNotified || ctx.signal?.aborted) {
+                    return null;
+                }
+                return ctx.media.saveToolImage(itemId, index, base64, claimedMime);
+            },
+        };
 
         const emitEvent = (event: SdkStreamEvent): void => {
             if (closing || closed || exitNotified) return;
@@ -2872,7 +2892,7 @@ export class AcpDriver implements SdkSessionDriver {
                         mergeAcpToolCall(existing?.acpToolCall, update.toolCall, ctx.cwd),
                         update.toolCall.images,
                         itemId,
-                        ctx.media,
+                        media,
                     );
                     const createdAt = existing?.createdAt ?? new Date().toISOString();
                     const canonicalItems = buildCanonicalToolItems(
@@ -3353,7 +3373,7 @@ export class AcpDriver implements SdkSessionDriver {
                         existing.acpToolCall,
                         update.images,
                         existing.itemId,
-                        ctx.media,
+                        media,
                     );
                     const imagesChanged = withImages !== existing.acpToolCall;
                     const mergedAcp: AcpNormalizedToolCall = {

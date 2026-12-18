@@ -1175,6 +1175,99 @@ describe("SdkSessionManager", () => {
         }
     });
 
+    test("outputImages and generatedImages survive log compaction into metadata checkpoints", async () => {
+        const outputImages = [{ index: 0, mimeType: "image/png", sizeBytes: 80 }];
+        const generatedImages = [{ path: "/Users/me/.codex/generated_images/fox.png" }];
+        const line = (event: Record<string, unknown>) =>
+            JSON.stringify({ v: 1, timestamp: "2026-12-18T10:00:00.000Z", event });
+        const lines = [
+            line({ type: "turn.started", turnId: "turn-m", startedAt: "2026-12-18T10:00:00.000Z" }),
+            line({
+                type: "item.upsert",
+                item: {
+                    id: "tool-m",
+                    turnId: "turn-m",
+                    createdAt: "2026-12-18T10:00:00.000Z",
+                    kind: "tool_call",
+                    toolName: "mcp__shots__capture",
+                    status: "running",
+                    outputImages,
+                },
+            }),
+            line({
+                type: "item.upsert",
+                item: {
+                    id: "answer-m",
+                    turnId: "turn-m",
+                    createdAt: "2026-12-18T10:00:00.000Z",
+                    kind: "assistant_message",
+                    text: "",
+                    streaming: true,
+                    generatedImages,
+                },
+            }),
+        ];
+        // Padding that pushes both upserts out of the kept suffix, so only deltas remain.
+        for (let i = 0; i < 10; i += 1) {
+            lines.push(
+                line({
+                    type: "item.delta",
+                    turnId: "turn-m",
+                    itemId: "tool-m",
+                    field: "output",
+                    delta: "x".repeat(4 * 1024),
+                }),
+            );
+        }
+        for (let i = 0; i < 4; i += 1) {
+            lines.push(
+                line({
+                    type: "item.delta",
+                    turnId: "turn-m",
+                    itemId: "tool-m",
+                    field: "output",
+                    delta: `out ${i} ${"o".repeat(1024)}\n`,
+                }),
+                line({
+                    type: "item.delta",
+                    turnId: "turn-m",
+                    itemId: "answer-m",
+                    field: "text",
+                    delta: `text ${i} `,
+                }),
+            );
+        }
+        const compacted = TaskStore.compactSdkLogBuffer(
+            Buffer.from(`${lines.join("\n")}\n`, "utf-8"),
+            16 * 1024,
+        )
+            .toString("utf-8")
+            .split("\n")
+            .filter((l) => l.length > 0);
+        // The original upserts were dropped: both items come back from metadata checkpoints.
+        const upserts = compacted.filter((l) => l.includes('"item.upsert"'));
+        expect(upserts.length).toBe(2);
+        expect(upserts.every((l) => l.startsWith('{"seq":'))).toBe(true);
+
+        owners.set("s-media-compacted", { taskId: "t1" });
+        manager.registerLiveSession({
+            sessionId: "s-media-compacted",
+            agentType: "codex",
+            handle: new FakeHandle(),
+            initialRecords: compacted,
+        });
+        const sub = await manager.subscribe("c-media-compacted", "s-media-compacted");
+        expect(sub.kind).toBe("snapshot");
+        if (sub.kind === "snapshot") {
+            const tool = sub.snapshot.items.find((i) => i.id === "tool-m");
+            expect(tool?.kind === "tool_call" && tool.outputImages).toEqual(outputImages);
+            const answer = sub.snapshot.items.find((i) => i.id === "answer-m");
+            expect(answer?.kind === "assistant_message" && answer.generatedImages).toEqual(
+                generatedImages,
+            );
+        }
+    });
+
     test("flushes uncheckpointed delta tails on turn completion, keeps checkpoints O(N), and enforces serialized JSON frame budgets", async () => {
         owners.set("s-replay", { taskId: "t1" });
         const handle = new FakeHandle();

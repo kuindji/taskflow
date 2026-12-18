@@ -631,8 +631,8 @@ export interface AcpNormalizedToolCall {
     /** Raster image blocks of this payload's content, in order; absent when none. */
     images?: AcpToolImageBlock[];
     /**
-     * Driver-owned accumulation across updates and chunks: the SHA-256 of each distinct image's
-     * base64 body (its position is the image's index) and the entries the media sink stored.
+     * Driver-owned accumulation across updates and chunks: each distinct image's
+     * `toolImageDigest` (its position is the image's index) and the entries the media sink stored.
      */
     imageKeys?: string[];
     outputImages?: SdkOutputImage[];

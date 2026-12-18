@@ -15,7 +15,8 @@ import {
 } from "../../session-lifecycle";
 import { TaskStore } from "../../task-store";
 import { parseAcpElicitationForm } from "../acp-elicitation";
-import { AcpDriver, type AcpRpcClient } from "../acp-driver";
+import { AcpDriver, type AcpRpcClient, recordToolImages } from "../acp-driver";
+import type { AcpNormalizedToolCall } from "../acp-protocol";
 import type {
     JsonRpcExitInfo,
     JsonRpcRequestOptions,
@@ -23,7 +24,7 @@ import type {
     JsonRpcServerRequestResponder,
     JsonRpcStdioClientOptions,
 } from "../jsonrpc-stdio";
-import type { SdkDriverCallbacks, SdkDriverStartContext } from "../types";
+import type { SdkDriverCallbacks, SdkDriverStartContext, SdkMediaSink } from "../types";
 import { createMediaStore, type MediaStore } from "../../media/media-store";
 import { createToolImageSink, DISABLED_MEDIA_SINK } from "../../media/tool-images";
 
@@ -14760,5 +14761,80 @@ describe("AcpDriver tool-output images", () => {
         ).toBe("[ACP image (image/png)]");
         expect(existsSync(dirname(toolFile(store, "any", 0)))).toBe(false);
         await close();
+    });
+
+    test("padded and unpadded encodings of the same bytes take one slot", async () => {
+        const { events, emit, close } = await startWithMedia();
+        // 64 bytes encode with `==` padding; the unpadded form decodes to the same bytes.
+        const padded = pngBase64(20);
+        expect(padded.endsWith("==")).toBe(true);
+        emit({
+            sessionUpdate: "tool_call",
+            toolCallId: "tc-pad",
+            title: "screenshot",
+            status: "in_progress",
+            content: [imageContent(padded)],
+        });
+        await waitFor(() => lastUpsert(events, "tc-pad")?.outputImages?.length === 1);
+        emit({
+            sessionUpdate: "tool_call_update",
+            toolCallId: "tc-pad",
+            status: "completed",
+            content: [imageContent(padded.replace(/=+$/, "")), imageContent(pngBase64(21, 80))],
+        });
+        await waitFor(() => lastUpsert(events, "tc-pad")?.status === "completed");
+        expect(lastUpsert(events, "tc-pad")?.outputImages).toEqual([
+            { index: 0, mimeType: "image/png", sizeBytes: 64 },
+            { index: 1, mimeType: "image/png", sizeBytes: 80 },
+        ]);
+        await close();
+    });
+
+    test("an image arriving after close begins stores nothing", async () => {
+        const { store, events, emit, close } = await startWithMedia();
+        const closing = close();
+        emit({
+            sessionUpdate: "tool_call",
+            toolCallId: "tc-late",
+            title: "screenshot",
+            status: "completed",
+            content: [imageContent(pngBase64(30))],
+        });
+        emit({
+            sessionUpdate: "tool_call_content_chunk",
+            toolCallId: "tc-late",
+            content: imageContent(pngBase64(31)),
+        });
+        await closing;
+        expect(toolUpserts(events, "tc-late")).toEqual([]);
+        expect(existsSync(dirname(toolFile(store, "any", 0)))).toBe(false);
+    });
+});
+
+describe("recordToolImages", () => {
+    const sink: SdkMediaSink = {
+        saveToolImage: (_itemId, index, base64) => ({
+            index,
+            mimeType: "image/png",
+            sizeBytes: base64.length,
+        }),
+    };
+    const baseCall: AcpNormalizedToolCall = {
+        toolCallId: "tc",
+        diffs: [],
+        locations: [],
+        changedPaths: [],
+    };
+
+    test("the returned call keeps image keys and entries, never the raw blocks", () => {
+        const block = { base64: "iVBORw0KGgo=", mimeType: "image/png" };
+        const first = recordToolImages({ ...baseCall, images: [block] }, [block], "item", sink);
+        expect(first.images).toBeUndefined();
+        expect(first.imageKeys).toHaveLength(1);
+        expect(first.outputImages).toHaveLength(1);
+        // Nothing new: the raw blocks are still dropped.
+        const again = recordToolImages({ ...first, images: [block] }, [block], "item", sink);
+        expect(again.images).toBeUndefined();
+        expect(again.imageKeys).toEqual(first.imageKeys);
     });
 });
