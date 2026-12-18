@@ -1,0 +1,775 @@
+// Ported from t3code (MIT): apps/server/src/assets/AttachmentUpload.ts at 9fee7d719e (signed
+// upload URL, exact byte count, `.part` then no-overwrite `link`, free-disk floor) and
+// attachmentStore.ts (pending ids, claim by copy, sweep).
+import { randomUUID } from "crypto";
+import { constants as fsConstants } from "fs";
+import {
+    copyFile,
+    link,
+    lstat,
+    mkdir,
+    open,
+    readdir,
+    readFile,
+    rename,
+    statfs,
+    unlink,
+    writeFile,
+    type FileHandle,
+} from "fs/promises";
+import { dirname } from "path";
+import {
+    isSendableImageMime,
+    MEDIA_LIMITS,
+    readImageSize,
+    sniffImageMime,
+    type AttachmentUploadCreateResponse,
+    type SdkImageAttachment,
+} from "@taskflow/shared";
+import { KeyedQueue } from "../keyed-queue";
+import {
+    displayName,
+    MEDIA_ROUTE_PREFIX,
+    type MediaAccessDeps,
+    type MintPrincipal,
+} from "./media-access";
+import { IMAGE_EXTENSIONS, type MediaStore, type Reservation } from "./media-store";
+import type { PayloadSigner } from "./payload-signer";
+
+export interface AttachmentStoreDeps {
+    signer: PayloadSigner;
+    store: MediaStore;
+    now(): number;
+    /** Runs `step` in the session's mutation queue (the lifecycle's `sessionQueue.run`). */
+    inSessionQueue<T>(sessionId: string, step: () => Promise<T>): Promise<T>;
+    /**
+     * Async: the session can take a prompt from `principal` (live, published, not closing;
+     * mobile: pairing active + mobile-eligible, rechecked synchronously after its last await).
+     * Returns the live generation, or null. (Task 4.2 adds the imageInput check inside it.)
+     */
+    uploadTarget(sessionId: string, principal: MintPrincipal): Promise<string | null>;
+    /** Sync: the live, published, not-closed, not-closing session's generation, else null. */
+    liveGeneration(sessionId: string): string | null;
+    mobileEligible: MediaAccessDeps["mobileEligible"];
+    mobilePairingActive: MediaAccessDeps["mobilePairingActive"];
+    /** Free bytes on the store's volume; default uses `statfs` from fs/promises. Tests inject. */
+    freeDiskBytes?(dir: string): Promise<number>;
+}
+
+/** `file` is the absolute path of the attachment's bytes in `att/`. */
+export type ClaimedAttachment = SdkImageAttachment & { file: string };
+
+type ReceiveStatus = 204 | 400 | 404 | 409 | 413 | 507;
+
+export interface AttachmentStore {
+    /** Rebuilds pending uploads from disk (after `store.init()`, before serving). */
+    init(): Promise<void>;
+    createUpload(
+        principal: MintPrincipal,
+        sessionId: string,
+        input: { name: string; mimeType: string; sizeBytes: number },
+    ): Promise<AttachmentUploadCreateResponse>;
+    receive(
+        token: string,
+        body: ReadableStream<Uint8Array> | null,
+        contentLength: number | null,
+    ): Promise<ReceiveStatus>;
+    claim(sessionId: string, pendingIds: string[]): Promise<ClaimedAttachment[]>;
+    discard(sessionId: string, pendingIds: string[]): Promise<void>;
+    lookup(
+        sessionId: string,
+        attachmentId: string,
+    ): Promise<{ name: string; displayName: string; mimeType: string } | null>;
+    sweep(): Promise<void>;
+}
+
+type ImageMime = keyof typeof IMAGE_EXTENSIONS;
+
+type UploadState = "reserved" | "receiving" | "publishing" | "ready" | "removed";
+
+interface PendingUpload {
+    id: string;
+    sessionId: string;
+    /** The live generation the upload is bound to; null for uploads restored at startup. */
+    generation: string | null;
+    name: string;
+    mimeType: ImageMime;
+    sizeBytes: number;
+    expiresAt: number;
+    state: UploadState;
+    /** Held from `createUpload` until publication commits it; null once ready. */
+    reservation: Reservation | null;
+    /** The receiving attempt; `discard` aborts it. */
+    attempt: AbortController | null;
+    readyAt: number;
+}
+
+type UploadClaims = {
+    v: 1;
+    up: true;
+    sid: string;
+    msid?: string;
+    id: string;
+    gen: string;
+    exp: number;
+    size: number;
+    mime: string;
+};
+
+interface Manifest {
+    name: string;
+    mimeType: ImageMime;
+    sizeBytes: number;
+    width?: number;
+    height?: number;
+}
+
+const UUID = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
+const PENDING_ID = new RegExp(`^pending-(${UUID})$`);
+const ATT_ID = new RegExp(`^att-${UUID}$`);
+const PENDING_FILE = new RegExp(`^(pending-${UUID})\\.(part|json|png|jpg|gif|webp)$`);
+const MIN_FREE_DISK_BYTES = 1024 * 1024 * 1024;
+/** A part, or half of a body/manifest pair, older than this with no attempt is abandoned. */
+const STALE_FILE_MS = 3_600_000;
+/** Image headers carry their size near the start; never keep more than this to find it. */
+const HEADER_BYTES = 256 * 1024;
+
+function hasCode(error: unknown, ...codes: string[]): boolean {
+    return (
+        error instanceof Error &&
+        "code" in error &&
+        typeof error.code === "string" &&
+        codes.includes(error.code)
+    );
+}
+
+const isDiskFull = (error: unknown) => hasCode(error, "ENOSPC", "EDQUOT");
+
+async function ignoreMissing(work: Promise<unknown>): Promise<void> {
+    try {
+        await work;
+    } catch (error) {
+        if (!hasCode(error, "ENOENT")) throw error;
+    }
+}
+
+async function readdirOrEmpty(dir: string): Promise<string[]> {
+    try {
+        return await readdir(dir);
+    } catch {
+        return [];
+    }
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+    return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function isImageMime(value: unknown): value is ImageMime {
+    return typeof value === "string" && isSendableImageMime(value);
+}
+
+/** Read-media claims carry `src`; upload claims never do, so neither passes for the other. */
+function isUploadClaims(value: unknown): value is UploadClaims {
+    return (
+        isRecord(value) &&
+        value.v === 1 &&
+        value.up === true &&
+        !("src" in value) &&
+        typeof value.sid === "string" &&
+        (value.msid === undefined || typeof value.msid === "string") &&
+        typeof value.id === "string" &&
+        typeof value.gen === "string" &&
+        Number.isFinite(value.exp) &&
+        Number.isSafeInteger(value.size) &&
+        typeof value.mime === "string"
+    );
+}
+
+function isDimension(value: unknown): boolean {
+    return value === undefined || (Number.isSafeInteger(value) && Number(value) > 0);
+}
+
+function isManifest(value: unknown): value is Manifest {
+    return (
+        isRecord(value) &&
+        typeof value.name === "string" &&
+        isImageMime(value.mimeType) &&
+        Number.isSafeInteger(value.sizeBytes) &&
+        Number(value.sizeBytes) > 0 &&
+        isDimension(value.width) &&
+        isDimension(value.height)
+    );
+}
+
+async function readManifest(path: string): Promise<Manifest | null> {
+    try {
+        const parsed: unknown = JSON.parse(await readFile(path, "utf-8"));
+        return isManifest(parsed) ? parsed : null;
+    } catch {
+        return null;
+    }
+}
+
+async function defaultFreeDiskBytes(dir: string): Promise<number> {
+    try {
+        const disk = await statfs(dir);
+        return disk.bavail * disk.bsize;
+    } catch {
+        // A file system that does not report free space must not block uploads.
+        return Number.POSITIVE_INFINITY;
+    }
+}
+
+async function writeAll(handle: FileHandle, chunk: Uint8Array): Promise<void> {
+    let offset = 0;
+    while (offset < chunk.byteLength) {
+        const { bytesWritten } = await handle.write(chunk, offset, chunk.byteLength - offset);
+        offset += bytesWritten;
+    }
+}
+
+/**
+ * Chat image uploads: a signed one-shot POST URL per pending upload, received into
+ * `pending/` and promoted to `att/` when a prompt claims it. Every byte is reserved in
+ * the media store's ledger before anything is written.
+ */
+export function createAttachmentStore(deps: AttachmentStoreDeps): AttachmentStore {
+    const { store } = deps;
+    const uploads = new Map<string, PendingUpload>();
+    /** One lock per pending id: publication, promotion, discard and sweep. */
+    const locks = new KeyedQueue();
+    const freeDiskBytes = deps.freeDiskBytes ?? defaultFreeDiskBytes;
+
+    const pendingFile = (sessionId: string, id: string, ext: string) =>
+        store.path(sessionId, "pending", `${id}.${ext}`);
+
+    const pendingTally = (sessionId: string): { count: number; bytes: number } => {
+        let count = 0;
+        let bytes = 0;
+        for (const upload of uploads.values()) {
+            if (upload.sessionId !== sessionId || upload.state === "removed") continue;
+            count += 1;
+            bytes += upload.sizeBytes;
+        }
+        return { count, bytes };
+    };
+
+    /** Frees the slot and any reservation. Idempotent. */
+    const abandon = (upload: PendingUpload): void => {
+        upload.reservation?.release();
+        upload.reservation = null;
+        upload.attempt = null;
+        upload.state = "removed";
+    };
+
+    /**
+     * Deletes the pending files of `id` (manifest, body of any type, part) and gives the
+     * committed bytes of the body and manifest back to the ledger.
+     */
+    const deletePendingFiles = async (sessionId: string, id: string): Promise<void> => {
+        let released = 0;
+        for (const ext of ["json", ...Object.values(IMAGE_EXTENSIONS), "part"]) {
+            const file = pendingFile(sessionId, id, ext);
+            const info = await lstat(file).catch(() => null);
+            if (!info?.isFile()) continue;
+            await ignoreMissing(unlink(file));
+            if (ext !== "part") released += info.size;
+        }
+        if (released > 0) store.releaseCommitted(sessionId, released);
+    };
+
+    /** Owns the attempt: streams the body into the part, then publishes it. */
+    const receiveOwned = async (
+        upload: PendingUpload,
+        reservation: Reservation,
+        attempt: AbortController,
+        claims: UploadClaims,
+        body: ReadableStream<Uint8Array> | null,
+        contentLength: number | null,
+    ): Promise<ReceiveStatus> => {
+        if (body === null || contentLength === null || contentLength !== upload.sizeBytes) {
+            abandon(upload);
+            return 400;
+        }
+        const endWriter = reservation.openWriter();
+        if (!endWriter) {
+            abandon(upload);
+            return 404;
+        }
+
+        const signal = AbortSignal.any([reservation.signal, attempt.signal]);
+        const part = pendingFile(upload.sessionId, upload.id, "part");
+        const header = new Uint8Array(Math.min(upload.sizeBytes, HEADER_BYTES));
+        let created = false;
+        const file: { handle: FileHandle | null } = { handle: null };
+
+        const stream = async (): Promise<ReceiveStatus> => {
+            // The only recursive mkdir, under the writer lease: a removal waits for it.
+            await mkdir(dirname(part), { recursive: true, mode: 0o700 });
+            let handle: FileHandle;
+            try {
+                handle = await open(part, "wx", 0o600);
+            } catch (error) {
+                if (hasCode(error, "EEXIST")) return 409;
+                throw error;
+            }
+            file.handle = handle;
+            created = true;
+
+            const reader = body.getReader();
+            const cancel = () => void reader.cancel().catch(() => undefined);
+            signal.addEventListener("abort", cancel, { once: true });
+            let received = 0;
+            try {
+                for (;;) {
+                    if (signal.aborted) return 404;
+                    const chunk = await reader.read().catch(() => null);
+                    if (signal.aborted) return 404;
+                    // A body that errors mid-stream (a dropped client) is short.
+                    if (chunk === null) return 400;
+                    if (chunk.done) break;
+                    const bytes = chunk.value;
+                    if (received + bytes.byteLength > upload.sizeBytes) {
+                        cancel();
+                        return 413;
+                    }
+                    if (received < header.byteLength) {
+                        header.set(bytes.subarray(0, header.byteLength - received), received);
+                    }
+                    received += bytes.byteLength;
+                    await writeAll(handle, bytes);
+                }
+            } finally {
+                signal.removeEventListener("abort", cancel);
+            }
+            if (received !== upload.sizeBytes) return 400;
+            if (sniffImageMime(header) !== upload.mimeType) return 400;
+            return 204;
+        };
+
+        let status: ReceiveStatus;
+        let thrown: { error: unknown } | null = null;
+        try {
+            status = await stream();
+        } catch (error) {
+            status = 404;
+            if (isDiskFull(error)) status = 507;
+            else thrown = { error };
+        }
+        // A close failure means the bytes may not all be on disk.
+        if (file.handle !== null) {
+            try {
+                await file.handle.close();
+            } catch (error) {
+                if (status === 204) status = isDiskFull(error) ? 507 : 404;
+            }
+        }
+        if (status === 204 && (signal.aborted || upload.state !== "receiving")) status = 404;
+
+        if (status !== 204) {
+            // A part this attempt did not create belongs to someone else.
+            if (created) await ignoreMissing(unlink(part)).catch(() => undefined);
+            endWriter();
+            abandon(upload);
+            if (thrown) throw thrown.error;
+            return status;
+        }
+
+        // The writer lease ends before publication queues, so a close holding the
+        // session queue never waits on a writer that waits on the queue.
+        endWriter();
+        upload.state = "publishing";
+        upload.attempt = null;
+        const size = readImageSize(header);
+        const manifest: Manifest = {
+            name: upload.name,
+            mimeType: upload.mimeType,
+            sizeBytes: upload.sizeBytes,
+            ...(size ? { width: size.width, height: size.height } : {}),
+        };
+        return publish(upload, reservation, claims.msid, manifest);
+    };
+
+    const publish = async (
+        upload: PendingUpload,
+        reservation: Reservation,
+        msid: string | undefined,
+        manifest: Manifest,
+    ): Promise<ReceiveStatus> => {
+        const { sessionId, id } = upload;
+        const part = pendingFile(sessionId, id, "part");
+        const discardPart = async (): Promise<404> => {
+            await ignoreMissing(unlink(part)).catch(() => undefined);
+            abandon(upload);
+            return 404;
+        };
+        if (msid !== undefined && !(await deps.mobileEligible(sessionId))) return discardPart();
+
+        const stillValid = () =>
+            upload.state === "publishing" &&
+            deps.liveGeneration(sessionId) === upload.generation &&
+            (msid === undefined || deps.mobilePairingActive(msid));
+
+        return deps.inSessionQueue(sessionId, () =>
+            locks.run(id, async (): Promise<ReceiveStatus> => {
+                if (!stillValid()) return discardPart();
+                const json = pendingFile(sessionId, id, "json");
+                const bodyFile = pendingFile(sessionId, id, IMAGE_EXTENSIONS[manifest.mimeType]);
+                const written: string[] = [];
+                const rollback = async (): Promise<void> => {
+                    for (const file of written) {
+                        await ignoreMissing(unlink(file)).catch(() => undefined);
+                    }
+                    await discardPart();
+                };
+                try {
+                    // The manifest lands first, so a restart can recover a published body.
+                    await writeFile(json, JSON.stringify(manifest), { flag: "wx", mode: 0o600 });
+                    written.push(json);
+                    await link(part, bodyFile);
+                    written.push(bodyFile);
+                    await unlink(part);
+                } catch (error) {
+                    await rollback();
+                    return isDiskFull(error) ? 507 : 404;
+                }
+                // Synchronous from here: pairing, generation and discard, then the commit.
+                if (!stillValid() || !reservation.commit()) {
+                    await rollback();
+                    return 404;
+                }
+                upload.reservation = null;
+                upload.state = "ready";
+                upload.readyAt = deps.now();
+                return 204;
+            }),
+        );
+    };
+
+    /** Creates `att/` without recursion: a session whose store is gone is never recreated. */
+    const makeAttDir = async (sessionId: string): Promise<void> => {
+        try {
+            await mkdir(dirname(store.path(sessionId, "att", "x.json")), { mode: 0o700 });
+        } catch (error) {
+            if (hasCode(error, "EEXIST")) return;
+            if (hasCode(error, "ENOENT")) throw new Error("Attachment not found", { cause: error });
+            throw error;
+        }
+    };
+
+    /** Idempotent promotion of one pending upload; the caller holds its lock and the session queue. */
+    const promote = async (sessionId: string, id: string): Promise<ClaimedAttachment> => {
+        const attId = `att-${id.slice("pending-".length)}`;
+        const requireLive = () => {
+            if (deps.liveGeneration(sessionId) === null) {
+                throw new Error("Session is not running");
+            }
+        };
+        const attJson = store.path(sessionId, "att", `${attId}.json`);
+        const pendingJson = pendingFile(sessionId, id, "json");
+
+        requireLive();
+        let manifest = await readManifest(attJson);
+        if (!manifest) {
+            manifest = await readManifest(pendingJson);
+            if (!manifest) throw new Error("Attachment not found");
+            await makeAttDir(sessionId);
+            try {
+                await copyFile(pendingJson, attJson, fsConstants.COPYFILE_EXCL);
+            } catch (error) {
+                if (!hasCode(error, "EEXIST")) throw error;
+            }
+        }
+
+        const ext = IMAGE_EXTENSIONS[manifest.mimeType];
+        const attBody = store.path(sessionId, "att", `${attId}.${ext}`);
+        requireLive();
+        await ignoreMissing(rename(pendingFile(sessionId, id, ext), attBody));
+        const info = await lstat(attBody).catch(() => null);
+        if (!info?.isFile()) throw new Error("Attachment not found");
+
+        requireLive();
+        const upload = uploads.get(id);
+        if (upload?.sessionId === sessionId && upload.state === "ready") abandon(upload);
+        await ignoreMissing(unlink(pendingJson));
+        return {
+            id: attId,
+            name: manifest.name,
+            mimeType: manifest.mimeType,
+            sizeBytes: manifest.sizeBytes,
+            ...(manifest.width !== undefined ? { width: manifest.width } : {}),
+            ...(manifest.height !== undefined ? { height: manifest.height } : {}),
+            file: attBody,
+        };
+    };
+
+    /** Size of a claimable id: ready here, or already promoted in this session. */
+    const claimableSize = async (sessionId: string, id: string): Promise<number> => {
+        const match = PENDING_ID.exec(id);
+        if (!match) throw new Error("Attachment not found");
+        const upload = uploads.get(id);
+        if (upload?.sessionId === sessionId && upload.state === "ready") return upload.sizeBytes;
+        let attJson: string;
+        try {
+            attJson = store.path(sessionId, "att", `att-${match[1]}.json`);
+        } catch {
+            throw new Error("Attachment not found");
+        }
+        const manifest = await readManifest(attJson);
+        if (!manifest) throw new Error("Attachment not found");
+        return manifest.sizeBytes;
+    };
+
+    /** The pending files on disk, grouped by pending id, per session. */
+    const scanPending = async (): Promise<Map<string, Map<string, Set<string>>>> => {
+        const bySession = new Map<string, Map<string, Set<string>>>();
+        for (const sessionId of await readdirOrEmpty(store.root)) {
+            let dir: string;
+            try {
+                dir = dirname(store.path(sessionId, "pending", "x.json"));
+            } catch {
+                continue;
+            }
+            const byId = new Map<string, Set<string>>();
+            for (const name of await readdirOrEmpty(dir)) {
+                const match = PENDING_FILE.exec(name);
+                if (!match) continue;
+                const exts = byId.get(match[1]) ?? new Set<string>();
+                exts.add(match[2]);
+                byId.set(match[1], exts);
+            }
+            if (byId.size > 0) bySession.set(sessionId, byId);
+        }
+        return bySession;
+    };
+
+    const bodyExt = (exts: Set<string>): string | null => {
+        for (const ext of Object.values(IMAGE_EXTENSIONS)) if (exts.has(ext)) return ext;
+        return null;
+    };
+
+    return {
+        async init() {
+            for (const [sessionId, byId] of await scanPending()) {
+                for (const [id, exts] of byId) {
+                    const ext = bodyExt(exts);
+                    const manifest = exts.has("json")
+                        ? await readManifest(pendingFile(sessionId, id, "json"))
+                        : null;
+                    const body =
+                        ext !== null &&
+                        manifest !== null &&
+                        IMAGE_EXTENSIONS[manifest.mimeType] === ext
+                            ? await lstat(pendingFile(sessionId, id, ext)).catch(() => null)
+                            : null;
+                    if (manifest === null || body === null || !body.isFile()) {
+                        await deletePendingFiles(sessionId, id);
+                        continue;
+                    }
+                    // Its bytes are already committed by `store.init()`.
+                    uploads.set(id, {
+                        id,
+                        sessionId,
+                        generation: null,
+                        name: manifest.name,
+                        mimeType: manifest.mimeType,
+                        sizeBytes: manifest.sizeBytes,
+                        expiresAt: 0,
+                        state: "ready",
+                        reservation: null,
+                        attempt: null,
+                        readyAt: body.mtimeMs,
+                    });
+                }
+            }
+        },
+
+        async createUpload(principal, sessionId, input) {
+            // Validates the id: it must name a store.
+            store.sessionDir(sessionId);
+            const mimeType = input.mimeType.toLowerCase();
+            if (!isImageMime(mimeType)) throw new Error("Image type not supported");
+            const { sizeBytes } = input;
+            if (!Number.isSafeInteger(sizeBytes) || sizeBytes < 1) {
+                throw new Error("Invalid attachment size");
+            }
+            if (sizeBytes > MEDIA_LIMITS.maxAttachmentBytes) throw new Error("Image is too large");
+            const name = displayName(input.name);
+
+            if ((await freeDiskBytes(store.root)) < MIN_FREE_DISK_BYTES) {
+                throw new Error("Media storage is full");
+            }
+            const generation = await deps.uploadTarget(sessionId, principal);
+            if (generation === null) throw new Error("This session can't take attachments");
+
+            // Synchronous from here: the tally, the reservation and the signature.
+            const tally = pendingTally(sessionId);
+            if (
+                tally.count >= MEDIA_LIMITS.maxPendingPerSession ||
+                tally.bytes + sizeBytes > MEDIA_LIMITS.maxPendingBytesPerSession
+            ) {
+                throw new Error("Too many pending attachments");
+            }
+            const reservation = store.reserve(sessionId, sizeBytes);
+            if (!reservation) throw new Error("Media storage is full");
+            const id = `pending-${randomUUID()}`;
+            const expiresAt = deps.now() + MEDIA_LIMITS.uploadTtlMs;
+            uploads.set(id, {
+                id,
+                sessionId,
+                generation,
+                name,
+                mimeType,
+                sizeBytes,
+                expiresAt,
+                state: "reserved",
+                reservation,
+                attempt: null,
+                readyAt: 0,
+            });
+            const claims: UploadClaims = {
+                v: 1,
+                up: true,
+                sid: sessionId,
+                ...(principal.kind === "mobile" ? { msid: principal.mobileSessionId } : {}),
+                id,
+                gen: generation,
+                exp: expiresAt,
+                size: sizeBytes,
+                mime: mimeType,
+            };
+            return {
+                attachmentId: id,
+                url: `${MEDIA_ROUTE_PREFIX}/upload/${deps.signer.sign(claims)}`,
+                expiresAt: new Date(expiresAt).toISOString(),
+            };
+        },
+
+        async receive(token, body, contentLength) {
+            const claims = deps.signer.verify(token, isUploadClaims);
+            if (claims === null) return 404;
+            const upload = uploads.get(claims.id);
+            if (upload?.sessionId !== claims.sid || upload.generation !== claims.gen) return 404;
+            // Decided synchronously, before touching disk or the ledger.
+            const valid =
+                claims.exp > deps.now() &&
+                (claims.msid === undefined || deps.mobilePairingActive(claims.msid)) &&
+                deps.liveGeneration(claims.sid) === claims.gen;
+            if (upload.state !== "reserved") return valid ? 409 : 404;
+            const reservation = upload.reservation;
+            if (!valid || reservation === null || reservation.signal.aborted) {
+                abandon(upload);
+                return 404;
+            }
+            upload.state = "receiving";
+            const attempt = new AbortController();
+            upload.attempt = attempt;
+            return receiveOwned(upload, reservation, attempt, claims, body, contentLength);
+        },
+
+        async claim(sessionId, pendingIds) {
+            if (pendingIds.length > MEDIA_LIMITS.maxAttachments) {
+                throw new Error("Too many attachments");
+            }
+            if (new Set(pendingIds).size !== pendingIds.length) {
+                throw new Error("Duplicate attachment");
+            }
+            let total = 0;
+            for (const id of pendingIds) total += await claimableSize(sessionId, id);
+            if (total > MEDIA_LIMITS.maxAttachmentBytesPerMessage) {
+                throw new Error("Attachments are too large");
+            }
+            return deps.inSessionQueue(sessionId, async () => {
+                if (deps.liveGeneration(sessionId) === null) {
+                    throw new Error("Session is not running");
+                }
+                const claimed: ClaimedAttachment[] = [];
+                for (const id of pendingIds) {
+                    claimed.push(await locks.run(id, () => promote(sessionId, id)));
+                }
+                return claimed;
+            });
+        },
+
+        async discard(sessionId, pendingIds) {
+            for (const id of pendingIds) {
+                const upload = uploads.get(id);
+                if (upload?.sessionId !== sessionId || upload.state === "removed") continue;
+                const wasReady = upload.state === "ready";
+                // Aborting first: the attempt cleans up its own part and releases.
+                upload.attempt?.abort();
+                abandon(upload);
+                if (!wasReady) continue;
+                await locks.run(id, () => deletePendingFiles(sessionId, id));
+            }
+        },
+
+        async lookup(sessionId, attachmentId) {
+            if (!ATT_ID.test(attachmentId)) return null;
+            let json: string;
+            try {
+                json = store.path(sessionId, "att", `${attachmentId}.json`);
+            } catch {
+                return null;
+            }
+            const manifest = await readManifest(json);
+            if (!manifest) return null;
+            return {
+                name: `${attachmentId}.${IMAGE_EXTENSIONS[manifest.mimeType]}`,
+                displayName: manifest.name,
+                mimeType: manifest.mimeType,
+            };
+        },
+
+        async sweep() {
+            const now = deps.now();
+            for (const upload of [...uploads.values()]) {
+                if (upload.state === "reserved" && upload.expiresAt <= now) {
+                    abandon(upload);
+                } else if (upload.state === "removed" && upload.expiresAt <= now) {
+                    // Tombstones answer 409 until the token expires; then the id is forgotten.
+                    uploads.delete(upload.id);
+                } else if (
+                    upload.state === "ready" &&
+                    now - upload.readyAt >= MEDIA_LIMITS.pendingSweepMs
+                ) {
+                    abandon(upload);
+                    await locks.run(upload.id, () =>
+                        deletePendingFiles(upload.sessionId, upload.id),
+                    );
+                }
+            }
+
+            for (const [sessionId, byId] of await scanPending()) {
+                for (const id of byId.keys()) {
+                    const known = uploads.get(id);
+                    if (known && known.state !== "removed") continue;
+                    await locks.run(id, async () => {
+                        // Re-checked under the lock: publication may have finished meanwhile.
+                        const current = uploads.get(id);
+                        if (current && current.state !== "removed") return;
+                        const ages = new Map<string, number>();
+                        for (const ext of ["json", ...Object.values(IMAGE_EXTENSIONS), "part"]) {
+                            const info = await lstat(pendingFile(sessionId, id, ext)).catch(
+                                () => null,
+                            );
+                            if (info?.isFile()) ages.set(ext, now - info.mtimeMs);
+                        }
+                        const partAge = ages.get("part");
+                        if (partAge !== undefined && partAge >= STALE_FILE_MS) {
+                            await ignoreMissing(unlink(pendingFile(sessionId, id, "part")));
+                        }
+                        ages.delete("part");
+                        if (ages.size === 0) return;
+                        const complete = ages.has("json") && ages.size === 2;
+                        const youngest = Math.min(...ages.values());
+                        if (youngest >= (complete ? MEDIA_LIMITS.pendingSweepMs : STALE_FILE_MS)) {
+                            await deletePendingFiles(sessionId, id);
+                        }
+                    });
+                }
+            }
+        },
+    };
+}

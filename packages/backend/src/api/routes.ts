@@ -39,6 +39,7 @@ import { registerMobileRoutes } from "./routes/mobile-routes";
 import { registerMediaRoutes } from "./routes/media-routes";
 import type { MobileAuthService } from "../services/mobile-auth";
 import type { MediaAccess } from "../services/media/media-access";
+import type { AttachmentStore } from "../services/media/attachments";
 
 interface ApiRouteDeps {
     apiRouter: ApiRouter;
@@ -81,6 +82,8 @@ interface ApiRouteDeps {
     connectedMobileSessionIds?: () => ReadonlySet<string>;
     /** Serves `/api/media/*`; without it those routes answer 404. */
     mediaAccess?: MediaAccess;
+    /** Receives `POST /api/media/upload/*`; without it uploads answer 404. */
+    attachments?: AttachmentStore;
 }
 
 function registerApiRoutes(deps: ApiRouteDeps): void {

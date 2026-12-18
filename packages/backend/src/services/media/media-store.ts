@@ -11,6 +11,14 @@ const FILE_NAME = /^[A-Za-z0-9-]+\.(png|jpg|gif|webp|json|part)$/;
 const SESSION_BUDGET_BYTES = MEDIA_LIMITS.storeBudgetBytes;
 const INSTANCE_BUDGET_BYTES = 5 * 1024 * 1024 * 1024;
 
+/** The store's file extension for each image type it keeps. */
+export const IMAGE_EXTENSIONS = {
+    "image/png": "png",
+    "image/jpeg": "jpg",
+    "image/gif": "gif",
+    "image/webp": "webp",
+} as const;
+
 export interface Reservation {
     readonly bytes: number;
     /** Aborted when the session is fenced: a writer stops and releases. */
@@ -35,6 +43,8 @@ export interface MediaStore {
     init(): Promise<void>;
     /** Synchronous: null when the session is fenced or a budget would be exceeded. */
     reserve(sessionId: string, bytes: number): Reservation | null;
+    /** Gives back committed bytes whose files were deleted; clamped at zero. */
+    releaseCommitted(sessionId: string, bytes: number): void;
     /** New reservations refused; unused ones cancelled; active writers aborted. No-op for an id that cannot name a store. */
     fence(sessionId: string): void;
     /** Fences, waits for writers holding open files, then deletes the session's store. Resolves when there is none. */
@@ -253,6 +263,13 @@ export function createMediaStore(dataDir: string, instanceId: string): MediaStor
                     settle(ledger, state);
                 },
             };
+        },
+        releaseCommitted(sessionId, bytes) {
+            const ledger = ledgers.get(sessionId);
+            if (!ledger || !Number.isFinite(bytes) || bytes <= 0) return;
+            const released = Math.min(ledger.committed, bytes);
+            ledger.committed -= released;
+            instanceUsed -= released;
         },
         fence,
         remove,

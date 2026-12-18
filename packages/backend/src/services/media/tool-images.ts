@@ -13,14 +13,7 @@ import {
 } from "@taskflow/shared";
 import type { SdkMediaSink } from "../sdk/types";
 import type { MediaAccessDeps } from "./media-access";
-import type { MediaStore } from "./media-store";
-
-const EXTENSIONS = {
-    "image/png": "png",
-    "image/jpeg": "jpg",
-    "image/gif": "gif",
-    "image/webp": "webp",
-} as const;
+import { IMAGE_EXTENSIONS, type MediaStore } from "./media-store";
 
 /** Longest base64 body that can decode to at most `maxImageBytes`. */
 const MAX_BASE64_LENGTH = Math.ceil(MEDIA_LIMITS.maxImageBytes / 3) * 4;
@@ -88,7 +81,7 @@ function isValidIndex(index: number): boolean {
 
 function storedNames(itemId: string, index: number): string[] {
     const prefix = itemPrefix(itemId);
-    return Object.values(EXTENSIONS).map((ext) => `${prefix}-${index}.${ext}`);
+    return Object.values(IMAGE_EXTENSIONS).map((ext) => `${prefix}-${index}.${ext}`);
 }
 
 function removeQuietly(path: string): void {
@@ -164,7 +157,11 @@ export function createToolImageSink(store: MediaStore, sessionId: string): SdkMe
             }
             const stem = `${itemPrefix(itemId)}-${index}`;
             const partPath = store.path(sessionId, "tool", `${stem}.part`);
-            const finalPath = store.path(sessionId, "tool", `${stem}.${EXTENSIONS[mimeType]}`);
+            const finalPath = store.path(
+                sessionId,
+                "tool",
+                `${stem}.${IMAGE_EXTENSIONS[mimeType]}`,
+            );
             try {
                 mkdirSync(dirname(finalPath), { recursive: true, mode: 0o700 });
                 writeFileSync(partPath, bytes, { mode: 0o600 });

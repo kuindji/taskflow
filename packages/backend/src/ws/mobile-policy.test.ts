@@ -39,6 +39,20 @@ describe("mobile WS allowlist", () => {
         await expectRejects(guard(MSG.SDK_SESSION_VISIT, { sessionId: "s1", outcome: "o1" }, ctx));
     });
 
+    test("attachment uploads and discards are session-scoped", async () => {
+        const eligible = createMobileWsGuard({
+            taskStore: {} as TaskStore,
+            isMobileEnabled: () => true,
+            isMobileSessionActive: () => true,
+            isSessionMobileEligible: async () => true,
+        });
+        for (const type of [MSG.ATTACHMENT_UPLOAD_CREATE, MSG.ATTACHMENT_DISCARD]) {
+            await expectRejects(guard(type, {}, ctx), /sessionId/);
+            await expectRejects(guard(type, { sessionId: "s1" }, ctx), /not accessible/);
+            await eligible(type, { sessionId: "s1" }, ctx);
+        }
+    });
+
     test("themes and git status are allowed", async () => {
         await guard(MSG.THEMES_LIST, {}, ctx);
         await guard(MSG.GIT_STATUS, {}, ctx);

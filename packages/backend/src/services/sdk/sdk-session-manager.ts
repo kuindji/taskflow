@@ -32,6 +32,7 @@ import type { SendToClientOptions } from "../../ws/server";
 import type { TaskStore } from "../task-store";
 import type { TrayStateTracker } from "../tray-state-tracker";
 import type { KeyedQueue } from "../keyed-queue";
+import type { MintPrincipal } from "../media/media-access";
 import { ownerIdOf } from "../session-owner";
 import { createProcessStopper, type StopCallOptions, type StopProcess } from "../process-stopper";
 import { MAX_DELTA_CHUNK_BYTES, splitUtf8Chunks, TextDeltaCoalescer } from "./delta-coalescer";
@@ -2047,7 +2048,7 @@ export class SdkSessionManager {
         }
     }
 
-    private assertAndBindMobileMutationSync(sessionId: string, callerCtx?: ClientContext): void {
+    private assertMobileMutationSync(sessionId: string, callerCtx?: ClientContext): void {
         if (callerCtx?.principal !== "mobile") return;
         if (!callerCtx.mobileSessionId || !this.isMobilePairingActive(callerCtx.mobileSessionId)) {
             throw new Error("Mobile session has been revoked");
@@ -2055,7 +2056,13 @@ export class SdkSessionManager {
         if (!this.isMobileOwnerEligibleSync(sessionId)) {
             throw new Error("Session is not accessible from mobile");
         }
-        this.recordAssociatedMobileSession(sessionId, callerCtx.mobileSessionId);
+    }
+
+    private assertAndBindMobileMutationSync(sessionId: string, callerCtx?: ClientContext): void {
+        this.assertMobileMutationSync(sessionId, callerCtx);
+        if (callerCtx?.principal === "mobile" && callerCtx.mobileSessionId) {
+            this.recordAssociatedMobileSession(sessionId, callerCtx.mobileSessionId);
+        }
     }
 
     /**
@@ -2492,6 +2499,37 @@ export class SdkSessionManager {
         }
         this.assertAndBindMobileMutationSync(sessionId, callerCtx);
         await session.handle.sendPrompt(text);
+    }
+
+    /**
+     * The live generation when `principal` could send the session a prompt now (the checks
+     * `sendPrompt` makes before dispatch, without binding the pairing); null otherwise.
+     */
+    async uploadGeneration(sessionId: string, principal: MintPrincipal): Promise<string | null> {
+        const callerCtx: ClientContext | undefined =
+            principal.kind === "mobile"
+                ? {
+                      clientId: "media-upload",
+                      principal: "mobile",
+                      mobileSessionId: principal.mobileSessionId,
+                  }
+                : undefined;
+        try {
+            const session = this.requireMutableSession(sessionId);
+            await this.assertMobileReadEligible(sessionId, callerCtx);
+            if (this.requireMutableSession(sessionId) !== session) return null;
+            this.assertMobileMutationSync(sessionId, callerCtx);
+            return session.generation;
+        } catch {
+            return null;
+        }
+    }
+
+    /** The live, published, not-closed, not-closing session's generation; null otherwise. */
+    liveGeneration(sessionId: string): string | null {
+        if (this.closingSessionIds.has(sessionId)) return null;
+        const session = this.liveSessions.get(sessionId);
+        return session && !session.closed && session.published ? session.generation : null;
     }
 
     reportSessionError(sessionId: string, error: string): void {

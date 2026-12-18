@@ -14,6 +14,8 @@ import { registerMediaRoutes } from "../api/routes/media-routes";
 import { createMediaAccess, type MediaAccess } from "../services/media/media-access";
 import { createMediaStore } from "../services/media/media-store";
 import { createPayloadSigner } from "../services/media/payload-signer";
+import { createAttachmentStore, type AttachmentStore } from "../services/media/attachments";
+import { KeyedQueue } from "../services/keyed-queue";
 
 // DOM typings omit Bun's supported custom-header constructor.
 const BunWebSocket = WebSocket as typeof WebSocket & {
@@ -770,9 +772,10 @@ describe("media route over the real server", () => {
     async function startMediaServer(
         mediaAccess: MediaAccess,
         tailnet: "active" | "provisional" | "off" = "off",
+        attachments?: AttachmentStore,
     ): Promise<number> {
         const apiRouter = new ApiRouter();
-        registerMediaRoutes({ apiRouter, mediaAccess });
+        registerMediaRoutes({ apiRouter, mediaAccess, attachments });
         apiRouter.register("GET", "/api/settings", async () => Response.json({ ok: true }));
         const auth: AuthContext = {
             token: T,
@@ -856,6 +859,62 @@ describe("media route over the real server", () => {
         });
         expect(settings.status).toBe(403);
         await settings.text();
+    });
+
+    function realAttachments(): AttachmentStore {
+        const queue = new KeyedQueue();
+        return createAttachmentStore({
+            signer: createPayloadSigner("media-server-test-key"),
+            store: createMediaStore(join(dir, "data"), "main"),
+            now: () => Date.now(),
+            inSessionQueue: (sessionId, step) => queue.run(sessionId, step),
+            uploadTarget: async (sessionId) => (sessionId === SID ? "gen-1" : null),
+            liveGeneration: (sessionId) => (sessionId === SID ? "gen-1" : null),
+            mobileEligible: async () => false,
+            mobilePairingActive: () => false,
+            freeDiskBytes: async () => Number.POSITIVE_INFINITY,
+        });
+    }
+
+    test("a token-only upload POST answers 204 with CORS; a bad token answers 404", async () => {
+        const attachments = realAttachments();
+        const port = await startMediaServer(realAccess(), "off", attachments);
+        const bytes = new Uint8Array(40);
+        bytes.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+        const created = await attachments.createUpload({ kind: "local" }, SID, {
+            name: "a.png",
+            mimeType: "image/png",
+            sizeBytes: bytes.byteLength,
+        });
+        const post = (path: string) =>
+            fetch(`http://127.0.0.1:${port}${path}`, {
+                method: "POST",
+                body: bytes,
+                headers: { Origin: "null", "Content-Type": "image/png" },
+                keepalive: false,
+            });
+        const ok = await post(created.url);
+        expect(ok.status).toBe(204);
+        expect(ok.headers.get("access-control-allow-origin")).toBe("*");
+        expect(ok.headers.get("cache-control")).toBe("private, no-store");
+        await ok.text();
+        const replay = await post(created.url);
+        expect(replay.status).toBe(409);
+        await replay.text();
+        const bad = await post("/api/media/upload/eyJ2IjoxfQ.c2ln");
+        expect(bad.status).toBe(404);
+        await bad.text();
+    });
+
+    test("an upload POST answers 404 when the backend has no attachment store", async () => {
+        const port = await startMediaServer(realAccess());
+        const response = await fetch(`http://127.0.0.1:${port}/api/media/upload/eyJ2IjoxfQ.c2ln`, {
+            method: "POST",
+            body: "x",
+            keepalive: false,
+        });
+        expect(response.status).toBe(404);
+        await response.text();
     });
 
     test("a non-matching media shape is refused by auth", async () => {

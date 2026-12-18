@@ -24,6 +24,7 @@ import { createMediaStore } from "./services/media/media-store";
 import { createToolImageSink, toolOutputImageLookup } from "./services/media/tool-images";
 import { createMediaAccess, mediaSessionHooks } from "./services/media/media-access";
 import { createPayloadSigner } from "./services/media/payload-signer";
+import { createAttachmentStore } from "./services/media/attachments";
 import { PtyManager } from "./services/pty-manager";
 import { GitService } from "./services/git-service";
 import { FileWatcher } from "./services/file-watcher";
@@ -124,6 +125,8 @@ import { homedir, hostname } from "os";
  *  release — a literal here silently drifts. `bun build --compile` inlines a
  *  JSON import, so this survives into the packaged binary. */
 const APP_VERSION: string = appPackage.version;
+/** The pending-upload sweep runs on this timer, not only when uploads arrive. */
+const ATTACHMENT_SWEEP_INTERVAL_MS = 15 * 60_000;
 
 async function main() {
     await ensureDirectories();
@@ -385,24 +388,46 @@ async function main() {
             sdkSessionManager.releaseClient(clientId);
         });
 
+        // One signer for media read URLs and attachment upload URLs.
+        const mediaSigner = createPayloadSigner(
+            readOrCreateMediaSigningKey(config.baseDir, config.instanceId),
+        );
+        const mediaHooks = mediaSessionHooks({
+            lifecycle: sessionLifecycle,
+            isMobileSessionActive: (mobileSessionId) => mobileAuth.isSessionActive(mobileSessionId),
+            isMobileEnabled,
+        });
+        // Chat image uploads (ATTACHMENT_UPLOAD_CREATE, POST /api/media/upload).
+        const attachments = createAttachmentStore({
+            signer: mediaSigner,
+            store: mediaStore,
+            now: () => Date.now(),
+            inSessionQueue: (sessionId, step) => sessionQueue.run(sessionId, step),
+            uploadTarget: (sessionId, principal) =>
+                sdkSessionManager.uploadGeneration(sessionId, principal),
+            liveGeneration: (sessionId) => sdkSessionManager.liveGeneration(sessionId),
+            mobileEligible: mediaHooks.mobileEligible,
+            mobilePairingActive: mediaHooks.mobilePairingActive,
+        });
+        // Pending uploads are rebuilt from disk before the server serves anything.
+        await attachments.init();
+        const attachmentSweep = setInterval(() => {
+            void attachments.sweep().catch((error: unknown) => {
+                console.error("Attachment sweep failed:", error);
+            });
+        }, ATTACHMENT_SWEEP_INTERVAL_MS);
+        attachmentSweep.unref();
+
         // One instance mints (MEDIA_URL_CREATE) and redeems (/api/media).
         const mediaAccess = createMediaAccess({
-            signer: createPayloadSigner(
-                readOrCreateMediaSigningKey(config.baseDir, config.instanceId),
-            ),
+            signer: mediaSigner,
             store: mediaStore,
             now: () => Date.now(),
             // config.baseDir is the config dir; the data dir moves independently of it.
             forbiddenRoots: [config.baseDir, config.dataDir, mediaStore.root, "/dev", "/proc"],
-            ...mediaSessionHooks({
-                lifecycle: sessionLifecycle,
-                isMobileSessionActive: (mobileSessionId) =>
-                    mobileAuth.isSessionActive(mobileSessionId),
-                isMobileEnabled,
-            }),
+            ...mediaHooks,
             toolOutputImage: toolOutputImageLookup(mediaStore),
-            // Section 4 fills the attachment index.
-            attachment: async () => null,
+            attachment: (sessionId, attachmentId) => attachments.lookup(sessionId, attachmentId),
         });
 
         const connectivityService = new ConnectivityService();
@@ -614,6 +639,7 @@ async function main() {
             sessionLifecycle,
             sdkSessionManager,
             mediaAccess,
+            attachments,
         });
         registerFileHandlers({
             router,
@@ -763,6 +789,7 @@ async function main() {
             mobileAuth,
             connectedMobileSessionIds: () => server.connectedMobileSessionIds(),
             mediaAccess,
+            attachments,
         });
 
         registerSystemHandlers({
@@ -914,6 +941,7 @@ async function main() {
             }
             connectivityService.shutdown();
             schedulerService.shutdown();
+            clearInterval(attachmentSweep);
             changeTracker.dispose();
             ptyManager.closeAll();
             simTeardownActive = true;

@@ -6,6 +6,7 @@ import { promisify } from "util";
 import type { ApiRouter } from "../router";
 import { matchMediaRoute } from "../media-route-match";
 import type { MediaAccess, ResolvedMedia } from "../../services/media/media-access";
+import type { AttachmentStore } from "../../services/media/attachments";
 
 const readFd = promisify(read);
 
@@ -26,6 +27,8 @@ interface MediaRouteDeps {
     apiRouter: ApiRouter;
     /** Absent until the backend builds one; every media request then answers 404. */
     mediaAccess?: MediaAccess;
+    /** Absent until the backend builds one; every upload then answers 404. */
+    attachments?: AttachmentStore;
 }
 
 function emptyResponse(status: number, body: string | null = null): Response {
@@ -224,12 +227,21 @@ async function mediaResponse(
     return new Response(fdStream(resolved, offset, length, finish), { status, headers });
 }
 
+/** A `Content-Length` that is a plain non-negative integer, else null. */
+function contentLength(req: Request): number | null {
+    const header = req.headers.get("content-length");
+    if (header === null || !/^\d+$/.test(header.trim())) return null;
+    const length = Number(header.trim());
+    return Number.isSafeInteger(length) ? length : null;
+}
+
 /**
  * `GET|HEAD /api/media/<token>/<name>` serves a signed media file;
- * `OPTIONS /api/media/upload/<token>` answers the upload preflight. Uploads
- * themselves (`POST`) arrive with Section 4 and answer 404 until then.
+ * `POST /api/media/upload/<token>` receives the bytes of a signed chat
+ * attachment upload (an empty response whose status is the outcome), and
+ * `OPTIONS` on the same path answers its preflight.
  */
-function registerMediaRoutes({ apiRouter, mediaAccess }: MediaRouteDeps): void {
+function registerMediaRoutes({ apiRouter, mediaAccess, attachments }: MediaRouteDeps): void {
     let activeStreams = 0;
 
     const serveRead = async (req: Request): Promise<Response> => {
@@ -281,7 +293,12 @@ function registerMediaRoutes({ apiRouter, mediaAccess }: MediaRouteDeps): void {
             },
         });
     });
-    apiRouter.register("POST", "/api/media/upload/:token", async () => notFound());
+    apiRouter.register("POST", "/api/media/upload/:token", async (req) => {
+        const match = matchMediaRoute(req.method, new URL(req.url).pathname);
+        if (match?.kind !== "upload" || !attachments) return notFound();
+        const status = await attachments.receive(match.token, req.body, contentLength(req));
+        return emptyResponse(status);
+    });
 }
 
 export { registerMediaRoutes };

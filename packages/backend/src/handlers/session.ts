@@ -1,5 +1,6 @@
 import { isSessionMode, MSG } from "@taskflow/shared";
 import type {
+    AttachmentUploadCreatePayload,
     MediaUrlCreatePayload,
     SdkMediaResource,
     SdkSessionHistoryPagePayload,
@@ -32,6 +33,7 @@ import { filterMasterSessions } from "../services/instance-filter";
 import { assertLaunchKey, createLaunchDedupe, launchScope } from "../services/launch-dedupe";
 import { config } from "../config";
 import type { MediaAccess, MintPrincipal } from "../services/media/media-access";
+import type { AttachmentStore } from "../services/media/attachments";
 
 interface SessionHandlerDeps {
     router: Router;
@@ -40,7 +42,11 @@ interface SessionHandlerDeps {
     sessionLifecycle: ReturnType<typeof createSessionLifecycle>;
     sdkSessionManager?: SdkSessionManager;
     mediaAccess?: MediaAccess;
+    attachments?: AttachmentStore;
 }
+
+/** At most this many ids per discard request. */
+const MAX_DISCARD_IDS = 20;
 
 function isValidSessionMode(mode: unknown): mode is SessionMode | undefined {
     return mode === undefined || isSessionMode(mode);
@@ -81,6 +87,30 @@ function parseMediaUrlCreate(payload: unknown): MediaUrlCreatePayload {
     return { sessionId, resource, ...(download !== undefined ? { download } : {}) };
 }
 
+function parseAttachmentUploadCreate(payload: unknown): AttachmentUploadCreatePayload {
+    const invalid = new Error("Invalid attachment request");
+    if (!isRecord(payload)) throw invalid;
+    const { sessionId, name, mimeType, sizeBytes } = payload;
+    if (typeof sessionId !== "string" || sessionId.length === 0) throw invalid;
+    if (typeof name !== "string" || typeof mimeType !== "string") throw invalid;
+    if (typeof sizeBytes !== "number") throw invalid;
+    return { sessionId, name, mimeType, sizeBytes };
+}
+
+function parseAttachmentDiscard(payload: unknown): { sessionId: string; attachmentIds: string[] } {
+    const invalid = new Error("Invalid attachment request");
+    if (!isRecord(payload)) throw invalid;
+    const { sessionId, attachmentIds } = payload;
+    if (typeof sessionId !== "string" || sessionId.length === 0) throw invalid;
+    if (!Array.isArray(attachmentIds) || attachmentIds.length > MAX_DISCARD_IDS) throw invalid;
+    const ids: string[] = [];
+    for (const id of attachmentIds) {
+        if (typeof id !== "string") throw invalid;
+        ids.push(id);
+    }
+    return { sessionId, attachmentIds: ids };
+}
+
 /** Local desktop clients mint for any session, mobile only through its pairing; nobody else. */
 function mintPrincipalOf(ctx: ClientContext): MintPrincipal {
     if (ctx.principal === undefined || ctx.principal === "local") return { kind: "local" };
@@ -91,8 +121,15 @@ function mintPrincipalOf(ctx: ClientContext): MintPrincipal {
 }
 
 export function registerSessionHandlers(deps: SessionHandlerDeps): void {
-    const { router, ptyManager, taskStore, sessionLifecycle, sdkSessionManager, mediaAccess } =
-        deps;
+    const {
+        router,
+        ptyManager,
+        taskStore,
+        sessionLifecycle,
+        sdkSessionManager,
+        mediaAccess,
+        attachments,
+    } = deps;
     const sessionLaunches = createLaunchDedupe<{ sessionId: string; mode: SessionMode }>({
         ttlMs: 10 * 60_000,
         maxEntries: 200,
@@ -360,6 +397,20 @@ export function registerSessionHandlers(deps: SessionHandlerDeps): void {
             const principal = mintPrincipalOf(ctx);
             const { sessionId, resource, download } = parseMediaUrlCreate(payload);
             return mediaAccess.mint(principal, sessionId, resource, { download });
+        });
+    }
+
+    if (attachments) {
+        router.register(MSG.ATTACHMENT_UPLOAD_CREATE, async (payload, ctx) => {
+            const principal = mintPrincipalOf(ctx);
+            const { sessionId, ...input } = parseAttachmentUploadCreate(payload);
+            return attachments.createUpload(principal, sessionId, input);
+        });
+        router.register(MSG.ATTACHMENT_DISCARD, async (payload, ctx) => {
+            mintPrincipalOf(ctx);
+            const { sessionId, attachmentIds } = parseAttachmentDiscard(payload);
+            await attachments.discard(sessionId, attachmentIds);
+            return { success: true };
         });
     }
 

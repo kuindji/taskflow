@@ -200,7 +200,7 @@ function truncateUtf8(value: string, maxBytes: number): string {
 }
 
 /** ≤ 100 bytes, no separators or control characters; a cut keeps the extension. */
-function displayName(raw: string): string {
+export function displayName(raw: string): string {
     let kept = "";
     for (const char of raw) if (!isStrippedChar(char)) kept += char;
     const clean = kept.trim();

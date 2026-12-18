@@ -97,6 +97,26 @@ describe("createMediaStore", () => {
         expect(store.reserve("s-1", 1)).toBeNull();
     });
 
+    test("releaseCommitted gives committed bytes back to the session and instance, clamped at zero", () => {
+        const committed = store.reserve("s-1", SESSION_BUDGET);
+        expect(committed?.commit()).toBe(true);
+        expect(store.reserve("s-1", 1)).toBeNull();
+        store.releaseCommitted("s-1", 100);
+        expect(store.reserve("s-1", 101)).toBeNull();
+        expect(store.reserve("s-1", 100)?.commit()).toBe(true);
+        // More than committed clamps: the session is empty, not negative.
+        store.releaseCommitted("s-1", SESSION_BUDGET * 3);
+        expect(store.reserve("s-1", SESSION_BUDGET + 1)).toBeNull();
+        expect(store.reserve("s-1", SESSION_BUDGET)).not.toBeNull();
+        // The instance budget is back too: four more full sessions fit beside it.
+        for (let i = 0; i < 4; i += 1) {
+            expect(store.reserve(`t-${i}`, SESSION_BUDGET)).not.toBeNull();
+        }
+        expect(store.reserve("t-9", 1)).toBeNull();
+        // Unknown sessions are a no-op.
+        store.releaseCommitted("never", 10);
+    });
+
     test("the instance budget is shared by every session", () => {
         for (let i = 0; i < 5; i += 1) {
             expect(store.reserve(`s-${i}`, SESSION_BUDGET)).not.toBeNull();

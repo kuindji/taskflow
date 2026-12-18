@@ -2,7 +2,9 @@ import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { mkdir, rm, writeFile } from "fs/promises";
 import { join } from "path";
 import {
+    MEDIA_LIMITS,
     MSG,
+    type AttachmentUploadCreateResponse,
     type MediaUrlCreateResponse,
     type SessionCreateResponse,
     type SessionRef,
@@ -27,13 +29,14 @@ import {
 import { createMediaStore, type MediaStore } from "../../services/media/media-store";
 import { createToolImageSink, toolOutputImageLookup } from "../../services/media/tool-images";
 import { createPayloadSigner } from "../../services/media/payload-signer";
+import { createAttachmentStore, type AttachmentStore } from "../../services/media/attachments";
 import type { ClientContext } from "../../ws/router";
 import { registerSessionHandlers } from "../session";
 
 const MOBILE: ClientContext = { clientId: "m1", principal: "mobile", mobileSessionId: "mob-1" };
 
 /** A PNG header: signature + IHDR with the given size. */
-function png(width: number, height: number): Uint8Array {
+function png(width: number, height: number): Uint8Array<ArrayBuffer> {
     const bytes = new Uint8Array(33);
     bytes.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
     const data = new DataView(bytes.buffer);
@@ -330,5 +333,158 @@ describe("MEDIA_URL_CREATE", () => {
         }
         const ok = await mint({ sessionId, resource: file, download: true });
         expect(ok.url).toEndWith("/shot.png");
+    });
+});
+
+describe("ATTACHMENT_UPLOAD_CREATE and ATTACHMENT_DISCARD", () => {
+    let h: Awaited<ReturnType<typeof createSdkSessionHarness>>;
+    let router: TestRouter;
+    let attachments: AttachmentStore;
+    let mediaAccess: MediaAccess;
+    let task: Task;
+
+    beforeEach(async () => {
+        h = await createSdkSessionHarness("taskflow-session-attachments-");
+        const mediaStore = createMediaStore(join(h.tempDir, "data"), "test");
+        await mediaStore.init();
+        const signer = createPayloadSigner("session-attachments-test-key");
+        const hooks = mediaSessionHooks({
+            lifecycle: h.lifecycle,
+            isMobileSessionActive: (mobileSessionId) => h.activeMobileSessions.has(mobileSessionId),
+            isMobileEnabled: () => true,
+        });
+        attachments = createAttachmentStore({
+            signer,
+            store: mediaStore,
+            now: () => Date.now(),
+            inSessionQueue: (sessionId, step) => h.queue.run(sessionId, step),
+            uploadTarget: (sessionId, principal) =>
+                h.sdkManager.uploadGeneration(sessionId, principal),
+            liveGeneration: (sessionId) => h.sdkManager.liveGeneration(sessionId),
+            mobileEligible: hooks.mobileEligible,
+            mobilePairingActive: hooks.mobilePairingActive,
+            freeDiskBytes: async () => Number.POSITIVE_INFINITY,
+        });
+        await attachments.init();
+        mediaAccess = createMediaAccess({
+            signer,
+            store: mediaStore,
+            now: () => Date.now(),
+            forbiddenRoots: [join(h.tempDir, "data")],
+            ...hooks,
+            toolOutputImage: toolOutputImageLookup(mediaStore),
+            attachment: (sessionId, attachmentId) => attachments.lookup(sessionId, attachmentId),
+        });
+        router = new TestRouter();
+        registerSessionHandlers({
+            router,
+            ptyManager: h.ptyManager as unknown as PtyManager,
+            taskStore: h.store,
+            sessionLifecycle: h.lifecycle,
+            sdkSessionManager: h.sdkManager,
+            mediaAccess,
+            attachments,
+        });
+        const project = await h.store.addProject({ name: "proj", path: h.projectPath });
+        task = await h.store.createTask({ projectId: project.id, title: "T", description: "" });
+    });
+
+    afterEach(async () => {
+        await h.sdkManager.stopAllSessions();
+        await rm(h.tempDir, { recursive: true, force: true });
+    });
+
+    async function liveSdkSession(): Promise<string> {
+        const created = (await router.handle(MSG.SESSION_CREATE, {
+            taskId: task.id,
+            type: "claude",
+            mode: "sdk",
+        })) as SessionCreateResponse;
+        return created.sessionId;
+    }
+
+    function createUpload(payload: unknown, ctx?: ClientContext) {
+        return router.handle(
+            MSG.ATTACHMENT_UPLOAD_CREATE,
+            payload,
+            ctx,
+        ) as Promise<AttachmentUploadCreateResponse>;
+    }
+
+    test("an upload for a live session is received, claimed and minted as an attachment", async () => {
+        const sessionId = await liveSdkSession();
+        const bytes = png(6, 2);
+        const created = await createUpload({
+            sessionId,
+            name: "pic.png",
+            mimeType: "image/png",
+            sizeBytes: bytes.byteLength,
+        });
+        const token = created.url.slice("/api/media/upload/".length);
+        const body = new Response(bytes).body;
+        expect(await attachments.receive(token, body, bytes.byteLength)).toBe(204);
+        const [claimed] = await attachments.claim(sessionId, [created.attachmentId]);
+        const minted = await mediaAccess.mint({ kind: "local" }, sessionId, {
+            kind: "attachment",
+            attachmentId: claimed.id,
+        });
+        expect(minted.url).toEndWith("/pic.png");
+        expect(minted.width).toBe(6);
+    });
+
+    test("an unknown, closing or CLI session and a revoked phone are refused; an eligible phone is not", async () => {
+        const input = { name: "a.png", mimeType: "image/png", sizeBytes: 33 };
+        await expectRejects(createUpload({ sessionId: "nope", ...input }));
+        const cli = (await router.handle(MSG.SESSION_CREATE, {
+            taskId: task.id,
+            type: "claude",
+            mode: "cli",
+        })) as SessionCreateResponse;
+        await expectRejects(createUpload({ sessionId: cli.sessionId, ...input }));
+
+        const sessionId = await liveSdkSession();
+        await createUpload({ sessionId, ...input }, MOBILE);
+        await expectRejects(
+            createUpload({ sessionId, ...input }, { ...MOBILE, mobileSessionId: "revoked" }),
+        );
+        h.sdkManager.markClosing(sessionId);
+        expect(h.sdkManager.liveGeneration(sessionId)).toBeNull();
+        await expectRejects(createUpload({ sessionId, ...input }));
+        h.sdkManager.clearClosing(sessionId);
+        expect(h.sdkManager.liveGeneration(sessionId)).not.toBeNull();
+        await createUpload({ sessionId, ...input });
+    });
+
+    test("malformed payloads are refused; discard frees a slot", async () => {
+        const sessionId = await liveSdkSession();
+        const input = { name: "a.png", mimeType: "image/png", sizeBytes: 33 };
+        for (const bad of [
+            null,
+            { ...input },
+            { sessionId: "", ...input },
+            { sessionId, ...input, name: 1 },
+            { sessionId, ...input, mimeType: null },
+            { sessionId, ...input, sizeBytes: "33" },
+        ]) {
+            await expectRejects(createUpload(bad), /Invalid attachment request/);
+        }
+        for (const bad of [
+            { sessionId },
+            { sessionId, attachmentIds: "x" },
+            { sessionId, attachmentIds: [1] },
+            { sessionId, attachmentIds: Array.from({ length: 21 }, (_, i) => `id-${i}`) },
+        ]) {
+            await expectRejects(
+                router.handle(MSG.ATTACHMENT_DISCARD, bad),
+                /Invalid attachment request/,
+            );
+        }
+        const ids: string[] = [];
+        for (let i = 0; i < MEDIA_LIMITS.maxPendingPerSession; i += 1) {
+            ids.push((await createUpload({ sessionId, ...input })).attachmentId);
+        }
+        await expectRejects(createUpload({ sessionId, ...input }), "Too many pending attachments");
+        await router.handle(MSG.ATTACHMENT_DISCARD, { sessionId, attachmentIds: ids.slice(0, 1) });
+        await createUpload({ sessionId, ...input });
     });
 });
