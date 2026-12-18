@@ -1,4 +1,8 @@
-export interface SessionVisitInput {
+import type { SdkConnectionState } from "@taskflow/session-ui/core";
+
+import type { SessionView } from "./session-view";
+
+interface SessionVisitInput {
     /** The session's unseen outcome id, if the backend reported one. */
     outcome: string | undefined;
     mode: "sdk" | "cli";
@@ -13,6 +17,25 @@ export interface SessionVisitInput {
     connected: boolean;
     /** The chat itself is on screen and its snapshot has loaded. */
     chatReady: boolean;
+}
+
+/**
+ * True when the chat on screen is current: the app's first load finished (no "Loading…"), the
+ * view is the chat, its snapshot loaded, and the latest subscribe (a reconnect's resync too)
+ * has landed, so a cached chat from before a drop doesn't count.
+ */
+export function isChatCurrent(input: {
+    initialLoaded: boolean;
+    view: SessionView;
+    connectionState: SdkConnectionState | undefined;
+    synced: boolean;
+}): boolean {
+    return (
+        input.initialLoaded &&
+        input.view === "chat" &&
+        input.connectionState === "ready" &&
+        input.synced
+    );
 }
 
 /**

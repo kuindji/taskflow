@@ -12,6 +12,7 @@ import { useConnection } from "../connection/useConnection";
 import { useSocketStatus } from "../connection/useSocketStatus";
 import { findSessionContext } from "../lib/session-lookup";
 import { resolveSessionView, sessionErrorText, shouldReloadTranscript } from "../lib/session-view";
+import { isChatCurrent } from "../lib/session-visit";
 import type { PillModel } from "../lib/sidebar-model";
 import { sessionHold } from "../lib/subscription-plan";
 import { useTheme } from "../theme/useTheme";
@@ -24,7 +25,7 @@ import { KeyboardAvoider } from "./KeyboardAvoider";
 import { sessionHolds } from "./hold";
 import { RequestSubmitContext, SessionActionsContext } from "./SessionContexts";
 import { SessionGone } from "./SessionGone";
-import { sessionUi } from "./session-ui-store";
+import { sessionUi, useSessionUi } from "./session-ui-store";
 import { StartingView } from "./StartingView";
 import { TranscriptBar, TranscriptLoadFailed } from "./TranscriptView";
 import { useSessionController } from "./useSessionController";
@@ -174,6 +175,7 @@ export function SessionScreen(props: {
     );
     const ref = context?.ref;
     const view = resolveSessionView(ref, status, sdk);
+    const synced = useSessionUi(sessionKey ?? "", (ui) => ui.synced);
     const holdKind = sessionHold(view).kind;
     const agentType: SdkAgentType | undefined =
         ref && supportsSdkMode(ref.type) ? ref.type : undefined;
@@ -248,7 +250,12 @@ export function SessionScreen(props: {
         mode: ref?.mode === "sdk" ? "sdk" : "cli",
         state: ref?.state ?? "live",
         obscured: props.obscured ?? false,
-        chatReady: view === "chat" && sdk?.connectionState === "ready",
+        chatReady: isChatCurrent({
+            initialLoaded,
+            view,
+            connectionState: sdk?.connectionState,
+            synced,
+        }),
     });
 
     const transcriptFailed = shouldReloadTranscript(view, sdk);
