@@ -13,11 +13,13 @@ function SettingRow({ label, hint, children, className }: SettingRowProps) {
     return (
         <div
             className={cn(
-                "hover:bg-island-base flex items-center justify-between rounded-md transition-colors",
+                "hover:bg-island-base flex min-w-0 items-center justify-between gap-3 rounded-md transition-colors",
                 className,
             )}>
-            <div className="flex min-w-0 flex-1 items-center gap-1.5 pr-6">
-                <div className="text-secondary-foreground text-[13px] font-medium">{label}</div>
+            <div className="flex min-w-0 flex-1 items-center gap-1.5">
+                <div className="text-secondary-foreground min-w-0 truncate text-[13px] font-medium">
+                    {label}
+                </div>
                 {hint && (
                     <Tooltip>
                         <TooltipTrigger>
@@ -30,7 +32,7 @@ function SettingRow({ label, hint, children, className }: SettingRowProps) {
                     </Tooltip>
                 )}
             </div>
-            <div className="shrink-0">{children}</div>
+            <div className="min-w-0 shrink-0">{children}</div>
         </div>
     );
 }

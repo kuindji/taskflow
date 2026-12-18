@@ -688,4 +688,15 @@ describe("internal agent skill files", () => {
         expect(await readFile(docPath, "utf8")).toContain("connectOverCDP");
         expect(await readFile(skillPath, "utf8")).toContain(docPath);
     });
+
+    it("writes the simulator doc and includes the sim nudge in PROMPT_BASE", async () => {
+        const baseDir = await mkdtemp(join(tmpdir(), "taskflow-skill-test-"));
+        tempDirs.push(baseDir);
+        const skillPath = await ensureInternalAgentSkillFile(baseDir);
+        const docPath = join(dirname(skillPath), "taskflow-cli-sim-commands.md");
+        expect(await readFile(docPath, "utf8")).toContain("taskflow-cli sim open --ios");
+        expect(await readFile(skillPath, "utf8")).toContain(docPath);
+        expect(buildSystemPrompt(false)).toContain("taskflow-cli sim open --ios");
+        expect(buildSystemPrompt(false)).toContain("taskflow-cli sim close <tabId>");
+    });
 });

@@ -24,7 +24,7 @@ function AgentOptionsDialog({
 }: AgentOptionsDialogProps) {
     return (
         <Dialog open={open} onOpenChange={onOpenChange}>
-            <DialogContent className="sm:max-w-sm">
+            <DialogContent className="flex max-h-[calc(100vh-2rem)] flex-col overflow-y-auto sm:max-w-md">
                 <DialogHeader>
                     <DialogTitle>{title}</DialogTitle>
                 </DialogHeader>

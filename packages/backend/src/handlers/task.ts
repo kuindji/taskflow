@@ -1,4 +1,5 @@
 import type { BrowserTabService } from "../services/browser-tab-service";
+import type { SimTabService } from "../services/sim/sim-tab-service";
 import { MSG } from "@taskflow/shared";
 import type {
     TaskListPayload,
@@ -28,6 +29,7 @@ import { canDisableFailedWorktree } from "../services/worktree-setup";
 
 interface TaskHandlerDeps {
     browserTabService: Pick<BrowserTabService, "closeForOwner">;
+    simTabService?: Pick<SimTabService, "closeForOwner">;
     router: Router;
     store: TaskStore;
     gitService: GitService;
@@ -59,6 +61,7 @@ export function registerTaskHandlers(deps: TaskHandlerDeps): void {
         flowRunner,
         changeTracker,
         browserTabService,
+        simTabService,
     } = deps;
     const taskCreations = createLaunchDedupe<Task>({ ttlMs: 10 * 60_000, maxEntries: 200 });
 
@@ -214,6 +217,7 @@ export function registerTaskHandlers(deps: TaskHandlerDeps): void {
                         const archivedSubtask = await store.archiveTask(subtask.id);
                         archivedSubtasks.push(archivedSubtask);
                         await browserTabService.closeForOwner({ taskId: subtask.id });
+                        await simTabService?.closeForOwner({ taskId: subtask.id });
                     }
                 }
 
@@ -221,6 +225,7 @@ export function registerTaskHandlers(deps: TaskHandlerDeps): void {
                 const archived = await store.archiveTask(id);
                 changeTracker?.untrack(id);
                 await browserTabService.closeForOwner({ taskId: id });
+                await simTabService?.closeForOwner({ taskId: id });
                 const filtered = filterTaskSessions(archived, config.instanceId);
                 // Broadcast parent first so desktop's live-list cascade removes subtasks
                 // before individual subtask archive updates arrive.
@@ -283,11 +288,13 @@ export function registerTaskHandlers(deps: TaskHandlerDeps): void {
                         await store.deleteTask(subtask.id);
                         deletedSubtaskIds.push(subtask.id);
                         await browserTabService.closeForOwner({ taskId: subtask.id });
+                        await simTabService?.closeForOwner({ taskId: subtask.id });
                     }
                     for (const subtask of archivedSubtasks) {
                         await store.deleteArchived(subtask.id);
                         deletedSubtaskIds.push(subtask.id);
                         await browserTabService.closeForOwner({ taskId: subtask.id });
+                        await simTabService?.closeForOwner({ taskId: subtask.id });
                     }
                 }
 
@@ -299,6 +306,7 @@ export function registerTaskHandlers(deps: TaskHandlerDeps): void {
                 }
                 changeTracker?.untrack(id);
                 await browserTabService.closeForOwner({ taskId: id });
+                await simTabService?.closeForOwner({ taskId: id });
 
                 for (const subtaskId of deletedSubtaskIds) {
                     broadcast?.({ type: MSG.TASK_DELETED, payload: { id: subtaskId } });

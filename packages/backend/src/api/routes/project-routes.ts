@@ -1,4 +1,5 @@
 import type { BrowserTabService } from "../../services/browser-tab-service";
+import type { SimTabService } from "../../services/sim/sim-tab-service";
 import type { ApiRouter } from "../router";
 import type { TaskStore } from "../../services/task-store";
 import type { PtyManager } from "../../services/pty-manager";
@@ -18,6 +19,7 @@ import {
 
 interface ProjectRouteDeps {
     browserTabService: Pick<BrowserTabService, "closeForOwner">;
+    simTabService?: Pick<SimTabService, "closeForOwner">;
     apiRouter: ApiRouter;
     taskStore: TaskStore;
     ptyManager: PtyManager;
@@ -37,6 +39,7 @@ function registerProjectRoutes(deps: ProjectRouteDeps): void {
         changeTracker,
         browserTabService,
         withProjectRemoval,
+        simTabService,
     } = deps;
 
     function runWithProjectRemoval<T>(projectId: string, work: () => Promise<T>): Promise<T> {
@@ -121,6 +124,10 @@ function registerProjectRoutes(deps: ProjectRouteDeps): void {
                 await browserTabService.closeForOwner({ projectId: params.id });
                 for (const task of tasks)
                     await browserTabService.closeForOwner({ taskId: task.id });
+                await simTabService?.closeForOwner({
+                    projectId: params.id,
+                    taskIds: tasks.map((task) => task.id),
+                });
                 changeTracker?.untrack(params.id);
                 broadcast({ type: MSG.PROJECT_REMOVED, payload: { id: params.id } });
                 return jsonResponse({ success: true });
@@ -248,6 +255,13 @@ function registerProjectRoutes(deps: ProjectRouteDeps): void {
             if (updates.path) {
                 changeTracker?.untrack(params.id);
                 changeTracker?.track(params.id, updates.path);
+            }
+            if (updates.hidden === true && simTabService) {
+                const tasks = await taskStore.listTasks(params.id);
+                await simTabService.closeForOwner({
+                    projectId: params.id,
+                    taskIds: tasks.map((task) => task.id),
+                });
             }
             broadcast({
                 type: MSG.PROJECT_UPDATED,

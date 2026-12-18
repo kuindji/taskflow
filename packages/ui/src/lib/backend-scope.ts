@@ -116,6 +116,26 @@ export function createSlices<T>() {
         drop(backendId: string): void {
             slices.delete(backendId);
         },
+        rekey(fromId: string, toId: string): boolean {
+            if (fromId === toId) return false;
+            const existing = slices.get(fromId);
+            if (!existing) return false;
+            slices.delete(fromId);
+            const target = slices.get(toId);
+            const retagged = existing.items.map((item) => ({ ...item, backendId: toId }));
+            if (target) {
+                target.items = target.items.length > 0 ? target.items : retagged;
+                target.revision++;
+            } else {
+                slices.set(toId, {
+                    items: retagged,
+                    revision: existing.revision + 1,
+                    generation: existing.generation,
+                    pending: existing.pending,
+                });
+            }
+            return true;
+        },
         backends(): string[] {
             return [...slices.keys()];
         },

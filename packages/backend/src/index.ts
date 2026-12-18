@@ -89,6 +89,17 @@ import { BrowserTabStore } from "./services/browser-tab-store";
 import { createBrowserHostClient } from "./services/browser-host-client";
 import { createBrowserTabService } from "./services/browser-tab-service";
 import { registerBrowserHandlers } from "./handlers/browser";
+import {
+    AndroidPortPool,
+    listAndroidDevices,
+    resolveAndroidDevice,
+} from "./services/sim/android-devices";
+import { createAndroidDriver } from "./services/sim/android-driver";
+import { listIosDevices, resolveIosDevice } from "./services/sim/ios-devices";
+import { createIosDriver } from "./services/sim/ios-driver";
+import { createSimStreamGateway } from "./services/sim/sim-stream-gateway";
+import { createSimTabService } from "./services/sim/sim-tab-service";
+import { registerSimHandlers } from "./handlers/sim";
 import { RemoteAgentService } from "./services/remote-agent-service";
 import { ConnectivityService } from "./services/connectivity-service";
 import { registerRemoteAgentHandlers } from "./handlers/remote-agent";
@@ -144,6 +155,43 @@ async function main() {
             },
         });
         const cdpGateway = createCdpGateway({ service: browserTabService });
+        const androidPortPool = new AndroidPortPool();
+        const simTabService = createSimTabService({
+            broadcast: (event) => server.broadcast(event),
+            isOwnerActive: async (scope) => {
+                if (scope.kind === "task") {
+                    const task = await store.getTask(scope.taskId);
+                    if (!task || task.status === "archived") return false;
+                    const project = await store.getProject(task.projectId);
+                    return project !== null && !project.hidden;
+                }
+                if (scope.kind === "project") {
+                    const project = await store.getProject(scope.projectId);
+                    return project !== null && !project.hidden;
+                }
+                return true;
+            },
+            listDevices: async (platform) => {
+                if (platform === "ios") return listIosDevices();
+                if (platform === "android") return listAndroidDevices();
+                const [ios, android] = await Promise.all([listIosDevices(), listAndroidDevices()]);
+                return [...ios, ...android];
+            },
+            resolveDevice: (platform, query) =>
+                platform === "ios" ? resolveIosDevice(query) : resolveAndroidDevice(query),
+            createDriver: ({ tabId, platform, deviceTarget }) =>
+                platform === "ios"
+                    ? createIosDriver({
+                          udid: deviceTarget,
+                          instanceId: config.instanceId,
+                          tabId,
+                      })
+                    : createAndroidDriver({
+                          avdName: deviceTarget,
+                          portPool: androidPortPool,
+                      }),
+        });
+        const simStreamGateway = createSimStreamGateway(simTabService);
         await store.repairMovedSessions(config.instanceId);
         await store.reconcileInterruptedSessions(config.instanceId, config.bootId);
         const sweptLogs = await store.sweepOrphanSessionLogs();
@@ -232,6 +280,7 @@ async function main() {
                 isMobileSessionDispatchAllowed: (mobileSessionId) =>
                     Boolean(mobileRefs.mobileAuth?.isSessionActive(mobileSessionId)),
                 isMobileAccessAvailable: isMobileEnabled,
+                simStreamGateway,
             },
         );
         const changeTracker = new ChangeTracker(gitService, server.broadcast);
@@ -503,11 +552,13 @@ async function main() {
             changeTracker,
             server.broadcast,
             (projectId, work) => sessionLifecycle.withProjectRemoval(projectId, work),
+            simTabService,
         );
         registerTaskHandlers({
             router,
             store,
             browserTabService,
+            simTabService,
             gitService,
             broadcast: server.broadcast,
             closeSession: (sessionId) => {
@@ -607,6 +658,7 @@ async function main() {
         });
         registerDevServerHandlers({ router, devServerService });
         registerBrowserHandlers({ router, browserTabService });
+        registerSimHandlers({ router, simTabService });
         const generateScheduleName = createScheduleNameGenerator({ builtinActionRunner });
 
         registerScheduleHandlers({
@@ -662,6 +714,7 @@ async function main() {
             notificationStore,
             devServerService,
             browserTabService,
+            simTabService,
             scheduleStore,
             shells,
             systemShellPath,
@@ -830,6 +883,7 @@ async function main() {
             schedulerService.shutdown();
             changeTracker.dispose();
             ptyManager.closeAll();
+            await simTabService.closeAll();
             await sessionLifecycle.drainSessionOutput();
             await Promise.allSettled([
                 tailscaleShutdown,

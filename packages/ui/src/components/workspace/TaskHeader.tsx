@@ -27,13 +27,6 @@ import { CopyButton } from "@/components/ui/copy-button";
 import { CommitDialog } from "./CommitDialog";
 import { ForkProjectDialog } from "./ForkProjectDialog";
 import { RemoveProjectDialog } from "./RemoveProjectDialog";
-import {
-    getElementMenuPosition,
-    showNativeMenuAndRun,
-    supportsNativeMenus,
-    type NativeMenuActionMap,
-    type NativeMenuItem,
-} from "@/lib/native-menu";
 import { PenIcon } from "@/components/pen-icons/PenIcon";
 import type { PenIconName } from "@/components/pen-icons/types";
 import useIsElectron from "@/hooks/useIsElectron";
@@ -134,7 +127,6 @@ export function TaskHeader({ task, project, onDiff, onHistory }: TaskHeaderProps
     const infoLabel = task ? "task" : "project";
     const isArchivedTask = task?.status === "archived";
     const canShowTaskExtras = !!task && !isArchivedTask && !task.parentId;
-    const nativeMenus = supportsNativeMenus();
 
     const handlePull = useCallback(async () => {
         if (pulling || !gitRepoPath) return;
@@ -223,77 +215,6 @@ export function TaskHeader({ task, project, onDiff, onHistory }: TaskHeaderProps
         }
         toggleSplit(workspaceKey);
     }, [task, project, splitOpen, mergeSplitTabs, toggleSplit]);
-
-    const openTaskActions = useCallback(
-        async (target: HTMLElement) => {
-            if (!task) return;
-
-            const items: NativeMenuItem[] = [];
-            const actions: NativeMenuActionMap = {};
-
-            if (canShowTaskExtras) {
-                items.push(
-                    { id: "add-subtask", label: "Add subtask" },
-                    { id: "toggle-pin", label: task.pinned ? "Unpin task" : "Pin task" },
-                    { type: "separator" },
-                );
-                actions["add-subtask"] = handleAddSubtask;
-                actions["toggle-pin"] = handleTogglePin;
-            }
-
-            items.push(
-                {
-                    id: isArchivedTask ? "unarchive" : "archive",
-                    label: isArchivedTask ? "Unarchive task" : "Archive task",
-                },
-                { id: "delete", label: "Delete task" },
-            );
-
-            actions[isArchivedTask ? "unarchive" : "archive"] = isArchivedTask
-                ? handleUnarchive
-                : handleArchive;
-            actions.delete = handleDelete;
-
-            await showNativeMenuAndRun(items, actions, getElementMenuPosition(target, "end"));
-        },
-        [
-            canShowTaskExtras,
-            handleAddSubtask,
-            handleArchive,
-            handleDelete,
-            handleTogglePin,
-            handleUnarchive,
-            isArchivedTask,
-            task,
-        ],
-    );
-
-    const openProjectActions = useCallback(
-        async (target: HTMLElement) => {
-            if (!project) return;
-
-            await showNativeMenuAndRun(
-                [
-                    { id: "create-task", label: "Create task" },
-                    { id: "fork-project", label: "Fork project" },
-                    { type: "separator" },
-                    {
-                        id: "toggle-project-archive",
-                        label: project.hidden ? "Unarchive project" : "Archive project",
-                    },
-                    { id: "delete-project", label: "Delete project" },
-                ],
-                {
-                    "create-task": handleCreateProjectTask,
-                    "fork-project": () => setForkOpen(true),
-                    "toggle-project-archive": handleToggleProjectArchive,
-                    "delete-project": handleDelete,
-                },
-                getElementMenuPosition(target, "end"),
-            );
-        },
-        [handleCreateProjectTask, handleDelete, handleToggleProjectArchive, project],
-    );
 
     return (
         <Toolbar className={`gap-1.5 ${isElectron ? "[-webkit-app-region:drag]" : ""}`}>
@@ -480,115 +401,89 @@ export function TaskHeader({ task, project, onDiff, onHistory }: TaskHeaderProps
                         </Button>
                     )}
                     {task ? (
-                        nativeMenus ? (
-                            <Button
-                                variant="ghost"
-                                size="icon-xs"
-                                aria-label="Task actions"
-                                tooltip="Task actions"
-                                tooltipSide="bottom"
-                                onClick={(e) => void openTaskActions(e.currentTarget)}
-                                className="[-webkit-app-region:no-drag]">
-                                <PenIcon name="more" className="h-4 w-4" />
-                            </Button>
-                        ) : (
-                            <DropdownMenu>
-                                <DropdownMenuTrigger asChild>
-                                    <Button
-                                        variant="ghost"
-                                        size="icon-xs"
-                                        aria-label="Task actions"
-                                        tooltip="Task actions"
-                                        tooltipSide="bottom"
-                                        className="[-webkit-app-region:no-drag]">
-                                        <PenIcon name="more" className="h-4 w-4" />
-                                    </Button>
-                                </DropdownMenuTrigger>
-                                <DropdownMenuContent align="end">
-                                    {canShowTaskExtras && (
-                                        <>
-                                            <DropdownMenuItem onSelect={handleAddSubtask}>
-                                                <PenIcon name="plus" className="h-4 w-4" />
-                                                Add subtask
-                                            </DropdownMenuItem>
-                                            <DropdownMenuItem onSelect={handleTogglePin}>
-                                                <PenIcon
-                                                    name={task.pinned ? "pin-on" : "pin-off"}
-                                                    className="h-4 w-4"
-                                                />
-                                                {task.pinned ? "Unpin task" : "Pin task"}
-                                            </DropdownMenuItem>
-                                            <DropdownMenuSeparator />
-                                        </>
-                                    )}
-                                    {isArchivedTask ? (
-                                        <DropdownMenuItem onSelect={handleUnarchive}>
-                                            <PenIcon name="unarchive" className="h-4 w-4" />
-                                            Unarchive task
+                        <DropdownMenu>
+                            <DropdownMenuTrigger asChild>
+                                <Button
+                                    variant="ghost"
+                                    size="icon-xs"
+                                    aria-label="Task actions"
+                                    tooltip="Task actions"
+                                    tooltipSide="bottom"
+                                    className="[-webkit-app-region:no-drag]">
+                                    <PenIcon name="more" className="h-4 w-4" />
+                                </Button>
+                            </DropdownMenuTrigger>
+                            <DropdownMenuContent align="end">
+                                {canShowTaskExtras && (
+                                    <>
+                                        <DropdownMenuItem onSelect={handleAddSubtask}>
+                                            <PenIcon name="plus" className="h-4 w-4" />
+                                            Add subtask
                                         </DropdownMenuItem>
-                                    ) : (
-                                        <DropdownMenuItem onSelect={handleArchive}>
-                                            <PenIcon name="archive" className="h-4 w-4" />
-                                            Archive task
+                                        <DropdownMenuItem onSelect={handleTogglePin}>
+                                            <PenIcon
+                                                name={task.pinned ? "pin-on" : "pin-off"}
+                                                className="h-4 w-4"
+                                            />
+                                            {task.pinned ? "Unpin task" : "Pin task"}
                                         </DropdownMenuItem>
-                                    )}
-                                    <DropdownMenuItem variant="destructive" onSelect={handleDelete}>
-                                        <PenIcon name="delete" className="h-4 w-4" />
-                                        Delete task
+                                        <DropdownMenuSeparator />
+                                    </>
+                                )}
+                                {isArchivedTask ? (
+                                    <DropdownMenuItem onSelect={handleUnarchive}>
+                                        <PenIcon name="unarchive" className="h-4 w-4" />
+                                        Unarchive task
                                     </DropdownMenuItem>
-                                </DropdownMenuContent>
-                            </DropdownMenu>
-                        )
+                                ) : (
+                                    <DropdownMenuItem onSelect={handleArchive}>
+                                        <PenIcon name="archive" className="h-4 w-4" />
+                                        Archive task
+                                    </DropdownMenuItem>
+                                )}
+                                <DropdownMenuItem variant="destructive" onSelect={handleDelete}>
+                                    <PenIcon name="delete" className="h-4 w-4" />
+                                    Delete task
+                                </DropdownMenuItem>
+                            </DropdownMenuContent>
+                        </DropdownMenu>
                     ) : project ? (
-                        nativeMenus ? (
-                            <Button
-                                variant="ghost"
-                                size="icon-xs"
-                                aria-label="Project actions"
-                                tooltip="Project actions"
-                                tooltipSide="bottom"
-                                onClick={(e) => void openProjectActions(e.currentTarget)}
-                                className="[-webkit-app-region:no-drag]">
-                                <PenIcon name="more" className="h-4 w-4" />
-                            </Button>
-                        ) : (
-                            <DropdownMenu>
-                                <DropdownMenuTrigger asChild>
-                                    <Button
-                                        variant="ghost"
-                                        size="icon-xs"
-                                        aria-label="Project actions"
-                                        tooltip="Project actions"
-                                        tooltipSide="bottom"
-                                        className="[-webkit-app-region:no-drag]">
-                                        <PenIcon name="more" className="h-4 w-4" />
-                                    </Button>
-                                </DropdownMenuTrigger>
-                                <DropdownMenuContent align="end">
-                                    <DropdownMenuItem onSelect={handleCreateProjectTask}>
-                                        <PenIcon name="plus" className="h-4 w-4" />
-                                        Create task
-                                    </DropdownMenuItem>
-                                    <DropdownMenuItem onSelect={() => setForkOpen(true)}>
-                                        <PenIcon name="git-fork" className="h-4 w-4" />
-                                        Fork project
-                                    </DropdownMenuItem>
-                                    <DropdownMenuSeparator />
-                                    <DropdownMenuItem onSelect={handleToggleProjectArchive}>
-                                        {project.hidden ? (
-                                            <PenIcon name="unarchive" className="h-4 w-4" />
-                                        ) : (
-                                            <PenIcon name="archive" className="h-4 w-4" />
-                                        )}
-                                        {project.hidden ? "Unarchive project" : "Archive project"}
-                                    </DropdownMenuItem>
-                                    <DropdownMenuItem variant="destructive" onSelect={handleDelete}>
-                                        <PenIcon name="delete" className="h-4 w-4" />
-                                        Delete project
-                                    </DropdownMenuItem>
-                                </DropdownMenuContent>
-                            </DropdownMenu>
-                        )
+                        <DropdownMenu>
+                            <DropdownMenuTrigger asChild>
+                                <Button
+                                    variant="ghost"
+                                    size="icon-xs"
+                                    aria-label="Project actions"
+                                    tooltip="Project actions"
+                                    tooltipSide="bottom"
+                                    className="[-webkit-app-region:no-drag]">
+                                    <PenIcon name="more" className="h-4 w-4" />
+                                </Button>
+                            </DropdownMenuTrigger>
+                            <DropdownMenuContent align="end">
+                                <DropdownMenuItem onSelect={handleCreateProjectTask}>
+                                    <PenIcon name="plus" className="h-4 w-4" />
+                                    Create task
+                                </DropdownMenuItem>
+                                <DropdownMenuItem onSelect={() => setForkOpen(true)}>
+                                    <PenIcon name="git-fork" className="h-4 w-4" />
+                                    Fork project
+                                </DropdownMenuItem>
+                                <DropdownMenuSeparator />
+                                <DropdownMenuItem onSelect={handleToggleProjectArchive}>
+                                    {project.hidden ? (
+                                        <PenIcon name="unarchive" className="h-4 w-4" />
+                                    ) : (
+                                        <PenIcon name="archive" className="h-4 w-4" />
+                                    )}
+                                    {project.hidden ? "Unarchive project" : "Archive project"}
+                                </DropdownMenuItem>
+                                <DropdownMenuItem variant="destructive" onSelect={handleDelete}>
+                                    <PenIcon name="delete" className="h-4 w-4" />
+                                    Delete project
+                                </DropdownMenuItem>
+                            </DropdownMenuContent>
+                        </DropdownMenu>
                     ) : null}
                     <Button
                         variant={splitOpen ? "secondary" : "ghost"}

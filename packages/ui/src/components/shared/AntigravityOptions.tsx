@@ -141,22 +141,26 @@ function AntigravityOptions({
     return (
         <>
             <SettingRow label={l.model} hint={l.modelHint}>
-                <AntigravityModelSelect
-                    backendId={backendId}
-                    value={modelValue}
-                    onChange={onModelChange}
-                    inheritedLabel={
-                        inheritsSettings
-                            ? sessionDefault(settings ? settings.defaultModel || null : undefined)
-                            : undefined
-                    }
-                />
+                <div className="w-[220px]">
+                    <AntigravityModelSelect
+                        backendId={backendId}
+                        value={modelValue}
+                        onChange={onModelChange}
+                        inheritedLabel={
+                            inheritsSettings
+                                ? sessionDefault(
+                                      settings ? settings.defaultModel || null : undefined,
+                                  )
+                                : undefined
+                        }
+                    />
+                </div>
             </SettingRow>
             <SettingRow label={l.effort} hint={l.effortHint}>
                 <Select
                     value={effortValue}
                     onValueChange={(v) => onEffortChange(v as Inheritable<AntigravityEffortLevel>)}>
-                    <SelectTrigger size="sm" className="w-[180px] text-[13px]">
+                    <SelectTrigger size="sm" className="w-[220px] text-[13px]">
                         <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
@@ -175,7 +179,7 @@ function AntigravityOptions({
                         <Select
                             value={modeValue}
                             onValueChange={(v) => onModeChange(v as Inheritable<AntigravityMode>)}>
-                            <SelectTrigger size="sm" className="w-[180px] text-[13px]">
+                            <SelectTrigger size="sm" className="w-[220px] text-[13px]">
                                 <SelectValue />
                             </SelectTrigger>
                             <SelectContent>

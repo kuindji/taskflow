@@ -26,6 +26,7 @@ import {
     type AuthContext,
 } from "./auth";
 import type { CdpGateway, CdpSocketData } from "../services/cdp/cdp-gateway";
+import type { SimSocketData, SimStreamGateway } from "../services/sim/sim-stream-gateway";
 
 import { createTerminalBroadcaster, type BroadcastOptions } from "./terminal-broadcaster";
 import {
@@ -40,6 +41,7 @@ export interface CreateServerOptions {
     isMobileSessionDispatchAllowed?: (mobileSessionId: string) => boolean;
     /** Mobile access is on and reachable right now; when false, pairings stay valid. */
     isMobileAccessAvailable?: () => boolean;
+    simStreamGateway?: SimStreamGateway;
 }
 
 const SDK_BACKPRESSURE_THRESHOLD = 1_048_576;
@@ -141,7 +143,8 @@ export function createServer(
         principal: WsPrincipal;
         mobileSessionId?: string;
     };
-    type SocketData = AppSocketData | CdpSocketData | { kind: "unauthorized" };
+    type SocketData = AppSocketData | CdpSocketData | SimSocketData | { kind: "unauthorized" };
+    const simStreamGateway = options?.simStreamGateway;
     let server: Server<SocketData>;
     const clients = new Set<ServerWebSocket<SocketData>>();
     const clientsById = new Map<string, ServerWebSocket<AppSocketData>>();
@@ -325,6 +328,20 @@ export function createServer(
                     }
                     return new Response("Not found", { status: 404 });
                 }
+                if (path.startsWith("/sim/")) {
+                    if (authCtx.principal !== "local") return errorResponse("Forbidden", 403);
+                    const match = /^\/sim\/([^/]+)\/stream$/.exec(path);
+                    if (
+                        match &&
+                        simStreamGateway &&
+                        server.upgrade(req, {
+                            data: { kind: "sim", tabId: match[1], connId: randomUUID() },
+                            headers: upgradeHeaders(req),
+                        })
+                    )
+                        return;
+                    return new Response("Not found", { status: 404 });
+                }
                 if (isUpgradeRequest(req)) {
                     if (authCtx.principal === "sdk-agent") return errorResponse("Forbidden", 403);
                     const wsData: AppSocketData =
@@ -349,10 +366,19 @@ export function createServer(
                         return;
                 }
                 if (apiRouter) {
-                    // Task deletion replies after worktree cleanup, which can
-                    // outlast Bun's 10 s idle timeout.
+                    // Task deletion replies after worktree cleanup, and simulator
+                    // boot/teardown routes can outlast Bun's 10 s idle timeout.
                     if (req.method === "DELETE" && /^\/api\/tasks\/[^/]+$/.test(path))
                         server.timeout(req, TASK_DELETE_TIMEOUT_MS / 1000);
+                    else if (req.method === "POST" && path === "/api/sim/tabs")
+                        server.timeout(req, 120);
+                    else if (
+                        (req.method === "DELETE" && /^\/api\/sim\/tabs\/[^/]+$/.test(path)) ||
+                        (req.method === "DELETE" && /^\/api\/projects\/[^/]+$/.test(path)) ||
+                        (req.method === "PATCH" && /^\/api\/projects\/[^/]+$/.test(path)) ||
+                        (req.method === "POST" && /^\/api\/tasks\/[^/]+\/archive$/.test(path))
+                    )
+                        server.timeout(req, 30);
                     const response = await apiRouter.handle(req, authCtx);
                     if (response) return response;
                 }
@@ -369,6 +395,10 @@ export function createServer(
                         cdpGateway?.open(ws as ServerWebSocket<CdpSocketData>);
                         return;
                     }
+                    if (ws.data.kind === "sim") {
+                        simStreamGateway?.open(ws as ServerWebSocket<SimSocketData>);
+                        return;
+                    }
                     clients.add(ws);
                     const appWs = ws as ServerWebSocket<AppSocketData>;
                     clientsById.set(appWs.data.clientId, appWs);
@@ -379,6 +409,10 @@ export function createServer(
                     if (ws.data.kind === "unauthorized") return;
                     if (ws.data.kind === "cdp") {
                         cdpGateway?.close(ws as ServerWebSocket<CdpSocketData>);
+                        return;
+                    }
+                    if (ws.data.kind === "sim") {
+                        simStreamGateway?.close(ws as ServerWebSocket<SimSocketData>);
                         return;
                     }
                     const appWs = ws as ServerWebSocket<AppSocketData>;
@@ -393,10 +427,16 @@ export function createServer(
                     if (ws.data.kind === "app") {
                         broadcaster.drain(ws);
                         sdkUnicast.drain(ws as ServerWebSocket<AppSocketData>);
+                    } else if (ws.data.kind === "sim") {
+                        simStreamGateway?.drain(ws as ServerWebSocket<SimSocketData>);
                     }
                 },
                 async message(ws, message) {
                     if (ws.data.kind === "unauthorized") return;
+                    if (ws.data.kind === "sim") {
+                        simStreamGateway?.message(ws as ServerWebSocket<SimSocketData>, message);
+                        return;
+                    }
                     const raw =
                         typeof message === "string" ? message : new TextDecoder().decode(message);
                     if (ws.data.kind === "cdp") {

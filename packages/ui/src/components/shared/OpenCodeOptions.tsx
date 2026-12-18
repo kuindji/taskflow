@@ -70,16 +70,20 @@ function OpenCodeOptions({
     return (
         <>
             <SettingRow label={l.model} hint={l.modelHint}>
-                <OpenCodeModelSelect
-                    backendId={backendId}
-                    value={modelValue}
-                    onChange={onModelChange}
-                    inheritedLabel={
-                        inheritsSettings
-                            ? sessionDefault(settings ? settings.defaultModel || null : undefined)
-                            : undefined
-                    }
-                />
+                <div className="w-[220px]">
+                    <OpenCodeModelSelect
+                        backendId={backendId}
+                        value={modelValue}
+                        onChange={onModelChange}
+                        inheritedLabel={
+                            inheritsSettings
+                                ? sessionDefault(
+                                      settings ? settings.defaultModel || null : undefined,
+                                  )
+                                : undefined
+                        }
+                    />
+                </div>
             </SettingRow>
             {!headless && (
                 <SettingRow label={l.autoApprove} hint={l.autoApproveHint} className="h-8">

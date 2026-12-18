@@ -296,3 +296,62 @@ test("closing a family root frees its unused reservations", async () => {
     host.close("a");
     expect(host.claimPopupName("b", "oauth")).toBe(true);
 });
+
+test("close of a parent keeps its child alive, promotes it to root, and preserves its popup name", async () => {
+    const { host, calls, emitted } = setup();
+    await host.ensure(request);
+    const child = fakeView("child");
+    const childId = host.reportChildOpened("a", child.view, "oauth");
+    host.claimPopupName("a", "unused");
+    emitted.length = 0;
+
+    host.close("a");
+
+    expect(calls).toEqual([["destroy"]]);
+    expect(child.calls).toEqual([]);
+    expect(emitted).toEqual([["closed", "a"], ["loadedChanged"]]);
+    expect(host.loaded()).toEqual([
+        { tabId: childId, targetId: "child", url: request.url, title: "Example" },
+    ]);
+    expect(host.claimPopupName("other", "oauth")).toBe(false);
+    expect(host.claimPopupName(childId, "oauth")).toBe(true);
+    expect(host.claimPopupName("other", "unused")).toBe(true);
+
+    host.close(childId);
+    expect(host.claimPopupName("other", "oauth")).toBe(true);
+});
+
+test("close of a middle tab keeps its grandchild alive and reparents it to the root", async () => {
+    const { host } = setup();
+    await host.ensure(request);
+    const child = fakeView("child");
+    const childId = host.reportChildOpened("a", child.view, "middle");
+    const grandchild = fakeView("grandchild");
+    const grandchildId = host.reportChildOpened(childId, grandchild.view, "leaf");
+
+    host.close(childId);
+
+    expect(child.calls).toEqual([["destroy"]]);
+    expect(grandchild.calls).toEqual([]);
+    expect(host.loaded().find((tab) => tab.tabId === grandchildId)?.parentId).toBe("a");
+    expect(host.claimPopupName("other", "middle")).toBe(true);
+    expect(host.claimPopupName("other", "leaf")).toBe(false);
+    expect(host.claimPopupName("a", "leaf")).toBe(true);
+});
+
+test("reportClosed of a parent keeps its child alive and promotes it to root", async () => {
+    const { host, emitted } = setup();
+    await host.ensure(request);
+    const child = fakeView("child");
+    const childId = host.reportChildOpened("a", child.view, "oauth");
+    emitted.length = 0;
+
+    host.reportClosed("a");
+
+    expect(child.calls).toEqual([]);
+    expect(emitted).toEqual([["closed", "a"], ["loadedChanged"]]);
+    expect(host.loaded()).toEqual([
+        { tabId: childId, targetId: "child", url: request.url, title: "Example" },
+    ]);
+    expect(host.claimPopupName("other", "oauth")).toBe(false);
+});

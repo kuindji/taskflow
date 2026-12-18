@@ -213,6 +213,7 @@ function Button({
         onMouseLeave: propsOnMouseLeave,
         onFocus: propsOnFocus,
         onBlur: propsOnBlur,
+        onPointerDown: propsOnPointerDown,
         onClick: propsOnClick,
         ...restProps
     } = props;
@@ -247,6 +248,13 @@ function Button({
           }
         : propsOnBlur;
 
+    const handlePointerDown = tooltip
+        ? (e: React.PointerEvent<HTMLButtonElement>) => {
+              setTooltipOpen(false);
+              propsOnPointerDown?.(e);
+          }
+        : propsOnPointerDown;
+
     const handleClick = tooltip
         ? (e: React.MouseEvent<HTMLButtonElement>) => {
               setTooltipOpen(false);
@@ -274,6 +282,7 @@ function Button({
         onMouseLeave: handleMouseLeave,
         onFocus: handleFocus,
         onBlur: handleBlur,
+        onPointerDown: handlePointerDown,
         onClick: handleClick,
     };
 

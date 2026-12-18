@@ -20,6 +20,7 @@ import { SortableContext, horizontalListSortingStrategy } from "@dnd-kit/sortabl
 import { useCallback, useMemo, useState } from "react";
 import { cn } from "@/lib/utils";
 import { useUIStore } from "@/stores/ui-store";
+import type { RunActionOverride } from "@/lib/run-menu";
 import { AgentDropdownMenu } from "./AgentDropdownMenu";
 import { TabItem, TabItemOverlay } from "./TabItem";
 import { useSessionMoveDrag } from "./useSessionMoveDrag";
@@ -38,7 +39,7 @@ interface TabBarProps {
         agentOptions?: AgentLaunchOptions,
     ) => void;
     onRunScript: (scriptName: string) => void;
-    onRunAction: (action: ActionDefinition) => void;
+    onRunAction: (action: ActionDefinition, override?: RunActionOverride) => void;
     onRunAgentCommand: (command: AgentCommand) => void;
     onStartFlow: (flowId: string) => void;
     onManageFlows: () => void;

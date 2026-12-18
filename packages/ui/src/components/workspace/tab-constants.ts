@@ -38,6 +38,7 @@ const tabVariants = cva(
                 changes: "text-muted-foreground",
                 history: "text-muted-foreground",
                 browser: "text-muted-foreground",
+                sim: "text-muted-foreground",
                 markdown: "text-muted-foreground",
             },
             active: { true: "bg-muted", false: "bg-transparent hover:bg-muted/50" },

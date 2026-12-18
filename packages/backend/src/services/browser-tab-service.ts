@@ -68,7 +68,7 @@ function createBrowserTabService(deps: BrowserTabServiceDeps): BrowserTabService
     const tabs = new Map<string, BrowserTab>();
     const targets = new Map<string, string>();
     const tabTargets = new Map<string, string>();
-    // Families being closed: close works from a snapshot, so no child may join one.
+    // Tabs being closed: no new child may attach to a closing tab.
     const closing = new Set<string>();
     // Loaded by an ensure and not yet listed by a heartbeat. The heartbeat in flight during
     // an ensure was built before the view existed, so one miss is not proof the view is gone.
@@ -140,15 +140,75 @@ function createBrowserTabService(deps: BrowserTabServiceDeps): BrowserTabService
         }
         return family;
     }
-    async function closeFamily(id: string, tellHost: boolean): Promise<boolean> {
-        if (!tabs.has(id)) return false;
+    function finalizeDrop(tabId: string): void {
+        const existed = tabs.delete(tabId);
+        closing.delete(tabId);
+        unconfirmed.delete(tabId);
+        forgetTarget(tabId);
+        if (existed) tabGone(tabId);
+    }
+    async function closeTab(id: string, tellHost: boolean): Promise<boolean> {
+        const tab = tabs.get(id);
+        if (!tab || closing.has(id)) return false;
         let firstError: unknown;
         let failed = false;
-        const family = [...familyOf(id)];
-        for (const tabId of family) closing.add(tabId);
-        for (const tabId of family.reverse()) {
+        closing.add(id);
+        const promoted: BrowserTab[] = [];
+        for (const child of tabs.values()) {
+            if (child.parentId !== id) continue;
+            if (tab.parentId) {
+                child.parentId = tab.parentId;
+            } else {
+                delete child.parentId;
+                promoted.push(child);
+            }
+        }
+        if (tellHost && tab.loaded && hostAvailable() && host) {
+            await hostClient.close(host.controlUrl, id).catch(() => {});
+        }
+        for (const child of promoted) {
+            if (tabs.get(child.id) !== child) continue;
+            try {
+                await store.put(child);
+                if (tabs.get(child.id) !== child) await store.remove(child.id);
+            } catch (error) {
+                if (!failed) firstError = error;
+                failed = true;
+            }
+        }
+        try {
+            await store.remove(id);
+        } catch (error) {
+            if (!failed) firstError = error;
+            failed = true;
+        }
+        finalizeDrop(id);
+        publish();
+        if (failed) throw firstError;
+        return true;
+    }
+    async function closeScope(scope: BrowserTabScope): Promise<void> {
+        const inScope = new Set(
+            [...tabs.values()].filter((tab) => sameScope(tab.scope, scope)).map((tab) => tab.id),
+        );
+        if (inScope.size === 0) return;
+        const ordered: string[] = [];
+        const visited = new Set<string>();
+        const visit = (id: string) => {
+            if (visited.has(id) || !inScope.has(id)) return;
+            visited.add(id);
+            for (const tab of tabs.values()) {
+                if (tab.parentId === id) visit(tab.id);
+            }
+            ordered.push(id);
+        };
+        for (const id of inScope) visit(id);
+        let firstError: unknown;
+        let failed = false;
+        for (const tabId of ordered) closing.add(tabId);
+        for (const tabId of ordered) {
             const tab = tabs.get(tabId);
-            if (tellHost && tab?.loaded && hostAvailable() && host) {
+            if (tab?.loaded && hostAvailable() && host) {
                 await hostClient.close(host.controlUrl, tabId).catch(() => {});
             }
             try {
@@ -157,15 +217,10 @@ function createBrowserTabService(deps: BrowserTabServiceDeps): BrowserTabService
                 if (!failed) firstError = error;
                 failed = true;
             }
-            tabs.delete(tabId);
-            closing.delete(tabId);
-            unconfirmed.delete(tabId);
-            forgetTarget(tabId);
-            tabGone(tabId);
+            finalizeDrop(tabId);
         }
         publish();
         if (failed) throw firstError;
-        return true;
     }
     async function load(tab: BrowserTab): Promise<{ targetId: string; debugPort: number }> {
         const liveHost = requireHost();
@@ -271,21 +326,19 @@ function createBrowserTabService(deps: BrowserTabServiceDeps): BrowserTabService
                 throw error;
             }
         },
-        close: (id) => closeFamily(id, true),
+        close: (id) => closeTab(id, true),
         async closeForOwner(owner) {
             const scope: BrowserTabScope =
                 "taskId" in owner
                     ? { kind: "task", taskId: owner.taskId }
                     : { kind: "project", projectId: owner.projectId };
-            for (const tab of [...tabs.values()]) {
-                if (!tab.parentId && sameScope(tab.scope, scope)) await closeFamily(tab.id, true);
-            }
+            await closeScope(scope);
         },
         async ensureLoaded(id) {
             const tab = tabs.get(id);
             if (!tab) throw new BrowserTabNotFoundError("Browser tab not found");
             if (!tab.loaded && tab.parentId) {
-                await closeFamily(id, true);
+                await closeTab(id, true);
                 throw new BrowserTabNotFoundError("Browser tab not found");
             }
             const liveHost = requireHost();
@@ -388,7 +441,8 @@ function createBrowserTabService(deps: BrowserTabServiceDeps): BrowserTabService
         },
         async hostEvent(ev) {
             if (ev.type === "closed") {
-                if (!(await closeFamily(ev.tabId, false))) await store.remove(ev.tabId);
+                if (closing.has(ev.tabId)) return;
+                if (!(await closeTab(ev.tabId, false))) await store.remove(ev.tabId);
                 return;
             }
             if (ev.type === "child-opened") {

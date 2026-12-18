@@ -128,6 +128,35 @@ api_request() {
   esac
 }
 
+# Simulator API helper: writes API error bodies to stderr (empty stdout) and
+# honors per-command timeouts so simulator boot/shutdown never times out early.
+sim_api_request() {
+  req_method="$1"
+  req_url="$2"
+  req_timeout="$3"
+  req_body="${4:-}"
+  if [ -n "$req_body" ]; then
+    req_out=$(tf_curl -s --max-time "$req_timeout" -w '\n%{http_code}' -X "$req_method" "$req_url" \
+      ${TASKFLOW_PROJECT_ID:+-H "X-Taskflow-Project-Id: $TASKFLOW_PROJECT_ID"} \
+      ${TASKFLOW_TASK_ID:+-H "X-Taskflow-Task-Id: $TASKFLOW_TASK_ID"} \
+      ${TASKFLOW_SESSION_ID:+-H "X-Taskflow-Session-Id: $TASKFLOW_SESSION_ID"} \
+      -H "Content-Type: application/json" -d "$req_body") \
+      || { echo "Error: unable to reach $TASKFLOW_API_URL" >&2; exit 1; }
+  else
+    req_out=$(tf_curl -s --max-time "$req_timeout" -w '\n%{http_code}' -X "$req_method" "$req_url" \
+      ${TASKFLOW_PROJECT_ID:+-H "X-Taskflow-Project-Id: $TASKFLOW_PROJECT_ID"} \
+      ${TASKFLOW_TASK_ID:+-H "X-Taskflow-Task-Id: $TASKFLOW_TASK_ID"} \
+      ${TASKFLOW_SESSION_ID:+-H "X-Taskflow-Session-Id: $TASKFLOW_SESSION_ID"}) \
+      || { echo "Error: unable to reach $TASKFLOW_API_URL" >&2; exit 1; }
+  fi
+  req_code=$(printf '%s' "$req_out" | tail -n1)
+  req_resp=$(printf '%s' "$req_out" | sed '$d')
+  case "$req_code" in
+    2*) printf '%s' "$req_resp" ;;
+    *) echo "Error: $req_method $req_url returned $req_code: $req_resp" >&2; exit 1 ;;
+  esac
+}
+
 # Parse global flags before the command
 owner_flag_given=""
 while [ $# -gt 0 ]; do
@@ -432,6 +461,90 @@ case "$cmd" in
           api_request POST "$endpoint" "$payload}"
         fi
         ;;
+    esac
+    ;;
+
+  sim)
+    sim_usage() {
+      echo "Usage: taskflow-cli sim devices [--ios|--android] | open (--ios <device> | --android <avd>) [--label <label>] [--project|--master] | list [--project|--master] | close <tabId>" >&2
+      exit 1
+    }
+    subcmd="${1:-}"
+    [ -n "$subcmd" ] || sim_usage
+    shift
+    case "$subcmd" in
+      devices)
+        platform=""
+        while [ $# -gt 0 ]; do
+          case "$1" in
+            --ios|--android)
+              next_plat="${1#--}"
+              [ -z "$platform" ] || sim_usage
+              platform="$next_plat"
+              shift
+              ;;
+            *) sim_usage ;;
+          esac
+        done
+        endpoint="$TASKFLOW_API_URL/api/sim/devices"
+        if [ -n "$platform" ]; then endpoint="$endpoint?platform=$platform"; fi
+        sim_api_request GET "$endpoint" 30
+        ;;
+      list)
+        scope=""
+        while [ $# -gt 0 ]; do
+          case "$1" in
+            --project|--master)
+              next_scope="${1#--}"
+              [ -z "$scope" ] || [ "$scope" = "$next_scope" ] || sim_usage
+              scope="$next_scope"
+              shift
+              ;;
+            *) sim_usage ;;
+          esac
+        done
+        endpoint="$TASKFLOW_API_URL/api/sim/tabs"
+        if [ -n "$scope" ]; then endpoint="$endpoint?scope=$scope"; fi
+        sim_api_request GET "$endpoint" 30
+        ;;
+      close)
+        [ $# -eq 1 ] && [ -n "$1" ] || sim_usage
+        sim_api_request DELETE "$TASKFLOW_API_URL/api/sim/tabs/$1" 30
+        ;;
+      open)
+        platform=""
+        device=""
+        label=""
+        scope=""
+        while [ $# -gt 0 ]; do
+          case "$1" in
+            --ios|--android)
+              [ -z "$platform" ] && [ $# -ge 2 ] && [ -n "$2" ] || sim_usage
+              platform="${1#--}"
+              device="$2"
+              shift 2
+              ;;
+            --label)
+              [ $# -ge 2 ] && [ -n "$2" ] || sim_usage
+              label="$2"
+              shift 2
+              ;;
+            --project|--master)
+              next_scope="${1#--}"
+              [ -z "$scope" ] || [ "$scope" = "$next_scope" ] || sim_usage
+              scope="$next_scope"
+              shift
+              ;;
+            *) sim_usage ;;
+          esac
+        done
+        [ -n "$platform" ] && [ -n "$device" ] || sim_usage
+        payload=$(printf '{"platform":%s,"device":%s' "$(json_string "$platform")" "$(json_string "$device")")
+        if [ -n "$label" ]; then payload="$payload,\"label\":$(json_string "$label")"; fi
+        if [ -n "$scope" ]; then payload="$payload,\"scope\":$(json_string "$scope")"; fi
+        sim_api_request POST "$TASKFLOW_API_URL/api/sim/tabs" 120 "$payload}"
+        ;;
+      *) sim_usage ;;
     esac
     ;;
 

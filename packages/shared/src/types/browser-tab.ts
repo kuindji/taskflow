@@ -1,5 +1,6 @@
-export type BrowserTabScope =
-    { kind: "task"; taskId: string } | { kind: "project"; projectId: string } | { kind: "master" };
+import type { TabScope } from "./tab-scope";
+
+export type BrowserTabScope = TabScope;
 
 export interface BrowserTab {
     id: string;

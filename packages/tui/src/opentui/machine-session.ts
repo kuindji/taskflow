@@ -362,7 +362,11 @@ class MachineSession {
             step(() => current.net.close());
         }
         step(() => tunnels.closeAllTunnels());
-        step(() => this.stopLocalBackend());
+        try {
+            await this.stopLocalBackend();
+        } catch (error) {
+            errors.push(error);
+        }
         step(() => registry.stopDiscovery());
         if (errors.length === 0) return;
         const [first] = errors;
@@ -565,10 +569,15 @@ class MachineSession {
         return true;
     }
 
-    private stopLocalBackend(): void {
-        const stop = this.localBackend?.stop ?? this.stopSpawnedBackend;
+    private async stopLocalBackend(): Promise<void> {
+        const local = this.localBackend;
+        const stop = local?.stop ?? this.stopSpawnedBackend;
         this.localBackend = null;
         this.stopSpawnedBackend = null;
+        if (local?.stopGracefully) {
+            await local.stopGracefully();
+            return;
+        }
         stop?.();
     }
 

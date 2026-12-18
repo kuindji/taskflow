@@ -28,11 +28,6 @@ import { usePrimaryBackend } from "@/hooks/usePrimaryBackend";
 import { ScheduleForm } from "./ScheduleForm";
 import { cn } from "@/lib/utils";
 import { selectableProjects } from "@/lib/project-visibility";
-import {
-    getElementMenuPosition,
-    showNativeMenuAndRun,
-    supportsNativeMenus,
-} from "@/lib/native-menu";
 
 function formatRelativeTime(dateStr: string | null): string {
     if (!dateStr) return "Never";
@@ -91,7 +86,6 @@ function ScheduleManagementDialog() {
     const [projectFilter, setProjectFilter] = useState<string>(activeProjectId ?? "all");
     const [pendingDeleteId, setPendingDeleteId] = useState<string | null>(null);
     const [triggerError, setTriggerError] = useState<string | null>(null);
-    const nativeMenus = supportsNativeMenus();
     const online = useConnectivity();
 
     useEffect(() => {
@@ -251,125 +245,90 @@ function ScheduleManagementDialog() {
                             {filteredSchedules.map((s) => {
                                 const status = getScheduleStatus(s);
                                 return (
-                                    <button
+                                    <div
                                         key={s.id}
-                                        onClick={() => selectItem(s.id)}
                                         className={cn(
                                             `mb-0.5 w-full rounded-md px-2.5 py-2 text-left text-[13px] transition-colors`,
                                             selectedId === s.id
                                                 ? "bg-muted text-foreground font-medium"
                                                 : "text-secondary-foreground hover:bg-muted/50",
                                         )}>
-                                        <div className="flex items-center gap-2">
-                                            <span
-                                                className={`h-2 w-2 shrink-0 rounded-full ${statusColors[status]}`}
-                                                title={status}
-                                            />
-                                            <span className="truncate font-medium">
-                                                {s.name || s.prompt.slice(0, 40)}
-                                            </span>
-                                        </div>
-                                        <div className="text-muted-foreground mt-1 flex items-center gap-1.5 text-[11px]">
-                                            <span className="truncate">{s.expression}</span>
-                                            <span>&middot;</span>
-                                            <span className="shrink-0">
-                                                {formatRelativeTime(s.lastRunAt)}
-                                            </span>
-                                        </div>
-                                        {s.actionId && (
-                                            <div className="text-muted-foreground mt-0.5 text-[11px]">
-                                                <span className="bg-muted truncate rounded px-1">
-                                                    {actionMap.get(s.actionId)?.name ??
-                                                        "Unknown action"}
+                                        <button
+                                            type="button"
+                                            onClick={() => selectItem(s.id)}
+                                            className="w-full cursor-pointer text-left outline-none focus-visible:underline">
+                                            <div className="flex items-center gap-2">
+                                                <span
+                                                    className={`h-2 w-2 shrink-0 rounded-full ${statusColors[status]}`}
+                                                    title={status}
+                                                />
+                                                <span className="truncate font-medium">
+                                                    {s.name || s.prompt.slice(0, 40)}
                                                 </span>
                                             </div>
-                                        )}
-                                        {projectFilter === "all" && (
-                                            <div className="text-muted-foreground mt-0.5 text-[11px]">
-                                                <span className="bg-muted truncate rounded px-1">
-                                                    {projectMap.get(s.projectId) ?? "Unknown"}
+                                            <div className="text-muted-foreground mt-1 flex items-center gap-1.5 text-[11px]">
+                                                <span className="truncate">{s.expression}</span>
+                                                <span>&middot;</span>
+                                                <span className="shrink-0">
+                                                    {formatRelativeTime(s.lastRunAt)}
                                                 </span>
                                             </div>
-                                        )}
-                                        <div
-                                            className="mt-1.5 flex items-center gap-1.5"
-                                            onClick={(e) => e.stopPropagation()}>
+                                            {s.actionId && (
+                                                <div className="text-muted-foreground mt-0.5 text-[11px]">
+                                                    <span className="bg-muted truncate rounded px-1">
+                                                        {actionMap.get(s.actionId)?.name ??
+                                                            "Unknown action"}
+                                                    </span>
+                                                </div>
+                                            )}
+                                            {projectFilter === "all" && (
+                                                <div className="text-muted-foreground mt-0.5 text-[11px]">
+                                                    <span className="bg-muted truncate rounded px-1">
+                                                        {projectMap.get(s.projectId) ?? "Unknown"}
+                                                    </span>
+                                                </div>
+                                            )}
+                                        </button>
+                                        <div className="mt-1.5 flex items-center gap-1.5">
                                             <Switch
                                                 checked={s.enabled}
                                                 onCheckedChange={() => void handleToggleEnabled(s)}
                                                 className="scale-75"
                                             />
-                                            {nativeMenus ? (
-                                                <button
-                                                    className="text-muted-foreground hover:text-foreground rounded p-0.5"
-                                                    title="Actions"
-                                                    onClick={(e) =>
-                                                        void showNativeMenuAndRun(
-                                                            [
-                                                                {
-                                                                    id: "run-now",
-                                                                    label: online
-                                                                        ? "Run now"
-                                                                        : "Run now (offline)",
-                                                                    enabled: online,
-                                                                },
-                                                                {
-                                                                    id: "delete",
-                                                                    label: "Delete",
-                                                                },
-                                                            ],
-                                                            {
-                                                                "run-now": () =>
-                                                                    void handleTrigger(s.id),
-                                                                delete: () =>
-                                                                    setPendingDeleteId(s.id),
-                                                            },
-                                                            getElementMenuPosition(
-                                                                e.currentTarget,
-                                                                "start",
-                                                            ),
-                                                        )
-                                                    }>
-                                                    <PenIcon name="more" className="h-3.5 w-3.5" />
-                                                </button>
-                                            ) : (
-                                                <DropdownMenu>
-                                                    <DropdownMenuTrigger asChild>
-                                                        <button
-                                                            className="text-muted-foreground hover:text-foreground rounded p-0.5"
-                                                            title="Actions">
-                                                            <PenIcon
-                                                                name="more"
-                                                                className="h-3.5 w-3.5"
-                                                            />
-                                                        </button>
-                                                    </DropdownMenuTrigger>
-                                                    <DropdownMenuContent align="start">
-                                                        <DropdownMenuItem
-                                                            disabled={!online}
-                                                            onClick={() =>
-                                                                online && void handleTrigger(s.id)
-                                                            }>
-                                                            <PenIcon
-                                                                name="play"
-                                                                className="mr-2 h-3.5 w-3.5"
-                                                            />
-                                                            {online
-                                                                ? "Run now"
-                                                                : "Run now (offline)"}
-                                                        </DropdownMenuItem>
-                                                        <DropdownMenuItem
-                                                            className="text-destructive"
-                                                            onClick={() =>
-                                                                setPendingDeleteId(s.id)
-                                                            }>
-                                                            Delete
-                                                        </DropdownMenuItem>
-                                                    </DropdownMenuContent>
-                                                </DropdownMenu>
-                                            )}
+                                            <DropdownMenu>
+                                                <DropdownMenuTrigger asChild>
+                                                    <button
+                                                        type="button"
+                                                        className="text-muted-foreground hover:text-foreground rounded p-0.5"
+                                                        title="Actions">
+                                                        <PenIcon
+                                                            name="more"
+                                                            className="h-3.5 w-3.5"
+                                                        />
+                                                    </button>
+                                                </DropdownMenuTrigger>
+                                                <DropdownMenuContent align="start">
+                                                    <DropdownMenuItem
+                                                        disabled={!online}
+                                                        onSelect={() => {
+                                                            if (online) void handleTrigger(s.id);
+                                                        }}>
+                                                        <PenIcon name="play" className="h-4 w-4" />
+                                                        {online ? "Run now" : "Run now (offline)"}
+                                                    </DropdownMenuItem>
+                                                    <DropdownMenuItem
+                                                        variant="destructive"
+                                                        onSelect={() => setPendingDeleteId(s.id)}>
+                                                        <PenIcon
+                                                            name="delete"
+                                                            className="h-4 w-4"
+                                                        />
+                                                        Delete
+                                                    </DropdownMenuItem>
+                                                </DropdownMenuContent>
+                                            </DropdownMenu>
                                         </div>
-                                    </button>
+                                    </div>
                                 );
                             })}
                             {filteredSchedules.length === 0 && (
