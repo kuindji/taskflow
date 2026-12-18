@@ -2544,6 +2544,11 @@ export class SdkSessionManager {
         }
     }
 
+    /** Sync: the session's live or starting owner lets a phone send it prompts. */
+    mobileEligibleSync(sessionId: string): boolean {
+        return this.isMobileOwnerEligibleSync(sessionId);
+    }
+
     /** The live, published, not-closed, not-closing session's generation; null otherwise. */
     liveGeneration(sessionId: string): string | null {
         if (this.closingSessionIds.has(sessionId)) return null;

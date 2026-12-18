@@ -368,6 +368,7 @@ describe("ATTACHMENT_UPLOAD_CREATE and ATTACHMENT_DISCARD", () => {
                 h.sdkManager.uploadGeneration(sessionId, principal),
             liveGeneration: (sessionId) => h.sdkManager.liveGeneration(sessionId),
             mobileEligible: hooks.mobileEligible,
+            mobileEligibleSync: (sessionId) => h.sdkManager.mobileEligibleSync(sessionId),
             mobilePairingActive: hooks.mobilePairingActive,
             freeDiskBytes: async () => Number.POSITIVE_INFINITY,
         });

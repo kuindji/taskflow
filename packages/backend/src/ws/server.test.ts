@@ -871,6 +871,7 @@ describe("media route over the real server", () => {
             uploadTarget: async (sessionId) => (sessionId === SID ? "gen-1" : null),
             liveGeneration: (sessionId) => (sessionId === SID ? "gen-1" : null),
             mobileEligible: async () => false,
+            mobileEligibleSync: () => false,
             mobilePairingActive: () => false,
             freeDiskBytes: async () => Number.POSITIVE_INFINITY,
         });
@@ -990,5 +991,48 @@ describe("media route over the real server", () => {
         const after = await get(port, path);
         expect(after.status).toBe(404);
         await after.text();
+    });
+
+    test("an upload POST shares the stream limit: 503 while 32 streams are held, 204 after", async () => {
+        let release: () => void = () => {};
+        const gate = new Promise<void>((done) => {
+            release = done;
+        });
+        let entered = 0;
+        const paused: MediaAccess = {
+            mint: () => Promise.reject(new Error("unused")),
+            resolve: async () => {
+                entered += 1;
+                await gate;
+                return null;
+            },
+        };
+        const attachments = realAttachments();
+        const port = await startMediaServer(paused, "off", attachments);
+        const bytes = new Uint8Array(40);
+        bytes.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+        const created = await attachments.createUpload({ kind: "local" }, SID, {
+            name: "a.png",
+            mimeType: "image/png",
+            sizeBytes: bytes.byteLength,
+        });
+        const post = () =>
+            fetch(`http://127.0.0.1:${port}${created.url}`, {
+                method: "POST",
+                body: bytes,
+                keepalive: false,
+            });
+        const path = "/api/media/eyJ2IjoxfQ.c2ln/a.png";
+        const held = Array.from({ length: 32 }, () => get(port, path));
+        for (let i = 0; i < 100 && entered < 32; i++) await Bun.sleep(5);
+        expect(entered).toBe(32);
+        const refused = await post();
+        expect(refused.status).toBe(503);
+        await refused.text();
+        release();
+        for (const response of await Promise.all(held)) await response.text();
+        const accepted = await post();
+        expect(accepted.status).toBe(204);
+        await accepted.text();
     });
 });

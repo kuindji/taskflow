@@ -94,6 +94,8 @@ describe("createAttachmentStore", () => {
     let generations: Map<string, string | null>;
     let pairings: Set<string>;
     let eligible: boolean;
+    let eligibleSync: boolean;
+    let eligibleError: Error | null;
     let clock: number;
     let freeBytes: number;
     /** Runs before each queued step; tests await gates here. */
@@ -125,7 +127,11 @@ describe("createAttachmentStore", () => {
                 onLiveGeneration?.(sessionId);
                 return generations.get(sessionId) ?? null;
             },
-            mobileEligible: async () => eligible,
+            mobileEligible: async () => {
+                if (eligibleError) throw eligibleError;
+                return eligible;
+            },
+            mobileEligibleSync: () => eligibleSync,
             mobilePairingActive: (mobileSessionId) => pairings.has(mobileSessionId),
             freeDiskBytes: async () => freeBytes,
         });
@@ -142,6 +148,8 @@ describe("createAttachmentStore", () => {
         ]);
         pairings = new Set(["mob-1"]);
         eligible = true;
+        eligibleSync = true;
+        eligibleError = null;
         clock = Date.now();
         freeBytes = 100 * 1024 ** 3;
         beforeQueued = async () => undefined;
@@ -591,13 +599,15 @@ describe("createAttachmentStore", () => {
         // Not an id at all, and more than ten.
         await expectRejects(attachments.claim(SID, [a, "../x"]), "Attachment not found");
         await expectRejects(
-            attachments.claim(
-                SID,
-                Array.from({ length: 11 }, () => a),
-            ),
+            attachments.claim(SID, [
+                a,
+                b,
+                ...(await Promise.all(Array.from({ length: 9 }, () => upload()))),
+            ]),
+            "Too many attachments",
         );
         expect(await listing(attDir())).toEqual([]);
-        expect(await listing(pendingDir())).toHaveLength(4);
+        expect(await listing(pendingDir())).toHaveLength(22);
         // A session that is no longer live.
         generations.set(SID, null);
         await expectRejects(attachments.claim(SID, [a, b]));
@@ -762,6 +772,165 @@ describe("createAttachmentStore", () => {
         await mkdir(store.sessionDir(SID), { recursive: true });
         await writeFile(pendingDir(), "not a dir");
         await expectRejects(send(created.url, bytes));
+        expect(ledgerEmpty()).toBe(true);
+    });
+
+    test("a session that stops being mobile-eligible while publication waits in the queue → 404, rolled back", async () => {
+        const bytes = png();
+        const created = await create(bytes, { principal: PHONE });
+        const gate = Promise.withResolvers<undefined>();
+        const reached = Promise.withResolvers<undefined>();
+        beforeQueued = async () => {
+            reached.resolve(undefined);
+            await gate.promise;
+        };
+        const receiving = send(created.url, bytes);
+        await reached.promise;
+        eligibleSync = false;
+        gate.resolve(undefined);
+        expect(await receiving).toBe(404);
+        expect(await listing(pendingDir())).toEqual([]);
+        expect(ledgerEmpty()).toBe(true);
+    });
+
+    test("a mobile-eligibility lookup that throws during publication frees the part, slot and reservation", async () => {
+        const bytes = png();
+        const created = await create(bytes, { principal: PHONE });
+        eligibleError = new Error("lookup failed");
+        await expectRejects(send(created.url, bytes), "lookup failed");
+        eligibleError = null;
+        expect(await listing(pendingDir())).toEqual([]);
+        expect(ledgerEmpty()).toBe(true);
+        for (let i = 0; i < MEDIA_LIMITS.maxPendingPerSession; i += 1) await create(png());
+    });
+
+    test("a batch where one id is discarded while the claim waits promotes nothing", async () => {
+        const a = await upload();
+        const b = await upload();
+        const gate = Promise.withResolvers<undefined>();
+        const reached = Promise.withResolvers<undefined>();
+        beforeQueued = async () => {
+            reached.resolve(undefined);
+            await gate.promise;
+        };
+        const claiming = attachments.claim(SID, [a, b]);
+        await reached.promise;
+        await attachments.discard(SID, [b]);
+        gate.resolve(undefined);
+        await expectRejects(claiming, "Attachment not found");
+        expect(await listing(attDir())).toEqual([]);
+        expect(await listing(pendingDir())).toEqual([`${a}.json`, `${a}.png`]);
+        beforeQueued = async () => undefined;
+        expect(await attachments.claim(SID, [a])).toHaveLength(1);
+    });
+
+    test("an invalid att manifest left by an interrupted copy is replaced before the body moves", async () => {
+        const id = await upload(png(), { name: "kept.png" });
+        const uuid = id.slice("pending-".length);
+        await mkdir(attDir(), { recursive: true });
+        await writeFile(join(attDir(), `att-${uuid}.json`), '{"name":');
+        const [claimed] = await attachments.claim(SID, [id]);
+        expect(await attachments.lookup(SID, claimed.id)).toEqual({
+            name: `${claimed.id}.png`,
+            displayName: "kept.png",
+            mimeType: "image/png",
+        });
+        expect((await attachments.claim(SID, [id]))[0]).toEqual(claimed);
+        expect(await listing(attDir())).toEqual([`att-${uuid}.json`, `att-${uuid}.png`]);
+    });
+
+    test("discard of a receiving upload frees the slot at once but the bytes only after its part is gone", async () => {
+        const bytes = png();
+        const created = await create(bytes);
+        const rest = store.reserve(SID, SESSION_BUDGET - bytes.byteLength);
+        expect(rest).not.toBeNull();
+        const gate = Promise.withResolvers<undefined>();
+        const paused = pausedStream(bytes, 8, gate.promise);
+        const receiving = attachments.receive(
+            tokenOf(created.url),
+            paused.stream,
+            bytes.byteLength,
+        );
+        await paused.started;
+        await Bun.sleep(5);
+        const discarding = attachments.discard(SID, [created.attachmentId]);
+        // Synchronously after the discard: the receiving attempt still holds the bytes.
+        const early = store.reserve(SID, 1);
+        early?.release();
+        expect(early).toBeNull();
+        await discarding;
+        expect(await receiving).toBe(404);
+        gate.resolve(undefined);
+        expect(await listing(pendingDir())).toEqual([]);
+        const freed = store.reserve(SID, bytes.byteLength);
+        expect(freed).not.toBeNull();
+        freed?.release();
+        rest?.release();
+        expect(ledgerEmpty()).toBe(true);
+    });
+
+    test("discard of a published upload gives back exactly its body's committed bytes", async () => {
+        const big = new Uint8Array(1024 * 1024);
+        big.set(png());
+        const a = await upload(big);
+        await upload(big);
+        await attachments.discard(SID, [a]);
+        // Only the other body is still committed.
+        const over = store.reserve(SID, SESSION_BUDGET - big.byteLength + 1);
+        over?.release();
+        expect(over).toBeNull();
+        const rest = store.reserve(SID, SESSION_BUDGET - big.byteLength);
+        expect(rest).not.toBeNull();
+        rest?.release();
+    });
+
+    test("the sweep aborts an upload still streaming past its deadline", async () => {
+        const bytes = png();
+        const created = await create(bytes);
+        const gate = Promise.withResolvers<undefined>();
+        const paused = pausedStream(bytes, 8, gate.promise);
+        const receiving = attachments.receive(
+            tokenOf(created.url),
+            paused.stream,
+            bytes.byteLength,
+        );
+        await paused.started;
+        await Bun.sleep(5);
+        clock += MEDIA_LIMITS.uploadTtlMs;
+        await attachments.sweep();
+        const early = await Promise.race([receiving, Bun.sleep(100).then(() => "pending")]);
+        gate.resolve(undefined);
+        expect(early).toBe(404);
+        expect(await receiving).toBe(404);
+        expect(await listing(pendingDir())).toEqual([]);
+        expect(ledgerEmpty()).toBe(true);
+    });
+
+    test("the upload deadline passing while the body streams → 404, part removed, reservation released", async () => {
+        const bytes = png();
+        // Checked per chunk against the clock.
+        let created = await create(bytes);
+        let gate = Promise.withResolvers<undefined>();
+        let paused = pausedStream(bytes, 8, gate.promise);
+        let receiving = attachments.receive(tokenOf(created.url), paused.stream, bytes.byteLength);
+        await paused.started;
+        clock += MEDIA_LIMITS.uploadTtlMs;
+        gate.resolve(undefined);
+        expect(await receiving).toBe(404);
+        expect(await listing(pendingDir())).toEqual([]);
+        expect(ledgerEmpty()).toBe(true);
+
+        // A stalled body is cut off by a timer at the deadline.
+        created = await create(bytes);
+        clock = Date.parse(created.expiresAt) - 30;
+        gate = Promise.withResolvers<undefined>();
+        paused = pausedStream(bytes, 8, gate.promise);
+        receiving = attachments.receive(tokenOf(created.url), paused.stream, bytes.byteLength);
+        await paused.started;
+        const early = await Promise.race([receiving, Bun.sleep(300).then(() => "pending")]);
+        gate.resolve(undefined);
+        expect(early).toBe(404);
+        expect(await listing(pendingDir())).toEqual([]);
         expect(ledgerEmpty()).toBe(true);
     });
 });

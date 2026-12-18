@@ -414,6 +414,7 @@ async function main() {
                 sdkSessionManager.uploadGeneration(sessionId, principal),
             liveGeneration: (sessionId) => sdkSessionManager.liveGeneration(sessionId),
             mobileEligible: mediaHooks.mobileEligible,
+            mobileEligibleSync: (sessionId) => sdkSessionManager.mobileEligibleSync(sessionId),
             mobilePairingActive: mediaHooks.mobilePairingActive,
         });
         // Pending uploads are rebuilt from disk before the server serves anything.

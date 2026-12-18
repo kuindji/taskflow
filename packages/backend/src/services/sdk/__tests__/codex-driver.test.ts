@@ -4239,6 +4239,100 @@ describe("CodexAppServerDriver prompt images", () => {
         await handle.close();
     });
 
+    const IMAGE_2: SdkPromptImage = {
+        ...IMAGE,
+        id: "att-2",
+        name: "two.png",
+        file: "/store/sess-1/att-2.png",
+    };
+    const ATTACHMENT_2 = { ...ATTACHMENT, id: "att-2", name: "two.png" };
+
+    test("an early echo matching one of two images still ends with both attachments", async () => {
+        let resolveTurnStart!: (value: unknown) => void;
+        const { cb, handle, h } = await start(
+            () =>
+                new Promise((resolve) => {
+                    resolveTurnStart = resolve;
+                }),
+        );
+        const sending = handle.sendPrompt("Two images", [IMAGE, IMAGE_2]);
+        await Bun.sleep(5);
+        const echo = {
+            type: "userMessage",
+            id: "native-two",
+            content: [
+                { type: "text", text: "Two images", text_elements: [] },
+                { type: "localImage", path: "/store/sess-1/att-1.png" },
+                { type: "localImage", path: "/private/store/sess-1/att-2.png" },
+            ],
+        };
+        h.emitNotification("item/started", {
+            threadId: "thr-pi",
+            turnId: "turn-pi-1",
+            item: echo,
+        });
+        resolveTurnStart({ turn: { id: "turn-pi-1", status: "inProgress", items: [] } });
+        await sending;
+        const afterReply = userItems(cb.events);
+        expect(afterReply[afterReply.length - 1]).toMatchObject({
+            attachments: [ATTACHMENT, ATTACHMENT_2],
+        });
+        h.emitNotification("item/completed", {
+            threadId: "thr-pi",
+            turnId: "turn-pi-1",
+            item: echo,
+        });
+
+        const items = userItems(cb.events);
+        expect(new Set(items.map((i) => i.id))).toEqual(new Set(["native-two"]));
+        expect(items[items.length - 1]).toMatchObject({
+            attachments: [ATTACHMENT, ATTACHMENT_2],
+        });
+        await handle.close();
+    });
+
+    test("an unmatched early echo whose turn completes before the reply still ends with attachments", async () => {
+        let resolveTurnStart!: (value: unknown) => void;
+        const { cb, handle, h } = await start(
+            () =>
+                new Promise((resolve) => {
+                    resolveTurnStart = resolve;
+                }),
+        );
+        const sending = handle.sendPrompt("Fast turn", [IMAGE]);
+        await Bun.sleep(5);
+        h.emitNotification("turn/started", {
+            threadId: "thr-pi",
+            turn: { id: "turn-pi-1", status: "inProgress", items: [] },
+        });
+        h.emitNotification("item/started", {
+            threadId: "thr-pi",
+            turnId: "turn-pi-1",
+            item: {
+                type: "userMessage",
+                id: "native-fast",
+                content: [
+                    { type: "text", text: "Fast turn", text_elements: [] },
+                    { type: "localImage", path: "/private/store/sess-1/att-1.png" },
+                ],
+            },
+        });
+        h.emitNotification("turn/completed", {
+            threadId: "thr-pi",
+            turn: { id: "turn-pi-1", status: "completed", items: [] },
+        });
+        resolveTurnStart({ turn: { id: "turn-pi-1", status: "inProgress", items: [] } });
+        await sending;
+
+        const items = userItems(cb.events);
+        expect(new Set(items.map((i) => i.id))).toEqual(new Set(["native-fast"]));
+        expect(items[items.length - 1]).toMatchObject({
+            text: "Fast turn",
+            attachments: [ATTACHMENT],
+        });
+        await handle.close();
+    });
+
     test("a queued prompt keeps its images", async () => {
         let turnCount = 0;
         const { cb, handle, h } = await start(() => {

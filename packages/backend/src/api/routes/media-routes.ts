@@ -296,8 +296,17 @@ function registerMediaRoutes({ apiRouter, mediaAccess, attachments }: MediaRoute
     apiRouter.register("POST", "/api/media/upload/:token", async (req) => {
         const match = matchMediaRoute(req.method, new URL(req.url).pathname);
         if (match?.kind !== "upload" || !attachments) return notFound();
-        const status = await attachments.receive(match.token, req.body, contentLength(req));
-        return emptyResponse(status);
+        // An upload body streams too, so it takes one of the same slots.
+        if (activeStreams >= MAX_CONCURRENT_STREAMS) {
+            return emptyResponse(503, "Too many media streams");
+        }
+        activeStreams += 1;
+        try {
+            const status = await attachments.receive(match.token, req.body, contentLength(req));
+            return emptyResponse(status);
+        } finally {
+            activeStreams -= 1;
+        }
     });
 }
 

@@ -1247,6 +1247,9 @@ export class CodexAppServerDriver implements SdkSessionDriver {
             userMessageIdByTurn.delete(targetTurnId);
             if (evictedCanonicalUserId) {
                 userAttachmentsById.delete(evictedCanonicalUserId);
+                // Kept past its turn's eviction while a `turn/start` reply was pending.
+                activeItemsById.delete(evictedCanonicalUserId);
+                itemCreatedAt.delete(evictedCanonicalUserId);
                 for (const [codexId, canonicalId] of [...userMessageCodexIdMap.entries()]) {
                     if (canonicalId === evictedCanonicalUserId) {
                         userMessageCodexIdMap.delete(codexId);
@@ -1271,11 +1274,13 @@ export class CodexAppServerDriver implements SdkSessionDriver {
             // Keep user-message deduplication until an in-flight `turn/start` reply
             // has been processed so a turn that completes before `dispatchTurn()`
             // resumes does not emit a duplicate fallback user_message.
+            // The canonical user item stays too: the reply puts the prompt's attachments on it.
+            const keptUserId = dispatchingTurn ? userMessageIdByTurn.get(targetTurnId) : undefined;
             if (!dispatchingTurn) {
                 evictUserMessageDedup(targetTurnId);
             }
             for (const [id, item] of [...activeItemsById.entries()]) {
-                if (item.turnId !== targetTurnId) continue;
+                if (item.turnId !== targetTurnId || id === keptUserId) continue;
                 activeItemsById.delete(id);
                 itemCreatedAt.delete(id);
                 fileChangesByItemId.delete(id);
@@ -1884,7 +1889,7 @@ export class CodexAppServerDriver implements SdkSessionDriver {
                             },
                         });
                     } else {
-                        attachToEchoedUserItem(returnedTurnId, attachments);
+                        completeUserAttachments(returnedTurnId, attachments);
                         if (completedTurnIds.has(returnedTurnId)) {
                             evictUserMessageDedup(returnedTurnId);
                         }
@@ -1897,15 +1902,23 @@ export class CodexAppServerDriver implements SdkSessionDriver {
         };
 
         /**
-         * The native userMessage arrived before the `turn/start` reply but its image entries
-         * did not match the sent paths: put the attachments on that item now.
+         * The native userMessage arrived before the `turn/start` reply, and its image entries
+         * may have matched none or only some of the sent paths: the canonical item ends with
+         * the dispatched prompt's complete attachment list.
          */
-        const attachToEchoedUserItem = (
+        const completeUserAttachments = (
             turnId: string,
             attachments: SdkImageAttachment[],
         ): void => {
             const userId = userMessageIdByTurn.get(turnId);
-            if (attachments.length === 0 || !userId || userAttachmentsById.has(userId)) return;
+            if (attachments.length === 0 || !userId) return;
+            const known = userAttachmentsById.get(userId);
+            if (
+                known?.length === attachments.length &&
+                known.every((attachment, index) => attachment.id === attachments[index].id)
+            ) {
+                return;
+            }
             const existing = activeItemsById.get(userId);
             if (existing?.kind !== "user_message") return;
             userAttachmentsById.set(userId, attachments);
