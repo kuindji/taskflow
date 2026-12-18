@@ -59,7 +59,11 @@ export interface MediaUrlCache {
         resource: SdkMediaResource,
         opts?: { download?: boolean },
     ): Promise<MintedMediaUrl>;
-    reportLoadError(sessionId: string, resource: SdkMediaResource): void;
+    /**
+     * An element failed to load `failedUrl`: re-mint once. Errors for a URL that is no longer the
+     * current one, or that was already reported, are ignored; a second failure needs a new URL.
+     */
+    reportLoadError(sessionId: string, resource: SdkMediaResource, failedUrl: string): void;
     dispose(): void;
 }
 
@@ -132,6 +136,8 @@ interface Entry {
     /** The last mint failed offline; mint again when the transport reconnects. */
     retryOnReconnect: boolean;
     loadErrorAt: number | null;
+    /** The last URL reported as failing to load. */
+    loadErrorUrl: string | null;
     waiters: Waiter[];
 }
 
@@ -332,6 +338,7 @@ export function createMediaUrlCache(opts: MediaUrlCacheOptions): MediaUrlCache {
                 cancelTimer: null,
                 retryOnReconnect: false,
                 loadErrorAt: null,
+                loadErrorUrl: null,
                 waiters: [],
             };
             entries.set(key, entry);
@@ -444,10 +451,11 @@ export function createMediaUrlCache(opts: MediaUrlCacheOptions): MediaUrlCache {
             });
         },
 
-        reportLoadError(sessionId, resource) {
+        reportLoadError(sessionId, resource, failedUrl) {
             if (stopped()) return;
             const entry = entries.get(mediaResourceKey(sessionId, resource));
             if (!entry || entry.state.status !== "ready") return;
+            if (failedUrl !== entry.state.url || failedUrl === entry.loadErrorUrl) return;
             const t = now();
             if (entry.loadErrorAt !== null && t - entry.loadErrorAt < LOAD_ERROR_WINDOW_MS) {
                 cancelTimer(entry);
@@ -459,6 +467,7 @@ export function createMediaUrlCache(opts: MediaUrlCacheOptions): MediaUrlCache {
                 return;
             }
             entry.loadErrorAt = t;
+            entry.loadErrorUrl = failedUrl;
             mint(entry);
         },
 

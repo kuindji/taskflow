@@ -53,6 +53,8 @@ interface ChatImageFrame {
     height: number;
     /** How the image fills the box; `cover` by default. */
     fit?: "cover" | "contain";
+    /** Shrinks with a narrower column, keeping its shape, instead of holding a fixed box. */
+    scalable?: boolean;
 }
 
 interface ChatImageProps {
@@ -88,8 +90,11 @@ export function ChatImage({
     if (state.status === "unavailable") return <MediaUnavailable kind="image" alt={alt} />;
 
     const frameStyle: CSSProperties | undefined = frame
-        ? { width: frame.width, height: frame.height }
+        ? frame.scalable
+            ? { width: frame.width, aspectRatio: `${frame.width} / ${frame.height}` }
+            : { width: frame.width, height: frame.height }
         : undefined;
+    const scalableClass = frame?.scalable && "h-auto max-w-full";
 
     if (state.status === "loading") {
         return (
@@ -100,6 +105,7 @@ export function ChatImage({
                 className={cn(
                     "bg-muted/60 inline-block overflow-hidden align-middle",
                     FRAME_CLASS,
+                    scalableClass,
                     !frame && cn("aspect-video w-full", BOUNDS_CLASS),
                     className,
                 )}
@@ -154,6 +160,7 @@ export function ChatImage({
                         ? "object-contain"
                         : "object-cover"
                     : "h-auto max-w-full object-contain",
+                scalableClass,
                 !frame && !sizeStyle && cn("w-auto", BOUNDS_CLASS),
                 interactive &&
                     "focus-visible:ring-ring cursor-zoom-in focus-visible:ring-2 focus-visible:outline-none",

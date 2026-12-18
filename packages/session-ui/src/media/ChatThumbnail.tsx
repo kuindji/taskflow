@@ -1,5 +1,4 @@
 // Ported from t3code (MIT): apps/web/src/components/chat/ChatMarkdownMedia.tsx at 9fee7d719e (ChatMarkdownAssetImage with maxHeightRem: an image in its own shape under a height cap; a pending image holds its frame without asking for the file).
-import { cn } from "../utils/cn";
 import { ChatImage } from "./ChatImage";
 import { loneImageFrameSize } from "./lone-image-frame";
 import { useMediaItemUrl } from "./media-item-url";
@@ -45,8 +44,8 @@ export function ChatThumbnail({
             item={item}
             gallery={gallery}
             alt={item.name}
-            frame={{ ...frame, fit }}
-            className={cn("max-w-full", className)}
+            frame={{ ...frame, fit, scalable: true }}
+            className={className}
         />
     );
 }

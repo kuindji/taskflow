@@ -239,6 +239,46 @@ describe("SdkMarkdown media", () => {
         );
     });
 
+    test("a Windows drive path links to media and to a file line", async () => {
+        const { container, viewer, opened } = await mount(
+            "[shot](C:\\Users\\me\\a.png) [src](C:\\src\\a.ts:12)",
+        );
+        click(link(container, "shot"));
+        expect(viewer[0]?.items.map((i) => i.path)).toEqual(["C:\\Users\\me\\a.png"]);
+        click(link(container, "src"));
+        expect(opened).toEqual([{ path: "C:\\src\\a.ts", line: 12 }]);
+    });
+
+    test("a fragment link owns its thumbnail", async () => {
+        const { container, viewer } = await mount("[![](/tmp/a.png)](#details)");
+        click(img(container));
+        expect(viewer).toHaveLength(0);
+    });
+
+    test("a non-media embed inside a link is a plain label, not a nested link", async () => {
+        const { container, opened } = await mount("[![notes](notes.txt)](https://example.test)");
+        const anchors = container.querySelectorAll("a");
+        expect(anchors).toHaveLength(1);
+        expect(anchors[0]?.querySelector("a")).toBeNull();
+        expect(anchors[0]?.textContent).toBe("notes");
+        expect(opened).toHaveLength(0);
+    });
+
+    test("a modifier click on a media link opens the file without its fragment", async () => {
+        const { container, opened } = await mount(
+            "[seek](/tmp/movie.mp4#t=30) [odd](/tmp/100%25%23a.mp4)",
+        );
+        click(link(container, "seek"), { metaKey: true });
+        click(link(container, "odd"), { metaKey: true });
+        expect(opened.map((o) => o.path)).toEqual(["/tmp/movie.mp4", "/tmp/100%#a.mp4"]);
+    });
+
+    test("the gallery holds only what renders as media", async () => {
+        const { container, viewer } = await mount("![](/tmp/a.png)\n\n![](notes.txt)");
+        click(img(container));
+        expect(viewer[0]?.items.map((i) => i.path)).toEqual(["/tmp/a.png"]);
+    });
+
     test("unsafe links stay inert", async () => {
         const { container } = await mount(
             "[bad](javascript:alert(1)) [proto](//evil.example/x) [ext](https://example.com)",

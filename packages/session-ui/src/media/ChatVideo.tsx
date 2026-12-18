@@ -2,7 +2,7 @@
 import { useState } from "react";
 import { cn } from "../utils/cn";
 import { MediaUnavailable } from "./ChatImage";
-import { useMediaItemUrl } from "./media-item-url";
+import { useMediaPlaybackUrl } from "./media-item-url";
 import type { MediaItem } from "./media-items";
 
 const hasIntersectionObserver = () => typeof IntersectionObserver !== "undefined";
@@ -17,7 +17,7 @@ interface ChatVideoProps {
 
 /** A chat video with native controls; it fetches nothing until it is on screen. */
 export function ChatVideo({ item, alt = "", fragment, className }: ChatVideoProps) {
-    const { state, onLoadError } = useMediaItemUrl(item, fragment);
+    const { state, onError, onLoadedMetadata } = useMediaPlaybackUrl(item, fragment);
     const [visible, setVisible] = useState(() => !hasIntersectionObserver());
 
     const observe = (video: HTMLVideoElement | null) => {
@@ -50,7 +50,8 @@ export function ChatVideo({ item, alt = "", fragment, className }: ChatVideoProp
             playsInline
             preload={visible ? "metadata" : "none"}
             aria-label={alt || item.name}
-            onError={onLoadError}
+            onError={onError}
+            onLoadedMetadata={onLoadedMetadata}
             className={cn(
                 "border-border/40 inline-block max-h-[30rem] max-w-[min(100%,30rem)] rounded-lg border bg-black align-middle",
                 className,

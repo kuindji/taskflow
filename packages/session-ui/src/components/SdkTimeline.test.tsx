@@ -125,7 +125,7 @@ describe("SdkTimeline media", () => {
         expect(viewer[0]?.index).toBe(2);
     });
 
-    test("a lone attachment keeps its own shape", async () => {
+    test("a lone attachment keeps its own shape and shrinks with a narrow pane", async () => {
         const { container } = await mount([
             {
                 ...BASE,
@@ -138,7 +138,68 @@ describe("SdkTimeline media", () => {
         expect(container.querySelector("[data-attachment-collage]")).toBeNull();
         const img = container.querySelector("img");
         expect(img?.style.width).toBe("384px");
-        expect(img?.style.height).toBe("192px");
+        // No fixed height: a narrower pane scales it down (max-width: 100%) instead of cropping.
+        expect(img?.style.aspectRatio).toBe("384 / 192");
+        expect(img?.style.height).toBe("");
+        expect(img?.classList.contains("max-w-full")).toBe(true);
+    });
+
+    test("a user message's gallery holds its attachments only", async () => {
+        const { container, viewer } = await mount([
+            {
+                ...BASE,
+                id: "u1",
+                kind: "user_message",
+                text: "compare with ![](/tmp/other.png)",
+                attachments: [attachment("a1")],
+            },
+        ]);
+        const img = container.querySelector("img");
+        if (!img) throw new Error("no attachment image");
+        click(img);
+        expect(viewer[0]?.items.map((item) => item.name)).toEqual(["a1.png"]);
+    });
+
+    test("a mounted read going running → completed mints once for strip and card", async () => {
+        const read = (status: "running" | "completed"): SdkTurnItem => ({
+            ...BASE,
+            id: "r1",
+            kind: "file_read",
+            path: "/tmp/a.png",
+            status,
+        });
+        const user: SdkTurnItem = { ...BASE, id: "u1", kind: "user_message", text: "go" };
+        const { container, mints } = await mount([user, read("running")]);
+        // Open the work group, then the Read row inside it.
+        for (const selector of [
+            "button[aria-expanded=false]",
+            "[role=button][aria-expanded=false]",
+        ]) {
+            const toggle = Array.from(container.querySelectorAll<HTMLElement>(selector)).find(
+                (el) => el.textContent?.includes("Read"),
+            );
+            if (!toggle) throw new Error(`no ${selector}`);
+            click(toggle);
+        }
+        expect(mints).toHaveLength(0);
+        expect(container.querySelectorAll("[data-pending-image]")).toHaveLength(2);
+        expect(container.querySelector("img")).toBeNull();
+
+        await act(async () => {
+            seed([user, read("completed")]);
+        });
+        await act(async () => {
+            await Promise.resolve();
+        });
+        expect(mints).toHaveLength(1);
+        expect(container.querySelector("[data-pending-image]")).toBeNull();
+        const images = Array.from(container.querySelectorAll("img"));
+        expect(images).toHaveLength(2);
+        const strip = container.querySelector("[data-image-gallery]");
+        expect(images.filter((img) => strip?.contains(img))).toHaveLength(1);
+        for (const img of images) {
+            expect(img.getAttribute("src")).toBe("http://127.0.0.1:4000/api/media/t1/file");
+        }
     });
 
     test("the work group strip lists each viewed image once and opens with its own items", async () => {

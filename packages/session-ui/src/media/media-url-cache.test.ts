@@ -29,6 +29,11 @@ function pathOf(call: PendingCall): string | null {
     return resource.kind === "file" ? resource.path : null;
 }
 
+function readyUrl(state: MediaUrlState): string {
+    if (state.status !== "ready") throw new Error(`expected a ready URL, got ${state.status}`);
+    return state.url;
+}
+
 async function rejection(promise: Promise<unknown>): Promise<unknown> {
     try {
         await promise;
@@ -309,7 +314,7 @@ describe("createMediaUrlCache", () => {
             await t.fail(`Media ${reason}`);
             expect(t.cache.get(SESSION, r)).toEqual({ status: "unavailable", url: null, reason });
             t.cache.retain(SESSION, r);
-            t.cache.reportLoadError(SESSION, r);
+            t.cache.reportLoadError(SESSION, r, "");
         }
         await t.reconnect();
         await t.advance(120 * MINUTE);
@@ -360,14 +365,14 @@ describe("createMediaUrlCache", () => {
         await t.flush();
         await t.answer();
 
-        t.cache.reportLoadError(SESSION, r);
+        t.cache.reportLoadError(SESSION, r, readyUrl(t.cache.get(SESSION, r)));
         await t.flush();
         expect(t.calls).toHaveLength(1);
         await t.answer();
         expect(t.cache.get(SESSION, r)).toMatchObject({ status: "ready" });
 
         await t.advance(5_000);
-        t.cache.reportLoadError(SESSION, r);
+        t.cache.reportLoadError(SESSION, r, readyUrl(t.cache.get(SESSION, r)));
         await t.flush();
         expect(t.calls).toHaveLength(0);
         expect(t.cache.get(SESSION, r)).toMatchObject({ status: "unavailable" });
@@ -379,13 +384,42 @@ describe("createMediaUrlCache", () => {
         t.cache.retain(SESSION, r);
         await t.flush();
         await t.answer();
-        t.cache.reportLoadError(SESSION, r);
+        t.cache.reportLoadError(SESSION, r, readyUrl(t.cache.get(SESSION, r)));
         await t.flush();
         await t.answer();
         await t.advance(10_001);
-        t.cache.reportLoadError(SESSION, r);
+        t.cache.reportLoadError(SESSION, r, readyUrl(t.cache.get(SESSION, r)));
         await t.flush();
         expect(t.calls).toHaveLength(1);
+    });
+
+    test("two load errors for one URL count once; the re-minted URL then serves", async () => {
+        const t = setup();
+        const r = fileResource("/a.png");
+        t.cache.retain(SESSION, r);
+        await t.flush();
+        await t.answer();
+        const first = readyUrl(t.cache.get(SESSION, r));
+
+        // The work-group strip and the expanded Read row both fail on the same URL.
+        t.cache.reportLoadError(SESSION, r, first);
+        t.cache.reportLoadError(SESSION, r, first);
+        await t.flush();
+        expect(t.calls).toHaveLength(1);
+        await t.answer();
+        const second = readyUrl(t.cache.get(SESSION, r));
+        expect(second).not.toBe(first);
+
+        // A late error for the replaced URL changes nothing.
+        t.cache.reportLoadError(SESSION, r, first);
+        await t.flush();
+        expect(t.calls).toHaveLength(0);
+        expect(t.cache.get(SESSION, r)).toMatchObject({ status: "ready", url: second });
+
+        // A genuinely broken file: the new URL fails too.
+        t.cache.reportLoadError(SESSION, r, second);
+        await t.flush();
+        expect(t.cache.get(SESSION, r)).toMatchObject({ status: "unavailable" });
     });
 
     test("mintFresh always requests and returns an absolute URL", async () => {
@@ -485,30 +519,28 @@ describe("createMediaUrlCache", () => {
         expect(await fresh).toEqual(new Error("Media unsupported"));
     });
 
-    test("a second load error while the recovery mint is pending is terminal", async () => {
+    test("a repeated load error while the recovery mint is pending waits for the new URL", async () => {
         const t = setup();
         const r = fileResource("/a.png");
         t.cache.retain(SESSION, r);
         await t.flush();
         await t.answer();
+        const first = readyUrl(t.cache.get(SESSION, r));
         // The refresh is due and in flight; a waiter joins it.
         await t.advance(30 * MINUTE);
         expect(t.calls).toHaveLength(1);
-        let waiterError: unknown = null;
-        t.cache.whenReady(SESSION, r).catch((error: unknown) => {
-            waiterError = error;
-        });
-        t.cache.reportLoadError(SESSION, r);
+        const waited = t.cache.whenReady(SESSION, r);
+        t.cache.reportLoadError(SESSION, r, first);
         await t.advance(5_000);
-        t.cache.reportLoadError(SESSION, r);
+        t.cache.reportLoadError(SESSION, r, first);
         await t.flush();
-        expect(waiterError).toBeInstanceOf(Error);
-        expect(t.cache.get(SESSION, r)).toMatchObject({
-            status: "unavailable",
-            reason: "not-media",
-        });
+        expect(t.cache.get(SESSION, r)).toMatchObject({ status: "ready", url: first });
 
-        await t.fail("Connection lost");
+        await t.answer();
+        const second = readyUrl(t.cache.get(SESSION, r));
+        expect((await waited).url).toBe(second);
+        t.cache.reportLoadError(SESSION, r, second);
+        await t.flush();
         expect(t.cache.get(SESSION, r)).toMatchObject({
             status: "unavailable",
             reason: "not-media",

@@ -96,7 +96,9 @@ describe("SdkToolCallCard media", () => {
         ]);
         const img = container.querySelector("img");
         expect(img?.getAttribute("src")).toBe("http://127.0.0.1:4000/api/media/t1/file");
-        expect(img?.style.height).toBe("256px");
+        // The minted 800×600 at 16rem tall, shrinking with a narrow pane instead of a fixed height.
+        expect(img?.style.aspectRatio).toBe("341.3333333333333 / 256");
+        expect(img?.style.height).toBe("");
         expect(container.querySelector("[data-pending-image]")).toBeNull();
     });
 

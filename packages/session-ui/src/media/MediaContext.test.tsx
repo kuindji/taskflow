@@ -1,9 +1,13 @@
-import { afterEach, describe, expect, test } from "bun:test";
-import { act, type ReactNode } from "react";
+import { afterEach, describe, expect, setSystemTime, test } from "bun:test";
+import { act, useLayoutEffect, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { MSG, type MediaUrlCreatePayload, type SdkMediaResource } from "@taskflow/shared";
 import type { SdkSessionMedia, SdkTransport } from "../types";
-import { useMediaUrl } from "./media-context";
+import { ChatAudio } from "./ChatAudio";
+import { ChatVideo } from "./ChatVideo";
+import { useMediaUrl, useSessionMedia } from "./media-context";
+import { mediaItemFromFilePath } from "./media-items";
+import type { MediaUrlCache } from "./media-url-cache";
 import { SdkMediaProvider } from "./MediaContext";
 
 // @ts-expect-error react act env flag
@@ -39,6 +43,19 @@ function fakeTransport() {
         },
     };
     return { transport, mints, reconnectHandlers: () => reconnectHandlers };
+}
+
+/** A transport whose mints never answer: counts what is in flight. */
+function stalledTransport() {
+    let inFlight = 0;
+    const transport: SdkTransport = {
+        sendRequest<TRes>(type: string): Promise<TRes> {
+            if (type === MSG.MEDIA_URL_CREATE) inFlight += 1;
+            return new Promise<TRes>(() => {});
+        },
+        subscribeEvents: () => () => {},
+    };
+    return { transport, inFlight: () => inFlight };
 }
 
 const FILE: SdkMediaResource = { kind: "file", path: "/tmp/a.png" };
@@ -123,6 +140,53 @@ describe("SdkMediaProvider", () => {
         expect(mints).toHaveLength(2);
     });
 
+    test("two chats on one backend share the six-mint limit", async () => {
+        const { transport, inFlight } = stalledTransport();
+        const { render } = mount();
+        const pane = (sessionId: string) => (
+            <SdkMediaProvider sessionId={sessionId} transport={transport} media={MEDIA}>
+                {Array.from({ length: 8 }, (_, i) => (
+                    <Probe
+                        key={i}
+                        resource={{ kind: "file", path: `/tmp/${sessionId}-${i}.png` }}
+                    />
+                ))}
+            </SdkMediaProvider>
+        );
+        await render(
+            <>
+                {pane("s1")}
+                {pane("s2")}
+            </>,
+        );
+        expect(inFlight()).toBe(6);
+    });
+
+    test("after a reattach no commit shows the old origin's URL", async () => {
+        const { transport } = fakeTransport();
+        const { render } = mount();
+        const commits: { origin: string; url: string | null }[] = [];
+        function OriginProbe({ origin }: { origin: string }) {
+            const state = useMediaUrl(FILE);
+            const url = state?.url ?? null;
+            useLayoutEffect(() => {
+                commits.push({ origin, url });
+            });
+            return null;
+        }
+        const at = (origin: string) => (
+            <SdkMediaProvider sessionId="s1" transport={transport} media={{ ...MEDIA, origin }}>
+                <OriginProbe origin={origin} />
+            </SdkMediaProvider>
+        );
+        await render(at("http://127.0.0.1:4000"));
+        await render(at("http://127.0.0.1:5000"));
+        expect(commits.at(-1)?.url).toStartWith("http://127.0.0.1:5000/");
+        for (const commit of commits) {
+            if (commit.url !== null) expect(commit.url).toStartWith(`${commit.origin}/`);
+        }
+    });
+
     test("no media record shows minted media as unavailable; outside a provider too", async () => {
         const { transport, mints } = fakeTransport();
         const { render } = mount();
@@ -138,4 +202,66 @@ describe("SdkMediaProvider", () => {
         expect(probe().dataset.status).toBe("none");
         expect(mints).toHaveLength(0);
     });
+});
+
+describe("inline players", () => {
+    afterEach(() => {
+        setSystemTime();
+    });
+
+    const players = [
+        { kind: "audio", path: "/tmp/talk.mp3", Player: ChatAudio },
+        { kind: "video", path: "/tmp/clip.mp4", Player: ChatVideo },
+    ] as const;
+
+    for (const { kind, path, Player } of players) {
+        test(`${kind} keeps its URL across a refresh until it errors, then resumes`, async () => {
+            const { transport, mints } = fakeTransport();
+            const { render } = mount();
+            const item = mediaItemFromFilePath(path);
+            if (!item) throw new Error("not media");
+            const held: { cache: MediaUrlCache | null } = { cache: null };
+            function CacheProbe() {
+                const cache = useSessionMedia()?.cache ?? null;
+                useLayoutEffect(() => {
+                    held.cache = cache;
+                });
+                return null;
+            }
+            await render(
+                <SdkMediaProvider sessionId="s1" transport={transport} media={MEDIA}>
+                    <CacheProbe />
+                    <Player item={item} />
+                </SdkMediaProvider>,
+            );
+            const element = () => {
+                const el = document.querySelector<HTMLMediaElement>(kind);
+                if (!el) throw new Error(`no ${kind}`);
+                return el;
+            };
+            const first = element().getAttribute("src");
+            expect(first).toBe("http://127.0.0.1:4000/api/media/t1/a.png");
+
+            // The scheduled refresh: past its refresh time, a reader asks for a fresh URL.
+            setSystemTime(Date.now() + 40 * 60_000);
+            await act(async () => {
+                await held.cache?.whenReady("s1", { kind: "file", path });
+            });
+            expect(mints).toHaveLength(2);
+            expect(element().getAttribute("src")).toBe(first);
+
+            // The old URL stops working mid-play: the player takes the fresh one and resumes.
+            element().currentTime = 42;
+            await act(async () => {
+                element().dispatchEvent(new Event("error"));
+            });
+            expect(mints).toHaveLength(2);
+            expect(element().getAttribute("src")).toBe("http://127.0.0.1:4000/api/media/t2/a.png");
+            element().currentTime = 0;
+            await act(async () => {
+                element().dispatchEvent(new Event("loadedmetadata"));
+            });
+            expect(element().currentTime).toBe(42);
+        });
+    }
 });

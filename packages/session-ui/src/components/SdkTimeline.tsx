@@ -369,10 +369,11 @@ const TimelineItemLeafRow = memo(function TimelineItemLeafRow({
     const loadingMarkdown = useSdkSessionStore(
         (state) => state.sessions[sessionKey]?.itemDetailLoading[`${itemId}:markdown`] ?? false,
     );
-    // One gallery per message: markdown images, attachments and generated images open together.
+    // One gallery per message: an assistant's markdown and generated images open together. A user
+    // message renders its text plain, so only its attachments are media.
     const gallery = useMemo(() => {
         if (item?.kind === "user_message") {
-            return messageMediaItems({ markdown: item.text, attachments: item.attachments });
+            return messageMediaItems({ attachments: item.attachments });
         }
         if (item?.kind === "assistant_message") {
             return messageMediaItems({

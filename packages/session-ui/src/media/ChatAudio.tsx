@@ -1,6 +1,6 @@
 import { cn } from "../utils/cn";
 import { MediaUnavailable } from "./ChatImage";
-import { useMediaItemUrl } from "./media-item-url";
+import { useMediaPlaybackUrl } from "./media-item-url";
 import type { MediaItem } from "./media-items";
 
 interface ChatAudioProps {
@@ -13,7 +13,7 @@ interface ChatAudioProps {
 
 /** A compact chat audio player; it fetches nothing until played. */
 export function ChatAudio({ item, alt = "", fragment, className }: ChatAudioProps) {
-    const { state, onLoadError } = useMediaItemUrl(item, fragment);
+    const { state, onError, onLoadedMetadata } = useMediaPlaybackUrl(item, fragment);
     if (state.status === "unavailable") return <MediaUnavailable kind="audio" alt={alt} />;
     if (state.status === "loading") {
         return (
@@ -30,7 +30,8 @@ export function ChatAudio({ item, alt = "", fragment, className }: ChatAudioProp
             controls
             preload="none"
             aria-label={alt || item.name}
-            onError={onLoadError}
+            onError={onError}
+            onLoadedMetadata={onLoadedMetadata}
             className={cn("inline-block h-10 w-72 max-w-full align-middle", className)}
         />
     );

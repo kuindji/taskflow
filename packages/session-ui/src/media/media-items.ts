@@ -203,6 +203,9 @@ export function messageMediaItems(input: {
         );
     }
     for (const dest of markdownImageSources(input.markdown ?? "")) {
+        // As the renderers do: a file embed without a media extension shows as a file link.
+        const source = classifyMarkdownMediaSource(dest);
+        if (source.kind === "file" && mediaKindFromPath(source.path) === null) continue;
         candidates.push(mediaItemFromDestination(dest, { kind: "image" }));
     }
     for (const path of input.viewedPaths ?? []) {

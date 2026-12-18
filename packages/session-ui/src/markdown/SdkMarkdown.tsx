@@ -41,7 +41,8 @@ const remarkPlugins: NonNullable<Options["remarkPlugins"]> = [remarkGfm, remarkM
 const rehypePlugins: NonNullable<Options["rehypePlugins"]> = [rehypeHeadingIds, rehypeKatex];
 
 const SAFE_EXTERNAL_SCHEME = /^(?:https?|mailto):/i;
-const WINDOWS_DRIVE_PATH = /^[a-zA-Z]:[\\/]/;
+// The markdown pipeline percent-encodes `\` before the transform sees it.
+const WINDOWS_DRIVE_PATH = /^[a-z]:(?:[\\/]|%5c)/i;
 const FILE_LINE_COL_LINK = /^(.*?):(\d+)(?::\d+)?$/;
 const UNSAFE_SCHEME = /^(?:javascript|vbscript|data|blob|file):/i;
 const FILE_URL = /^file:/i;
@@ -227,8 +228,9 @@ function MediaLink({
         if (hasModifier(event)) {
             if (external) return;
             event.preventDefault();
-            const { path: filePath, line } = parseFileLinkTarget(href);
-            if (onOpenFile && filePath) onOpenFile(filePath, line);
+            // The classified path: decoded once, without the `#t=…` or `?…` of the destination.
+            const source = classifyMarkdownMediaSource(href);
+            if (onOpenFile && source.kind === "file") onOpenFile(source.path);
             return;
         }
         event.preventDefault();
@@ -258,7 +260,7 @@ function MarkdownLink({ href, children, ...props }: ComponentPropsWithoutRef<"a"
                 href={href}
                 onClick={(event) => handleMarkdownFragmentClick(event, href)}
                 className={LINK_CLASS}>
-                {children}
+                <InsideLinkContext.Provider value>{children}</InsideLinkContext.Provider>
             </a>
         );
     }
@@ -302,6 +304,9 @@ function MarkdownImage({ src, alt = "" }: ComponentPropsWithoutRef<"img">) {
     const raw = typeof src === "string" ? src : "";
     const source = classifyMarkdownMediaSource(raw);
     if (source.kind === "file" && mediaKindFromPath(source.path) === null) {
+        // Inside a link the enclosing link decides the click; no nested anchor.
+        if (insideLink)
+            return <span className="text-foreground/90 font-mono">{alt || source.path}</span>;
         return <FileLink href={raw}>{alt || source.path}</FileLink>;
     }
     const item =
