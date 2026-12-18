@@ -6,7 +6,7 @@ Index: `../2026-12-18-chat-media.md`. Design and decisions: `00-design.md`. Task
 
 ## Next step
 
-**Section 6** (`s6-desktop-lightbox.md`), then 7 and the mobile track 8→9→10, then 11. After each section: Sol review of that section's commits, verify findings, fix, record triage in `reviews/sN-triage.md`.
+**Section 7** (`s7-desktop-composer.md`), then the mobile track 8→9→10, then 11. After each section: Sol review of that section's commits, verify findings, fix, record triage in `reviews/sN-triage.md`.
 
 Sol review recipe: commits are interleaved with other sessions', so use `codex exec` (Mode B) with `git show <sha>…` dumped to a diff file in your scratchpad and `--add-dir` for it; run it with `nohup … &` and wait on its pid. Frame the prompt as a **feature correctness review** and say "no web search". Never list "authorization", "pairing checks", "security" or "resource cap" as focus words: two runs framed that way (S2, S4) were cut off by OpenAI's content filter and wrote no report. Opus subagents (one per task, strict brief file in your scratchpad + a short per-task prompt, independent tasks in parallel, a "failing test first" rule for review fixes) worked well for Sections 2–4b.
 
@@ -23,7 +23,8 @@ Sol review recipe: commits are interleaved with other sessions', so use `codex e
 | 4 | Backend attachments | done, reviewed (reviews/s4-triage.md) | 76a1ead2, 27d50e96, fix 8da6623d |
 | 4b | Client core | done, reviewed (reviews/s4b-triage.md) | af6d1b9c, 388a04bb, 1743bf15, fix 7afe5fc6 |
 | 5 | Desktop rendering | done, reviewed (reviews/s5-triage.md) | 1c298580, 5809e0f5, 50eb7c85, fix 4c4b5b10 |
-| 6–11 | … | – | – |
+| 6 | Desktop lightbox and media actions | done, reviewed (reviews/s6-triage.md) | 237aa20f, 685ffd4d, 121b9144, fix e4edd5ce |
+| 7–11 | … | – | – |
 
 ## Facts for every section
 
@@ -36,7 +37,7 @@ Sol review recipe: commits are interleaved with other sessions', so use `codex e
 ## Facts from Sections 1–2
 
 - `classifyMarkdownMediaSource` rewrites `//host/x` to `https://host/x` (clients need no prefixing). `decodeUriPath` (media-kind.ts) is the one lenient percent-decoder.
-- Backend media: `services/media/{payload-signer,media-store,open-media-file,media-access}.ts`; route `api/routes/media-routes.ts` + `api/media-route-match.ts`. `index.ts` builds one `mediaStore` (passed to TaskStore, `init()` awaited) and one `mediaAccess` (~:387). `toolOutputImage` (~:402) and `attachment` (~:403) deps return null: Sections 3 and 4 replace them. Upload POST answers 404 until Section 4.
+- Backend media: `services/media/{payload-signer,media-store,open-media-file,media-access}.ts`; route `api/routes/media-routes.ts`; the route matcher `matchMediaRoute`/`MEDIA_ROUTE_PREFIX` now lives in `@taskflow/shared` (`utils/media-route.ts`, moved in S6 so Electron validates with it). `index.ts` builds one `mediaStore` (passed to TaskStore, `init()` awaited) and one `mediaAccess` (~:387). `toolOutputImage` (~:402) and `attachment` (~:403) deps return null: Sections 3 and 4 replace them. Upload POST answers 404 until Section 4.
 - `openMediaFile` needs an already-canonical path. `MediaError` messages reach clients as "Media not-found|forbidden|not-media".
 - `MediaAccessDeps` session hooks (built by `mediaSessionHooks(...)` in media-access.ts, used by index.ts and the tests): `sessionContext(sid, audience: "local" | "mobile")` (= `sessionLifecycle.getMediaSessionContext`; local may read master sessions, mobile may not), `mobileEligible(sid)` (async), `mobilePairingActive(msid)` (sync). One `sessionChecks` path decides mint, pre-open and post-open; expiry is in the final sync step.
 - File claims carry `mime` from the literal path (a `shot.png` symlink to an extensionless file is served as image/png); display name = literal basename.
@@ -71,3 +72,11 @@ Sol review recipe: commits are interleaved with other sessions', so use `codex e
 - Deferred to Section 6: a media link's `#t=30` fragment is not carried into the viewer item.
 - Ported t3 files are listed in `THIRD_PARTY_LICENSES.md` (chat media block); add new ones there.
 - Brief pattern that worked: common brief `brief-s5-common.md` in the S5 session scratchpad (`5fc9d51d-…/scratchpad/`), one Opus subagent per task sequentially (5.3 needed 5.2's components), one more for review fixes.
+
+## Facts from Section 6
+
+- `media/ZoomableImage.tsx` (+ `zoom-math.ts`), `media/MediaLightbox.tsx`, `media/MediaActions.tsx` (+ `media-download.ts`: `imageCopyFormatSupported`, `readImageAsPng`). `SdkMediaProvider` renders the lightbox itself unless an `openViewer` override is given.
+- API: `openViewer(items, index, opts?: { fragment?: string })` (`MediaViewerOptions`); the fragment applies to the start item only (`#t=` for video/audio, SVG views). The lightbox mints once per showing, bound to (cache, session, showing); a reattach re-mints the current item.
+- Host callbacks reach media components through the provider's `host` prop (`MediaHostCallbacks` = `onOpenFile`, `onDownloadMedia`, `onOpenExternalUrl`; `openExternalUrl(host, url)` helper in `media-context.ts`). `SdkSessionPane` wires them: download only for `<pane media.origin>/api/media/`, Electron IPC `download-media-url` (`electron/src/media-download.ts`, accepts only a `read` match of the shared matcher on an attached origin), browser a hidden iframe.
+- Copy image: disabled for a URL for 60 s after a failed fetch (CORS can't be told from offline); size/format failures are silent (no toast in session-ui) — check by hand in Section 11. Shift+F10 / ContextMenu key only tested in happy-dom: check in Electron in Section 11.
+- Brief pattern: `brief-s6-common.md` in the S6 session scratchpad (`c0e4017e-…/scratchpad/`), one Opus subagent per task + one for review fixes.
