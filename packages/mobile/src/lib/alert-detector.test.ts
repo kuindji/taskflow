@@ -75,7 +75,10 @@ function makeStore(initial: Partial<StoreSlice>) {
                 const p = event.payload as SessionStatusEvent;
                 state = {
                     ...state,
-                    sessionStatuses: { ...state.sessionStatuses, [p.sessionId]: p.status },
+                    sessionStatuses:
+                        p.status === null
+                            ? without(state.sessionStatuses, p.sessionId)
+                            : { ...state.sessionStatuses, [p.sessionId]: p.status },
                 };
             } else if (event.type === MSG.SESSION_EXITED) {
                 const p = event.payload as SessionExitedEvent;
@@ -268,6 +271,23 @@ describe("alert detector", () => {
             requestId: null,
             target: "session",
         });
+    });
+
+    test("working → attention with an unseen outcome and nothing pending still alerts waiting", () => {
+        send(status("s1", "working", { mode: "sdk", outcome: null }));
+        send(status("s1", "attention", { mode: "sdk", outcome: "o1" }));
+        scheduler.advance(ATTENTION_SETTLE_MS);
+        expect(alerts.map((a) => a.kind)).toEqual(["waiting"]);
+    });
+
+    test("a null status after attention cancels the settle and alerts nothing", () => {
+        send(status("s1", "working", { mode: "sdk", outcome: null }));
+        send(status("s1", "attention", { mode: "sdk", outcome: "o1" }));
+        send(status("s1", null, { mode: "sdk", outcome: null }));
+        expect(store.get().sessionStatuses).toEqual({});
+        expect(scheduler.pending()).toBe(0);
+        scheduler.advance(ATTENTION_SETTLE_MS);
+        expect(alerts).toEqual([]);
     });
 
     test("a stale pending count the reload clears during the settle doesn't block waiting", () => {

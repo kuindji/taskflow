@@ -30,6 +30,8 @@ export interface MobileStoreState {
     settings: AppSettings | null;
     changeStats: Record<string, ChangeStats | null>;
     sessionStatuses: Record<string, SessionStatus>;
+    /** SDK sessions' unseen outcome ids (see `SessionStatusEvent.outcome`). */
+    sessionOutcomes: Record<string, string>;
     pendingCountsBySession: Record<string, number>;
     pendingKindBySession: Record<string, SdkPendingAttentionKind>;
     loading: boolean;
@@ -245,36 +247,43 @@ function isPendingAttentionKind(value: unknown): value is SdkPendingAttentionKin
     return value === "approval" || value === "question" || value === "plan";
 }
 
-function applySessionStatusEvent(
-    sessionStatuses: Record<string, SessionStatus>,
-    pendingCountsBySession: Record<string, number>,
-    pendingKindBySession: Record<string, SdkPendingAttentionKind>,
-    event: WsEvent,
-): {
+interface SessionSlices {
     sessionStatuses: Record<string, SessionStatus>;
+    sessionOutcomes: Record<string, string>;
     pendingCountsBySession: Record<string, number>;
     pendingKindBySession: Record<string, SdkPendingAttentionKind>;
-} {
+}
+
+function applySessionStatusEvent(slices: SessionSlices, event: WsEvent): SessionSlices {
     if (event.type === MSG.SESSION_STATUS) {
         const payload = event.payload as SessionStatusEvent | null;
-        if (!payload || typeof payload.sessionId !== "string") {
-            return { sessionStatuses, pendingCountsBySession, pendingKindBySession };
+        if (!payload || typeof payload.sessionId !== "string") return slices;
+        const { sessionId } = payload;
+        let { sessionOutcomes } = slices;
+        // No `outcome` key means an older backend or a CLI session: leave the outcome alone.
+        if ("outcome" in payload) {
+            sessionOutcomes =
+                typeof payload.outcome === "string"
+                    ? { ...sessionOutcomes, [sessionId]: payload.outcome }
+                    : omitKey(sessionOutcomes, sessionId);
         }
         return {
-            sessionStatuses: { ...sessionStatuses, [payload.sessionId]: payload.status },
-            pendingCountsBySession,
-            pendingKindBySession,
+            ...slices,
+            sessionStatuses:
+                payload.status === null
+                    ? omitKey(slices.sessionStatuses, sessionId)
+                    : { ...slices.sessionStatuses, [sessionId]: payload.status },
+            sessionOutcomes,
         };
     }
     if (event.type === MSG.SESSION_EXITED) {
         const payload = event.payload as SessionExitedEvent | null;
-        if (!payload || typeof payload.sessionId !== "string") {
-            return { sessionStatuses, pendingCountsBySession, pendingKindBySession };
-        }
+        if (!payload || typeof payload.sessionId !== "string") return slices;
         return {
-            sessionStatuses: omitKey(sessionStatuses, payload.sessionId),
-            pendingCountsBySession: omitKey(pendingCountsBySession, payload.sessionId),
-            pendingKindBySession: omitKey(pendingKindBySession, payload.sessionId),
+            sessionStatuses: omitKey(slices.sessionStatuses, payload.sessionId),
+            sessionOutcomes: omitKey(slices.sessionOutcomes, payload.sessionId),
+            pendingCountsBySession: omitKey(slices.pendingCountsBySession, payload.sessionId),
+            pendingKindBySession: omitKey(slices.pendingKindBySession, payload.sessionId),
         };
     }
     if (event.type === MSG.SDK_PENDING_REQUESTS_CHANGED) {
@@ -284,21 +293,21 @@ function applySessionStatusEvent(
             typeof payload.sessionId !== "string" ||
             typeof payload.count !== "number"
         ) {
-            return { sessionStatuses, pendingCountsBySession, pendingKindBySession };
+            return slices;
         }
         return {
-            sessionStatuses,
+            ...slices,
             pendingCountsBySession:
                 payload.count > 0
-                    ? { ...pendingCountsBySession, [payload.sessionId]: payload.count }
-                    : omitKey(pendingCountsBySession, payload.sessionId),
+                    ? { ...slices.pendingCountsBySession, [payload.sessionId]: payload.count }
+                    : omitKey(slices.pendingCountsBySession, payload.sessionId),
             pendingKindBySession:
                 payload.count > 0 && isPendingAttentionKind(payload.kind)
-                    ? { ...pendingKindBySession, [payload.sessionId]: payload.kind }
-                    : omitKey(pendingKindBySession, payload.sessionId),
+                    ? { ...slices.pendingKindBySession, [payload.sessionId]: payload.kind }
+                    : omitKey(slices.pendingKindBySession, payload.sessionId),
         };
     }
-    return { sessionStatuses, pendingCountsBySession, pendingKindBySession };
+    return slices;
 }
 
 const initialState = {
@@ -309,6 +318,7 @@ const initialState = {
     settings: null as AppSettings | null,
     changeStats: {} as Record<string, ChangeStats | null>,
     sessionStatuses: {} as Record<string, SessionStatus>,
+    sessionOutcomes: {} as Record<string, string>,
     pendingCountsBySession: {} as Record<string, number>,
     pendingKindBySession: {} as Record<string, SdkPendingAttentionKind>,
     loading: false,
@@ -397,31 +407,16 @@ export const useMobileStore = create<MobileStoreState>((set) => ({
                         if (gen !== loadGeneration) return;
                         const replayed = buffers.sessionStatus ?? [];
                         buffers.sessionStatus = null;
-                        let nextStatuses: Record<string, SessionStatus> = res.statuses
-                            ? { ...res.statuses }
-                            : {};
-                        let nextCounts: Record<string, number> = res.counts
-                            ? { ...res.counts }
-                            : {};
-                        let nextKinds: Record<string, SdkPendingAttentionKind> = res.kinds
-                            ? { ...res.kinds }
-                            : {};
+                        let next: SessionSlices = {
+                            sessionStatuses: res.statuses ? { ...res.statuses } : {},
+                            sessionOutcomes: res.outcomes ? { ...res.outcomes } : {},
+                            pendingCountsBySession: res.counts ? { ...res.counts } : {},
+                            pendingKindBySession: res.kinds ? { ...res.kinds } : {},
+                        };
                         for (const ev of replayed) {
-                            const updated = applySessionStatusEvent(
-                                nextStatuses,
-                                nextCounts,
-                                nextKinds,
-                                ev,
-                            );
-                            nextStatuses = updated.sessionStatuses;
-                            nextCounts = updated.pendingCountsBySession;
-                            nextKinds = updated.pendingKindBySession;
+                            next = applySessionStatusEvent(next, ev);
                         }
-                        set({
-                            pendingCountsBySession: nextCounts,
-                            pendingKindBySession: nextKinds,
-                            sessionStatuses: nextStatuses,
-                        });
+                        set(next);
                     }),
             ]);
             if (gen !== loadGeneration) return;
@@ -600,9 +595,12 @@ export const useMobileStore = create<MobileStoreState>((set) => ({
                 activeBuffers?.sessionStatus?.push(event);
                 set((state) =>
                     applySessionStatusEvent(
-                        state.sessionStatuses,
-                        state.pendingCountsBySession,
-                        state.pendingKindBySession,
+                        {
+                            sessionStatuses: state.sessionStatuses,
+                            sessionOutcomes: state.sessionOutcomes,
+                            pendingCountsBySession: state.pendingCountsBySession,
+                            pendingKindBySession: state.pendingKindBySession,
+                        },
                         event,
                     ),
                 );

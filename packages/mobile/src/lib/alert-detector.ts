@@ -233,6 +233,12 @@ export function createAlertDetector(deps: {
         current: OwnerIndex,
     ) => {
         const { sessionId, status } = payload;
+        // No status (SDK only): someone saw the outcome, so a pending waiting alert is moot.
+        if (status === null) {
+            hookStatusBySession.delete(sessionId);
+            cancelSettle(sessionId);
+            return;
+        }
         const isCli = current.visible.get(sessionId)?.mode === "cli";
         // Until this app hears a CLI session's hooks (it connected mid-turn, or reconnected),
         // the store's status stands in for the missed start: the snapshot, or the reload once

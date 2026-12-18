@@ -221,6 +221,24 @@ describe("activeTabFor", () => {
     });
 });
 
+describe("activeTabFor with input", () => {
+    const pill = (sessionId: string, status: "attention" | "input") => ({
+        sessionId,
+        type: "claude" as const,
+        label: sessionId,
+        mode: "sdk" as const,
+        state: "live" as const,
+        status,
+        pending: status === "input" ? 1 : 0,
+        pendingKind: null,
+    });
+
+    test("an input pill wins over an earlier attention pill", () => {
+        const ws = makeWorkspace("t1", [pill("s1", "attention"), pill("s2", "input")]);
+        expect(activeTabFor(INITIAL_WORKSPACE_SELECTION, ws)).toBe("s2");
+    });
+});
+
 describe("defaultProjectIdForSelection", () => {
     const sections: ProjectSection[] = [
         {

@@ -7,6 +7,7 @@ import { useTheme } from "../theme/useTheme";
 /**
  * 8 pt status dot mirroring desktop `StatusDot`:
  * - working: `success`
+ * - input (an SDK request waits for an answer): `info`, steady
  * - attention: `warning`, pulsing
  * - initializing: `mutedForeground`, pulsing
  * - idle: hollow `border` ring (`destructive` ring when interrupted)
@@ -65,15 +66,17 @@ export function StatusDot(props: {
     const colorStyle =
         props.status === "working"
             ? { backgroundColor: theme.success }
-            : props.status === "attention"
-              ? { backgroundColor: theme.warning }
-              : props.status === "initializing"
-                ? { backgroundColor: theme.mutedForeground }
-                : {
-                      backgroundColor: "transparent",
-                      borderWidth: 1.5,
-                      borderColor: props.interrupted ? theme.destructive : theme.border,
-                  };
+            : props.status === "input"
+              ? { backgroundColor: theme.info }
+              : props.status === "attention"
+                ? { backgroundColor: theme.warning }
+                : props.status === "initializing"
+                  ? { backgroundColor: theme.mutedForeground }
+                  : {
+                        backgroundColor: "transparent",
+                        borderWidth: 1.5,
+                        borderColor: props.interrupted ? theme.destructive : theme.border,
+                    };
 
     return (
         <Animated.View

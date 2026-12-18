@@ -171,8 +171,10 @@ export function activeTabFor(state: WorkspaceSelection, workspace: WorkspaceMode
     if (stored && workspace.pills.some((pill) => pill.sessionId === stored)) {
         return stored;
     }
-    const attention = workspace.pills.find((pill) => pill.status === "attention");
-    if (attention) return attention.sessionId;
+    const waiting =
+        workspace.pills.find((pill) => pill.status === "input") ??
+        workspace.pills.find((pill) => pill.status === "attention");
+    if (waiting) return waiting.sessionId;
     return workspace.pills[0]?.sessionId ?? null;
 }
 

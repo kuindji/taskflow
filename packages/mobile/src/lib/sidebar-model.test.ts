@@ -251,7 +251,7 @@ describe("buildSidebar", () => {
             label: "Review",
             mode: "sdk",
             state: "live",
-            status: "attention",
+            status: "input",
             pending: 2,
             pendingKind: "question",
         });
@@ -481,6 +481,80 @@ describe("sessionRowLabel", () => {
             tone: "muted",
         });
     });
+
+    test("input reads from the pending kind, or needs input with no kind", () => {
+        expect(
+            sessionRowLabel(pill({ status: "input", pending: 1, pendingKind: "approval" })),
+        ).toEqual({ text: "needs approval", tone: "warning" });
+        expect(
+            sessionRowLabel(pill({ status: "input", pending: 1, pendingKind: "question" })),
+        ).toEqual({ text: "has a question", tone: "warning" });
+        expect(sessionRowLabel(pill({ status: "input", pending: 1, pendingKind: "plan" }))).toEqual(
+            { text: "plan ready", tone: "warning" },
+        );
+        expect(sessionRowLabel(pill({ status: "input", pending: 1 }))).toEqual({
+            text: "needs input",
+            tone: "warning",
+        });
+    });
+});
+
+describe("SDK input status", () => {
+    const input = (
+        statuses: Record<string, "working" | "attention" | "initializing">,
+        counts: Record<string, number>,
+        kinds: Record<string, "approval" | "question" | "plan"> = {},
+    ) =>
+        buildSidebar({
+            projects: [makeProject({ id: "p1", name: "taskflow" })],
+            tasks: [
+                makeTask({
+                    id: "t1",
+                    projectId: "p1",
+                    title: "Fix auth",
+                    sessions: [
+                        makeSession({ id: "s1", type: "claude", mode: "sdk", label: "a" }),
+                        makeSession({ id: "s2", type: "claude", label: "b" }),
+                    ],
+                }),
+            ],
+            archivedTasks: [],
+            changeStats: {},
+            sessionStatuses: statuses,
+            pendingCountsBySession: counts,
+            pendingKindBySession: kinds,
+        })[0];
+
+    test("an SDK pill with attention and pending 1 is input, labelled by its kind", () => {
+        const pill = input({ s1: "attention" }, { s1: 1 }, { s1: "question" }).tasks[0].pills[0];
+        expect(pill.status).toBe("input");
+        expect(sessionRowLabel(pill)).toEqual({ text: "has a question", tone: "warning" });
+    });
+
+    test("an SDK pill with attention and nothing pending reads your turn", () => {
+        const pill = input({ s1: "attention" }, {}).tasks[0].pills[0];
+        expect(pill.status).toBe("attention");
+        expect(sessionRowLabel(pill)).toEqual({ text: "your turn", tone: "muted" });
+    });
+
+    test("a CLI pill with attention is unchanged, and so is its activity label", () => {
+        const pill = input({ s2: "attention" }, { s2: 1 }).tasks[0].pills[1];
+        expect(pill.status).toBe("attention");
+        expect(pill.pending).toBe(0);
+        expect(cliActivityLabel(pill)).toEqual({ text: "your turn", tone: "muted" });
+    });
+
+    test("older backend: a store fed without outcomes still derives input from the count", () => {
+        const pill = input({ s1: "attention" }, { s1: 2 }).tasks[0].pills[0];
+        expect(pill.status).toBe("input");
+        expect(sessionRowLabel(pill)).toEqual({ text: "needs input", tone: "warning" });
+    });
+
+    test("the aggregate of working and input is input", () => {
+        const section = input({ s1: "attention", s2: "working" }, { s1: 1 });
+        expect(section.tasks[0].pills.map((p) => p.status)).toEqual(["input", "working"]);
+        expect(section.aggregate).toBe("input");
+    });
 });
 
 describe("getSelectableProjects", () => {
@@ -542,9 +616,7 @@ describe("workspaceAccessibilityLabel", () => {
             "taskflow, 1 task",
         );
         expect(projectAccessibilityLabel(sections[0], false)).toBe("taskflow, 1 task");
-        expect(projectAccessibilityLabel(sections[0], true)).toBe(
-            "taskflow, 1 task, needs attention",
-        );
+        expect(projectAccessibilityLabel(sections[0], true)).toBe("taskflow, 1 task, needs input");
     });
 });
 

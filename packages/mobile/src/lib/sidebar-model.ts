@@ -1,9 +1,12 @@
 import type { MobileStoreState } from "@taskflow/mobile-core";
 import {
+    aggregateDisplayStatus,
+    displaySessionStatus,
     getFailedWorktreeRecovery,
     getWorktreeState,
     sortTasksByCreatedAtDesc,
     type ChangeStats,
+    type DisplaySessionStatus,
     type FailedWorktreeRecovery,
     type Project,
     type SdkPendingAttentionKind,
@@ -14,7 +17,8 @@ import {
 
 export const PROJECT_WORKSPACE_PREFIX = "project:";
 
-export type PillStatus = SessionStatus | "idle";
+/** A pill's dot: `input` is an SDK session with open requests (see `displaySessionStatus`). */
+export type PillStatus = DisplaySessionStatus | "idle";
 
 export interface PillModel {
     sessionId: string;
@@ -78,10 +82,12 @@ function buildPills(
     return sessions.map((session) => {
         const mode: "sdk" | "cli" = session.mode === "sdk" ? "sdk" : "cli";
         const state: "live" | "interrupted" | "resuming" = session.state ?? "live";
-        const status: PillStatus =
-            state === "interrupted" ? "idle" : (sessionStatuses[session.id] ?? "idle");
         const isLiveSdk = mode === "sdk" && state !== "interrupted";
         const pending = isLiveSdk ? (pendingCountsBySession[session.id] ?? 0) : 0;
+        const status: PillStatus =
+            state === "interrupted"
+                ? "idle"
+                : (displaySessionStatus(sessionStatuses[session.id], mode, pending) ?? "idle");
         const pendingKind =
             isLiveSdk && pending > 0 ? (pendingKindBySession[session.id] ?? null) : null;
         return {
@@ -132,16 +138,11 @@ function buildProjectGitBadge(stats: ChangeStats | null): GitBadgeModel | null {
 }
 
 function aggregateStatus(pills: readonly PillModel[]): PillStatus {
-    let hasWorking = false;
-    let hasInitializing = false;
-    for (const pill of pills) {
-        if (pill.status === "attention") return "attention";
-        if (pill.status === "working") hasWorking = true;
-        else if (pill.status === "initializing") hasInitializing = true;
-    }
-    if (hasWorking) return "working";
-    if (hasInitializing) return "initializing";
-    return "idle";
+    return (
+        aggregateDisplayStatus(
+            pills.map((pill) => (pill.status === "idle" ? undefined : pill.status)),
+        ) ?? "idle"
+    );
 }
 
 /** Projects shown in the sidebar and available as New Task targets. */
@@ -315,10 +316,11 @@ export function sessionRowLabel(pill: PillModel): { text: string; tone: "warning
     if (pill.state === "interrupted") return { text: "interrupted", tone: "muted" };
     if (pill.status === "working") return { text: "working", tone: "muted" };
     if (pill.status === "initializing") return { text: "starting", tone: "muted" };
-    if (pill.status === "attention") {
+    if (pill.status === "input" || pill.status === "attention") {
         if (pill.pendingKind === "approval") return { text: "needs approval", tone: "warning" };
         if (pill.pendingKind === "question") return { text: "has a question", tone: "warning" };
         if (pill.pendingKind === "plan") return { text: "plan ready", tone: "warning" };
+        if (pill.status === "input") return { text: "needs input", tone: "warning" };
         return { text: "your turn", tone: "muted" };
     }
     return { text: "idle", tone: "muted" };
@@ -368,6 +370,7 @@ export function workspaceAccessibilityLabel(workspace: WorkspaceModel, extra?: s
 }
 
 function aggregateStatusLabel(status: PillStatus): string {
+    if (status === "input") return "needs input";
     if (status === "attention") return "needs attention";
     if (status === "working") return "working";
     if (status === "initializing") return "starting";
