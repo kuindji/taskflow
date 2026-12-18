@@ -6,7 +6,7 @@ Index: `../2026-12-18-chat-media.md`. Design and decisions: `00-design.md`. Task
 
 ## Next step
 
-**Section 10** (`s10-mobile-composer.md`), then 11. Desktop track (5–7) and Sections 8–9 are done. Read "Facts from Section 9" (viewer API, draft retention rule from the S9 review). After each section: Sol review of that section's commits, verify findings, fix, record triage in `reviews/sN-triage.md`.
+**Section 11** (`s11-verification.md`). Sections 1–10 are done and reviewed. Read "Facts from Section 10" first: it lists a TSK-20 typecheck failure 11.1 must fix, and the desktop checks Section 10 left to 11. The final Sol review (11.5) follows the same recipe below.
 
 Sol review recipe: commits are interleaved with other sessions', so use `codex exec` (Mode B) with `git show <sha>…` dumped to a diff file in your scratchpad and `--add-dir` for it; run it with `nohup … &` and wait on its pid. Frame the prompt as a **feature correctness review** and say "no web search". Never list "authorization", "pairing checks", "security" or "resource cap" as focus words: two runs framed that way (S2, S4) were cut off by OpenAI's content filter and wrote no report. Opus subagents (one per task, strict brief file in your scratchpad + a short per-task prompt, independent tasks in parallel, a "failing test first" rule for review fixes) worked well for Sections 2–4b.
 
@@ -27,7 +27,8 @@ Sol review recipe: commits are interleaved with other sessions', so use `codex e
 | 7 | Desktop composer attachments | done, reviewed (reviews/s7-triage.md) | fd6a7da7, fix e863a151 |
 | 8 | Mobile rendering | done, reviewed (reviews/s8-triage.md), simulator-checked | 980ed3c0, da879eb3, dbe3d78b, f4aeb396, cb801f43, 57a770a4, fix d9b66606 |
 | 9 | Mobile viewer, save and share | done, reviewed (reviews/s9-triage.md), simulator-checked | b3d325e4, 97df20f1, fix 26aae99e |
-| 10–11 | … | – | – |
+| 10 | Mobile composer attachments | done, reviewed (reviews/s10-triage.md), simulator-checked | b5195d69, fix 6334e37e |
+| 11 | Verification and final review | – | – |
 
 ## Facts for every section
 
@@ -111,3 +112,12 @@ Sol review recipe: commits are interleaved with other sessions', so use `codex e
 - `MediaProvider.openViewer`: images → pager (images only, index recomputed), video link → `presentVideo` (fresh mint), audio → `AudioSheet`. Embedded `![](x.mp4)` still plays inline (as t3).
 - **Section 10 rule (S9 review #5):** `local` items (drafts) are passed by their file URI with no lease (`localOriginalFor` returns a no-op release for local items). If drafts delete their files on remove/clear/send, keep the file until the viewer (and any Share/Save) is done: give `MediaViewerSession` a real retain for local items or defer deletion.
 - Simulator 2026-12-18: everything in the S9 checklist passed (open from thumbnail, double-tap zoom, paging, swipe-down dismiss, Save to Photos add-only prompt once, video link, audio sheet, long-press sheet, link-only SVG and PNG, Share names). agent-device `swipe x1 y1 x2 y2` takes no duration argument (a 5th number broke paging). The sandbox paired phone ("IKMax.local removed this iPhone" on first launch) re-pairs with "Pair again" + a `dev-pair.ts` code.
+
+## Facts from Section 10
+
+- Mobile: `lib/composer-images.ts` (`prepareComposerImage`: HEIC/unsupported → JPEG, a pick over 3.75 MiB rendered at `downscaledSize`, PNG kept unless still too large) + `native/composer-image-deps.ts` (expo-image-manipulator); `native/attachment-upload.ts` (`uploadAttachmentFile`: expo-file-system `File.upload`, BINARY_CONTENT, foreground session, abort signal); `native/local-file-holds.ts` + `-store.ts` (drafts `discard`, the viewer / Share / Save `hold`: the S9 #5 rule is met in `media-file-cache` local originals and `MediaViewerSession` local pager pages); `session/attachment-drafts-registry.ts` + `-store.ts` (`attachmentDrafts.forSession(sessionKey, target)`, `disposeSession`, `disposeAll`; disposed in the connection's attach cleanup before the client closes, in `resetStores`, and on `SESSION_EXITED`); `lib/composer-state.ts` (`canSendComposer`, `sendComposer`, `attachPhotos`); `session/media/ComposerAttachments.tsx` (strip, `locked` while sending); `ui/Icons.tsx` `PaperclipIcon`.
+- session-ui: `media/downscale-size.ts` (`downscaledSize`, `ATTACHMENT_JPEG_QUALITY`, `attachmentFileName`) and `uploadErrorMessage` (attachment-drafts.ts) are shared with the desktop composer.
+- New packages `expo-image-picker` ~58.0.10, `expo-image-manipulator` ~58.0.16 (`bunx expo install` with the temporary `.worktrees/@kuindji` symlink). `NSPhotoLibraryUsageDescription` added; the picker plugin is not used (PHPicker needs no permission). Prebuild + pod install done; `packages/mobile/ios/build` DerivedData is current at 6334e37e.
+- Simulator 2026-12-18: two sample photos (one HEIC, which the picker already delivered as `IMG_0111.jpg`) → strip, viewer on drafts (2 of 2), sent with text, user turn shows both, Claude described them; `Caches/ImagePicker` and `ImageManipulator` empty after send; after the fixes an image-only message sent fine. **Not checked:** the same user turn on the desktop (do it in 11.3), the oversize/HEIC conversion paths on a real large photo (11.4 on the iPhone).
+- **11.1 must fix (TSK-20's own regression):** `bun run --cwd packages/mobile-core typecheck` fails: `session-ui/src/media/media-context.ts:52` (`window`) and `media/media-item-url.ts:64-65` (`HTMLMediaElement`) are reachable through `session-ui/core`, which mobile-core checks without the DOM lib. Keep DOM code out of what `core.ts` re-exports (split the desktop-only helpers).
+- agent-device: the photo picker's Done button didn't always take `press @ref`; a coordinate press on the checkmark (361,133 points) did.
