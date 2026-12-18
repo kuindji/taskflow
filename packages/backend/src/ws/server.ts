@@ -268,6 +268,10 @@ export function createServer(
                     }
                     return errorResponse("Forbidden", 403);
                 }
+                if (verdict.ok && verdict.kind === "media") {
+                    const response = await apiRouter?.handle(req, { principal: "media-token" });
+                    return response ?? new Response("Not Found", { status: 404 });
+                }
                 if (isUpgradeRequest(req) && offersUnansweredToken(req))
                     return errorResponse("Unauthorized", 401);
                 if (unauthorized) {

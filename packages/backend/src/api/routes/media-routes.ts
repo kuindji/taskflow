@@ -1,0 +1,286 @@
+// Ported from t3code (MIT): apps/server/src/http.ts at 9fee7d719e (asset response
+// headers, byte ranges, weak ETags and the signed asset route), httpConditional.ts
+// (If-None-Match, weak file ETag) and assets/MediaFile.ts (streaming an open fd).
+import { read } from "fs";
+import { promisify } from "util";
+import type { ApiRouter } from "../router";
+import { matchMediaRoute } from "../media-route-match";
+import type { MediaAccess, ResolvedMedia } from "../../services/media/media-access";
+
+const readFd = promisify(read);
+
+const STREAM_CHUNK_BYTES = 64 * 1024;
+const MAX_CONCURRENT_STREAMS = 32;
+const DESKTOP_MAX_AGE_SECONDS = 300;
+
+const SVG_CONTENT_SECURITY_POLICY = "default-src 'none'; style-src 'unsafe-inline'; sandbox";
+const DOWNLOAD_CONTENT_SECURITY_POLICY = "default-src 'none'; sandbox";
+const XML_DOCUMENT_MIME_TYPE_PATTERN = /(?:\/xml(?:$|-)|\+xml$)/i;
+const LONE_SURROGATE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g;
+const AUDIO_VIDEO_MIME_TYPE_PATTERN = /^(?:audio|video)\//i;
+
+/** Non-credentialed: the token in the path is the credential. */
+const CORS_HEADERS = { "Access-Control-Allow-Origin": "*" } as const;
+
+interface MediaRouteDeps {
+    apiRouter: ApiRouter;
+    /** Absent until the backend builds one; every media request then answers 404. */
+    mediaAccess?: MediaAccess;
+}
+
+function emptyResponse(status: number, body: string | null = null): Response {
+    return new Response(body, {
+        status,
+        headers: {
+            ...CORS_HEADERS,
+            "Cache-Control": "private, no-store",
+            "X-Content-Type-Options": "nosniff",
+        },
+    });
+}
+
+function notFound(): Response {
+    return emptyResponse(404, "Not Found");
+}
+
+/** Always names the file both ways: an ASCII fallback and the exact UTF-8 name. */
+function downloadContentDisposition(fileName: string): string {
+    // encodeURIComponent throws URIError on unpaired surrogates (t3code: toWellFormed).
+    const sanitized = fileName.replace(LONE_SURROGATE, "\uFFFD").replace(/[\p{Cc}"\\]/gu, "_");
+    const asciiFallback = sanitized.replace(/[^\u0020-\u007e]/g, "_");
+    const extendedName = encodeURIComponent(sanitized).replace(
+        /['()*]/g,
+        (character) => `%${character.charCodeAt(0).toString(16).toUpperCase()}`,
+    );
+    return `attachment; filename="${asciiFallback}"; filename*=UTF-8''${extendedName}`;
+}
+
+function cacheControl(resolved: ResolvedMedia): string {
+    if (resolved.cache === "mobile" || AUDIO_VIDEO_MIME_TYPE_PATTERN.test(resolved.mimeType)) {
+        return "private, no-store";
+    }
+    const secondsLeft = Math.floor((resolved.expiresAt - Date.now()) / 1000);
+    return `private, max-age=${Math.max(0, Math.min(DESKTOP_MAX_AGE_SECONDS, secondsLeft))}`;
+}
+
+function mediaHeaders(resolved: ResolvedMedia, fileName: string): Record<string, string> {
+    const base = {
+        ...CORS_HEADERS,
+        "Cache-Control": cacheControl(resolved),
+        "X-Content-Type-Options": "nosniff",
+    };
+    if (resolved.download) {
+        return {
+            ...base,
+            "Content-Disposition": downloadContentDisposition(fileName),
+            "Content-Security-Policy": DOWNLOAD_CONTENT_SECURITY_POLICY,
+            "Content-Type": "application/octet-stream",
+        };
+    }
+    return {
+        ...base,
+        "Content-Type": resolved.mimeType,
+        // XML types render as documents, so they get the same policy as SVG.
+        ...(XML_DOCUMENT_MIME_TYPE_PATTERN.test(resolved.mimeType)
+            ? { "Content-Security-Policy": SVG_CONTENT_SECURITY_POLICY }
+            : {}),
+    };
+}
+
+function weakFileEtag(size: number, mtimeMs: number): string {
+    return `W/"${size.toString(16)}-${Math.trunc(mtimeMs).toString(16)}"`;
+}
+
+function matchesIfNoneMatch(ifNoneMatch: string | null, etag: string): boolean {
+    if (ifNoneMatch === null) return false;
+    const target = etag.trim().replace(/^W\//i, "");
+    if (target.length === 0) return false;
+    return ifNoneMatch.split(",").some((value) => {
+        const candidate = value.trim();
+        return candidate === "*" || candidate.replace(/^W\//i, "") === target;
+    });
+}
+
+type ByteRange =
+    | { kind: "unsatisfiable" }
+    | { kind: "range"; offset: number; length: number; contentRange: string };
+
+/** A single `bytes=` range; null means "ignore the header and send everything". */
+function byteRange(header: string, size: number): ByteRange | null {
+    const match = /^bytes=(\d*)-(\d*)$/i.exec(header.trim());
+    if (!match || (!match[1] && !match[2])) return null;
+    const first = match[1] ? Number(match[1]) : null;
+    const last = match[2] ? Number(match[2]) : null;
+    if (first !== null && last !== null && last < first) return null;
+    if (size === 0 || (first !== null && first >= size) || (first === null && last === 0)) {
+        return { kind: "unsatisfiable" };
+    }
+    const start = first ?? (last !== null && last >= size ? 0 : size - (last ?? 0));
+    const end = first === null || last === null || last >= size ? size - 1 : last;
+    if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end)) {
+        return { kind: "unsatisfiable" };
+    }
+    return {
+        kind: "range",
+        offset: start,
+        length: end - start + 1,
+        contentRange: `bytes ${start}-${end}/${size}`,
+    };
+}
+
+/**
+ * Reads `length` bytes from `offset` in 64 KiB chunks. `finish` (which closes
+ * the fd) runs once: at the end, on a read error, or when the client cancels;
+ * a cancel waits for a read in flight so the fd is never closed under it.
+ */
+function fdStream(
+    resolved: ResolvedMedia,
+    offset: number,
+    length: number,
+    finish: () => Promise<void>,
+): ReadableStream<Uint8Array> {
+    let position = offset;
+    let remaining = length;
+    let reading: Promise<unknown> = Promise.resolve();
+    return new ReadableStream<Uint8Array>(
+        {
+            async pull(controller) {
+                try {
+                    const chunk = new Uint8Array(Math.min(STREAM_CHUNK_BYTES, remaining));
+                    const pending = readFd(resolved.media.fd, chunk, 0, chunk.byteLength, position);
+                    reading = pending.catch(() => undefined);
+                    const { bytesRead } = await pending;
+                    position += bytesRead;
+                    remaining -= bytesRead;
+                    if (bytesRead > 0) controller.enqueue(chunk.subarray(0, bytesRead));
+                    // A file that shrank since it was opened ends early.
+                    if (remaining <= 0 || bytesRead === 0) {
+                        await finish();
+                        controller.close();
+                    }
+                } catch (error) {
+                    await finish();
+                    controller.error(error);
+                }
+            },
+            async cancel() {
+                await reading;
+                await finish();
+            },
+        },
+        { highWaterMark: 0 },
+    );
+}
+
+async function mediaResponse(
+    req: Request,
+    resolved: ResolvedMedia,
+    fileName: string,
+    finish: () => Promise<void>,
+): Promise<Response> {
+    const { media, mimeType } = resolved;
+    const method = req.method === "HEAD" ? "HEAD" : "GET";
+    const headers = mediaHeaders(resolved, fileName);
+
+    // Audio and video carry no validator: their URLs must expire with the claim.
+    if (!AUDIO_VIDEO_MIME_TYPE_PATTERN.test(mimeType)) {
+        headers["Last-Modified"] = new Date(media.mtimeMs).toUTCString();
+        headers.ETag = weakFileEtag(media.size, media.mtimeMs);
+        if (matchesIfNoneMatch(req.headers.get("if-none-match"), headers.ETag)) {
+            await finish();
+            return new Response(null, {
+                status: 304,
+                headers: { ...headers, Vary: "Accept-Encoding" },
+            });
+        }
+    }
+
+    let status = 200;
+    let offset = 0;
+    let length = media.size;
+    headers["Accept-Ranges"] = "bytes";
+    // If-Range requires a matching validator. A full response is safe when we cannot validate it.
+    const rangeHeader = req.headers.get("range");
+    if (method === "GET" && rangeHeader && !req.headers.has("if-range")) {
+        const range = byteRange(rangeHeader, media.size);
+        if (range?.kind === "unsatisfiable") {
+            await finish();
+            return new Response(null, {
+                status: 416,
+                headers: { ...headers, "Content-Range": `bytes */${media.size}` },
+            });
+        }
+        if (range?.kind === "range") {
+            status = 206;
+            offset = range.offset;
+            length = range.length;
+            headers["Content-Range"] = range.contentRange;
+        }
+    }
+
+    headers["Content-Length"] = String(length);
+    if (method === "HEAD" || length === 0) {
+        await finish();
+        return new Response(null, { status, headers });
+    }
+    return new Response(fdStream(resolved, offset, length, finish), { status, headers });
+}
+
+/**
+ * `GET|HEAD /api/media/<token>/<name>` serves a signed media file;
+ * `OPTIONS /api/media/upload/<token>` answers the upload preflight. Uploads
+ * themselves (`POST`) arrive with Section 4 and answer 404 until then.
+ */
+function registerMediaRoutes({ apiRouter, mediaAccess }: MediaRouteDeps): void {
+    let activeStreams = 0;
+
+    const serveRead = async (req: Request): Promise<Response> => {
+        const match = matchMediaRoute(req.method, new URL(req.url).pathname);
+        if (match?.kind !== "read" || !mediaAccess) return notFound();
+        if (activeStreams >= MAX_CONCURRENT_STREAMS) {
+            return emptyResponse(503, "Too many media streams");
+        }
+
+        // The slot is held from here until the fd is closed, however the response ends.
+        activeStreams += 1;
+        let resolved: ResolvedMedia | null = null;
+        let finished = false;
+        const finish = async (): Promise<void> => {
+            if (finished) return;
+            finished = true;
+            activeStreams -= 1;
+            await resolved?.media.close();
+        };
+        try {
+            resolved = await mediaAccess.resolve(match.token, match.name);
+            if (resolved === null) {
+                await finish();
+                return notFound();
+            }
+            return await mediaResponse(req, resolved, match.name, finish);
+        } catch (error) {
+            await finish();
+            throw error;
+        }
+    };
+
+    apiRouter.register("GET", "/api/media/:token/:name", serveRead);
+    apiRouter.register("HEAD", "/api/media/:token/:name", serveRead);
+
+    apiRouter.register("OPTIONS", "/api/media/upload/:token", async (req) => {
+        if (matchMediaRoute(req.method, new URL(req.url).pathname)?.kind !== "preflight") {
+            return notFound();
+        }
+        return new Response(null, {
+            status: 204,
+            headers: {
+                ...CORS_HEADERS,
+                "Access-Control-Allow-Methods": "POST",
+                "Access-Control-Allow-Headers": "Content-Type",
+            },
+        });
+    });
+    apiRouter.register("POST", "/api/media/upload/:token", async () => notFound());
+}
+
+export { registerMediaRoutes };

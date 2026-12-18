@@ -36,7 +36,9 @@ import { registerSimRoutes } from "./routes/sim-routes";
 import { registerAttributeRoutes } from "./routes/attribute-routes";
 import { registerFileRoutes } from "./routes/file-routes";
 import { registerMobileRoutes } from "./routes/mobile-routes";
+import { registerMediaRoutes } from "./routes/media-routes";
 import type { MobileAuthService } from "../services/mobile-auth";
+import type { MediaAccess } from "../services/media/media-access";
 
 interface ApiRouteDeps {
     apiRouter: ApiRouter;
@@ -77,6 +79,8 @@ interface ApiRouteDeps {
     isShutdownSignaling?: () => boolean;
     mobileAuth?: MobileAuthService;
     connectedMobileSessionIds?: () => ReadonlySet<string>;
+    /** Serves `/api/media/*`; without it those routes answer 404. */
+    mediaAccess?: MediaAccess;
 }
 
 function registerApiRoutes(deps: ApiRouteDeps): void {
@@ -95,6 +99,7 @@ function registerApiRoutes(deps: ApiRouteDeps): void {
     }
     registerFileRoutes(deps);
     registerMobileRoutes(deps);
+    registerMediaRoutes(deps);
 }
 
 export { registerApiRoutes };

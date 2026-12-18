@@ -221,3 +221,71 @@ describe("checkRequest", () => {
         });
     });
 });
+
+describe("media verdict", () => {
+    const TOKEN = "eyJ2IjoxfQ.c2lnbmF0dXJl";
+    const READ = `/api/media/${TOKEN}/shot.png`;
+    const UPLOAD = `/api/media/upload/${TOKEN}`;
+    const MEDIA = { ok: true, kind: "media" } as const;
+    const MAGIC_DNS = "mac.tail1234.ts.net";
+    const tailnetCtx = (active: boolean) => ({
+        ...ctx,
+        tailscale: {
+            getActiveAuthority: () =>
+                active
+                    ? {
+                          authority: MAGIC_DNS,
+                          origin: `https://${MAGIC_DNS}`,
+                          magicDnsName: MAGIC_DNS,
+                          servePort: 443,
+                      }
+                    : null,
+            getProvisionalProbeAuthority: () =>
+                active ? null : { authority: MAGIC_DNS, magicDnsName: MAGIC_DNS, servePort: 443 },
+        },
+    });
+
+    test("exact media routes pass on loopback with no credential and any Origin", () => {
+        for (const Origin of [undefined, "null", "http://localhost:5173", "https://evil.example"]) {
+            const headers: Record<string, string> = Origin ? { Origin } : {};
+            expect(check(request(READ, headers))).toEqual(MEDIA);
+            expect(check(request(READ, headers, "HEAD"))).toEqual(MEDIA);
+            expect(check(request(UPLOAD, headers, "POST"))).toEqual(MEDIA);
+            expect(check(request(UPLOAD, headers, "OPTIONS"))).toEqual(MEDIA);
+        }
+    });
+
+    test("an arbitrary Origin is still refused on other routes", () => {
+        expect(
+            check(request("/api/settings", { Origin: "https://evil.example", ...credential })),
+        ).toEqual({ ok: false, reason: "origin" });
+    });
+
+    test("a non-matching shape or an upgrade is not a media request", () => {
+        for (const [path, method] of [
+            [`${READ}/extra`, "GET"],
+            [READ, "POST"],
+            [UPLOAD, "GET"],
+            ["/api/media/x", "GET"],
+        ]) {
+            expect(check(request(path, {}, method))).toEqual({ ok: false, reason: "credential" });
+        }
+        expect(check(request(READ, upgrade))).toEqual({ ok: false, reason: "credential" });
+    });
+
+    test("the active Tailnet host passes media with any Origin; the provisional probe host refuses it", () => {
+        for (const Origin of [undefined, "https://evil.example"]) {
+            const headers: Record<string, string> = {
+                Host: MAGIC_DNS,
+                ...(Origin ? { Origin } : {}),
+            };
+            const req = request(READ, headers);
+            expect(checkRequest(req, new URL(req.url), tailnetCtx(true))).toEqual(MEDIA);
+        }
+        const probe = request(READ, { Host: MAGIC_DNS });
+        expect(checkRequest(probe, new URL(probe.url), tailnetCtx(false))).toEqual({
+            ok: false,
+            reason: "host",
+        });
+    });
+});

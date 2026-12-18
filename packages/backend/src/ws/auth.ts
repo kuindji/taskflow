@@ -1,5 +1,6 @@
 import { createHmac, timingSafeEqual } from "crypto";
 import { DEFAULT_TAILSCALE_SERVE_PORT, isLoopback, type SessionOwnerRef } from "@taskflow/shared";
+import { matchMediaRoute } from "../api/media-route-match";
 
 export interface VerifiedAgentToken {
     sessionId: string;
@@ -39,6 +40,7 @@ export type AuthReason = "host" | "origin" | "credential" | "forbidden";
 export type AuthVerdict =
     | { ok: true; kind: "identity-probe" }
     | { ok: true; kind: "mobile-public" }
+    | { ok: true; kind: "media" }
     | { ok: true; kind: "authenticated"; principal: "local" }
     | { ok: true; kind: "authenticated"; principal: "mobile"; mobileSessionId: string }
     | {
@@ -219,6 +221,17 @@ export function checkRequest(req: Request, url: URL, ctx: AuthContext): AuthVerd
 
     if (!isLoopbackHost && !isActiveTailnetHost && !isProvisionalProbeHost) {
         return { ok: false, reason: "host" };
+    }
+
+    // Exact media routes on loopback or the active Tailnet host: the signed token in the path
+    // is the credential and the response is non-credentialed, so any Origin (including `null`
+    // from the packaged renderer) is accepted. Never an upgrade, never the provisional host.
+    if (
+        (isLoopbackHost || isActiveTailnetHost) &&
+        !req.headers.has("upgrade") &&
+        matchMediaRoute(req.method, url.pathname) !== null
+    ) {
+        return { ok: true, kind: "media" };
     }
 
     const origin = req.headers.get("origin");

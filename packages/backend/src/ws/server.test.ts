@@ -1,11 +1,19 @@
-import { describe, test, expect, afterEach } from "bun:test";
+import { describe, test, expect, afterEach, beforeEach } from "bun:test";
+import { mkdtempSync, readdirSync, realpathSync } from "fs";
+import { rm, writeFile } from "fs/promises";
 import { connect as connectTcp } from "net";
+import { tmpdir } from "os";
+import { join } from "path";
 import { MSG } from "@taskflow/shared";
 import { Router } from "./router";
 import { createSdkUnicast, createServer } from "./server";
 import { ApiRouter } from "../api/router";
 import { cdpKey, parseUiOrigins, type AuthContext } from "./auth";
 import type { CdpGateway } from "../services/cdp/cdp-gateway";
+import { registerMediaRoutes } from "../api/routes/media-routes";
+import { createMediaAccess, type MediaAccess } from "../services/media/media-access";
+import { createMediaStore } from "../services/media/media-store";
+import { createPayloadSigner } from "../services/media/payload-signer";
 
 // DOM typings omit Bun's supported custom-header constructor.
 const BunWebSocket = WebSocket as typeof WebSocket & {
@@ -712,5 +720,215 @@ describe("authentication across route groups", () => {
         } finally {
             started.stop();
         }
+    });
+});
+
+describe("media route over the real server", () => {
+    const MAGIC_DNS = "mac.tail1234.ts.net";
+    const SID = "session-1";
+    let dir: string;
+    let fdsBefore: number;
+
+    /** Sockets of earlier tests close a few turns late; wait until the count holds still. */
+    async function settledFdCount(): Promise<number> {
+        let count = readdirSync("/dev/fd").length;
+        for (let steady = 0, i = 0; steady < 3 && i < 50; i++) {
+            await Bun.sleep(10);
+            const next = readdirSync("/dev/fd").length;
+            steady = next === count ? steady + 1 : 0;
+            count = next;
+        }
+        return count;
+    }
+
+    beforeEach(async () => {
+        dir = realpathSync(mkdtempSync(join(tmpdir(), "taskflow-media-server-")));
+        fdsBefore = await settledFdCount();
+    });
+
+    afterEach(async () => {
+        stop?.();
+        stop = null;
+        expect(await settledFdCount()).toBe(fdsBefore);
+        await rm(dir, { recursive: true, force: true });
+    });
+
+    function realAccess(): MediaAccess {
+        return createMediaAccess({
+            signer: createPayloadSigner("media-server-test-key"),
+            store: createMediaStore(join(dir, "data"), "main"),
+            now: () => Date.now(),
+            forbiddenRoots: [join(dir, "data")],
+            sessionContext: async (sessionId) => (sessionId === SID ? { cwd: dir } : null),
+            mobileAllowed: async () => false,
+            toolOutputImage: async () => null,
+            attachment: async () => null,
+        });
+    }
+
+    async function startMediaServer(
+        mediaAccess: MediaAccess,
+        tailnet: "active" | "provisional" | "off" = "off",
+    ): Promise<number> {
+        const apiRouter = new ApiRouter();
+        registerMediaRoutes({ apiRouter, mediaAccess });
+        apiRouter.register("GET", "/api/settings", async () => Response.json({ ok: true }));
+        const auth: AuthContext = {
+            token: T,
+            allowedOrigins: parseUiOrigins("http://localhost:5173"),
+            tailscale: {
+                getActiveAuthority: () =>
+                    tailnet === "active"
+                        ? {
+                              authority: MAGIC_DNS,
+                              origin: `https://${MAGIC_DNS}`,
+                              magicDnsName: MAGIC_DNS,
+                              servePort: 443,
+                          }
+                        : null,
+                getProvisionalProbeAuthority: () =>
+                    tailnet === "provisional"
+                        ? { authority: MAGIC_DNS, magicDnsName: MAGIC_DNS, servePort: 443 }
+                        : null,
+            },
+        };
+        const server = createServer(new Router(), 0, apiRouter, undefined, auth, IDENTITY);
+        const started = await server.start();
+        stop = started.stop;
+        return started.port;
+    }
+
+    async function mintFile(access: MediaAccess, body = "PNGBYTES"): Promise<string> {
+        const path = join(dir, "shot.png");
+        await writeFile(path, body);
+        return (await access.mint({ kind: "local" }, SID, { kind: "file", path })).url;
+    }
+
+    function get(port: number, path: string, headers: Record<string, string> = {}, method = "GET") {
+        return fetch(`http://127.0.0.1:${port}${path}`, { method, headers, keepalive: false });
+    }
+
+    test("a token-only GET works on loopback with Mobile Access off", async () => {
+        const access = realAccess();
+        const port = await startMediaServer(access);
+        const response = await get(port, await mintFile(access));
+        expect(response.status).toBe(200);
+        expect(response.headers.get("access-control-allow-origin")).toBe("*");
+        expect(await response.text()).toBe("PNGBYTES");
+    });
+
+    test("a token-only GET works on the active Tailnet host", async () => {
+        const access = realAccess();
+        const port = await startMediaServer(access, "active");
+        const response = await get(port, await mintFile(access), { Host: MAGIC_DNS });
+        expect(response.status).toBe(200);
+        expect(await response.text()).toBe("PNGBYTES");
+    });
+
+    test("the provisional probe host refuses it", async () => {
+        const access = realAccess();
+        const port = await startMediaServer(access, "provisional");
+        const response = await get(port, await mintFile(access), { Host: MAGIC_DNS });
+        expect(response.status).toBe(403);
+        await response.text();
+    });
+
+    test("an upgrade to /api/media/… is refused", async () => {
+        const access = realAccess();
+        const port = await startMediaServer(access);
+        const { closed } = await rejectedSocket(port, undefined, false, await mintFile(access));
+        expect(closed.code).toBe(4401);
+    });
+
+    test("Origin null, an allowed Vite origin and an arbitrary origin all get media on loopback; /api/settings still refuses the arbitrary one", async () => {
+        const access = realAccess();
+        const port = await startMediaServer(access);
+        const url = await mintFile(access);
+        for (const Origin of ["null", "http://localhost:5173", "https://evil.example"]) {
+            const response = await get(port, url, { Origin });
+            expect(response.status).toBe(200);
+            expect(await response.text()).toBe("PNGBYTES");
+        }
+        const settings = await get(port, "/api/settings", {
+            Origin: "https://evil.example",
+            Authorization: `Bearer ${T}`,
+        });
+        expect(settings.status).toBe(403);
+        await settings.text();
+    });
+
+    test("a non-matching media shape is refused by auth", async () => {
+        const access = realAccess();
+        const port = await startMediaServer(access);
+        const url = await mintFile(access);
+        for (const [path, method] of [
+            [`${url}/extra`, "GET"],
+            [url, "POST"],
+            ["/api/media/x", "GET"],
+        ]) {
+            const response = await get(port, path, {}, method);
+            expect(response.status).toBe(401);
+            await response.text();
+        }
+    });
+
+    test("media requests reach the API router as the media-token principal, even with a Bearer", async () => {
+        const principals: string[] = [];
+        const apiRouter = new ApiRouter();
+        apiRouter.register("GET", "/api/media/:token/:name", async (_req, _params, ctx) => {
+            principals.push(ctx?.principal ?? "none");
+            return new Response("ok");
+        });
+        const server = createServer(new Router(), 0, apiRouter, undefined, testAuth(), IDENTITY);
+        const started = await server.start();
+        stop = started.stop;
+        const path = "/api/media/eyJ2IjoxfQ.c2ln/a.png";
+        const variants: Record<string, string>[] = [{}, { Authorization: `Bearer ${T}` }];
+        for (const headers of variants) {
+            const response = await get(started.port, path, headers);
+            expect(await response.text()).toBe("ok");
+        }
+        expect(principals).toEqual(["media-token", "media-token"]);
+    });
+
+    test("a media request with no API router answers 404", async () => {
+        const server = createServer(new Router(), 0, undefined, undefined, testAuth(), IDENTITY);
+        const started = await server.start();
+        stop = started.stop;
+        const response = await get(started.port, "/api/media/eyJ2IjoxfQ.c2ln/a.png");
+        expect(response.status).toBe(404);
+        await response.text();
+    });
+
+    test("a 33rd concurrent stream gets 503", async () => {
+        let release: () => void = () => {};
+        const gate = new Promise<void>((done) => {
+            release = done;
+        });
+        let entered = 0;
+        const paused: MediaAccess = {
+            mint: () => Promise.reject(new Error("unused")),
+            resolve: async () => {
+                entered += 1;
+                await gate;
+                return null;
+            },
+        };
+        const port = await startMediaServer(paused);
+        const path = "/api/media/eyJ2IjoxfQ.c2ln/a.png";
+        const held = Array.from({ length: 32 }, () => get(port, path));
+        for (let i = 0; i < 100 && entered < 32; i++) await Bun.sleep(5);
+        expect(entered).toBe(32);
+        const extra = await get(port, path);
+        expect(extra.status).toBe(503);
+        await extra.text();
+        release();
+        for (const response of await Promise.all(held)) {
+            expect(response.status).toBe(404);
+            await response.text();
+        }
+        const after = await get(port, path);
+        expect(after.status).toBe(404);
+        await after.text();
     });
 });

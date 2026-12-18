@@ -1,13 +1,16 @@
 import type { SessionOwnerRef } from "@taskflow/shared";
 import { errorResponse } from "./routes/response-helpers";
 import { isMobileHttpRouteAllowed } from "../ws/mobile-policy";
+import { matchMediaRoute } from "./media-route-match";
 
-export type ApiPrincipal = "local" | "mobile" | "mobile-public" | "sdk-agent";
+export type ApiPrincipal = "local" | "mobile" | "mobile-public" | "sdk-agent" | "media-token";
 
 export type ApiRequestContext =
     | { principal: "local" }
     | { principal: "mobile"; mobileSessionId: string }
     | { principal: "mobile-public" }
+    /** The signed media token in the path is the only credential. */
+    | { principal: "media-token" }
     | {
           principal: "sdk-agent";
           sessionId: string;
@@ -190,6 +193,10 @@ export class ApiRouter {
             if (!isMobileHttpRouteAllowed(method, url.pathname, ctx.principal)) {
                 return errorResponse("Forbidden", 403);
             }
+        }
+
+        if (ctx.principal === "media-token" && matchMediaRoute(method, url.pathname) === null) {
+            return errorResponse("Forbidden", 403);
         }
 
         if (ctx.principal === "sdk-agent") {

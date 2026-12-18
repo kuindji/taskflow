@@ -18,7 +18,7 @@ import type { PayloadSigner } from "./payload-signer";
 
 const readFd = promisify(read);
 
-const MEDIA_ROUTE_PREFIX = "/api/media";
+export const MEDIA_ROUTE_PREFIX = "/api/media";
 const DISPLAY_NAME_MAX_BYTES = 100;
 /** Image headers carry their size near the start; never read more than this to find it. */
 const HEADER_READ_BYTES = 256 * 1024;
@@ -62,7 +62,7 @@ export interface MediaAccessDeps {
     platform?: NodeJS.Platform;
 }
 
-interface ResolvedMedia {
+export interface ResolvedMedia {
     /** The caller owns the fd and closes it on every response path. */
     media: OpenedMedia;
     mimeType: string;
@@ -71,7 +71,7 @@ interface ResolvedMedia {
     expiresAt: number;
 }
 
-interface MediaAccess {
+export interface MediaAccess {
     /** Throws `MediaError`. */
     mint(
         principal: MintPrincipal,
