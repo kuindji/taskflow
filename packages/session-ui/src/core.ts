@@ -53,3 +53,15 @@ export {
     type AttachmentDraft,
     type UploadFn,
 } from "./media/attachment-drafts";
+
+export {
+    galleryAt,
+    localMediaItem,
+    markdownImageSources,
+    mediaItemFromDestination,
+    mediaItemFromFilePath,
+    messageMediaItems,
+    type MediaItem,
+} from "./media/media-items";
+
+export { fitImageBox, loneImageFrameSize } from "./media/lone-image-frame";
