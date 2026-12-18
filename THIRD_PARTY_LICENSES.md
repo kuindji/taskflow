@@ -44,7 +44,7 @@ The mobile app shows the t3code and JetBrains Mono entries below, plus the licen
   - `packages/session-ui/src/media/media-url-cache.ts` (adapted from `packages/client-runtime/src/state/assets.ts` and `assetUrlMinter.ts`)
   - `packages/session-ui/src/media/attachment-drafts.ts` (adapted from `packages/client-runtime/src/state/attachments.ts`)
   - `packages/session-ui/src/media/media-items.ts` (adapted from `apps/mobile/src/lib/filePreviewGallery.ts`, `markdownImageSources.ts` and `features/threads/messageImageGallery.ts`)
-  - `packages/session-ui/src/media/lone-image-frame.ts` (`loneImageFrameSize`, from `apps/web/src/components/chat/TimelineUserMessageRow.logic.ts`)
+  - `packages/session-ui/src/media/lone-image-frame.ts` (`loneImageFrameSize`, from `apps/web/src/components/chat/TimelineUserMessageRow.logic.ts`; `collageCellFrame`, the collage grid of `apps/web/src/components/chat/TimelineUserMessageRow.tsx`)
   - `packages/session-ui/src/media/ChatImage.tsx` (adapted from `apps/web/src/components/chat/ChatMarkdownMedia.tsx`)
   - `packages/session-ui/src/media/ChatThumbnail.tsx` (adapted from `apps/web/src/components/chat/ChatMarkdownMedia.tsx`)
   - `packages/session-ui/src/media/ChatVideo.tsx` (adapted from `apps/web/src/components/media/MediaVideoPlayer.tsx`)
@@ -60,6 +60,7 @@ The mobile app shows the t3code and JetBrains Mono entries below, plus the licen
   - `packages/backend/src/services/sdk/codex-driver.ts` (the image data-URL pattern, from `apps/server/src/orchestration-v2/Adapters/CodexAdapter.ts`)
   - `packages/mobile/src/session/media/ChatImage.tsx` (adapted from `apps/mobile/src/features/threads/ThreadMarkdownImage.tsx`)
   - `packages/mobile/src/session/media/ChatVideo.tsx` (adapted from `apps/mobile/src/components/MediaVideoPlayer.tsx`)
+  - `packages/mobile/src/session/UserTurn.tsx` (the attachment collage, from `apps/mobile/src/features/threads/ThreadFeed.tsx` `UserMessageMedia`)
 
 ```text
 MIT License

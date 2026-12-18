@@ -1,14 +1,68 @@
-import { useSdkSessionStore } from "@taskflow/session-ui/core";
-import { memo, type ReactElement } from "react";
+import type { SdkToolCallItem } from "@taskflow/shared";
+import { messageMediaItems, useSdkSessionStore, viewedImageItem } from "@taskflow/session-ui/core";
+import { memo, useMemo, type ReactElement } from "react";
 import { StyleSheet, Text, View } from "react-native";
 
 import { FONT_CODE } from "../theme/ThemeProvider";
 import { useTheme } from "../theme/useTheme";
 import { TYPE } from "../ui/type";
 import { CommandOutput } from "./CommandOutput";
+import { ChatImage } from "./media/ChatImage";
 import { useSessionActions } from "./SessionContexts";
 
 const TODO_LABELS = { completed: "done", in_progress: "doing", pending: "todo" } as const;
+
+/** A work-log thumbnail's square frame. */
+const THUMBNAIL = { width: 96, height: 96 };
+
+/** The frame an image will fill once its read completes; nothing is fetched meanwhile. */
+export function PendingImageFrame(props: {
+    frame: { width: number; height: number };
+    label: string;
+}): ReactElement {
+    const theme = useTheme();
+    return (
+        <View
+            accessible
+            accessibilityLabel={`Reading ${props.label}`}
+            style={[styles.pending, props.frame, { backgroundColor: theme.card }]}
+        />
+    );
+}
+
+/** A completed read of an image path shows it; a running one holds its frame. */
+function ViewedImage(props: { path: string; pending: boolean }): ReactElement | null {
+    const item = useMemo(() => viewedImageItem(props.path), [props.path]);
+    if (!item) return null;
+    return (
+        <View style={styles.media}>
+            {props.pending ? (
+                <PendingImageFrame frame={THUMBNAIL} label={item.name} />
+            ) : (
+                <ChatImage item={item} frame={THUMBNAIL} />
+            )}
+        </View>
+    );
+}
+
+/** A tool result's images, as thumbnails. */
+function OutputImages(props: {
+    itemId: string;
+    images: NonNullable<SdkToolCallItem["outputImages"]>;
+}): ReactElement {
+    const { itemId, images } = props;
+    const items = useMemo(
+        () => messageMediaItems({ outputImages: [{ itemId, images }] }),
+        [itemId, images],
+    );
+    return (
+        <View style={[styles.media, styles.thumbnails]}>
+            {items.map((item) => (
+                <ChatImage key={item.key} item={item} frame={THUMBNAIL} />
+            ))}
+        </View>
+    );
+}
 
 /** One line of the work log, read from the store by id so a streaming item re-renders alone. */
 export const WorkItemRow = memo(function WorkItemRow(props: {
@@ -56,13 +110,29 @@ export const WorkItemRow = memo(function WorkItemRow(props: {
         case "file_change":
             return line(item.operation, item.path);
         case "file_read":
-            return line("read", item.path);
+            return (
+                <View>
+                    {line("read", item.path)}
+                    {item.status === "failed" ? null : (
+                        <ViewedImage path={item.path} pending={item.status === "running"} />
+                    )}
+                </View>
+            );
         case "file_search":
             return line("search", item.pattern ?? item.query);
         case "tool_call":
-            return line(
-                "tool",
-                item.inputSummary ? `${item.toolName}: ${item.inputSummary}` : item.toolName,
+            return (
+                <View>
+                    {line(
+                        "tool",
+                        item.inputSummary
+                            ? `${item.toolName}: ${item.inputSummary}`
+                            : item.toolName,
+                    )}
+                    {item.outputImages?.length ? (
+                        <OutputImages itemId={item.id} images={item.outputImages} />
+                    ) : null}
+                </View>
             );
         case "todo_list":
             return (
@@ -84,4 +154,7 @@ const styles = StyleSheet.create({
     kind: { width: 46, fontSize: TYPE.caption },
     code: { flex: 1, minWidth: 0, fontFamily: FONT_CODE, fontSize: 12.5 },
     suffix: { fontSize: TYPE.caption },
+    media: { paddingLeft: 54, paddingBottom: 6 },
+    thumbnails: { flexDirection: "row", flexWrap: "wrap", gap: 6 },
+    pending: { borderRadius: 10 },
 });

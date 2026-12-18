@@ -82,8 +82,13 @@ export function ChatImage(props: {
     /** Keep it stable (memoise it): a new item object loads the image again. */
     item: MediaItem;
     alt?: string;
-    /** A fixed frame (thumbnail strips, collages); fitted to the available width otherwise. */
-    frame?: ImageBox;
+    /**
+     * A fixed frame (thumbnail strips, collages), or one derived from the image's natural size
+     * (null until it is known); fitted to the available width otherwise.
+     */
+    frame?: ImageBox | ((natural: ImageBox | null) => ImageBox);
+    /** `cover` crops to fill the frame (collage tiles); `contain` by default. */
+    fit?: "contain" | "cover";
 }): ReactElement {
     const { item } = props;
     const theme = useTheme();
@@ -142,8 +147,12 @@ export function ChatImage(props: {
     const shown = current?.status === "ready" ? current.shown : null;
     const natural = shown?.kind === "bitmap" ? shown : null;
     const box: ImageBox | null =
-        props.frame ??
-        (measuredWidth > 0 && shown !== null ? fitImageBox(natural, measuredWidth, MAX_BOX) : null);
+        typeof props.frame === "function"
+            ? props.frame(natural)
+            : (props.frame ??
+              (measuredWidth > 0 && shown !== null
+                  ? fitImageBox(natural, measuredWidth, MAX_BOX)
+                  : null));
     const frameStyle: ViewStyle = box ?? styles.placeholder;
     const label = props.alt || item.name;
 
@@ -185,7 +194,7 @@ export function ChatImage(props: {
                             uri: shown.uri,
                             cacheKey: revision ? `${item.key}@${revision}` : item.key,
                         }}
-                        contentFit="contain"
+                        contentFit={props.fit ?? "contain"}
                         cachePolicy="memory-disk"
                         accessible={false}
                         onError={failed}

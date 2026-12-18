@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { fitImageBox, loneImageFrameSize } from "./lone-image-frame";
+import { collageCellFrame, fitImageBox, loneImageFrameSize } from "./lone-image-frame";
 
 describe("loneImageFrameSize", () => {
     test("a tall image is capped at 192 high and keeps its shape", () => {
@@ -68,5 +68,18 @@ describe("fitImageBox", () => {
     test("an unknown size is a square that fits", () => {
         expect(fitImageBox(null, 200)).toEqual({ width: 200, height: 200 });
         expect(fitImageBox(null, 1000)).toEqual({ width: 480, height: 480 });
+    });
+});
+
+describe("collageCellFrame", () => {
+    test("two share a 192-high row; three put one tall cell beside two stacked", () => {
+        expect(collageCellFrame(2, 1)).toEqual({ width: 159.5, height: 192 });
+        expect(collageCellFrame(3, 0).height).toBe(192);
+        expect(collageCellFrame(3, 2).height).toBe(95.5);
+    });
+
+    test("four or more sit in 96-high rows of two, an odd last one across the row", () => {
+        expect(collageCellFrame(5, 3)).toEqual({ width: 159.5, height: 96 });
+        expect(collageCellFrame(5, 4)).toEqual({ width: 320, height: 96 });
     });
 });

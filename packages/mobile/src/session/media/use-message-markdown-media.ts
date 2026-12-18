@@ -14,6 +14,7 @@ import {
     useState,
     useSyncExternalStore,
 } from "react";
+import type { SdkAssistantMessageItem } from "@taskflow/shared";
 import { Linking } from "react-native";
 import type {
     ImagePressEvent,
@@ -54,16 +55,22 @@ function resourceKeys(items: readonly MediaItem[]): string {
 }
 
 /**
- * The media of one Markdown message: its ordered items, retained in the session's URL cache
- * while mounted; native images resolved to pinned local thumbnails (never the Markdown URL);
+ * The media of one Markdown message (and its generated images, which follow the text in its
+ * gallery): its ordered items, retained in the session's URL cache while mounted; native images resolved to pinned local thumbnails (never the Markdown URL);
  * image and link taps routed to this message's gallery, the audio sheet or the browser.
  */
-export function useMessageMarkdownMedia(markdown: string): MessageMediaWiring {
+export function useMessageMarkdownMedia(
+    markdown: string,
+    generatedImages?: SdkAssistantMessageItem["generatedImages"],
+): MessageMediaWiring {
     const media = useSessionMedia();
     const { generation } = useMobileMedia();
     const sessionId = media?.sessionId ?? "";
     const cache = media?.cache ?? null;
-    const items = useMemo(() => messageMediaItems({ markdown }), [markdown]);
+    const items = useMemo(
+        () => messageMediaItems({ markdown, generatedImages }),
+        [markdown, generatedImages],
+    );
 
     // Keyed by the resource keys, not the array: streaming chunks don't re-retain.
     const keys = resourceKeys(items);

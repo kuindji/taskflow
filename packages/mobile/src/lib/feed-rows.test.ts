@@ -1,7 +1,15 @@
 import { describe, expect, test } from "bun:test";
 import type { SdkPendingRequest, SdkTurnItem } from "@taskflow/shared";
 
-import { buildFeedRows, rowIndexForRequest } from "./feed-rows";
+import {
+    buildFeedRows,
+    parseWorkGroupMedia,
+    rowIndexForRequest,
+    sameAssistantRow,
+    sameUserRow,
+    workGroupMediaKey,
+    type FeedRow,
+} from "./feed-rows";
 import { sdkState } from "./session-test-fixtures";
 
 const base = { turnId: "t1", createdAt: "2026-01-01T00:00:00Z" };
@@ -136,6 +144,93 @@ describe("buildFeedRows", () => {
             false,
         );
         expect(rows).toEqual([{ kind: "error", id: "e1", message: "bad" }]);
+    });
+});
+
+describe("media on rows", () => {
+    const attachment = { id: "att1", name: "a.png", mimeType: "image/png", sizeBytes: 10 };
+    const user = (
+        over: Partial<Extract<SdkTurnItem, { kind: "user_message" }>> = {},
+    ): SdkTurnItem => ({ ...base, id: "u1", kind: "user_message", text: "look", ...over });
+    const userRow = (item: SdkTurnItem): Extract<FeedRow, { kind: "user" }> => {
+        const row = buildFeedRows(sdkState([item]), false)[0];
+        if (row?.kind !== "user") throw new Error("expected a user row");
+        return row;
+    };
+    const assistantRow = (item: SdkTurnItem): Extract<FeedRow, { kind: "assistant" }> => {
+        const row = buildFeedRows(sdkState([item]), false)[0];
+        if (row?.kind !== "assistant") throw new Error("expected an assistant row");
+        return row;
+    };
+
+    test("a user row carries the item's attachments array", () => {
+        const attachments = [attachment];
+        expect(userRow(user({ attachments })).attachments).toBe(attachments);
+    });
+    test("a change to only attachments makes the user row unequal", () => {
+        const before = userRow(user());
+        const after = userRow(user({ attachments: [attachment] }));
+        expect(sameUserRow(before, after)).toBe(false);
+        expect(sameUserRow(before, userRow(user()))).toBe(true);
+    });
+    test("an image-only user message still produces a row", () => {
+        expect(userRow(user({ text: "", attachments: [attachment] })).text).toBe("");
+    });
+    test("a generatedImages-only upsert of a rendered answer re-renders it", () => {
+        const before = assistantRow(assistant("a1", { text: "done" }));
+        const generatedImages = [{ path: "/tmp/out.png" }];
+        const after = assistantRow(assistant("a1", { text: "done", generatedImages }));
+        expect(after.generatedImages).toBe(generatedImages);
+        expect(sameAssistantRow(before, after)).toBe(false);
+        expect(
+            sameAssistantRow(
+                after,
+                assistantRow(assistant("a1", { text: "done", generatedImages })),
+            ),
+        ).toBe(true);
+    });
+    test("an image-only answer (empty text) produces a row with its images", () => {
+        const row = assistantRow(
+            assistant("a1", { text: "", generatedImages: [{ path: "/o.png" }] }),
+        );
+        expect(row.text).toBe("");
+        expect(row.generatedImages).toEqual([{ path: "/o.png" }]);
+    });
+    test("a tool call's outputImages reach its work group's gallery", () => {
+        const tool: SdkTurnItem = {
+            ...base,
+            id: "t1",
+            kind: "tool_call",
+            toolName: "screenshot",
+            status: "completed",
+            outputImages: [{ index: 0, mimeType: "image/png", sizeBytes: 5 }],
+        };
+        const read: SdkTurnItem = {
+            ...base,
+            id: "r1",
+            kind: "file_read",
+            path: "/w/shot.png",
+            status: "completed",
+        };
+        const pending: SdkTurnItem = { ...read, id: "r2", path: "/w/next.png", status: "running" };
+        const state = sdkState([tool, read, pending]);
+        const row = buildFeedRows(state, false)[0];
+        if (row?.kind !== "work") throw new Error("expected a work row");
+        const key = workGroupMediaKey(row.itemIds, state.itemsById);
+        expect(workGroupMediaKey(row.itemIds, { ...state.itemsById })).toBe(key);
+        const media = parseWorkGroupMedia(key);
+        expect(media.viewed).toEqual([
+            { path: "/w/shot.png", pending: false },
+            { path: "/w/next.png", pending: true },
+        ]);
+        expect(media.outputImages).toEqual([
+            { itemId: "t1", images: [{ index: 0, mimeType: "image/png", sizeBytes: 5 }] },
+        ]);
+        // Viewed images first, then tool output; a pending read has no gallery entry yet.
+        expect(media.gallery.map((item) => item.source)).toEqual([
+            { kind: "resource", resource: { kind: "file", path: "/w/shot.png" } },
+            { kind: "resource", resource: { kind: "tool-output", itemId: "t1", index: 0 } },
+        ]);
     });
 });
 

@@ -65,7 +65,13 @@ export {
     type MediaItem,
 } from "./media/media-items";
 
-export { fitImageBox, loneImageFrameSize } from "./media/lone-image-frame";
+export { collageCellFrame, fitImageBox, loneImageFrameSize } from "./media/lone-image-frame";
+
+export {
+    collectWorkGroupMedia,
+    viewedImageItem,
+    type WorkGroupMedia,
+} from "./media/work-group-media";
 
 export {
     SessionMediaContext,

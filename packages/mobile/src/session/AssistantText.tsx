@@ -1,4 +1,5 @@
-import { useSdkSessionStore } from "@taskflow/session-ui/core";
+import type { SdkAssistantMessageItem } from "@taskflow/shared";
+import { useSdkSessionStore, viewedImageItem } from "@taskflow/session-ui/core";
 import { memo, useMemo, type ReactElement } from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 import {
@@ -8,12 +9,13 @@ import {
     type MarkdownRenderers,
 } from "react-native-enriched-markdown";
 
-import type { FeedRow } from "../lib/feed-rows";
+import { sameAssistantRow, type FeedRow } from "../lib/feed-rows";
 import { useTheme } from "../theme/useTheme";
 import { TYPE } from "../ui/type";
 import { CodeBlock } from "./CodeBlock";
 import { buildMarkdownStyle } from "./markdown-style";
 import { AudioSheet } from "./media/AudioSheet";
+import { ChatImage } from "./media/ChatImage";
 import { MarkdownMediaBlock } from "./media/MarkdownMediaBlock";
 import { MessageMediaContext } from "./media/MessageMediaContext";
 import { useMessageMarkdownMedia } from "./media/use-message-markdown-media";
@@ -31,26 +33,46 @@ const MARKDOWN_RENDERERS: MarkdownRenderers = {
 
 /**
  * Markdown in the machine's theme, with fenced code handed to `CodeBlock` and media shown from
- * the phone's media file cache (never fetched by the renderer from the Markdown URL).
+ * the phone's media file cache (never fetched by the renderer from the Markdown URL). Generated
+ * images follow the text as block images in the same gallery; empty text draws no block.
  */
-export function ThemedMarkdown(props: { markdown: string; streaming: boolean }): ReactElement {
+export function ThemedMarkdown(props: {
+    markdown: string;
+    streaming: boolean;
+    generatedImages?: SdkAssistantMessageItem["generatedImages"];
+}): ReactElement {
     const theme = useTheme();
     const style = useMemo(() => buildMarkdownStyle(theme), [theme]);
-    const media = useMessageMarkdownMedia(props.markdown);
+    const { generatedImages } = props;
+    const media = useMessageMarkdownMedia(props.markdown, generatedImages);
+    // As on the desktop: only image paths show; items stay stable while the array does.
+    const generated = useMemo(
+        () => (generatedImages ?? []).flatMap((image) => viewedImageItem(image.path) ?? []),
+        [generatedImages],
+    );
     return (
         <MessageMediaContext.Provider value={media.messageMedia}>
-            <EnrichedMarkdownText
-                key={media.rendererKey}
-                markdown={props.markdown}
-                markdownStyle={style}
-                flavor="github"
-                selectable
-                streaming={props.streaming}
-                renderers={MARKDOWN_RENDERERS}
-                resolveImageSource={media.resolveImageSource}
-                onImagePress={media.onImagePress}
-                onLinkPress={media.onLinkPress}
-            />
+            {props.markdown.trim() === "" ? null : (
+                <EnrichedMarkdownText
+                    key={media.rendererKey}
+                    markdown={props.markdown}
+                    markdownStyle={style}
+                    flavor="github"
+                    selectable
+                    streaming={props.streaming}
+                    renderers={MARKDOWN_RENDERERS}
+                    resolveImageSource={media.resolveImageSource}
+                    onImagePress={media.onImagePress}
+                    onLinkPress={media.onLinkPress}
+                />
+            )}
+            {generated.length > 0 ? (
+                <View style={styles.generated}>
+                    {generated.map((item) => (
+                        <ChatImage key={item.key} item={item} />
+                    ))}
+                </View>
+            ) : null}
             {media.audioItem ? (
                 <AudioSheet item={media.audioItem} onClose={media.closeAudio} />
             ) : null}
@@ -69,7 +91,11 @@ export const AssistantText = memo(
         );
         return (
             <View style={styles.wrap}>
-                <ThemedMarkdown markdown={row.text} streaming={row.streaming} />
+                <ThemedMarkdown
+                    markdown={row.text}
+                    streaming={row.streaming}
+                    generatedImages={row.generatedImages}
+                />
                 {row.truncated ? (
                     row.streaming ? (
                         <Text style={[styles.note, { color: theme.mutedForeground }]}>
@@ -90,15 +116,12 @@ export const AssistantText = memo(
             </View>
         );
     },
-    (a, b) =>
-        a.row.text === b.row.text &&
-        a.row.streaming === b.row.streaming &&
-        a.row.truncated === b.row.truncated &&
-        a.row.id === b.row.id,
+    (a, b) => sameAssistantRow(a.row, b.row),
 );
 
 const styles = StyleSheet.create({
     wrap: { paddingHorizontal: 16, paddingVertical: 6 },
+    generated: { gap: 8, marginTop: 8 },
     note: { fontSize: TYPE.caption, fontStyle: "italic", marginTop: 4 },
     load: { minHeight: 44, justifyContent: "center" },
     loadLabel: { fontSize: TYPE.caption, fontWeight: "600" },

@@ -21,6 +21,7 @@ import {
 import { cn } from "../utils/cn";
 import { ChatImage } from "../media/ChatImage";
 import { ChatThumbnail, PendingThumbnail } from "../media/ChatThumbnail";
+import { collageCellFrame } from "../media/lone-image-frame";
 import { mediaItemFromFilePath, messageMediaItems, type MediaItem } from "../media/media-items";
 import { collectWorkGroupMedia, type WorkGroupMedia } from "../media/work-group-media";
 
@@ -32,30 +33,9 @@ const EMPTY_PENDING_REQUESTS: SdkPendingRequest[] = [];
 const VIEWED_STRIP_MAX_PX = 160;
 /** A lone attached image is at most 12rem tall (`loneImageFrameSize`'s default). */
 const LONE_ATTACHMENT_MAX_PX = 192;
-/** A collage is 20rem wide, split by 1px hairlines. */
-const COLLAGE_WIDTH_PX = 320;
-const COLLAGE_GAP_PX = 1;
 
 function isAttachmentItem(item: MediaItem): boolean {
     return item.source.kind === "resource" && item.source.resource.kind === "attachment";
-}
-
-/**
- * A collage cell's box, matching the grid below: two side by side 12rem tall; three as one tall
- * image left (3fr) and two stacked right (2fr); four or more in 6rem rows of two, an odd last
- * one across both columns.
- */
-function collageCellFrame(count: number, index: number): { width: number; height: number } {
-    const half = (COLLAGE_WIDTH_PX - COLLAGE_GAP_PX) / 2;
-    if (count === 2) return { width: half, height: 192 };
-    if (count === 3) {
-        const columns = COLLAGE_WIDTH_PX - COLLAGE_GAP_PX;
-        return index === 0
-            ? { width: (columns * 3) / 5, height: 192 }
-            : { width: (columns * 2) / 5, height: (192 - COLLAGE_GAP_PX) / 2 };
-    }
-    const spansRow = count % 2 === 1 && index === count - 1;
-    return { width: spansRow ? COLLAGE_WIDTH_PX : half, height: 96 };
 }
 
 // Ported from t3code (MIT): apps/web/src/components/chat/TimelineUserMessageRow.tsx at 9fee7d719e (media above the bubble: a lone image in its own shape, several in one rounded collage split by hairlines).

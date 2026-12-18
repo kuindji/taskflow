@@ -1,19 +1,45 @@
 import type {
+    SdkAssistantMessageItem,
     SdkPendingApprovalRequest,
     SdkPendingRequest,
     SdkPendingUserInputRequest,
+    SdkTurnItem,
+    SdkUserMessageItem,
 } from "@taskflow/shared";
 import {
     buildTimelineSegments,
+    collectWorkGroupMedia,
     matchPlanApprovalsToItems,
+    messageMediaItems,
     summarizeWorkGroup,
+    type MediaItem,
     type PlanItemRef,
     type SdkSessionState,
+    type WorkGroupMedia,
 } from "@taskflow/session-ui/core";
 
+type UserRow = {
+    kind: "user";
+    id: string;
+    text: string;
+    truncated: boolean;
+    /** The item's own array, so an unchanged message keeps it and compares cheaply. */
+    attachments: SdkUserMessageItem["attachments"];
+};
+
+type AssistantRow = {
+    kind: "assistant";
+    id: string;
+    text: string;
+    streaming: boolean;
+    truncated: boolean;
+    /** The item's own array, as `UserRow.attachments`. */
+    generatedImages: SdkAssistantMessageItem["generatedImages"];
+};
+
 export type FeedRow =
-    | { kind: "user"; id: string; text: string; truncated: boolean }
-    | { kind: "assistant"; id: string; text: string; streaming: boolean; truncated: boolean }
+    | UserRow
+    | AssistantRow
     | {
           kind: "work";
           id: string;
@@ -74,6 +100,7 @@ export function buildFeedRows(state: SdkSessionState, sessionWorking: boolean): 
                     id: item.id,
                     text: item.text,
                     truncated: item.textTruncated === true,
+                    attachments: item.attachments,
                 });
                 break;
             case "assistant_message":
@@ -83,6 +110,7 @@ export function buildFeedRows(state: SdkSessionState, sessionWorking: boolean): 
                     text: item.text,
                     streaming: item.streaming,
                     truncated: item.textTruncated === true,
+                    generatedImages: item.generatedImages,
                 });
                 break;
             case "proposed_plan":
@@ -118,4 +146,46 @@ export function rowIndexForRequest(rows: readonly FeedRow[], requestId: string):
         (row) =>
             row.id === requestId || (row.kind === "plan" && row.approval?.requestId === requestId),
     );
+}
+
+/** `UserTurn`'s memo comparison: equal rows draw the same message. */
+export function sameUserRow(a: UserRow, b: UserRow): boolean {
+    return (
+        a.id === b.id &&
+        a.text === b.text &&
+        a.truncated === b.truncated &&
+        a.attachments === b.attachments
+    );
+}
+
+/** `AssistantText`'s memo comparison: equal rows draw the same answer. */
+export function sameAssistantRow(a: AssistantRow, b: AssistantRow): boolean {
+    return (
+        a.id === b.id &&
+        a.text === b.text &&
+        a.streaming === b.streaming &&
+        a.truncated === b.truncated &&
+        a.generatedImages === b.generatedImages
+    );
+}
+
+/**
+ * A work group's media as a string, for a store selector: equal media gives an equal string, so
+ * an unrelated item update doesn't re-render the group.
+ */
+export function workGroupMediaKey(
+    itemIds: readonly string[],
+    itemsById: Readonly<Record<string, SdkTurnItem | undefined>>,
+): string {
+    return JSON.stringify(collectWorkGroupMedia(itemIds, itemsById));
+}
+
+/** The media behind `workGroupMediaKey`, with the group's gallery: viewed images, then tool output. */
+export function parseWorkGroupMedia(key: string): WorkGroupMedia & { gallery: MediaItem[] } {
+    const media = JSON.parse(key) as WorkGroupMedia;
+    const gallery = messageMediaItems({
+        viewedPaths: media.viewed.filter((entry) => !entry.pending).map((entry) => entry.path),
+        outputImages: media.outputImages,
+    });
+    return { ...media, gallery };
 }
