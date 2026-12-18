@@ -26,6 +26,7 @@ import type {
 import { markdownImageItem } from "../../lib/markdown-image-source";
 import {
     mediaRevisionDigest,
+    rendererOwnsImage,
     routeImagePress,
     routeLinkPress,
     type MediaPressRoute,
@@ -46,6 +47,7 @@ interface MessageMediaWiring {
 }
 
 const noSubscription = () => () => {};
+const NO_NATIVE_SOURCE: MarkdownImageSource = { uri: "" };
 
 function resourceKeys(items: readonly MediaItem[]): string {
     return items
@@ -119,18 +121,23 @@ export function useMessageMarkdownMedia(
 
     const resolveImageSource = useCallback(
         async (image: MarkdownImageOccurrence): Promise<MarkdownImageSource> => {
+            // An empty `uri` keeps the placeholder without the renderer's error log; `undefined`
+            // would make it fetch the Markdown URL itself.
+            if (rendererOwnsImage(image.placement)) return NO_NATIVE_SOURCE;
             const current = latest.current.media;
             const item = markdownImageItem(image.url);
-            // Rejecting keeps the placeholder; `undefined` would make the renderer fetch the URL.
-            if (!current || !item || item.kind !== "image" || item.isSvg) {
-                throw new Error("No native thumbnail for this image");
-            }
+            if (!current || !item || item.kind !== "image" || item.isSvg) return NO_NATIVE_SOURCE;
             const files = mediaFileCache();
-            const thumbnail = await files.localThumbnailFor({
-                sessionId: current.sessionId,
-                item,
-                cache: current.cache,
-            });
+            let thumbnail: { uri: string };
+            try {
+                thumbnail = await files.localThumbnailFor({
+                    sessionId: current.sessionId,
+                    item,
+                    cache: current.cache,
+                });
+            } catch {
+                return NO_NATIVE_SOURCE;
+            }
             if (mounted.current && !pins.current.has(thumbnail.uri)) {
                 pins.current.set(thumbnail.uri, files.pin(thumbnail.uri));
             }

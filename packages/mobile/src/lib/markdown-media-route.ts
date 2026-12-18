@@ -11,6 +11,8 @@ import {
     type SdkMediaResource,
 } from "@taskflow/shared";
 
+import type { MarkdownImagePlacement } from "react-native-enriched-markdown";
+
 import { markdownImageItem } from "./markdown-image-source";
 import { webLinkUrl } from "./web-link";
 
@@ -37,6 +39,15 @@ export function markdownBlockMedia(
 function viewerRoute(items: MediaItem[], item: MediaItem, fragment?: string): MediaPressRoute {
     const gallery = galleryAt(items, item);
     return fragment ? { kind: "viewer", ...gallery, fragment } : { kind: "viewer", ...gallery };
+}
+
+/**
+ * Image paragraphs are replaced by `MarkdownMediaBlock` (the renderer's `image` slot), so the
+ * native resolver has nothing to load for them; images inline, in lists, tables and links stay
+ * native.
+ */
+export function rendererOwnsImage(placement: MarkdownImagePlacement): boolean {
+    return placement === "root" || placement === "blockquote" || placement === "admonition";
 }
 
 /** A native image's tap (`onImagePress`): the viewer on this message's gallery. */

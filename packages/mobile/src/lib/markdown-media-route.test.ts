@@ -5,6 +5,7 @@ import type { SdkMediaResource } from "@taskflow/shared";
 import {
     markdownBlockMedia,
     mediaRevisionDigest,
+    rendererOwnsImage,
     routeImagePress,
     routeLinkPress,
 } from "./markdown-media-route";
@@ -143,5 +144,19 @@ describe("mediaRevisionDigest", () => {
         expect(mediaRevisionDigest(items, read)).toBe(before);
         states.set("/tmp/a.png", ready("r2"));
         expect(mediaRevisionDigest(items, read)).not.toBe(before);
+    });
+});
+
+describe("rendererOwnsImage", () => {
+    test("image paragraphs (root, quote, admonition) belong to the custom block", () => {
+        expect(rendererOwnsImage("root")).toBe(true);
+        expect(rendererOwnsImage("blockquote")).toBe(true);
+        expect(rendererOwnsImage("admonition")).toBe(true);
+    });
+
+    test("inline, list, table and linked images stay native", () => {
+        for (const placement of ["inline", "list", "table", "link"] as const) {
+            expect(rendererOwnsImage(placement)).toBe(false);
+        }
     });
 });

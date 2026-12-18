@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 
-import { sanitizeSvg } from "./svg-sanitize";
+import { sanitizeSvg, svgViewport } from "./svg-sanitize";
 
 function svg(body: string): string {
     return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10">${body}</svg>`;
@@ -158,5 +158,34 @@ describe("sanitizeSvg", () => {
         const pad = "é".repeat(524_288); // 2 bytes each: exactly 1 MiB of padding
         expect(sanitizeSvg(svg(`<text>${pad}</text>`))).toBeNull();
         expect(sanitizeSvg(svg(`<text>${"a".repeat(1000)}</text>`))).not.toBeNull();
+    });
+});
+
+describe("svgViewport", () => {
+    test("width and height without a viewBox: that size, and a viewBox added so it scales", () => {
+        const result = svgViewport(
+            '<svg xmlns="http://www.w3.org/2000/svg" width="120" height="80"><rect/></svg>',
+        );
+        expect(result?.width).toBe(120);
+        expect(result?.height).toBe(80);
+        expect(result?.xml).toContain('viewBox="0 0 120 80"');
+    });
+
+    test("a viewBox alone gives the size; an existing viewBox is kept", () => {
+        const result = svgViewport('<svg viewBox="0 0 40 10"><rect/></svg>');
+        expect(result).toMatchObject({ width: 40, height: 10 });
+        expect(result?.xml.match(/viewBox/g)?.length).toBe(1);
+    });
+
+    test("px units count; percentages and missing sizes fall back to 300×150", () => {
+        expect(svgViewport('<svg width="64px" height="32px"></svg>')).toMatchObject({
+            width: 64,
+            height: 32,
+        });
+        expect(svgViewport('<svg width="100%"></svg>')).toMatchObject({ width: 300, height: 150 });
+    });
+
+    test("no svg root → null", () => {
+        expect(svgViewport("<div></div>")).toBeNull();
     });
 });

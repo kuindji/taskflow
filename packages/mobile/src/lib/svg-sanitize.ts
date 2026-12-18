@@ -320,3 +320,37 @@ export function sanitizeSvg(xml: string): string | null {
     // A truncated document: close what is still open.
     return out + open.reduceRight((tail, name) => `${tail}</${name}>`, "");
 }
+
+const DEFAULT_SVG_SIZE = { width: 300, height: 150 };
+
+function svgLength(tag: string, name: string): number | null {
+    const match = new RegExp(`\\s${name}\\s*=\\s*["']\\s*([0-9.]+)\\s*(px)?\\s*["']`, "i").exec(
+        tag,
+    );
+    const value = match ? Number(match[1]) : NaN;
+    return Number.isFinite(value) && value > 0 ? value : null;
+}
+
+/**
+ * The size a (sanitised) SVG draws at, and its text with a `viewBox` added when it has none, so
+ * drawing it into a frame scales the picture instead of clipping it. Sizes come from `width` and
+ * `height` (plain or px), else the `viewBox`, else 300×150 (the browser default). Null without
+ * an `<svg>` root.
+ */
+export function svgViewport(xml: string): { xml: string; width: number; height: number } | null {
+    const root = /<svg\b[^>]*>/i.exec(xml);
+    if (!root) return null;
+    const tag = root[0];
+    const viewBox =
+        /\sviewBox\s*=\s*["']\s*[-0-9.]+[\s,]+[-0-9.]+[\s,]+([0-9.]+)[\s,]+([0-9.]+)\s*["']/i.exec(
+            tag,
+        );
+    const boxWidth = viewBox ? Number(viewBox[1]) : null;
+    const boxHeight = viewBox ? Number(viewBox[2]) : null;
+    const width = svgLength(tag, "width") ?? (boxWidth || null);
+    const height = svgLength(tag, "height") ?? (boxHeight || null);
+    const size = width !== null && height !== null ? { width, height } : { ...DEFAULT_SVG_SIZE };
+    if (/\sviewBox\s*=/i.test(tag)) return { xml, ...size };
+    const withBox = tag.replace(/^<svg\b/i, `<svg viewBox="0 0 ${size.width} ${size.height}"`);
+    return { xml: xml.replace(tag, withBox), ...size };
+}

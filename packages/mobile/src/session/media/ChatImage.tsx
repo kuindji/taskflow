@@ -11,7 +11,7 @@ import { useEffect, useState, type ReactElement } from "react";
 import { Pressable, StyleSheet, Text, View, type ViewStyle } from "react-native";
 import { SvgXml } from "react-native-svg";
 
-import { MAX_SVG_BYTES, sanitizeSvg } from "../../lib/svg-sanitize";
+import { MAX_SVG_BYTES, sanitizeSvg, svgViewport } from "../../lib/svg-sanitize";
 import { MediaFileError, type MediaFileCache } from "../../native/media-file-cache";
 import { mediaFileCache } from "../../native/media-file-store";
 import { useTheme } from "../../theme/useTheme";
@@ -26,7 +26,8 @@ interface ImageBox {
 }
 
 type Shown =
-    { kind: "bitmap"; uri: string; width: number; height: number } | { kind: "svg"; xml: string };
+    | { kind: "bitmap"; uri: string; width: number; height: number }
+    | { kind: "svg"; xml: string; width: number; height: number };
 
 type LoadState =
     | { key: string; status: "ready"; shown: Shown }
@@ -46,9 +47,10 @@ async function loadSvg(
     try {
         const file = new File(original.uri);
         if (file.size > MAX_SVG_BYTES) throw new MediaFileError("too-large");
-        const xml = sanitizeSvg(await file.text());
-        if (xml === null) throw new MediaFileError("unreadable");
-        return { shown: { kind: "svg", xml }, release };
+        const sanitized = sanitizeSvg(await file.text());
+        const viewport = sanitized === null ? null : svgViewport(sanitized);
+        if (viewport === null) throw new MediaFileError("unreadable");
+        return { shown: { kind: "svg", ...viewport }, release };
     } catch (error) {
         release();
         throw error;
@@ -145,7 +147,7 @@ export function ChatImage(props: {
     }, [item, loadKey, waiting, unavailable, sessionId, cache, attempt]);
 
     const shown = current?.status === "ready" ? current.shown : null;
-    const natural = shown?.kind === "bitmap" ? shown : null;
+    const natural = shown ? { width: shown.width, height: shown.height } : null;
     const box: ImageBox | null =
         typeof props.frame === "function"
             ? props.frame(natural)
