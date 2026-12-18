@@ -1,6 +1,6 @@
 import type { SessionRef, SessionStatus } from "@taskflow/shared";
 
-type TrayState = Exclude<SessionStatus, "initializing"> | null;
+type TrayState = "working" | "attention" | null;
 type TimerHandle = ReturnType<typeof setTimeout>;
 
 interface TraySessionState {

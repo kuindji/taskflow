@@ -2175,3 +2175,154 @@ describe("Mobile sees CLI session status, read-only", () => {
         }
     });
 });
+
+describe("SDK status, unseen outcomes and visits", () => {
+    let h: TestHarness | null = null;
+    const at = "2026-12-18T10:00:00.000Z";
+
+    afterEach(async () => {
+        if (h) {
+            await h.cleanup();
+            h = null;
+        }
+    });
+
+    async function until(check: () => boolean, timeoutMs = 2000): Promise<void> {
+        const deadline = Date.now() + timeoutMs;
+        while (!check()) {
+            if (Date.now() > deadline) throw new Error("condition not met in time");
+            await Bun.sleep(5);
+        }
+    }
+
+    function statuses(events: WsEvent[], sessionId: string): SessionStatusEvent[] {
+        return events
+            .filter((e) => e.type === MSG.SESSION_STATUS)
+            .map((e) => e.payload as SessionStatusEvent)
+            .filter((p) => p.sessionId === sessionId);
+    }
+
+    function pendingCounts(events: WsEvent[], sessionId: string): number[] {
+        return events
+            .filter((e) => e.type === MSG.SDK_PENDING_REQUESTS_CHANGED)
+            .map((e) => e.payload as { sessionId: string; count: number })
+            .filter((p) => p.sessionId === sessionId)
+            .map((p) => p.count);
+    }
+
+    async function startSdk(
+        local: { request: <T>(type: string, payload?: unknown) => Promise<T> },
+        owner: { taskId: string } | { master: true },
+    ): Promise<string> {
+        const created = await local.request<SessionCreateResponse>(MSG.SESSION_CREATE, {
+            ...owner,
+            type: "claude",
+            mode: "sdk",
+        });
+        return created.sessionId;
+    }
+
+    function finishTurn(harness: TestHarness, turnId: string): void {
+        const { callbacks } = harness.driver.last();
+        callbacks.onEvent({ type: "turn.started", turnId, startedAt: at });
+        callbacks.onEvent({ type: "turn.completed", turnId, status: "completed", finishedAt: at });
+    }
+
+    test("a phone visit clears the outcome; a legacy-shaped listener sees attention then null", async () => {
+        h = await createHarness({ servePort: 443 });
+        const { token } = await h.pairDevice("iPhone");
+        const mobile = await h.openMobileWs(token);
+        const local = await h.openLocalWs();
+        const task = await h.store.createTask({
+            projectId: h.projectId,
+            title: "SDK",
+            description: "d",
+        });
+        const sessionId = await startSdk(local, { taskId: task.id });
+        finishTurn(h, "turn-1");
+        await until(() => statuses(mobile.events, sessionId).some((p) => p.status === "attention"));
+        const outcome = statuses(mobile.events, sessionId).at(-1)?.outcome;
+        if (typeof outcome !== "string") throw new Error("expected an outcome");
+
+        await mobile.request(MSG.SDK_SESSION_VISIT, { sessionId, outcome });
+        await until(() => statuses(local.events, sessionId).at(-1)?.status === null);
+        // No wire status beyond the legacy vocabulary (plus null) ever appears.
+        for (const p of statuses(local.events, sessionId)) {
+            expect([null, "working", "attention", "initializing"]).toContain(p.status);
+        }
+        const list = await local.request<{ statuses?: Record<string, string> }>(
+            MSG.SDK_PENDING_REQUESTS_LIST,
+        );
+        expect(list.statuses ?? {}).not.toHaveProperty(sessionId);
+    });
+
+    test("a phone cannot visit a master session", async () => {
+        h = await createHarness({ servePort: 443 });
+        const { token } = await h.pairDevice("iPhone");
+        const mobile = await h.openMobileWs(token);
+        const local = await h.openLocalWs();
+        const sessionId = await startSdk(local, { master: true });
+        finishTurn(h, "turn-1");
+        const outcome = h.sdkManager.getUnseenOutcomeId(sessionId);
+        if (!outcome) throw new Error("expected an outcome");
+        await expectRejects(mobile.request(MSG.SDK_SESSION_VISIT, { sessionId, outcome }));
+    });
+
+    test("moving back from master sends mobile the current status and a zero pending count", async () => {
+        h = await createHarness({ servePort: 443 });
+        const { token } = await h.pairDevice("iPhone");
+        const mobile = await h.openMobileWs(token);
+        const local = await h.openLocalWs();
+        const task = await h.store.createTask({
+            projectId: h.projectId,
+            title: "SDK",
+            description: "d",
+        });
+        const sessionId = await startSdk(local, { taskId: task.id });
+        const { callbacks } = h.driver.last();
+        callbacks.onEvent({ type: "turn.started", turnId: "turn-1", startedAt: at });
+        callbacks.onEvent({
+            type: "request.opened",
+            request: {
+                requestId: "r1",
+                sessionId,
+                turnId: "turn-1",
+                kind: "approval",
+                requestKind: "command",
+                title: "Approve",
+                createdAt: at,
+                options: ["allow_once", "deny"],
+            },
+        });
+        await until(() => pendingCounts(mobile.events, sessionId).includes(1));
+
+        await h.lifecycle.moveSession(sessionId, { master: true });
+        mobile.events.length = 0;
+        callbacks.onEvent({ type: "request.resolved", requestId: "r1", decision: "allow_once" });
+        await Bun.sleep(30);
+        expect(pendingCounts(mobile.events, sessionId)).toEqual([]);
+
+        await h.lifecycle.moveSession(sessionId, { taskId: task.id });
+        await until(() => pendingCounts(mobile.events, sessionId).includes(0));
+        expect(statuses(mobile.events, sessionId).at(-1)?.status).toBe("working");
+    });
+
+    test("a closing SDK session cannot be moved", async () => {
+        h = await createHarness({ servePort: 443 });
+        const local = await h.openLocalWs();
+        const task = await h.store.createTask({
+            projectId: h.projectId,
+            title: "SDK",
+            description: "d",
+        });
+        const sessionId = await startSdk(local, { master: true });
+        const gate = deferred();
+        h.driver.last().handle.closeGate = gate.promise;
+        const closing = h.lifecycle.closeClientSession(sessionId);
+        const manager = h.sdkManager;
+        await until(() => manager.isClosing(sessionId));
+        await expectRejects(h.lifecycle.moveSession(sessionId, { taskId: task.id }));
+        gate.resolve(undefined);
+        await closing;
+    });
+});

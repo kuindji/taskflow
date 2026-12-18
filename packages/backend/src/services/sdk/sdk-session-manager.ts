@@ -113,6 +113,18 @@ interface LiveSdkSession extends SdkSessionState {
     stopPromise: Promise<void> | null;
     closed: boolean;
     ingestionClosed: boolean;
+    /**
+     * A finished turn or an error nobody has viewed yet, under an id unique across
+     * generations; a client's `SDK_SESSION_VISIT` for this id marks it seen.
+     */
+    unseenOutcomeId: string | null;
+    /** The last status published to all clients, so unchanged statuses aren't re-sent. */
+    lastPublished: PublishedSdkStatus | undefined;
+}
+
+interface PublishedSdkStatus {
+    status: SessionStatus | null;
+    outcome: string | null;
 }
 
 export interface SdkSessionManagerDeps {
@@ -946,19 +958,24 @@ export class SdkSessionManager {
         return [...this.liveSessions.keys()];
     }
 
-    getGlobalSessionStatus(sessionId: string): SessionStatus {
+    /**
+     * The session's status for dots and the tray. Open requests are `attention` (clients show
+     * them as input); an outcome is `attention` only until someone views the session.
+     */
+    getGlobalSessionStatus(sessionId: string): SessionStatus | null {
         const session = this.liveSessions.get(sessionId);
         if (!session) return "initializing";
-        if (session.pendingRequests.size > 0 || session.status === "attention") {
-            return "attention";
-        }
+        if (session.pendingRequests.size > 0) return "attention";
         if (session.activeTurnId !== null || session.status === "working") {
             return "working";
         }
-        if (session.turns.length > 0 || session.status === "error") {
-            return "attention";
-        }
-        return "initializing";
+        if (session.unseenOutcomeId !== null) return "attention";
+        if (session.turns.length === 0 && session.status !== "error") return "initializing";
+        return null;
+    }
+
+    getUnseenOutcomeId(sessionId: string): string | null {
+        return this.liveSessions.get(sessionId)?.unseenOutcomeId ?? null;
     }
 
     // --- Launch tracking & scoped sdk-agent tokens ---
@@ -1114,6 +1131,8 @@ export class SdkSessionManager {
             stopPromise: null,
             closed: false,
             ingestionClosed: false,
+            unseenOutcomeId: null,
+            lastPublished: undefined,
         };
 
         const interruptedTurnIds =
@@ -1360,6 +1379,7 @@ export class SdkSessionManager {
         const effectiveEvent = this.normalizeUpsertEvent(session, event);
         if (!effectiveEvent) return;
         this.applyEventToState(session, effectiveEvent, timestamp, false);
+        this.trackOutcome(session, effectiveEvent);
         this.enqueuePersistRecord(session, effectiveEvent, timestamp);
         this.emitLiveEvent(session, effectiveEvent, timestamp);
         this.updateStatusAndPendingBroadcasts(session, effectiveEvent);
@@ -1828,18 +1848,9 @@ export class SdkSessionManager {
 
     private updateStatusAndPendingBroadcasts(session: LiveSdkSession, event: SdkStreamEvent): void {
         const { sessionId } = session;
-        if (event.type === "turn.started") {
-            this.deps.trayStateTracker.setExactSessionStatus(sessionId, "working");
-            this.deps.broadcast({
-                type: MSG.SESSION_STATUS,
-                payload: { sessionId, status: "working", mode: "sdk" },
-            });
-        } else if (event.type === "request.opened") {
-            this.deps.trayStateTracker.setExactSessionStatus(sessionId, "attention");
-            this.deps.broadcast({
-                type: MSG.SESSION_STATUS,
-                payload: { sessionId, status: "attention", mode: "sdk" },
-            });
+        // A closing session's requests were cancelled; teardown already cleared its status.
+        if (session.closed || this.closingSessionIds.has(sessionId)) return;
+        if (event.type === "request.opened") {
             this.deps.broadcast({
                 type: MSG.SDK_PENDING_REQUESTS_CHANGED,
                 payload: {
@@ -1851,45 +1862,148 @@ export class SdkSessionManager {
                 },
             });
         } else if (event.type === "request.resolved") {
-            const count = session.pendingRequests.size;
             this.deps.broadcast({
                 type: MSG.SDK_PENDING_REQUESTS_CHANGED,
-                payload: { sessionId, count, kind: this.oldestPendingKind(session) },
+                payload: {
+                    sessionId,
+                    count: session.pendingRequests.size,
+                    kind: this.oldestPendingKind(session),
+                },
             });
-            if (count === 0) {
-                if (session.activeTurnId !== null) {
-                    this.deps.trayStateTracker.setExactSessionStatus(sessionId, "working");
-                    this.deps.broadcast({
-                        type: MSG.SESSION_STATUS,
-                        payload: { sessionId, status: "working", mode: "sdk" },
-                    });
-                } else {
-                    this.deps.trayStateTracker.setExactSessionStatus(sessionId, null);
-                }
-            }
-        } else if (event.type === "turn.completed") {
-            if (session.pendingRequests.size === 0) {
-                this.deps.trayStateTracker.setExactSessionStatus(sessionId, "attention");
-                this.deps.broadcast({
-                    type: MSG.SESSION_STATUS,
-                    payload: { sessionId, status: "attention", mode: "sdk" },
-                });
-            }
-        } else if (event.type === "session.status") {
-            if (event.status === "error" || event.status === "attention") {
-                this.deps.trayStateTracker.setExactSessionStatus(sessionId, "attention");
-                this.deps.broadcast({
-                    type: MSG.SESSION_STATUS,
-                    payload: { sessionId, status: "attention", mode: "sdk" },
-                });
-            } else if (event.status === "working") {
-                this.deps.trayStateTracker.setExactSessionStatus(sessionId, "working");
-                this.deps.broadcast({
-                    type: MSG.SESSION_STATUS,
-                    payload: { sessionId, status: "working", mode: "sdk" },
-                });
-            }
         }
+        if (
+            event.type === "turn.started" ||
+            event.type === "turn.completed" ||
+            event.type === "request.opened" ||
+            event.type === "request.resolved" ||
+            event.type === "session.status"
+        ) {
+            this.publishStatus(session);
+        }
+    }
+
+    /** Live events only (never replay): a finished turn or an error is news until viewed. */
+    private trackOutcome(session: LiveSdkSession, event: SdkStreamEvent): void {
+        if (event.type === "turn.started") {
+            session.unseenOutcomeId = null;
+        } else if (event.type === "turn.completed") {
+            // A user stop is not news; t3code doesn't flag interrupted runs either.
+            if (event.status !== "interrupted") session.unseenOutcomeId = randomUUID();
+        } else if (
+            event.type === "session.status" &&
+            (event.status === "error" || event.status === "attention")
+        ) {
+            session.unseenOutcomeId = randomUUID();
+        }
+    }
+
+    private currentStatus(session: LiveSdkSession): PublishedSdkStatus {
+        return {
+            status: this.getGlobalSessionStatus(session.sessionId),
+            outcome: session.unseenOutcomeId,
+        };
+    }
+
+    /** Whether status for this session may reach clients: published, live, not closing. */
+    private canPublishStatus(session: LiveSdkSession): boolean {
+        return (
+            session.published &&
+            !session.closed &&
+            !this.closingSessionIds.has(session.sessionId) &&
+            this.liveSessions.get(session.sessionId) === session
+        );
+    }
+
+    private statusEvent(session: LiveSdkSession, current: PublishedSdkStatus): WsEvent {
+        return {
+            type: MSG.SESSION_STATUS,
+            payload: {
+                sessionId: session.sessionId,
+                status: current.status,
+                mode: "sdk",
+                outcome: current.outcome,
+            },
+        };
+    }
+
+    private pendingSummaryEvent(session: LiveSdkSession): WsEvent {
+        return {
+            type: MSG.SDK_PENDING_REQUESTS_CHANGED,
+            payload: {
+                sessionId: session.sessionId,
+                count: session.pendingRequests.size,
+                kind: this.oldestPendingKind(session),
+            },
+        };
+    }
+
+    private setTrayStatus(sessionId: string, status: SessionStatus | null): void {
+        this.deps.trayStateTracker.setExactSessionStatus(
+            sessionId,
+            status === "initializing" ? null : status,
+        );
+    }
+
+    /** Broadcasts the status when it (or its unseen outcome) changed since the last one. */
+    private publishStatus(session: LiveSdkSession): void {
+        if (!this.canPublishStatus(session)) return;
+        const current = this.currentStatus(session);
+        const last = session.lastPublished;
+        if (last && last.status === current.status && last.outcome === current.outcome) return;
+        session.lastPublished = current;
+        this.setTrayStatus(session.sessionId, current.status);
+        this.deps.broadcast(this.statusEvent(session, current));
+    }
+
+    /**
+     * Sends the current status and pending summary unconditionally: to everyone when the
+     * session is published or moves into view, or to one client answering its visit.
+     */
+    publishCurrentStatus(sessionId: string, target: "all" | { clientId: string }): void {
+        const session = this.liveSessions.get(sessionId);
+        if (!session || !this.canPublishStatus(session)) return;
+        const current = this.currentStatus(session);
+        if (target === "all") {
+            session.lastPublished = current;
+            this.setTrayStatus(sessionId, current.status);
+            this.deps.broadcast(this.statusEvent(session, current));
+            this.deps.broadcast(this.pendingSummaryEvent(session));
+            return;
+        }
+        this.deps.sendToClient(target.clientId, this.statusEvent(session, current));
+        this.deps.sendToClient(target.clientId, this.pendingSummaryEvent(session));
+    }
+
+    /** Teardown has begun: nothing is unseen or answerable any more. */
+    private enterClosing(session: LiveSdkSession): void {
+        session.unseenOutcomeId = null;
+        this.deps.trayStateTracker.setExactSessionStatus(session.sessionId, null);
+        if (!session.published) return;
+        const last = session.lastPublished;
+        if (last && last.status === null && last.outcome === null) return;
+        const cleared: PublishedSdkStatus = { status: null, outcome: null };
+        session.lastPublished = cleared;
+        this.deps.broadcast(this.statusEvent(session, cleared));
+    }
+
+    /**
+     * The client is showing the session: mark `outcome` seen if it is still the unseen one,
+     * then tell that client where the session stands (a stale visit corrects its view).
+     */
+    async visit(sessionId: string, outcome: string, ctx: ClientContext): Promise<{ ok: true }> {
+        const session = this.requireMutableSession(sessionId);
+        if (ctx.principal === "mobile") {
+            await this.assertMobileReadEligible(sessionId, ctx);
+        }
+        if (this.requireMutableSession(sessionId) !== session) {
+            throw new Error(`SDK session restarted: ${sessionId}`);
+        }
+        if (session.unseenOutcomeId === outcome) {
+            session.unseenOutcomeId = null;
+            this.publishStatus(session);
+        }
+        this.publishCurrentStatus(sessionId, { clientId: ctx.clientId });
+        return { ok: true };
     }
 
     // --- Mobile eligibility helpers ---
@@ -2328,9 +2442,24 @@ export class SdkSessionManager {
                 continue;
             }
             if (principal === "mobile" && !this.isMobileOwnerEligibleSync(sessionId)) continue;
-            statuses[sessionId] = this.getGlobalSessionStatus(sessionId);
+            const status = this.getGlobalSessionStatus(sessionId);
+            if (status !== null) statuses[sessionId] = status;
         }
         return statuses;
+    }
+
+    /** Sessions with an unseen outcome, by outcome id (same filtering as the statuses). */
+    getUnseenOutcomes(principal: WsPrincipal = "local"): Record<string, string> {
+        const outcomes: Record<string, string> = {};
+        for (const [sessionId, session] of this.liveSessions) {
+            if (!session.published || session.closed || this.closingSessionIds.has(sessionId)) {
+                continue;
+            }
+            if (session.unseenOutcomeId === null) continue;
+            if (principal === "mobile" && !this.isMobileOwnerEligibleSync(sessionId)) continue;
+            outcomes[sessionId] = session.unseenOutcomeId;
+        }
+        return outcomes;
     }
 
     // --- Interactive session controls ---
@@ -2546,6 +2675,7 @@ export class SdkSessionManager {
         const session = this.liveSessions.get(sessionId);
         if (session) {
             this.cancelPendingRequests(session);
+            this.enterClosing(session);
         }
     }
 
@@ -2605,6 +2735,7 @@ export class SdkSessionManager {
             session.coalescer.flush();
             this.flushUnpersistedDeltas(session, new Date().toISOString());
             this.cancelPendingRequests(session);
+            this.enterClosing(session);
 
             let terminationError: string | null = null;
             if (session.handle.managesProcessTree) {

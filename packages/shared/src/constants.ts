@@ -136,6 +136,8 @@ export const MSG = {
     SDK_SESSION_TRANSCRIPT: "sdk-session:transcript",
     SDK_SESSION_PROMPT: "sdk-session:prompt",
     SDK_SESSION_INTERRUPT: "sdk-session:interrupt",
+    /** The client is showing the session: mark its unseen outcome seen. */
+    SDK_SESSION_VISIT: "sdk-session:visit",
     SDK_SESSION_RESPOND_REQUEST: "sdk-session:respond-request",
     SDK_SESSION_SET_CONFIG: "sdk-session:set-config",
     SDK_SESSION_ITEM_DETAIL: "sdk-session:item-detail",

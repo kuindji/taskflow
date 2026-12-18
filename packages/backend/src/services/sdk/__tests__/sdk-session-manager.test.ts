@@ -519,6 +519,327 @@ describe("SdkSessionManager", () => {
         }
     });
 
+    describe("SDK status and unseen outcome", () => {
+        const at = "2026-12-18T10:00:00.000Z";
+        type StatusPayload = { sessionId: string; status: string | null; outcome?: string | null };
+
+        function statusEvents(sessionId: string, events: WsEvent[] = broadcasts): StatusPayload[] {
+            return events
+                .filter((ev) => ev.type === MSG.SESSION_STATUS)
+                .map((ev) => ev.payload as StatusPayload)
+                .filter((p) => p.sessionId === sessionId);
+        }
+
+        function unicastStatus(clientId: string, sessionId: string): StatusPayload[] {
+            return statusEvents(
+                sessionId,
+                unicastEvents.filter((u) => u.clientId === clientId).map((u) => u.event),
+            );
+        }
+
+        function start(sessionId: string, opts: { requirePublish?: boolean } = {}) {
+            owners.set(sessionId, { taskId: "t-status" });
+            tray.registerSession(sessionId, "claude");
+            return manager.registerLiveSession({
+                sessionId,
+                agentType: "claude",
+                handle: new FakeHandle(),
+                requirePublish: opts.requirePublish,
+            });
+        }
+
+        function approval(sessionId: string, requestId: string): SdkPendingRequest {
+            return {
+                requestId,
+                sessionId,
+                turnId: "turn-1",
+                kind: "approval",
+                requestKind: "command",
+                title: "Approve",
+                createdAt: at,
+                options: ["allow_once", "deny"],
+            };
+        }
+
+        function runTurn(
+            reg: ReturnType<typeof start>,
+            turnId: string,
+            status: "completed" | "failed" | "interrupted" = "completed",
+        ) {
+            reg.onEvent({ type: "turn.started", turnId, startedAt: at });
+            reg.onEvent({ type: "turn.completed", turnId, status, finishedAt: at });
+        }
+
+        test("a finished turn is unseen attention; each turn gets its own outcome", () => {
+            const reg = start("s-o1");
+            runTurn(reg, "turn-1");
+            const first = statusEvents("s-o1").at(-1);
+            expect(first?.status).toBe("attention");
+            expect(typeof first?.outcome).toBe("string");
+            expect(manager.getUnseenOutcomeId("s-o1")).toBe(first?.outcome ?? null);
+            expect(tray.getSessionStatus("s-o1")).toBe("attention");
+
+            runTurn(reg, "turn-2");
+            const second = statusEvents("s-o1").at(-1);
+            expect(second?.status).toBe("attention");
+            expect(second?.outcome).not.toBe(first?.outcome);
+        });
+
+        test("a repeated error gets a new outcome even though the status stays attention", () => {
+            start("s-err2");
+            manager.reportSessionError("s-err2", "boom");
+            manager.reportSessionError("s-err2", "boom again");
+            const events = statusEvents("s-err2");
+            expect(events).toHaveLength(2);
+            expect(events.map((e) => e.status)).toEqual(["attention", "attention"]);
+            expect(events[0]?.outcome).not.toBe(events[1]?.outcome);
+        });
+
+        test("a completion under a pending request publishes its outcome", () => {
+            const reg = start("s-under");
+            reg.onEvent({ type: "turn.started", turnId: "turn-1", startedAt: at });
+            reg.onEvent({ type: "request.opened", request: approval("s-under", "r1") });
+            expect(statusEvents("s-under").at(-1)).toEqual({
+                sessionId: "s-under",
+                status: "attention",
+                mode: "sdk",
+                outcome: null,
+            } as StatusPayload);
+            reg.onEvent({
+                type: "turn.completed",
+                turnId: "turn-1",
+                status: "completed",
+                finishedAt: at,
+            });
+            const afterCompletion = statusEvents("s-under").at(-1);
+            expect(afterCompletion?.status).toBe("attention");
+            expect(typeof afterCompletion?.outcome).toBe("string");
+
+            reg.onEvent({ type: "request.resolved", requestId: "r1", decision: "allow_once" });
+            expect(manager.getGlobalSessionStatus("s-under")).toBe("attention");
+            expect(manager.getUnseenOutcomeId("s-under")).toBe(afterCompletion?.outcome ?? null);
+        });
+
+        test("an interrupted turn leaves nothing unseen", () => {
+            const reg = start("s-int");
+            runTurn(reg, "turn-1", "interrupted");
+            expect(statusEvents("s-int").at(-1)).toMatchObject({ status: null, outcome: null });
+            expect(manager.getGlobalSessionStatus("s-int")).toBeNull();
+            expect(tray.getSessionStatus("s-int")).toBe("idle");
+        });
+
+        test("deltas during a turn do not repeat the working broadcast", () => {
+            const reg = start("s-delta");
+            reg.onEvent({ type: "turn.started", turnId: "turn-1", startedAt: at });
+            for (const delta of ["a", "b"]) {
+                reg.onEvent({
+                    type: "item.delta",
+                    turnId: "turn-1",
+                    itemId: "msg-1",
+                    field: "text",
+                    delta,
+                });
+            }
+            reg.onEvent({ type: "session.config", config: { model: "m" } });
+            expect(statusEvents("s-delta").map((e) => e.status)).toEqual(["working"]);
+        });
+
+        test("a resumed session starts with nothing unseen", async () => {
+            const line = (event: unknown) => JSON.stringify({ v: 1, timestamp: at, event });
+            owners.set("s-resumed", { taskId: "t-status" });
+            const reg = manager.registerLiveSession({
+                sessionId: "s-resumed",
+                agentType: "claude",
+                handle: new FakeHandle(),
+                initialRecords: [
+                    line({ type: "turn.started", turnId: "turn-old", startedAt: at }),
+                    line({
+                        type: "turn.completed",
+                        turnId: "turn-old",
+                        status: "completed",
+                        finishedAt: at,
+                    }),
+                ],
+            });
+            expect(reg.generation).toBeTruthy();
+            expect(manager.getGlobalSessionStatus("s-resumed")).toBeNull();
+            expect(manager.getGlobalSessionStatuses()).not.toHaveProperty("s-resumed");
+            expect(manager.getUnseenOutcomes()).not.toHaveProperty("s-resumed");
+            manager.publishCurrentStatus("s-resumed", "all");
+            expect(statusEvents("s-resumed").at(-1)).toMatchObject({
+                status: null,
+                outcome: null,
+            });
+        });
+
+        test("closing clears pending input and later events stay quiet", () => {
+            const reg = start("s-close");
+            reg.onEvent({ type: "turn.started", turnId: "turn-1", startedAt: at });
+            reg.onEvent({ type: "request.opened", request: approval("s-close", "r1") });
+            manager.markClosing("s-close");
+            expect(statusEvents("s-close").at(-1)).toMatchObject({ status: null, outcome: null });
+            expect(tray.getSessionStatus("s-close")).toBe("idle");
+            const count = statusEvents("s-close").length;
+            reg.onEvent({
+                type: "turn.completed",
+                turnId: "turn-1",
+                status: "completed",
+                finishedAt: at,
+            });
+            manager.publishCurrentStatus("s-close", "all");
+            expect(statusEvents("s-close")).toHaveLength(count);
+            manager.clearClosing("s-close");
+        });
+
+        test("a failed teardown still clears the status and stays quiet", async () => {
+            owners.set("s-drain", { taskId: "t-status" });
+            tray.registerSession("s-drain", "claude");
+            const handle = new FakeHandle();
+            let failures = 1;
+            handle.close = async () => {
+                if (failures-- > 0) throw new Error("close failed");
+            };
+            const reg = manager.registerLiveSession({
+                sessionId: "s-drain",
+                agentType: "claude",
+                handle,
+            });
+            reg.onEvent({ type: "turn.started", turnId: "turn-1", startedAt: at });
+            reg.onEvent({ type: "request.opened", request: approval("s-drain", "r1") });
+            await expectRejects(manager.stopSession("s-drain"));
+            expect(statusEvents("s-drain").at(-1)).toMatchObject({ status: null, outcome: null });
+            const count = statusEvents("s-drain").length;
+            reg.onEvent({
+                type: "turn.completed",
+                turnId: "turn-1",
+                status: "completed",
+                finishedAt: at,
+            });
+            expect(statusEvents("s-drain")).toHaveLength(count);
+        });
+
+        test("closing an unpublished session broadcasts nothing", () => {
+            start("s-unpub-close", { requirePublish: true });
+            manager.markClosing("s-unpub-close");
+            expect(statusEvents("s-unpub-close")).toHaveLength(0);
+            manager.clearClosing("s-unpub-close");
+        });
+
+        test("a visit to the current outcome clears it for everyone", async () => {
+            const reg = start("s-visit");
+            runTurn(reg, "turn-1");
+            const outcome = manager.getUnseenOutcomeId("s-visit");
+            if (!outcome) throw new Error("expected an outcome");
+            await manager.visit("s-visit", outcome, { clientId: "c1" });
+            expect(statusEvents("s-visit").at(-1)).toMatchObject({ status: null, outcome: null });
+            expect(unicastStatus("c1", "s-visit").at(-1)).toMatchObject({
+                status: null,
+                outcome: null,
+            });
+            expect(tray.getSessionStatus("s-visit")).toBe("idle");
+            expect(manager.getGlobalSessionStatuses()).not.toHaveProperty("s-visit");
+        });
+
+        test("a stale visit changes nothing and sends the visitor a fresh snapshot", async () => {
+            const reg = start("s-stale");
+            runTurn(reg, "turn-1");
+            const old = manager.getUnseenOutcomeId("s-stale");
+            runTurn(reg, "turn-2");
+            const current = manager.getUnseenOutcomeId("s-stale");
+            if (!old) throw new Error("expected an outcome");
+            const before = statusEvents("s-stale").length;
+            await manager.visit("s-stale", old, { clientId: "c1" });
+            expect(statusEvents("s-stale")).toHaveLength(before);
+            expect(unicastStatus("c1", "s-stale").at(-1)).toMatchObject({
+                status: "attention",
+                outcome: current,
+            });
+        });
+
+        test("an outcome from an earlier generation never matches the resumed one", async () => {
+            const first = start("s-gen");
+            runTurn(first, "turn-1");
+            const old = manager.getUnseenOutcomeId("s-gen");
+            await manager.stopSession("s-gen");
+            const second = start("s-gen");
+            runTurn(second, "turn-2");
+            const current = manager.getUnseenOutcomeId("s-gen");
+            if (!old) throw new Error("expected an outcome");
+            await manager.visit("s-gen", old, { clientId: "c1" });
+            expect(manager.getUnseenOutcomeId("s-gen")).toBe(current);
+        });
+
+        test("a session replaced while a mobile visit awaits eligibility rejects the visit", async () => {
+            let release = () => {};
+            const held = new Promise<boolean>((resolve) => {
+                release = () => resolve(true);
+            });
+            const mobileManager = new SdkSessionManager({
+                taskStore: store,
+                trayStateTracker: tray,
+                broadcast: (event) => broadcasts.push(event),
+                sendToClient: () => true,
+                sessionQueue: queue,
+                getLiveOrStartingOwner: (id) => owners.get(id) ?? null,
+                isMobileSessionActive: (id) => activeMobileSessions.has(id),
+                isSessionMobileEligible: () => held,
+            });
+            owners.set("s-await", { taskId: "t-status" });
+            const reg = mobileManager.registerLiveSession({
+                sessionId: "s-await",
+                agentType: "claude",
+                handle: new FakeHandle(),
+            });
+            runTurn(reg, "turn-1");
+            const outcome = mobileManager.getUnseenOutcomeId("s-await");
+            if (!outcome) throw new Error("expected an outcome");
+            const visit = mobileManager.visit("s-await", outcome, {
+                clientId: "m1",
+                principal: "mobile",
+                mobileSessionId: "mob-1",
+            });
+            await mobileManager.stopSession("s-await");
+            mobileManager.registerLiveSession({
+                sessionId: "s-await",
+                agentType: "claude",
+                handle: new FakeHandle(),
+            });
+            release();
+            await expectRejects(visit);
+            await mobileManager.stopAllSessions();
+        });
+
+        test("visiting under a pending request acknowledges the completion and keeps input", async () => {
+            const reg = start("s-vin");
+            reg.onEvent({ type: "turn.started", turnId: "turn-1", startedAt: at });
+            reg.onEvent({ type: "request.opened", request: approval("s-vin", "r1") });
+            reg.onEvent({
+                type: "turn.completed",
+                turnId: "turn-1",
+                status: "completed",
+                finishedAt: at,
+            });
+            const outcome = manager.getUnseenOutcomeId("s-vin");
+            if (!outcome) throw new Error("expected an outcome");
+            await manager.visit("s-vin", outcome, { clientId: "c1" });
+            expect(statusEvents("s-vin").at(-1)).toMatchObject({
+                status: "attention",
+                outcome: null,
+            });
+            reg.onEvent({ type: "request.resolved", requestId: "r1", decision: "allow_once" });
+            expect(statusEvents("s-vin").at(-1)).toMatchObject({ status: null, outcome: null });
+        });
+
+        test("a visit to an unknown or closing session throws", async () => {
+            await expectRejects(manager.visit("s-missing", "x", { clientId: "c1" }));
+            const reg = start("s-closing-visit");
+            runTurn(reg, "turn-1");
+            manager.markClosing("s-closing-visit");
+            await expectRejects(manager.visit("s-closing-visit", "x", { clientId: "c1" }));
+            manager.clearClosing("s-closing-visit");
+        });
+    });
+
     describe("pending request kinds", () => {
         const openedAt = "2026-12-16T10:00:01.000Z";
         function approvalRequest(

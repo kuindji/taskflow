@@ -229,10 +229,16 @@ export interface SessionInputPayload {
 
 export interface SessionStatusEvent {
     sessionId: string;
-    status: SessionStatus;
+    /** `null` means the session has no status now (SDK only): drop the entry. */
+    status: SessionStatus | null;
     mode?: SessionMode;
     /** Set when the backend derived the status from terminal output rather than an agent hook. */
     source?: "activity";
+    /**
+     * SDK only: the id of the session's unseen outcome (a finished turn or an error nobody
+     * has viewed), or `null` when none is unseen. Absent from backends that predate visits.
+     */
+    outcome?: string | null;
 }
 
 export interface SessionExitedEvent {

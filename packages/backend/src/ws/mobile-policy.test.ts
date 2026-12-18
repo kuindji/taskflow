@@ -27,6 +27,18 @@ describe("mobile WS allowlist", () => {
         }
     });
 
+    test("SDK visits are session-scoped: they need a sessionId the phone may see", async () => {
+        await expectRejects(guard(MSG.SDK_SESSION_VISIT, { outcome: "o1" }, ctx));
+        const eligible = createMobileWsGuard({
+            taskStore: {} as TaskStore,
+            isMobileEnabled: () => true,
+            isMobileSessionActive: () => true,
+            isSessionMobileEligible: async () => true,
+        });
+        await eligible(MSG.SDK_SESSION_VISIT, { sessionId: "s1", outcome: "o1" }, ctx);
+        await expectRejects(guard(MSG.SDK_SESSION_VISIT, { sessionId: "s1", outcome: "o1" }, ctx));
+    });
+
     test("themes and git status are allowed", async () => {
         await guard(MSG.THEMES_LIST, {}, ctx);
         await guard(MSG.GIT_STATUS, {}, ctx);

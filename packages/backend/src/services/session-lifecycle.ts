@@ -1992,14 +1992,7 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
                             }
 
                             await broadcastOwner(spawnOwner);
-                            broadcast({
-                                type: MSG.SESSION_STATUS,
-                                payload: {
-                                    sessionId,
-                                    status: manager.getGlobalSessionStatus(sessionId),
-                                    mode: "sdk",
-                                },
-                            });
+                            manager.publishCurrentStatus(sessionId, "all");
                             return { ok: true };
                         },
                     );
@@ -3235,7 +3228,11 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
     /** Runs on the session's queue: no output, history read, exit or discovery interleaves. */
     async function moveQueued(sessionId: string, destination: SessionOwner): Promise<SessionOwner> {
         const source = currentOwnerOf(sessionId);
-        const isLive = ptyManager.has(sessionId) || Boolean(sdkSessionManager?.isLive(sessionId));
+        const isLive =
+            ptyManager.has(sessionId) ||
+            Boolean(
+                sdkSessionManager?.isLive(sessionId) && !sdkSessionManager.isClosing(sessionId),
+            );
         if (!source || !isLive) throw new Error("Session is not running");
         const sourceKey = ownerKey(source);
         const destKey = ownerKey(destination);
@@ -3325,9 +3322,10 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
             const source = await move;
             await broadcastOwner(source);
             await broadcastOwner(destination);
-            // A move out of master makes a CLI session visible to mobile, which missed its
+            // A move out of master makes a session visible to mobile, which missed its
             // earlier transitions.
             broadcastCurrentCliStatus(sessionId);
+            sdkSessionManager?.publishCurrentStatus(sessionId, "all");
         } finally {
             movesInFlight.delete(move);
         }

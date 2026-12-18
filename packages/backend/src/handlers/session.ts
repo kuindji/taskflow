@@ -2,6 +2,7 @@ import { isSessionMode, MSG } from "@taskflow/shared";
 import type {
     SdkSessionHistoryPagePayload,
     SdkSessionInterruptPayload,
+    SdkSessionVisitPayload,
     SdkSessionItemDetailPayload,
     SdkSessionPromptPayload,
     SdkSessionRespondRequestPayload,
@@ -271,6 +272,12 @@ export function registerSessionHandlers(deps: SessionHandlerDeps): void {
         return { success: true };
     });
 
+    router.register(MSG.SDK_SESSION_VISIT, async (payload, ctx) => {
+        const { sessionId, outcome } = payload as SdkSessionVisitPayload;
+        if (typeof outcome !== "string") throw new Error("outcome is required");
+        return requireSdkManager().visit(sessionId, outcome, ctx);
+    });
+
     router.register(MSG.SDK_SESSION_RESPOND_REQUEST, async (payload, ctx) => {
         const { sessionId, requestId, decision, feedback, answers } =
             payload as SdkSessionRespondRequestPayload;
@@ -309,6 +316,7 @@ export function registerSessionHandlers(deps: SessionHandlerDeps): void {
             counts: sdkManager.getPendingRequestCounts(principal),
             statuses,
             kinds: sdkManager.getPendingRequestKinds(principal),
+            outcomes: sdkManager.getUnseenOutcomes(principal),
         };
     });
 }

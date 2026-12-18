@@ -343,6 +343,12 @@ export interface SdkSessionInterruptPayload {
     force?: boolean;
 }
 
+/** Marks an SDK session's unseen outcome seen: the user is looking at the session. */
+export interface SdkSessionVisitPayload {
+    sessionId: string;
+    outcome: string;
+}
+
 export interface SdkSessionRespondRequestPayload {
     sessionId: string;
     requestId: string;
@@ -392,4 +398,6 @@ export interface SdkPendingRequestsListResponse {
     counts: Record<string, number>;
     statuses?: Record<string, SessionStatus>;
     kinds?: Record<string, SdkPendingAttentionKind>;
+    /** SDK sessions with an unseen outcome, by id (see `SessionStatusEvent.outcome`). */
+    outcomes?: Record<string, string>;
 }

@@ -2241,6 +2241,15 @@ describe("SDK session handlers, lifecycle, worktree states, and teardown", () =>
         expect(statusesForSession.length).toBeGreaterThan(0);
         expect(statusesForSession[statusesForSession.length - 1]).toBe("attention");
         expect(statusesForSession).not.toContain("initializing");
+        const lastStartupStatus = startupStatusEvents
+            .filter(
+                (ev) =>
+                    ev.type === MSG.SESSION_STATUS &&
+                    (ev.payload as { sessionId?: string }).sessionId === startupRes.sessionId,
+            )
+            .at(-1)?.payload as { outcome?: string | null } | undefined;
+        expect(lastStartupStatus && "outcome" in lastStartupStatus).toBe(true);
+        expect(tray.getSessionStatus(startupRes.sessionId)).toBe("attention");
         await startupManager.stopAllSessions();
 
         // 11) Cancelling startup of a managesProcessTree driver awaits its startup tree-stop
