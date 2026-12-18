@@ -21,7 +21,7 @@ import { TailscaleServeService } from "./services/tailscale-serve";
 import { registerMobileHandlers } from "./handlers/mobile";
 import { TaskStore } from "./services/task-store";
 import { createMediaStore } from "./services/media/media-store";
-import { createMediaAccess } from "./services/media/media-access";
+import { createMediaAccess, mediaSessionHooks } from "./services/media/media-access";
 import { createPayloadSigner } from "./services/media/payload-signer";
 import { PtyManager } from "./services/pty-manager";
 import { GitService } from "./services/git-service";
@@ -392,12 +392,12 @@ async function main() {
             now: () => Date.now(),
             // config.baseDir is the config dir; the data dir moves independently of it.
             forbiddenRoots: [config.baseDir, config.dataDir, mediaStore.root, "/dev", "/proc"],
-            sessionContext: (sessionId) => sessionLifecycle.getMediaSessionContext(sessionId),
-            // The async eligibility lookup first, then pairing and Mobile Access with no await after.
-            mobileAllowed: async (mobileSessionId, sessionId) =>
-                (await sessionLifecycle.isSessionMobileEligible(sessionId)) &&
-                mobileAuth.isSessionActive(mobileSessionId) &&
-                isMobileEnabled(),
+            ...mediaSessionHooks({
+                lifecycle: sessionLifecycle,
+                isMobileSessionActive: (mobileSessionId) =>
+                    mobileAuth.isSessionActive(mobileSessionId),
+                isMobileEnabled,
+            }),
             // Section 3 fills the tool-image index, Section 4 the attachment index.
             toolOutputImage: async () => null,
             attachment: async () => null,

@@ -178,21 +178,19 @@ async function mediaResponse(
     fileName: string,
     finish: () => Promise<void>,
 ): Promise<Response> {
-    const { media, mimeType } = resolved;
+    const { media } = resolved;
     const method = req.method === "HEAD" ? "HEAD" : "GET";
     const headers = mediaHeaders(resolved, fileName);
 
-    // Audio and video carry no validator: their URLs must expire with the claim.
-    if (!AUDIO_VIDEO_MIME_TYPE_PATTERN.test(mimeType)) {
-        headers["Last-Modified"] = new Date(media.mtimeMs).toUTCString();
-        headers.ETag = weakFileEtag(media.size, media.mtimeMs);
-        if (matchesIfNoneMatch(req.headers.get("if-none-match"), headers.ETag)) {
-            await finish();
-            return new Response(null, {
-                status: 304,
-                headers: { ...headers, Vary: "Accept-Encoding" },
-            });
-        }
+    // Every type carries the validator; audio, video and mobile claims stay `no-store`.
+    headers["Last-Modified"] = new Date(media.mtimeMs).toUTCString();
+    headers.ETag = weakFileEtag(media.size, media.mtimeMs);
+    if (matchesIfNoneMatch(req.headers.get("if-none-match"), headers.ETag)) {
+        await finish();
+        return new Response(null, {
+            status: 304,
+            headers: { ...headers, Vary: "Accept-Encoding" },
+        });
     }
 
     let status = 200;
@@ -248,8 +246,11 @@ function registerMediaRoutes({ apiRouter, mediaAccess }: MediaRouteDeps): void {
         const finish = async (): Promise<void> => {
             if (finished) return;
             finished = true;
-            activeStreams -= 1;
-            await resolved?.media.close();
+            try {
+                await resolved?.media.close();
+            } finally {
+                activeStreams -= 1;
+            }
         };
         try {
             resolved = await mediaAccess.resolve(match.token, match.name);

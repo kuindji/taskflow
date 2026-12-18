@@ -5,7 +5,11 @@ import { tmpdir } from "os";
 import { join } from "path";
 import { ApiRouter, type ApiRequestContext } from "../../src/api/router";
 import { registerMediaRoutes } from "../../src/api/routes/media-routes";
-import { createMediaAccess, type MediaAccess } from "../../src/services/media/media-access";
+import {
+    createMediaAccess,
+    type MediaAccess,
+    type ResolvedMedia,
+} from "../../src/services/media/media-access";
 import { createMediaStore } from "../../src/services/media/media-store";
 import { createPayloadSigner } from "../../src/services/media/payload-signer";
 
@@ -13,6 +17,7 @@ const BASE = "http://127.0.0.1";
 const SID = "session-1";
 const MSID = "pairing-1";
 const MEDIA_CTX: ApiRequestContext = { principal: "media-token" };
+const MAX_STREAMS = 32;
 
 function openFdCount(): number {
     return readdirSync("/dev/fd").length;
@@ -43,7 +48,8 @@ describe("media routes", () => {
             now: () => Date.now(),
             forbiddenRoots: [dataDir],
             sessionContext: async (sessionId) => (sessionId === SID ? { cwd: work } : null),
-            mobileAllowed: async (mobileSessionId) => mobileSessionId === MSID,
+            mobileEligible: async (sessionId) => sessionId === SID,
+            mobilePairingActive: (mobileSessionId) => mobileSessionId === MSID,
             toolOutputImage: async () => null,
             attachment: async () => null,
         });
@@ -164,14 +170,69 @@ describe("media routes", () => {
         await response.arrayBuffer();
     });
 
-    test("video is never cached and carries no validator", async () => {
+    test("video is never cached but carries a validator", async () => {
         const { url } = await mint("clip.mp4", patternBytes(1000));
         const response = await send(url);
         expect(response.headers.get("content-type")).toBe("video/mp4");
         expect(response.headers.get("cache-control")).toBe("private, no-store");
-        expect(response.headers.get("etag")).toBeNull();
+        expect(response.headers.get("etag")).not.toBeNull();
         expect(response.headers.get("accept-ranges")).toBe("bytes");
         await response.arrayBuffer();
+    });
+
+    test("a conditional GET on an unchanged video answers 304 and closes the fd", async () => {
+        const { url } = await mint("same.mp4", patternBytes(1000));
+        const first = await send(url, { method: "HEAD" });
+        const etag = first.headers.get("etag");
+        expect(etag).not.toBeNull();
+        const response = await send(url, { headers: { "If-None-Match": etag ?? "" } });
+        expect(response.status).toBe(304);
+        expect(response.headers.get("cache-control")).toBe("private, no-store");
+        expect((await response.arrayBuffer()).byteLength).toBe(0);
+        expect(openFdCount()).toBe(fdsBefore);
+    });
+
+    test("a stream slot is held until its fd close settles", async () => {
+        const gate = Promise.withResolvers<undefined>();
+        let closes = 0;
+        const allPending = Promise.withResolvers<undefined>();
+        const media = (): ResolvedMedia => ({
+            media: {
+                fd: -1,
+                size: 0,
+                mtimeMs: 0,
+                dev: 0,
+                ino: 0,
+                close: async () => {
+                    closes += 1;
+                    if (closes > MAX_STREAMS) return;
+                    if (closes === MAX_STREAMS) allPending.resolve(undefined);
+                    await gate.promise;
+                },
+            },
+            mimeType: "image/png",
+            download: false,
+            cache: "desktop",
+            expiresAt: Date.now() + 60_000,
+        });
+        const slow = new ApiRouter();
+        registerMediaRoutes({
+            apiRouter: slow,
+            mediaAccess: {
+                mint: async () => {
+                    throw new Error("unused");
+                },
+                resolve: async () => media(),
+            },
+        });
+        const request = () => slow.handle(new Request(`${BASE}/api/media/a.b/a.png`), MEDIA_CTX);
+        const pending = Array.from({ length: MAX_STREAMS }, request);
+        await allPending.promise;
+        const extra = await request();
+        expect(extra?.status).toBe(503);
+        gate.resolve(undefined);
+        for (const response of await Promise.all(pending)) expect(response?.status).toBe(200);
+        expect((await request())?.status).toBe(200);
     });
 
     test("a mobile-bound URL is never cached", async () => {

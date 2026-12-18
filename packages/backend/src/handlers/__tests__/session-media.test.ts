@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { mkdir, rm, writeFile } from "fs/promises";
 import { join } from "path";
 import {
@@ -15,7 +15,11 @@ import type { TaskStore } from "../../services/task-store";
 import type { createSessionLifecycle } from "../../services/session-lifecycle";
 import type { SdkSessionManager } from "../../services/sdk/sdk-session-manager";
 import type { PtyManager } from "../../services/pty-manager";
-import { createMediaAccess } from "../../services/media/media-access";
+import {
+    createMediaAccess,
+    mediaSessionHooks,
+    type MediaAccess,
+} from "../../services/media/media-access";
 import { createMediaStore } from "../../services/media/media-store";
 import { createPayloadSigner } from "../../services/media/payload-signer";
 import type { ClientContext } from "../../ws/router";
@@ -46,6 +50,7 @@ describe("MEDIA_URL_CREATE", () => {
     let mobileEnabled: boolean;
     let task: Task;
     let imagePath: string;
+    let mediaAccess: MediaAccess;
 
     beforeEach(async () => {
         const h = await createSdkSessionHarness("taskflow-session-media-");
@@ -53,16 +58,17 @@ describe("MEDIA_URL_CREATE", () => {
         mobileEnabled = true;
         const mediaStore = createMediaStore(join(tempDir, "data"), "test");
         await mediaStore.init();
-        const mediaAccess = createMediaAccess({
+        mediaAccess = createMediaAccess({
             signer: createPayloadSigner("session-media-test-key"),
             store: mediaStore,
             now: () => Date.now(),
             forbiddenRoots: [join(tempDir, "data")],
-            sessionContext: (sessionId) => lifecycle.getMediaSessionContext(sessionId),
-            mobileAllowed: async (mobileSessionId, sessionId) =>
-                (await lifecycle.isSessionMobileEligible(sessionId)) &&
-                h.activeMobileSessions.has(mobileSessionId) &&
-                mobileEnabled,
+            ...mediaSessionHooks({
+                lifecycle,
+                isMobileSessionActive: (mobileSessionId) =>
+                    h.activeMobileSessions.has(mobileSessionId),
+                isMobileEnabled: () => mobileEnabled,
+            }),
             toolOutputImage: async () => null,
             attachment: async () => null,
         });
@@ -98,6 +104,26 @@ describe("MEDIA_URL_CREATE", () => {
         return router.handle(MSG.MEDIA_URL_CREATE, payload, ctx) as Promise<MediaUrlCreateResponse>;
     }
 
+    /** Redeems a minted URL the way the route would; true when an fd came back (closed here). */
+    async function redeems(url: string): Promise<boolean> {
+        const [token, name] = url.split("/").slice(3);
+        const resolved = await mediaAccess.resolve(token, decodeURIComponent(name));
+        await resolved?.media.close();
+        return resolved !== null;
+    }
+
+    function savedRef(id: string, cwd?: string): SessionRef {
+        return {
+            id,
+            type: "claude",
+            label: "Saved",
+            createdAt: new Date().toISOString(),
+            mode: "sdk",
+            state: "interrupted",
+            ...(cwd ? { cwd } : {}),
+        };
+    }
+
     test("local mints for an image file in the temp dir", async () => {
         const sessionId = await liveSdkSession();
         const result = await mint({ sessionId, resource: { kind: "file", path: imagePath } });
@@ -115,19 +141,11 @@ describe("MEDIA_URL_CREATE", () => {
         expect(result.url).toEndWith("/rel.png");
     });
 
-    test("a saved (not live) session mints against its SessionRef cwd; moved to master it does not", async () => {
+    test("a saved session mints against its SessionRef cwd; moved to master only local claims hold", async () => {
         const cwd = join(tempDir, "saved-cwd");
         await mkdir(cwd);
         await writeFile(join(cwd, "saved.png"), png(2, 2));
-        const ref: SessionRef = {
-            id: "saved-1",
-            type: "claude",
-            label: "Saved",
-            createdAt: new Date().toISOString(),
-            mode: "sdk",
-            state: "interrupted",
-            cwd,
-        };
+        const ref = savedRef("saved-1", cwd);
         await store.updateTask(task.id, { sessions: [ref] });
         const result = await mint({
             sessionId: "saved-1",
@@ -135,18 +153,57 @@ describe("MEDIA_URL_CREATE", () => {
         });
         expect(result.url).toEndWith("/saved.png");
 
+        const file = { kind: "file", path: imagePath };
+        const mobileUrl = (await mint({ sessionId: "saved-1", resource: file }, MOBILE)).url;
         await store.updateTask(task.id, { sessions: [] });
         await store.addMasterSession(ref);
+        // Moved to master: local still reads it (no workspace fallback), mobile does not.
+        expect((await mint({ sessionId: "saved-1", resource: file })).url).toEndWith("/shot.png");
+        expect(await redeems(result.url)).toBe(true);
+        expect(await redeems(mobileUrl)).toBe(false);
         await expectRejects(
-            mint({ sessionId: "saved-1", resource: { kind: "file", path: imagePath } }),
+            mint({ sessionId: "saved-1", resource: file }, MOBILE),
             "Media not-found",
         );
     });
 
-    test("a master session and a closing session cannot mint", async () => {
+    test("a saved session being closed is refused while its teardown is paused", async () => {
+        await store.updateTask(task.id, { sessions: [savedRef("saved-c")] });
+        const file = { kind: "file", path: imagePath };
+        const before = await mint({ sessionId: "saved-c", resource: file });
+        expect(await redeems(before.url)).toBe(true);
+
+        const reached = Promise.withResolvers<undefined>();
+        const gate = Promise.withResolvers<undefined>();
+        const stop = sdkManager.stopSession.bind(sdkManager);
+        const spy = spyOn(sdkManager, "stopSession").mockImplementation(async (id) => {
+            reached.resolve(undefined);
+            await gate.promise;
+            await stop(id);
+        });
+        try {
+            const closing = lifecycle.closeClientSession("saved-c");
+            await reached.promise;
+            expect(sdkManager.isClosing("saved-c")).toBe(true);
+            await expectRejects(mint({ sessionId: "saved-c", resource: file }), "Media not-found");
+            expect(await redeems(before.url)).toBe(false);
+            gate.resolve(undefined);
+            await closing;
+        } finally {
+            gate.resolve(undefined);
+            spy.mockRestore();
+        }
+    });
+
+    test("a live master session mints locally but not from mobile; a closing session cannot mint", async () => {
         const masterId = await createSession({ master: true, type: "claude", mode: "sdk" });
+        const minted = await mint({
+            sessionId: masterId,
+            resource: { kind: "file", path: imagePath },
+        });
+        expect(await redeems(minted.url)).toBe(true);
         await expectRejects(
-            mint({ sessionId: masterId, resource: { kind: "file", path: imagePath } }),
+            mint({ sessionId: masterId, resource: { kind: "file", path: imagePath } }, MOBILE),
             "Media not-found",
         );
         const sessionId = await liveSdkSession();

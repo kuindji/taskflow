@@ -32,7 +32,7 @@ import type {
     SdkSessionDriver,
 } from "../services/sdk/types";
 import { MobileAuthService } from "../services/mobile-auth";
-import { createMediaAccess } from "../services/media/media-access";
+import { createMediaAccess, mediaSessionHooks } from "../services/media/media-access";
 import { createMediaStore } from "../services/media/media-store";
 import { createPayloadSigner } from "../services/media/payload-signer";
 import {
@@ -369,11 +369,11 @@ async function createHarness(opts?: {
         store: mediaStore,
         now: () => currentNow,
         forbiddenRoots: [join(tempDir, "data")],
-        sessionContext: (id) => lifecycle.getMediaSessionContext(id),
-        mobileAllowed: async (mobileSessionId, sessionId) =>
-            (await lifecycle.isSessionMobileEligible(sessionId)) &&
-            mobileAuth.isSessionActive(mobileSessionId) &&
-            isMobileEnabled(),
+        ...mediaSessionHooks({
+            lifecycle,
+            isMobileSessionActive: (mobileSessionId) => mobileAuth.isSessionActive(mobileSessionId),
+            isMobileEnabled,
+        }),
         toolOutputImage: async () => null,
         attachment: async () => null,
     });

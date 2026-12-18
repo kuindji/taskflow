@@ -34,6 +34,9 @@ export class MediaError extends Error {
 
 export type MintPrincipal = { kind: "local" } | { kind: "mobile"; mobileSessionId: string };
 
+/** Who the session lookup answers for: `local` reads master sessions too, `mobile` never. */
+export type MediaAudience = MintPrincipal["kind"];
+
 export interface MediaAccessDeps {
     signer: PayloadSigner;
     store: MediaStore;
@@ -41,12 +44,18 @@ export interface MediaAccessDeps {
     forbiddenRoots: string[];
     /**
      * Live sessions (published or not) and saved transcripts alike; null when
-     * the session no longer exists or is not readable. Not `loadSdkTranscript`,
-     * which rejects live sessions.
+     * the session no longer exists or is not readable by `audience`. Its tail is
+     * a synchronous check of the session's current owner and closing state. Not
+     * `loadSdkTranscript`, which rejects live sessions.
      */
-    sessionContext(sessionId: string): Promise<{ cwd: string | null } | null>;
-    /** Mobile pairing still valid, Mobile Access on, session eligible. */
-    mobileAllowed(mobileSessionId: string, sessionId: string): Promise<boolean>;
+    sessionContext(
+        sessionId: string,
+        audience: MediaAudience,
+    ): Promise<{ cwd: string | null } | null>;
+    /** The async mobile eligibility lookup only; pairing and Mobile Access are `mobilePairingActive`. */
+    mobileEligible(sessionId: string): Promise<boolean>;
+    /** Synchronous: the pairing is active and Mobile Access is on. */
+    mobilePairingActive(mobileSessionId: string): boolean;
     /** The store file name in `tool/`. */
     toolOutputImage(
         sessionId: string,
@@ -92,10 +101,34 @@ type MediaClaims = {
     exp: number;
     dl?: true;
     name: string;
+    /** `mime` is decided at mint: the file's from the literal path, the store entry's sniffed. */
     src:
-        | { kind: "file"; path: string; dev: number; ino: number }
+        | { kind: "file"; path: string; dev: number; ino: number; mime: string }
         | { kind: "store"; area: StoreArea; file: string; mime: string };
 };
+
+type MediaSessionHooks = Pick<
+    MediaAccessDeps,
+    "sessionContext" | "mobileEligible" | "mobilePairingActive"
+>;
+
+/** The session hooks of `MediaAccessDeps`, wired the same way by the backend and its tests. */
+export function mediaSessionHooks(source: {
+    lifecycle: {
+        getMediaSessionContext: MediaAccessDeps["sessionContext"];
+        isSessionMobileEligible: MediaAccessDeps["mobileEligible"];
+    };
+    isMobileSessionActive(mobileSessionId: string): boolean;
+    isMobileEnabled(): boolean;
+}): MediaSessionHooks {
+    return {
+        sessionContext: (sessionId, audience) =>
+            source.lifecycle.getMediaSessionContext(sessionId, audience),
+        mobileEligible: (sessionId) => source.lifecycle.isSessionMobileEligible(sessionId),
+        mobilePairingActive: (mobileSessionId) =>
+            source.isMobileSessionActive(mobileSessionId) && source.isMobileEnabled(),
+    };
+}
 
 function isRecord(value: unknown): value is Record<string, unknown> {
     return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -103,6 +136,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 function isClaimsSource(value: unknown): value is MediaClaims["src"] {
     if (!isRecord(value)) return false;
+    if (typeof value.mime !== "string") return false;
     if (value.kind === "file") {
         return (
             typeof value.path === "string" &&
@@ -113,8 +147,7 @@ function isClaimsSource(value: unknown): value is MediaClaims["src"] {
     return (
         value.kind === "store" &&
         (value.area === "tool" || value.area === "att") &&
-        typeof value.file === "string" &&
-        typeof value.mime === "string"
+        typeof value.file === "string"
     );
 }
 
@@ -195,9 +228,26 @@ export function createMediaAccess(deps: MediaAccessDeps): MediaAccess {
     const windows = (deps.platform ?? process.platform) === "win32";
     const flavour = windows ? win32 : posix;
 
-    const sessionStillAllowed = async (sid: string, msid: string | undefined) => {
-        if ((await deps.sessionContext(sid)) === null) return false;
-        return msid === undefined || (await deps.mobileAllowed(msid, sid));
+    /**
+     * The mobile eligibility lookup first, then the session lookup (whose tail
+     * checks the current owner synchronously), then, with no await after it,
+     * the pairing and Mobile Access. `context` is null when the session is not
+     * readable; `allowed` is false when the mobile checks fail.
+     */
+    const sessionChecks = async (
+        sid: string,
+        msid: string | undefined,
+    ): Promise<{ context: { cwd: string | null } | null; allowed: boolean }> => {
+        const eligible = msid === undefined || (await deps.mobileEligible(sid));
+        const context = await deps.sessionContext(sid, msid === undefined ? "local" : "mobile");
+        const allowed = eligible && (msid === undefined || deps.mobilePairingActive(msid));
+        return { context, allowed };
+    };
+
+    /** Redemption: session and pairing checks, then expiry, all decided after the last await. */
+    const claimsStillValid = async (claims: MediaClaims): Promise<boolean> => {
+        const { context, allowed } = await sessionChecks(claims.sid, claims.msid);
+        return context !== null && allowed && claims.exp > deps.now();
     };
 
     /** The absolute path the client named, or a `MediaError`; touches no filesystem. */
@@ -250,14 +300,12 @@ export function createMediaAccess(deps: MediaAccessDeps): MediaAccess {
                 if (windows && isRefusedWindowsPath(raw)) throw new MediaError("forbidden");
             }
 
-            const context = await deps.sessionContext(sessionId);
+            const { context, allowed } = await sessionChecks(
+                sessionId,
+                principal.kind === "mobile" ? principal.mobileSessionId : undefined,
+            );
             if (context === null) throw new MediaError("not-found");
-            if (
-                principal.kind === "mobile" &&
-                !(await deps.mobileAllowed(principal.mobileSessionId, sessionId))
-            ) {
-                throw new MediaError("forbidden");
-            }
+            if (!allowed) throw new MediaError("forbidden");
 
             const expiresAt = deps.now() + MEDIA_LIMITS.urlTtlMs;
             let src: MediaClaims["src"];
@@ -267,19 +315,25 @@ export function createMediaAccess(deps: MediaAccessDeps): MediaAccess {
 
             if (resource.kind === "file") {
                 const requested = requestedFilePath(resource.path, context.cwd);
-                if (fileMediaMimeType(requested) === null) throw new MediaError("not-media");
+                // Eligibility and type come from the path the client named, not its target.
+                const requestedMime = fileMediaMimeType(requested);
+                if (requestedMime === null) throw new MediaError("not-media");
                 const canonical = await realpath(requested).catch(() => null);
                 if (canonical === null) throw new MediaError("not-found");
                 if (await isForbidden(canonical, deps.forbiddenRoots)) {
                     throw new MediaError("forbidden");
                 }
-                const canonicalMime = fileMediaMimeType(canonical);
-                if (canonicalMime === null) throw new MediaError("not-media");
-                mimeType = canonicalMime;
+                mimeType = requestedMime;
                 media = await openMediaFile(canonical, { canonical }, deps.forbiddenRoots);
                 if (media === null) throw new MediaError("not-found");
-                src = { kind: "file", path: canonical, dev: media.dev, ino: media.ino };
-                name = displayName(flavour.basename(canonical));
+                src = {
+                    kind: "file",
+                    path: canonical,
+                    dev: media.dev,
+                    ino: media.ino,
+                    mime: requestedMime,
+                };
+                name = displayName(flavour.basename(requested));
             } else {
                 const entry = await storeEntry(sessionId, resource);
                 if (!isSendableImageMime(entry.mimeType)) throw new MediaError("not-media");
@@ -324,15 +378,11 @@ export function createMediaAccess(deps: MediaAccessDeps): MediaAccess {
             if (claims === null) return null;
             if (claims.exp <= deps.now()) return null;
             if (claims.name !== fileName) return null;
-            if (!(await sessionStillAllowed(claims.sid, claims.msid))) return null;
+            if (!(await claimsStillValid(claims))) return null;
 
             const { src } = claims;
             let media: OpenedMedia | null;
-            let mimeType: string;
             if (src.kind === "file") {
-                const fileMime = fileMediaMimeType(src.path);
-                if (fileMime === null) return null;
-                mimeType = fileMime;
                 media = await openMediaFile(
                     src.path,
                     { dev: src.dev, ino: src.ino },
@@ -341,15 +391,14 @@ export function createMediaAccess(deps: MediaAccessDeps): MediaAccess {
             } else {
                 const path = storePathOrNull(claims.sid, src.area, src.file);
                 if (path === null) return null;
-                mimeType = src.mime;
                 media = await openMediaFile(path, { canonical: path }, []);
             }
             if (media === null) return null;
 
-            // The session or pairing may have changed while the file was opened.
+            // The session, pairing or clock may have moved while the file was opened.
             let stillAllowed = false;
             try {
-                stillAllowed = await sessionStillAllowed(claims.sid, claims.msid);
+                stillAllowed = await claimsStillValid(claims);
             } finally {
                 if (!stillAllowed) await media.close();
             }
@@ -357,7 +406,7 @@ export function createMediaAccess(deps: MediaAccessDeps): MediaAccess {
 
             return {
                 media,
-                mimeType,
+                mimeType: src.mime,
                 download: claims.dl === true,
                 cache: claims.msid === undefined ? "desktop" : "mobile",
                 expiresAt: claims.exp,

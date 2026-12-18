@@ -54,7 +54,7 @@ interface FakeState {
     paired: boolean;
     mobileEnabled: boolean;
     clock: number;
-    /** Pauses the Nth `sessionContext` / `mobileAllowed` call (1-based) until released. */
+    /** Pauses the Nth `sessionContext` / `mobileEligible` call (1-based) until released. */
     pauseSession?: { call: number; gate: Deferred; reached: Deferred };
     pauseMobile?: { call: number; gate: Deferred; reached: Deferred };
     sessionCalls: number;
@@ -101,7 +101,7 @@ describe("MediaAccess", () => {
             store,
             now: () => state.clock,
             forbiddenRoots: [dataDir],
-            async sessionContext(sessionId) {
+            async sessionContext(sessionId, audience) {
                 state.sessionCalls += 1;
                 const pause = state.pauseSession;
                 if (pause && pause.call === state.sessionCalls) {
@@ -111,11 +111,14 @@ describe("MediaAccess", () => {
                     await Promise.resolve();
                 }
                 const session = state.sessions.get(sessionId);
-                if (!session || session.owner === "master" || session.closing) return null;
+                if (!session || session.closing) return null;
+                if (audience === "mobile" && session.owner === "master") return null;
                 return { cwd: session.cwd };
             },
-            async mobileAllowed(mobileSessionId, sessionId) {
+            async mobileEligible(sessionId) {
                 state.mobileCalls += 1;
+                // Decided before the await: a change during the lookup goes unseen here.
+                const eligible = state.sessions.get(sessionId)?.owner === "task";
                 const pause = state.pauseMobile;
                 if (pause && pause.call === state.mobileCalls) {
                     pause.reached.resolve();
@@ -123,12 +126,10 @@ describe("MediaAccess", () => {
                 } else {
                     await Promise.resolve();
                 }
-                return (
-                    mobileSessionId === MSID &&
-                    state.paired &&
-                    state.mobileEnabled &&
-                    state.sessions.has(sessionId)
-                );
+                return eligible;
+            },
+            mobilePairingActive(mobileSessionId) {
+                return mobileSessionId === MSID && state.paired && state.mobileEnabled;
             },
             async toolOutputImage(sessionId, itemId, index) {
                 return state.toolImages.get(`${sessionId}/${itemId}/${index}`) ?? null;
@@ -445,7 +446,7 @@ describe("MediaAccess", () => {
         await resolved?.media.close();
     });
 
-    test("after a restart a saved session's URL resolves; moved to master it doesn't", async () => {
+    test("after a restart a saved session's URL resolves", async () => {
         const path = await writeWork("saved.png");
         const before = createMediaAccess(deps());
         const { token, name } = parts((await before.mint(local, SID, { kind: "file", path })).url);
@@ -454,8 +455,69 @@ describe("MediaAccess", () => {
         const resolved = await after.resolve(token, name);
         expect(resolved).not.toBeNull();
         await resolved?.media.close();
+    });
+
+    test("moved to master: a local claim stays valid, a mobile claim does not", async () => {
+        const path = await writeWork("both.png");
+        const access = createMediaAccess(deps());
+        const localUrl = parts((await access.mint(local, SID, { kind: "file", path })).url);
+        const mobileUrl = parts((await access.mint(mobile, SID, { kind: "file", path })).url);
         state.sessions.set(SID, { cwd: work, owner: "master", closing: false });
-        expect(await after.resolve(token, name)).toBeNull();
+        const resolved = await access.resolve(localUrl.token, localUrl.name);
+        expect(resolved).not.toBeNull();
+        await resolved?.media.close();
+        expect(await access.resolve(mobileUrl.token, mobileUrl.name)).toBeNull();
+    });
+
+    test("a local principal mints for a master session; a mobile one is refused", async () => {
+        state.sessions.set(SID, { cwd: null, owner: "master", closing: false });
+        const path = await writeWork("master.png");
+        const minted = await createMediaAccess(deps()).mint(local, SID, { kind: "file", path });
+        expect(minted.url).toEndWith("/master.png");
+        await expectMintError(
+            createMediaAccess(deps()).mint(mobile, SID, { kind: "file", path }),
+            "not-found",
+        );
+    });
+
+    test("a local claim expiring while the final session lookup is paused: null, fd closed", async () => {
+        const path = await writeWork("late.png");
+        const access = createMediaAccess(deps());
+        const { token, name } = parts((await access.mint(local, SID, { kind: "file", path })).url);
+        const callsSoFar = state.sessionCalls;
+        const gate = deferred();
+        const reached = deferred();
+        state.pauseSession = { call: callsSoFar + 2, gate, reached };
+        const pending = access.resolve(token, name);
+        await reached.promise;
+        state.clock = START + MEDIA_LIMITS.urlTtlMs;
+        gate.resolve();
+        expect(await pending).toBeNull();
+        expect(openFdCount()).toBe(fdsBefore);
+    });
+
+    posixOnly("a shot.png symlink to an extensionless PNG is served as image/png", async () => {
+        const blob = await writeWork("blob", png(5, 5));
+        const link = join(work, "shot.png");
+        await symlink(blob, link);
+        const access = createMediaAccess(deps());
+        const minted = await access.mint(local, SID, { kind: "file", path: link });
+        expect(minted.width).toBe(5);
+        const { token, name } = parts(minted.url);
+        expect(name).toBe("shot.png");
+        const resolved = await access.resolve(token, name);
+        expect(resolved?.mimeType).toBe("image/png");
+        await resolved?.media.close();
+    });
+
+    posixOnly("a .txt symlink to a PNG is not media", async () => {
+        const image = await writeWork("real.png");
+        const link = join(work, "notes.txt");
+        await symlink(image, link);
+        await expectMintError(
+            createMediaAccess(deps()).mint(local, SID, { kind: "file", path: link }),
+            "not-media",
+        );
     });
 
     describe("mobile claims", () => {
@@ -496,6 +558,34 @@ describe("MediaAccess", () => {
             state.paired = false;
             gate.resolve();
             expect(await pending).toBeNull();
+        });
+
+        test("moved to master while the final eligibility lookup is paused: null, fd closed", async () => {
+            const { token, name } = await mintMobile();
+            const callsSoFar = state.mobileCalls;
+            const gate = deferred();
+            const reached = deferred();
+            state.pauseMobile = { call: callsSoFar + 2, gate, reached };
+            const pending = createMediaAccess(deps()).resolve(token, name);
+            await reached.promise;
+            state.sessions.set(SID, { cwd: work, owner: "master", closing: false });
+            gate.resolve();
+            expect(await pending).toBeNull();
+            expect(openFdCount()).toBe(fdsBefore);
+        });
+
+        test("expiring while the final eligibility lookup is paused: null, fd closed", async () => {
+            const { token, name } = await mintMobile();
+            const callsSoFar = state.mobileCalls;
+            const gate = deferred();
+            const reached = deferred();
+            state.pauseMobile = { call: callsSoFar + 2, gate, reached };
+            const pending = createMediaAccess(deps()).resolve(token, name);
+            await reached.promise;
+            state.clock = START + MEDIA_LIMITS.urlTtlMs;
+            gate.resolve();
+            expect(await pending).toBeNull();
+            expect(openFdCount()).toBe(fdsBefore);
         });
 
         test("moved to master during the last lookup, pairing active: null", async () => {

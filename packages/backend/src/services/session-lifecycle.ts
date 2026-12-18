@@ -63,6 +63,7 @@ import { writeFileAtomic } from "./write-file-atomic";
 import { normalizeOwner, ownerIdOf, ownerKey, sameOwner } from "./session-owner";
 import { buildShellPath } from "./shell-path";
 import type { ClientContext } from "../ws/router";
+import type { MediaAudience } from "./media/media-access";
 import { SdkSessionLiveError, type SdkSessionManager } from "./sdk/sdk-session-manager";
 import type { SdkDriverHandle, SdkResumedProposedPlan, SdkTranscriptSource } from "./sdk/types";
 
@@ -2571,13 +2572,25 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
     }
 
     /**
+     * Whether `audience` may read media of a session with this owner: a local
+     * principal any owner not being removed (master included), mobile only a
+     * task or project owner (`isOwnerVisibleToMobileBroadcast`).
+     */
+    function isOwnerReadableForMedia(owner: SessionOwner, audience: MediaAudience): boolean {
+        if (audience === "mobile") return isOwnerVisibleToMobileBroadcast(owner);
+        return !isOwnerRemoving(ownerKey(owner));
+    }
+
+    /**
      * Media mint and redemption (`MediaAccessDeps.sessionContext`): live sessions,
-     * published or not, and saved transcripts alike, owned by a task or project
-     * that is not being removed. Null when the session is gone, closing, or owned
-     * by master. Not `loadSdkTranscript`, which refuses live sessions.
+     * published or not, and saved transcripts alike, whose owner `audience` may
+     * read (`isOwnerReadableForMedia`). Null when the session is gone, closing or
+     * not readable. Master sessions have no workspace fallback: their cwd is the
+     * SessionRef's, else null. Not `loadSdkTranscript`, which refuses live sessions.
      */
     async function getMediaSessionContext(
         sessionId: string,
+        audience: MediaAudience,
     ): Promise<{ cwd: string | null } | null> {
         if (!getLiveOrStartingOwner(sessionId)) {
             // Saved transcript: resolve and validate the persisted owner under
@@ -2585,25 +2598,34 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
             const saved = await sessionQueue.run(sessionId, async () => {
                 if (getLiveOrStartingOwner(sessionId)) return "live" as const;
                 const found = await findSession(sessionId);
-                if (!found || !isOwnerVisibleToMobileBroadcast(found.owner)) return null;
+                if (!found || !isOwnerReadableForMedia(found.owner, audience)) return null;
                 const cwd = found.session.cwd ?? (await ownerWorkspaceDir(found.owner));
                 if (getLiveOrStartingOwner(sessionId)) return "live" as const;
-                return isOwnerVisibleToMobileBroadcast(found.owner) ? { cwd } : null;
+                // A close marks the session closing, then leaves the queue for teardown.
+                if (sdkSessionManager?.isClosing(sessionId)) return null;
+                return isOwnerReadableForMedia(found.owner, audience)
+                    ? { cwd, owner: found.owner }
+                    : null;
             });
-            if (saved !== "live") return saved;
+            if (saved === null) return null;
+            if (saved !== "live") {
+                // Synchronously after leaving the queue: still not closing, owner still readable.
+                if (sdkSessionManager?.isClosing(sessionId)) return null;
+                return isOwnerReadableForMedia(saved.owner, audience) ? { cwd: saved.cwd } : null;
+            }
         }
 
         const owner = getLiveOrStartingOwner(sessionId);
-        if (!owner || !isOwnerVisibleToMobileBroadcast(owner)) return null;
+        if (!owner || !isOwnerReadableForMedia(owner, audience)) return null;
         const found = await findSession(sessionId);
         const refCwd =
             found && ownerKey(found.owner) === ownerKey(owner) ? found.session.cwd : undefined;
         const cwd = refCwd ?? (await ownerWorkspaceDir(owner));
         // Synchronously after the last await (the SDK read path's pattern): the
-        // session's current owner, not master, not being removed, not closing.
+        // session's current owner, readable by `audience`, not being removed, not closing.
         const current = getLiveOrStartingOwner(sessionId);
         if (!current || ownerKey(current) !== ownerKey(owner)) return null;
-        if (!isOwnerVisibleToMobileBroadcast(current)) return null;
+        if (!isOwnerReadableForMedia(current, audience)) return null;
         if (sdkSessionManager?.isClosing(sessionId)) return null;
         return { cwd };
     }

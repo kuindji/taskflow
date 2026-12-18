@@ -760,7 +760,8 @@ describe("media route over the real server", () => {
             now: () => Date.now(),
             forbiddenRoots: [join(dir, "data")],
             sessionContext: async (sessionId) => (sessionId === SID ? { cwd: dir } : null),
-            mobileAllowed: async () => false,
+            mobileEligible: async () => false,
+            mobilePairingActive: () => false,
             toolOutputImage: async () => null,
             attachment: async () => null,
         });
