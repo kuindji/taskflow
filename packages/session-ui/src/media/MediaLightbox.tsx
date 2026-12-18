@@ -159,11 +159,13 @@ export function MediaLightbox({
             ? null
             : readyUrl;
     // A minted URL can expire while the viewer stays open (a paused video's next Range request):
-    // the first failure in a showing mints once more; a second one shows unavailable.
+    // the first failure of a video or audio in a showing mints once more; a second one shows
+    // unavailable. An image fetches its URL once, so its failure is the file's, not the URL's.
     const onError = (event?: SyntheticEvent<HTMLElement>) => {
         if (readyUrl === null) return;
         const key = currentKeyRef.current;
         if (
+            item.kind !== "image" &&
             resource &&
             key &&
             minted &&
