@@ -58,6 +58,8 @@ The mobile app shows the t3code and JetBrains Mono entries below, plus the licen
   - `packages/session-ui/src/media/composer-attachments.ts` (blurred-composer paste routing, adapted from `apps/web/src/components/chat/usePasteToFocusComposer.ts`)
   - `packages/session-ui/src/components/SdkTimeline.tsx` (the user-message image collage, from `apps/web/src/components/chat/TimelineUserMessageRow.tsx`)
   - `packages/backend/src/services/sdk/codex-driver.ts` (the image data-URL pattern, from `apps/server/src/orchestration-v2/Adapters/CodexAdapter.ts`)
+  - `packages/mobile/src/session/media/ChatImage.tsx` (adapted from `apps/mobile/src/features/threads/ThreadMarkdownImage.tsx`)
+  - `packages/mobile/src/session/media/ChatVideo.tsx` (adapted from `apps/mobile/src/components/MediaVideoPlayer.tsx`)
 
 ```text
 MIT License

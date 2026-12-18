@@ -1,0 +1,147 @@
+import { describe, expect, test } from "bun:test";
+import { messageMediaItems, type MediaUrlState } from "@taskflow/session-ui/core";
+import type { SdkMediaResource } from "@taskflow/shared";
+
+import {
+    markdownBlockMedia,
+    mediaRevisionDigest,
+    routeImagePress,
+    routeLinkPress,
+} from "./markdown-media-route";
+
+describe("markdownBlockMedia", () => {
+    test("a video embed renders as video", () => {
+        expect(markdownBlockMedia("clip.mp4")?.kind).toBe("video");
+        expect(markdownBlockMedia("https://example.com/v/clip.mov")?.kind).toBe("video");
+    });
+
+    test("an audio embed renders as audio", () => {
+        expect(markdownBlockMedia("tone.m4a")?.kind).toBe("audio");
+        expect(markdownBlockMedia("/tmp/voice.mp3")?.kind).toBe("audio");
+    });
+
+    test("an extensionless https URL renders as an image", () => {
+        const media = markdownBlockMedia("https://example.com/render");
+        expect(media?.kind).toBe("image");
+        expect(media?.item.source).toEqual({ kind: "direct", uri: "https://example.com/render" });
+    });
+
+    test("an image file renders as an image", () => {
+        expect(markdownBlockMedia("shot.png")?.kind).toBe("image");
+    });
+
+    test("a blocked source has no media", () => {
+        expect(markdownBlockMedia("javascript:alert(1)")).toBeNull();
+        expect(markdownBlockMedia("blob:https://example.com/1")).toBeNull();
+    });
+
+    test("a file embed without a media extension has no media", () => {
+        expect(markdownBlockMedia("notes.txt")).toBeNull();
+    });
+});
+
+describe("routeImagePress", () => {
+    test("two messages sharing a thumbnail page through their own galleries", () => {
+        const first = messageMediaItems({ markdown: "![](thumb.png)\n\n![](a2.png)" });
+        const second = messageMediaItems({ markdown: "![](b1.png)\n\n![](thumb.png)" });
+
+        const inFirst = routeImagePress(first, "thumb.png");
+        const inSecond = routeImagePress(second, "thumb.png");
+
+        expect(inFirst).toEqual({ kind: "viewer", items: first, index: 0 });
+        expect(inSecond).toEqual({ kind: "viewer", items: second, index: 1 });
+        if (inSecond?.kind !== "viewer") throw new Error("expected the viewer");
+        expect(inSecond.items.map((item) => item.name)).toEqual(["b1.png", "thumb.png"]);
+    });
+
+    test("an extensionless URL opens as an image", () => {
+        const items = messageMediaItems({ markdown: "![](https://example.com/render)" });
+        const route = routeImagePress(items, "https://example.com/render");
+        expect(route).toEqual({ kind: "viewer", items, index: 0 });
+    });
+
+    test("a blocked image does nothing", () => {
+        expect(routeImagePress([], "javascript:alert(1)")).toBeNull();
+    });
+});
+
+describe("routeLinkPress", () => {
+    test("a linked thumbnail opens its link target, not the thumbnail", () => {
+        const items = messageMediaItems({ markdown: "[![](thumb.png)](full.png)" });
+        const route = routeLinkPress(items, "full.png");
+        if (route?.kind !== "viewer") throw new Error("expected the viewer");
+        expect(route.index).toBe(0);
+        expect(route.items[route.index]?.name).toBe("full.png");
+        expect(route.items.map((item) => item.name)).toEqual(["full.png", "thumb.png"]);
+    });
+
+    test("a link to an image in the message opens it in place", () => {
+        const items = messageMediaItems({ markdown: "![](a.png) and [b](b.png)\n\n![](b.png)" });
+        const route = routeLinkPress(items, "b.png");
+        expect(route).toEqual({ kind: "viewer", items, index: 1 });
+    });
+
+    test("a video link keeps its file fragment", () => {
+        const route = routeLinkPress([], "/tmp/clip.mp4#t=12");
+        if (route?.kind !== "viewer") throw new Error("expected the viewer");
+        expect(route.items[0]?.kind).toBe("video");
+        expect(route.fragment).toBe("#t=12");
+    });
+
+    test("an audio link opens the audio sheet", () => {
+        const route = routeLinkPress([], "https://example.com/tone.m4a");
+        expect(route?.kind).toBe("audio");
+        if (route?.kind !== "audio") return;
+        expect(route.item.kind).toBe("audio");
+    });
+
+    test("a web page link opens in the browser", () => {
+        expect(routeLinkPress([], "https://example.com/docs")).toEqual({
+            kind: "web",
+            url: "https://example.com/docs",
+        });
+    });
+
+    test("other links do nothing", () => {
+        expect(routeLinkPress([], "taskflow://open")).toBeNull();
+        expect(routeLinkPress([], "src/index.ts")).toBeNull();
+    });
+});
+
+describe("mediaRevisionDigest", () => {
+    const states = new Map<string, MediaUrlState>();
+    const read = (resource: SdkMediaResource): MediaUrlState | null =>
+        resource.kind === "file" ? (states.get(resource.path) ?? null) : null;
+    const items = messageMediaItems({
+        markdown: "![](/tmp/a.png)\n\n![](https://example.com/b.png)\n\n![](/tmp/c.png)",
+    });
+    const ready = (revision?: string, url = "https://backend/m/1"): MediaUrlState => ({
+        status: "ready",
+        url,
+        expiresAt: 0,
+        ...(revision === undefined ? {} : { revision }),
+    });
+
+    test("only ready resource items count", () => {
+        states.clear();
+        expect(mediaRevisionDigest(items, read)).toBe("");
+        states.set("/tmp/a.png", { status: "loading", url: null });
+        expect(mediaRevisionDigest(items, read)).toBe("");
+        states.set("/tmp/a.png", ready("r1"));
+        const one = mediaRevisionDigest(items, read);
+        expect(one).not.toBe("");
+        expect(one).not.toContain("example.com");
+    });
+
+    test("the same revisions give the same string; a new revision changes it", () => {
+        states.clear();
+        states.set("/tmp/a.png", ready("r1"));
+        states.set("/tmp/c.png", ready());
+        const before = mediaRevisionDigest(items, read);
+        expect(mediaRevisionDigest(items, read)).toBe(before);
+        states.set("/tmp/a.png", ready("r1", "https://backend/m/2"));
+        expect(mediaRevisionDigest(items, read)).toBe(before);
+        states.set("/tmp/a.png", ready("r2"));
+        expect(mediaRevisionDigest(items, read)).not.toBe(before);
+    });
+});

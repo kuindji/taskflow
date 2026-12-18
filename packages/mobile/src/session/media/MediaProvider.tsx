@@ -5,9 +5,17 @@ import {
     type SdkTransport,
     type SessionMedia,
 } from "@taskflow/session-ui/core";
-import { useEffect, useMemo, useState, type ReactElement, type ReactNode } from "react";
+import {
+    useEffect,
+    useLayoutEffect,
+    useMemo,
+    useState,
+    type ReactElement,
+    type ReactNode,
+} from "react";
 
 import { useConnection } from "../../connection/useConnection";
+import { mediaFileCache } from "../../native/media-file-store";
 import { MobileMediaContext, type MobileMedia } from "./mobile-media";
 
 interface HeldCache {
@@ -29,11 +37,22 @@ export function MediaProvider(props: {
     children: ReactNode;
 }): ReactElement {
     const { sessionId, transport } = props;
-    const { media, readyEpoch } = useConnection();
+    const { media, readyEpoch, state } = useConnection();
+    const machineId = "machine" in state ? state.machine.id : null;
     const origin = media?.origin ?? "";
     const supported = media?.readSupported ?? false;
     const attachmentsSupported = media?.attachmentsSupported ?? false;
     const [held, setHeld] = useState<HeldCache | null>(null);
+    const [machineSet, setMachineSet] = useState(false);
+
+    // The file cache needs the machine before any image asks for a file. Children's effects run
+    // first (the renderer resolves images in a layout effect), so the chat mounts only once the
+    // first machine is set; the re-render this causes happens before the screen is drawn.
+    useLayoutEffect(() => {
+        if (machineId === null) return;
+        mediaFileCache().setMachine(machineId);
+        setMachineSet(true);
+    }, [machineId]);
 
     useEffect(() => {
         const { cache, release } = acquireMediaUrlCache(transport, origin, supported);
@@ -74,7 +93,7 @@ export function MediaProvider(props: {
     return (
         <SessionMediaContext.Provider value={value}>
             <MobileMediaContext.Provider value={mobile}>
-                {props.children}
+                {machineSet || machineId === null ? props.children : null}
             </MobileMediaContext.Provider>
         </SessionMediaContext.Provider>
     );

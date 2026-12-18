@@ -1,0 +1,128 @@
+import { useSessionMedia, type MediaItem } from "@taskflow/session-ui/core";
+import { useAudioPlayer, useAudioPlayerStatus } from "expo-audio";
+import { useEffect, useRef, useState, type ReactElement } from "react";
+import { Pressable, StyleSheet, Text, View } from "react-native";
+
+import { useTheme } from "../../theme/useTheme";
+import { TYPE } from "../../ui/type";
+import { MediaUnavailable } from "./MediaUnavailable";
+import { playbackUri } from "./playback-uri";
+
+type Phase = "idle" | "resolving" | "loaded" | "failed";
+
+function clockTime(seconds: number): string {
+    const whole = Number.isFinite(seconds) && seconds > 0 ? Math.floor(seconds) : 0;
+    const minutes = Math.floor(whole / 60);
+    return `${minutes}:${String(whole % 60).padStart(2, "0")}`;
+}
+
+/**
+ * A play/pause row for chat audio with its name and time. The player starts without a source:
+ * nothing loads until the owner taps play (a resource then gets a fresh URL).
+ */
+export function ChatAudio(props: { item: MediaItem }): ReactElement {
+    const { item } = props;
+    const theme = useTheme();
+    const media = useSessionMedia();
+    const player = useAudioPlayer(null);
+    const status = useAudioPlayerStatus(player);
+    const [phase, setPhase] = useState<Phase>("idle");
+    const mounted = useRef(true);
+
+    useEffect(() => {
+        mounted.current = true;
+        return () => {
+            mounted.current = false;
+        };
+    }, []);
+
+    if (phase === "failed" || (phase === "loaded" && status.playbackState === "failed")) {
+        return <MediaUnavailable label="Audio unavailable" frame={{ width: "100%", height: 56 }} />;
+    }
+
+    const toggle = () => {
+        if (phase === "idle") {
+            setPhase("resolving");
+            playbackUri(media, item).then(
+                (uri) => {
+                    if (!mounted.current) return;
+                    try {
+                        player.replace({ uri });
+                        player.play();
+                        setPhase("loaded");
+                    } catch {
+                        setPhase("failed");
+                    }
+                },
+                () => {
+                    if (mounted.current) setPhase("failed");
+                },
+            );
+            return;
+        }
+        if (phase !== "loaded") return;
+        if (status.playing) {
+            player.pause();
+            return;
+        }
+        const ended = status.duration > 0 && status.currentTime >= status.duration;
+        if (ended) void player.seekTo(0);
+        player.play();
+    };
+
+    const playing = phase === "loaded" && status.playing;
+    const time =
+        phase === "loaded"
+            ? `${clockTime(status.currentTime)} / ${clockTime(status.duration)}`
+            : phase === "resolving"
+              ? "Loading…"
+              : "Audio";
+
+    return (
+        <View style={[styles.row, { backgroundColor: theme.card, borderColor: theme.hairline }]}>
+            <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={playing ? `Pause ${item.name}` : `Play ${item.name}`}
+                disabled={phase === "resolving"}
+                hitSlop={8}
+                onPress={toggle}
+                style={[styles.button, { backgroundColor: theme.accent }]}>
+                <Text style={[styles.glyph, { color: theme.accentForeground }]}>
+                    {playing ? "❚❚" : "▶"}
+                </Text>
+            </Pressable>
+            <View style={styles.text}>
+                <Text numberOfLines={1} style={[styles.name, { color: theme.cardForeground }]}>
+                    {item.name}
+                </Text>
+                <Text style={[styles.time, { color: theme.mutedForeground }]}>{time}</Text>
+            </View>
+        </View>
+    );
+}
+
+const styles = StyleSheet.create({
+    row: {
+        width: "100%",
+        maxWidth: 480,
+        minHeight: 56,
+        flexDirection: "row",
+        alignItems: "center",
+        gap: 12,
+        paddingHorizontal: 12,
+        paddingVertical: 8,
+        borderRadius: 10,
+        borderWidth: StyleSheet.hairlineWidth,
+    },
+    button: {
+        width: 36,
+        height: 36,
+        borderRadius: 18,
+        alignItems: "center",
+        justifyContent: "center",
+    },
+    glyph: { fontSize: TYPE.caption, fontWeight: "700" },
+    text: { flex: 1, minWidth: 0 },
+    name: { fontSize: TYPE.second, fontWeight: "600" },
+    time: { fontSize: TYPE.caption, fontVariant: ["tabular-nums"] },
+});

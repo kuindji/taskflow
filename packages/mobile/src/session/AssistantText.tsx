@@ -1,53 +1,60 @@
 import { useSdkSessionStore } from "@taskflow/session-ui/core";
 import { memo, useMemo, type ReactElement } from "react";
-import { Linking, Pressable, StyleSheet, Text, View } from "react-native";
+import { Pressable, StyleSheet, Text, View } from "react-native";
 import {
     EnrichedMarkdownText,
-    type LinkPressEvent,
     type MarkdownCodeBlock,
-    type MarkdownImageSource,
+    type MarkdownImageBlock,
     type MarkdownRenderers,
 } from "react-native-enriched-markdown";
 
 import type { FeedRow } from "../lib/feed-rows";
-import { webLinkUrl } from "../lib/web-link";
 import { useTheme } from "../theme/useTheme";
 import { TYPE } from "../ui/type";
 import { CodeBlock } from "./CodeBlock";
 import { buildMarkdownStyle } from "./markdown-style";
+import { AudioSheet } from "./media/AudioSheet";
+import { MarkdownMediaBlock } from "./media/MarkdownMediaBlock";
+import { MessageMediaContext } from "./media/MessageMediaContext";
+import { useMessageMarkdownMedia } from "./media/use-message-markdown-media";
 import { useSessionActions } from "./SessionContexts";
 
 // Stable across renders: a new callback each chunk would invalidate the markdown block cache.
+// Block media read their message's media from context; the `link` slot stays native, so a
+// linked thumbnail keeps its image and its tap reports the link target.
 const MARKDOWN_RENDERERS: MarkdownRenderers = {
     code: (block: MarkdownCodeBlock) => <CodeBlock code={block.code} language={block.language} />,
+    image: (block: MarkdownImageBlock) => (
+        <MarkdownMediaBlock url={block.url} alt={block.altText} />
+    ),
 };
 
-// Remote images would contact a third party when a chat opens, outside the Tailscale-only
-// connection. An empty source keeps the placeholder and never requests the Markdown URL.
-const BLOCK_IMAGE: MarkdownImageSource = { uri: "" };
-const blockImages = (): Promise<MarkdownImageSource> => Promise.resolve(BLOCK_IMAGE);
-
-// The renderer opens nothing itself: every link tap (text, tables, quotes) arrives here.
-const openLink = (event: LinkPressEvent): void => {
-    const url = webLinkUrl(event.url);
-    if (url) Linking.openURL(url).catch(() => {});
-};
-
-/** Markdown in the machine's theme, with fenced code handed to `CodeBlock`. */
+/**
+ * Markdown in the machine's theme, with fenced code handed to `CodeBlock` and media shown from
+ * the phone's media file cache (never fetched by the renderer from the Markdown URL).
+ */
 export function ThemedMarkdown(props: { markdown: string; streaming: boolean }): ReactElement {
     const theme = useTheme();
     const style = useMemo(() => buildMarkdownStyle(theme), [theme]);
+    const media = useMessageMarkdownMedia(props.markdown);
     return (
-        <EnrichedMarkdownText
-            markdown={props.markdown}
-            markdownStyle={style}
-            flavor="github"
-            selectable
-            streaming={props.streaming}
-            renderers={MARKDOWN_RENDERERS}
-            resolveImageSource={blockImages}
-            onLinkPress={openLink}
-        />
+        <MessageMediaContext.Provider value={media.messageMedia}>
+            <EnrichedMarkdownText
+                key={media.rendererKey}
+                markdown={props.markdown}
+                markdownStyle={style}
+                flavor="github"
+                selectable
+                streaming={props.streaming}
+                renderers={MARKDOWN_RENDERERS}
+                resolveImageSource={media.resolveImageSource}
+                onImagePress={media.onImagePress}
+                onLinkPress={media.onLinkPress}
+            />
+            {media.audioItem ? (
+                <AudioSheet item={media.audioItem} onClose={media.closeAudio} />
+            ) : null}
+        </MessageMediaContext.Provider>
     );
 }
 
