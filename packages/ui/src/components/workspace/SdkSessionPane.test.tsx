@@ -282,6 +282,11 @@ describe("SdkSessionPane", () => {
             .tabsByWorkspace[WORKSPACE]?.find((tab) => tab.filePath === "/repo/README.md");
         expect(readmeTab?.type).toBe("markdown");
 
+        // Work groups start folded: open the one holding the file change.
+        const workLog = findButton(el, "1 step");
+        act(() => {
+            workLog?.click();
+        });
         const openDiff = findButton(el, "Open diff");
         expect(openDiff).toBeTruthy();
         act(() => {
