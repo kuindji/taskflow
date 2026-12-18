@@ -21,6 +21,8 @@ import { focusChangesFile } from "@/stores/diff-store";
 import { useProjectStore } from "@/stores/project-store";
 import { useTaskStore } from "@/stores/task-store";
 import { useUIStore } from "@/stores/ui-store";
+import { useSettingsStore } from "@/stores/settings-store";
+import { settingsWith } from "@/lib/test-settings";
 import { SessionBadge } from "@/components/sidebar/SessionBadge";
 import { terminalCache, type CachedTerminal } from "@/components/panes/terminal/terminal-lifecycle";
 import { requestCloseTab } from "./close-tab";
@@ -54,6 +56,7 @@ afterEach(() => {
     });
     useProjectStore.setState({ projects: [] });
     useUIStore.setState({ masterWorkspaceActive: false, activeProjectId: null });
+    useSettingsStore.setState({ settings: null });
 });
 
 const project: Scoped<Project> = {
@@ -192,6 +195,25 @@ const PTY_REQUESTS: string[] = [
 ];
 
 describe("SdkSessionPane", () => {
+    test("the chat uses its own font, scaling message text to the chosen size", async () => {
+        await attach((type) =>
+            type === MSG.SDK_SESSION_SUBSCRIBE
+                ? ({ kind: "snapshot", snapshot: snapshot() } satisfies SdkSessionSubscribeResponse)
+                : {},
+        );
+        useSettingsStore.setState({
+            settings: { ...settingsWith("monaco"), chat: { fontFamily: "Inter", fontSize: 18 } },
+        });
+        const el = showTabs([sdkTab], sdkTab.id);
+        await settle();
+
+        const pane = el.querySelector<HTMLElement>("[style*='font-family']");
+        expect(pane?.style.fontFamily).toBe("Inter");
+        expect(pane?.style.fontSize).toBe("18px");
+        expect(pane?.style.getPropertyValue("--text-sm")).toBe("calc(18px * 14 / 14)");
+        expect(pane?.style.getPropertyValue("--text-xs")).toBe("calc(18px * 12 / 14)");
+    });
+
     test("renders and streams the transcript over the desktop transport without PTY requests", async () => {
         const { server, requests } = await attach((type) =>
             type === MSG.SDK_SESSION_SUBSCRIBE

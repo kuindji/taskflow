@@ -4,6 +4,8 @@ import { mkdtemp, readFile, rm, writeFile } from "fs/promises";
 import { join } from "path";
 import { tmpdir } from "os";
 import {
+    DEFAULT_CHAT_FONT_FAMILY,
+    DEFAULT_CHAT_FONT_SIZE,
     ALL_AGENT_TYPES,
     DEFAULT_EDITOR_FONT_FAMILY,
     DEFAULT_EDITOR_FONT_SIZE,
@@ -158,6 +160,16 @@ describe("SettingsStore", () => {
         await rm(tempDir, { recursive: true, force: true });
     });
 
+    it("updates the chat font and resets it to the defaults with null", async () => {
+        const updated = await store.update({ chat: { fontFamily: "Inter", fontSize: 16 } });
+        expect(updated.chat).toEqual({ fontFamily: "Inter", fontSize: 16 });
+        const reset = await store.update({ chat: { fontFamily: null, fontSize: null } });
+        expect(reset.chat).toEqual({
+            fontFamily: DEFAULT_CHAT_FONT_FAMILY,
+            fontSize: DEFAULT_CHAT_FONT_SIZE,
+        });
+    });
+
     it("returns fresh defaults including editor settings", async () => {
         const first = await store.get();
         expect(first).toEqual({
@@ -182,6 +194,10 @@ describe("SettingsStore", () => {
                 internalEditor: "monaco",
                 externalEditor: "system",
                 markdownWidth: DEFAULT_EDITOR_MARKDOWN_WIDTH,
+            },
+            chat: {
+                fontFamily: DEFAULT_CHAT_FONT_FAMILY,
+                fontSize: DEFAULT_CHAT_FONT_SIZE,
             },
             layout: DEFAULT_LAYOUT,
             claude: DEFAULT_CLAUDE,
@@ -220,6 +236,10 @@ describe("SettingsStore", () => {
                 internalEditor: "monaco",
                 externalEditor: "system",
                 markdownWidth: DEFAULT_EDITOR_MARKDOWN_WIDTH,
+            },
+            chat: {
+                fontFamily: DEFAULT_CHAT_FONT_FAMILY,
+                fontSize: DEFAULT_CHAT_FONT_SIZE,
             },
             layout: DEFAULT_LAYOUT,
             claude: DEFAULT_CLAUDE,
@@ -267,6 +287,10 @@ describe("SettingsStore", () => {
                 externalEditor: "system",
                 markdownWidth: DEFAULT_EDITOR_MARKDOWN_WIDTH,
             },
+            chat: {
+                fontFamily: DEFAULT_CHAT_FONT_FAMILY,
+                fontSize: DEFAULT_CHAT_FONT_SIZE,
+            },
             layout: DEFAULT_LAYOUT,
             claude: DEFAULT_CLAUDE,
             codex: DEFAULT_CODEX,
@@ -302,6 +326,10 @@ describe("SettingsStore", () => {
                 internalEditor: "monaco",
                 externalEditor: "system",
                 markdownWidth: DEFAULT_EDITOR_MARKDOWN_WIDTH,
+            },
+            chat: {
+                fontFamily: DEFAULT_CHAT_FONT_FAMILY,
+                fontSize: DEFAULT_CHAT_FONT_SIZE,
             },
             layout: DEFAULT_LAYOUT,
             claude: DEFAULT_CLAUDE,

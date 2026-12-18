@@ -75,6 +75,12 @@ export interface TerminalSettings {
     defaultShell: string;
 }
 
+/** The SDK chat's own font; its size is the size of message text. */
+export interface ChatSettings {
+    fontFamily: string;
+    fontSize: number;
+}
+
 export type MarkdownWidth = "narrow" | "medium" | "wide" | "full";
 
 export interface EditorSettings {
@@ -139,6 +145,7 @@ export interface AppSettings {
     general: GeneralSettings;
     terminal: TerminalSettings;
     editor: EditorSettings;
+    chat: ChatSettings;
     layout: LayoutSettings;
     claude: ClaudeSettings;
     codex: CodexSettings;
@@ -174,6 +181,7 @@ export interface SettingsUpdatePayload {
     general?: NullablePartial<GeneralSettings>;
     terminal?: NullablePartial<TerminalSettings>;
     editor?: NullablePartial<EditorSettings>;
+    chat?: NullablePartial<ChatSettings>;
     layout?: {
         window?: NullablePartial<WindowSettings>;
         panels?: NullablePartial<PanelSettings>;

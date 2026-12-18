@@ -12,6 +12,8 @@ import {
     CODEX_REASONING_EFFORTS,
     CODEX_SANDBOX_MODES,
     DEFAULT_AGENT_ACCOUNT_ID,
+    DEFAULT_CHAT_FONT_FAMILY,
+    DEFAULT_CHAT_FONT_SIZE,
     DEFAULT_EDITOR_FONT_FAMILY,
     DEFAULT_EDITOR_FONT_SIZE,
     DEFAULT_EDITOR_MARKDOWN_WIDTH,
@@ -64,6 +66,10 @@ const DEFAULTS: AppSettings = {
         internalEditor: "monaco",
         externalEditor: "system",
         markdownWidth: DEFAULT_EDITOR_MARKDOWN_WIDTH,
+    },
+    chat: {
+        fontFamily: DEFAULT_CHAT_FONT_FAMILY,
+        fontSize: DEFAULT_CHAT_FONT_SIZE,
     },
     layout: {
         window: { width: 1400, height: 900, isMaximized: false },
@@ -139,6 +145,7 @@ function createDefaultSettings(): AppSettings {
         general: { ...DEFAULTS.general },
         terminal: { ...DEFAULTS.terminal },
         editor: { ...DEFAULTS.editor },
+        chat: { ...DEFAULTS.chat },
         layout: {
             window: { ...DEFAULTS.layout.window },
             panels: { ...DEFAULTS.layout.panels },
@@ -481,6 +488,7 @@ export class SettingsStore {
                 general: { ...defaults.general, ...parsed.general },
                 terminal: { ...defaults.terminal, ...parsed.terminal },
                 editor: { ...defaults.editor, ...parsed.editor },
+                chat: { ...defaults.chat, ...parsed.chat },
                 layout: {
                     window: { ...defaults.layout.window, ...parsed.layout?.window },
                     panels: { ...defaults.layout.panels, ...parsed.layout?.panels },
@@ -559,6 +567,9 @@ export class SettingsStore {
         }
         if (partial.editor) {
             applyNullable(current.editor, partial.editor);
+        }
+        if (partial.chat) {
+            applyNullable(current.chat, partial.chat);
         }
         if (partial.layout?.window) {
             applyNullable(current.layout.window, partial.layout.window);

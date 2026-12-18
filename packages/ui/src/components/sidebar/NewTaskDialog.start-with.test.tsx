@@ -72,6 +72,7 @@ function machineSettings(claudeAccounts: AppSettings["claude"]["accounts"]): App
             externalEditor: "",
             markdownWidth: "full",
         },
+        chat: { fontFamily: "", fontSize: 14 },
         layout: {
             window: { width: 1000, height: 800, isMaximized: false },
             panels: {

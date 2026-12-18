@@ -1,11 +1,12 @@
-import { useCallback, useMemo, useState } from "react";
-import { supportsSdkMode } from "@taskflow/shared";
+import { useCallback, useMemo, useState, type CSSProperties } from "react";
+import { supportsSdkMode, type ChatSettings } from "@taskflow/shared";
 import { SdkSessionView, type SdkSessionHostCallbacks } from "@taskflow/session-ui";
 import type { Tab } from "@/stores/session-store";
 import { useSessionStore } from "@/stores/session-store";
 import { focusChangesFile } from "@/stores/diff-store";
 import { baseWorkspaceKey } from "@/stores/session-helpers";
 import { useWorkspaceBackend } from "@/hooks/useWorkspaceBackend";
+import { useSettingsStore } from "@/stores/settings-store";
 import { desktopSdkTransport } from "@/lib/sdk-transport";
 import { openFileInApp } from "@/lib/open-file";
 import { isAbsolutePath, resolveFrom, type PathFlavour } from "@/lib/path-flavour";
@@ -21,6 +22,26 @@ interface SdkSessionPaneProps {
     /** The workspace's directory, for sessions that report no cwd of their own. */
     workingDir: string | null;
     onClose: () => void;
+}
+
+type ChatFontStyle = CSSProperties & Record<`--${string}`, string>;
+
+/**
+ * The chat's font. Session text is sized with Tailwind's rem-based `text-*` utilities, which read
+ * `--text-*`: scaling those here makes the setting's size the message text size (`text-sm`) and
+ * keeps smaller and larger text in proportion.
+ */
+function chatFontStyle(chat: ChatSettings | undefined): ChatFontStyle | undefined {
+    if (!chat) return undefined;
+    const size = (px: number) => `calc(${chat.fontSize}px * ${px} / 14)`;
+    return {
+        fontFamily: chat.fontFamily || undefined,
+        fontSize: `${chat.fontSize}px`,
+        "--text-xs": size(12),
+        "--text-sm": size(14),
+        "--text-base": size(16),
+        "--text-lg": size(18),
+    };
 }
 
 /** An agent-reported path as the backend's file APIs spell it; relative paths are the session's. */
@@ -40,6 +61,8 @@ function SdkSessionPane({
     const transport = backendId ? desktopSdkTransport(backendId) : null;
     const cwd = tab.cwd ?? workingDir;
     const agentType = supportsSdkMode(tab.type) ? tab.type : undefined;
+    const chatSettings = useSettingsStore((s) => s.settings?.chat);
+    const fontStyle = useMemo(() => chatFontStyle(chatSettings), [chatSettings]);
 
     const callbacks = useMemo<SdkSessionHostCallbacks>(() => {
         const flavour = backendPathFlavour(backendId);
@@ -77,7 +100,7 @@ function SdkSessionPane({
     // live snapshot replaces it. `min-w-0`: as a flex item the pane would otherwise be at
     // least as wide as the transcript's longest unbreakable line, and get clipped.
     return (
-        <div className="flex h-full min-h-0 min-w-0 flex-1 flex-col">
+        <div className="flex h-full min-h-0 min-w-0 flex-1 flex-col" style={fontStyle}>
             {banner}
             <SdkSessionView
                 backendId={backendId}

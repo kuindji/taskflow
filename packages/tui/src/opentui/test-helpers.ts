@@ -95,6 +95,7 @@ function fullSettings(panels: Partial<AppSettings["layout"]["panels"]> = {}): Ap
             externalEditor: "system",
             markdownWidth: "medium",
         },
+        chat: { fontFamily: "", fontSize: 14 },
         layout: {
             window: { width: 1000, height: 700, isMaximized: false },
             panels: {
