@@ -14,13 +14,14 @@ type MediaUrlState =
   | { status: "loading"; url: null }
   | { status: "ready"; url: string; revision?: string; width?: number; height?: number; expiresAt: number }
   | { status: "unavailable"; url: null; reason: "not-found" | "forbidden" | "not-media" | "unsupported" | "offline" };
-createMediaUrlCache(opts: { transport: SdkTransport; origin: string; supported: boolean; now?: () => number;
+createMediaUrlCache(opts: { transport: SdkTransport; origin: string; supported: boolean;  // hosts rebuild the cache when origin OR supported changes
+  now?: () => number;
   setTimer?: (fn: () => void, ms: number) => () => void; maxInFlight?: number }): MediaUrlCache;
 interface MediaUrlCache {
   get(sessionId: string, resource: SdkMediaResource): MediaUrlState;            // pure read, never requests
   retain(sessionId: string, resource: SdkMediaResource): () => void;           // subscribe-and-schedule; release on unmount
   subscribe(listener: () => void): () => void;                                  // for useSyncExternalStore
-  mintFresh(sessionId: string, resource: SdkMediaResource, opts?: { download?: boolean }): Promise<string>;  // absolute URL, never cached (viewer, Save)
+  mintFresh(sessionId: string, resource: SdkMediaResource, opts?: { download?: boolean }): Promise<{ url: string; revision?: string; width?: number; height?: number }>;  // absolute URL, never cached (viewer, Save, local file cache)
   reportLoadError(sessionId: string, resource: SdkMediaResource): void;
   dispose(): void;
 }
@@ -58,13 +59,14 @@ Tests: an 11th image → `"Up to 10 images per message"`; a TIFF → `"PNG, JPEG
 **Files:** Create `media/media-items.ts`, `media/lone-image-frame.ts` (+ tests).
 
 **Produces:**
-- `type MediaItem = { key: string; name: string; kind: "image" | "video" | "audio"; source: { kind: "direct"; uri: string } | { kind: "resource"; resource: SdkMediaResource }; isSvg: boolean; path?: string }`
-- `mediaItemFromDestination(dest: string, name?: string): MediaItem | null` — the one item factory, used for markdown images, links to media, direct URLs and file paths alike (null when blocked or not media).
+- `type MediaItem = { key: string; name: string; kind: "image" | "video" | "audio"; source: { kind: "direct"; uri: string } | { kind: "resource"; resource: SdkMediaResource } | { kind: "local"; uri: string }; isSvg: boolean; path?: string }` — `local` is a client-side file (composer drafts, picker results), never classified as a backend path.
+- `mediaItemFromDestination(dest: string, opts?: { name?: string; kind?: "image" | "video" | "audio" }): MediaItem | null` — the one item factory for markdown images, links to media, direct URLs and file paths. Image embeds pass `kind` from the extension or default `"image"`, so `![](https://host/render?id=42)` is an image; plain links infer the kind from the extension (null when blocked or not media).
+- `localMediaItem(uri: string, name: string, mimeType: string): MediaItem` — drafts.
 - `messageMediaItems(input: { markdown?: string; attachments?: SdkImageAttachment[]; viewedPaths?: string[]; outputImages?: { itemId: string; images: SdkOutputImage[] }[]; generatedImages?: { path: string }[] }): MediaItem[]` — document order, de-duplicated by `key`; markdown sources via `markdownImageSources` + `mediaItemFromDestination`.
 - `galleryAt(items: MediaItem[], tapped: MediaItem): { items: MediaItem[]; index: number }` — when `tapped` is not in `items` (a link-only message), it is inserted at the front.
 - `loneImageFrameSize(natural: { width: number; height: number } | null, maxHeight = 192): { width: number; height: number }` (port: ≤ 192 tall, never upscaled, ≥ 24 wide; unknown size → 192×192).
 - `fitImageBox(natural, availableWidth, max = 480): { width: number; height: number }`.
 
-Tests: three markdown images + one attachment → four items in order; the same path twice → one item; a blocked source is skipped; `galleryAt` index; `galleryAt` for a link-only message returns `[tapped]` at index 0; an audio link yields an `audio` item; generated images follow the markdown images; `loneImageFrameSize` tall, wide, tiny and unknown cases; `fitImageBox` never upscales.
+Tests: three markdown images + one attachment → four items in order; the same path twice → one item; a blocked source is skipped; `galleryAt` index; `galleryAt` for a link-only message returns `[tapped]` at index 0; an audio link yields an `audio` item; generated images follow the markdown images; `![](https://host/render?id=42)` yields an image item; a link to the same URL yields nothing; `localMediaItem` produces a `local` source; `loneImageFrameSize` tall, wide, tiny and unknown cases; `fitImageBox` never upscales.
 
 - [ ] failing tests → implement → run → commit `feat(session-ui): media gallery and sizing helpers`.
