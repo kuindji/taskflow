@@ -10,7 +10,11 @@ import {
 } from "@taskflow/shared";
 import { TestRouter } from "../../../tests/test-router";
 import { expectRejects } from "../../../tests/expect-rejects";
-import { createSdkSessionHarness, type FakePtyManager } from "../../../tests/fake-sdk";
+import {
+    createSdkSessionHarness,
+    type FakePtyManager,
+    type FakeSdkDriver,
+} from "../../../tests/fake-sdk";
 import type { TaskStore } from "../../services/task-store";
 import type { createSessionLifecycle } from "../../services/session-lifecycle";
 import type { SdkSessionManager } from "../../services/sdk/sdk-session-manager";
@@ -20,7 +24,8 @@ import {
     mediaSessionHooks,
     type MediaAccess,
 } from "../../services/media/media-access";
-import { createMediaStore } from "../../services/media/media-store";
+import { createMediaStore, type MediaStore } from "../../services/media/media-store";
+import { createToolImageSink, toolOutputImageLookup } from "../../services/media/tool-images";
 import { createPayloadSigner } from "../../services/media/payload-signer";
 import type { ClientContext } from "../../ws/router";
 import { registerSessionHandlers } from "../session";
@@ -51,12 +56,17 @@ describe("MEDIA_URL_CREATE", () => {
     let task: Task;
     let imagePath: string;
     let mediaAccess: MediaAccess;
+    let mediaStore: MediaStore;
+    let driver: FakeSdkDriver;
 
     beforeEach(async () => {
-        const h = await createSdkSessionHarness("taskflow-session-media-");
-        ({ tempDir, projectPath, store, lifecycle, sdkManager, ptyManager } = h);
+        const h = await createSdkSessionHarness("taskflow-session-media-", {
+            // The store is created below, before any session launches.
+            mediaSinkFor: (sessionId) => createToolImageSink(mediaStore, sessionId),
+        });
+        ({ tempDir, projectPath, store, lifecycle, sdkManager, ptyManager, driver } = h);
         mobileEnabled = true;
-        const mediaStore = createMediaStore(join(tempDir, "data"), "test");
+        mediaStore = createMediaStore(join(tempDir, "data"), "test");
         await mediaStore.init();
         mediaAccess = createMediaAccess({
             signer: createPayloadSigner("session-media-test-key"),
@@ -69,7 +79,7 @@ describe("MEDIA_URL_CREATE", () => {
                     h.activeMobileSessions.has(mobileSessionId),
                 isMobileEnabled: () => mobileEnabled,
             }),
-            toolOutputImage: async () => null,
+            toolOutputImage: toolOutputImageLookup(mediaStore),
             attachment: async () => null,
         });
         router = new TestRouter();
@@ -272,6 +282,24 @@ describe("MEDIA_URL_CREATE", () => {
         );
         await expectRejects(
             mint({ sessionId, resource: { kind: "attachment", attachmentId: "a1" } }),
+            "Media not-found",
+        );
+    });
+
+    test("a tool image a launched driver saves mints and redeems", async () => {
+        const sessionId = await liveSdkSession();
+        const base64 = Buffer.from(png(5, 6)).toString("base64");
+        const saved = driver.last().ctx.media.saveToolImage("item-1", 0, base64, "image/png");
+        expect(saved).toEqual({ index: 0, mimeType: "image/png", sizeBytes: 33 });
+        const result = await mint({
+            sessionId,
+            resource: { kind: "tool-output", itemId: "item-1", index: 0 },
+        });
+        expect(result.width).toBe(5);
+        expect(result.height).toBe(6);
+        expect(await redeems(result.url)).toBe(true);
+        await expectRejects(
+            mint({ sessionId, resource: { kind: "tool-output", itemId: "item-1", index: 1 } }),
             "Media not-found",
         );
     });

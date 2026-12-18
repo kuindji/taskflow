@@ -39,6 +39,7 @@ The mobile app shows the t3code and JetBrains Mono entries below, plus the licen
   - `packages/backend/src/api/routes/media-routes.ts` (adapted from `apps/server/src/http.ts`, `httpConditional.ts` and `assets/MediaFile.ts`)
   - `packages/backend/src/services/media/payload-signer.ts` (adapted from `apps/server/src/auth/PayloadSigner.ts`)
   - `packages/backend/src/services/media/open-media-file.ts` (adapted from `apps/server/src/assets/MediaFile.ts`)
+  - `packages/backend/src/services/media/tool-images.ts` (tool-result image blocks, from `packages/shared/src/toolOutput.ts`)
 
 ```text
 MIT License

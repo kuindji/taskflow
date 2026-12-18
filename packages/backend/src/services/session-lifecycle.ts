@@ -65,7 +65,13 @@ import { buildShellPath } from "./shell-path";
 import type { ClientContext } from "../ws/router";
 import type { MediaAudience } from "./media/media-access";
 import { SdkSessionLiveError, type SdkSessionManager } from "./sdk/sdk-session-manager";
-import type { SdkDriverHandle, SdkResumedProposedPlan, SdkTranscriptSource } from "./sdk/types";
+import type {
+    SdkDriverHandle,
+    SdkMediaSink,
+    SdkResumedProposedPlan,
+    SdkTranscriptSource,
+} from "./sdk/types";
+import { DISABLED_MEDIA_SINK } from "./media/tool-images";
 
 type SessionOwner = SessionOwnerRef;
 
@@ -157,6 +163,8 @@ interface SessionLifecycleDeps {
     trayStateTracker: TrayStateTracker;
     sessionQueue?: KeyedQueue;
     isMobileSessionActive?: (mobileSessionId: string) => boolean;
+    /** The tool-image store a driver writes to; none when absent. */
+    mediaSinkFor?: (sessionId: string) => SdkMediaSink;
     nativeSessionDiscovery?: {
         acquire: typeof acquireNativeSessionLaunchLock;
         capture: typeof captureNativeSessionIds;
@@ -1540,6 +1548,7 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
                             accountHomeDir,
                             systemPrompt: fullSystemPrompt,
                             skillPath,
+                            media: deps.mediaSinkFor?.(sessionId) ?? DISABLED_MEDIA_SINK,
                             resumeNativeSessionId: opts.resumeSession?.nativeSessionId,
                             ...(opts.resumeSession
                                 ? isAcpAgent

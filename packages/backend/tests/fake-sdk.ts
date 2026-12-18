@@ -15,6 +15,7 @@ import type {
     SdkDriverCallbacks,
     SdkDriverHandle,
     SdkDriverStartContext,
+    SdkMediaSink,
     SdkSessionDriver,
 } from "../src/services/sdk/types";
 
@@ -130,7 +131,10 @@ export class FakeSdkDriver implements SdkSessionDriver {
  * Real TaskStore, SettingsStore, session lifecycle, and SdkSessionManager wired to fake
  * PTY/SDK drivers and session WS handlers in a fresh temp dir.
  */
-export async function createSdkSessionHarness(prefix: string) {
+export async function createSdkSessionHarness(
+    prefix: string,
+    opts: { mediaSinkFor?: (sessionId: string) => SdkMediaSink } = {},
+) {
     const tempDir = await realpath(await mkdtemp(join(tmpdir(), prefix)));
     const projectPath = join(tempDir, "project");
     await mkdir(projectPath, { recursive: true });
@@ -164,6 +168,7 @@ export async function createSdkSessionHarness(prefix: string) {
         trayStateTracker: tray,
         sessionQueue: queue,
         isMobileSessionActive: (id) => activeMobileSessions.has(id),
+        mediaSinkFor: opts.mediaSinkFor,
         // CLI launches never touch the real agent homes under $HOME.
         nativeSessionDiscovery: {
             acquire: async () => async () => {},

@@ -15,6 +15,7 @@ import type { SdkStreamEvent, SdkTurnItem } from "@taskflow/shared";
 import { expectRejects } from "../../../../tests/expect-rejects";
 import { ClaudeSdkDriver, type ClaudeQueryFn } from "../claude-driver";
 import type { SdkDriverCallbacks, SdkDriverStartContext } from "../types";
+import { DISABLED_MEDIA_SINK } from "../../media/tool-images";
 
 interface FakeQueryController {
     options: Options | undefined;
@@ -230,6 +231,7 @@ function makeStartCtx(overrides: Partial<SdkDriverStartContext> = {}): SdkDriver
         },
         systemPrompt: "Follow Taskflow rules.",
         skillPath: "/tmp/skills/SKILL.md",
+        media: DISABLED_MEDIA_SINK,
         initialNativeSessionId: "00000000-0000-4000-8000-000000000001",
         ...overrides,
     };

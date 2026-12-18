@@ -1,6 +1,7 @@
 import type {
     AgentLaunchOptions,
     SdkAgentType,
+    SdkOutputImage,
     SdkSessionConfig,
     SdkSessionRespondRequestPayload,
     SdkSessionSetConfigPayload,
@@ -25,6 +26,21 @@ export type SdkResumedProposedPlan =
           turnId: string;
           createdAt: string;
       };
+
+/** Where a driver stores the images a tool returned. One per session. */
+export interface SdkMediaSink {
+    /**
+     * Decodes, sniffs and writes synchronously, so a tool completion is never published
+     * after its turn settles. Null when over limits, over the session budget, or not a
+     * sendable image. Saving an index already stored returns the stored entry.
+     */
+    saveToolImage(
+        itemId: string,
+        index: number,
+        base64: string,
+        claimedMime: string | undefined,
+    ): SdkOutputImage | null;
+}
 
 export interface SdkDriverStartContext {
     sessionId: string;
@@ -69,6 +85,7 @@ export interface SdkDriverStartContext {
      */
     resumeProposedPlans?: SdkResumedProposedPlan[];
     initialNativeSessionId?: string;
+    media: SdkMediaSink;
     /** Aborted when owner removal or shutdown cancels startup before `start()` resolves. */
     signal?: AbortSignal;
 }

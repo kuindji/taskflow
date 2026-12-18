@@ -21,6 +21,7 @@ import { TailscaleServeService } from "./services/tailscale-serve";
 import { registerMobileHandlers } from "./handlers/mobile";
 import { TaskStore } from "./services/task-store";
 import { createMediaStore } from "./services/media/media-store";
+import { createToolImageSink, toolOutputImageLookup } from "./services/media/tool-images";
 import { createMediaAccess, mediaSessionHooks } from "./services/media/media-access";
 import { createPayloadSigner } from "./services/media/payload-signer";
 import { PtyManager } from "./services/pty-manager";
@@ -342,6 +343,7 @@ async function main() {
             trayStateTracker,
             sessionQueue,
             isMobileSessionActive: (mobileSessionId) => mobileAuth.isSessionActive(mobileSessionId),
+            mediaSinkFor: (sessionId) => createToolImageSink(mediaStore, sessionId),
         });
         mobileRefs.sessionLifecycle = sessionLifecycle;
         const sdkSessionManager = new SdkSessionManager({
@@ -398,8 +400,8 @@ async function main() {
                     mobileAuth.isSessionActive(mobileSessionId),
                 isMobileEnabled,
             }),
-            // Section 3 fills the tool-image index, Section 4 the attachment index.
-            toolOutputImage: async () => null,
+            toolOutputImage: toolOutputImageLookup(mediaStore),
+            // Section 4 fills the attachment index.
             attachment: async () => null,
         });
 

@@ -1,0 +1,180 @@
+// Block shapes and limits ported from t3code (MIT): packages/shared/src/toolOutput.ts at 9fee7d719e
+// (`readToolOutputImage`, `toolOutputImageBlocks`).
+import { createHash } from "crypto";
+import { lstatSync, mkdirSync, renameSync, unlinkSync, writeFileSync } from "fs";
+import { lstat } from "fs/promises";
+import { dirname } from "path";
+import {
+    fileMediaMimeType,
+    isSendableImageMime,
+    MEDIA_LIMITS,
+    sniffImageMime,
+    type SdkOutputImage,
+} from "@taskflow/shared";
+import type { SdkMediaSink } from "../sdk/types";
+import type { MediaAccessDeps } from "./media-access";
+import type { MediaStore } from "./media-store";
+
+const EXTENSIONS = {
+    "image/png": "png",
+    "image/jpeg": "jpg",
+    "image/gif": "gif",
+    "image/webp": "webp",
+} as const;
+
+/** Longest base64 body that can decode to at most `maxImageBytes`. */
+const MAX_BASE64_LENGTH = Math.ceil(MEDIA_LIMITS.maxImageBytes / 3) * 4;
+
+interface ToolOutputImageBlock {
+    base64: string;
+    mimeType: string;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+    return typeof value === "object" && value !== null;
+}
+
+/** `{type:"image", source:{type:"base64", media_type, data}}` (Claude) or `{type:"image", mimeType, data}` (MCP, ACP). */
+function readImageBlock(block: unknown): ToolOutputImageBlock | null {
+    if (!isRecord(block) || block.type !== "image") return null;
+    const source = isRecord(block.source) ? block.source : undefined;
+    if (source !== undefined && source.type !== "base64") return null;
+    const mimeType = source === undefined ? block.mimeType : source.media_type;
+    const data = source === undefined ? block.data : source.data;
+    if (typeof mimeType !== "string" || typeof data !== "string") return null;
+    // Raster types only, so an agent's SVG or HTML is never stored.
+    const lowered = mimeType.toLowerCase();
+    if (!isSendableImageMime(lowered)) return null;
+    return { base64: data, mimeType: lowered };
+}
+
+function outputBlocks(value: unknown): readonly unknown[] {
+    if (Array.isArray(value)) return value;
+    if (isRecord(value) && Array.isArray(value.content)) return value.content;
+    return [value];
+}
+
+/** The image blocks of a tool result, in order; at most `MEDIA_LIMITS.maxOutputImages`. */
+export function extractToolOutputImageBlocks(content: unknown): ToolOutputImageBlock[] {
+    const blocks: ToolOutputImageBlock[] = [];
+    for (const block of outputBlocks(content)) {
+        const image = readImageBlock(block);
+        if (!image) continue;
+        blocks.push(image);
+        if (blocks.length === MEDIA_LIMITS.maxOutputImages) break;
+    }
+    return blocks;
+}
+
+function itemPrefix(itemId: string): string {
+    return createHash("sha256").update(itemId).digest("hex").slice(0, 16);
+}
+
+function isValidIndex(index: number): boolean {
+    return Number.isInteger(index) && index >= 0 && index < MEDIA_LIMITS.maxOutputImages;
+}
+
+function storedNames(itemId: string, index: number): string[] {
+    const prefix = itemPrefix(itemId);
+    return Object.values(EXTENSIONS).map((ext) => `${prefix}-${index}.${ext}`);
+}
+
+function removeQuietly(path: string): void {
+    try {
+        unlinkSync(path);
+    } catch {
+        // Already gone.
+    }
+}
+
+/** The session's tool-image writer. Synchronous: see `SdkMediaSink`. */
+export function createToolImageSink(store: MediaStore, sessionId: string): SdkMediaSink {
+    /** Bytes stored per item in this process, for the per-item cap. */
+    const itemBytes = new Map<string, number>();
+
+    const storedEntry = (itemId: string, index: number): SdkOutputImage | null => {
+        for (const name of storedNames(itemId, index)) {
+            const info = lstatSync(store.path(sessionId, "tool", name), { throwIfNoEntry: false });
+            if (!info?.isFile()) continue;
+            const mimeType = fileMediaMimeType(name);
+            if (mimeType === null) continue;
+            return { index, mimeType, sizeBytes: info.size };
+        }
+        return null;
+    };
+
+    return {
+        saveToolImage(itemId, index, base64, claimedMime) {
+            if (!isValidIndex(index)) return null;
+            if (claimedMime !== undefined && !isSendableImageMime(claimedMime.toLowerCase())) {
+                return null;
+            }
+            let existing: SdkOutputImage | null;
+            try {
+                existing = storedEntry(itemId, index);
+            } catch {
+                return null;
+            }
+            if (existing) return existing;
+            if (base64.length === 0 || base64.length > MAX_BASE64_LENGTH) return null;
+
+            const bytes = Buffer.from(base64, "base64");
+            if (bytes.length === 0 || bytes.length > MEDIA_LIMITS.maxImageBytes) return null;
+            const mimeType = sniffImageMime(bytes);
+            if (mimeType === null) return null;
+            const usedByItem = itemBytes.get(itemId) ?? 0;
+            if (usedByItem + bytes.length > MEDIA_LIMITS.maxToolImageBytesPerItem) return null;
+
+            const reservation = store.reserve(sessionId, bytes.length);
+            if (!reservation) return null;
+            const endWriter = reservation.openWriter();
+            if (!endWriter) {
+                reservation.release();
+                return null;
+            }
+            const stem = `${itemPrefix(itemId)}-${index}`;
+            const partPath = store.path(sessionId, "tool", `${stem}.part`);
+            const finalPath = store.path(sessionId, "tool", `${stem}.${EXTENSIONS[mimeType]}`);
+            try {
+                mkdirSync(dirname(finalPath), { recursive: true, mode: 0o700 });
+                writeFileSync(partPath, bytes, { mode: 0o600 });
+                renameSync(partPath, finalPath);
+                if (!reservation.commit()) {
+                    removeQuietly(finalPath);
+                    return null;
+                }
+            } catch {
+                removeQuietly(partPath);
+                reservation.release();
+                return null;
+            } finally {
+                endWriter();
+            }
+            itemBytes.set(itemId, usedByItem + bytes.length);
+            return { index, mimeType, sizeBytes: bytes.length };
+        },
+    };
+}
+
+/** A sink that stores nothing, for drivers started without a media store. */
+export const DISABLED_MEDIA_SINK: SdkMediaSink = { saveToolImage: () => null };
+
+/** `MediaAccessDeps.toolOutputImage`: the stored file of one tool image, if any. */
+export function toolOutputImageLookup(store: MediaStore): MediaAccessDeps["toolOutputImage"] {
+    return async (sessionId, itemId, index) => {
+        if (!isValidIndex(index)) return null;
+        for (const name of storedNames(itemId, index)) {
+            let path: string;
+            try {
+                path = store.path(sessionId, "tool", name);
+            } catch {
+                return null;
+            }
+            const info = await lstat(path).catch(() => null);
+            if (!info?.isFile()) continue;
+            const mimeType = fileMediaMimeType(name);
+            if (mimeType !== null) return { name, mimeType };
+        }
+        return null;
+    };
+}

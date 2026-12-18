@@ -22,6 +22,7 @@ import type {
     JsonRpcStdioClientOptions,
 } from "../jsonrpc-stdio";
 import type { SdkDriverCallbacks, SdkDriverStartContext } from "../types";
+import { DISABLED_MEDIA_SINK } from "../../media/tool-images";
 
 interface RecordedRpcCall {
     kind: "request" | "notify";
@@ -167,6 +168,7 @@ function makeStartCtx(overrides: Partial<SdkDriverStartContext> = {}): SdkDriver
         env: { TASKFLOW_API_TOKEN: "scoped-token" },
         systemPrompt: "You are running inside Taskflow.",
         skillPath: "/tmp/taskflow-skills/taskflow-internal-api/SKILL.md",
+        media: DISABLED_MEDIA_SINK,
         ...overrides,
     };
 }

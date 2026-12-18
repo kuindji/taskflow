@@ -25,6 +25,7 @@ import {
 } from "../jsonrpc-stdio";
 import type { SdkDriverCallbacks, SdkDriverStartContext } from "../types";
 import codexSchemasFixture from "./fixtures/codex-schemas.json";
+import { DISABLED_MEDIA_SINK } from "../../media/tool-images";
 
 type JsonSchema = Record<string, unknown>;
 
@@ -331,6 +332,7 @@ function makeStartCtx(overrides: Partial<SdkDriverStartContext> = {}): SdkDriver
         accountHomeDir: "/Users/test/.codex-work",
         systemPrompt: "Follow Taskflow instructions.",
         skillPath: "/tmp/skill.md",
+        media: DISABLED_MEDIA_SINK,
         ...overrides,
     };
 }
