@@ -126,6 +126,17 @@ async function flushMicrotasks() {
 }
 
 /** Work groups start folded; open the one whose header mentions `title`. */
+async function openSessionOptions(container: HTMLElement): Promise<void> {
+    const button = container.querySelector<HTMLButtonElement>(
+        "button[aria-label^='Session options']",
+    );
+    if (!button) throw new Error("no session options button");
+    await act(async () => {
+        button.click();
+        await Promise.resolve();
+    });
+}
+
 function expandWorkLog(container: HTMLElement, title: string): void {
     const header = Array.from(container.querySelectorAll("button")).find((b) =>
         b.textContent?.includes(title),
@@ -340,10 +351,10 @@ describe("SdkSessionView", () => {
         );
         expect(workLogBtn?.getAttribute("aria-expanded")).toBe("true");
 
-        // 4. Composer setConfig selector sends MSG.SDK_SESSION_SET_CONFIG.
-        const modelSelect = container.querySelector<HTMLSelectElement>(
-            "select[aria-label='Model']",
-        );
+        // 4. Composer setConfig selector (behind the session-options button) sends MSG.SDK_SESSION_SET_CONFIG.
+        expect(document.querySelector("select[aria-label='Model']")).toBeNull();
+        await openSessionOptions(container);
+        const modelSelect = document.querySelector<HTMLSelectElement>("select[aria-label='Model']");
         expect(modelSelect).toBeTruthy();
         await act(async () => {
             if (!modelSelect) return;
@@ -638,7 +649,8 @@ describe("SdkSessionView", () => {
         expect(errBanner?.textContent).toContain("Rate limit exceeded on provider");
 
         // 3. Unset effort starts at "" default placeholder and selecting the first option ("medium") fires setConfig.
-        const effortSelect = container.querySelector<HTMLSelectElement>(
+        await openSessionOptions(container);
+        const effortSelect = document.querySelector<HTMLSelectElement>(
             "select[aria-label='Effort']",
         );
         expect(effortSelect?.value).toBe("");

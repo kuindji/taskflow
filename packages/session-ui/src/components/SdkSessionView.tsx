@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type {
     SdkAgentType,
     SdkApprovalDecision,
@@ -32,6 +32,8 @@ export interface SdkSessionViewProps {
     configOptions?: SdkComposerConfigOptions;
     forceStopDelayMs?: number;
     interruptOnEscape?: boolean;
+    /** Icon for the composer's session-options button. */
+    composerOptionsIcon?: ReactNode;
     /**
      * Shows a non-live session's persisted transcript: no subscription, composer,
      * pending requests, or plan answers. Flip it off to go live in place.
@@ -50,6 +52,7 @@ export const SdkSessionView = memo(function SdkSessionView({
     configOptions,
     forceStopDelayMs,
     interruptOnEscape,
+    composerOptionsIcon,
     readOnly = false,
     className,
 }: SdkSessionViewProps) {
@@ -389,6 +392,7 @@ export const SdkSessionView = memo(function SdkSessionView({
                     configOptions={configOptions}
                     forceStopDelayMs={forceStopDelayMs}
                     interruptOnEscape={interruptOnEscape}
+                    optionsIcon={composerOptionsIcon}
                     placeholder={isClosed ? "Session closed" : "Message the agent…"}
                     value={draft}
                     onValueChange={handleDraftChange}

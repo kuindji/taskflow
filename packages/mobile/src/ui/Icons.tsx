@@ -135,6 +135,40 @@ export function BranchIcon(props: { color: string; size?: number }): ReactElemen
     );
 }
 
+/** Three horizontal slider tracks with knobs at different positions (session options). */
+export function SlidersIcon(props: {
+    color: string;
+    /** Knob fill, so the track doesn't show through; pass the surface colour behind the icon. */
+    fill: string;
+    size?: number;
+}): ReactElement {
+    const size = props.size ?? 18;
+    const knob = Math.round(size * 0.3);
+    const knobOffsets = [0.65, 0.2, 0.5];
+    return (
+        <View style={[styles.slidersBox, { width: size, height: size }]}>
+            {knobOffsets.map((offset) => (
+                <View key={offset} style={[styles.sliderRow, { height: knob }]}>
+                    <View style={[styles.sliderTrack, { backgroundColor: props.color }]} />
+                    <View
+                        style={[
+                            styles.sliderKnob,
+                            {
+                                left: (size - knob) * offset,
+                                width: knob,
+                                height: knob,
+                                borderRadius: knob / 2,
+                                borderColor: props.color,
+                                backgroundColor: props.fill,
+                            },
+                        ]}
+                    />
+                </View>
+            ))}
+        </View>
+    );
+}
+
 const styles = StyleSheet.create({
     chevron: {
         borderRightWidth: 1.75,
@@ -150,4 +184,8 @@ const styles = StyleSheet.create({
     branchBox: { position: "relative" },
     branchDot: { position: "absolute", borderWidth: 1.2 },
     branchLine: { position: "absolute" },
+    slidersBox: { justifyContent: "space-between" },
+    sliderRow: { justifyContent: "center" },
+    sliderTrack: { height: 1.5, borderRadius: 1 },
+    sliderKnob: { position: "absolute", borderWidth: 1.5 },
 });

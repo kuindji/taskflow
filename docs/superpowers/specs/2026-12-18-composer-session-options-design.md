@@ -32,8 +32,9 @@ Anti-goal: hiding a state that changes agent behaviour without any sign of it (s
 ### Desktop (`SdkComposer`)
 
 - Remove the config row.
-- Add one compact icon button (sliders icon) in the prompt row, left of Interrupt/Send, same
-  height as them. `aria-label="Session options"`. Rendered only when the row would have been
+- Add one compact icon button (settings icon, supplied by the host as `composerOptionsIcon`
+  because `session-ui` has no icon set) at the leading edge of the prompt row, same height as
+  Send. As built, desktop passes no option lists, so each select shows only the current value. `aria-label="Session options"`. Rendered only when the row would have been
   (`hasConfigBar`), and disabled under the same `disabled` condition.
 - Clicking opens a small popover anchored to the button containing the existing three selects
   with their labels, same behaviour and `onSetConfig` calls as today. Escape and outside click

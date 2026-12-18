@@ -14,6 +14,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { composerMode, type ComposerStopState } from "../lib/composer-state";
 import { useTheme } from "../theme/useTheme";
+import { SlidersIcon } from "../ui/Icons";
 import { TYPE } from "../ui/type";
 import { sessionUi, useSessionUi } from "./session-ui-store";
 
@@ -37,7 +38,7 @@ function useKeyboardVisible(): boolean {
     return visible;
 }
 
-/** Send beside the stop control (Interrupt → Force stop), the draft, and a permission-mode chip. */
+/** Send beside the stop control (Interrupt → Force stop), the draft, and a session-options button. */
 export function Composer(props: {
     sessionKey: string;
     sessionId: string;
@@ -175,6 +176,8 @@ export function Composer(props: {
         permission?.modes.find((option) => option.value === permission.current)?.label ??
         permission?.current ??
         "Permissions";
+    // Plan stops the agent from editing, so it stays visible on the closed button.
+    const planActive = permission?.current === "plan";
 
     return (
         <View
@@ -186,19 +189,23 @@ export function Composer(props: {
                     paddingBottom: keyboardVisible ? 8 : Math.max(insets.bottom, 8),
                 },
             ]}>
-            {permission ? (
-                <Pressable
-                    accessibilityRole="button"
-                    accessibilityLabel={`Permissions: ${currentLabel}`}
-                    onPress={pickPermission}
-                    style={styles.chip}>
-                    <Text style={[styles.chipLabel, { color: theme.mutedForeground }]}>
-                        {currentLabel} ▾
-                    </Text>
-                </Pressable>
-            ) : null}
             <View
                 style={[styles.box, { backgroundColor: theme.card, borderColor: theme.hairline }]}>
+                {permission ? (
+                    <Pressable
+                        accessibilityRole="button"
+                        accessibilityLabel={`Session options, permissions: ${currentLabel}`}
+                        hitSlop={6}
+                        onPress={pickPermission}
+                        style={styles.options}>
+                        <SlidersIcon color={theme.mutedForeground} fill={theme.card} />
+                        {planActive ? (
+                            <Text style={[styles.optionsLabel, { color: theme.foreground }]}>
+                                {currentLabel}
+                            </Text>
+                        ) : null}
+                    </Pressable>
+                ) : null}
                 <TextInput
                     accessibilityLabel="Message"
                     multiline
@@ -280,8 +287,15 @@ export function Composer(props: {
 
 const styles = StyleSheet.create({
     wrap: { paddingHorizontal: 12, paddingTop: 8, borderTopWidth: StyleSheet.hairlineWidth },
-    chip: { minHeight: 32, justifyContent: "center", paddingHorizontal: 6 },
-    chipLabel: { fontSize: TYPE.caption },
+    options: {
+        minHeight: 32,
+        flexDirection: "row",
+        alignItems: "center",
+        gap: 4,
+        marginLeft: -6,
+        paddingHorizontal: 4,
+    },
+    optionsLabel: { fontSize: TYPE.caption, fontWeight: "600" },
     box: {
         flexDirection: "row",
         alignItems: "flex-end",

@@ -1,4 +1,13 @@
-import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import {
+    memo,
+    useCallback,
+    useEffect,
+    useLayoutEffect,
+    useRef,
+    useState,
+    type ReactNode,
+} from "react";
+import { Popover } from "radix-ui";
 import type { SdkSessionConfig, SdkSessionSetConfigPayload } from "@taskflow/shared";
 import type { SdkComposerConfigOptions, SdkConfigOption } from "../types";
 import { cn } from "../utils/cn";
@@ -23,8 +32,13 @@ export interface SdkComposerProps {
     onSetConfig?: (patch: SdkConfigPatch) => Promise<void> | void;
     /** Escape in the textarea interrupts a running turn, as the Interrupt button does. */
     interruptOnEscape?: boolean;
+    /** Icon for the session-options button; the host supplies it from its icon set. */
+    optionsIcon?: ReactNode;
     className?: string;
 }
+
+const SELECT_CLASS =
+    "border-border bg-secondary/60 text-foreground focus-visible:ring-ring min-h-9 w-full truncate rounded-lg border px-2 py-1 text-xs focus-visible:ring-2 focus-visible:outline-none disabled:opacity-50";
 
 function ensureOptionPresent(
     options: readonly SdkConfigOption[] | undefined,
@@ -52,8 +66,10 @@ export const SdkComposer = memo(function SdkComposer({
     onInterrupt,
     onSetConfig,
     interruptOnEscape = false,
+    optionsIcon,
     className,
 }: SdkComposerProps) {
+    const [optionsOpen, setOptionsOpen] = useState(false);
     const [uncontrolledText, setUncontrolledText] = useState("");
     const uncontrolledRevRef = useRef(0);
     const text = value ?? uncontrolledText;
@@ -167,6 +183,13 @@ export const SdkComposer = memo(function SdkComposer({
         onSetConfig !== undefined &&
         (modelOptions.length > 0 || effortOptions.length > 0 || permissionOptions.length > 0);
 
+    const permissionLabel = currentPermissionValue
+        ? (permissionOptions.find((opt) => opt.value === currentPermissionValue)?.label ??
+          currentPermissionValue)
+        : undefined;
+    // Plan stops the agent from editing, so it stays visible on the closed button.
+    const planActive = currentPermissionValue === "plan";
+
     return (
         <div
             className={cn(
@@ -174,89 +197,132 @@ export const SdkComposer = memo(function SdkComposer({
                 className,
             )}>
             <div className="mx-auto flex w-full max-w-3xl flex-col gap-2">
-                {hasConfigBar ? (
-                    <div className="flex flex-wrap items-center gap-1.5">
-                        {modelOptions.length > 0 ? (
-                            <select
-                                aria-label="Model"
-                                disabled={disabled}
-                                value={config?.model ?? ""}
-                                onChange={(event) => {
-                                    if (event.target.value) {
-                                        void onSetConfig({ model: event.target.value });
-                                    }
-                                }}
-                                className="border-border bg-secondary/60 text-foreground focus-visible:ring-ring min-h-9 max-w-[180px] truncate rounded-lg border px-2 py-1 text-xs focus-visible:ring-2 focus-visible:outline-none disabled:opacity-50">
-                                {!config?.model ? (
-                                    <option value="" disabled>
-                                        Model (default)
-                                    </option>
-                                ) : null}
-                                {modelOptions.map((opt) => (
-                                    <option key={opt.value} value={opt.value}>
-                                        {opt.label}
-                                    </option>
-                                ))}
-                            </select>
-                        ) : null}
-
-                        {effortOptions.length > 0 ? (
-                            <select
-                                aria-label="Effort"
-                                disabled={disabled}
-                                value={config?.effort ?? ""}
-                                onChange={(event) => {
-                                    if (event.target.value) {
-                                        void onSetConfig({ effort: event.target.value });
-                                    }
-                                }}
-                                className="border-border bg-secondary/60 text-foreground focus-visible:ring-ring min-h-9 rounded-lg border px-2 py-1 text-xs focus-visible:ring-2 focus-visible:outline-none disabled:opacity-50">
-                                {!config?.effort ? (
-                                    <option value="" disabled>
-                                        Effort (default)
-                                    </option>
-                                ) : null}
-                                {effortOptions.map((opt) => (
-                                    <option key={opt.value} value={opt.value}>
-                                        {opt.label}
-                                    </option>
-                                ))}
-                            </select>
-                        ) : null}
-
-                        {permissionOptions.length > 0 ? (
-                            <select
-                                aria-label="Permission mode"
-                                disabled={disabled}
-                                value={currentPermissionValue ?? ""}
-                                onChange={(event) => {
-                                    const value = event.target.value;
-                                    if (!value) return;
-                                    if (permissionField === "approvalPolicy") {
-                                        void onSetConfig({ approvalPolicy: value });
-                                    } else if (permissionField === "mode") {
-                                        void onSetConfig({ mode: value });
-                                    } else {
-                                        void onSetConfig({ permissionMode: value });
-                                    }
-                                }}
-                                className="border-border bg-secondary/60 text-foreground focus-visible:ring-ring min-h-9 rounded-lg border px-2 py-1 text-xs focus-visible:ring-2 focus-visible:outline-none disabled:opacity-50">
-                                {!currentPermissionValue ? (
-                                    <option value="" disabled>
-                                        Permissions (default)
-                                    </option>
-                                ) : null}
-                                {permissionOptions.map((opt) => (
-                                    <option key={opt.value} value={opt.value}>
-                                        {opt.label}
-                                    </option>
-                                ))}
-                            </select>
-                        ) : null}
-                    </div>
-                ) : null}
-
                 <div className="flex items-end gap-2">
+                    {hasConfigBar ? (
+                        <Popover.Root open={optionsOpen} onOpenChange={setOptionsOpen}>
+                            <Popover.Trigger asChild>
+                                <button
+                                    type="button"
+                                    disabled={disabled}
+                                    aria-label={
+                                        permissionLabel
+                                            ? `Session options (permissions: ${permissionLabel})`
+                                            : "Session options"
+                                    }
+                                    title="Session options"
+                                    className="border-border bg-secondary/60 text-muted-foreground hover:text-foreground focus-visible:ring-ring inline-flex min-h-[44px] shrink-0 items-center justify-center gap-1.5 rounded-xl border px-3 text-xs font-medium focus-visible:ring-2 focus-visible:outline-none disabled:opacity-50">
+                                    {optionsIcon ?? <span aria-hidden>Options</span>}
+                                    {planActive ? (
+                                        <span className="text-foreground">{permissionLabel}</span>
+                                    ) : null}
+                                </button>
+                            </Popover.Trigger>
+                            <Popover.Portal>
+                                <Popover.Content
+                                    side="top"
+                                    align="start"
+                                    sideOffset={6}
+                                    aria-label="Session options"
+                                    className="border-border bg-popover text-popover-foreground z-50 flex min-w-[220px] flex-col gap-2 rounded-lg border p-2.5 shadow-lg">
+                                    {modelOptions.length > 0 ? (
+                                        <label className="flex flex-col gap-1 text-xs">
+                                            <span className="text-muted-foreground">Model</span>
+                                            <select
+                                                aria-label="Model"
+                                                disabled={disabled}
+                                                value={config?.model ?? ""}
+                                                onChange={(event) => {
+                                                    if (event.target.value) {
+                                                        void onSetConfig?.({
+                                                            model: event.target.value,
+                                                        });
+                                                    }
+                                                }}
+                                                className={SELECT_CLASS}>
+                                                {!config?.model ? (
+                                                    <option value="" disabled>
+                                                        Default
+                                                    </option>
+                                                ) : null}
+                                                {modelOptions.map((opt) => (
+                                                    <option key={opt.value} value={opt.value}>
+                                                        {opt.label}
+                                                    </option>
+                                                ))}
+                                            </select>
+                                        </label>
+                                    ) : null}
+                                    {effortOptions.length > 0 ? (
+                                        <label className="flex flex-col gap-1 text-xs">
+                                            <span className="text-muted-foreground">Effort</span>
+                                            <select
+                                                aria-label="Effort"
+                                                disabled={disabled}
+                                                value={config?.effort ?? ""}
+                                                onChange={(event) => {
+                                                    if (event.target.value) {
+                                                        void onSetConfig?.({
+                                                            effort: event.target.value,
+                                                        });
+                                                    }
+                                                }}
+                                                className={SELECT_CLASS}>
+                                                {!config?.effort ? (
+                                                    <option value="" disabled>
+                                                        Default
+                                                    </option>
+                                                ) : null}
+                                                {effortOptions.map((opt) => (
+                                                    <option key={opt.value} value={opt.value}>
+                                                        {opt.label}
+                                                    </option>
+                                                ))}
+                                            </select>
+                                        </label>
+                                    ) : null}
+                                    {permissionOptions.length > 0 ? (
+                                        <label className="flex flex-col gap-1 text-xs">
+                                            <span className="text-muted-foreground">
+                                                Permissions
+                                            </span>
+                                            <select
+                                                aria-label="Permission mode"
+                                                disabled={disabled}
+                                                value={currentPermissionValue ?? ""}
+                                                onChange={(event) => {
+                                                    const value = event.target.value;
+                                                    if (!value) return;
+                                                    if (permissionField === "approvalPolicy") {
+                                                        void onSetConfig?.({
+                                                            approvalPolicy: value,
+                                                        });
+                                                    } else if (permissionField === "mode") {
+                                                        void onSetConfig?.({ mode: value });
+                                                    } else {
+                                                        void onSetConfig?.({
+                                                            permissionMode: value,
+                                                        });
+                                                    }
+                                                }}
+                                                className={SELECT_CLASS}>
+                                                {!currentPermissionValue ? (
+                                                    <option value="" disabled>
+                                                        Default
+                                                    </option>
+                                                ) : null}
+                                                {permissionOptions.map((opt) => (
+                                                    <option key={opt.value} value={opt.value}>
+                                                        {opt.label}
+                                                    </option>
+                                                ))}
+                                            </select>
+                                        </label>
+                                    ) : null}
+                                </Popover.Content>
+                            </Popover.Portal>
+                        </Popover.Root>
+                    ) : null}
+
                     <textarea
                         ref={textareaRef}
                         rows={1}

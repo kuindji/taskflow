@@ -61,3 +61,63 @@ describe("SdkComposer Escape interrupt", () => {
         expect(calls).toEqual([false]);
     });
 });
+
+describe("SdkComposer session options", () => {
+    function renderComposer(permissionMode: string) {
+        const patches: unknown[] = [];
+        const container = document.createElement("div");
+        document.body.appendChild(container);
+        root = createRoot(container);
+        act(() => {
+            root?.render(
+                <SdkComposer
+                    isRunning={false}
+                    config={{ model: "opus", permissionMode }}
+                    configOptions={{
+                        permissionModes: [
+                            { value: "default", label: "Default" },
+                            { value: "plan", label: "Plan" },
+                        ],
+                    }}
+                    onSendPrompt={() => {}}
+                    onInterrupt={() => {}}
+                    onSetConfig={(patch) => {
+                        patches.push(patch);
+                    }}
+                />,
+            );
+        });
+        const button = container.querySelector<HTMLButtonElement>(
+            "button[aria-label^='Session options']",
+        );
+        if (!button) throw new Error("no session options button");
+        return { button, patches };
+    }
+
+    test("options stay behind one button until it is opened", async () => {
+        const { button, patches } = renderComposer("default");
+        expect(document.querySelector("select")).toBeNull();
+        expect(button.textContent).not.toContain("Default");
+        expect(button.getAttribute("aria-label")).toBe("Session options (permissions: Default)");
+
+        await act(async () => {
+            button.click();
+            await Promise.resolve();
+        });
+        const permission = document.querySelector<HTMLSelectElement>(
+            "select[aria-label='Permission mode']",
+        );
+        expect(document.querySelector("select[aria-label='Model']")).not.toBeNull();
+        if (!permission) throw new Error("no permission select");
+        act(() => {
+            permission.value = "plan";
+            permission.dispatchEvent(new Event("change", { bubbles: true }));
+        });
+        expect(patches).toEqual([{ permissionMode: "plan" }]);
+    });
+
+    test("Plan mode shows on the closed button", () => {
+        const { button } = renderComposer("plan");
+        expect(button.textContent).toContain("Plan");
+    });
+});

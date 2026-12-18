@@ -12,7 +12,10 @@ import { openFileInApp } from "@/lib/open-file";
 import { isAbsolutePath, resolveFrom, type PathFlavour } from "@/lib/path-flavour";
 import { backendPathFlavour } from "@/components/panes/terminal/terminal-links";
 import { Button } from "@/components/ui/button";
+import { PenIcon } from "@/components/pen-icons/PenIcon";
 import { openSingletonTab } from "./open-singleton-tab";
+
+const COMPOSER_OPTIONS_ICON = <PenIcon name="settings" className="h-4 w-4" />;
 
 interface SdkSessionPaneProps {
     tab: Tab;
@@ -110,6 +113,7 @@ function SdkSessionPane({
                 workspaceRoot={cwd ?? undefined}
                 callbacks={callbacks}
                 interruptOnEscape
+                composerOptionsIcon={COMPOSER_OPTIONS_ICON}
                 readOnly={interrupted}
             />
         </div>
