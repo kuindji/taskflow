@@ -7,10 +7,11 @@
 - Sections 2 (desktop) and 3 (mobile) are running in parallel T3 threads on this worktree.
 - Section 2 (desktop) is DONE: `e79c4f05` (input status, null clears, outcomes in the store), `ab32f85c` (visit sender) and `63b38e0c` (Sol review fixes). Sol review (gpt-6.2-sol, Mode B over the two feature commits): 0 P1, 2 P2, 3 P3. Fixed: a list now clears SDK sessions known only from a live event; the browser-mode focus fallback follows focus/blur, not only visibility; `getTaskStatus` counts the right split pane. Not fixed: see "Section 2 facts".
 
+- Section 3 (mobile) is DONE: `6c8081d4` (input status, labels, dots, null clears, outcomes in the store), `62feb92b` (visit hook, `readyEpoch`) and `9978e47b` (Sol review fixes). All mobile and mobile-core test files pass one at a time; both typechecks and oxlint are clean. iPad simulator checks 1–6 pass (see "Section 3 facts").
+
 ## Next step
 
-- Section 3 → `03-mobile.md`.
-- Section 4 (`04-verify.md`) runs after both are done.
+- Section 4 (`04-verify.md`).
 
 ## Owner decision (verbatim, 2026-12-18)
 
@@ -44,3 +45,27 @@
 - Known, not fixed (Sol P2, pre-existing): session-to-backend ownership (`noteSessionBackend`) is not migrated on backend rekey, so a status or outcome noted under a provisional backend id can outlive the canonical backend's reset. `sessionStatus` already behaved this way before Section 2. Outcomes follow the same ownership.
 - Known, not fixed (Sol P3): `onBackendReady` can resend a visit that is still in flight from the bootstrap list. It is harmless, because a visit is idempotent and the backend answers with a snapshot.
 - Tests (each file on its own): `sdk-session-visits.test.ts` 11, `session-sync.sdk.test.ts` 11, `session-subscriptions.test.ts` 3, `SdkSessionPane.test.tsx` 17, `TabItem.test.tsx` 2, plus `session-sync.test.ts` 10 and `session-sync.backend.test.ts` 7 unchanged and passing. UI typecheck and scoped oxlint are clean.
+
+## Section 3 facts (for Section 4)
+
+- **Deviations from `03-mobile.md`:**
+  - `useSessionVisit` takes one more argument, `chatReady`. SessionScreen computes it with `isChatCurrent` (`lib/session-visit.ts`): the first load has finished (no "Loading…"), the view is `chat`, the SDK store's `connectionState` is `ready`, and the session-ui `synced` flag is set, so the latest subscribe (including a reconnect's resync) has landed. The last two conditions came from the Sol review.
+  - `readyEpoch` is `ConnectionController.getReadyEpoch()`, read in `ConnectionProvider` with `useSyncExternalStore`. It is 0 from the start of a gate run, on teardown and on dispose, and otherwise a counter that grows with every gate opening.
+  - `sessionRowLabel` keeps the kind labels for `attention` as well (CLI's `cliActivityLabel` delegates there and must not change). `input` with no kind reads "needs input".
+  - Check 5 used a **question** instead of an approval. The sandbox keeps the real `HOME`, and the owner's `~/.claude/settings.json` (`defaultMode: acceptEdits` plus allow rules) let both `touch` and `rm` run without asking. Questions take the same input path (pending > 0 → `input`).
+- **Sol review (gpt-6.2-sol, Mode B over `6c8081d4..62feb92b`): 3 P2, 1 P3.** Fixed in `9978e47b`: a visit could be sent while a reconnect was still resyncing a cached chat (P2), and while the screen still showed "Loading…" during the first load (P2). Not fixed:
+  - P2, the Composer's Permissions action sheet doesn't count as obscuring. It is a small native sheet and the chat stays visible around it; the plan's obscured list is the New Task and New Session sheets only.
+  - P3, `readyEpoch` stays positive between a socket drop and the next gate run. A visit sent in that gap fails, keeps its key, and the next epoch retries it. No wrong state results.
+- **Simulator run (2026-12-18, TF iPad 12.9, iOS 27, Debug dev client).** Sandbox backend on port 47861 (`TASKFLOW_CONFIG_DIR=<scratch>`), seeded with `dev-seed.ts`, one SDK Claude session (haiku) in the pinned task, driven by WS prompts. The backend's unseen outcomes were read with `SDK_PENDING_REQUESTS_LIST` from a desktop-scoped WS client, which doesn't visit.
+  1. Turn finishes while another workspace is selected: amber dot; the accessibility label reads "claude, your turn". Pass.
+  2. Selecting that workspace (the session becomes the active tab): the dot cleared within 1.5 s. Pass.
+  3. Turn finishes while a shell tab of that workspace is active: the dot stays; switching to the claude tab clears it. Pass.
+  4. New Task sheet open over the active session: the outcome stays unseen on the backend; it clears right after Cancel. Pass.
+  5. Question request: steady blue (`info`) dot with a pending badge; the label reads "has a question"; viewing doesn't clear it; answering does, and the turn that then finishes on screen leaves no status (Review Focus 1). Pass.
+  6. Backgrounded app (Home), turn finishes: the outcome stays unseen; foregrounding on that session clears it. Pass.
+  Screenshots are in the Section 3 session scratchpad (`shots/01…06`). They are not committed.
+- **Simulator gotchas (new):**
+  - After an `agent-device open <url>` (a deep link or the `expo-development-client` URL), the runner re-activates the app on the next command (`ACTIVATE reason=stale_target`). The Expo dev client then drops to its launcher in the same process. Workaround: open the app by bundle id only, load Metro from the launcher's "Enter URL manually" (`http://127.0.0.1:8081`), and pair by typing the address and code. Avoid URL opens afterwards.
+  - A Release build of the development variant refuses loopback addresses (`allowLoopbackHttp: __DEV__`), so it can't pair with a local sandbox.
+  - `packages/mobile/ios` (gitignored) was left as a development prebuild (`com.bearingkind.taskflow.dev`); the release scripts prebuild again. The app was uninstalled, the simulator shut down, Metro and the sandbox stopped, and DerivedData (5.7 GB, scratchpad) deleted.
+
