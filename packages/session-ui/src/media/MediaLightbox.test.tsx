@@ -5,6 +5,7 @@ import { MSG, type MediaUrlCreatePayload } from "@taskflow/shared";
 import type { SdkSessionMedia, SdkTransport } from "../types";
 import { useSessionMedia } from "./media-context";
 import { mediaItemFromDestination, mediaItemFromFilePath, type MediaItem } from "./media-items";
+import { ChatImage } from "./ChatImage";
 import { SdkMediaProvider } from "./MediaContext";
 
 // @ts-expect-error react act env flag
@@ -76,20 +77,24 @@ async function openLightbox(items: MediaItem[], index: number, fragment?: string
     document.body.appendChild(container);
     const root = createRoot(container);
     cleanups.push(() => act(() => root.unmount()));
-    await act(async () => {
-        root.render(
-            <SdkMediaProvider sessionId="s1" transport={transport} media={MEDIA}>
-                <Opener items={items} index={index} fragment={fragment} />
-            </SdkMediaProvider>,
-        );
-    });
+    /** Renders the chat with `media`: a new origin is a reattach, with a new URL cache. */
+    const show = async (media: SdkSessionMedia) => {
+        await act(async () => {
+            root.render(
+                <SdkMediaProvider sessionId="s1" transport={transport} media={media}>
+                    <Opener items={items} index={index} fragment={fragment} />
+                </SdkMediaProvider>,
+            );
+        });
+    };
+    await show(MEDIA);
     const opener = container.querySelector<HTMLButtonElement>("[data-testid=opener]");
     if (!opener) throw new Error("no opener");
     opener.focus();
     await act(async () => {
         opener.click();
     });
-    return { opener, mints, release };
+    return { opener, mints, release, show };
 }
 
 function dialog(): HTMLElement | null {
@@ -205,5 +210,78 @@ describe("MediaLightbox", () => {
         expect(link?.getAttribute("href")).toBe("https://example.com/pics/cat.png");
         expect(link?.getAttribute("target")).toBe("_blank");
         expect(link?.getAttribute("rel")).toBe("noopener noreferrer");
+    });
+    test("a reattach while open mints the current item again from the new cache", async () => {
+        const { mints, show } = await openLightbox(THREE, 0);
+        expect(dialog()?.querySelector("img")?.getAttribute("src")).toBe(
+            "http://127.0.0.1:4000/api/media/t1/a.png",
+        );
+        await show({ ...MEDIA, origin: "http://127.0.0.1:4001" });
+        expect(mints).toHaveLength(2);
+        expect(dialog()?.querySelector("img")?.getAttribute("src")).toBe(
+            "http://127.0.0.1:4001/api/media/t2/a.png",
+        );
+    });
+
+    test("a pending mint rejected by a disposed cache does not mark the item unavailable", async () => {
+        const { release, show } = await openLightbox(THREE, 0, undefined, true);
+        await show({ ...MEDIA, origin: "http://127.0.0.1:4001" });
+        await act(async () => {
+            await Bun.sleep(5);
+        });
+        expect(dialog()?.textContent).not.toContain("Image unavailable");
+        expect(dialog()?.querySelector("[aria-busy=true]")).not.toBeNull();
+        await act(async () => {
+            release(1);
+        });
+        expect(dialog()?.querySelector("img")?.getAttribute("src")).toBe(
+            "http://127.0.0.1:4001/api/media/t2/a.png",
+        );
+    });
+    // happy-dom does no hit-testing: this checks the classes that make the browser's press on
+    // the wrapper's empty space land on the dialog content (which closes) instead.
+    test("the layout wrapper lets presses through; only the item and the controls take them", async () => {
+        await openLightbox(THREE, 0);
+        const img = dialog()?.querySelector("img");
+        const wrapper = img?.closest("[data-lightbox-frame]");
+        if (!wrapper) throw new Error("no layout wrapper");
+        expect(wrapper.classList.contains("pointer-events-none")).toBe(true);
+        expect(wrapper.querySelector("[data-lightbox-header]")?.classList).toContain(
+            "pointer-events-none",
+        );
+        for (const el of [
+            img?.closest("[data-lightbox-item]"),
+            wrapper.querySelector("[data-lightbox-title]"),
+            wrapper.querySelector('[aria-label="Close preview"]'),
+        ]) {
+            expect(el?.classList).toContain("pointer-events-auto");
+        }
+    });
+    test("a local SVG's fragment reaches the lightbox from the chat image", async () => {
+        const { transport } = fakeTransport();
+        const item = fileItem("/tmp/icons.svg");
+        const container = document.createElement("div");
+        document.body.appendChild(container);
+        const root = createRoot(container);
+        cleanups.push(() => act(() => root.unmount()));
+        await act(async () => {
+            root.render(
+                <SdkMediaProvider sessionId="s1" transport={transport} media={MEDIA}>
+                    <ChatImage item={item} gallery={[item]} fragment="#detail" />
+                </SdkMediaProvider>,
+            );
+        });
+        await act(async () => {
+            await Bun.sleep(5);
+        });
+        const thumb = container.querySelector("img");
+        expect(thumb?.getAttribute("src")).toEndWith("#detail");
+        await act(async () => {
+            thumb?.click();
+        });
+        await act(async () => {
+            await Bun.sleep(5);
+        });
+        expect(dialog()?.querySelector("img")?.getAttribute("src")).toEndWith("#detail");
     });
 });

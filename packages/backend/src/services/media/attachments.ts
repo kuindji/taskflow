@@ -20,17 +20,13 @@ import { dirname } from "path";
 import {
     isSendableImageMime,
     MEDIA_LIMITS,
+    MEDIA_ROUTE_PREFIX,
     readImageSize,
     sniffImageMime,
     type AttachmentUploadCreateResponse,
 } from "@taskflow/shared";
 import { KeyedQueue } from "../keyed-queue";
-import {
-    displayName,
-    MEDIA_ROUTE_PREFIX,
-    type MediaAccessDeps,
-    type MintPrincipal,
-} from "./media-access";
+import { displayName, type MediaAccessDeps, type MintPrincipal } from "./media-access";
 import { IMAGE_EXTENSIONS, type MediaStore, type Reservation } from "./media-store";
 import type { PayloadSigner } from "./payload-signer";
 import type { SdkPromptImage } from "../sdk/types";

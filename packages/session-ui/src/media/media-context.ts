@@ -18,15 +18,18 @@ export interface SessionMedia {
     /** The backend takes image uploads with prompts. */
     attachmentsSupported: boolean;
     /**
-     * Opens the media viewer on `items[index]`. `fragment` (a link's `#t=…`, with its `#`) is
-     * appended to that item's URL when it is a video or audio.
+     * Opens the media viewer on `items[index]`. `fragment` (a link's `#t=…` or an SVG's `#…`,
+     * with its `#`) is appended to that item's URL.
      */
     openViewer(items: MediaItem[], index: number, opts?: MediaViewerOptions): void;
     /** The host's callbacks the media actions use; absent ones hide their actions. */
     host: MediaHostCallbacks;
 }
 
-export type MediaHostCallbacks = Pick<SdkSessionHostCallbacks, "onOpenFile" | "onDownloadMedia">;
+export type MediaHostCallbacks = Pick<
+    SdkSessionHostCallbacks,
+    "onOpenFile" | "onDownloadMedia" | "onOpenExternalUrl"
+>;
 
 export interface MediaViewerOptions {
     fragment?: string;
@@ -37,6 +40,12 @@ export const SessionMediaContext = createContext<SessionMedia | null>(null);
 const UNSUPPORTED: MediaUrlState = { status: "unavailable", url: null, reason: "unsupported" };
 const LOADING: MediaUrlState = { status: "loading", url: null };
 const noSubscription = () => () => {};
+
+/** Opens a web URL through the host, or in a new tab without an opener. */
+export function openExternalUrl(host: MediaHostCallbacks, url: string): void {
+    if (host.onOpenExternalUrl) host.onOpenExternalUrl(url);
+    else window.open(url, "_blank", "noopener,noreferrer");
+}
 
 /** The chat's media; null outside a provider. */
 export function useSessionMedia(): SessionMedia | null {

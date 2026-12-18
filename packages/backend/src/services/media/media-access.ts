@@ -4,6 +4,7 @@ import {
     fileMediaMimeType,
     isSendableImageMime,
     MEDIA_LIMITS,
+    MEDIA_ROUTE_PREFIX,
     readImageSize,
     type MediaUrlCreateResponse,
     type SdkMediaResource,
@@ -18,7 +19,6 @@ import type { PayloadSigner } from "./payload-signer";
 
 const readFd = promisify(read);
 
-export const MEDIA_ROUTE_PREFIX = "/api/media";
 const DISPLAY_NAME_MAX_BYTES = 100;
 /** Image headers carry their size near the start; never read more than this to find it. */
 const HEADER_READ_BYTES = 256 * 1024;

@@ -17,12 +17,27 @@ import { useBackendStore } from "@/stores/backend-store";
 import { desktopSdkTransport } from "@/lib/sdk-transport";
 import { openFileInApp } from "@/lib/open-file";
 import { isAbsolutePath, resolveFrom, type PathFlavour } from "@/lib/path-flavour";
-import { backendPathFlavour } from "@/components/panes/terminal/terminal-links";
+import { backendPathFlavour, openExternalUrl } from "@/components/panes/terminal/terminal-links";
 import { Button } from "@/components/ui/button";
 import { PenIcon } from "@/components/pen-icons/PenIcon";
 import { openSingletonTab } from "./open-singleton-tab";
 
 const COMPOSER_OPTIONS_ICON = <PenIcon name="settings" className="h-4 w-4" />;
+/** How long a browser download's frame stays: the response has started well before then. */
+const DOWNLOAD_FRAME_MS = 60_000;
+
+/**
+ * Downloads an attachment URL in a browser through a hidden frame, so a failed request (a 404
+ * without attachment headers) loads there instead of replacing the chat.
+ */
+function downloadInFrame(url: string) {
+    const frame = document.createElement("iframe");
+    frame.hidden = true;
+    frame.dataset.mediaDownload = "";
+    frame.src = url;
+    document.body.appendChild(frame);
+    setTimeout(() => frame.remove(), DOWNLOAD_FRAME_MS);
+}
 
 interface SdkSessionPaneProps {
     tab: Tab;
@@ -96,9 +111,10 @@ function SdkSessionPane({
                 if (!media || !url.startsWith(`${media.origin.replace(/\/+$/, "")}/api/media/`))
                     return;
                 if (window.taskflow) void window.taskflow.downloadMediaUrl(url);
-                // Served as an attachment: the page stays, the browser downloads.
-                else window.location.assign(url);
+                else downloadInFrame(url);
             },
+            // The system browser, not an app window.
+            onOpenExternalUrl: openExternalUrl,
         };
     }, [backendId, cwd, workspaceKey, media]);
 

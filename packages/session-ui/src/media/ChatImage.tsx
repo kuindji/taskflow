@@ -119,7 +119,7 @@ export function ChatImage({
         event.preventDefault();
         event.stopPropagation();
         const { items, index } = galleryAt(gallery, item);
-        media.openViewer(items, index);
+        media.openViewer(items, index, fragment ? { fragment } : undefined);
     };
     const interactiveProps = interactive
         ? {

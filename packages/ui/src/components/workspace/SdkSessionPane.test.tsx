@@ -188,6 +188,94 @@ function showTabs(tabs: Tab[], activeTabId: string): HTMLElement {
     );
 }
 
+/**
+ * Shows the SDK tab with one assistant message (`text`) whose media mints on this pane's
+ * backend. `beforeShow` runs once the media record is set, before the pane mounts.
+ */
+async function showChatImage(text: string, beforeShow?: () => Promise<string>) {
+    const mints: unknown[] = [];
+    const { server } = await attach((type, payload) => {
+        if (type === MSG.SDK_SESSION_SUBSCRIBE) {
+            return {
+                kind: "snapshot",
+                snapshot: snapshot({
+                    items: [
+                        {
+                            id: "a-1",
+                            turnId: "turn-1",
+                            createdAt: "2026-12-16T00:00:02.000Z",
+                            kind: "assistant_message",
+                            text,
+                            streaming: false,
+                        },
+                    ],
+                }),
+            } satisfies SdkSessionSubscribeResponse;
+        }
+        if (type === MSG.MEDIA_URL_CREATE) {
+            mints.push(payload);
+            return {
+                url: `/api/media/tok${mints.length}/shot.png`,
+                expiresAt: new Date(Date.now() + 3_600_000).toISOString(),
+            };
+        }
+        return {};
+    });
+    // The pane's backend is reached through its own (tunnel) origin.
+    useBackendStore.setState((state) => ({
+        mediaById: {
+            ...state.mediaById,
+            [BACKEND]: { origin: server.origin, readSupported: true, attachmentsSupported: false },
+        },
+    }));
+    const otherOrigin = await beforeShow?.();
+    if (otherOrigin !== undefined) expect(server.origin).not.toBe(otherOrigin);
+    const el = showTabs([sdkTab], sdkTab.id);
+    await settle();
+    await settle();
+    return { server, mints, el };
+}
+
+/** Right-clicks the chat's image and chooses `action`, with `bridge` as `window.taskflow`. */
+async function chooseMediaAction(el: HTMLElement, action: string, bridge?: object) {
+    const img = el.querySelector("img");
+    if (!img) throw new Error("no chat image");
+    await act(async () => {
+        img.dispatchEvent(
+            new MouseEvent("contextmenu", {
+                bubbles: true,
+                cancelable: true,
+                clientX: 4,
+                clientY: 4,
+            }),
+        );
+    });
+    await settle();
+    const item = document.querySelector<HTMLElement>(`[data-media-action="${action}"]`);
+    if (!item) throw new Error(`no ${action}`);
+    // The menu is portaled to the body, outside `mount`'s guard, so monaco's body click handler
+    // writes a pending promise to the clipboard, which the next such click cancels. Consume it,
+    // so that cancellation is not an unhandled rejection.
+    const clipboard = navigator.clipboard;
+    const write = clipboard.write;
+    clipboard.write = (items: ClipboardItem[]) => {
+        for (const entry of items) {
+            for (const type of entry.types) void entry.getType(type).catch(() => {});
+        }
+        return Promise.resolve();
+    };
+    if (bridge) Object.assign(window, { taskflow: bridge });
+    try {
+        await act(async () => {
+            item.click();
+            await Bun.sleep(30);
+        });
+    } finally {
+        if (bridge) Reflect.deleteProperty(window, "taskflow");
+        clipboard.write = write;
+    }
+}
+
 function findButton(el: HTMLElement, text: string): HTMLButtonElement | undefined {
     return Array.from(el.querySelectorAll("button")).find((btn) => btn.textContent?.includes(text));
 }
@@ -339,95 +427,53 @@ describe("SdkSessionPane", () => {
     });
 
     test("saving an image downloads it from the pane's own backend while another is primary", async () => {
-        const mints: unknown[] = [];
-        const { server } = await attach((type, payload) => {
-            if (type === MSG.SDK_SESSION_SUBSCRIBE) {
-                return {
-                    kind: "snapshot",
-                    snapshot: snapshot({
-                        items: [
-                            {
-                                id: "a-1",
-                                turnId: "turn-1",
-                                createdAt: "2026-12-16T00:00:02.000Z",
-                                kind: "assistant_message",
-                                text: "Here: ![shot](/repo/p1/shot.png)",
-                                streaming: false,
-                            },
-                        ],
-                    }),
-                } satisfies SdkSessionSubscribeResponse;
-            }
-            if (type === MSG.MEDIA_URL_CREATE) {
-                mints.push(payload);
-                return {
-                    url: `/api/media/tok${mints.length}/shot.png`,
-                    expiresAt: new Date(Date.now() + 3_600_000).toISOString(),
-                };
-            }
-            return {};
-        });
-        // The pane's backend is reached through its own (tunnel) origin; another one is primary.
-        useBackendStore.setState((state) => ({
-            mediaById: {
-                ...state.mediaById,
-                [BACKEND]: {
-                    origin: server.origin,
-                    readSupported: true,
-                    attachmentsSupported: false,
-                },
+        const { server, mints, el } = await showChatImage(
+            "Here: ![shot](/repo/p1/shot.png)",
+            async () => {
+                const primary = startTestServer(OTHER_BACKEND, (type) => {
+                    if (type === MSG.SYSTEM_INFO) return { editors: [] };
+                    if (type === MSG.MASTER_SESSIONS_LIST) return { sessions: [] };
+                    if (type === MSG.TASK_LIST) return { tasks: [] };
+                    if (type === MSG.PROJECT_LIST) return { projects: [] };
+                    return {};
+                });
+                servers.push(primary);
+                await openConnection(OTHER_BACKEND, primary.origin);
+                setPrimary(OTHER_BACKEND);
+                return primary.origin;
             },
-        }));
-        const primary = startTestServer(OTHER_BACKEND, (type) => {
-            if (type === MSG.SYSTEM_INFO) return { editors: [] };
-            if (type === MSG.MASTER_SESSIONS_LIST) return { sessions: [] };
-            if (type === MSG.TASK_LIST) return { tasks: [] };
-            if (type === MSG.PROJECT_LIST) return { projects: [] };
-            return {};
-        });
-        servers.push(primary);
-        await openConnection(OTHER_BACKEND, primary.origin);
-        setPrimary(OTHER_BACKEND);
-        const el = showTabs([sdkTab], sdkTab.id);
-        await settle();
-        await settle();
-
-        const img = el.querySelector("img");
-        if (!img) throw new Error("no chat image");
-        await act(async () => {
-            img.dispatchEvent(
-                new MouseEvent("contextmenu", {
-                    bubbles: true,
-                    cancelable: true,
-                    clientX: 4,
-                    clientY: 4,
-                }),
-            );
-        });
-        await settle();
-        const save = document.querySelector<HTMLElement>('[data-media-action="save"]');
-        if (!save) throw new Error("no Save image");
-
+        );
         const downloads: string[] = [];
-        const bridge = {
+        await chooseMediaAction(el, "save", {
             downloadMediaUrl: (url: string) => (downloads.push(url), Promise.resolve(true)),
-        };
-        Object.assign(window, { taskflow: bridge });
-        try {
-            await act(async () => {
-                save.click();
-                await Bun.sleep(30);
-            });
-        } finally {
-            Reflect.deleteProperty(window, "taskflow");
-        }
+        });
         expect(mints.at(-1)).toEqual({
             sessionId: "sdk-1",
             resource: { kind: "file", path: "/repo/p1/shot.png" },
             download: true,
         });
         expect(downloads).toEqual([`${server.origin}/api/media/tok${mints.length}/shot.png`]);
-        expect(server.origin).not.toBe(primary.origin);
+    });
+
+    test("in a browser, Save downloads through a hidden frame and leaves the chat in place", async () => {
+        const { server, mints, el } = await showChatImage("Here: ![shot](/repo/p1/shot.png)");
+        const href = window.location.href;
+        await chooseMediaAction(el, "save");
+        const url = `${server.origin}/api/media/tok${mints.length}/shot.png`;
+        const frame = document.querySelector<HTMLIFrameElement>("iframe[data-media-download]");
+        expect(frame?.getAttribute("src")).toBe(url);
+        expect(frame?.hidden).toBe(true);
+        expect(window.location.href).toBe(href);
+        frame?.remove();
+    });
+
+    test("Open in browser goes to the system browser through the desktop bridge", async () => {
+        const { el } = await showChatImage("See ![cat](https://example.test/cat.png)");
+        const opened: string[] = [];
+        await chooseMediaAction(el, "open-in-browser", {
+            openExternalUrl: (url: string) => (opened.push(url), Promise.resolve()),
+        });
+        expect(opened).toEqual(["https://example.test/cat.png"]);
     });
 
     test("Open diff against stale status refreshes it before giving up", async () => {

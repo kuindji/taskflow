@@ -1,15 +1,37 @@
 // Ported from t3code (MIT): apps/web/src/components/media/MediaActions.tsx at 9fee7d719e (the media context menu: copy path or URL, open the file, save, copy image with the clipboard write started inside the gesture; ContextMenu / Shift+F10 open it at the element's bottom-left).
 import { useState, type KeyboardEvent, type ReactElement } from "react";
 import { ContextMenu } from "radix-ui";
-import { useSessionMedia, type SessionMedia } from "./media-context";
+import { openExternalUrl, useSessionMedia, type SessionMedia } from "./media-context";
 import { imageCopyFormatSupported, MediaFetchBlockedError, readImageAsPng } from "./media-download";
 import type { MediaItem } from "./media-items";
 
+/** How long Copy image stays disabled for a URL whose fetch failed: a network blip passes. */
+const COPY_BLOCK_MS = 60_000;
+
 /**
- * Direct URLs whose copy fetch failed outright (CORS, in practice): learned on the first failure,
- * Copy image stays disabled for them until the app reloads.
+ * Direct URLs whose copy fetch failed outright (CORS, in practice, but a dropped connection looks
+ * the same), with when the mark expires.
  */
-const blockedCopyUrls = new Set<string>();
+const blockedCopyUrls = new Map<string, number>();
+
+/** Marks `uri` blocked; returns the time it did so. */
+function markCopyBlocked(uri: string): number {
+    const now = Date.now();
+    blockedCopyUrls.set(uri, now + COPY_BLOCK_MS);
+    return now;
+}
+
+function copyBlocked(uri: string, now: number): boolean {
+    const until = blockedCopyUrls.get(uri);
+    return until !== undefined && now < until;
+}
+
+/** The time the menu opened; expired marks are dropped. */
+function openedAt(): number {
+    const now = Date.now();
+    for (const [uri, until] of blockedCopyUrls) if (until <= now) blockedCopyUrls.delete(uri);
+    return now;
+}
 
 const SAVE_LABEL: Record<MediaItem["kind"], string> = {
     image: "Save image",
@@ -66,6 +88,9 @@ function openFromKeyboard(event: KeyboardEvent): void {
 function menuEntries(
     item: MediaItem,
     media: SessionMedia,
+    previewFailed: boolean,
+    /** When the menu was last opened (or a copy blocked): blocks expire against it. */
+    checkedAt: number,
     onCopyBlocked: (uri: string) => void,
 ): MenuEntry[] {
     const { sessionId, cache, host } = media;
@@ -75,8 +100,9 @@ function menuEntries(
     if (item.kind === "image") {
         let unavailable: string | undefined;
         if (!imageCopyFormatSupported(item)) unavailable = "Copy isn't available for this format";
-        else if (source.kind !== "resource" && blockedCopyUrls.has(source.uri))
+        else if (source.kind !== "resource" && copyBlocked(source.uri, checkedAt))
             unavailable = "This site doesn't allow copying";
+        else if (previewFailed) unavailable = `The ${item.kind} didn't load`;
         else if (!imageClipboardAvailable()) unavailable = "Copying images isn't available here";
         else if (source.kind === "resource" && !cache) unavailable = "The image isn't loaded yet";
         entries.push({
@@ -122,9 +148,7 @@ function menuEntries(
         entries.push({
             id: "open-in-browser",
             label: "Open in browser",
-            run: () => {
-                window.open(uri, "_blank", "noopener,noreferrer");
-            },
+            run: () => openExternalUrl(host, uri),
         });
     }
 
@@ -146,25 +170,31 @@ interface MediaActionsProps {
     item: MediaItem;
     /** One element that takes a ref and event props (an `img`, a wrapper `div`). */
     children: ReactElement;
+    /** The item could not be shown: actions that read its pixels are disabled. */
+    previewFailed?: boolean;
 }
 
 /**
  * The context menu of a chat image or of the lightbox's current item, opened by right-click,
  * the ContextMenu key or Shift+F10. Client-side files (composer drafts) get none.
  */
-export function MediaActions({ item, children }: MediaActionsProps) {
+export function MediaActions({ item, children, previewFailed = false }: MediaActionsProps) {
     const media = useSessionMedia();
-    const [, setBlockedCount] = useState(0);
+    // Set when the menu opens and when a copy is blocked: the entries are built against it. A new
+    // object each time, so the same clock reading still re-renders.
+    const [check, setCheck] = useState({ at: 0 });
     if (!media || item.source.kind === "local") return children;
 
-    const entries = menuEntries(item, media, (uri) => {
-        blockedCopyUrls.add(uri);
-        setBlockedCount((count) => count + 1);
-    });
+    const entries = menuEntries(item, media, previewFailed, check.at, (uri) =>
+        setCheck({ at: markCopyBlocked(uri) }),
+    );
     if (entries.length === 0) return children;
 
     return (
-        <ContextMenu.Root>
+        <ContextMenu.Root
+            onOpenChange={(open) => {
+                if (open) setCheck({ at: openedAt() });
+            }}>
             <ContextMenu.Trigger asChild onKeyDown={openFromKeyboard}>
                 {children}
             </ContextMenu.Trigger>

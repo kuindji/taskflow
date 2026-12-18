@@ -90,17 +90,13 @@ export function ZoomableImage({ src, alt, isSvg = false, onError, ref }: Zoomabl
             x: bounds.left + viewport.clientWidth / 2,
             y: bounds.top + viewport.clientHeight / 2,
         };
+        // Read before the resize: a smaller image clamps the scroll position.
+        const { scrollLeft, scrollTop } = viewport;
         // The new size must be laid out before the scroll position can keep the anchor in place.
         flushSync(() => setZoom(clamped));
         const resized = viewport.getBoundingClientRect();
         const scroll = anchoredScroll(
-            {
-                zoom,
-                left: bounds.left,
-                top: bounds.top,
-                scrollLeft: viewport.scrollLeft,
-                scrollTop: viewport.scrollTop,
-            },
+            { zoom, left: bounds.left, top: bounds.top, scrollLeft, scrollTop },
             { zoom: clamped, left: resized.left, top: resized.top },
             anchor,
         );

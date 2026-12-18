@@ -3,8 +3,8 @@
 // (If-None-Match, weak file ETag) and assets/MediaFile.ts (streaming an open fd).
 import { read } from "fs";
 import { promisify } from "util";
+import { matchMediaRoute } from "@taskflow/shared";
 import type { ApiRouter } from "../router";
-import { matchMediaRoute } from "../media-route-match";
 import type { MediaAccess, ResolvedMedia } from "../../services/media/media-access";
 import type { AttachmentStore } from "../../services/media/attachments";
 

@@ -79,3 +79,29 @@ test("a failed load calls onError", () => {
     });
     expect(failed).toBeGreaterThan(0);
 });
+
+test("zooming out keeps the anchor from the scroll offsets read before the resize", () => {
+    const { region, live } = render();
+    key(region, "+");
+    key(region, "+");
+    expect(live.textContent).toBe("225% zoom");
+    // happy-dom has no layout: a scroll position clamped to what the current zoom can scroll,
+    // as a browser clamps it once the smaller image is laid out.
+    const maxScroll = () => (live.textContent === "225% zoom" ? 1000 : 500);
+    const writes: number[] = [];
+    let left = 0;
+    Object.defineProperty(region, "scrollLeft", {
+        configurable: true,
+        get: () => Math.min(left, maxScroll()),
+        set: (value: number) => {
+            left = value;
+            writes.push(value);
+        },
+    });
+    region.scrollLeft = 900;
+    writes.length = 0;
+    key(region, "-");
+    expect(live.textContent).toBe("150% zoom");
+    // Anchor at the viewport's (0, 0) corner: content x 900 / 2.25 = 400, at 1.5× 600.
+    expect(writes).toEqual([600]);
+});

@@ -10,6 +10,7 @@ export * from "./types/sdk";
 export * from "./types/media";
 export * from "./utils/media-kind";
 export * from "./utils/markdown-media";
+export * from "./utils/media-route";
 export * from "./types/ws";
 export * from "./types/file";
 export * from "./types/git";

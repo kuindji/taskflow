@@ -66,7 +66,7 @@ interface SdkMediaProviderProps {
     media: SdkSessionMedia | undefined;
     /** Overrides the built-in lightbox (tests, hosts with their own viewer). */
     openViewer?: SessionMedia["openViewer"];
-    /** Open in editor and Save in the media actions; each is hidden when absent. */
+    /** Open in editor and Save in the media actions (each hidden when absent), and opening web URLs. */
     host?: MediaHostCallbacks;
     children: ReactNode;
 }
@@ -124,15 +124,24 @@ export function SdkMediaProvider({
 
     const onOpenFile = host?.onOpenFile;
     const onDownloadMedia = host?.onDownloadMedia;
+    const onOpenExternalUrl = host?.onOpenExternalUrl;
     const value = useMemo<SessionMedia>(
         () => ({
             sessionId,
             cache,
             attachmentsSupported,
             openViewer,
-            host: { onOpenFile, onDownloadMedia },
+            host: { onOpenFile, onDownloadMedia, onOpenExternalUrl },
         }),
-        [cache, sessionId, attachmentsSupported, openViewer, onOpenFile, onDownloadMedia],
+        [
+            cache,
+            sessionId,
+            attachmentsSupported,
+            openViewer,
+            onOpenFile,
+            onDownloadMedia,
+            onOpenExternalUrl,
+        ],
     );
     return (
         <SessionMediaContext.Provider value={value}>

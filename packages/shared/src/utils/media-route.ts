@@ -1,4 +1,5 @@
-import { MEDIA_ROUTE_PREFIX } from "../services/media/media-access";
+/** Where the backend serves chat media: minted reads and attachment uploads. */
+export const MEDIA_ROUTE_PREFIX = "/api/media";
 
 type MediaRouteMatch =
     { kind: "read"; token: string; name: string } | { kind: "upload" | "preflight"; token: string };
@@ -11,8 +12,9 @@ const UPLOAD_PATH = new RegExp(`^${MEDIA_ROUTE_PREFIX}/upload/(${TOKEN})$`);
 /**
  * The exact media routes the token alone authenticates: `GET|HEAD
  * /api/media/<token>/<name>` and `POST|OPTIONS /api/media/upload/<token>`.
- * Shared by the auth check and the route so both agree on the shape. `name` is
- * the decoded last segment.
+ * Shared by the backend's auth check and route and the desktop app's download
+ * check, so all agree on the shape. `name` is the decoded last segment; a name
+ * that does not decode is no match.
  */
 export function matchMediaRoute(method: string, pathname: string): MediaRouteMatch | null {
     if (method === "GET" || method === "HEAD") {

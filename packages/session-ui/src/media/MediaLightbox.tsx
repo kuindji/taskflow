@@ -5,8 +5,9 @@ import { Dialog } from "radix-ui";
 import { cn } from "../utils/cn";
 import { MediaUnavailable } from "./ChatImage";
 import { MediaActions } from "./MediaActions";
-import { useSessionMedia } from "./media-context";
+import { openExternalUrl, useSessionMedia } from "./media-context";
 import type { MediaItem } from "./media-items";
+import type { MediaUrlCache } from "./media-url-cache";
 import { ZoomableImage, type ZoomableImageHandle } from "./ZoomableImage";
 
 /** Pixels an arrow key scrolls a zoomed image. */
@@ -26,10 +27,27 @@ const ICON_BUTTON_CLASS =
 type ShownUrl =
     { status: "loading" } | { status: "ready"; url: string } | { status: "unavailable" };
 
+/** What a mint answers for: a reattach (a new cache) or a navigation asks again. */
+interface MintKey {
+    cache: MediaUrlCache;
+    sessionId: string;
+    showing: number;
+}
+
+function sameMint(a: MintKey | null, b: MintKey | null): boolean {
+    return (
+        a !== null &&
+        b !== null &&
+        a.cache === b.cache &&
+        a.sessionId === b.sessionId &&
+        a.showing === b.showing
+    );
+}
+
 interface MediaLightboxProps {
     items: MediaItem[];
     index: number;
-    /** Appended to the start item's URL when it is a video or audio. */
+    /** Appended to the start item's URL (a media link's `#t=…`, an SVG's `#view`). */
     fragment?: string;
     onClose: () => void;
 }
@@ -48,12 +66,14 @@ export function MediaLightbox({
     const media = useSessionMedia();
     const cache = media?.cache ?? null;
     const sessionId = media?.sessionId ?? "";
-    // Each navigation is a new showing: it mints again, and a late answer for an older one is dropped.
+    // Each navigation is a new showing, and a reattach a new cache: either mints again, and a
+    // late answer (or a disposed cache's rejection) for an older key is dropped.
     const [nav, setNav] = useState({ offset: 0, showing: 0 });
-    const [minted, setMinted] = useState<{ showing: number; url: ShownUrl } | null>(null);
-    const [failedShowing, setFailedShowing] = useState<number | null>(null);
-    const mintedShowingRef = useRef<number | null>(null);
-    const currentShowingRef = useRef(nav.showing);
+    const [minted, setMinted] = useState<{ key: MintKey; url: ShownUrl } | null>(null);
+    /** The URL that failed to load, in the showing it failed in. */
+    const [loadError, setLoadError] = useState<{ showing: number; url: string } | null>(null);
+    const mintedKeyRef = useRef<MintKey | null>(null);
+    const currentKeyRef = useRef<MintKey | null>(null);
     const zoomableImageRef = useRef<ZoomableImageHandle>(null);
     const closeButtonRef = useRef<HTMLButtonElement>(null);
     // Only a press that starts and ends on the empty area closes; a drag across it does not.
@@ -67,15 +87,16 @@ export function MediaLightbox({
     const item = items[index];
     const resource = item?.source.kind === "resource" ? item.source.resource : null;
 
+    const mintKey = cache ? { cache, sessionId, showing: nav.showing } : null;
     useEffect(() => {
-        currentShowingRef.current = nav.showing;
-        if (!resource || !cache || mintedShowingRef.current === nav.showing) return;
-        mintedShowingRef.current = nav.showing;
-        const showing = nav.showing;
+        const key = cache ? { cache, sessionId, showing: nav.showing } : null;
+        currentKeyRef.current = key;
+        if (!resource || !key || sameMint(mintedKeyRef.current, key)) return;
+        mintedKeyRef.current = key;
         const settle = (url: ShownUrl) => {
-            if (currentShowingRef.current === showing) setMinted({ showing, url });
+            if (sameMint(currentKeyRef.current, key)) setMinted({ key, url });
         };
-        cache.mintFresh(sessionId, resource).then(
+        key.cache.mintFresh(sessionId, resource).then(
             ({ url }) => settle({ status: "ready", url }),
             () => settle({ status: "unavailable" }),
         );
@@ -110,17 +131,18 @@ export function MediaLightbox({
 
     let url: ShownUrl;
     if (item.source.kind !== "resource") url = { status: "ready", url: item.source.uri };
-    else if (minted?.showing === nav.showing) url = minted.url;
+    else if (minted && sameMint(minted.key, mintKey)) url = minted.url;
     else url = { status: "loading" };
-    if (failedShowing === nav.showing) url = { status: "unavailable" };
-    const onError = () => setFailedShowing(nav.showing);
 
+    const readyUrl =
+        url.status !== "ready" ? null : index === startIndex ? `${url.url}${fragment}` : url.url;
     const shownUrl =
-        url.status === "ready" && index === startIndex && item.kind !== "image"
-            ? `${url.url}${fragment}`
-            : url.status === "ready"
-              ? url.url
-              : null;
+        readyUrl !== null && loadError?.showing === nav.showing && loadError.url === readyUrl
+            ? null
+            : readyUrl;
+    const onError = () => {
+        if (readyUrl !== null) setLoadError({ showing: nav.showing, url: readyUrl });
+    };
     const originalUrl =
         item.source.kind === "direct" && /^https?:/i.test(item.source.uri) ? item.source.uri : null;
 
@@ -139,6 +161,11 @@ export function MediaLightbox({
                         href={originalUrl}
                         target="_blank"
                         rel="noopener noreferrer"
+                        // Electron would open a link's new window as an app window.
+                        onClick={(event) => {
+                            event.preventDefault();
+                            openExternalUrl(media?.host ?? {}, originalUrl);
+                        }}
                         className="border-border bg-muted text-foreground hover:bg-muted/80 rounded-md border px-3 py-1.5 text-xs font-medium">
                         Open original
                     </a>
@@ -226,11 +253,17 @@ export function MediaLightbox({
                             onClick={() => navigate(-1)}
                         />
                     ) : null}
-                    <div className="relative flex max-h-full max-w-[92vw] flex-col items-center">
-                        <div className="mb-2 flex w-full min-w-[min(14rem,92vw)] items-center gap-2">
+                    {/* Layout only: a press on its empty space (beside a narrow image) reaches the
+                        content and closes; the item and the controls take their own. */}
+                    <div
+                        data-lightbox-frame=""
+                        className="pointer-events-none relative flex max-h-full max-w-[92vw] flex-col items-center">
+                        <div
+                            data-lightbox-header=""
+                            className="pointer-events-none mb-2 flex w-full min-w-[min(14rem,92vw)] items-center gap-2">
                             <span
                                 data-lightbox-title=""
-                                className="me-auto truncate text-sm font-medium text-white/90"
+                                className="pointer-events-auto me-auto truncate text-sm font-medium text-white/90"
                                 aria-live="polite"
                                 aria-atomic="true">
                                 {item.name}
@@ -243,18 +276,17 @@ export function MediaLightbox({
                                 aria-label="Close preview"
                                 className={cn(
                                     ICON_BUTTON_CLASS,
-                                    "text-white/90 hover:bg-white/10 hover:text-white",
+                                    "pointer-events-auto text-white/90 hover:bg-white/10 hover:text-white",
                                 )}>
                                 <Icon path="M18 6 6 18M6 6l12 12" />
                             </button>
                         </div>
-                        {shownUrl === null ? (
-                            content
-                        ) : (
-                            <MediaActions item={item}>
-                                <div className="contents">{content}</div>
-                            </MediaActions>
-                        )}
+                        {/* A preview that can't decode (TIFF) can still be saved or opened. */}
+                        <MediaActions item={item} previewFailed={shownUrl === null}>
+                            <div data-lightbox-item="" className="pointer-events-auto contents">
+                                {content}
+                            </div>
+                        </MediaActions>
                     </div>
                     {count > 1 ? (
                         <NavButton side="right" label="Next media" onClick={() => navigate(1)} />

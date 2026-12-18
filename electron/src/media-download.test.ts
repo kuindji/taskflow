@@ -38,6 +38,9 @@ describe("downloadMediaUrl", () => {
             "http://127.0.0.1:4100/api/media/abc/shot.png/extra",
             "http://127.0.0.1:4100/api/media//shot.png",
             "http://127.0.0.1:4100/api/media/a/../../projects",
+            // Not a signer token, or a name the backend can't decode: its matcher refuses both.
+            "http://127.0.0.1:4100/api/media/abc/shot.png",
+            "http://127.0.0.1:4100/api/media/abc.def/shot%GG.png",
             "http://user:pw@127.0.0.1:4100/api/media/abc/shot.png",
             "file:///api/media/abc/shot.png",
             "not a url",

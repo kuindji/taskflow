@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { matchMediaRoute } from "../../src/api/media-route-match";
+import { matchMediaRoute } from "./media-route";
 
 const TOKEN = "eyJ2IjoxfQ.c2lnbmF0dXJl";
 
@@ -39,6 +39,7 @@ describe("matchMediaRoute", () => {
             ["GET", "/api/media/not-a-token/a.png"],
             ["GET", "/api/media/a.b.c/a.png"],
             ["GET", `/api/media/${TOKEN}/%E0%A4%A.png`],
+            ["GET", `/api/media/${TOKEN}/shot%GG.png`],
             ["POST", `/api/media/upload/${TOKEN}/extra`],
             ["POST", "/api/media/upload/x"],
             ["GET", `/api/mediax/${TOKEN}/a.png`],

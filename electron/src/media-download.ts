@@ -1,7 +1,5 @@
+import { matchMediaRoute } from "@taskflow/shared";
 import type { AttachedBackend } from "./attached-backends";
-
-/** `/api/media/<token>/<name>`: a minted read URL; `upload/<token>` is the upload route. */
-const MEDIA_READ_PATH = /^\/api\/media\/(?!upload\/)[^/]+\/[^/]+$/;
 
 interface DownloadTarget {
     downloadURL(url: string): void;
@@ -19,7 +17,8 @@ function isMediaReadUrl(value: string, attached: AttachedBackend[]): boolean {
         (url.protocol === "http:" || url.protocol === "https:") &&
         url.username === "" &&
         url.password === "" &&
-        MEDIA_READ_PATH.test(url.pathname) &&
+        // The backend's own matcher: the same token shape and name decoding it serves.
+        matchMediaRoute("GET", url.pathname)?.kind === "read" &&
         attached.some((entry) => new URL(entry.origin).origin === url.origin)
     );
 }

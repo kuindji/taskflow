@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, setSystemTime, test } from "bun:test";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { MSG, type MediaUrlCreatePayload } from "@taskflow/shared";
@@ -300,5 +300,99 @@ describe("MediaActions", () => {
         expect(downloads).toHaveLength(1);
         // The menu's click did not close the viewer.
         expect(document.querySelector("[role=dialog]")).not.toBeNull();
+    });
+    for (const [path, reason] of [
+        ["/tmp/scan.tiff", "Copy isn't available for this format"],
+        ["/tmp/broken.png", "The image didn't load"],
+    ]) {
+        test(`${path} that the lightbox can't decode keeps its menu, without Copy image`, async () => {
+            await render(fileItem(path), { onOpenFile: () => {}, onDownloadMedia: () => {} }, true);
+            await act(async () => {
+                document.querySelector<HTMLElement>("[data-testid=opener]")?.click();
+            });
+            await settle();
+            await act(async () => {
+                document.querySelector("[role=dialog] img")?.dispatchEvent(new Event("error"));
+            });
+            const alert = document.querySelector("[role=dialog] [role=alert]");
+            if (!alert) throw new Error("no unavailable state");
+            await openMenu(alert);
+            expect(labels()).toEqual(["Copy image", "Save image", "Copy path", "Open in editor"]);
+            expect(entry("copy-image").getAttribute("title")).toBe(reason);
+            for (const action of ["save", "copy-path", "open-file"]) {
+                expect(entry(action).hasAttribute("data-disabled")).toBe(false);
+            }
+        });
+    }
+    test("Open in browser goes through the host's onOpenExternalUrl", async () => {
+        const opened: string[] = [];
+        await render(directItem("https://example.test/a.png"), {
+            onOpenExternalUrl: (url) => opened.push(url),
+        });
+        await openMenu();
+        await choose("open-in-browser");
+        expect(opened).toEqual(["https://example.test/a.png"]);
+    });
+
+    test("without a host callback Open in browser opens a new tab without an opener", async () => {
+        const calls: unknown[][] = [];
+        const originalOpen = window.open;
+        window.open = (...args: unknown[]) => {
+            calls.push(args);
+            return null;
+        };
+        cleanups.push(() => {
+            window.open = originalOpen;
+        });
+        await render(directItem("https://example.test/a.png"));
+        await openMenu();
+        await choose("open-in-browser");
+        expect(calls).toEqual([["https://example.test/a.png", "_blank", "noopener,noreferrer"]]);
+    });
+
+    test("the lightbox's Open original goes through the host's onOpenExternalUrl", async () => {
+        const opened: string[] = [];
+        await render(
+            directItem("https://example.test/a.png"),
+            { onOpenExternalUrl: (url) => opened.push(url) },
+            true,
+        );
+        await act(async () => {
+            document.querySelector<HTMLElement>("[data-testid=opener]")?.click();
+        });
+        await act(async () => {
+            document.querySelector("[role=dialog] img")?.dispatchEvent(new Event("error"));
+        });
+        const link = document.querySelector<HTMLAnchorElement>("[role=dialog] a");
+        if (!link) throw new Error("no Open original");
+        const click = new MouseEvent("click", { bubbles: true, cancelable: true });
+        await act(async () => {
+            link.dispatchEvent(click);
+        });
+        expect(click.defaultPrevented).toBe(true);
+        expect(opened).toEqual(["https://example.test/a.png"]);
+    });
+    test("a blocked Copy image is offered again after a minute", async () => {
+        const originalFetch = globalThis.fetch;
+        const blocked = () => Promise.reject(new TypeError("Failed to fetch"));
+        globalThis.fetch = Object.assign(blocked, { preconnect: originalFetch.preconnect });
+        const start = Date.now();
+        cleanups.push(() => {
+            globalThis.fetch = originalFetch;
+            setSystemTime();
+        });
+        setSystemTime(start);
+        await render(directItem("https://cors.test/retry.png"));
+        await openMenu();
+        await choose("copy-image");
+        await openMenu();
+        expect(entry("copy-image").hasAttribute("data-disabled")).toBe(true);
+        await act(async () => {
+            document.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, key: "Escape" }));
+        });
+        await settle();
+        setSystemTime(start + 61_000);
+        await openMenu();
+        expect(entry("copy-image").hasAttribute("data-disabled")).toBe(false);
     });
 });

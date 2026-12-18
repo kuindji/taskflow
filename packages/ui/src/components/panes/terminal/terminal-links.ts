@@ -178,7 +178,7 @@ function openExternalUrl(url: string) {
     if (window.taskflow) {
         void window.taskflow.openExternalUrl(url);
     } else {
-        window.open(url, "_blank");
+        window.open(url, "_blank", "noopener,noreferrer");
     }
 }
 

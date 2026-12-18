@@ -1,7 +1,6 @@
-import type { SessionOwnerRef } from "@taskflow/shared";
+import { matchMediaRoute, type SessionOwnerRef } from "@taskflow/shared";
 import { errorResponse } from "./routes/response-helpers";
 import { isMobileHttpRouteAllowed } from "../ws/mobile-policy";
-import { matchMediaRoute } from "./media-route-match";
 
 export type ApiPrincipal = "local" | "mobile" | "mobile-public" | "sdk-agent" | "media-token";
 
