@@ -352,5 +352,7 @@ export function svgViewport(xml: string): { xml: string; width: number; height: 
     const size = width !== null && height !== null ? { width, height } : { ...DEFAULT_SVG_SIZE };
     if (/\sviewBox\s*=/i.test(tag)) return { xml, ...size };
     const withBox = tag.replace(/^<svg\b/i, `<svg viewBox="0 0 ${size.width} ${size.height}"`);
-    return { xml: xml.replace(tag, withBox), ...size };
+    // Sliced, not `replace`: the tag's text may hold `$` patterns.
+    const start = root.index;
+    return { xml: xml.slice(0, start) + withBox + xml.slice(start + tag.length), ...size };
 }

@@ -180,12 +180,20 @@ export function workGroupMediaKey(
     return JSON.stringify(collectWorkGroupMedia(itemIds, itemsById));
 }
 
-/** The media behind `workGroupMediaKey`, with the group's gallery: viewed images, then tool output. */
-export function parseWorkGroupMedia(key: string): WorkGroupMedia & { gallery: MediaItem[] } {
+/**
+ * The media behind `workGroupMediaKey`, with the group's gallery (viewed images, then tool
+ * output) and the viewed images paired into rows for the two-column grid.
+ */
+export function parseWorkGroupMedia(key: string): WorkGroupMedia & {
+    gallery: MediaItem[];
+    viewedRows: WorkGroupMedia["viewed"][];
+} {
     const media = JSON.parse(key) as WorkGroupMedia;
     const gallery = messageMediaItems({
         viewedPaths: media.viewed.filter((entry) => !entry.pending).map((entry) => entry.path),
         outputImages: media.outputImages,
     });
-    return { ...media, gallery };
+    const viewedRows: WorkGroupMedia["viewed"][] = [];
+    for (let i = 0; i < media.viewed.length; i += 2) viewedRows.push(media.viewed.slice(i, i + 2));
+    return { ...media, gallery, viewedRows };
 }

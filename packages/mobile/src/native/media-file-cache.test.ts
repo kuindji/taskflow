@@ -98,6 +98,19 @@ function fakeDeps(opts?: { sizeBytes?: number }) {
     return { deps, files, downloads, thumbnails, deletedDirs };
 }
 
+function deferred() {
+    let resolve: () => void = () => {};
+    const promise = new Promise<void>((r) => {
+        resolve = r;
+    });
+    return { promise, resolve };
+}
+
+/** Lets every pending promise chain run. */
+function flush(): Promise<void> {
+    return new Promise((resolve) => setTimeout(resolve, 0));
+}
+
 /** The message a promise rejects with; fails the test when it resolves. */
 async function rejection(promise: Promise<unknown>): Promise<string> {
     try {
@@ -132,12 +145,12 @@ describe("media file cache", () => {
             cache.localThumbnailFor(request),
             cache.localThumbnailFor(request),
         ]);
-        expect(native).toEqual(block);
+        expect(native.uri).toBe(block.uri);
         // Streaming text appended: the message renders again.
         const again = await cache.localThumbnailFor(request);
         const original = await cache.localOriginalFor(request);
 
-        expect(again).toEqual(block);
+        expect(again.uri).toBe(block.uri);
         expect(urls.calls.whenReady).toBe(1);
         expect(downloads).toHaveLength(1);
         expect(downloads[0]?.maxBytes).toBe(50 * MiB);
@@ -154,7 +167,7 @@ describe("media file cache", () => {
         const item = directItem("https://example.com/x.png");
         const a = await cache.localOriginalFor({ sessionId: "s1", item, cache: null });
         const b = await cache.localOriginalFor({ sessionId: "s2", item, cache: null });
-        expect(b).toEqual(a);
+        expect(b.uri).toBe(a.uri);
         expect(downloads.map((d) => d.url)).toEqual(["https://example.com/x.png"]);
     });
 
@@ -168,7 +181,7 @@ describe("media file cache", () => {
             source: { kind: "local", uri: "file:///picks/pick.jpg" },
             isSvg: false,
         };
-        expect(await cache.localOriginalFor({ sessionId: "s", item, cache: null })).toEqual({
+        expect(await cache.localOriginalFor({ sessionId: "s", item, cache: null })).toMatchObject({
             uri: "file:///picks/pick.jpg",
             mimeType: null,
         });
@@ -183,6 +196,7 @@ describe("media file cache", () => {
         const request = { sessionId: "s", item: fileItem("/tmp/plot.png"), cache: urls.cache };
 
         const first = await cache.localOriginalFor(request);
+        first.release();
         urls.setRevision("r2");
         const second = await cache.localOriginalFor(request);
         expect(second.uri).not.toBe(first.uri);
@@ -198,13 +212,26 @@ describe("media file cache", () => {
         const { deps, files } = fakeDeps({ sizeBytes: 4 * MiB });
         const cache = createMediaFileCache(deps, { budgetBytes: 10 * MiB });
         cache.setMachine("m1");
-        const get = (url: string) =>
-            cache.localOriginalFor({ sessionId: "s", item: directItem(url), cache: null });
+        // Each caller lets go of its lease at once, except the one held on a.
+        const get = async (url: string) => {
+            const file = await cache.localOriginalFor({
+                sessionId: "s",
+                item: directItem(url),
+                cache: null,
+            });
+            file.release();
+            return file;
+        };
 
         const a = await get("https://h/a.png");
         const b = await get("https://h/b.png");
-        const releaseA = cache.pin(a.uri);
-        await get("https://h/a.png"); // a is now the most recent; b the least.
+        const releaseA = (
+            await cache.localOriginalFor({
+                sessionId: "s",
+                item: directItem("https://h/a.png"),
+                cache: null,
+            })
+        ).release; // a is now the most recent; b the least.
         const c = await get("https://h/c.png");
         expect(files.has(b.uri)).toBe(false);
         expect(files.has(a.uri)).toBe(true);
@@ -291,6 +318,99 @@ describe("media file cache", () => {
         ).toBe("Media unavailable: Media not-found");
     });
 
+    test("a new revision arriving during the old download gets its own file", async () => {
+        const { deps, downloads } = fakeDeps();
+        const gate = deferred();
+        const download = deps.download;
+        deps.download = async (url, dest, maxBytes) => {
+            if (url.endsWith("rev=r1")) await gate.promise;
+            return download(url, dest, maxBytes);
+        };
+        const cache = createMediaFileCache(deps);
+        cache.setMachine("m1");
+        const urls = fakeUrlCache();
+        const request = { sessionId: "s", item: fileItem("/tmp/plot.png"), cache: urls.cache };
+
+        const first = cache.localOriginalFor(request);
+        await flush(); // r1 is minted and downloading
+        urls.setRevision("r2");
+        const second = cache.localOriginalFor(request);
+        gate.resolve();
+        const [old, fresh] = await Promise.all([first, second]);
+
+        expect(fresh.uri).not.toBe(old.uri);
+        expect(downloads.map((d) => d.url.slice(-6))).toEqual(["rev=r1", "rev=r2"]);
+    });
+
+    test("a thumbnail made under budget pressure is returned alive and leased", async () => {
+        const { deps, files } = fakeDeps();
+        // One original (1 MiB) and one thumbnail (¼ MiB) fit; anything more evicts.
+        const cache = createMediaFileCache(deps, { budgetBytes: 1.1 * MiB });
+        cache.setMachine("m1");
+        const gate = deferred();
+        const thumbnail = deps.thumbnail;
+        let calls = 0;
+        deps.thumbnail = async (...args) => {
+            if (calls++ === 0) await gate.promise;
+            return thumbnail(...args);
+        };
+        const request = (url: string) => ({ sessionId: "s", item: directItem(url), cache: null });
+
+        // x's original stays held while its native thumbnail is being made.
+        const x = cache.localThumbnailFor(request("https://h/x.png"));
+        await flush();
+        const y = await cache.localThumbnailFor(request("https://h/y.png"));
+        expect(files.has(y.uri)).toBe(true);
+
+        gate.resolve();
+        await x;
+        // Leased: x's thumbnail and original don't push y's thumbnail out.
+        expect(files.has(y.uri)).toBe(true);
+    });
+
+    test("a stale download finishing after A → B → A leaves the new A file alone", async () => {
+        const { deps, files, downloads } = fakeDeps();
+        const gate = deferred();
+        const download = deps.download;
+        let first = true;
+        deps.download = async (url, dest, maxBytes) => {
+            if (first) {
+                first = false;
+                await gate.promise;
+            }
+            return download(url, dest, maxBytes);
+        };
+        const cache = createMediaFileCache(deps);
+        const request = { sessionId: "s", item: directItem("https://h/a.png"), cache: null };
+        cache.setMachine("A");
+        const slow = cache.localOriginalFor(request);
+        await flush();
+        cache.setMachine("B");
+        cache.setMachine("A");
+        const fresh = await cache.localOriginalFor(request);
+
+        gate.resolve();
+        expect(await rejection(slow)).toBe("Media machine-changed");
+        expect(files.has(fresh.uri)).toBe(true);
+        const again = await cache.localOriginalFor(request);
+        expect(again.uri).toBe(fresh.uri);
+        expect(downloads).toHaveLength(2);
+    });
+
+    test("an SVG item downloads with the 1 MiB cap", async () => {
+        const { deps, downloads } = fakeDeps();
+        const cache = createMediaFileCache(deps);
+        cache.setMachine("m1");
+        await cache.localOriginalFor({
+            sessionId: "s",
+            item: directItem("https://h/a.png"),
+            cache: null,
+        });
+        const svg: MediaItem = { ...directItem("https://h/logo.svg"), isSvg: true };
+        await cache.localOriginalFor({ sessionId: "s", item: svg, cache: null });
+        expect(downloads.map((d) => d.maxBytes)).toEqual([50 * MiB, MiB]);
+    });
+
     test("an unreadable image rejects the thumbnail", async () => {
         const { deps } = fakeDeps();
         deps.thumbnail = async () => ({ error: "unreadable" });
@@ -308,13 +428,13 @@ describe("media file cache", () => {
     });
 });
 
-function chunkSource(chunks: Uint8Array[], contentLength: number | null) {
+function chunkSource(chunks: Uint8Array[], contentLength: number | null, mimeType = "image/png") {
     const state = { reads: 0, cancelled: false };
     return {
         state,
         source: {
             contentLength,
-            mimeType: "image/png",
+            mimeType,
             read: async () => {
                 state.reads++;
                 return chunks.shift() ?? null;
@@ -385,6 +505,29 @@ describe("receiveDownload", () => {
         });
         expect(state).toEqual({ reads: 0, cancelled: true });
         expect(sink.state.opened).toBe(false);
+    });
+
+    test("an SVG response over 1 MiB is refused from its Content-Length", async () => {
+        const { source, state } = chunkSource([new Uint8Array(1)], 2 * MiB, "image/svg+xml");
+        const sink = memorySink();
+        expect(await receiveDownload(source, sink.open, 50 * MiB)).toEqual({
+            ok: false,
+            reason: "too-large",
+        });
+        expect(state).toEqual({ reads: 0, cancelled: true });
+        expect(sink.state.opened).toBe(false);
+    });
+
+    test("an SVG response without Content-Length is aborted past 1 MiB", async () => {
+        const half = new Uint8Array(MiB / 2);
+        const { source, state } = chunkSource([half, half, half, half], null, "image/svg+xml");
+        const sink = memorySink();
+        expect(await receiveDownload(source, sink.open, 50 * MiB)).toEqual({
+            ok: false,
+            reason: "too-large",
+        });
+        expect(state.reads).toBe(3);
+        expect(sink.state).toMatchObject({ removed: true, bytes: 0 });
     });
 
     test("a failing write removes the partial file", async () => {

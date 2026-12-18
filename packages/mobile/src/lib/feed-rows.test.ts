@@ -234,6 +234,20 @@ describe("media on rows", () => {
     });
 });
 
+describe("viewed image rows", () => {
+    test("viewed images pair into rows of two", () => {
+        const viewed = (path: string) => ({ path, pending: false });
+        const key = JSON.stringify({
+            viewed: [viewed("/a.png"), viewed("/b.png"), viewed("/c.png")],
+            outputImages: [],
+        });
+        expect(parseWorkGroupMedia(key).viewedRows.map((row) => row.map((e) => e.path))).toEqual([
+            ["/a.png", "/b.png"],
+            ["/c.png"],
+        ]);
+    });
+});
+
 describe("rowIndexForRequest", () => {
     test("finds a standalone request row by its request id", () => {
         const rows = buildFeedRows(sdkState([assistant("a1")], [planApproval("missing")]), false);

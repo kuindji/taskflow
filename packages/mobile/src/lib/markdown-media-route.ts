@@ -73,19 +73,65 @@ export function routeLinkPress(items: MediaItem[], url: string): MediaPressRoute
 }
 
 /**
- * The ready revisions of a message's resource items as one stable string: it changes when a
- * file's revision changes or a resource first becomes ready, not when its URL is re-signed.
+ * The ready resource items of a message as `[item key, revision]` pairs, in order: a re-signed URL
+ * of the same revision changes nothing.
  */
-export function mediaRevisionDigest(
+export function readyRevisions(
     items: readonly MediaItem[],
     read: (resource: SdkMediaResource) => MediaUrlState | null,
-): string {
-    const parts: string[] = [];
+): [string, string][] {
+    const pairs: [string, string][] = [];
     for (const item of items) {
         if (item.source.kind !== "resource") continue;
         const state = read(item.source.resource);
         if (state?.status !== "ready") continue;
-        parts.push(`${item.key}@${state.revision ?? ""}`);
+        pairs.push([item.key, state.revision ?? ""]);
     }
-    return parts.join("\n");
+    return pairs;
+}
+
+/** The key that remounts a message's native renderer, with what it has seen so far. */
+export interface RendererKeyState {
+    key: string;
+    generation: number;
+    hasCache: boolean;
+    /** The first ready revision seen per item key (the one the renderer resolved). */
+    seen: ReadonlyMap<string, string>;
+    version: number;
+}
+
+/**
+ * The renderer's key, kept stable as items first become ready (a playing video isn't torn down
+ * by an image that resolves later; native images wait for their URL anyway). It changes, so the
+ * native images resolve again, on a new connection generation, when the URL cache appears (the
+ * first resolves failed without it) and when an item already seen gets a different revision.
+ * Returns `prev` itself when nothing changed.
+ */
+export function nextRendererKey(
+    prev: RendererKeyState | null,
+    input: { generation: number; hasCache: boolean; ready: readonly (readonly [string, string])[] },
+): RendererKeyState {
+    let changed =
+        prev === null || prev.generation !== input.generation || (input.hasCache && !prev.hasCache);
+    const before = prev?.seen ?? new Map<string, string>();
+    // Copied on the first new pair: `prev` stays as it was.
+    let after: Map<string, string> | null = null;
+    for (const [key, revision] of input.ready) {
+        const known = (after ?? before).get(key);
+        if (known === revision) continue;
+        if (known !== undefined) changed = true;
+        after ??= new Map(before);
+        after.set(key, revision);
+    }
+    if (prev !== null && !changed && after === null && prev.hasCache === input.hasCache) {
+        return prev;
+    }
+    const version = prev === null ? 0 : changed ? prev.version + 1 : prev.version;
+    return {
+        key: `${input.generation}:${version}`,
+        generation: input.generation,
+        hasCache: input.hasCache,
+        seen: after ?? before,
+        version,
+    };
 }

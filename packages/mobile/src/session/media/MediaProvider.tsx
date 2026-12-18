@@ -47,7 +47,8 @@ export function MediaProvider(props: {
 
     // The file cache needs the machine before any image asks for a file. Children's effects run
     // first (the renderer resolves images in a layout effect), so the chat mounts only once the
-    // first machine is set; the re-render this causes happens before the screen is drawn.
+    // first machine is set; the re-render this causes happens before the screen is drawn. The
+    // app sets it too on every switch (`useMediaMachine`); setting the same machine is a no-op.
     useLayoutEffect(() => {
         if (machineId === null) return;
         mediaFileCache().setMachine(machineId);

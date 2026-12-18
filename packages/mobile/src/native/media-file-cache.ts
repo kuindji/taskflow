@@ -5,6 +5,8 @@
  * network access come in as `MediaFileCacheDeps` (production wiring: `media-file-store.ts`).
  */
 import type { MediaItem, MediaUrlCache, MediaUrlState } from "@taskflow/session-ui/core";
+
+import { MAX_SVG_BYTES } from "../lib/svg-sanitize";
 import type { makeThumbnail } from "./media-thumbnail";
 
 const MAX_DOWNLOAD_BYTES = 50 * 1024 * 1024;
@@ -39,12 +41,15 @@ interface DownloadSink {
 /**
  * Streams `source` into a sink, refusing before opening it when `Content-Length` is over
  * `maxBytes` and aborting (and deleting the partial file) as soon as the received bytes pass it.
+ * An `image/svg+xml` response is held to the SVG cap (1 MiB) whatever the item looked like.
  */
 export async function receiveDownload(
     source: DownloadSource,
     openSink: () => DownloadSink,
-    maxBytes: number,
+    itemMaxBytes: number,
 ): Promise<DownloadResult> {
+    const maxBytes =
+        source.mimeType === SVG_MIME ? Math.min(itemMaxBytes, MAX_SVG_BYTES) : itemMaxBytes;
     if (source.contentLength !== null && source.contentLength > maxBytes) {
         source.cancel();
         return { ok: false, reason: "too-large" };
@@ -116,13 +121,18 @@ interface MediaFileRequest {
     cache: Pick<MediaUrlCache, "get" | "whenReady"> | null;
 }
 
-interface LocalOriginal {
+/** Keeps the file from eviction until `release` is called (idempotent). */
+interface Lease {
+    release(): void;
+}
+
+interface LocalOriginal extends Lease {
     /** A `file://` URI. */
     uri: string;
     mimeType: string | null;
 }
 
-interface LocalThumbnail {
+interface LocalThumbnail extends Lease {
     /** A `file://` URI, the long side ≤ 2048 px. */
     uri: string;
     width: number;
@@ -136,18 +146,16 @@ export interface MediaFileCache {
      */
     setMachine(machineId: string): void;
     /**
-     * The item's bytes as a local file. Resource items use the URL the session cache already keeps
-     * fresh (no extra mint); direct items download their URI; local items return as they are.
-     * Concurrent calls for one item share a download. Rejects with a `MediaFileError`.
+     * The item's bytes as a local file, leased to the caller (call `release` when it is no
+     * longer shown or read). Resource items use the URL the session cache already keeps fresh
+     * (no extra mint); direct items download their URI; local items return as they are.
+     * Concurrent calls for one file share a download; a new revision is a new file. SVG items
+     * (and `image/svg+xml` responses) are capped at 1 MiB, the rest at 50 MiB. Rejects with a
+     * `MediaFileError`.
      */
     localOriginalFor(request: MediaFileRequest): Promise<LocalOriginal>;
-    /** A bounded thumbnail of the original (made once per file). SVG rejects with `svg`. */
+    /** A bounded thumbnail of the original (made once per file), leased. SVG rejects with `svg`. */
     localThumbnailFor(request: MediaFileRequest): Promise<LocalThumbnail>;
-    /**
-     * Keeps a file this cache returned from eviction until the result is called (mounted
-     * renderers, the viewer, exports). Unknown URIs pin nothing.
-     */
-    pin(uri: string): () => void;
 }
 
 interface Entry {
@@ -164,6 +172,22 @@ interface Original extends LocalOriginal {
     /** The index key of the original; null for local items, which the cache doesn't own. */
     fileKey: string | null;
 }
+
+/**
+ * A file being made. Its entry is created holding one pin of its own, dropped only once every
+ * waiter has pinned it: eviction can't remove it between its creation and the callers' leases.
+ */
+interface Flight {
+    promise: Promise<Entry>;
+    waiters: number;
+}
+
+interface MintedUrl {
+    url: string;
+    revision?: string;
+}
+
+const NO_LEASE = (): void => {};
 
 const FNV_OFFSET = 0xcbf29ce484222325n;
 const FNV_PRIME = 0x100000001b3n;
@@ -194,19 +218,13 @@ export function createMediaFileCache(
     const budget = options?.budgetBytes ?? DEFAULT_BUDGET_BYTES;
     const entries = new Map<string, Entry>();
     const byUri = new Map<string, Entry>();
-    /** In-flight originals by request key, thumbnails by file key. */
-    const pendingOriginals = new Map<string, Promise<Original>>();
-    const pendingThumbnails = new Map<string, Promise<LocalThumbnail>>();
+    /** URL resolutions by `(session, item)`; files being made by file key. */
+    const resolving = new Map<string, Promise<MintedUrl>>();
+    const flights = new Map<string, Flight>();
     let machineDir: string | null = null;
     let machineId: string | null = null;
     let rootCleared = false;
     let generation = 0;
-
-    function addEntry(key: string, entry: Entry): void {
-        entries.set(key, entry);
-        byUri.set(entry.uri, entry);
-        evict(key);
-    }
 
     function totalBytes(): number {
         let total = 0;
@@ -214,12 +232,12 @@ export function createMediaFileCache(
         return total;
     }
 
-    /** Least recently used unpinned files go first until the budget holds; `keep` stays. */
-    function evict(keep?: string): void {
+    /** Least recently used unpinned files go first until the budget holds. */
+    function evict(): void {
         let total = totalBytes();
         if (total <= budget) return;
         const candidates = [...entries]
-            .filter(([key, entry]) => key !== keep && entry.pins === 0)
+            .filter(([, entry]) => entry.pins === 0)
             .sort((a, b) => a[1].lastUsed - b[1].lastUsed);
         for (const [key, entry] of candidates) {
             if (total <= budget) break;
@@ -230,23 +248,82 @@ export function createMediaFileCache(
         }
     }
 
-    function hit(key: string): Entry | null {
-        const entry = entries.get(key);
-        if (!entry) return null;
-        entry.lastUsed = deps.now();
+    /** Indexes a new file holding its flight's pin (see `Flight`). */
+    function addEntry(key: string, fields: Omit<Entry, "lastUsed" | "pins">): Entry {
+        const entry: Entry = { ...fields, lastUsed: deps.now(), pins: 1 };
+        entries.set(key, entry);
+        byUri.set(entry.uri, entry);
+        evict();
         return entry;
     }
 
-    function currentDir(): string {
-        if (machineDir === null) throw new MediaFileError("no-machine");
-        return machineDir;
+    function pin(entry: Entry): () => void {
+        entry.pins++;
+        let released = false;
+        return () => {
+            if (released) return;
+            released = true;
+            entry.pins--;
+            if (byUri.get(entry.uri) === entry) evict();
+        };
     }
 
-    /** Throws when the machine changed while `gen` was in flight, deleting `orphan` first. */
+    /** Deletes a file a failed or stale job wrote, unless the index owns that path. */
+    function discard(uri: string): void {
+        if (!byUri.has(uri)) deps.deleteFile(uri);
+    }
+
+    /** Throws when the machine changed while `gen` was in flight, discarding `orphan` first. */
     function checkGeneration(gen: number, orphan?: string): void {
         if (gen === generation) return;
-        if (orphan !== undefined) deps.deleteFile(orphan);
+        if (orphan !== undefined) discard(orphan);
         throw new MediaFileError("machine-changed");
+    }
+
+    /** A file name carrying its generation: a stale job can only ever touch its own files. */
+    function fileUri(prefix: string, key: string, gen: number): string {
+        if (machineDir === null) throw new MediaFileError("no-machine");
+        deps.ensureDirectory(machineDir);
+        return `${machineDir}/${prefix}${gen}-${fnv1a64(key)}`;
+    }
+
+    /** The entry of `key` with a lease of the caller's own: known at once, or the shared flight. */
+    async function leaseEntry(
+        key: string,
+        make: () => Promise<Entry>,
+    ): Promise<{ entry: Entry; release: () => void }> {
+        let flight = flights.get(key);
+        if (!flight) {
+            const known = entries.get(key);
+            if (known) {
+                known.lastUsed = deps.now();
+                return { entry: known, release: pin(known) };
+            }
+            flight = { promise: make(), waiters: 0 };
+            flights.set(key, flight);
+        }
+        const current = flight;
+        const leave = (): boolean => {
+            current.waiters--;
+            if (current.waiters > 0) return false;
+            if (flights.get(key) === current) flights.delete(key);
+            return true;
+        };
+        current.waiters++;
+        let entry: Entry;
+        try {
+            entry = await current.promise;
+        } catch (error) {
+            leave();
+            throw error;
+        }
+        const release = pin(entry);
+        if (leave()) {
+            // The last waiter holds its own pin now: drop the flight's.
+            entry.pins--;
+            if (byUri.get(entry.uri) === entry) evict();
+        }
+        return { entry, release };
     }
 
     function coalesce<T>(pending: Map<string, Promise<T>>, key: string, run: () => Promise<T>) {
@@ -259,128 +336,116 @@ export function createMediaFileCache(
         return promise;
     }
 
-    async function fetchOriginal(
+    async function download(
         fileKey: string,
         url: string,
         item: MediaItem,
         gen: number,
-    ): Promise<Original> {
-        const known = hit(fileKey);
-        if (known) return { uri: known.uri, mimeType: known.mimeType, fileKey };
-        const dir = currentDir();
-        deps.ensureDirectory(dir);
-        const uri = `${dir}/o-${fnv1a64(fileKey)}${extensionOf(item.name)}`;
-        const result = await deps.download(url, uri, MAX_DOWNLOAD_BYTES);
+    ): Promise<Entry> {
+        const uri = fileUri("o", fileKey, gen) + extensionOf(item.name);
+        const maxBytes = item.isSvg ? MAX_SVG_BYTES : MAX_DOWNLOAD_BYTES;
+        const result = await deps.download(url, uri, maxBytes);
         if (!result.ok) {
-            deps.deleteFile(uri);
+            discard(uri);
             throw new MediaFileError(result.reason);
         }
         checkGeneration(gen, uri);
-        addEntry(fileKey, {
+        return addEntry(fileKey, {
             uri,
             sizeBytes: result.sizeBytes,
-            lastUsed: deps.now(),
-            pins: 0,
             mimeType: result.mimeType,
             width: 0,
             height: 0,
         });
-        return { uri, mimeType: result.mimeType, fileKey };
     }
 
-    function originalFor(request: MediaFileRequest): Promise<Original> {
+    async function leaseOriginal(fileKey: string, make: () => Promise<Entry>): Promise<Original> {
+        const { entry, release } = await leaseEntry(fileKey, make);
+        return { uri: entry.uri, mimeType: entry.mimeType, fileKey, release };
+    }
+
+    async function resolveUrl(
+        cache: NonNullable<MediaFileRequest["cache"]>,
+        sessionId: string,
+        resource: Parameters<MediaUrlCache["whenReady"]>[1],
+    ): Promise<MintedUrl> {
+        try {
+            return await cache.whenReady(sessionId, resource);
+        } catch (error) {
+            throw new MediaFileError(
+                "unavailable",
+                error instanceof Error ? error.message : undefined,
+            );
+        }
+    }
+
+    async function originalFor(request: MediaFileRequest): Promise<Original> {
         const { sessionId, item, cache } = request;
         const source = item.source;
         if (source.kind === "local") {
-            return Promise.resolve({ uri: source.uri, mimeType: null, fileKey: null });
+            return { uri: source.uri, mimeType: null, fileKey: null, release: NO_LEASE };
         }
-        if (machineDir === null) return Promise.reject(new MediaFileError("no-machine"));
+        if (machineDir === null) throw new MediaFileError("no-machine");
         const gen = generation;
 
         if (source.kind === "direct") {
             const fileKey = JSON.stringify(["direct", source.uri]);
-            return coalesce(pendingOriginals, fileKey, () =>
-                fetchOriginal(fileKey, source.uri, item, gen),
-            );
+            return leaseOriginal(fileKey, () => download(fileKey, source.uri, item, gen));
         }
 
-        if (cache === null) return Promise.reject(new MediaFileError("unavailable"));
+        if (cache === null) throw new MediaFileError("unavailable");
         const resource = source.resource;
         const keyFor = (revision: string) => JSON.stringify([sessionId, item.key, revision]);
-        // A file for the revision the cache already holds needs no request at all.
-        const revision = readyRevision(cache.get(sessionId, resource));
-        if (revision !== null) {
-            const fileKey = keyFor(revision);
-            const known = hit(fileKey);
-            if (known)
-                return Promise.resolve({ uri: known.uri, mimeType: known.mimeType, fileKey });
-        }
-        const requestKey = JSON.stringify([sessionId, item.key]);
-        return coalesce(pendingOriginals, requestKey, async () => {
-            let minted: Awaited<ReturnType<MediaUrlCache["whenReady"]>>;
-            try {
-                minted = await cache.whenReady(sessionId, resource);
-            } catch (error) {
-                throw new MediaFileError(
-                    "unavailable",
-                    error instanceof Error ? error.message : undefined,
-                );
+        // The revision the URL cache already holds: its file (or the download making it) needs
+        // no request at all.
+        const wanted = readyRevision(cache.get(sessionId, resource));
+        if (wanted !== null) {
+            const fileKey = keyFor(wanted);
+            if (entries.has(fileKey) || flights.has(fileKey)) {
+                // Checked just now, synchronously: `leaseEntry` finds one and never makes a file.
+                const unreachable = () => Promise.reject(new MediaFileError("failed"));
+                return leaseOriginal(fileKey, unreachable);
             }
-            checkGeneration(gen);
-            return fetchOriginal(keyFor(minted.revision ?? ""), minted.url, item, gen);
-        });
+        }
+        const resolve = () => resolveUrl(cache, sessionId, resource);
+        let minted = await coalesce(resolving, JSON.stringify([sessionId, item.key]), resolve);
+        // A resolution that began before `wanted` was minted: ask again for the current one.
+        if (wanted !== null && (minted.revision ?? "") !== wanted) minted = await resolve();
+        checkGeneration(gen);
+        const fileKey = keyFor(minted.revision ?? "");
+        return leaseOriginal(fileKey, () => download(fileKey, minted.url, item, gen));
     }
 
     async function thumbnailFor(request: MediaFileRequest): Promise<LocalThumbnail> {
         if (request.item.isSvg) throw new MediaFileError("svg");
         const gen = generation;
+        // Held until the thumbnail exists: the original must outlive the native read.
         const original = await originalFor(request);
-        checkGeneration(gen);
-        if (original.mimeType === SVG_MIME) throw new MediaFileError("svg");
-        const thumbKey = JSON.stringify(["thumbnail", original.fileKey ?? original.uri]);
-        const known = hit(thumbKey);
-        if (known) return { uri: known.uri, width: known.width, height: known.height };
-        return coalesce(pendingThumbnails, thumbKey, async () => {
-            const dir = currentDir();
-            deps.ensureDirectory(dir);
-            // The original must outlive the native read.
-            const release = pin(original.uri);
-            try {
+        try {
+            checkGeneration(gen);
+            if (original.mimeType === SVG_MIME) throw new MediaFileError("svg");
+            const thumbKey = JSON.stringify(["thumbnail", original.fileKey ?? original.uri]);
+            const { entry, release } = await leaseEntry(thumbKey, async () => {
                 const result = await deps.thumbnail(
                     original.uri,
-                    `${dir}/t-${fnv1a64(thumbKey)}`,
+                    fileUri("t", thumbKey, gen),
                     THUMBNAIL_MAX_PIXEL,
                     THUMBNAIL_BUDGET,
                 );
                 if ("error" in result) throw new MediaFileError(result.error);
                 checkGeneration(gen, result.uri);
-                addEntry(thumbKey, {
+                return addEntry(thumbKey, {
                     uri: result.uri,
                     sizeBytes: deps.fileSize(result.uri),
-                    lastUsed: deps.now(),
-                    pins: 0,
                     mimeType: null,
                     width: result.width,
                     height: result.height,
                 });
-                return { uri: result.uri, width: result.width, height: result.height };
-            } finally {
-                release();
-            }
-        });
-    }
-
-    function pin(uri: string): () => void {
-        const entry = byUri.get(uri);
-        if (!entry) return () => {};
-        entry.pins++;
-        let released = false;
-        return () => {
-            if (released) return;
-            released = true;
-            entry.pins--;
-            if (byUri.get(uri) === entry) evict();
-        };
+            });
+            return { uri: entry.uri, width: entry.width, height: entry.height, release };
+        } finally {
+            original.release();
+        }
     }
 
     return {
@@ -395,19 +460,18 @@ export function createMediaFileCache(
             }
             entries.clear();
             byUri.clear();
-            pendingOriginals.clear();
-            pendingThumbnails.clear();
+            resolving.clear();
+            flights.clear();
             generation++;
             machineId = id;
             machineDir = `${deps.rootUri}/${fnv1a64(id)}`;
         },
 
         async localOriginalFor(request) {
-            const { uri, mimeType } = await originalFor(request);
-            return { uri, mimeType };
+            const { uri, mimeType, release } = await originalFor(request);
+            return { uri, mimeType, release };
         },
 
         localThumbnailFor: thumbnailFor,
-        pin,
     };
 }

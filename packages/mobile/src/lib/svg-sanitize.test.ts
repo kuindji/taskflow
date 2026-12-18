@@ -189,3 +189,12 @@ describe("svgViewport", () => {
         expect(svgViewport("<div></div>")).toBeNull();
     });
 });
+
+describe("svgViewport replacement", () => {
+    test("$ patterns in the root tag stay literal", () => {
+        const xml = '<svg width="10" height="10" data-x="$\'$&"><rect/></svg>';
+        expect(svgViewport(xml)?.xml).toBe(
+            '<svg viewBox="0 0 10 10" width="10" height="10" data-x="$\'$&"><rect/></svg>',
+        );
+    });
+});

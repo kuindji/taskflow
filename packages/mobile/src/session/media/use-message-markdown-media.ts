@@ -23,9 +23,11 @@ import type {
     MarkdownImageSource,
 } from "react-native-enriched-markdown";
 
+import { createKeyedLeases } from "../../lib/keyed-leases";
 import { markdownImageItem } from "../../lib/markdown-image-source";
 import {
-    mediaRevisionDigest,
+    nextRendererKey,
+    readyRevisions,
     rendererOwnsImage,
     routeImagePress,
     routeLinkPress,
@@ -35,7 +37,10 @@ import { mediaFileCache } from "../../native/media-file-store";
 import { useMobileMedia } from "./mobile-media";
 
 interface MessageMediaWiring {
-    /** Remounts the renderer on a new socket or a changed file, so native images resolve again. */
+    /**
+     * Remounts the renderer so native images resolve again: on a new socket, when the URL cache
+     * appears, or when a file it showed changed revision (never for an item first becoming ready).
+     */
     rendererKey: string;
     messageMedia: { openItem(item: MediaItem): void };
     resolveImageSource: (image: MarkdownImageOccurrence) => Promise<MarkdownImageSource>;
@@ -58,8 +63,9 @@ function resourceKeys(items: readonly MediaItem[]): string {
 
 /**
  * The media of one Markdown message (and its generated images, which follow the text in its
- * gallery): its ordered items, retained in the session's URL cache while mounted; native images resolved to pinned local thumbnails (never the Markdown URL);
- * image and link taps routed to this message's gallery, the audio sheet or the browser.
+ * gallery): its ordered items, retained in the session's URL cache while mounted; native images
+ * resolved to leased local thumbnails (never the Markdown URL); image and link taps routed to
+ * this message's gallery, the audio sheet or the browser.
  */
 export function useMessageMarkdownMedia(
     markdown: string,
@@ -87,11 +93,14 @@ export function useMessageMarkdownMedia(
         return () => releases.forEach((release) => release());
     }, [cache, sessionId, resources]);
 
+    // The snapshot is a string, so a re-signed URL of the same revision renders nothing.
     const readDigest = useCallback(
         () =>
             cache
-                ? mediaRevisionDigest(resources.items, (resource) => cache.get(sessionId, resource))
-                : "",
+                ? JSON.stringify(
+                      readyRevisions(resources.items, (resource) => cache.get(sessionId, resource)),
+                  )
+                : "[]",
         [cache, sessionId, resources],
     );
     const digest = useSyncExternalStore(
@@ -99,6 +108,18 @@ export function useMessageMarkdownMedia(
         readDigest,
         readDigest,
     );
+    const ready = useMemo(
+        () =>
+            cache && digest !== "[]"
+                ? readyRevisions(resources.items, (resource) => cache.get(sessionId, resource))
+                : [],
+        [cache, sessionId, resources, digest],
+    );
+    const keyInput = { generation, hasCache: cache !== null, ready };
+    const [keyState, setKeyState] = useState(() => nextRendererKey(null, keyInput));
+    const nextKey = nextRendererKey(keyState, keyInput);
+    if (nextKey !== keyState) setKeyState(nextKey);
+    const rendererKey = nextKey.key;
 
     // The renderer's callbacks are stable; they read the latest media and items from here.
     const latest = useRef<{ media: SessionMedia | null; items: MediaItem[] }>({ media, items });
@@ -106,18 +127,14 @@ export function useMessageMarkdownMedia(
         latest.current = { media, items };
     });
 
-    // Native thumbnails stay pinned while the message is mounted.
-    const pins = useRef(new Map<string, () => void>());
-    const mounted = useRef(false);
-    useEffect(() => {
-        mounted.current = true;
-        const held = pins.current;
-        return () => {
-            mounted.current = false;
-            held.forEach((release) => release());
-            held.clear();
-        };
-    }, []);
+    // Native thumbnails stay leased while the renderer instance that asked for them is mounted:
+    // a new key (or unmount) lets go of the old instance's, and its late answers are dropped.
+    // A layout effect: it runs in the commit that mounts the new renderer, before any answer.
+    const [leases] = useState(createKeyedLeases);
+    useLayoutEffect(() => {
+        leases.setKey(rendererKey);
+        return () => leases.setKey(null);
+    }, [leases, rendererKey]);
 
     const resolveImageSource = useCallback(
         async (image: MarkdownImageOccurrence): Promise<MarkdownImageSource> => {
@@ -127,10 +144,9 @@ export function useMessageMarkdownMedia(
             const current = latest.current.media;
             const item = markdownImageItem(image.url);
             if (!current || !item || item.kind !== "image" || item.isSvg) return NO_NATIVE_SOURCE;
-            const files = mediaFileCache();
-            let thumbnail: { uri: string };
+            let thumbnail: { uri: string; release: () => void };
             try {
-                thumbnail = await files.localThumbnailFor({
+                thumbnail = await mediaFileCache().localThumbnailFor({
                     sessionId: current.sessionId,
                     item,
                     cache: current.cache,
@@ -138,12 +154,11 @@ export function useMessageMarkdownMedia(
             } catch {
                 return NO_NATIVE_SOURCE;
             }
-            if (mounted.current && !pins.current.has(thumbnail.uri)) {
-                pins.current.set(thumbnail.uri, files.pin(thumbnail.uri));
-            }
+            // Superseded (or the same file already held): released at once.
+            leases.hold(rendererKey, thumbnail.uri, thumbnail.release);
             return { uri: thumbnail.uri };
         },
-        [],
+        [leases, rendererKey],
     );
 
     const [audioItem, setAudioItem] = useState<MediaItem | null>(null);
@@ -188,7 +203,7 @@ export function useMessageMarkdownMedia(
     const closeAudio = useCallback(() => setAudioItem(null), []);
 
     return {
-        rendererKey: `${generation}:${digest}`,
+        rendererKey,
         messageMedia,
         resolveImageSource,
         onImagePress,

@@ -14,6 +14,7 @@ import { SafeAreaProvider } from "react-native-safe-area-context";
 import { AlertProvider } from "./alerts/AlertProvider";
 import { ConnectionProvider } from "./connection/ConnectionProvider";
 import { useConnection } from "./connection/useConnection";
+import { mediaFileCache } from "./native/media-file-store";
 import { RootNavigator } from "./navigation/RootNavigator";
 import { pendingPairLink } from "./navigation/pending-pair-link";
 import type { RootStackParamList } from "./navigation/types";
@@ -53,10 +54,23 @@ function usePairingLinks(): { onReady: () => void } {
     };
 }
 
+/**
+ * The media file cache follows the connected machine: a switch removes the previous machine's
+ * files even when no chat opens. A chat also sets it before it mounts (`MediaProvider`).
+ */
+function useMediaMachine(): void {
+    const { state } = useConnection();
+    const machineId = "machine" in state ? state.machine.id : null;
+    useEffect(() => {
+        if (machineId !== null) mediaFileCache().setMachine(machineId);
+    }, [machineId]);
+}
+
 function Navigation(): ReactElement {
     const theme = useTheme();
     const { resetKey } = useConnection();
     const links = usePairingLinks();
+    useMediaMachine();
     const isLight = isLightColor(theme.background);
 
     useEffect(() => {

@@ -4,7 +4,8 @@ import type { SdkMediaResource } from "@taskflow/shared";
 
 import {
     markdownBlockMedia,
-    mediaRevisionDigest,
+    nextRendererKey,
+    readyRevisions,
     rendererOwnsImage,
     routeImagePress,
     routeLinkPress,
@@ -109,7 +110,7 @@ describe("routeLinkPress", () => {
     });
 });
 
-describe("mediaRevisionDigest", () => {
+describe("readyRevisions", () => {
     const states = new Map<string, MediaUrlState>();
     const read = (resource: SdkMediaResource): MediaUrlState | null =>
         resource.kind === "file" ? (states.get(resource.path) ?? null) : null;
@@ -123,27 +124,72 @@ describe("mediaRevisionDigest", () => {
         ...(revision === undefined ? {} : { revision }),
     });
 
-    test("only ready resource items count", () => {
-        states.clear();
-        expect(mediaRevisionDigest(items, read)).toBe("");
-        states.set("/tmp/a.png", { status: "loading", url: null });
-        expect(mediaRevisionDigest(items, read)).toBe("");
-        states.set("/tmp/a.png", ready("r1"));
-        const one = mediaRevisionDigest(items, read);
-        expect(one).not.toBe("");
-        expect(one).not.toContain("example.com");
-    });
+    const key = (path: string) => items.find((item) => item.path === path)?.key ?? "";
 
-    test("the same revisions give the same string; a new revision changes it", () => {
+    test("only ready resource items count, with their revision (never the URL)", () => {
         states.clear();
+        expect(readyRevisions(items, read)).toEqual([]);
+        states.set("/tmp/a.png", { status: "loading", url: null });
+        expect(readyRevisions(items, read)).toEqual([]);
         states.set("/tmp/a.png", ready("r1"));
         states.set("/tmp/c.png", ready());
-        const before = mediaRevisionDigest(items, read);
-        expect(mediaRevisionDigest(items, read)).toBe(before);
+        expect(readyRevisions(items, read)).toEqual([
+            [key("/tmp/a.png"), "r1"],
+            [key("/tmp/c.png"), ""],
+        ]);
         states.set("/tmp/a.png", ready("r1", "https://backend/m/2"));
-        expect(mediaRevisionDigest(items, read)).toBe(before);
-        states.set("/tmp/a.png", ready("r2"));
-        expect(mediaRevisionDigest(items, read)).not.toBe(before);
+        expect(readyRevisions(items, read)).toEqual([
+            [key("/tmp/a.png"), "r1"],
+            [key("/tmp/c.png"), ""],
+        ]);
+    });
+});
+
+describe("nextRendererKey", () => {
+    const start = nextRendererKey(null, { generation: 1, hasCache: true, ready: [] });
+
+    test("an item first becoming ready keeps the key (and the state object)", () => {
+        const one = nextRendererKey(start, { generation: 1, hasCache: true, ready: [["a", "r1"]] });
+        expect(one.key).toBe(start.key);
+        const two = nextRendererKey(one, {
+            generation: 1,
+            hasCache: true,
+            ready: [
+                ["a", "r1"],
+                ["b", "r1"],
+            ],
+        });
+        expect(two.key).toBe(start.key);
+        expect(nextRendererKey(two, { generation: 1, hasCache: true, ready: [["a", "r1"]] })).toBe(
+            two,
+        );
+    });
+
+    test("a seen item with a new revision changes the key", () => {
+        const seen = nextRendererKey(start, {
+            generation: 1,
+            hasCache: true,
+            ready: [["a", "r1"]],
+        });
+        const next = nextRendererKey(seen, { generation: 1, hasCache: true, ready: [["a", "r2"]] });
+        expect(next.key).not.toBe(start.key);
+        // r2 is now the seen revision: it stays.
+        expect(
+            nextRendererKey(next, { generation: 1, hasCache: true, ready: [["a", "r2"]] }).key,
+        ).toBe(next.key);
+    });
+
+    test("a new connection generation changes the key", () => {
+        const next = nextRendererKey(start, { generation: 2, hasCache: true, ready: [] });
+        expect(next.key).not.toBe(start.key);
+    });
+
+    test("the cache appearing changes the key; it going away doesn't", () => {
+        const none = nextRendererKey(null, { generation: 1, hasCache: false, ready: [] });
+        const some = nextRendererKey(none, { generation: 1, hasCache: true, ready: [] });
+        expect(some.key).not.toBe(none.key);
+        const gone = nextRendererKey(some, { generation: 1, hasCache: false, ready: [] });
+        expect(gone.key).toBe(some.key);
     });
 });
 

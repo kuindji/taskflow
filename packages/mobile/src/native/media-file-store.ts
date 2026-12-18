@@ -11,6 +11,7 @@ import {
     type DownloadResult,
     type MediaFileCache,
 } from "./media-file-cache";
+import { decodeDataUri, mimeTypeOf } from "../lib/data-uri";
 import { makeThumbnail } from "./media-thumbnail";
 
 function fileSink(destUri: string) {
@@ -26,32 +27,20 @@ function fileSink(destUri: string) {
     };
 }
 
-function mimeTypeOf(contentType: string | null): string | null {
-    const mime = contentType?.split(";", 1)[0]?.trim().toLowerCase();
-    return mime ? mime : null;
-}
-
-/** A `data:` URI's bytes, decoded locally (it is already in memory): same contract as a download. */
+/** A `data:` URI's bytes, decoded locally (capped while decoding): same contract as a download. */
 function receiveDataUri(url: string, destUri: string, maxBytes: number): Promise<DownloadResult> {
-    const match = /^data:([^,]*),([\s\S]*)$/i.exec(url);
-    if (match === null) return Promise.resolve({ ok: false, reason: "failed" });
-    const meta = match[1] ?? "";
-    const payload = match[2] ?? "";
-    const base64 = /;base64$/i.test(meta);
-    let decoded: Uint8Array | null = null;
-    const decode = (): Uint8Array => {
-        if (base64) return Uint8Array.from(atob(payload), (char) => char.charCodeAt(0));
-        return new TextEncoder().encode(decodeURIComponent(payload));
-    };
+    const decoded = decodeDataUri(url, maxBytes);
+    if (decoded === null) return Promise.resolve({ ok: false, reason: "failed" });
+    if (decoded === "too-large") return Promise.resolve({ ok: false, reason: "too-large" });
+    let sent = false;
     return receiveDownload(
         {
-            // Decoding allocates the whole body: refuse an oversized one from its length first.
-            contentLength: base64 ? Math.floor((payload.length * 3) / 4) : payload.length,
-            mimeType: mimeTypeOf(meta),
+            contentLength: decoded.bytes.byteLength,
+            mimeType: decoded.mimeType,
             read: async () => {
-                if (decoded !== null) return null;
-                decoded = decode();
-                return decoded;
+                if (sent) return null;
+                sent = true;
+                return decoded.bytes;
             },
             cancel: () => {},
         },
@@ -112,9 +101,9 @@ function deleteDirectory(uri: string): void {
 let instance: MediaFileCache | null = null;
 
 /**
- * The one media file cache of the app. Call `setMachine(machineId)` whenever the connected
- * machine is known (before the first `local*For`), then use `localOriginalFor`,
- * `localThumbnailFor` and `pin` from components.
+ * The one media file cache of the app. `setMachine(machineId)` follows the connection (App) and
+ * runs before a chat mounts (MediaProvider); components then use `localOriginalFor` and
+ * `localThumbnailFor`, releasing each returned lease when the file is no longer shown or read.
  */
 export function mediaFileCache(): MediaFileCache {
     instance ??= createMediaFileCache({

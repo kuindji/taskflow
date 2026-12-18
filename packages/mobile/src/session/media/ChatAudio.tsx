@@ -36,7 +36,11 @@ export function ChatAudio(props: { item: MediaItem }): ReactElement {
         };
     }, []);
 
-    if (phase === "failed" || (phase === "loaded" && status.playbackState === "failed")) {
+    // iOS reports a failed item (corrupt or unreachable audio) through `status.error`;
+    // `playbackState` only describes the player.
+    const itemFailed =
+        phase === "loaded" && (status.error !== null || status.playbackState === "failed");
+    if (phase === "failed" || itemFailed) {
         return <MediaUnavailable label="Audio unavailable" frame={{ width: "100%", height: 56 }} />;
     }
 
@@ -60,7 +64,7 @@ export function ChatAudio(props: { item: MediaItem }): ReactElement {
             );
             return;
         }
-        if (phase !== "loaded") return;
+        if (phase !== "loaded" || !status.isLoaded) return;
         if (status.playing) {
             player.pause();
             return;
@@ -71,19 +75,19 @@ export function ChatAudio(props: { item: MediaItem }): ReactElement {
     };
 
     const playing = phase === "loaded" && status.playing;
-    const time =
-        phase === "loaded"
-            ? `${clockTime(status.currentTime)} / ${clockTime(status.duration)}`
-            : phase === "resolving"
-              ? "Loading…"
-              : "Audio";
+    const loading = phase === "resolving" || (phase === "loaded" && !status.isLoaded);
+    const time = loading
+        ? "Loading…"
+        : phase === "loaded"
+          ? `${clockTime(status.currentTime)} / ${clockTime(status.duration)}`
+          : "Audio";
 
     return (
         <View style={[styles.row, { backgroundColor: theme.card, borderColor: theme.hairline }]}>
             <Pressable
                 accessibilityRole="button"
                 accessibilityLabel={playing ? `Pause ${item.name}` : `Play ${item.name}`}
-                disabled={phase === "resolving"}
+                disabled={loading}
                 hitSlop={8}
                 onPress={toggle}
                 style={[styles.button, { backgroundColor: theme.accent }]}>

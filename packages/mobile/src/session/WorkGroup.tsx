@@ -36,24 +36,31 @@ function ViewedCell(props: {
     );
 }
 
-/** The group's viewed images, each once, in two columns; a pending read holds an empty frame. */
+/**
+ * The group's viewed images, each once, in exactly two columns (rows of two, so a wide iPad
+ * doesn't fit a third); a pending read holds an empty frame.
+ */
 function ViewedImagesGrid(props: {
-    viewed: { path: string; pending: boolean }[];
+    rows: { path: string; pending: boolean }[][];
 }): ReactElement | null {
     const [width, setWidth] = useState(0);
     const side = Math.min(VIEWED_MAX, Math.max(0, (width - VIEWED_GAP) / 2));
     const frame = useMemo(() => ({ width: side, height: side }), [side]);
-    if (props.viewed.length === 0) return null;
+    if (props.rows.length === 0) return null;
     return (
         <View onLayout={(event) => setWidth(event.nativeEvent.layout.width)} style={styles.viewed}>
             {side > 0
-                ? props.viewed.map((entry) => (
-                      <ViewedCell
-                          key={entry.path}
-                          path={entry.path}
-                          pending={entry.pending}
-                          frame={frame}
-                      />
+                ? props.rows.map((row) => (
+                      <View key={row[0]?.path} style={styles.viewedRow}>
+                          {row.map((entry) => (
+                              <ViewedCell
+                                  key={entry.path}
+                                  path={entry.path}
+                                  pending={entry.pending}
+                                  frame={frame}
+                              />
+                          ))}
+                      </View>
                   ))
                 : null}
         </View>
@@ -125,7 +132,7 @@ export const WorkGroup = memo(
                             ))}
                         </View>
                     ) : null}
-                    <ViewedImagesGrid viewed={media.viewed} />
+                    <ViewedImagesGrid rows={media.viewedRows} />
                 </View>
             </MessageMediaContext.Provider>
         );
@@ -143,5 +150,6 @@ const styles = StyleSheet.create({
     preview: { flex: 1, minWidth: 0, fontSize: TYPE.caption },
     more: { fontSize: TYPE.caption },
     items: { paddingBottom: 6 },
-    viewed: { flexDirection: "row", flexWrap: "wrap", gap: VIEWED_GAP, paddingBottom: 6 },
+    viewed: { gap: VIEWED_GAP, paddingBottom: 6 },
+    viewedRow: { flexDirection: "row", gap: VIEWED_GAP },
 });

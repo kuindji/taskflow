@@ -37,35 +37,35 @@ type FileRequest = Parameters<MediaFileCache["localOriginalFor"]>[0];
 
 const MAX_BOX = 480;
 
-/** The original's sanitised SVG text, pinned while shown. */
+/** The original's sanitised SVG text, leased while shown. */
 async function loadSvg(
     files: MediaFileCache,
     request: FileRequest,
 ): Promise<{ shown: Shown; release: () => void }> {
     const original = await files.localOriginalFor(request);
-    const release = files.pin(original.uri);
     try {
         const file = new File(original.uri);
+        // The download is already capped at 1 MiB; a local file isn't.
         if (file.size > MAX_SVG_BYTES) throw new MediaFileError("too-large");
         const sanitized = sanitizeSvg(await file.text());
         const viewport = sanitized === null ? null : svgViewport(sanitized);
         if (viewport === null) throw new MediaFileError("unreadable");
-        return { shown: { kind: "svg", ...viewport }, release };
+        return { shown: { kind: "svg", ...viewport }, release: original.release };
     } catch (error) {
-        release();
+        original.release();
         throw error;
     }
 }
 
-/** A bounded thumbnail of the original, pinned while shown; SVG falls back to `loadSvg`. */
+/** A bounded thumbnail of the original, leased while shown; SVG falls back to `loadSvg`. */
 async function loadImage(
     files: MediaFileCache,
     request: FileRequest,
 ): Promise<{ shown: Shown; release: () => void }> {
     if (request.item.isSvg) return loadSvg(files, request);
     try {
-        const thumbnail = await files.localThumbnailFor(request);
-        return { shown: { kind: "bitmap", ...thumbnail }, release: files.pin(thumbnail.uri) };
+        const { release, ...thumbnail } = await files.localThumbnailFor(request);
+        return { shown: { kind: "bitmap", ...thumbnail }, release };
     } catch (error) {
         // An extensionless URL that turned out to be SVG.
         if (error instanceof MediaFileError && error.reason === "svg") {
@@ -191,13 +191,12 @@ export function ChatImage(props: {
                 {shown.kind === "svg" ? (
                     <SvgXml xml={shown.xml} width="100%" height="100%" onError={failed} />
                 ) : (
+                    // The file cache is the disk store: expo-image keeps decoded images in memory
+                    // only, keyed by the thumbnail URI (it names the machine, generation and file).
                     <Image
-                        source={{
-                            uri: shown.uri,
-                            cacheKey: revision ? `${item.key}@${revision}` : item.key,
-                        }}
+                        source={{ uri: shown.uri }}
                         contentFit={props.fit ?? "contain"}
-                        cachePolicy="memory-disk"
+                        cachePolicy="memory"
                         accessible={false}
                         onError={failed}
                         style={styles.fill}
