@@ -25,9 +25,9 @@ interface MediaUrlCache {
   dispose(): void;
 }
 ```
-Rules: `retain` mints if needed and schedules a background re-mint at `min(issued + urlRefreshMs, expiresAt − 5 min)` while retained, keeping the shown URL until the new one is ready (Review Focus 2); one request per resource key at a time (Review Focus 5); ≤ 6 in flight; `supported: false` or an error whose message starts with `No handler for message type` → every state `unsupported`, no requests (Review Focus 3); `forbidden`/`not-found`/`not-media` are permanent until `dispose`; network errors → `offline`, retried when `transport.onReconnect` fires; `reportLoadError` re-mints once, a second error within 10 s → `unavailable`. The host disposes and rebuilds the cache when the origin changes.
+Rules: `retain` mints if needed and schedules a background re-mint at `issued + max(60 s, min(ttl / 2, ttl − 5 min))` (ttl = `expiresAt − issued`) while retained, keeping the shown URL until the new one is ready (Review Focus 2); one request per resource key at a time (Review Focus 5); ≤ 6 in flight; `supported: false` or an error whose message starts with `No handler for message type` → every state `unsupported`, no requests (Review Focus 3); `forbidden`/`not-found`/`not-media` are permanent until `dispose`; network errors → `offline`, retried when `transport.onReconnect` fires; `reportLoadError` re-mints once, a second error within 10 s → `unavailable`. The host disposes and rebuilds the cache when the origin changes.
 
-Tests (fake transport, clock, timers): two `retain`s → one request; a 7th concurrent mint waits; a retained resource re-mints at 30 min with no `get` call and swaps the URL; an unretained one does not; `No handler for message type: media:url-create` → `unsupported`, no further requests; an offline failure retries on reconnect; `reportLoadError` twice → `unavailable`; `mintFresh` always requests.
+Tests (fake transport, clock, timers): two `retain`s → one request; a 7th concurrent mint waits; a retained resource re-mints at 30 min with no `get` call and swaps the URL; an unretained one does not; with a 120 s TTL a retained resource re-mints every 60 s and never more often; `No handler for message type: media:url-create` → `unsupported`, no further requests; an offline failure retries on reconnect; `reportLoadError` twice → `unavailable`; `mintFresh` always requests.
 
 - [ ] failing tests → implement → `bun test packages/session-ui/src/media/media-url-cache.test.ts` → commit `feat(session-ui): signed media URL cache`.
 
@@ -39,17 +39,17 @@ Tests (fake transport, clock, timers): two `retain`s → one request; a 7th conc
 ```ts
 type AttachmentDraft = { localId: string; name: string; mimeType: string; sizeBytes: number; previewUri: string;
   state: "uploading" | "ready" | "failed"; attachmentId?: string; error?: string };
-type UploadFn = (url: string, body: unknown, mimeType: string, sizeBytes: number) => Promise<void>;
+type UploadFn = (url: string, body: unknown, mimeType: string, sizeBytes: number, signal: AbortSignal) => Promise<void>;
 createAttachmentDrafts(opts: { transport: SdkTransport; origin: string; sessionId: string; upload: UploadFn }): {
   add(file: { name: string; mimeType: string; sizeBytes: number; body: unknown; previewUri: string }): { localId: string } | { error: string };
   remove(localId: string): void; retry(localId: string): void;
   list(): AttachmentDraft[]; subscribe(l: () => void): () => void;
   readyIds(): string[] | null;   // null while any draft is uploading or failed
-  clear(): void; dispose(): void; // dispose aborts uploads; callers revoke preview URIs
+  clear(): void; dispose(): void; // dispose aborts in-flight uploads through their signals and ignores late results; callers revoke preview URIs
 }
 canSendPrompt(text: string, drafts: AttachmentDraft[]): boolean;   // text non-blank, or ≥1 draft and all ready
 ```
-Tests: an 11th image → `"Up to 10 images per message"`; a TIFF → `"PNG, JPEG, GIF or WebP only"`; an 11 MiB file → `"Images must be 10 MB or smaller"`; `readyIds` null while uploading; a failed upload keeps the draft with its error and `retry` re-uploads; `canSendPrompt("", [ready])` true, `("", [])` false, `("hi", [uploading])` false.
+Tests: an 11th image → `"Up to 10 images per message"`; a TIFF → `"PNG, JPEG, GIF or WebP only"`; an 11 MiB file → `"Images must be 10 MB or smaller"`; `readyIds` null while uploading; a failed upload keeps the draft with its error and `retry` re-uploads; `canSendPrompt("", [ready])` true, `("", [])` false, `("hi", [uploading])` false; `dispose` aborts an in-flight upload's signal and a result arriving afterwards changes nothing; each upload requests a fresh upload URL right before transferring.
 
 - [ ] failing tests → implement → run → commit `feat(session-ui): composer attachment drafts`.
 
@@ -59,11 +59,12 @@ Tests: an 11th image → `"Up to 10 images per message"`; a TIFF → `"PNG, JPEG
 
 **Produces:**
 - `type MediaItem = { key: string; name: string; kind: "image" | "video" | "audio"; source: { kind: "direct"; uri: string } | { kind: "resource"; resource: SdkMediaResource }; isSvg: boolean; path?: string }`
-- `messageMediaItems(input: { markdown?: string; attachments?: SdkImageAttachment[]; viewedPaths?: string[]; outputImages?: { itemId: string; images: SdkOutputImage[] }[] }): MediaItem[]` — document order, de-duplicated by `key`; markdown sources via `markdownImageSources` + `classifyMarkdownMediaSource`, blocked ones skipped.
-- `galleryAt(items: MediaItem[], tappedKey: string): { items: MediaItem[]; index: number }`.
+- `mediaItemFromDestination(dest: string, name?: string): MediaItem | null` — the one item factory, used for markdown images, links to media, direct URLs and file paths alike (null when blocked or not media).
+- `messageMediaItems(input: { markdown?: string; attachments?: SdkImageAttachment[]; viewedPaths?: string[]; outputImages?: { itemId: string; images: SdkOutputImage[] }[]; generatedImages?: { path: string }[] }): MediaItem[]` — document order, de-duplicated by `key`; markdown sources via `markdownImageSources` + `mediaItemFromDestination`.
+- `galleryAt(items: MediaItem[], tapped: MediaItem): { items: MediaItem[]; index: number }` — when `tapped` is not in `items` (a link-only message), it is inserted at the front.
 - `loneImageFrameSize(natural: { width: number; height: number } | null, maxHeight = 192): { width: number; height: number }` (port: ≤ 192 tall, never upscaled, ≥ 24 wide; unknown size → 192×192).
 - `fitImageBox(natural, availableWidth, max = 480): { width: number; height: number }`.
 
-Tests: three markdown images + one attachment → four items in order; the same path twice → one item; a blocked source is skipped; `galleryAt` index; `loneImageFrameSize` tall, wide, tiny and unknown cases; `fitImageBox` never upscales.
+Tests: three markdown images + one attachment → four items in order; the same path twice → one item; a blocked source is skipped; `galleryAt` index; `galleryAt` for a link-only message returns `[tapped]` at index 0; an audio link yields an `audio` item; generated images follow the markdown images; `loneImageFrameSize` tall, wide, tiny and unknown cases; `fitImageBox` never upscales.
 
 - [ ] failing tests → implement → run → commit `feat(session-ui): media gallery and sizing helpers`.

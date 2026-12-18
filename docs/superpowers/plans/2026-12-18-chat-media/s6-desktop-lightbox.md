@@ -31,10 +31,12 @@ Tests: opening the second of three items shows `(2/3)`; ArrowRight on the last w
 **Files:** Create `media/MediaActions.tsx`, `media/media-download.ts` (+ test).
 
 Right-click (and Shift+F10 / ContextMenu key) on a chat image or in the lightbox:
-- **Copy image:** `fetch` the bytes (the media route sends CORS), `createImageBitmap` → canvas → PNG blob, `navigator.clipboard.write([new ClipboardItem({ "image/png": promise })])` started inside the gesture; cap 64 MP. For a direct third-party image the fetch may fail on CORS: the item is then disabled with the tooltip "This site doesn't allow copying".
-- **Save image / Save video:** `mintFresh(…, { download: true })`, fetch → blob → object URL → `<a download>`; a third-party URL without CORS opens in the browser instead.
+- **Copy image:** refuse before decoding when the known size (mint `width × height`, or the decoded header of the fetched bytes) exceeds 64 MP; `fetch` the bytes (the media route sends CORS), `createImageBitmap` → canvas → PNG blob, `navigator.clipboard.write([new ClipboardItem({ "image/png": promise })])` started inside the gesture; cap 64 MP. For a direct third-party image the fetch may fail on CORS: the item is then disabled with the tooltip "This site doesn't allow copying".
+- **Save image / Save video:** `mintFresh(…, { download: true })` (the response carries `Content-Disposition: attachment`), then hand the URL to a streaming download, never a renderer blob: in Electron a new IPC `download-media-url` (main process, `webContents.downloadURL`) that accepts only `<attached backend origin>/api/media/<token>/<name>` URLs, validated like `ipc-handlers.ts:66-94`; in a browser a plain navigation to the URL. A direct third-party URL opens in the browser.
 - **Copy path** (file resources) or **Copy URL** (direct). **Open in editor** (file resources, `onOpenFile`).
 
-Tests: menu for a file image lists Copy image, Save image, Copy path, Open in editor; a direct URL lists Copy URL and no Open in editor; Save requests `mintFresh` with `download: true`; a CORS failure disables Copy image.
+Tests: menu for a file image lists Copy image, Save image, Copy path, Open in editor; a direct URL lists Copy URL and no Open in editor; Save requests `mintFresh` with `download: true` and calls the download bridge with the URL; the IPC handler refuses a URL on a non-attached origin or outside `/api/media/`; a 100 MP image disables Copy image without decoding; a CORS failure disables Copy image.
+
+**Files (Electron):** Modify `electron/src/ipc-handlers.ts`, the preload bridge, and its test.
 
 - [ ] failing tests → implement → run → commit `feat(session-ui): copy, save and open actions for chat media`.
