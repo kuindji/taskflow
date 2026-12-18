@@ -74,9 +74,10 @@ function SdkSessionPane({
     }
 
     // One view instance across interrupted -> live, so the transcript stays up until the
-    // live snapshot replaces it.
+    // live snapshot replaces it. `min-w-0`: as a flex item the pane would otherwise be at
+    // least as wide as the transcript's longest unbreakable line, and get clipped.
     return (
-        <div className="flex h-full min-h-0 flex-1 flex-col">
+        <div className="flex h-full min-h-0 min-w-0 flex-1 flex-col">
             {banner}
             <SdkSessionView
                 backendId={backendId}

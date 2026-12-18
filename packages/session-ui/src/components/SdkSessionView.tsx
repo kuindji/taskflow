@@ -316,7 +316,7 @@ export const SdkSessionView = memo(function SdkSessionView({
     }
 
     return (
-        <div className={cn("bg-background flex h-full min-h-0 flex-1 flex-col", className)}>
+        <div className={cn("bg-background flex h-full min-h-0 min-w-0 flex-1 flex-col", className)}>
             <SdkTimeline
                 key={`timeline:${sessionKey}`}
                 sessionKey={sessionKey}
