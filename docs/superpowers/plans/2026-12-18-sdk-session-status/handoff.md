@@ -3,15 +3,24 @@
 ## Status
 
 - Plan written 2026-12-18. Sol plan review: R1 (3 P1, 5 P2, 2 P3) folded in. R2 (5 P1, 4 P2, 1 P3) led to a simpler contract: the wire status vocabulary stays the same, `input` is derived on the client from pending counts, and visits target an opaque unseen-outcome id. R3: the earlier blockers are resolved; 1 P1 (desktop backend-id rekey) was removed by dropping the ownership check; P2s folded in; the P3 stale-list ordering is accepted as a known limitation (`02-desktop.md`). R4 found no P1s. Its P2s and P3s are folded in: moves of closing sessions are rejected, visits are gated on view readiness, `sent` keys are evicted on clear, and mixed-version fixtures are added. Recovery after a failed nested owner drain is an accepted known limitation (`01-backend.md`). The plan is ready for implementation.
-- Section 1 (backend) is implemented in `ccf1f2c9`, plan commit `e57ad7a5`. The backend suite passes (2097 tests). Its Sol review is in progress in the orchestrating thread, which applies any fixes.
-- Sections 2 (desktop) and 3 (mobile) are running in parallel T3 threads on this worktree.
+- Section 1 (backend) is DONE: `ccf1f2c9` (plan commit `e57ad7a5`). The backend suite passes (2097 tests). In Sol's review the only finding was the client typecheck gap, which Sections 2 and 3 closed.
 - Section 2 (desktop) is DONE: `e79c4f05` (input status, null clears, outcomes in the store), `ab32f85c` (visit sender) and `63b38e0c` (Sol review fixes). Sol review (gpt-6.2-sol, Mode B over the two feature commits): 0 P1, 2 P2, 3 P3. Fixed: a list now clears SDK sessions known only from a live event; the browser-mode focus fallback follows focus/blur, not only visibility; `getTaskStatus` counts the right split pane. Not fixed: see "Section 2 facts".
 
 - Section 3 (mobile) is DONE: `6c8081d4` (input status, labels, dots, null clears, outcomes in the store), `62feb92b` (visit hook, `readyEpoch`) and `9978e47b` (Sol review fixes). All mobile and mobile-core test files pass one at a time; both typechecks and oxlint are clean. iPad simulator checks 1–6 pass (see "Section 3 facts").
 
+- Section 4 is DONE. The desktop check ran against a sandbox backend, in the browser renderer driven by headless Playwright, with a real Claude SDK session. All checks pass: attention on a finish elsewhere, cleared on view, still cleared after a reload, no dot when it finishes while viewed, kept while unfocused and cleared on focus, and input kept while viewed and gone once resolved. Tray state was checked through `/api/tray-state`. The final Sol review of the whole feature found 2 P2 and 1 P3. Both P2s are fixed in `584b873a`. A remounted view no longer visits before its resubscribe lands: session-ui's `syncing` flag, plus a live recheck of `synced` on mobile. The desktop list now drops SDK statuses of tabless sessions that reported attention without an outcome. The P3 is accepted (see the known limitations below). Workspace typecheck and lint are clean.
+
 ## Next step
 
-- Section 4 (`04-verify.md`).
+None for agents. The owner reviews and tries it out. TaskTray TSK-22 is in-review.
+
+## Known limitations (accepted)
+
+- Desktop: a stale pending-list reply can bring back `attention` on a tab that isn't on screen until it is viewed (`02-desktop.md`).
+- A failed nested owner drain can leave a phone showing a cancelled request until it reconnects (`01-backend.md`).
+- Mobile keeps the status and outcome entries of a session that moved to master and was closed there, until the app reloads its data. These entries are invisible and a few bytes each (final-review P3).
+- Desktop: after a remote backend's id is rekeyed at confirmation, the session's ownership stays with the old id (this predates the feature).
+- Old TestFlight build 0.1.0 shows `input` as idle until a new build is uploaded. Uploading one needs the owner's go.
 
 ## Owner decision (verbatim, 2026-12-18)
 
