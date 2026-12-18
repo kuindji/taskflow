@@ -233,6 +233,8 @@ body {
 /* Markdown preview — GFM tables, task lists, inline code */
 .markdown-preview {
     min-width: 0;
+    --tw-prose-invert-bullets: color-mix(in srgb, var(--foreground) 65%, transparent);
+    --tw-prose-invert-counters: color-mix(in srgb, var(--foreground) 65%, transparent);
 }
 
 :root[data-theme="light"] .markdown-preview {

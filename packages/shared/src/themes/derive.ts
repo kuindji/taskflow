@@ -64,6 +64,12 @@ export function deriveTheme(source: ThemeSource): ResolvedTheme {
     };
 
     const css: CssVariables = source.overrides ? { ...derived, ...source.overrides } : derived;
+    if (source.overrides?.["--destructive-foreground"] === undefined) {
+        css["--destructive-foreground"] = readableForeground(
+            css["--destructive"],
+            css["--background"],
+        );
+    }
 
     const xterm: XtermTheme = {
         background: css["--card"],

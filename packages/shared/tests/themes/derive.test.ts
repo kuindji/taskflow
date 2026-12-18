@@ -219,4 +219,15 @@ describe("bundled BST and Journal themes", () => {
             ).toBeGreaterThanOrEqual(4.5);
         }
     });
+
+    it("recomputes destructive foreground when --destructive is overridden without a foreground override", () => {
+        const gruvbox = getBundled("gruvbox-dark").source;
+        const resolved = deriveTheme({
+            ...gruvbox,
+            overrides: { "--destructive": "#f38ba8" },
+        });
+        expect(
+            contrastRatio(resolved.css["--destructive-foreground"], resolved.css["--destructive"]),
+        ).toBeGreaterThanOrEqual(4.5);
+    });
 });
