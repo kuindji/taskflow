@@ -62,9 +62,9 @@ public final class TaskflowMediaViewerModule: Module {
       let destination = CGImageDestinationCreateWithURL(
         target as CFURL, type.identifier as CFString, 1, nil)
     else { return failure("unreadable") }
-    let properties: [CFString: Any] =
+    let encoding: [CFString: Any] =
       hasAlpha ? [:] : [kCGImageDestinationLossyCompressionQuality: 0.9]
-    CGImageDestinationAddImage(destination, image, properties as CFDictionary)
+    CGImageDestinationAddImage(destination, image, encoding as CFDictionary)
     guard CGImageDestinationFinalize(destination) else {
       try? FileManager.default.removeItem(at: target)
       return failure("unreadable")
