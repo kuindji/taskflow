@@ -1,5 +1,19 @@
 import type { ThemeSource, ResolvedTheme, CssVariables, XtermTheme } from "../types/theme";
-import { darken, hexToRgba } from "./color-utils";
+import { contrastRatio, darken, hexToRgba, isLightColor, parseCssColor } from "./color-utils";
+
+const READABLE_FILL_TEXT_FLOOR = 4.5;
+
+function readableForeground(fill: string, preferred: string): string {
+    if (
+        parseCssColor(fill) !== null &&
+        parseCssColor(preferred) !== null &&
+        contrastRatio(preferred, fill) >= READABLE_FILL_TEXT_FLOOR
+    ) {
+        return preferred;
+    }
+    if (parseCssColor(fill) === null) return preferred;
+    return isLightColor(fill) ? "#000000" : "#ffffff";
+}
 
 export function deriveTheme(source: ThemeSource): ResolvedTheme {
     const { colors } = source;
@@ -21,7 +35,7 @@ export function deriveTheme(source: ThemeSource): ResolvedTheme {
         "--muted": colors.selection,
         "--muted-foreground": ansi.brightBlack,
         "--destructive": ansi.red,
-        "--destructive-foreground": colors.background,
+        "--destructive-foreground": readableForeground(ansi.red, colors.background),
         "--success": ansi.green,
         "--success-foreground": colors.background,
         "--warning": ansi.yellow,

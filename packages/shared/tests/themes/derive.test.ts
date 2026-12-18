@@ -210,4 +210,13 @@ describe("bundled BST and Journal themes", () => {
             );
         }
     });
+
+    it("resolves a readable destructive foreground for every bundled theme", () => {
+        for (const { source } of bundledThemes) {
+            const { css } = deriveTheme(source);
+            expect(
+                contrastRatio(css["--destructive-foreground"], css["--destructive"]),
+            ).toBeGreaterThanOrEqual(4.5);
+        }
+    });
 });

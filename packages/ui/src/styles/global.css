@@ -233,6 +233,9 @@ body {
 /* Markdown preview — GFM tables, task lists, inline code */
 .markdown-preview {
     min-width: 0;
+}
+
+:root[data-theme="light"] .markdown-preview {
     --tw-prose-body: var(--foreground);
     --tw-prose-headings: var(--foreground);
     --tw-prose-lead: var(--muted-foreground);
