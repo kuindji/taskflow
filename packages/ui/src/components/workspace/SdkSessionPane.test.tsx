@@ -53,6 +53,7 @@ afterEach(() => {
         activeTabByWorkspace: {},
         sessionStatus: {},
         pendingRequestsBySession: {},
+        sdkOutcomes: {},
     });
     useProjectStore.setState({ projects: [] });
     useUIStore.setState({ masterWorkspaceActive: false, activeProjectId: null });
@@ -659,6 +660,92 @@ describe("SdkSessionPane", () => {
 
         resetBackend(BACKEND);
         expect(useSdkSessionStore.getState().sessions[key]).toBeUndefined();
+    });
+});
+
+describe("SdkSessionPane outcome visits", () => {
+    function visitsOf(requests: Array<{ type: string; payload: unknown }>): unknown[] {
+        return requests.filter((req) => req.type === MSG.SDK_SESSION_VISIT).map((r) => r.payload);
+    }
+
+    function focusWindow(): void {
+        // No Electron bridge here: the visit sender follows page visibility.
+        document.dispatchEvent(new Event("visibilitychange"));
+    }
+
+    test("a live pane visits its outcome once the conversation is ready, and stops on unmount", async () => {
+        let release: () => void = () => {};
+        const { requests } = await attach(async (type) => {
+            if (type !== MSG.SDK_SESSION_SUBSCRIBE) return {};
+            await new Promise<void>((resolve) => {
+                release = resolve;
+            });
+            return { kind: "snapshot", snapshot: snapshot() } satisfies SdkSessionSubscribeResponse;
+        });
+        focusWindow();
+        useSessionStore.setState({
+            sessionStatus: { "sdk-1": "attention" },
+            sdkOutcomes: { "sdk-1": "o1" },
+        });
+        showTabs([sdkTab], sdkTab.id);
+        await settle();
+        // Still connecting: nothing is on screen yet.
+        expect(visitsOf(requests)).toEqual([]);
+
+        release();
+        await settle();
+        expect(visitsOf(requests)).toEqual([{ sessionId: "sdk-1", outcome: "o1" }]);
+
+        act(() => root?.unmount());
+        root = null;
+        useSessionStore.setState({ sdkOutcomes: { "sdk-1": "o2" } });
+        await settle();
+        expect(visitsOf(requests)).toEqual([{ sessionId: "sdk-1", outcome: "o1" }]);
+    });
+
+    test("a pane whose connection fails stops visiting", async () => {
+        const { requests } = await attach((type) =>
+            type === MSG.SDK_SESSION_SUBSCRIBE
+                ? ({ kind: "snapshot", snapshot: snapshot() } satisfies SdkSessionSubscribeResponse)
+                : {},
+        );
+        focusWindow();
+        showTabs([sdkTab], sdkTab.id);
+        await settle();
+        const key = makeSdkSessionKey(BACKEND, "sdk-1");
+        act(() => {
+            useSdkSessionStore.setState((s) => {
+                const session = s.sessions[key];
+                if (!session) return s;
+                return {
+                    sessions: { ...s.sessions, [key]: { ...session, connectionState: "error" } },
+                };
+            });
+        });
+        useSessionStore.setState({ sdkOutcomes: { "sdk-1": "o1" } });
+        await settle();
+        expect(visitsOf(requests)).toEqual([]);
+    });
+
+    test("an interrupted pane never visits", async () => {
+        const { requests } = await attach((type) =>
+            type === MSG.SDK_SESSION_TRANSCRIPT
+                ? {
+                      snapshot: snapshot({
+                          generation: SDK_TRANSCRIPT_GENERATION,
+                          lastSequence: 0,
+                          status: "idle",
+                          activeTurnId: null,
+                      }),
+                  }
+                : {},
+        );
+        focusWindow();
+        useSessionStore.setState({ sdkOutcomes: { "sdk-1": "o1" } });
+        const interrupted: Tab = { ...sdkTab, sessionState: "interrupted", resumeAvailable: true };
+        showTabs([interrupted], interrupted.id);
+        await settle();
+        expect(visitsOf(requests)).toEqual([]);
     });
 });
 

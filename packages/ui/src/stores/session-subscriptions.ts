@@ -37,6 +37,7 @@ import { syncBrowserTabs } from "./browser-tab-sync";
 import { useSimTabStore } from "./sim-tab-store";
 import { dropForeignMasterSimTabs, rekeySimTabs, syncSimTabs } from "./sim-tab-sync";
 import { registerBackendRekey } from "./store-reset";
+import { initSdkSessionVisits } from "./sdk-session-visits";
 import type { Tab } from "./session-helpers";
 
 interface SessionStoreApi {
@@ -390,6 +391,8 @@ function initSessionSubscriptions(store: SessionStoreApi): void {
 
     syncTrayState(store.getState(), store);
 
+    const _unsubSdkVisits = initSdkSessionVisits(store);
+
     // --- Window focus tracking ---
 
     if (window.taskflow?.onWindowFocusChanged) {
@@ -418,6 +421,7 @@ function initSessionSubscriptions(store: SessionStoreApi): void {
             _unsubActiveTask();
             _unsubActiveProject();
             _unsubTrayState();
+            _unsubSdkVisits();
         });
     }
 }

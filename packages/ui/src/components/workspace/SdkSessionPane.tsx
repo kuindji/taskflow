@@ -1,8 +1,14 @@
-import { useCallback, useMemo, useState, type CSSProperties } from "react";
+import { useCallback, useEffect, useMemo, useState, type CSSProperties } from "react";
 import { supportsSdkMode, type ChatSettings } from "@taskflow/shared";
-import { SdkSessionView, type SdkSessionHostCallbacks } from "@taskflow/session-ui";
+import {
+    makeSdkSessionKey,
+    SdkSessionView,
+    useSdkSessionStore,
+    type SdkSessionHostCallbacks,
+} from "@taskflow/session-ui";
 import type { Tab } from "@/stores/session-store";
 import { useSessionStore } from "@/stores/session-store";
+import { registerRenderedSdkSession } from "@/stores/sdk-session-visits";
 import { focusChangesFile } from "@/stores/diff-store";
 import { baseWorkspaceKey } from "@/stores/session-helpers";
 import { useWorkspaceBackend } from "@/hooks/useWorkspaceBackend";
@@ -84,6 +90,17 @@ function SdkSessionPane({
     }, [backendId, cwd, workspaceKey]);
 
     const interrupted = tab.sessionState === "interrupted" || tab.sessionState === "resuming";
+    const conversationShowing = useSdkSessionStore(
+        (s) =>
+            !!backendId &&
+            s.sessions[makeSdkSessionKey(backendId, sessionId)]?.connectionState === "ready",
+    );
+    // Viewing a live, connected session marks its outcome seen (when the window has focus).
+    useEffect(() => {
+        if (!backendId || interrupted || !conversationShowing) return;
+        return registerRenderedSdkSession(backendId, sessionId);
+    }, [backendId, sessionId, interrupted, conversationShowing]);
+
     const banner = interrupted ? (
         <InterruptedSessionBanner
             tab={tab}
