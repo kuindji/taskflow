@@ -18,6 +18,8 @@ export function WorkspacePane(props: {
     focusRequestId: string | null;
     onSelectTab: (sessionId: string) => void;
     onNewSession: () => void;
+    /** A sheet covers the pane. */
+    obscured: boolean;
 }): ReactElement {
     const theme = useTheme();
     const { workspace } = props;
@@ -56,6 +58,7 @@ export function WorkspacePane(props: {
                     key={activePill.sessionId}
                     sessionId={activePill.sessionId}
                     focusRequestId={props.focusRequestId}
+                    obscured={props.obscured}
                 />
             ) : (
                 <View style={styles.empty}>

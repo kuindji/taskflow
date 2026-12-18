@@ -21,6 +21,8 @@ export interface ConnectionContextValue {
     setTaskWorkspaceOpen: (open: boolean) => void;
     /** Routes live events through `tap` before the store applies them; null removes it. */
     setEventTap: (tap: EventTap | null) => void;
+    /** 0 while the connection isn't ready; new for every ready socket (see `getReadyEpoch`). */
+    readyEpoch: number;
     /** Bumped on every machine switch, remove or revoke: key the navigator on it. */
     resetKey: number;
 }

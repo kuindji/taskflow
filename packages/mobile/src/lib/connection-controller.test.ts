@@ -486,6 +486,29 @@ describe("connection controller: protocol", () => {
     });
 });
 
+describe("connection controller: ready epoch", () => {
+    test("0 during the handshake, 1 once the gate opens, then 0 and 2 across a reconnect", async () => {
+        const h = harness(two, { autoHandshake: null });
+        const c = createConnectionController(h.deps);
+        await c.init();
+        expect(c.getReadyEpoch()).toBe(0);
+        h.clients[0]?.open();
+        await flush();
+        expect(c.getReadyEpoch()).toBe(0);
+        h.handshakes[0]?.resolve(OK);
+        await flush();
+        expect(c.getReadyEpoch()).toBe(1);
+
+        h.clients[0]?.setStatus("reconnecting");
+        h.clients[0]?.reopen();
+        await flush();
+        expect(c.getReadyEpoch()).toBe(0);
+        h.handshakes[1]?.resolve(OK);
+        await flush();
+        expect(c.getReadyEpoch()).toBe(2);
+    });
+});
+
 describe("connection controller: reopen during the first load", () => {
     test("a socket that drops during the first load runs the reconnect handlers on reopen", async () => {
         const h = harness(two);

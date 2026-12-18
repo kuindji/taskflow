@@ -283,6 +283,7 @@ export function HomeSplit(props: {
                             workspace={selectedEntry?.workspace ?? null}
                             projectName={selectedEntry?.projectName ?? ""}
                             activeSessionId={activeSessionId}
+                            obscured={newTaskOpen || newSessionWorkspace !== null}
                             focusRequestId={
                                 paneFocus !== null && paneFocus.sessionId === activeSessionId
                                     ? paneFocus.requestId

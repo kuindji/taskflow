@@ -1,0 +1,64 @@
+import { useMobileStore } from "@taskflow/mobile-core";
+import { useIsFocused } from "@react-navigation/native";
+import type { SdkTransport } from "@taskflow/session-ui/core";
+import { MSG, type SdkSessionVisitPayload } from "@taskflow/shared";
+import { useEffect, useRef, useState } from "react";
+import { AppState } from "react-native";
+
+import { useConnection } from "../connection/useConnection";
+import { shouldVisitSession } from "../lib/session-visit";
+
+function useAppActive(): boolean {
+    const [active, setActive] = useState(() => AppState.currentState === "active");
+    useEffect(() => {
+        const sub = AppState.addEventListener("change", (next) => setActive(next === "active"));
+        return () => sub.remove();
+    }, []);
+    return active;
+}
+
+/**
+ * Marks the session's unseen outcome seen while the owner is looking at it: the screen is
+ * focused, no sheet covers it, the app is in the foreground, the chat has loaded and the
+ * connection is ready. Sent once per outcome per ready socket; the backend's status broadcast
+ * then clears the dot, so nothing is cleared here.
+ */
+export function useSessionVisit(args: {
+    transport: SdkTransport | null;
+    sessionId: string;
+    mode: "sdk" | "cli";
+    state: "live" | "interrupted" | "resuming";
+    obscured: boolean;
+    chatReady: boolean;
+}): void {
+    const { transport, sessionId } = args;
+    const outcome = useMobileStore((s) => s.sessionOutcomes[sessionId]);
+    const { readyEpoch } = useConnection();
+    const screenFocused = useIsFocused();
+    const appActive = useAppActive();
+    /** `${readyEpoch}:${outcome}` of the last visit sent (ids are unique, epochs only grow). */
+    const sent = useRef<string | null>(null);
+
+    const visit = shouldVisitSession({
+        outcome,
+        mode: args.mode,
+        state: args.state,
+        screenFocused,
+        appActive,
+        obscured: args.obscured,
+        connected: readyEpoch > 0,
+        chatReady: args.chatReady,
+    });
+
+    useEffect(() => {
+        if (!visit || !transport || outcome === undefined) return;
+        const key = `${readyEpoch}:${outcome}`;
+        if (sent.current === key) return;
+        // A failed send keeps its key: the next ready socket (a new epoch) retries.
+        sent.current = key;
+        const payload: SdkSessionVisitPayload = { sessionId, outcome };
+        transport.sendRequest(MSG.SDK_SESSION_VISIT, payload).catch((err: unknown) => {
+            console.warn("[taskflow] marking the session seen failed", err);
+        });
+    }, [visit, transport, sessionId, outcome, readyEpoch]);
+}

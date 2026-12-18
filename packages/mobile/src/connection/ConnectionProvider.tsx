@@ -23,6 +23,7 @@ export function ConnectionProvider(props: { children: ReactNode }): ReactElement
     const { controller } = app;
     const state = useSyncExternalStore(controller.subscribe, controller.getState);
     const machines = useSyncExternalStore(controller.subscribe, controller.getMachines);
+    const readyEpoch = useSyncExternalStore(controller.subscribe, controller.getReadyEpoch);
     const snapshot = useSyncExternalStore(app.subscribe, app.getSnapshot);
 
     useEffect(() => {
@@ -50,8 +51,9 @@ export function ConnectionProvider(props: { children: ReactNode }): ReactElement
             setTaskWorkspaceOpen: app.setTaskWorkspaceOpen,
             setEventTap: app.setEventTap,
             resetKey: snapshot.resetKey,
+            readyEpoch,
         }),
-        [state, controller, machines, snapshot.scope, snapshot.resetKey, app],
+        [state, controller, machines, snapshot.scope, snapshot.resetKey, app, readyEpoch],
     );
 
     return (

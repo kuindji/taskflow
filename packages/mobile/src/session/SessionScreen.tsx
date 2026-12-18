@@ -28,6 +28,7 @@ import { sessionUi } from "./session-ui-store";
 import { StartingView } from "./StartingView";
 import { TranscriptBar, TranscriptLoadFailed } from "./TranscriptView";
 import { useSessionController } from "./useSessionController";
+import { useSessionVisit } from "./use-session-visit";
 
 const NEW_SESSION_GRACE_MS = 3000;
 
@@ -153,6 +154,8 @@ export function SessionScreen(props: {
     focusRequestId?: string | null;
     /** The iPhone route pops back when the session ends; the iPad pane omits it. */
     onGone?: () => void;
+    /** A sheet covers the session, so the owner can't see it (no visits are sent). */
+    obscured?: boolean;
 }): ReactElement {
     const theme = useTheme();
     const { sessionId } = props;
@@ -238,6 +241,15 @@ export function SessionScreen(props: {
             .getState()
             .loadTranscript(backendId, sessionId, transport, { agentType });
     }, [transport, backendId, sessionId, agentType]);
+
+    useSessionVisit({
+        transport,
+        sessionId,
+        mode: ref?.mode === "sdk" ? "sdk" : "cli",
+        state: ref?.state ?? "live",
+        obscured: props.obscured ?? false,
+        chatReady: view === "chat" && sdk?.connectionState === "ready",
+    });
 
     const transcriptFailed = shouldReloadTranscript(view, sdk);
     useEffect(() => {

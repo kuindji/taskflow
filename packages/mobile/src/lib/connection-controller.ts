@@ -70,6 +70,12 @@ export type RemoveResult = "removed" | "removed-not-signed-out" | "save-failed";
 export interface ConnectionController {
     getState(): ConnectionState;
     getMachines(): SavedMachine[];
+    /**
+     * 0 while the connection's gate is closed (no live client, or a handshake is pending);
+     * otherwise a number that is new for every gate opening, so work tied to one ready socket
+     * (an SDK visit) can run again after a reconnect.
+     */
+    getReadyEpoch(): number;
     /** Called on every state change and every change to the machine list. */
     subscribe(listener: (s: ConnectionState) => void): () => void;
     /** Loads the list and connects to `lastUsedId` (or the first machine). */
@@ -180,6 +186,8 @@ export function createConnectionController(deps: ConnectionControllerDeps): Conn
     let loading: Promise<boolean> | null = null;
     const inflightPairs = new Map<string, Promise<PairResult>>();
     const listeners = new Set<(s: ConnectionState) => void>();
+    let gateOpenings = 0;
+    let readyEpoch = 0;
 
     function notify(): void {
         for (const listener of listeners) listener(state);
@@ -264,11 +272,18 @@ export function createConnectionController(deps: ConnectionControllerDeps): Conn
         }, UNREACHABLE_AFTER_MS);
     }
 
+    function setReadyEpoch(next: number): void {
+        if (readyEpoch === next) return;
+        readyEpoch = next;
+        notify();
+    }
+
     /** Bump the generation, detach, close, then reset the stores, in that order. */
     function teardown(): void {
         const l = live;
         if (!l) return;
         live = null;
+        setReadyEpoch(0);
         generation += 1;
         stopUnreachableTimer(l);
         for (const off of l.unsubscribe) off();
@@ -287,6 +302,7 @@ export function createConnectionController(deps: ConnectionControllerDeps): Conn
     async function runGate(l: LiveConnection, reopened = false): Promise<void> {
         const run = ++l.gateRun;
         l.gateOpen = false;
+        setReadyEpoch(0);
         l.readyOnConnected = null;
         startUnreachableTimer(l);
         const stale = () => live !== l || run !== l.gateRun;
@@ -308,6 +324,7 @@ export function createConnectionController(deps: ConnectionControllerDeps): Conn
         }
 
         l.gateOpen = true;
+        setReadyEpoch(++gateOpenings);
         stopUnreachableTimer(l);
         l.updateSuggested = verdict === "update-suggested";
         if (l.labelFromHost) {
@@ -470,6 +487,7 @@ export function createConnectionController(deps: ConnectionControllerDeps): Conn
     return {
         getState: () => state,
         getMachines: () => list.machines,
+        getReadyEpoch: () => readyEpoch,
 
         subscribe(listener) {
             listeners.add(listener);
@@ -674,6 +692,7 @@ export function createConnectionController(deps: ConnectionControllerDeps): Conn
             const l = live;
             if (!l) return;
             live = null;
+            setReadyEpoch(0);
             generation += 1;
             stopUnreachableTimer(l);
             for (const off of l.unsubscribe) off();
