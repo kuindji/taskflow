@@ -35,6 +35,7 @@ The mobile app shows the t3code and JetBrains Mono entries below, plus the licen
 - **Ported files:**
   - `packages/shared/src/utils/media-kind.ts` (from `packages/shared/src/mediaPreview.ts`, `video.ts`, `image.ts` and `imageDimensions.ts`)
   - `packages/shared/src/utils/markdown-media.ts` (from `packages/shared/src/markdownLinks.ts`, `fileLinks.ts` and `path.ts`)
+  - `packages/backend/src/services/media/media-access.ts` (adapted from `apps/server/src/assets/AssetAccess.ts`)
 
 ```text
 MIT License

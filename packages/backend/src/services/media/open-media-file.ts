@@ -37,7 +37,8 @@ function isInside(path: string, root: string): boolean {
     return path.startsWith(prefix);
 }
 
-async function isForbidden(canonical: string, forbiddenRoots: string[]): Promise<boolean> {
+/** Whether a canonical path lies in (or is) one of the roots, compared canonically. */
+export async function isForbidden(canonical: string, forbiddenRoots: string[]): Promise<boolean> {
     for (const root of forbiddenRoots) {
         const canonicalRoot = (await canonicalOrNull(root)) ?? resolve(root);
         if (isInside(canonical, canonicalRoot)) return true;
