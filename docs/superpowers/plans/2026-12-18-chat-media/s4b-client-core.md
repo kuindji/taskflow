@@ -22,7 +22,7 @@ interface MediaUrlCache {
   retain(sessionId: string, resource: SdkMediaResource): () => void;           // subscribe-and-schedule; release on unmount
   subscribe(listener: () => void): () => void;                                  // for useSyncExternalStore
   /** Resolves with the retained entry's URL and revision once ready (sharing its in-flight request); used by the phone's file cache. */
-  whenReady(sessionId: string, resource: SdkMediaResource): Promise<{ url: string; revision?: string; width?: number; height?: number }>;
+  whenReady(sessionId: string, resource: SdkMediaResource): Promise<{ url: string; revision?: string; width?: number; height?: number }>;  // holds a temporary retain if none exists (sharing any in-flight mint), released when it settles
   mintFresh(sessionId: string, resource: SdkMediaResource, opts?: { download?: boolean }): Promise<{ url: string; revision?: string; width?: number; height?: number }>;  // absolute URL, never cached (viewer, Save, local file cache)
   reportLoadError(sessionId: string, resource: SdkMediaResource): void;
   dispose(): void;
@@ -45,14 +45,15 @@ type AttachmentDraft = { localId: string; name: string; mimeType: string; sizeBy
 type UploadFn = (url: string, body: unknown, mimeType: string, sizeBytes: number, signal: AbortSignal) => Promise<void>;
 createAttachmentDrafts(opts: { transport: SdkTransport; origin: string; sessionId: string; upload: UploadFn }): {
   add(file: { name: string; mimeType: string; sizeBytes: number; body: unknown; previewUri: string }): { localId: string } | { error: string };
-  remove(localId: string): void; retry(localId: string): void;
+  remove(localId: string): void; retry(localId: string): void;  // remove of an uploaded draft sends ATTACHMENT_DISCARD
   list(): AttachmentDraft[]; subscribe(l: () => void): () => void;
   readyIds(): string[] | null;   // null while any draft is uploading or failed
-  clear(): void; dispose(): void; // dispose aborts in-flight uploads through their signals and ignores late results; callers revoke preview URIs
+  clear(): void;   // after a successful send: forget drafts (they were claimed)
+  dispose(): void; // aborts in-flight uploads, discards uploaded-but-unsent ones (ATTACHMENT_DISCARD), ignores late results; callers revoke preview URIs
 }
 canSendPrompt(text: string, drafts: AttachmentDraft[]): boolean;   // text non-blank, or ≥1 draft and all ready
 ```
-Tests: an 11th image → `"Up to 10 images per message"`; a TIFF → `"PNG, JPEG, GIF or WebP only"`; a 4 MiB file → `"Images must be 3.75 MB or smaller"` (the composer downscales before `add`, so this only shows for images it couldn't shrink); a batch over 20 MiB → `"Too much image data for one message"`; `readyIds` null while uploading; a failed upload keeps the draft with its error and `retry` re-uploads; `canSendPrompt("", [ready])` true, `("", [])` false, `("hi", [uploading])` false; `dispose` aborts an in-flight upload's signal and a result arriving afterwards changes nothing; each upload requests a fresh upload URL right before transferring.
+Tests: an 11th image → `"Up to 10 images per message"`; a TIFF → `"PNG, JPEG, GIF or WebP only"`; a 4 MiB file → `"Images must be 3.75 MB or smaller"` (the composer downscales before `add`, so this only shows for images it couldn't shrink); a batch over 20 MiB → `"Too much image data for one message"`; `readyIds` null while uploading; a failed upload keeps the draft with its error and `retry` re-uploads; `canSendPrompt("", [ready])` true, `("", [])` false, `("hi", [uploading])` false; `dispose` aborts an in-flight upload's signal, discards a ready draft through `ATTACHMENT_DISCARD`, and a result arriving afterwards changes nothing; `remove` of a ready draft discards it; each upload requests a fresh upload URL right before transferring.
 
 - [ ] failing tests → implement → run → commit `feat(session-ui): composer attachment drafts`.
 

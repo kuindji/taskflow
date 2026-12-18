@@ -9,7 +9,7 @@ t3code sources (HEAD `9fee7d719e`): `packages/shared/src/mediaPreview.ts`, `vide
 **Files:**
 - Create: `packages/shared/src/types/media.ts` (types exactly as in `00-design.md` → Wire types)
 - Modify: `packages/shared/src/types/sdk.ts` (`SdkUserMessageItem.attachments?`, `SdkToolCallItem.outputImages?`, `SdkSessionPromptPayload.attachments?`)
-- Modify: `packages/shared/src/constants.ts` (`MSG.MEDIA_URL_CREATE`, `MSG.ATTACHMENT_UPLOAD_CREATE`, `MEDIA_LIMITS`; `MOBILE_PROTOCOL_VERSION` stays 1, see `00-design.md` → Capability), `packages/shared/src/types/system.ts` (`SystemInfo.media?: { version: 1; attachments: boolean }`), `SdkAssistantMessageItem.generatedImages?: { path: string }[]`, the SDK snapshot meta type (`imageInput?: boolean`)
+- Modify: `packages/shared/src/constants.ts` (`MSG.MEDIA_URL_CREATE`, `MSG.ATTACHMENT_UPLOAD_CREATE`, `MSG.ATTACHMENT_DISCARD: "media:attachment-discard"`, `MEDIA_LIMITS`; `MOBILE_PROTOCOL_VERSION` stays 1, see `00-design.md` → Capability), `packages/shared/src/types/system.ts` (`SystemInfo.media?: { version: 1; attachments: boolean }`), `SdkAssistantMessageItem.generatedImages?: { path: string }[]`, the SDK snapshot meta type (`imageInput?: boolean`)
 - Modify: `packages/shared/src/index.ts` (exports)
 
 **Interfaces — Produces:**
