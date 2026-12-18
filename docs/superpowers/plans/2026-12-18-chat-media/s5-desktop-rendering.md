@@ -8,11 +8,11 @@ t3code sources (web): `apps/web/src/components/ChatMarkdown.tsx:446-479` (urlTra
 
 **Files:**
 - Create: `packages/session-ui/src/media/MediaContext.tsx` (`SdkMediaProvider`, `useMediaUrl(resource | null)` = `retain` in an effect + `useSyncExternalStore(get)`, `useSessionMedia()` → `{ sessionId, cache, openViewer(items, index) }`).
-- Modify: `SdkSessionView.tsx` (props `mediaOrigin?: string`, `mediaSupported?: boolean`; one cache per `(transport, origin)`, disposed when either changes), `packages/ui/src/stores/backend-store.ts` (the per-backend handshake record at `:284` keeps `media` from `SYSTEM_INFO` and the origin it was read from, updated on every rehandshake), `packages/ui/src/components/workspace/SdkSessionPane.tsx` (reads origin + `media` from that record through a store selector, so a reattach at a new SSH port or an old→new backend upgrade rebuilds the cache).
+- Modify: `SdkSessionView.tsx` (prop `media?: { origin: string; readSupported: boolean; attachmentsSupported: boolean }`, passed down to the composer; one cache per `(transport, origin)`, disposed when either changes), `packages/ui/src/stores/backend-store.ts` (the per-backend handshake record at `:284` keeps `{ origin, readSupported, attachmentsSupported }` from `SYSTEM_INFO`, updated on every rehandshake), `packages/ui/src/providers/WebSocketProvider.tsx` (the Vite dev boot path, `connectDevRenderer`, publishes the same record for its single connection), `packages/ui/src/components/workspace/SdkSessionPane.tsx` (reads origin + `media` from that record through a store selector, so a reattach at a new SSH port or an old→new backend upgrade rebuilds the cache).
 
 `openViewer` is a no-op until Section 6.
 
-- [ ] Steps: a render test in `SdkSessionView.test.tsx` (a file image mints through the fake transport; a changed `mediaOrigin` or `mediaSupported` rebuilds the cache; a `backend-store` test: rehandshake with `media` present after an old backend updates the record) → run that file → commit `feat(session-ui): media context for SDK chats`.
+- [ ] Steps: a render test in `SdkSessionView.test.tsx` (a file image mints through the fake transport; a changed `media.origin` or `media.readSupported` rebuilds the cache; Vite boot publishes the record; a `backend-store` test: rehandshake with `media` present after an old backend updates the record) → run that file → commit `feat(session-ui): media context for SDK chats`.
 
 ### Task 5.2: markdown images and links to media
 

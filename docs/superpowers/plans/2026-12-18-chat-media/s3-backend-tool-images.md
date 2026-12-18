@@ -8,7 +8,8 @@ Viewed images need **no backend change**: Codex `imageView` and Claude `Read` al
 
 **Files:**
 - Create: `services/media/tool-images.ts` (+ test).
-- Modify: `sdk/types.ts` (`SdkDriverStartContext.media: SdkMediaSink`), `sdk-session-manager.ts` (build the sink per session from the media store), Section 2's `toolOutputImage` dep.
+- Modify: `sdk/types.ts` (`SdkDriverStartContext.media: SdkMediaSink`), `session-lifecycle.ts` (inject a sink factory; pass the per-session sink in the context of **both** `driver.start` paths, launch `:1532` and resume `:2739`), Section 2's `toolOutputImage` dep.
+- Test: one tool image through the normal launch path (session-lifecycle with the fake driver), so a missing wiring fails.
 
 **Produces:**
 ```ts
@@ -44,8 +45,8 @@ Tests: Claude MCP result with one PNG → completed `tool_call` with `outputImag
 
 Build against a provider fixture recorded from (or written to) the app-server schema of a Codex version that emits `imageGeneration` items with `savedPath` (compare t3 `CodexAdapter.ts:6885-6891`). Separately record in the handoff whether the Codex installed on this machine emits them (a compatibility note, not a reason to skip).
 
-Behaviour: track saved paths per turn (≤ 8, de-duplicated). When the turn's final assistant item completes, or when an image completes after it, re-emit **that same item** with `generatedImages: [{ path }]` (the text is untouched). If the turn settles with images and no answer, emit one assistant item with stable id `<turnId>:generated-images`, empty text and the images. A failed generation adds nothing. `generatedImages` is never truncated by the SDK field cap or the history budget (`sdk-session-manager.ts:46, 190, 818`).
+Behaviour: track saved paths per turn (≤ 8, de-duplicated), and keep that bounded state for the last 16 turns **after settlement** (the turn's item cache is evicted at `codex-driver.ts:1740`, so this state lives beside it). When the turn's final assistant item completes, or when an image completes after it, re-emit **that same item** with `generatedImages: [{ path }]` (the text is untouched). If the turn settles with images and no answer, emit one assistant item with stable id `<turnId>:generated-images`, empty text and the images. A failed generation adds nothing. `generatedImages` is never truncated by the SDK field cap or the history budget (`sdk-session-manager.ts:46, 190, 818`).
 
-Tests: image before answer; image after answer (same item updated); the same path twice → one entry; failed generation; images with no final text → the standalone item; an answer longer than the field cap still carries `generatedImages` live and in a history page; replay keeps them.
+Tests: image before answer; image after answer (same item updated); `turn/completed` then a successful `imageGeneration` with no assistant text → the standalone item appears; a late image after a settled turn with an answer updates that answer; the same path twice → one entry; failed generation; images with no final text → the standalone item; an answer longer than the field cap still carries `generatedImages` live and in a history page; replay keeps them.
 
 - [ ] failing tests → implement → run → commit `feat(backend): Codex generated images on the reply`.

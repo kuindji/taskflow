@@ -14,7 +14,7 @@ Plan review with Sol (`gpt-6.2-sol`, `codex-review` skill). Then Section 1.
 |---|---|---|---|
 | – | Investigation + owner decisions | done 2026-12-18 | – |
 | – | Plan | written | – |
-| – | Plan review | R1: 7 B + 11 M folded; R2: 3 B + 13 M, folded except B1 (declined, threat model) and part of B3 (reviews/plan-round-*-triage.md); R3: 1 B + 9 M + 1 m, all folded; R4 running | – |
+| – | Plan review | R1: 7 B + 11 M folded; R2: 3 B + 13 M, folded except B1 (declined, threat model) and part of B3 (reviews/plan-round-*-triage.md); R3: 1 B + 9 M + 1 m, all folded; R4: 1 B + 8 M, all folded; R5 running | – |
 | 1–11 | … | – | – |
 
 ## Facts for every section
