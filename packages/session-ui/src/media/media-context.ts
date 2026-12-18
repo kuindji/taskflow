@@ -46,12 +46,6 @@ const UNSUPPORTED: MediaUrlState = { status: "unavailable", url: null, reason: "
 const LOADING: MediaUrlState = { status: "loading", url: null };
 const noSubscription = () => () => {};
 
-/** Opens a web URL through the host, or in a new tab without an opener. */
-export function openExternalUrl(host: MediaHostCallbacks, url: string): void {
-    if (host.onOpenExternalUrl) host.onOpenExternalUrl(url);
-    else window.open(url, "_blank", "noopener,noreferrer");
-}
-
 /** The chat's media; null outside a provider. */
 export function useSessionMedia(): SessionMedia | null {
     return useContext(SessionMediaContext);

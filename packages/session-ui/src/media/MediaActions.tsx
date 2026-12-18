@@ -1,7 +1,8 @@
 // Ported from t3code (MIT): apps/web/src/components/media/MediaActions.tsx at 9fee7d719e (the media context menu: copy path or URL, open the file, save, copy image with the clipboard write started inside the gesture; ContextMenu / Shift+F10 open it at the element's bottom-left).
 import { useState, type KeyboardEvent, type ReactElement } from "react";
 import { ContextMenu } from "radix-ui";
-import { openExternalUrl, useSessionMedia, type SessionMedia } from "./media-context";
+import { useSessionMedia, type SessionMedia } from "./media-context";
+import { openExternalUrl } from "./open-external-url";
 import { imageCopyFormatSupported, MediaFetchBlockedError, readImageAsPng } from "./media-download";
 import type { MediaItem } from "./media-items";
 

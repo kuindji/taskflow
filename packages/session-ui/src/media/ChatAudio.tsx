@@ -1,6 +1,6 @@
 import { cn } from "../utils/cn";
 import { MediaUnavailable } from "./ChatImage";
-import { useMediaPlaybackUrl } from "./media-item-url";
+import { useMediaPlaybackUrl } from "./media-playback-url";
 import type { MediaItem } from "./media-items";
 
 interface ChatAudioProps {
