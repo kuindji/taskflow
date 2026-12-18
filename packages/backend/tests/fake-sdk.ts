@@ -20,6 +20,7 @@ import type {
     SdkSessionDriver,
 } from "../src/services/sdk/types";
 import type { SdkSessionManagerDeps } from "../src/services/sdk/sdk-session-manager";
+import type { MediaStore } from "../src/services/media/media-store";
 
 export class FakePtyManager {
     private sessions = new Map<
@@ -142,9 +143,13 @@ export async function createSdkSessionHarness(
     opts: {
         mediaSinkFor?: (sessionId: string) => SdkMediaSink;
         claimAttachments?: SdkSessionManagerDeps["claimAttachments"];
+        /** Given to the TaskStore, so deleting a session removes its media store. */
+        mediaStore?: MediaStore;
+        /** Reuse an earlier harness's temp dir: a backend restart over the same files. */
+        tempDir?: string;
     } = {},
 ) {
-    const tempDir = await realpath(await mkdtemp(join(tmpdir(), prefix)));
+    const tempDir = opts.tempDir ?? (await realpath(await mkdtemp(join(tmpdir(), prefix))));
     const projectPath = join(tempDir, "project");
     await mkdir(projectPath, { recursive: true });
     const store = new TaskStore({
@@ -154,6 +159,7 @@ export async function createSdkSessionHarness(
         sessionLogsDir: join(tempDir, "session-logs"),
         taskLogsDir: join(tempDir, "task-logs"),
         masterSessionsFile: join(tempDir, "master.json"),
+        mediaStore: opts.mediaStore,
     });
     await store.init();
     const settingsStore = new SettingsStore(join(tempDir, "settings.json"));
