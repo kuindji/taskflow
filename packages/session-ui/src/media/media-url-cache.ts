@@ -78,6 +78,9 @@ function unavailable(reason: MediaUrlUnavailableReason): MediaUrlState {
 
 const UNSUPPORTED = unavailable("unsupported");
 
+/** Rejects a queued mint nobody wants any more; it never took a slot. */
+const SKIPPED = new Error("Media mint skipped");
+
 function classifyError(error: unknown): MediaUrlUnavailableReason {
     const message = error instanceof Error ? error.message : String(error);
     if (message.startsWith(UNSUPPORTED_PREFIX)) return "unsupported";
@@ -163,21 +166,67 @@ export function createMediaUrlCache(opts: MediaUrlCacheOptions): MediaUrlCache {
         }
     };
 
-    /** Runs `run` in one of the `maxInFlight` slots. */
-    const limited = <T>(run: () => Promise<T>): Promise<T> =>
+    const cancelTimer = (entry: Entry) => {
+        entry.cancelTimer?.();
+        entry.cancelTimer = null;
+    };
+
+    const settleWaiters = (entry: Entry, settle: (waiter: Waiter) => void) => {
+        const waiters = entry.waiters;
+        entry.waiters = [];
+        for (const waiter of waiters) settle(waiter);
+    };
+
+    /** `mintFresh` callers still waiting for an answer. */
+    const freshPending = new Set<Waiter>();
+
+    const rejectFresh = () => {
+        const pending = [...freshPending];
+        freshPending.clear();
+        for (const waiter of pending) waiter.reject(stoppedError());
+    };
+
+    const markUnsupported = () => {
+        if (stopped()) return;
+        unsupported = true;
+        for (const entry of entries.values()) {
+            cancelTimer(entry);
+            settleWaiters(entry, (waiter) => waiter.reject(stoppedError()));
+        }
+        rejectFresh();
+        pump();
+        notify();
+    };
+
+    /** Runs `run` in one of the `maxInFlight` slots; a job no longer `wanted` when its turn comes is skipped. */
+    const limited = <T>(run: () => Promise<T>, wanted?: () => boolean): Promise<T> =>
         new Promise<T>((resolve, reject) => {
             queue.push(() => {
                 if (stopped()) {
                     reject(stoppedError());
                     return;
                 }
+                if (wanted && !wanted()) {
+                    reject(SKIPPED);
+                    return;
+                }
                 active += 1;
-                run()
-                    .then(resolve, reject)
-                    .finally(() => {
-                        active -= 1;
-                        pump();
-                    });
+                const release = () => {
+                    active -= 1;
+                    pump();
+                };
+                run().then(
+                    (value) => {
+                        release();
+                        resolve(value);
+                    },
+                    (error: unknown) => {
+                        // An old backend: stop before the freed slot starts a queued request.
+                        if (classifyError(error) === "unsupported") markUnsupported();
+                        release();
+                        reject(error instanceof Error ? error : new Error(String(error)));
+                    },
+                );
             });
             pump();
         });
@@ -186,14 +235,16 @@ export function createMediaUrlCache(opts: MediaUrlCacheOptions): MediaUrlCache {
         sessionId: string,
         resource: SdkMediaResource,
         download?: boolean,
+        wanted?: () => boolean,
     ): Promise<{ state: ReadyMediaUrlState; issued: number }> => {
         const payload: MediaUrlCreatePayload = {
             sessionId,
             resource,
             ...(download ? { download: true } : {}),
         };
-        const response = await limited(() =>
-            transport.sendRequest<MediaUrlCreateResponse>(MSG.MEDIA_URL_CREATE, payload),
+        const response = await limited(
+            () => transport.sendRequest<MediaUrlCreateResponse>(MSG.MEDIA_URL_CREATE, payload),
+            wanted,
         );
         const issued = now();
         const parsed = Date.parse(response.expiresAt);
@@ -208,31 +259,10 @@ export function createMediaUrlCache(opts: MediaUrlCacheOptions): MediaUrlCache {
         return { state, issued };
     };
 
-    const cancelTimer = (entry: Entry) => {
-        entry.cancelTimer?.();
-        entry.cancelTimer = null;
-    };
-
-    const settleWaiters = (entry: Entry, settle: (waiter: Waiter) => void) => {
-        const waiters = entry.waiters;
-        entry.waiters = [];
-        for (const waiter of waiters) settle(waiter);
-    };
-
-    const markUnsupported = () => {
-        if (unsupported) return;
-        unsupported = true;
-        for (const entry of entries.values()) {
-            cancelTimer(entry);
-            settleWaiters(entry, (waiter) => waiter.reject(stoppedError()));
-        }
-        pump();
-        notify();
-    };
-
     const schedule = (entry: Entry) => {
         cancelTimer(entry);
-        if (stopped() || entry.retainCount === 0 || entry.minting) return;
+        // After an offline failure only a reconnect mints again.
+        if (stopped() || entry.retainCount === 0 || entry.minting || entry.retryOnReconnect) return;
         if (entry.state.status !== "ready" || entry.refreshAt === null) return;
         const delay = entry.refreshAt - now();
         if (delay <= 0) {
@@ -250,7 +280,8 @@ export function createMediaUrlCache(opts: MediaUrlCacheOptions): MediaUrlCache {
         cancelTimer(entry);
         entry.minting = true;
         entry.retryOnReconnect = false;
-        request(entry.sessionId, entry.resource).then(
+        const wanted = () => entry.retainCount > 0 || entry.waiters.length > 0;
+        request(entry.sessionId, entry.resource, false, wanted).then(
             ({ state, issued }) => {
                 if (disposed) return;
                 entry.minting = false;
@@ -267,12 +298,10 @@ export function createMediaUrlCache(opts: MediaUrlCacheOptions): MediaUrlCache {
             (error: unknown) => {
                 if (disposed) return;
                 entry.minting = false;
-                if (unsupported) return;
+                if (unsupported || error === SKIPPED) return;
+                // Terminal meanwhile (second load error): the failure changes nothing.
+                if (isPermanent(entry.state)) return;
                 const reason = classifyError(error);
-                if (reason === "unsupported") {
-                    markUnsupported();
-                    return;
-                }
                 if (reason === "offline") {
                     entry.retryOnReconnect = true;
                     // Keep the shown URL: only an answer from the backend replaces it.
@@ -397,15 +426,22 @@ export function createMediaUrlCache(opts: MediaUrlCacheOptions): MediaUrlCache {
             });
         },
 
-        async mintFresh(sessionId, resource, mintOpts) {
-            if (stopped()) throw stoppedError();
-            try {
-                const { state } = await request(sessionId, resource, mintOpts?.download);
-                return mintedFrom(state);
-            } catch (error) {
-                if (!disposed && classifyError(error) === "unsupported") markUnsupported();
-                throw error;
-            }
+        mintFresh(sessionId, resource, mintOpts) {
+            if (stopped()) return Promise.reject(stoppedError());
+            return new Promise<MintedMediaUrl>((resolve, reject) => {
+                const waiter: Waiter = { resolve, reject };
+                freshPending.add(waiter);
+                // Once disposed or unsupported the caller was already rejected; a late answer is ignored.
+                request(sessionId, resource, mintOpts?.download).then(
+                    ({ state }) => {
+                        if (freshPending.delete(waiter)) resolve(mintedFrom(state));
+                    },
+                    (error: unknown) => {
+                        if (!freshPending.delete(waiter)) return;
+                        reject(error instanceof Error ? error : new Error(String(error)));
+                    },
+                );
+            });
         },
 
         reportLoadError(sessionId, resource) {
@@ -417,6 +453,8 @@ export function createMediaUrlCache(opts: MediaUrlCacheOptions): MediaUrlCache {
                 cancelTimer(entry);
                 entry.state = unavailable("not-media");
                 entry.refreshAt = null;
+                entry.retryOnReconnect = false;
+                settleWaiters(entry, (waiter) => waiter.reject(new Error("Media not-media")));
                 notify();
                 return;
             }
@@ -433,6 +471,7 @@ export function createMediaUrlCache(opts: MediaUrlCacheOptions): MediaUrlCache {
                 settleWaiters(entry, (waiter) => waiter.reject(stoppedError()));
             }
             entries.clear();
+            rejectFresh();
             pump();
             listeners.clear();
         },

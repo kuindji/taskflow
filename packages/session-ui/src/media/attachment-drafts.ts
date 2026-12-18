@@ -52,6 +52,50 @@ function errorMessage(error: unknown): string {
     return error instanceof Error ? error.message : String(error);
 }
 
+interface DiscardRetries {
+    /** Reservations whose discard failed, by session. */
+    bySession: Map<string, Set<string>>;
+    offReconnect: () => void;
+}
+
+/**
+ * Discards that failed, per transport, retried when it reconnects. Module-level so a disposed
+ * drafts controller still releases its reservations; discarding is idempotent on the backend.
+ */
+const discardRetries = new Map<SdkTransport, DiscardRetries>();
+
+function retryDiscards(transport: SdkTransport): void {
+    const retries = discardRetries.get(transport);
+    if (!retries) return;
+    discardRetries.delete(transport);
+    retries.offReconnect();
+    for (const [sessionId, ids] of retries.bySession) sendDiscard(transport, sessionId, [...ids]);
+}
+
+function queueDiscardRetry(transport: SdkTransport, sessionId: string, attachmentIds: string[]) {
+    let retries = discardRetries.get(transport);
+    if (!retries) {
+        // Without reconnect events nothing would ever retry; the 24-hour sweep reclaims them.
+        const offReconnect = transport.onReconnect?.(() => retryDiscards(transport));
+        if (!offReconnect) return;
+        retries = { bySession: new Map(), offReconnect };
+        discardRetries.set(transport, retries);
+    }
+    let ids = retries.bySession.get(sessionId);
+    if (!ids) {
+        ids = new Set();
+        retries.bySession.set(sessionId, ids);
+    }
+    for (const id of attachmentIds) ids.add(id);
+}
+
+function sendDiscard(transport: SdkTransport, sessionId: string, attachmentIds: string[]): void {
+    if (attachmentIds.length === 0) return;
+    transport
+        .sendRequest(MSG.ATTACHMENT_DISCARD, { sessionId, attachmentIds })
+        .catch(() => queueDiscardRetry(transport, sessionId, attachmentIds));
+}
+
 export function createAttachmentDrafts(opts: {
     transport: SdkTransport;
     origin: string;
@@ -71,10 +115,7 @@ export function createAttachmentDrafts(opts: {
         for (const listener of listeners) listener();
     };
 
-    const discard = (attachmentIds: string[]) => {
-        if (attachmentIds.length === 0) return;
-        transport.sendRequest(MSG.ATTACHMENT_DISCARD, { sessionId, attachmentIds }).catch(() => {});
-    };
+    const discard = (attachmentIds: string[]) => sendDiscard(transport, sessionId, attachmentIds);
 
     const isCurrent = (entry: DraftEntry, attempt: number) =>
         !disposed && !entry.removed && entry.attempt === attempt;
@@ -146,6 +187,7 @@ export function createAttachmentDrafts(opts: {
     };
 
     const add = (file: AttachmentFile): { localId: string } | { error: string } => {
+        if (disposed) return { error: "Attachments are closed" };
         if (entries.length >= MEDIA_LIMITS.maxAttachments) {
             return { error: `Up to ${MEDIA_LIMITS.maxAttachments} images per message` };
         }
@@ -223,12 +265,18 @@ export function createAttachmentDrafts(opts: {
             }
             return ids;
         },
-        clear(): void {
-            // Ready drafts were claimed by the send; anything else still holds an unsent reservation.
-            const unsent = entries.filter((entry) => entry.draft.state !== "ready");
-            for (const entry of entries) entry.removed = true;
-            discard(drop(unsent));
-            entries.length = 0;
+        /** After a successful send: forgets the drafts it claimed. Drafts added meanwhile stay. */
+        clear(sentAttachmentIds: string[]): void {
+            const sent = new Set(sentAttachmentIds);
+            const claimed = entries.filter(
+                ({ draft }) =>
+                    draft.state === "ready" &&
+                    draft.attachmentId !== undefined &&
+                    sent.has(draft.attachmentId),
+            );
+            if (claimed.length === 0) return;
+            // The send claimed these reservations: nothing to discard.
+            drop(claimed);
             emit();
         },
         dispose(): void {

@@ -24,6 +24,11 @@ function fileResource(path: string): SdkMediaResource {
     return { kind: "file", path };
 }
 
+function pathOf(call: PendingCall): string | null {
+    const { resource } = call.payload;
+    return resource.kind === "file" ? resource.path : null;
+}
+
 async function rejection(promise: Promise<unknown>): Promise<unknown> {
     try {
         await promise;
@@ -455,5 +460,107 @@ describe("createMediaUrlCache", () => {
         await t.answer();
         await t.advance(120 * MINUTE);
         expect(t.calls).toHaveLength(0);
+    });
+    test("mintFresh pending on dispose rejects and ignores the late answer", async () => {
+        const t = setup({ maxInFlight: 1 });
+        const inFlight = rejection(t.cache.mintFresh(SESSION, fileResource("/a.png")));
+        const queued = rejection(t.cache.mintFresh(SESSION, fileResource("/b.png")));
+        await t.flush();
+        expect(t.calls).toHaveLength(1);
+        t.cache.dispose();
+        await t.answer();
+        expect(await inFlight).toEqual(new Error("Media cache disposed"));
+        expect(await queued).toEqual(new Error("Media cache disposed"));
+        expect(t.calls).toHaveLength(0);
+    });
+
+    test("mintFresh in flight rejects once the backend turns out unsupported", async () => {
+        const t = setup();
+        t.cache.retain(SESSION, fileResource("/a.png"));
+        const fresh = rejection(t.cache.mintFresh(SESSION, fileResource("/b.png")));
+        await t.flush();
+        expect(t.calls).toHaveLength(2);
+        await t.fail("No handler for message type: media:url-create");
+        await t.answer();
+        expect(await fresh).toEqual(new Error("Media unsupported"));
+    });
+
+    test("a second load error while the recovery mint is pending is terminal", async () => {
+        const t = setup();
+        const r = fileResource("/a.png");
+        t.cache.retain(SESSION, r);
+        await t.flush();
+        await t.answer();
+        // The refresh is due and in flight; a waiter joins it.
+        await t.advance(30 * MINUTE);
+        expect(t.calls).toHaveLength(1);
+        let waiterError: unknown = null;
+        t.cache.whenReady(SESSION, r).catch((error: unknown) => {
+            waiterError = error;
+        });
+        t.cache.reportLoadError(SESSION, r);
+        await t.advance(5_000);
+        t.cache.reportLoadError(SESSION, r);
+        await t.flush();
+        expect(waiterError).toBeInstanceOf(Error);
+        expect(t.cache.get(SESSION, r)).toMatchObject({
+            status: "unavailable",
+            reason: "not-media",
+        });
+
+        await t.fail("Connection lost");
+        expect(t.cache.get(SESSION, r)).toMatchObject({
+            status: "unavailable",
+            reason: "not-media",
+        });
+        await t.reconnect();
+        expect(t.calls).toHaveLength(0);
+        expect(t.cache.get(SESSION, r)).toMatchObject({
+            status: "unavailable",
+            reason: "not-media",
+        });
+    });
+
+    test("an unsupported answer stops the queue before a slot opens", async () => {
+        const t = setup();
+        for (let i = 0; i < 7; i += 1) t.cache.retain(SESSION, fileResource(`/${i}.png`));
+        await t.flush();
+        expect(t.calls).toHaveLength(6);
+        await t.fail("No handler for message type: media:url-create");
+        expect(t.calls).toHaveLength(5);
+        expect(t.calls.some((call) => pathOf(call) === "/6.png")).toBe(false);
+    });
+
+    test("retain after an offline refresh failure waits for reconnect", async () => {
+        const t = setup();
+        const r = fileResource("/a.png");
+        const release = t.cache.retain(SESSION, r);
+        await t.flush();
+        await t.answer();
+        await t.advance(30 * MINUTE);
+        await t.fail("Connection lost");
+        release();
+        t.cache.retain(SESSION, r);
+        await t.flush();
+        expect(t.calls).toHaveLength(0);
+        await t.reconnect();
+        expect(t.calls).toHaveLength(1);
+    });
+
+    test("a released queued retain is skipped when a slot opens", async () => {
+        const t = setup({ maxInFlight: 1 });
+        t.cache.retain(SESSION, fileResource("/a.png"));
+        const releaseB = t.cache.retain(SESSION, fileResource("/b.png"));
+        releaseB();
+        t.cache.retain(SESSION, fileResource("/c.png"));
+        await t.flush();
+        expect(t.calls).toHaveLength(1);
+        await t.answer();
+        expect(t.calls.map(pathOf)).toEqual(["/c.png"]);
+        await t.answer();
+        // Retained again later, it mints.
+        t.cache.retain(SESSION, fileResource("/b.png"));
+        await t.flush();
+        expect(t.calls.map(pathOf)).toEqual(["/b.png"]);
     });
 });

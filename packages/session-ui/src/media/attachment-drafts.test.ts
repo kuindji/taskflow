@@ -48,6 +48,8 @@ function setup() {
     const reservations: Reservation[] = [];
     const discarded: string[][] = [];
     const uploads: UploadCall[] = [];
+    const reconnectHandlers = new Set<() => void>();
+    const network = { discardFails: false };
     const transport: SdkTransport = {
         sendRequest<TRes>(type: string, payload: unknown): Promise<TRes> {
             if (type === MSG.ATTACHMENT_UPLOAD_CREATE) {
@@ -58,11 +60,18 @@ function setup() {
             if (type === MSG.ATTACHMENT_DISCARD) {
                 const { attachmentIds } = payload as { attachmentIds: string[] };
                 discarded.push(attachmentIds);
+                if (network.discardFails) return Promise.reject(new Error("Connection lost"));
                 return Promise.resolve({} as TRes);
             }
             return Promise.reject(new Error(`unexpected ${type}`));
         },
         subscribeEvents: () => () => {},
+        onReconnect(handler: () => void) {
+            reconnectHandlers.add(handler);
+            return () => {
+                reconnectHandlers.delete(handler);
+            };
+        },
     };
     const upload: UploadFn = (url, body, mimeType, sizeBytes, signal) => {
         const result = deferred<undefined>();
@@ -75,7 +84,11 @@ function setup() {
         sessionId: "s1",
         upload,
     });
-    return { drafts, reservations, discarded, uploads };
+    const reconnect = async () => {
+        for (const handler of [...reconnectHandlers]) handler();
+        await flush();
+    };
+    return { drafts, reservations, discarded, uploads, network, reconnectHandlers, reconnect };
 }
 
 const flush = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
@@ -231,10 +244,33 @@ describe("upload lifecycle", () => {
     test("clear forgets drafts without discarding them", async () => {
         const ctx = setup();
         await addReady(ctx, "att1");
-        ctx.drafts.clear();
+        ctx.drafts.clear(["att1"]);
         expect(ctx.drafts.list()).toEqual([]);
         expect(ctx.drafts.readyIds()).toEqual([]);
         expect(ctx.discarded).toEqual([]);
+    });
+
+    test("clear forgets only the sent drafts and leaves drafts added meanwhile alone", async () => {
+        const ctx = setup();
+        await addReady(ctx, "att1");
+        const late = await addReady(ctx, "att2");
+        const uploading = localIdOf(ctx.drafts.add(png(1000, "c.png")));
+        ctx.reservations[2]?.reply.resolve({
+            attachmentId: "att3",
+            url: "/api/upload/att3",
+            expiresAt: "",
+        });
+        await flush();
+        const call = ctx.uploads[2];
+
+        ctx.drafts.clear(["att1"]);
+        expect(ctx.drafts.list().map((d) => d.localId)).toEqual([late, uploading]);
+        expect(draftOf(ctx, late)).toMatchObject({ state: "ready", attachmentId: "att2" });
+        expect(call?.signal.aborted).toBe(false);
+        expect(ctx.discarded).toEqual([]);
+        call?.result.resolve(undefined);
+        await flush();
+        expect(ctx.drafts.readyIds()).toEqual(["att2", "att3"]);
     });
 });
 
@@ -317,6 +353,37 @@ describe("dispose", () => {
         expect(ctx.uploads).toHaveLength(2);
         expect(ctx.discarded.flat().sort()).toEqual(["att1", "att2", "att3"]);
         expect(draftOf(ctx, inFlight)).toBeUndefined();
+    });
+
+    test("add after dispose is refused and sends nothing", () => {
+        const ctx = setup();
+        ctx.drafts.dispose();
+        expect(ctx.drafts.add(png())).toEqual({ error: "Attachments are closed" });
+        expect(ctx.reservations).toHaveLength(0);
+        expect(ctx.drafts.list()).toEqual([]);
+    });
+});
+
+describe("failed discards", () => {
+    test("a failed discard is retried on reconnect, also after dispose, then unsubscribes", async () => {
+        const ctx = setup();
+        await addReady(ctx, "att1");
+        ctx.network.discardFails = true;
+        ctx.drafts.dispose();
+        await flush();
+        expect(ctx.discarded).toEqual([["att1"]]);
+
+        // Still offline: the retry fails and stays queued.
+        await ctx.reconnect();
+        expect(ctx.discarded).toEqual([["att1"], ["att1"]]);
+        expect(ctx.reconnectHandlers.size).toBe(1);
+
+        ctx.network.discardFails = false;
+        await ctx.reconnect();
+        expect(ctx.discarded).toEqual([["att1"], ["att1"], ["att1"]]);
+        expect(ctx.reconnectHandlers.size).toBe(0);
+        await ctx.reconnect();
+        expect(ctx.discarded).toHaveLength(3);
     });
 });
 
