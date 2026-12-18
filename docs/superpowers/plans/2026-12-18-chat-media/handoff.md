@@ -6,7 +6,7 @@ Index: `../2026-12-18-chat-media.md`. Design and decisions: `00-design.md`. Task
 
 ## Next step
 
-**Section 9** (`s9-mobile-viewer.md`), then 10, then 11. Desktop track (5–7) and Section 8 are done. After each section: Sol review of that section's commits, verify findings, fix, record triage in `reviews/sN-triage.md`.
+**Section 10** (`s10-mobile-composer.md`), then 11. Desktop track (5–7) and Sections 8–9 are done. Read "Facts from Section 9" (viewer API, draft retention rule from the S9 review). After each section: Sol review of that section's commits, verify findings, fix, record triage in `reviews/sN-triage.md`.
 
 Sol review recipe: commits are interleaved with other sessions', so use `codex exec` (Mode B) with `git show <sha>…` dumped to a diff file in your scratchpad and `--add-dir` for it; run it with `nohup … &` and wait on its pid. Frame the prompt as a **feature correctness review** and say "no web search". Never list "authorization", "pairing checks", "security" or "resource cap" as focus words: two runs framed that way (S2, S4) were cut off by OpenAI's content filter and wrote no report. Opus subagents (one per task, strict brief file in your scratchpad + a short per-task prompt, independent tasks in parallel, a "failing test first" rule for review fixes) worked well for Sections 2–4b.
 
@@ -26,7 +26,8 @@ Sol review recipe: commits are interleaved with other sessions', so use `codex e
 | 6 | Desktop lightbox and media actions | done, reviewed (reviews/s6-triage.md) | 237aa20f, 685ffd4d, 121b9144, fix e4edd5ce |
 | 7 | Desktop composer attachments | done, reviewed (reviews/s7-triage.md) | fd6a7da7, fix e863a151 |
 | 8 | Mobile rendering | done, reviewed (reviews/s8-triage.md), simulator-checked | 980ed3c0, da879eb3, dbe3d78b, f4aeb396, cb801f43, 57a770a4, fix d9b66606 |
-| 9–11 | … | – | – |
+| 9 | Mobile viewer, save and share | done, reviewed (reviews/s9-triage.md), simulator-checked | b3d325e4, 97df20f1, fix 26aae99e |
+| 10–11 | … | – | – |
 
 ## Facts for every section
 
@@ -102,3 +103,11 @@ Sol review recipe: commits are interleaved with other sessions', so use `codex e
 - Simulator recipe that worked (2026-12-18): sandbox backend `TASKFLOW_CONFIG_DIR=<scratch>/config TASKFLOW_DEV=1 TASKFLOW_DEV_PORT=47831 TASKFLOW_PORT_FILE=<scratch>/port.txt bun packages/backend/src/index.ts`; `dev-seed.ts --repos-dir <scratch>/repos`; `dev-pair.ts`; the `taskflow://pair` link did not fill the form (the Expo dev menu was over it), typing address `http://127.0.0.1:47831` + code works. Build: `APP_VARIANT=development bunx expo prebuild --platform ios --no-install`, `LANG=en_US.UTF-8 pod install`, `xcodebuild -workspace Taskflow.xcworkspace -scheme Taskflow -configuration Debug -sdk iphonesimulator -destination id=<TF iPhone> -derivedDataPath build`, `simctl install`, Metro `bunx expo start --dev-client --port 8081`, drive with the T3 device tools. Test media: ask a Claude session to read a markdown file and reply with its contents. `packages/mobile/ios/build` (DerivedData) is kept for Section 9's incremental build; delete it at the end of the mobile track.
 - Remote `https` images load on the phone (owner decision in 00-design.md); an automated security note flagged it, kept as decided.
 
+
+## Facts from Section 9
+
+- Native: `modules/taskflow-media-viewer/ios/Taskflow{ImageViewer,FilePresentation,Presentation,VideoPresentation}.swift` + `TaskflowMediaViewerModule.swift`; JS binding `src/native/media-viewer.ts` (`presentFiles`, `updateFile(id, index, uri, shareUri?)`, `presentFile`, `presentVideo`, `dismissFile`, `isFilePreviewFinished`, `shareFileFromSource`, `saveToMediaLibrary`, `NativePresentationSource`). `present*` promises settle only after the viewer has closed; JS releases leases then. `file://` URLs are borrowed in place (never copied, never deleted by Swift); Share hard-links the file under its display name (`namedShareFile`).
+- JS: `src/lib/viewer-items.ts` (`viewerSourceId(item)` = `"media:" + item.key`, `viewerTarget`, `pagerCall`, `mountPresentationSource`), `session/media/MediaViewerSession.ts` (one app-wide session via `media-viewer-store.ts` `mediaViewerSession()`), `media-actions.ts` (`mediaActionsFor(item, tooLarge)`) + `media-actions-store.ts`, `use-media-action-sheet.ts`, `NativePresentationSource.tsx` (`PresentationSource`), SVG raster: `svg-raster.ts` / `svg-raster-store.ts` / `SvgRasteriserHost.tsx` (mounted once in `App.tsx`), `svg-file.ts` (`readSanitizedSvg`).
+- `MediaProvider.openViewer`: images → pager (images only, index recomputed), video link → `presentVideo` (fresh mint), audio → `AudioSheet`. Embedded `![](x.mp4)` still plays inline (as t3).
+- **Section 10 rule (S9 review #5):** `local` items (drafts) are passed by their file URI with no lease (`localOriginalFor` returns a no-op release for local items). If drafts delete their files on remove/clear/send, keep the file until the viewer (and any Share/Save) is done: give `MediaViewerSession` a real retain for local items or defer deletion.
+- Simulator 2026-12-18: everything in the S9 checklist passed (open from thumbnail, double-tap zoom, paging, swipe-down dismiss, Save to Photos add-only prompt once, video link, audio sheet, long-press sheet, link-only SVG and PNG, Share names). agent-device `swipe x1 y1 x2 y2` takes no duration argument (a 5th number broke paging). The sandbox paired phone ("IKMax.local removed this iPhone" on first launch) re-pairs with "Pair again" + a `dev-pair.ts` code.
