@@ -5,8 +5,8 @@ import { MSG, type MediaUrlCreatePayload, type SdkMediaResource } from "@taskflo
 import type { SdkSessionMedia, SdkTransport } from "../types";
 import { ChatAudio } from "./ChatAudio";
 import { ChatVideo } from "./ChatVideo";
-import { useMediaUrl, useSessionMedia } from "./media-context";
-import { mediaItemFromFilePath } from "./media-items";
+import { useMediaUrl, useSessionMedia, type SessionMedia } from "./media-context";
+import { localMediaItem, mediaItemFromFilePath } from "./media-items";
 import type { MediaUrlCache } from "./media-url-cache";
 import { SdkMediaProvider } from "./MediaContext";
 
@@ -201,6 +201,33 @@ describe("SdkMediaProvider", () => {
         await render(<Probe resource={null} />);
         expect(probe().dataset.status).toBe("none");
         expect(mints).toHaveLength(0);
+    });
+
+    test("closeViewer closes the lightbox only while it shows those items", async () => {
+        const { transport } = fakeTransport();
+        const { render } = mount();
+        const captured: { media: SessionMedia | null } = { media: null };
+        function Capture() {
+            const media = useSessionMedia();
+            useLayoutEffect(() => {
+                captured.media = media;
+            });
+            return null;
+        }
+        await render(
+            <SdkMediaProvider sessionId="s1" transport={transport} media={MEDIA}>
+                <Capture />
+            </SdkMediaProvider>,
+        );
+        const shown = [localMediaItem("blob:a", "a.png", "image/png")];
+        const other = [localMediaItem("blob:a", "a.png", "image/png")];
+        const dialog = () => document.querySelector('[role="dialog"]');
+        await act(async () => captured.media?.openViewer(shown, 0));
+        expect(dialog()).not.toBeNull();
+        await act(async () => captured.media?.closeViewer(other));
+        expect(dialog()).not.toBeNull();
+        await act(async () => captured.media?.closeViewer(shown));
+        expect(dialog()).toBeNull();
     });
 });
 

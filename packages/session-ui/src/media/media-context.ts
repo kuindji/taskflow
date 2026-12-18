@@ -22,6 +22,11 @@ export interface SessionMedia {
      * with its `#`) is appended to that item's URL.
      */
     openViewer(items: MediaItem[], index: number, opts?: MediaViewerOptions): void;
+    /**
+     * Closes the viewer if it still shows the `items` array passed to `openViewer` (the same
+     * array), e.g. before the URLs those items hold are revoked.
+     */
+    closeViewer(items: MediaItem[]): void;
     /** The host's callbacks the media actions use; absent ones hide their actions. */
     host: MediaHostCallbacks;
 }

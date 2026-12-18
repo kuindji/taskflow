@@ -23,7 +23,7 @@ import {
     type ComposerAttachmentTarget,
 } from "../media/composer-attachments";
 import { useSessionMedia } from "../media/media-context";
-import { localMediaItem } from "../media/media-items";
+import { localMediaItem, type MediaItem } from "../media/media-items";
 import { cn } from "../utils/cn";
 import { FORCE_STOP_AFTER_MS } from "../timeline/segments";
 import { turnKeyFor } from "../timeline/turn-key";
@@ -128,25 +128,44 @@ export const SdkComposer = memo(function SdkComposer({
 
     const media = useSessionMedia();
     const canAttach = imageInput && media?.attachmentsSupported === true;
+    const openViewer = media?.openViewer;
+    const closeViewer = media?.closeViewer;
+    /** The draft gallery last handed to the viewer, and the preview URLs its items hold. */
+    const viewedDraftsRef = useRef<{ items: MediaItem[]; urls: Set<string> } | null>(null);
+    // A viewer must not outlive the URLs it shows: close it before they are revoked.
+    const beforeRevoke = useCallback(
+        (urls: ReadonlySet<string>) => {
+            const viewed = viewedDraftsRef.current;
+            if (!viewed || ![...viewed.urls].some((url) => urls.has(url))) return;
+            viewedDraftsRef.current = null;
+            closeViewer?.(viewed.items);
+        },
+        [closeViewer],
+    );
     const attachments = useComposerAttachments(
         canAttach ? (attachmentTarget ?? null) : null,
         uploadAttachment,
+        beforeRevoke,
     );
     const { drafts, addFiles } = attachments;
     const attachEnabled = attachments.enabled && !disabled;
     const attachFiles = useCallback((files: File[]) => void addFiles(files), [addFiles]);
     useChatPaneImagePaste(rootRef, textareaRef, attachEnabled ? attachFiles : null);
-    const openViewer = media?.openViewer;
     const openDraft = useCallback(
         (index: number) => {
+            if (!openViewer) return;
             const items = drafts.map((draft) =>
                 localMediaItem(draft.previewUri, draft.name, draft.mimeType),
             );
-            openViewer?.(items, index);
+            viewedDraftsRef.current = {
+                items,
+                urls: new Set(drafts.map((draft) => draft.previewUri)),
+            };
+            openViewer(items, index);
         },
         [drafts, openViewer],
     );
-    const canSend = !disabled && !sending && canSendPrompt(text, drafts);
+    const canSend = !disabled && !sending && !attachments.preparing && canSendPrompt(text, drafts);
 
     const turnKey = turnKeyFor(isRunning, activeTurnId);
     const interruptInProgress = turnKey !== null && interruptedTurnKey === turnKey;
@@ -175,6 +194,7 @@ export const SdkComposer = memo(function SdkComposer({
         if (!canSend) return;
         const trimmed = text.trim();
         const attachmentIds = readyIds();
+        if (attachmentIds === null) return;
         const submittedRev = uncontrolledRevRef.current;
         setSending(true);
         try {

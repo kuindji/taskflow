@@ -1,5 +1,12 @@
 // Ported from t3code (MIT): apps/web/src/components/chat/usePasteToFocusComposer.ts at 9fee7d719e (a paste while the composer is blurred is routed to it, 8ffcbbac6a; here only its image files).
-import { useCallback, useEffect, useState, useSyncExternalStore, type RefObject } from "react";
+import {
+    useCallback,
+    useEffect,
+    useRef,
+    useState,
+    useSyncExternalStore,
+    type RefObject,
+} from "react";
 import type { SdkTransport } from "../types";
 import { createAttachmentDrafts, type AttachmentDraft, type UploadFn } from "./attachment-drafts";
 import { prepareAttachmentImage } from "./image-downscale";
@@ -48,14 +55,25 @@ const noSubscription = () => () => {};
 /**
  * The composer's image drafts for `target`; none when it is null. A new session, transport,
  * origin (a reattach at a new port) or uploader disposes the drafts and starts over. Preview
- * object URLs are revoked when their draft goes (removed, sent, disposed).
+ * object URLs are revoked when their draft goes (removed, sent, disposed), each batch after
+ * `beforeRevoke` is told about it.
  */
-export function useComposerAttachments(target: ComposerAttachmentTarget | null, upload: UploadFn) {
+export function useComposerAttachments(
+    target: ComposerAttachmentTarget | null,
+    upload: UploadFn,
+    beforeRevoke?: (urls: ReadonlySet<string>) => void,
+) {
     const transport = target?.transport;
     const sessionId = target?.sessionId;
     const origin = target?.origin;
     const [held, setHeld] = useState<HeldDrafts | null>(null);
     const [errors, setErrors] = useState<string[]>([]);
+    /** One entry per file still being prepared, for the drafts it will join. */
+    const [preparing, setPreparing] = useState<HeldDrafts[]>([]);
+    const beforeRevokeRef = useRef(beforeRevoke);
+    useEffect(() => {
+        beforeRevokeRef.current = beforeRevoke;
+    }, [beforeRevoke]);
 
     useEffect(() => {
         if (transport === undefined || sessionId === undefined || origin === undefined) {
@@ -69,13 +87,17 @@ export function useComposerAttachments(target: ComposerAttachmentTarget | null, 
             urls: new Set(),
             closed: false,
         };
-        const off = drafts.subscribe(() => {
-            const live = new Set(drafts.list().map((draft) => draft.previewUri));
-            for (const url of entry.urls) {
-                if (live.has(url)) continue;
+        const revoke = (urls: Set<string>) => {
+            if (urls.size === 0) return;
+            beforeRevokeRef.current?.(urls);
+            for (const url of urls) {
                 URL.revokeObjectURL(url);
                 entry.urls.delete(url);
             }
+        };
+        const off = drafts.subscribe(() => {
+            const live = new Set(drafts.list().map((draft) => draft.previewUri));
+            revoke(new Set([...entry.urls].filter((url) => !live.has(url))));
         });
         setHeld(entry);
         setErrors([]);
@@ -83,8 +105,7 @@ export function useComposerAttachments(target: ComposerAttachmentTarget | null, 
             entry.closed = true;
             off();
             drafts.dispose();
-            for (const url of entry.urls) URL.revokeObjectURL(url);
-            entry.urls.clear();
+            revoke(new Set(entry.urls));
             setHeld((current) => (current === entry ? null : current));
         };
     }, [transport, sessionId, origin, upload]);
@@ -103,13 +124,25 @@ export function useComposerAttachments(target: ComposerAttachmentTarget | null, 
         current ? current.drafts.list() : EMPTY_DRAFTS,
     );
 
-    /** Downscales and adds each file; validation errors replace the shown ones. */
+    /**
+     * Downscales and adds each file; validation errors replace the shown ones. Until a file is
+     * prepared, `preparing` holds the send back.
+     */
     const addFiles = useCallback(
         async (files: File[]) => {
             if (!current || files.length === 0) return;
             const messages: string[] = [];
             for (const file of files) {
-                const prepared = await prepareAttachmentImage(file);
+                setPreparing((list) => [...list, current]);
+                let prepared: File;
+                try {
+                    prepared = await prepareAttachmentImage(file);
+                } finally {
+                    setPreparing((list) => {
+                        const index = list.indexOf(current);
+                        return index === -1 ? list : list.filter((_, i) => i !== index);
+                    });
+                }
                 if (current.closed) return;
                 const previewUri = URL.createObjectURL(prepared);
                 current.urls.add(previewUri);
@@ -133,19 +166,24 @@ export function useComposerAttachments(target: ComposerAttachmentTarget | null, 
 
     const remove = useCallback((localId: string) => current?.drafts.remove(localId), [current]);
     const retry = useCallback((localId: string) => current?.drafts.retry(localId), [current]);
-    /** After a successful send: drops the drafts it claimed and the shown errors. */
+    /**
+     * After a successful send: drops the drafts it claimed. Shown errors stay: they belong to the
+     * last add, which may have come after the send.
+     */
     const clearSent = useCallback(
-        (attachmentIds: string[]) => {
-            current?.drafts.clear(attachmentIds);
-            setErrors([]);
-        },
+        (attachmentIds: string[]) => current?.drafts.clear(attachmentIds),
         [current],
     );
-    const readyIds = useCallback(() => current?.drafts.readyIds() ?? [], [current]);
+    /** The drafts' attachment ids; null while any isn't ready. */
+    const readyIds = useCallback(
+        (): string[] | null => (current ? current.drafts.readyIds() : []),
+        [current],
+    );
 
     return {
         enabled: current !== null,
         drafts,
+        preparing: current !== null && preparing.includes(current),
         errors,
         addFiles,
         remove,
@@ -173,7 +211,8 @@ function imageFiles(data: DataTransfer | null): File[] {
 /**
  * Pastes of image files anywhere in the chat pane (the closest `[data-sdk-chat-pane]` around
  * `anchor`) go to `onFiles`, so a paste works while the composer is blurred. Pastes into
- * another editable field (an answer form) are left alone; text pastes are never taken.
+ * another editable field (an answer form) are left alone; text pastes are never taken, and a
+ * paste that carries plain text beside its images still pastes the text.
  */
 export function useChatPaneImagePaste(
     anchor: RefObject<HTMLElement | null>,
@@ -195,7 +234,8 @@ export function useChatPaneImagePaste(
             }
             const files = imageFiles(event.clipboardData);
             if (files.length === 0) return;
-            event.preventDefault();
+            const types = Array.from(event.clipboardData?.types ?? []);
+            if (!types.includes("text/plain")) event.preventDefault();
             onFiles(files);
         };
         scope.addEventListener("paste", handlePaste);

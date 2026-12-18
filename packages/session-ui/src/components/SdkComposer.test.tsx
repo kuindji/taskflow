@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import { act, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { MSG, type AttachmentUploadCreatePayload } from "@taskflow/shared";
+import { MEDIA_LIMITS, MSG, type AttachmentUploadCreatePayload } from "@taskflow/shared";
 import type { SdkTransport } from "../types";
 import type { UploadFn } from "../media/attachment-drafts";
 import type { ComposerAttachmentTarget } from "../media/composer-attachments";
@@ -177,6 +177,7 @@ describe("SdkComposer image attachments", () => {
             cache: null,
             attachmentsSupported: true,
             openViewer: () => {},
+            closeViewer: () => {},
             host: {},
             ...overrides,
         };
@@ -187,7 +188,7 @@ describe("SdkComposer image attachments", () => {
         media?: SessionMedia;
         target?: ComposerAttachmentTarget;
         upload?: UploadFn;
-        onSendPrompt?: (text: string, attachments: string[]) => void;
+        onSendPrompt?: (text: string, attachments: string[]) => Promise<void> | void;
         value?: string;
     }
 
@@ -219,7 +220,7 @@ describe("SdkComposer image attachments", () => {
                         value={next.value}
                         onSendPrompt={(text, attachments) => {
                             sent.push({ text, attachments });
-                            next.onSendPrompt?.(text, attachments);
+                            return next.onSendPrompt?.(text, attachments);
                         }}
                         onInterrupt={() => {}}
                     />
@@ -240,9 +241,9 @@ describe("SdkComposer image attachments", () => {
         return new File([new Uint8Array(size)], name, { type: "image/png" });
     }
 
-    async function paste(target: Element, files: File[]) {
+    async function paste(target: Element, files: File[], types: string[] = ["Files"]) {
         const event = new ClipboardEvent("paste", { bubbles: true, cancelable: true });
-        Object.defineProperty(event, "clipboardData", { value: { files, types: ["Files"] } });
+        Object.defineProperty(event, "clipboardData", { value: { files, types } });
         await act(async () => {
             target.dispatchEvent(event);
             await Bun.sleep(0);
@@ -482,5 +483,198 @@ describe("SdkComposer image attachments", () => {
         } finally {
             revoke.mockRestore();
         }
+    });
+
+    function deferred() {
+        let resolve: () => void = () => {};
+        let reject: (error: Error) => void = () => {};
+        const promise = new Promise<void>((res, rej) => {
+            resolve = res;
+            reject = rej;
+        });
+        return { promise, resolve, reject };
+    }
+
+    async function resolveUpload(env: ReturnType<typeof setup>, index: number) {
+        await act(async () => {
+            env.uploader.uploads[index]?.resolve();
+            await Bun.sleep(0);
+        });
+    }
+
+    function thumbnails(container: HTMLElement): string[] {
+        return Array.from(
+            container.querySelectorAll<HTMLImageElement>("[data-composer-attachments] img"),
+        ).map((img) => img.alt);
+    }
+
+    test("Send and Enter wait for an image that is still being downscaled", async () => {
+        const decoding: Array<(error: Error) => void> = [];
+        const original = globalThis.createImageBitmap;
+        globalThis.createImageBitmap = () =>
+            new Promise<ImageBitmap>((_resolve, reject) => {
+                decoding.push(reject);
+            });
+        try {
+            const env = await setup1({ value: "describe this" });
+            expect(sendButton(env.container).disabled).toBe(false);
+            await paste(textarea(env.container), [
+                png("large.png", MEDIA_LIMITS.maxAttachmentBytes + 1),
+            ]);
+            expect(decoding).toHaveLength(1);
+            expect(sendButton(env.container).disabled).toBe(true);
+            await pressEnter(textarea(env.container));
+            expect(env.sent).toEqual([]);
+            // Undecodable: the original stays, and the drafts reject it as too large.
+            await act(async () => {
+                decoding[0]?.(new Error("decode"));
+                await Bun.sleep(0);
+            });
+            expect(sendButton(env.container).disabled).toBe(false);
+        } finally {
+            globalThis.createImageBitmap = original;
+        }
+    });
+
+    test("an image and plain text pasted together keep the text paste", async () => {
+        const env = await setup1();
+        const event = await paste(textarea(env.container), [png()], ["Files", "text/plain"]);
+        expect(event.defaultPrevented).toBe(false);
+        expect(env.uploader.uploads).toHaveLength(1);
+    });
+
+    test("an image pasted into a focused answer field is left to it", async () => {
+        const env = await setup1();
+        const pane = env.container.querySelector("[data-sdk-chat-pane]");
+        if (!pane) throw new Error("no pane");
+        const answer = document.createElement("input");
+        pane.prepend(answer);
+        answer.focus();
+        expect(document.activeElement).toBe(answer);
+        const event = await paste(answer, [png()]);
+        expect(event.defaultPrevented).toBe(false);
+        expect(env.fake.creates).toHaveLength(0);
+    });
+
+    test("an acknowledged send closes a viewer showing the sent drafts", async () => {
+        const opened: MediaItem[][] = [];
+        const closed: MediaItem[][] = [];
+        const revoked: string[] = [];
+        const revoke = spyOn(URL, "revokeObjectURL").mockImplementation((url) => {
+            // The viewer must be closed before its URLs go.
+            if (closed.length === 0) revoked.push(url);
+        });
+        try {
+            const ack = deferred();
+            const env = await setup1({
+                media: mediaValue({
+                    openViewer: (items) => opened.push(items),
+                    closeViewer: (items) => closed.push(items),
+                }),
+                onSendPrompt: () => ack.promise,
+            });
+            await paste(textarea(env.container), [png("a.png"), png("b.png")]);
+            await resolveUpload(env, 0);
+            await resolveUpload(env, 1);
+            await pressEnter(textarea(env.container));
+            const preview = env.container.querySelector<HTMLButtonElement>(
+                "button[aria-label='Preview a.png']",
+            );
+            act(() => preview?.click());
+            expect(opened).toHaveLength(1);
+            await act(async () => {
+                ack.resolve();
+                await Bun.sleep(0);
+            });
+            expect(closed).toEqual([opened[0] ?? []]);
+            expect(revoked).toEqual([]);
+            expect(revoke).toHaveBeenCalledTimes(2);
+        } finally {
+            revoke.mockRestore();
+        }
+    });
+
+    test("unmounting closes a viewer showing the drafts", async () => {
+        const opened: MediaItem[][] = [];
+        const closed: MediaItem[][] = [];
+        const env = await setup1({
+            media: mediaValue({
+                openViewer: (items) => opened.push(items),
+                closeViewer: (items) => closed.push(items),
+            }),
+        });
+        await paste(textarea(env.container), [png("a.png")]);
+        act(() =>
+            env.container
+                .querySelector<HTMLButtonElement>("button[aria-label='Preview a.png']")
+                ?.click(),
+        );
+        act(() => root?.unmount());
+        root = null;
+        expect(closed).toEqual([opened[0] ?? []]);
+    });
+
+    test("a send clears only the drafts it submitted", async () => {
+        const ack = deferred();
+        const env = await setup1({ onSendPrompt: () => ack.promise });
+        await paste(textarea(env.container), [png("a.png")]);
+        await resolveUpload(env, 0);
+        await pressEnter(textarea(env.container));
+        expect(env.sent).toEqual([{ text: "", attachments: ["pending-1"] }]);
+        await paste(textarea(env.container), [png("b.png")]);
+        await act(async () => {
+            ack.resolve();
+            await Bun.sleep(0);
+        });
+        expect(thumbnails(env.container)).toEqual(["b.png"]);
+    });
+
+    test("a rejected send keeps the drafts and the text", async () => {
+        const ack = deferred();
+        const env = await setup1({ onSendPrompt: () => ack.promise });
+        act(() => {
+            const input = textarea(env.container);
+            const setter = Object.getOwnPropertyDescriptor(
+                HTMLTextAreaElement.prototype,
+                "value",
+            )?.set;
+            setter?.call(input, "caption");
+            input.dispatchEvent(new Event("input", { bubbles: true }));
+        });
+        await paste(textarea(env.container), [png("a.png")]);
+        await resolveUpload(env, 0);
+        await pressEnter(textarea(env.container));
+        expect(env.sent).toEqual([{ text: "caption", attachments: ["pending-1"] }]);
+        await act(async () => {
+            ack.reject(new Error("offline"));
+            await Bun.sleep(0);
+        });
+        expect(thumbnails(env.container)).toEqual(["a.png"]);
+        expect(textarea(env.container).value).toBe("caption");
+        expect(sendButton(env.container).disabled).toBe(false);
+        expect(env.fake.discards).toEqual([]);
+    });
+
+    test("a validation error raised while a send is pending outlives its success", async () => {
+        const ack = deferred();
+        const env = await setup1({ value: "hello", onSendPrompt: () => ack.promise });
+        await pressEnter(textarea(env.container));
+        expect(env.sent).toHaveLength(1);
+        const input = env.container.querySelector<HTMLInputElement>("input[type='file']");
+        if (!input) throw new Error("no file input");
+        const text = new File(["hi"], "notes.txt", { type: "text/plain" });
+        Object.defineProperty(input, "files", { value: [text], configurable: true });
+        await act(async () => {
+            input.dispatchEvent(new Event("change", { bubbles: true }));
+            await Bun.sleep(0);
+        });
+        const alert = () =>
+            env.container.querySelector("[data-composer-attachments] [role='alert']");
+        expect(alert()?.textContent).toBe("notes.txt: PNG, JPEG, GIF or WebP only");
+        await act(async () => {
+            ack.resolve();
+            await Bun.sleep(0);
+        });
+        expect(alert()?.textContent).toBe("notes.txt: PNG, JPEG, GIF or WebP only");
     });
 });

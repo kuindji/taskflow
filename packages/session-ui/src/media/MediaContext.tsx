@@ -120,6 +120,9 @@ export function SdkMediaProvider({
         }));
     }, []);
     const closeLightbox = useCallback(() => setViewer(null), []);
+    const closeViewer = useCallback<SessionMedia["closeViewer"]>((items) => {
+        setViewer((current) => (current?.items === items ? null : current));
+    }, []);
     const openViewer = openViewerOverride ?? openLightbox;
 
     const onOpenFile = host?.onOpenFile;
@@ -131,6 +134,7 @@ export function SdkMediaProvider({
             cache,
             attachmentsSupported,
             openViewer,
+            closeViewer,
             host: { onOpenFile, onDownloadMedia, onOpenExternalUrl },
         }),
         [
@@ -138,6 +142,7 @@ export function SdkMediaProvider({
             sessionId,
             attachmentsSupported,
             openViewer,
+            closeViewer,
             onOpenFile,
             onDownloadMedia,
             onOpenExternalUrl,
