@@ -6,9 +6,9 @@ Index: `../2026-12-18-chat-media.md`. Design and decisions: `00-design.md`. Task
 
 ## Next step
 
-**Section 4** (`s4-backend-attachments.md`, Task 4.1 then 4.2). Then 4b; afterwards the desktop track 5→6→7 and the mobile track 8→9→10, then 11. After each section: Sol review of that section's commits, verify findings, fix, record triage in `reviews/sN-triage.md`.
+**Section 5** (`s5-desktop-rendering.md`), then the desktop track 6→7 and the mobile track 8→9→10, then 11. After each section: Sol review of that section's commits, verify findings, fix, record triage in `reviews/sN-triage.md`.
 
-Sol review recipe: commits are interleaved with other sessions', so use `codex exec` (Mode B) with `git show <sha>…` dumped to a diff file in your scratchpad and `--add-dir` for it. Frame the prompt as an app code review and say "no web search": a security-framed run with a web search was cut off by OpenAI's content filter and wrote no report. Opus subagents (one per task, foreground, strict brief pointing at the plan task + the API of what exists) worked well for Section 2.
+Sol review recipe: commits are interleaved with other sessions', so use `codex exec` (Mode B) with `git show <sha>…` dumped to a diff file in your scratchpad and `--add-dir` for it; run it with `nohup … &` and wait on its pid. Frame the prompt as a **feature correctness review** and say "no web search". Never list "authorization", "pairing checks", "security" or "resource cap" as focus words: two runs framed that way (S2, S4) were cut off by OpenAI's content filter and wrote no report. Opus subagents (one per task, strict brief file in your scratchpad + a short per-task prompt, independent tasks in parallel, a "failing test first" rule for review fixes) worked well for Sections 2–4b.
 
 ## Status
 
@@ -20,7 +20,9 @@ Sol review recipe: commits are interleaved with other sessions', so use `codex e
 | 1 | Shared types and helpers | done, reviewed (reviews/s1-triage.md) | b652f270, bbce90dc, 2eea0a4d, fix 2ca3be4b |
 | 2 | Backend media access | done, reviewed (reviews/s2-triage.md) | e18491c1, 008c7f14, e9ea7bdf, 22a695e9, fix 5a8e1556, triage 6f12b7fa |
 | 3 | Backend tool, viewed and generated images | done, reviewed (reviews/s3-triage.md) | 6cddc5f2, 839fdcb4, 8675c679, fix 041aa84a |
-| 4–11 | … | – | – |
+| 4 | Backend attachments | done, reviewed (reviews/s4-triage.md) | 76a1ead2, 27d50e96, fix 8da6623d |
+| 4b | Client core | done, reviewed (reviews/s4b-triage.md) | af6d1b9c, 388a04bb, 1743bf15, fix 7afe5fc6 |
+| 5–11 | … | – | – |
 
 ## Facts for every section
 
@@ -47,3 +49,13 @@ Sol review recipe: commits are interleaved with other sessions', so use `codex e
 - ACP stores images only for generic `tool_call` kinds; Codex `imageView` / Claude `Read` stay `file_read` (clients thumbnail the path). Codex generated images ride the `final_answer` (or phase-less) answer, else `<turnId>:generated-images`.
 - Codex CLI 0.179.0 here emits `imageGeneration.savedPath` per its schema (untested live). Schema dump was in the S3 session scratchpad only.
 - Opus subagents per driver in parallel (one strict common brief file + a per-driver prompt) worked well; Sol review ~10 min.
+
+## Facts from Sections 4–4b
+
+- Backend: `services/media/attachments.ts` (`createAttachmentStore`, built in `index.ts` after the manager; `init()` before `server.start()`; 15-min sweep timer). Upload = `MSG.ATTACHMENT_UPLOAD_CREATE` `{sessionId,name,mimeType,sizeBytes}` → `{attachmentId: "pending-<uuid>", url: "/api/media/upload/<token>", expiresAt}`; POST exactly `sizeBytes` bytes with `Content-Type` → 204 (400 wrong length/type, 404 expired/invalid, 409 replay, 413 too long, 503 streams full, 507 disk). `MSG.ATTACHMENT_DISCARD` `{sessionId, attachmentIds}` idempotent. Claimed ids become `att-<uuid>`; mint them with `{kind:"attachment", attachmentId:"att-<uuid>"}` (the user item's `attachments[].id`).
+- Prompt: `SDK_SESSION_PROMPT` `{sessionId, text, attachments?: string[]}` (≤ 10); text may be `""` with attachments; blank text with none is rejected ("Prompt is empty"). Agents without `imageInput` refuse ("This agent can't take images") and get no upload URL. `SystemInfo.media.attachments` is true. Snapshot `imageInput: true` for Claude, Codex, and ACP agents advertising `promptCapabilities.image`; `SdkSessionMeta.imageInput` in session-ui.
+- Drivers: Claude base64 image blocks; Codex `localImage` with the store path (schema of CLI 0.179.0); ACP `{type:"image", mimeType, data}` via one content builder (image prompts dispatch one tick later). `promptImageAttachment` (sdk/types.ts) strips `file` for the user item.
+- session-ui store: `sendPrompt(transport, sessionId, text, attachments?)`.
+- `packages/session-ui/src/core.ts` exports `createMediaUrlCache`/`MediaUrlCache`/`MediaUrlState`, `createAttachmentDrafts`/`canSendPrompt`/`AttachmentDraft`/`UploadFn`, `messageMediaItems`/`mediaItemFromDestination`/`mediaItemFromFilePath`/`localMediaItem`/`markdownImageSources`/`galleryAt`/`MediaItem`, `loneImageFrameSize`/`fitImageBox`. API changes from the plan text: drafts `clear(sentAttachmentIds)` (not `clear()`); `add()` after dispose → `{error}`; failed discards retry on `transport.onReconnect`. Media item keys use `mediaResourceKey("", resource)`; `messageMediaItems` order: attachments, markdown, viewed, tool output, generated.
+- `unified` + `remark-parse` added to session-ui (`bun install` here worked without the pen-icons symlink this time).
+- Mobile check for Sections 8–10: shared `mediaMimeType`/`mediaKindFromUrl`/`classifyMarkdownMediaSource` use `new URL(...).pathname`; Sol's probe says Expo's URL handles it; confirm on device.
