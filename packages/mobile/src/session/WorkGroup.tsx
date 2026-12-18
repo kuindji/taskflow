@@ -10,8 +10,8 @@ import { sessionUi, useSessionUi } from "./session-ui-store";
 import { WorkItemRow } from "./WorkItemRow";
 
 /**
- * A collapsed row with the preview and "+N more". It follows the desktop's auto-open (open while it
- * runs, closed once an answer follows) until the owner toggles it; then their choice sticks.
+ * A collapsed row with the live status ("Thinking…", "Running command") and "+N more". It opens only
+ * when the owner taps it; a group with no steps yet (only thinking) has nothing to open.
  */
 export const WorkGroup = memo(
     function WorkGroup(props: { row: Extract<FeedRow, { kind: "work" }> }): ReactElement {
@@ -19,17 +19,23 @@ export const WorkGroup = memo(
         const { row } = props;
         const { sessionKey } = useSessionActions();
         const manual = useSessionUi(sessionKey, (ui) => ui.workOpen[row.id]);
-        const open = manual ?? row.autoExpanded;
+        const hasSteps = row.count > 0;
+        const open = hasSteps && (manual ?? false);
         const more = row.count - 1;
         return (
             <View style={[styles.wrap, { borderLeftColor: theme.border }]}>
                 <Pressable
                     accessibilityRole="button"
-                    accessibilityState={{ expanded: open }}
-                    accessibilityLabel={`Work log, ${row.count} ${row.count === 1 ? "step" : "steps"}`}
+                    accessibilityState={{ expanded: open, disabled: !hasSteps }}
+                    accessibilityLabel={
+                        hasSteps
+                            ? `Work log, ${row.count} ${row.count === 1 ? "step" : "steps"}`
+                            : row.preview
+                    }
+                    disabled={!hasSteps}
                     onPress={() => sessionUi.setWorkOpen(sessionKey, row.id, !open)}
                     style={styles.toggle}>
-                    <ChevronIcon color={theme.mutedForeground} rotated={open} />
+                    {hasSteps ? <ChevronIcon color={theme.mutedForeground} rotated={open} /> : null}
                     <Text
                         numberOfLines={1}
                         style={[styles.preview, { color: theme.mutedForeground }]}>
@@ -52,10 +58,7 @@ export const WorkGroup = memo(
         );
     },
     (a, b) =>
-        a.row.id === b.row.id &&
-        a.row.preview === b.row.preview &&
-        a.row.count === b.row.count &&
-        a.row.autoExpanded === b.row.autoExpanded,
+        a.row.id === b.row.id && a.row.preview === b.row.preview && a.row.count === b.row.count,
 );
 
 const styles = StyleSheet.create({

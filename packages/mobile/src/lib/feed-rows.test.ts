@@ -69,17 +69,31 @@ describe("buildFeedRows", () => {
         expect(work?.kind === "work" && work.count).toBe(2);
         expect(work?.kind === "work" && work.preview).toBe("edit: a.ts");
     });
-    test("a trailing running group is auto-expanded; followed by an assistant it is not", () => {
-        const running = buildFeedRows(sdkState([command("c1", "running")]), true);
-        expect(running[0]?.kind === "work" && running[0].autoExpanded).toBe(true);
-        const idleTrailing = buildFeedRows(sdkState([command("c1")]), false);
-        expect(idleTrailing[0]?.kind === "work" && idleTrailing[0].autoExpanded).toBe(false);
-        const followed = buildFeedRows(sdkState([command("c1", "running"), assistant("a1")]), true);
-        expect(followed[0]?.kind === "work" && followed[0].autoExpanded).toBe(false);
-        const workingBetweenTools = buildFeedRows(sdkState([command("c1")]), true);
-        expect(workingBetweenTools[0]?.kind === "work" && workingBetweenTools[0].autoExpanded).toBe(
-            true,
-        );
+    test("work groups list no reasoning; a running one reads as its live step", () => {
+        const thinking: SdkTurnItem = {
+            ...base,
+            id: "r1",
+            kind: "reasoning",
+            text: "secret",
+            streaming: true,
+        };
+        const rows = buildFeedRows(sdkState([command("c1"), thinking]), true);
+        expect(rows).toHaveLength(1);
+        const work = rows[0];
+        expect(work?.kind === "work" && work.itemIds).toEqual(["c1"]);
+        expect(work?.kind === "work" && work.count).toBe(1);
+        expect(work?.kind === "work" && work.preview).toBe("Thinking…");
+    });
+    test("a group of finished reasoning only is left out", () => {
+        const thought: SdkTurnItem = {
+            ...base,
+            id: "r1",
+            kind: "reasoning",
+            text: "secret",
+            streaming: false,
+        };
+        const rows = buildFeedRows(sdkState([thought, assistant("a1")]), false);
+        expect(rows.map((r) => r.kind)).toEqual(["assistant"]);
     });
     test("a plan approval with its plan item lands on the plan row", () => {
         const rows = buildFeedRows(sdkState([plan("p1")], [planApproval("p1")]), false);

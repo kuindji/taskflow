@@ -125,6 +125,18 @@ async function flushMicrotasks() {
     });
 }
 
+/** Work groups start folded; open the one whose header mentions `title`. */
+function expandWorkLog(container: HTMLElement, title: string): void {
+    const header = Array.from(container.querySelectorAll("button")).find((b) =>
+        b.textContent?.includes(title),
+    );
+    if (header?.getAttribute("aria-expanded") === "false") {
+        act(() => {
+            header.click();
+        });
+    }
+}
+
 describe("SdkSessionView", () => {
     test("renders snapshot, streams deltas, collapses work log on assistant reply, loads older history, paginates item detail, handles SDK_SESSION_RESYNC, and updates config", async () => {
         let subscribeCalls = 0;
@@ -224,9 +236,12 @@ describe("SdkSessionView", () => {
         });
         await flushMicrotasks();
 
-        // 1. Initial snapshot rendered; WorkLog is auto-expanded while running.
+        // 1. Initial snapshot rendered; the folded WorkLog shows only the live status.
         expect(container.textContent).toContain("Check the build");
         expect(container.textContent).toContain("Working · 1 step");
+        expect(container.textContent).toContain("Running command");
+        expect(container.textContent).not.toContain("bun test");
+        expandWorkLog(container, "Working · 1 step");
         expect(container.textContent).toContain("bun test");
 
         // Expand running command card: full output load is deferred until the command settles.
@@ -319,11 +334,11 @@ describe("SdkSessionView", () => {
 
         expect(container.textContent).toContain("All tests passed!");
         expect(container.textContent).toContain("Worked through 1 step");
-        // Collapsed once assistant message followed -> Show toggle is shown.
+        // Opened by hand above, so it stays open after the reply.
         const workLogBtn = Array.from(container.querySelectorAll("button")).find((b) =>
             b.textContent?.includes("Worked through 1 step"),
         );
-        expect(workLogBtn?.getAttribute("aria-expanded")).toBe("false");
+        expect(workLogBtn?.getAttribute("aria-expanded")).toBe("true");
 
         // 4. Composer setConfig selector sends MSG.SDK_SESSION_SET_CONFIG.
         const modelSelect = container.querySelector<HTMLSelectElement>(
@@ -783,14 +798,7 @@ describe("SdkSessionView", () => {
         expect(dock?.textContent).toContain("Unlinked Plan Approval");
 
         // 2. OpenCode grouped grep output parses cleanly with file path and clickable line numbers.
-        const workLogBtn = Array.from(container.querySelectorAll("button")).find((b) =>
-            b.textContent?.includes("Working · 1 step"),
-        );
-        if (workLogBtn?.getAttribute("aria-expanded") === "false") {
-            act(() => {
-                workLogBtn.click();
-            });
-        }
+        expandWorkLog(container, "Working · 1 step");
         const searchToggle = Array.from(container.querySelectorAll("[role='button']")).find((el) =>
             el.textContent?.includes("needle"),
         );
@@ -1019,6 +1027,7 @@ describe("SdkSessionView", () => {
         });
         await flushMicrotasks();
 
+        expandWorkLog(container, "Working · 1 step");
         const searchToggle = Array.from(container.querySelectorAll("[role='button']")).find((el) =>
             el.textContent?.includes("token"),
         );

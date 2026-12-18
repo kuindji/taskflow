@@ -74,8 +74,6 @@ export const WorkItemRow = memo(function WorkItemRow(props: {
                     ))}
                 </View>
             );
-        case "reasoning":
-            return line("think", item.streaming ? "Thinking…" : "Thought process");
         default:
             return null;
     }

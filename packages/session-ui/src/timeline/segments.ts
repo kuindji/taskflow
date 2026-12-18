@@ -67,9 +67,9 @@ export function describeWorkItemPreview(item: SdkTurnItem | undefined): string {
     if (!item) return "";
     switch (item.kind) {
         case "reasoning":
-            return item.streaming ? "Thinking…" : "Thought process";
+            return "Thinking…";
         case "command_execution":
-            return item.command ? `$ ${item.command}` : "Running command";
+            return item.status === "running" ? "Running command" : "Ran command";
         case "file_change":
             return `${item.operation}: ${item.path}`;
         case "file_read":
@@ -83,6 +83,34 @@ export function describeWorkItemPreview(item: SdkTurnItem | undefined): string {
         default:
             return "";
     }
+}
+
+export interface WorkGroupSummary {
+    /** The steps a work group lists: everything but reasoning, whose text the chat never shows. */
+    stepIds: string[];
+    active: boolean;
+    /** The collapsed group's status line: its live item, else its last step. */
+    preview: string;
+}
+
+export function summarizeWorkGroup(
+    itemIds: readonly string[],
+    itemsById: Readonly<Record<string, SdkTurnItem | undefined>>,
+): WorkGroupSummary {
+    const stepIds: string[] = [];
+    let activeItem: SdkTurnItem | undefined;
+    for (const id of itemIds) {
+        const item = itemsById[id];
+        if (!item) continue;
+        if (isItemActive(item)) activeItem = item;
+        if (item.kind !== "reasoning") stepIds.push(id);
+    }
+    const lastStep = itemsById[stepIds[stepIds.length - 1] ?? ""];
+    return {
+        stepIds,
+        active: activeItem !== undefined,
+        preview: describeWorkItemPreview(activeItem ?? lastStep),
+    };
 }
 
 export type TimelineSegment =

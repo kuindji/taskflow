@@ -5,9 +5,8 @@ import type {
 } from "@taskflow/shared";
 import {
     buildTimelineSegments,
-    describeWorkItemPreview,
-    isItemActive,
     matchPlanApprovalsToItems,
+    summarizeWorkGroup,
     type PlanItemRef,
     type SdkSessionState,
 } from "@taskflow/session-ui/core";
@@ -21,7 +20,6 @@ export type FeedRow =
           itemIds: string[];
           preview: string;
           count: number;
-          autoExpanded: boolean;
       }
     | { kind: "plan"; id: string; itemId: string; approval: SdkPendingApprovalRequest | null }
     | { kind: "error"; id: string; message: string }
@@ -52,18 +50,18 @@ export function buildFeedRows(state: SdkSessionState, sessionWorking: boolean): 
     const rows: FeedRow[] = [];
     for (const segment of segments) {
         if (segment.type === "work_group") {
-            const lastItem = itemsById[segment.itemIds[segment.itemIds.length - 1] ?? ""];
-            const anyActive = segment.itemIds.some((id) => isItemActive(itemsById[id]));
+            const summary = summarizeWorkGroup(segment.itemIds, itemsById);
             const running =
-                anyActive ||
+                summary.active ||
                 (segment.isTrailing && sessionWorking && !segment.hasFollowingAssistant);
+            // Finished reasoning on its own leaves nothing to show.
+            if (summary.stepIds.length === 0 && !running) continue;
             rows.push({
                 kind: "work",
                 id: segment.groupKey,
-                itemIds: segment.itemIds,
-                preview: describeWorkItemPreview(lastItem),
-                count: segment.itemIds.length,
-                autoExpanded: running && !segment.hasFollowingAssistant,
+                itemIds: summary.stepIds,
+                preview: summary.preview || "Thinking…",
+                count: summary.stepIds.length,
             });
             continue;
         }

@@ -5,19 +5,13 @@ import type {
     SdkItemDeltaField,
     SdkPendingApprovalRequest,
     SdkPendingRequest,
-    SdkReasoningItem,
 } from "@taskflow/shared";
 import { useSdkSessionStore } from "../store/sdk-session-store";
 import { SdkMarkdown } from "../markdown/SdkMarkdown";
 import { SdkProposedPlanCard } from "./SdkProposedPlanCard";
 import { SdkToolCallCard } from "./SdkToolCallCard";
-import {
-    buildTimelineSegments,
-    describeWorkItemPreview,
-    isItemActive,
-    isToolItem,
-} from "../timeline/segments";
-import { WorkLogBlock, WorkLogButton, WorkLogDetails, WorkLogList, WorkLogRow } from "./WorkLog";
+import { buildTimelineSegments, isToolItem, summarizeWorkGroup } from "../timeline/segments";
+import { WorkLogBlock, WorkLogButton, WorkLogList } from "./WorkLog";
 import {
     deserializePlanItemRefs,
     matchPlanApprovalsToItems,
@@ -29,85 +23,6 @@ const AUTO_FOLLOW_THRESHOLD_PX = 32;
 
 const EMPTY_ITEM_ORDER: string[] = [];
 const EMPTY_PENDING_REQUESTS: SdkPendingRequest[] = [];
-
-const ReasoningLeafRow = memo(function ReasoningLeafRow({
-    item,
-    loadingDetail,
-    onLoadDetail,
-    onOpenFile,
-}: {
-    item: SdkReasoningItem;
-    loadingDetail: boolean;
-    onLoadDetail?: (itemId: string, field: SdkItemDeltaField) => void;
-    onOpenFile?: (path: string, line?: number) => void;
-}) {
-    const [expanded, setExpanded] = useState(item.streaming);
-
-    return (
-        <WorkLogRow
-            icon={
-                item.streaming ? (
-                    <span
-                        aria-label="Thinking"
-                        className="bg-accent inline-block size-2 animate-pulse rounded-full"
-                    />
-                ) : (
-                    <span aria-hidden="true" className="text-muted-foreground text-xs">
-                        ◦
-                    </span>
-                )
-            }
-            label={
-                <span className="text-muted-foreground text-xs italic">
-                    {item.streaming ? "Thinking…" : "Thought process"}
-                </span>
-            }
-            trailing={
-                <span className="text-muted-foreground shrink-0 text-xs">
-                    {expanded ? "▾" : "▸"}
-                </span>
-            }
-            toggle={{
-                role: "button",
-                tabIndex: 0,
-                "aria-expanded": expanded,
-                onClick: () => setExpanded((prev) => !prev),
-                onKeyDown: (event) => {
-                    if (event.key === "Enter" || event.key === " ") {
-                        event.preventDefault();
-                        setExpanded((prev) => !prev);
-                    }
-                },
-            }}>
-            {expanded ? (
-                <WorkLogDetails kind="text" followLive={item.streaming}>
-                    <SdkMarkdown
-                        text={item.text}
-                        isStreaming={item.streaming}
-                        onOpenFile={onOpenFile}
-                        className="text-muted-foreground text-xs"
-                    />
-                    {item.textTruncated ? (
-                        item.streaming ? (
-                            <div className="text-muted-foreground text-xs italic">
-                                Reasoning truncated while streaming — full text available once
-                                finished
-                            </div>
-                        ) : onLoadDetail ? (
-                            <button
-                                type="button"
-                                disabled={loadingDetail}
-                                onClick={() => onLoadDetail(item.id, "text")}
-                                className="text-accent hover:text-accent/80 self-start text-xs font-medium disabled:opacity-50">
-                                {loadingDetail ? "Loading…" : "Load full reasoning"}
-                            </button>
-                        ) : null
-                    ) : null}
-                </WorkLogDetails>
-            ) : null}
-        </WorkLogRow>
-    );
-});
 
 const WorkLogLeafRow = memo(function WorkLogLeafRow({
     sessionKey,
@@ -142,17 +57,6 @@ const WorkLogLeafRow = memo(function WorkLogLeafRow({
     });
 
     if (!item) return null;
-
-    if (item.kind === "reasoning") {
-        return (
-            <ReasoningLeafRow
-                item={item}
-                loadingDetail={loadingField === "text"}
-                onLoadDetail={onLoadDetail}
-                onOpenFile={onOpenFile}
-            />
-        );
-    }
 
     if (isToolItem(item)) {
         return (
@@ -193,45 +97,47 @@ const WorkLogGroupRow = memo(function WorkLogGroupRow({
     onOpenDiff?: (path: string) => void;
     onLoadDetail?: (itemId: string, field: SdkItemDeltaField) => void;
 }) {
-    const [userExpanded, setUserExpanded] = useState<boolean | null>(null);
+    const [userExpanded, setUserExpanded] = useState(false);
 
+    // Scalars only: a fresh array from the selector would never compare equal.
     const groupSummary = useSdkSessionStore(
         useShallow((state) => {
-            const itemsById = state.sessions[sessionKey]?.itemsById;
-            let anyRunning = false;
-            let livePreview = "";
-            for (const id of itemIds) {
-                const item = itemsById?.[id];
-                if (isItemActive(item)) {
-                    anyRunning = true;
-                    livePreview = describeWorkItemPreview(item);
-                }
-            }
-            if (!livePreview && itemIds.length > 0) {
-                const lastItem = itemsById?.[itemIds[itemIds.length - 1] ?? ""];
-                livePreview = describeWorkItemPreview(lastItem);
-            }
-            return { anyRunning, livePreview };
+            const summary = summarizeWorkGroup(
+                itemIds,
+                state.sessions[sessionKey]?.itemsById ?? {},
+            );
+            return {
+                active: summary.active,
+                preview: summary.preview,
+                stepCount: summary.stepIds.length,
+            };
         }),
     );
 
     const isActivelyRunning =
-        groupSummary.anyRunning || (isTrailing && isSessionWorking && !hasFollowingAssistant);
-    const autoExpanded = isActivelyRunning && !hasFollowingAssistant;
-    const expanded = userExpanded ?? autoExpanded;
+        groupSummary.active || (isTrailing && isSessionWorking && !hasFollowingAssistant);
+    const { stepCount } = groupSummary;
+    // Finished reasoning on its own leaves nothing to show.
+    if (stepCount === 0 && !isActivelyRunning) return null;
+    // Steps stay folded until asked for: the header's live status is enough while it runs.
+    const expanded = stepCount > 0 && userExpanded;
 
-    const stepCount = itemIds.length;
     const stepLabel = stepCount === 1 ? "1 step" : `${stepCount} steps`;
-    const headerTitle = isActivelyRunning
-        ? `Working · ${stepLabel}`
-        : `Worked through ${stepLabel}`;
+    const headerTitle =
+        stepCount === 0
+            ? "Thinking…"
+            : isActivelyRunning
+              ? `Working · ${stepLabel}`
+              : `Worked through ${stepLabel}`;
+    const preview = stepCount === 0 ? "" : groupSummary.preview;
 
     return (
         <WorkLogBlock layout="standalone">
             <div className="border-border/60 bg-card/40 rounded-xl border px-2 py-1">
                 <WorkLogButton
-                    aria-expanded={expanded}
-                    onClick={() => setUserExpanded((prev) => !(prev ?? autoExpanded))}
+                    aria-expanded={stepCount > 0 ? expanded : undefined}
+                    disabled={stepCount === 0}
+                    onClick={() => setUserExpanded(!expanded)}
                     icon={
                         isActivelyRunning ? (
                             <span
@@ -247,17 +153,19 @@ const WorkLogGroupRow = memo(function WorkLogGroupRow({
                     label={
                         <span className="inline-flex min-w-0 items-baseline gap-2 text-xs">
                             <span className="text-foreground font-medium">{headerTitle}</span>
-                            {groupSummary.livePreview ? (
+                            {preview ? (
                                 <span className="text-muted-foreground truncate font-mono">
-                                    {groupSummary.livePreview}
+                                    {preview}
                                 </span>
                             ) : null}
                         </span>
                     }
                     trailing={
-                        <span className="text-muted-foreground shrink-0 text-xs">
-                            {expanded ? "Hide" : "Show"}
-                        </span>
+                        stepCount > 0 ? (
+                            <span className="text-muted-foreground shrink-0 text-xs">
+                                {expanded ? "Hide" : "Show"}
+                            </span>
+                        ) : null
                     }
                 />
                 {expanded ? (

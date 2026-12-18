@@ -26,6 +26,7 @@ export {
     describeWorkItemPreview,
     isItemActive,
     isWorkLogKind,
+    summarizeWorkGroup,
     type TimelineSegment,
 } from "./timeline/segments";
 
