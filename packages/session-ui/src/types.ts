@@ -13,6 +13,16 @@ export interface SdkTransport {
     onReconnect?(handler: () => void): () => void;
 }
 
+/** What the host knows about its backend's chat media support, from the `SYSTEM_INFO` handshake. */
+export interface SdkSessionMedia {
+    /** The backend's HTTP origin; minted media URLs are relative to it. */
+    origin: string;
+    /** The backend advertises `SystemInfo.media`: media URLs can be minted. */
+    readSupported: boolean;
+    /** The backend takes image uploads with prompts. */
+    attachmentsSupported: boolean;
+}
+
 export interface SdkSessionHostCallbacks {
     onOpenFile?: (path: string, line?: number) => void;
     onOpenDiff?: (path: string) => void;

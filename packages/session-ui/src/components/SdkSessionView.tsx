@@ -7,7 +7,13 @@ import type {
     SdkPendingRequest,
 } from "@taskflow/shared";
 import { makeSdkSessionKey, useSdkSessionStore } from "../store/sdk-session-store";
-import type { SdkComposerConfigOptions, SdkSessionHostCallbacks, SdkTransport } from "../types";
+import { SdkMediaProvider } from "../media/MediaContext";
+import type {
+    SdkComposerConfigOptions,
+    SdkSessionHostCallbacks,
+    SdkSessionMedia,
+    SdkTransport,
+} from "../types";
 import { SdkComposer, type SdkConfigPatch } from "./SdkComposer";
 import { SdkPendingApprovalCard } from "./SdkPendingApprovalCard";
 import { SdkPendingUserInputCard } from "./SdkPendingUserInputCard";
@@ -39,6 +45,8 @@ export interface SdkSessionViewProps {
      * pending requests, or plan answers. Flip it off to go live in place.
      */
     readOnly?: boolean;
+    /** The backend's media support; absent, minted media shows as unavailable. */
+    media?: SdkSessionMedia;
     className?: string;
 }
 
@@ -54,6 +62,7 @@ export const SdkSessionView = memo(function SdkSessionView({
     interruptOnEscape,
     composerOptionsIcon,
     readOnly = false,
+    media,
     className,
 }: SdkSessionViewProps) {
     const sessionKey = makeSdkSessionKey(backendId, sessionId);
@@ -319,89 +328,95 @@ export const SdkSessionView = memo(function SdkSessionView({
     }
 
     return (
-        <div className={cn("bg-background flex h-full min-h-0 min-w-0 flex-1 flex-col", className)}>
-            <SdkTimeline
-                key={`timeline:${sessionKey}`}
-                sessionKey={sessionKey}
-                workspaceRoot={workspaceRoot}
-                linkedPlanApprovals={linkedPlanApprovals}
-                respondingRequestIds={respondingIds}
-                onLoadOlderHistory={handleLoadOlderHistory}
-                onOpenFile={callbacks?.onOpenFile}
-                onOpenDiff={callbacks?.onOpenDiff}
-                onLoadDetail={handleLoadDetail}
-                onRespondPlanApproval={readOnly ? undefined : handleRespondApproval}
-            />
-
-            {snapshotMeta?.error ? (
-                <div
-                    role="alert"
-                    data-testid="sdk-session-error"
-                    className="border-destructive/40 bg-destructive/10 text-destructive mx-3 mb-2 rounded-lg border px-3 py-2 text-xs break-words sm:mx-4">
-                    {snapshotMeta.error}
-                </div>
-            ) : null}
-
-            {actionError ? (
-                <div
-                    role="alert"
-                    className="border-destructive/40 bg-destructive/10 text-destructive mx-3 mb-2 flex items-center justify-between gap-2 rounded-lg border px-3 py-2 text-xs sm:mx-4">
-                    <span className="min-w-0 break-words">{actionError}</span>
-                    <button
-                        type="button"
-                        onClick={() => setActionError(null)}
-                        className="shrink-0 font-medium underline">
-                        Dismiss
-                    </button>
-                </div>
-            ) : null}
-
-            {dockRequests.length > 0 ? (
-                <div
-                    data-testid="sdk-pending-requests-dock"
-                    className="border-border/70 bg-background/95 max-h-[45vh] overflow-y-auto border-t px-3 py-2.5 sm:px-4">
-                    <div className="mx-auto flex w-full max-w-3xl flex-col gap-2.5">
-                        {dockRequests.map((req) =>
-                            req.kind === "approval" ? (
-                                <SdkPendingApprovalCard
-                                    key={req.requestId}
-                                    request={req}
-                                    isResponding={respondingIds.has(req.requestId)}
-                                    onRespond={handleRespondApproval}
-                                />
-                            ) : (
-                                <SdkPendingUserInputCard
-                                    key={req.requestId}
-                                    request={req}
-                                    isResponding={respondingIds.has(req.requestId)}
-                                    onSubmit={handleRespondUserInput}
-                                />
-                            ),
-                        )}
-                    </div>
-                </div>
-            ) : null}
-
-            {readOnly ? null : (
-                <SdkComposer
-                    key={`composer:${sessionKey}`}
-                    isRunning={isRunning}
-                    activeTurnId={snapshotMeta?.activeTurnId}
-                    disabled={isClosed}
-                    config={snapshotMeta?.config}
-                    configOptions={configOptions}
-                    forceStopDelayMs={forceStopDelayMs}
-                    interruptOnEscape={interruptOnEscape}
-                    optionsIcon={composerOptionsIcon}
-                    placeholder={isClosed ? "Session closed" : "Message the agent…"}
-                    value={draft}
-                    onValueChange={handleDraftChange}
-                    clearDraftOnSend={false}
-                    onSendPrompt={handleSendPrompt}
-                    onInterrupt={handleInterrupt}
-                    onSetConfig={handleSetConfig}
+        <SdkMediaProvider sessionId={sessionId} transport={transport} media={media}>
+            <div
+                className={cn(
+                    "bg-background flex h-full min-h-0 min-w-0 flex-1 flex-col",
+                    className,
+                )}>
+                <SdkTimeline
+                    key={`timeline:${sessionKey}`}
+                    sessionKey={sessionKey}
+                    workspaceRoot={workspaceRoot}
+                    linkedPlanApprovals={linkedPlanApprovals}
+                    respondingRequestIds={respondingIds}
+                    onLoadOlderHistory={handleLoadOlderHistory}
+                    onOpenFile={callbacks?.onOpenFile}
+                    onOpenDiff={callbacks?.onOpenDiff}
+                    onLoadDetail={handleLoadDetail}
+                    onRespondPlanApproval={readOnly ? undefined : handleRespondApproval}
                 />
-            )}
-        </div>
+
+                {snapshotMeta?.error ? (
+                    <div
+                        role="alert"
+                        data-testid="sdk-session-error"
+                        className="border-destructive/40 bg-destructive/10 text-destructive mx-3 mb-2 rounded-lg border px-3 py-2 text-xs break-words sm:mx-4">
+                        {snapshotMeta.error}
+                    </div>
+                ) : null}
+
+                {actionError ? (
+                    <div
+                        role="alert"
+                        className="border-destructive/40 bg-destructive/10 text-destructive mx-3 mb-2 flex items-center justify-between gap-2 rounded-lg border px-3 py-2 text-xs sm:mx-4">
+                        <span className="min-w-0 break-words">{actionError}</span>
+                        <button
+                            type="button"
+                            onClick={() => setActionError(null)}
+                            className="shrink-0 font-medium underline">
+                            Dismiss
+                        </button>
+                    </div>
+                ) : null}
+
+                {dockRequests.length > 0 ? (
+                    <div
+                        data-testid="sdk-pending-requests-dock"
+                        className="border-border/70 bg-background/95 max-h-[45vh] overflow-y-auto border-t px-3 py-2.5 sm:px-4">
+                        <div className="mx-auto flex w-full max-w-3xl flex-col gap-2.5">
+                            {dockRequests.map((req) =>
+                                req.kind === "approval" ? (
+                                    <SdkPendingApprovalCard
+                                        key={req.requestId}
+                                        request={req}
+                                        isResponding={respondingIds.has(req.requestId)}
+                                        onRespond={handleRespondApproval}
+                                    />
+                                ) : (
+                                    <SdkPendingUserInputCard
+                                        key={req.requestId}
+                                        request={req}
+                                        isResponding={respondingIds.has(req.requestId)}
+                                        onSubmit={handleRespondUserInput}
+                                    />
+                                ),
+                            )}
+                        </div>
+                    </div>
+                ) : null}
+
+                {readOnly ? null : (
+                    <SdkComposer
+                        key={`composer:${sessionKey}`}
+                        isRunning={isRunning}
+                        activeTurnId={snapshotMeta?.activeTurnId}
+                        disabled={isClosed}
+                        config={snapshotMeta?.config}
+                        configOptions={configOptions}
+                        forceStopDelayMs={forceStopDelayMs}
+                        interruptOnEscape={interruptOnEscape}
+                        optionsIcon={composerOptionsIcon}
+                        placeholder={isClosed ? "Session closed" : "Message the agent…"}
+                        value={draft}
+                        onValueChange={handleDraftChange}
+                        clearDraftOnSend={false}
+                        onSendPrompt={handleSendPrompt}
+                        onInterrupt={handleInterrupt}
+                        onSetConfig={handleSetConfig}
+                    />
+                )}
+            </div>
+        </SdkMediaProvider>
     );
 });

@@ -13,9 +13,10 @@ async function waitUntil(check: () => boolean): Promise<void> {
     }
 }
 
-test("the dev renderer publishes backend ready when its socket reconnects", async () => {
+test("the dev renderer publishes backend ready and its media support when its socket reconnects", async () => {
     const savedBridge = window.taskflow;
-    await installFakeBridge();
+    const { useBackendStore } = await installFakeBridge();
+    let attachments = false;
     Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
     const savedPort = process.env.VITE_BACKEND_PORT,
         savedToken = process.env.VITE_BACKEND_TOKEN;
@@ -32,7 +33,10 @@ test("the dev renderer publishes backend ready when its socket reconnects", asyn
                         ws.send(
                             JSON.stringify({
                                 correlationId: r.correlationId,
-                                payload: { online: true },
+                                payload: {
+                                    online: true,
+                                    media: { version: 1, attachments },
+                                },
                             }),
                         );
                 },
@@ -64,6 +68,15 @@ test("the dev renderer publishes backend ready when its socket reconnects", asyn
             await waitUntil(() => connected);
         });
         expect(ids).toEqual([]);
+        await act(async () => {
+            await waitUntil(() => useBackendStore.getState().mediaById.local !== undefined);
+        });
+        expect(useBackendStore.getState().mediaById.local).toEqual({
+            origin: `http://localhost:${port}`,
+            readSupported: true,
+            attachmentsSupported: false,
+        });
+        attachments = true;
         await server.stop(true);
         await act(async () => {
             await waitUntil(() => !connected);
@@ -73,6 +86,11 @@ test("the dev renderer publishes backend ready when its socket reconnects", asyn
             await waitUntil(() => connected);
         });
         expect(ids).toEqual(["local"]);
+        await act(async () => {
+            await waitUntil(
+                () => useBackendStore.getState().mediaById.local?.attachmentsSupported ?? false,
+            );
+        });
         await act(async () => {
             root.unmount();
         });

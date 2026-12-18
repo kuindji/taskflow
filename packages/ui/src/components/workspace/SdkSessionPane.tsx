@@ -13,6 +13,7 @@ import { focusChangesFile } from "@/stores/diff-store";
 import { baseWorkspaceKey } from "@/stores/session-helpers";
 import { useWorkspaceBackend } from "@/hooks/useWorkspaceBackend";
 import { useSettingsStore } from "@/stores/settings-store";
+import { useBackendStore } from "@/stores/backend-store";
 import { desktopSdkTransport } from "@/lib/sdk-transport";
 import { openFileInApp } from "@/lib/open-file";
 import { isAbsolutePath, resolveFrom, type PathFlavour } from "@/lib/path-flavour";
@@ -71,6 +72,9 @@ function SdkSessionPane({
     const cwd = tab.cwd ?? workingDir;
     const agentType = supportsSdkMode(tab.type) ? tab.type : undefined;
     const chatSettings = useSettingsStore((s) => s.settings?.chat);
+    // The record is replaced only when its origin or support changes, which rebuilds the
+    // chat's media URL cache.
+    const media = useBackendStore((s) => (backendId ? s.mediaById[backendId] : undefined));
     const fontStyle = useMemo(() => chatFontStyle(chatSettings), [chatSettings]);
 
     const callbacks = useMemo<SdkSessionHostCallbacks>(() => {
@@ -132,6 +136,7 @@ function SdkSessionPane({
                 interruptOnEscape
                 composerOptionsIcon={COMPOSER_OPTIONS_ICON}
                 readOnly={interrupted}
+                media={media}
             />
         </div>
     );

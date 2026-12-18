@@ -1,9 +1,30 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { initConnectivity } from "../hooks/useConnectivity";
-import { onPrimaryStatusChange, onStatusChange, openConnection } from "../lib/connection-registry";
-import { LOCAL_BACKEND_ID, setPrimaryBackend, useBackendStore } from "../stores/backend-store";
+import { MSG, type SystemInfoResponse } from "@taskflow/shared";
+import {
+    onPrimaryStatusChange,
+    onStatusChange,
+    openConnection,
+    sendRequest,
+} from "../lib/connection-registry";
+import {
+    LOCAL_BACKEND_ID,
+    publishBackendMedia,
+    setPrimaryBackend,
+    useBackendStore,
+} from "../stores/backend-store";
 import { notifyBackendReady } from "../lib/backend-ready";
 import { WsContext } from "./ws-context";
+
+/** The dev renderer has no handshake; ask the backend what it supports, as one would. */
+async function publishDevMedia(): Promise<void> {
+    try {
+        const info = await sendRequest<SystemInfoResponse>(LOCAL_BACKEND_ID, MSG.SYSTEM_INFO, {});
+        publishBackendMedia(LOCAL_BACKEND_ID, info);
+    } catch {
+        // Chats show media as unavailable until the next reconnect asks again.
+    }
+}
 
 /** The non-Electron dev renderer: one connection to `VITE_BACKEND_PORT`, no machines. */
 async function connectDevRenderer(): Promise<() => void> {
@@ -23,9 +44,13 @@ async function connectDevRenderer(): Promise<() => void> {
     }
     setPrimaryBackend(LOCAL_BACKEND_ID);
     await openConnection(LOCAL_BACKEND_ID, `http://localhost:${port}`, token);
+    void publishDevMedia();
     let wasConnected = true;
     return onStatusChange(LOCAL_BACKEND_ID, (status) => {
-        if (status.connected && !wasConnected) notifyBackendReady(LOCAL_BACKEND_ID);
+        if (status.connected && !wasConnected) {
+            void publishDevMedia();
+            notifyBackendReady(LOCAL_BACKEND_ID);
+        }
         wasConnected = status.connected;
     });
 }

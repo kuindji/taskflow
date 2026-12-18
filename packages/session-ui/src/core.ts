@@ -4,6 +4,7 @@ export type {
     SdkComposerConfigOptions,
     SdkConfigOption,
     SdkSessionHostCallbacks,
+    SdkSessionMedia,
     SdkSessionMeta,
     SdkTransport,
 } from "./types";

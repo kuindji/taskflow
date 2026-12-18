@@ -7,6 +7,7 @@ import {
     unauthorizedFailure,
 } from "@taskflow/shared";
 import type { SystemInfoResponse, TunnelFailure } from "@taskflow/shared";
+import type { SdkSessionMedia } from "@taskflow/session-ui/core";
 import { createBackendReconnects } from "@/lib/backend-reconnect";
 import { notifyBackendReady } from "@/lib/backend-ready";
 import { dirtyFilePaths } from "@/components/panes/editor-dirty-state";
@@ -15,6 +16,7 @@ import {
     closeConnection,
     onStatusChange,
     openConnection,
+    originFor,
     rekeyConnection,
     sendRequest,
     setPrimary,
@@ -28,7 +30,12 @@ import { useProjectStore } from "./project-store";
 import { useScheduleStore } from "./schedule-store";
 import { useSessionStore } from "./session-store";
 import { useSettingsStore } from "./settings-store";
-import { rekeyBackendStores, resetBackend } from "./store-reset";
+import {
+    registerBackendRekey,
+    registerBackendReset,
+    rekeyBackendStores,
+    resetBackend,
+} from "./store-reset";
 import { useTaskStore } from "./task-store";
 
 /**
@@ -75,6 +82,11 @@ export type SwitchResult =
 
 interface BackendStore {
     machines: MachineState[];
+    /**
+     * Chat media support per backend id, from its last handshake. Its own map, not a row field:
+     * the Vite dev renderer has a connection but no rows.
+     */
+    mediaById: Readonly<Record<string, SdkSessionMedia>>;
     primaryId: string | null;
     /** The app shell's `key`: bumped when a hard switch changes primary. */
     shellKey: number;
@@ -264,6 +276,32 @@ function unfollow(id: string): void {
     statusUnsubs.delete(id);
 }
 
+/**
+ * Records what a handshake said about chat media, with the origin the connection uses now. An
+ * unchanged record keeps its identity, so chats keep their media URL cache across reconnects.
+ */
+export function publishBackendMedia(id: string, info: SystemInfoResponse): void {
+    const origin = originFor(id);
+    if (!origin) return;
+    const next: SdkSessionMedia = {
+        origin,
+        readSupported: info.media !== undefined,
+        attachmentsSupported: info.media?.attachments === true,
+    };
+    useBackendStore.setState((state) => {
+        const prev = state.mediaById[id];
+        if (
+            prev &&
+            prev.origin === next.origin &&
+            prev.readSupported === next.readSupported &&
+            prev.attachmentsSupported === next.attachmentsSupported
+        ) {
+            return state;
+        }
+        return { mediaById: { ...state.mediaById, [id]: next } };
+    });
+}
+
 /** Close the connection and stop following it; the row is the caller's. */
 function drop(id: string): void {
     reconnects.setConnected(id, false);
@@ -342,6 +380,7 @@ function renameRow(fromId: string, toId: string): void {
 
 export const useBackendStore = create<BackendStore>((_set, get) => ({
     machines: [],
+    mediaById: {},
     primaryId: null,
     shellKey: 0,
     switching: false,
@@ -499,6 +538,7 @@ export const useBackendStore = create<BackendStore>((_set, get) => ({
             backendUid: info.backendUid,
             os: info.os,
         });
+        publishBackendMedia(liveId, info);
         followSocket(liveId);
         const liveAttempt = attempts.get(liveId);
         await get().bootstrapBackend(liveId);
@@ -687,6 +727,7 @@ export const useBackendStore = create<BackendStore>((_set, get) => ({
             return;
         }
         patch(id, { state: "attached", failure: undefined, os: info.os });
+        publishBackendMedia(id, info);
         await get().bootstrapBackend(id);
         if (
             attempts.get(id) === attempt &&
@@ -898,3 +939,20 @@ function disposeRemoteListeners(): void {
 }
 window.addEventListener("beforeunload", disposeRemoteListeners);
 if (import.meta.hot) import.meta.hot.dispose(disposeRemoteListeners);
+
+registerBackendReset("backend-media", (backendId) => {
+    useBackendStore.setState((state) => {
+        if (!(backendId in state.mediaById)) return state;
+        const { [backendId]: _dropped, ...rest } = state.mediaById;
+        return { mediaById: rest };
+    });
+});
+
+registerBackendRekey("backend-media", (fromId, toId) => {
+    useBackendStore.setState((state) => {
+        const record = state.mediaById[fromId];
+        if (!record) return state;
+        const { [fromId]: _moved, ...rest } = state.mediaById;
+        return { mediaById: { ...rest, [toId]: record } };
+    });
+});

@@ -35,7 +35,12 @@ type AttachResult = Awaited<ReturnType<Bridge["attachBackend"]>>;
  * `{}`. `holdInfo`, when given, decides when each SYSTEM_INFO answer is sent.
  */
 function startBackend(
-    info: () => { protocolVersion: number; backendUid?: string; os?: string },
+    info: () => {
+        protocolVersion: number;
+        backendUid?: string;
+        os?: string;
+        media?: { version: 1; attachments: boolean };
+    },
     holdInfo?: (answer: () => void) => void,
     answerLists = true,
     holdRequest?: (type: string, answer: () => void) => void,
@@ -405,6 +410,43 @@ describe("backend store attach", () => {
         expect(row("abc123")?.failure?.message).toMatch(/different backend/);
         expect(main.detached).toEqual(["abc123"]);
         expect(await outcomeOf(sendRequest("abc123", "ping"))).toBeInstanceOf(BackendDetachedError);
+    });
+});
+
+describe("backend store media record", () => {
+    test("a rehandshake with media after an old backend updates the record; detach drops it", async () => {
+        const answer: { media?: { version: 1; attachments: boolean } } = {};
+        const backend = startBackend(() => ({
+            protocolVersion: PROTOCOL_VERSION,
+            backendUid: "abc123",
+            ...answer,
+        }));
+        cleanups.push(backend.stop);
+        seedRow("abc123");
+        main.attachBackend = () => Promise.resolve({ ok: true, origin: backend.origin });
+        main.confirmBackend = () => Promise.resolve({ id: "abc123", merged: false });
+        expect(await store.getState().attach("abc123")).toBe("abc123");
+        const old = store.getState().mediaById.abc123;
+        expect(old).toEqual({
+            origin: backend.origin,
+            readSupported: false,
+            attachmentsSupported: false,
+        });
+
+        // The same answer again keeps the record, so chats keep their cache.
+        await store.getState().rehandshake("abc123");
+        expect(store.getState().mediaById.abc123).toBe(old);
+
+        answer.media = { version: 1, attachments: true };
+        await store.getState().rehandshake("abc123");
+        expect(store.getState().mediaById.abc123).toEqual({
+            origin: backend.origin,
+            readSupported: true,
+            attachmentsSupported: true,
+        });
+
+        await store.getState().detach("abc123");
+        expect(store.getState().mediaById.abc123).toBeUndefined();
     });
 });
 
