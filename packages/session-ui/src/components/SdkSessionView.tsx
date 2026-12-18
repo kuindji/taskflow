@@ -8,6 +8,7 @@ import type {
 } from "@taskflow/shared";
 import { makeSdkSessionKey, useSdkSessionStore } from "../store/sdk-session-store";
 import { SdkMediaProvider } from "../media/MediaContext";
+import type { ComposerAttachmentTarget } from "../media/composer-attachments";
 import type {
     SdkComposerConfigOptions,
     SdkSessionHostCallbacks,
@@ -179,13 +180,15 @@ export const SdkSessionView = memo(function SdkSessionView({
     );
 
     const handleSendPrompt = useCallback(
-        async (text: string) => {
+        async (text: string, attachments: string[]) => {
             const targetKey = sessionKey;
             const submittedRevision =
                 useSdkSessionStore.getState().draftRevisionsBySession[targetKey] ?? 0;
             setActionError(null);
             try {
-                await useSdkSessionStore.getState().sendPrompt(transport, sessionId, text);
+                await useSdkSessionStore
+                    .getState()
+                    .sendPrompt(transport, sessionId, text, attachments);
                 useSdkSessionStore.getState().clearDraftIfRevision(targetKey, submittedRevision);
             } catch (err) {
                 if (activeSessionKeyRef.current === targetKey) {
@@ -287,6 +290,13 @@ export const SdkSessionView = memo(function SdkSessionView({
         [sessionKey, transport, sessionId],
     );
 
+    const mediaOrigin = media?.origin;
+    const attachmentTarget = useMemo<ComposerAttachmentTarget | undefined>(
+        () =>
+            mediaOrigin === undefined ? undefined : { transport, sessionId, origin: mediaOrigin },
+        [transport, sessionId, mediaOrigin],
+    );
+
     const isRunning = isSessionRunning(snapshotMeta);
     const isClosed = snapshotMeta?.state === "closed";
 
@@ -333,9 +343,13 @@ export const SdkSessionView = memo(function SdkSessionView({
             transport={transport}
             media={media}
             host={callbacks}>
+            {/* Focusable so a click in the timeline keeps focus in the pane: image pastes then
+                reach the composer while it is blurred. */}
             <div
+                data-sdk-chat-pane=""
+                tabIndex={-1}
                 className={cn(
-                    "bg-background flex h-full min-h-0 min-w-0 flex-1 flex-col",
+                    "bg-background flex h-full min-h-0 min-w-0 flex-1 flex-col outline-none",
                     className,
                 )}>
                 <SdkTimeline
@@ -411,6 +425,8 @@ export const SdkSessionView = memo(function SdkSessionView({
                         forceStopDelayMs={forceStopDelayMs}
                         interruptOnEscape={interruptOnEscape}
                         optionsIcon={composerOptionsIcon}
+                        imageInput={snapshotMeta?.imageInput === true}
+                        attachmentTarget={attachmentTarget}
                         placeholder={isClosed ? "Session closed" : "Message the agent…"}
                         value={draft}
                         onValueChange={handleDraftChange}

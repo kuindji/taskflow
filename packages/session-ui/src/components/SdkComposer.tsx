@@ -8,8 +8,22 @@ import {
     type ReactNode,
 } from "react";
 import { Popover } from "radix-ui";
-import type { SdkSessionConfig, SdkSessionSetConfigPayload } from "@taskflow/shared";
+import {
+    SENDABLE_IMAGE_MIME_TYPES,
+    type SdkSessionConfig,
+    type SdkSessionSetConfigPayload,
+} from "@taskflow/shared";
 import type { SdkComposerConfigOptions, SdkConfigOption } from "../types";
+import { canSendPrompt, type UploadFn } from "../media/attachment-drafts";
+import { ComposerAttachmentStrip } from "../media/ComposerAttachmentStrip";
+import {
+    fetchUpload,
+    useChatPaneImagePaste,
+    useComposerAttachments,
+    type ComposerAttachmentTarget,
+} from "../media/composer-attachments";
+import { useSessionMedia } from "../media/media-context";
+import { localMediaItem } from "../media/media-items";
 import { cn } from "../utils/cn";
 import { FORCE_STOP_AFTER_MS } from "../timeline/segments";
 import { turnKeyFor } from "../timeline/turn-key";
@@ -27,14 +41,32 @@ export interface SdkComposerProps {
     value?: string;
     onValueChange?: (value: string) => void;
     clearDraftOnSend?: boolean;
-    onSendPrompt: (text: string) => Promise<void> | void;
+    /** `attachments`: the ready drafts' attachment ids (empty without images). */
+    onSendPrompt: (text: string, attachments: string[]) => Promise<void> | void;
     onInterrupt: (force?: boolean) => Promise<void> | void;
     onSetConfig?: (patch: SdkConfigPatch) => Promise<void> | void;
     /** Escape in the textarea interrupts a running turn, as the Interrupt button does. */
     interruptOnEscape?: boolean;
     /** Icon for the session-options button; the host supplies it from its icon set. */
     optionsIcon?: ReactNode;
+    /** The agent takes images (the snapshot's `imageInput`). */
+    imageInput?: boolean;
+    /**
+     * Where attached images upload. Attaching is offered only with it, `imageInput`, and a media
+     * context whose backend takes attachments.
+     */
+    attachmentTarget?: ComposerAttachmentTarget;
+    /** Sends an image's bytes; `fetch` by default. */
+    uploadAttachment?: UploadFn;
     className?: string;
+}
+
+const ATTACH_ACCEPT = SENDABLE_IMAGE_MIME_TYPES.join(",");
+const PAPERCLIP_PATH =
+    "m16 6-8.414 8.586a2 2 0 0 0 2.829 2.829l8.414-8.586a4 4 0 1 0-5.657-5.657l-8.379 8.551a6 6 0 1 0 8.485 8.485l8.379-8.551";
+
+function hasFiles(data: DataTransfer | null): boolean {
+    return data !== null && Array.from(data.types).includes("Files");
 }
 
 const SELECT_CLASS =
@@ -67,6 +99,9 @@ export const SdkComposer = memo(function SdkComposer({
     onSetConfig,
     interruptOnEscape = false,
     optionsIcon,
+    imageInput = false,
+    attachmentTarget,
+    uploadAttachment = fetchUpload,
     className,
 }: SdkComposerProps) {
     const [optionsOpen, setOptionsOpen] = useState(false);
@@ -88,6 +123,30 @@ export const SdkComposer = memo(function SdkComposer({
     const [interruptedTurnKey, setInterruptedTurnKey] = useState<string | null>(null);
     const [forceReadyTurnKey, setForceReadyTurnKey] = useState<string | null>(null);
     const textareaRef = useRef<HTMLTextAreaElement>(null);
+    const rootRef = useRef<HTMLDivElement>(null);
+    const fileInputRef = useRef<HTMLInputElement>(null);
+
+    const media = useSessionMedia();
+    const canAttach = imageInput && media?.attachmentsSupported === true;
+    const attachments = useComposerAttachments(
+        canAttach ? (attachmentTarget ?? null) : null,
+        uploadAttachment,
+    );
+    const { drafts, addFiles } = attachments;
+    const attachEnabled = attachments.enabled && !disabled;
+    const attachFiles = useCallback((files: File[]) => void addFiles(files), [addFiles]);
+    useChatPaneImagePaste(rootRef, textareaRef, attachEnabled ? attachFiles : null);
+    const openViewer = media?.openViewer;
+    const openDraft = useCallback(
+        (index: number) => {
+            const items = drafts.map((draft) =>
+                localMediaItem(draft.previewUri, draft.name, draft.mimeType),
+            );
+            openViewer?.(items, index);
+        },
+        [drafts, openViewer],
+    );
+    const canSend = !disabled && !sending && canSendPrompt(text, drafts);
 
     const turnKey = turnKeyFor(isRunning, activeTurnId);
     const interruptInProgress = turnKey !== null && interruptedTurnKey === turnKey;
@@ -111,13 +170,16 @@ export const SdkComposer = memo(function SdkComposer({
         }
     }, [text]);
 
+    const { readyIds, clearSent } = attachments;
     const handleSend = useCallback(async () => {
+        if (!canSend) return;
         const trimmed = text.trim();
-        if (!trimmed || disabled || sending) return;
+        const attachmentIds = readyIds();
         const submittedRev = uncontrolledRevRef.current;
         setSending(true);
         try {
-            await onSendPrompt(trimmed);
+            await onSendPrompt(trimmed, attachmentIds);
+            clearSent(attachmentIds);
             if (clearDraftOnSend) {
                 if (onValueChange) {
                     onValueChange("");
@@ -131,7 +193,7 @@ export const SdkComposer = memo(function SdkComposer({
         } finally {
             setSending(false);
         }
-    }, [text, disabled, sending, onSendPrompt, clearDraftOnSend, onValueChange]);
+    }, [canSend, text, readyIds, onSendPrompt, clearSent, clearDraftOnSend, onValueChange]);
 
     const handleKeyDown = (event: React.KeyboardEvent<HTMLTextAreaElement>) => {
         if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
@@ -192,12 +254,69 @@ export const SdkComposer = memo(function SdkComposer({
 
     return (
         <div
+            ref={rootRef}
+            data-sdk-composer=""
+            onDragOver={(event) => {
+                if (!attachEnabled || !hasFiles(event.dataTransfer)) return;
+                event.preventDefault();
+                event.dataTransfer.dropEffect = "copy";
+            }}
+            onDrop={(event) => {
+                if (!attachEnabled || !hasFiles(event.dataTransfer)) return;
+                event.preventDefault();
+                attachFiles(Array.from(event.dataTransfer.files));
+            }}
             className={cn(
                 "border-border/80 bg-card/90 border-t px-3 pt-2.5 pb-3 sm:px-4",
                 className,
             )}>
             <div className="mx-auto flex w-full max-w-3xl flex-col gap-2">
+                <ComposerAttachmentStrip
+                    drafts={drafts}
+                    errors={attachments.errors}
+                    onOpen={openDraft}
+                    onRemove={attachments.remove}
+                    onRetry={attachments.retry}
+                />
                 <div className="flex items-end gap-2">
+                    {attachments.enabled ? (
+                        <>
+                            <button
+                                type="button"
+                                disabled={disabled}
+                                aria-label="Attach images"
+                                title="Attach images"
+                                onClick={() => fileInputRef.current?.click()}
+                                className="border-border bg-secondary/60 text-muted-foreground hover:text-foreground focus-visible:ring-ring inline-flex min-h-[44px] shrink-0 items-center justify-center rounded-xl border px-3 focus-visible:ring-2 focus-visible:outline-none disabled:opacity-50">
+                                <svg
+                                    aria-hidden
+                                    viewBox="0 0 24 24"
+                                    fill="none"
+                                    stroke="currentColor"
+                                    strokeWidth="2"
+                                    strokeLinecap="round"
+                                    strokeLinejoin="round"
+                                    className="size-4">
+                                    <path d={PAPERCLIP_PATH} />
+                                </svg>
+                            </button>
+                            <input
+                                ref={fileInputRef}
+                                type="file"
+                                accept={ATTACH_ACCEPT}
+                                multiple
+                                hidden
+                                tabIndex={-1}
+                                onChange={(event) => {
+                                    const input = event.currentTarget;
+                                    const files = input.files ? Array.from(input.files) : [];
+                                    // The same file can be picked again after a removal.
+                                    input.value = "";
+                                    attachFiles(files);
+                                }}
+                            />
+                        </>
+                    ) : null}
                     {hasConfigBar ? (
                         <Popover.Root open={optionsOpen} onOpenChange={setOptionsOpen}>
                             <Popover.Trigger asChild>
@@ -356,7 +475,7 @@ export const SdkComposer = memo(function SdkComposer({
 
                     <button
                         type="button"
-                        disabled={disabled || sending || text.trim().length === 0}
+                        disabled={!canSend}
                         onClick={() => void handleSend()}
                         className="bg-accent text-accent-foreground hover:bg-accent/90 focus-visible:ring-ring inline-flex min-h-[44px] shrink-0 items-center justify-center rounded-xl px-4 py-2 text-sm font-medium transition-colors focus-visible:ring-2 focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-50">
                         Send

@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import {
@@ -1160,6 +1160,107 @@ describe("SdkSessionView media", () => {
         expect(container.querySelector("img")?.getAttribute("src")).toBe(
             "http://127.0.0.1:4000/api/media/t1/a.png",
         );
+    });
+});
+
+describe("SdkSessionView image attachments", () => {
+    async function renderView(imageInput: boolean) {
+        const fake = createFakeTransport((type) => {
+            if (type === MSG.SDK_SESSION_SUBSCRIBE) {
+                return {
+                    kind: "snapshot",
+                    snapshot: makeBaseSnapshot({
+                        status: "idle",
+                        activeTurnId: null,
+                        hasMoreHistory: false,
+                        historyCursor: undefined,
+                        items: [],
+                        ...(imageInput ? { imageInput: true } : {}),
+                    }),
+                } satisfies SdkSessionSubscribeResponse;
+            }
+            if (type === MSG.ATTACHMENT_UPLOAD_CREATE) {
+                return {
+                    attachmentId: "pending-1",
+                    url: "/api/media/upload/tok",
+                    expiresAt: new Date(Date.now() + 60_000).toISOString(),
+                };
+            }
+            return { success: true };
+        });
+        const container = document.createElement("div");
+        document.body.appendChild(container);
+        const root = createRoot(container);
+        await act(async () => {
+            root.render(
+                <SdkSessionView
+                    backendId="local"
+                    sessionId="sess-1"
+                    transport={fake.transport}
+                    media={{
+                        origin: "http://127.0.0.1:4000",
+                        readSupported: true,
+                        attachmentsSupported: true,
+                    }}
+                />,
+            );
+        });
+        cleanups.push(() => {
+            act(() => root.unmount());
+            container.remove();
+        });
+        await flushMicrotasks();
+        return { fake, container };
+    }
+
+    test("an image pasted into the pane uploads by POST and is sent with the prompt", async () => {
+        const posts: Array<{ url: string; init: RequestInit | undefined }> = [];
+        const fetchSpy = spyOn(globalThis, "fetch").mockImplementation((async (
+            input: string | URL | Request,
+            init?: RequestInit,
+        ) => {
+            posts.push({ url: input instanceof Request ? input.url : input.toString(), init });
+            return new Response(null, { status: 204 });
+        }) as typeof fetch);
+        try {
+            const { fake, container } = await renderView(true);
+            expect(container.querySelector("button[aria-label='Attach images']")).not.toBeNull();
+            const pane = container.querySelector("[data-sdk-chat-pane]");
+            if (!pane) throw new Error("no chat pane");
+            const file = new File([new Uint8Array(4)], "a.png", { type: "image/png" });
+            const event = new ClipboardEvent("paste", { bubbles: true, cancelable: true });
+            Object.defineProperty(event, "clipboardData", { value: { files: [file], types: [] } });
+            await act(async () => {
+                pane.dispatchEvent(event);
+                await Bun.sleep(0);
+            });
+            await flushMicrotasks();
+            expect(posts).toHaveLength(1);
+            expect(posts[0]?.url).toBe("http://127.0.0.1:4000/api/media/upload/tok");
+            expect(posts[0]?.init?.method).toBe("POST");
+            expect(posts[0]?.init?.body).toBe(file);
+            expect(posts[0]?.init?.headers).toEqual({ "Content-Type": "image/png" });
+
+            const textarea = container.querySelector("textarea");
+            await act(async () => {
+                textarea?.dispatchEvent(
+                    new KeyboardEvent("keydown", { key: "Enter", bubbles: true }),
+                );
+                await Bun.sleep(0);
+            });
+            const prompts = fake.requests.filter((r) => r.type === MSG.SDK_SESSION_PROMPT);
+            expect(prompts.map((r) => r.payload)).toEqual([
+                { sessionId: "sess-1", text: "", attachments: ["pending-1"] },
+            ]);
+        } finally {
+            fetchSpy.mockRestore();
+        }
+    });
+
+    test("no attach button when the agent takes no images", async () => {
+        const { container } = await renderView(false);
+        expect(container.querySelector("textarea")).not.toBeNull();
+        expect(container.querySelector("button[aria-label='Attach images']")).toBeNull();
     });
 });
 
