@@ -6,7 +6,7 @@ Index: `../2026-12-18-chat-media.md`. Design and decisions: `00-design.md`. Task
 
 ## Next step
 
-**Section 5** (`s5-desktop-rendering.md`), then the desktop track 6→7 and the mobile track 8→9→10, then 11. After each section: Sol review of that section's commits, verify findings, fix, record triage in `reviews/sN-triage.md`.
+**Section 6** (`s6-desktop-lightbox.md`), then 7 and the mobile track 8→9→10, then 11. After each section: Sol review of that section's commits, verify findings, fix, record triage in `reviews/sN-triage.md`.
 
 Sol review recipe: commits are interleaved with other sessions', so use `codex exec` (Mode B) with `git show <sha>…` dumped to a diff file in your scratchpad and `--add-dir` for it; run it with `nohup … &` and wait on its pid. Frame the prompt as a **feature correctness review** and say "no web search". Never list "authorization", "pairing checks", "security" or "resource cap" as focus words: two runs framed that way (S2, S4) were cut off by OpenAI's content filter and wrote no report. Opus subagents (one per task, strict brief file in your scratchpad + a short per-task prompt, independent tasks in parallel, a "failing test first" rule for review fixes) worked well for Sections 2–4b.
 
@@ -22,7 +22,8 @@ Sol review recipe: commits are interleaved with other sessions', so use `codex e
 | 3 | Backend tool, viewed and generated images | done, reviewed (reviews/s3-triage.md) | 6cddc5f2, 839fdcb4, 8675c679, fix 041aa84a |
 | 4 | Backend attachments | done, reviewed (reviews/s4-triage.md) | 76a1ead2, 27d50e96, fix 8da6623d |
 | 4b | Client core | done, reviewed (reviews/s4b-triage.md) | af6d1b9c, 388a04bb, 1743bf15, fix 7afe5fc6 |
-| 5–11 | … | – | – |
+| 5 | Desktop rendering | done, reviewed (reviews/s5-triage.md) | 1c298580, 5809e0f5, 50eb7c85, fix 4c4b5b10 |
+| 6–11 | … | – | – |
 
 ## Facts for every section
 
@@ -59,3 +60,14 @@ Sol review recipe: commits are interleaved with other sessions', so use `codex e
 - `packages/session-ui/src/core.ts` exports `createMediaUrlCache`/`MediaUrlCache`/`MediaUrlState`, `createAttachmentDrafts`/`canSendPrompt`/`AttachmentDraft`/`UploadFn`, `messageMediaItems`/`mediaItemFromDestination`/`mediaItemFromFilePath`/`localMediaItem`/`markdownImageSources`/`galleryAt`/`MediaItem`, `loneImageFrameSize`/`fitImageBox`. API changes from the plan text: drafts `clear(sentAttachmentIds)` (not `clear()`); `add()` after dispose → `{error}`; failed discards retry on `transport.onReconnect`. Media item keys use `mediaResourceKey("", resource)`; `messageMediaItems` order: attachments, markdown, viewed, tool output, generated.
 - `unified` + `remark-parse` added to session-ui (`bun install` here worked without the pen-icons symlink this time).
 - Mobile check for Sections 8–10: shared `mediaMimeType`/`mediaKindFromUrl`/`classifyMarkdownMediaSource` use `new URL(...).pathname`; Sol's probe says Expo's URL handles it; confirm on device.
+
+## Facts from Section 5
+
+- Media context: `media/media-context.ts` (`useSessionMedia()` → `{ sessionId, cache | null, attachmentsSupported, openViewer(items, index) } | null`, `useMediaUrl(resource)`), `media/MediaContext.tsx` (`SdkMediaProvider` with optional `openViewer` prop — **the default is a no-op; Section 6 replaces it**). Caches are shared and ref-counted per `(transport, origin, readSupported)` (one 6-mint queue per backend); a cache is exposed only when its key matches the current props.
+- `SdkSessionView` prop `media?: SdkSessionMedia` (`{ origin, readSupported, attachmentsSupported }`, type in `types.ts`, exported from `core`). Desktop: `useBackendStore().mediaById[backendId]` set by `publishBackendMedia(id, info)` in attach/rehandshake (identity kept when unchanged; dropped on detach; rekeyed); the Vite dev path asks `SYSTEM_INFO` itself on connect/reconnect.
+- Components: `media/ChatImage.tsx` (`ChatImage({ item, gallery, alt?, fragment?, frame?: { width, height, fit?, scalable? }, interactive?, className? })`, `MediaUnavailable`), `ChatThumbnail.tsx` (`ChatThumbnail`, `PendingThumbnail`), `ChatVideo.tsx`, `ChatAudio.tsx` (keep their first URL until an `error`, then take the fresh one and restore `currentTime`), `media-item-url.ts` (`useMediaItemUrl`, `useMediaPlaybackUrl`), `work-group-media.ts`.
+- API change: `cache.reportLoadError(sessionId, resource, failedUrl)` (third arg; a stale or already-reported URL is ignored).
+- `SdkMarkdown` takes `mediaItems?` (message gallery); `messageMediaItems` now skips file embeds whose extension is known and not media. User-message galleries = attachments only (bubbles are plain text). Viewed images: a strip under each work group (`data-image-gallery`) + thumbnails in expanded Read rows; tool-output thumbnails in expanded `tool_call` details.
+- Deferred to Section 6: a media link's `#t=30` fragment is not carried into the viewer item.
+- Ported t3 files are listed in `THIRD_PARTY_LICENSES.md` (chat media block); add new ones there.
+- Brief pattern that worked: common brief `brief-s5-common.md` in the S5 session scratchpad (`5fc9d51d-…/scratchpad/`), one Opus subagent per task sequentially (5.3 needed 5.2's components), one more for review fixes.

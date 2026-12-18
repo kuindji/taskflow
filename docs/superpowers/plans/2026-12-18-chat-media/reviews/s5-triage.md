@@ -15,4 +15,4 @@ Reviewed commits 1c298580, 5809e0f5, 50eb7c85 (Mode B, diff file). 4 major + 6 m
 | 9 | m | A lone attachment in a narrow pane keeps its height with `object-cover`, cropping the sides | Accepted | Frame scales with `aspect-ratio` + `max-width: 100%` |
 | 10 | m | No test of a mounted read going running → completed | Accepted | Test: zero mints while pending, one after completion with strip + expanded card both showing it |
 
-Fix commit: see handoff.
+Fix commit: 4c4b5b10 (failing test first for rows 1–9; row 10 test-only).
