@@ -6,7 +6,7 @@ Index: `../2026-12-18-chat-media.md`. Design and decisions: `00-design.md`. Task
 
 ## Next step
 
-**Section 8** (`s8-mobile-rendering.md`), then 9 → 10, then 11. Desktop track (5–7) is done. After each section: Sol review of that section's commits, verify findings, fix, record triage in `reviews/sN-triage.md`.
+**Section 9** (`s9-mobile-viewer.md`), then 10, then 11. Desktop track (5–7) and Section 8 are done. After each section: Sol review of that section's commits, verify findings, fix, record triage in `reviews/sN-triage.md`.
 
 Sol review recipe: commits are interleaved with other sessions', so use `codex exec` (Mode B) with `git show <sha>…` dumped to a diff file in your scratchpad and `--add-dir` for it; run it with `nohup … &` and wait on its pid. Frame the prompt as a **feature correctness review** and say "no web search". Never list "authorization", "pairing checks", "security" or "resource cap" as focus words: two runs framed that way (S2, S4) were cut off by OpenAI's content filter and wrote no report. Opus subagents (one per task, strict brief file in your scratchpad + a short per-task prompt, independent tasks in parallel, a "failing test first" rule for review fixes) worked well for Sections 2–4b.
 
@@ -25,7 +25,8 @@ Sol review recipe: commits are interleaved with other sessions', so use `codex e
 | 5 | Desktop rendering | done, reviewed (reviews/s5-triage.md) | 1c298580, 5809e0f5, 50eb7c85, fix 4c4b5b10 |
 | 6 | Desktop lightbox and media actions | done, reviewed (reviews/s6-triage.md) | 237aa20f, 685ffd4d, 121b9144, fix e4edd5ce |
 | 7 | Desktop composer attachments | done, reviewed (reviews/s7-triage.md) | fd6a7da7, fix e863a151 |
-| 8–11 | … | – | – |
+| 8 | Mobile rendering | done, reviewed (reviews/s8-triage.md), simulator-checked | 980ed3c0, da879eb3, dbe3d78b, f4aeb396, cb801f43, 57a770a4, fix d9b66606 |
+| 9–11 | … | – | – |
 
 ## Facts for every section
 
@@ -88,3 +89,16 @@ Sol review recipe: commits are interleaved with other sessions', so use `codex e
 - `SdkComposer` props `imageInput`, `attachmentTarget {transport, sessionId, origin}`, `uploadAttachment?`; `onSendPrompt(text, attachments: string[])`. Send/Enter gate = `canSendPrompt && !preparing`; `readyIds()` null blocks the send. Validation errors survive a send; replaced by the next add.
 - API: `SessionMedia.closeViewer(items)` closes the lightbox only if it still shows that exact items array (the composer closes its draft gallery before revoking blob URLs).
 - `SdkSessionView` root is `data-sdk-chat-pane` + `tabIndex={-1}` so paste reaches it after a timeline click: check focus side effects in Electron (Section 11).
+
+## Facts from Section 8
+
+- **Lint gotcha:** the repo's `.oxlintrc.json` ignores `**/.worktrees/`, so `bunx oxlint <files>` in this worktree checks nothing (sections 1–7 were never linted). Lint with a copy: `grep -v '"\*\*/.worktrees/' .oxlintrc.json > .oxlintrc.s8.json && bunx oxlint -c .oxlintrc.s8.json <files>; rm .oxlintrc.s8.json`.
+- Connection: `ConnectionController.getMedia()` / `useConnection().media` (an `SdkSessionMedia` from `session-ui/core`, same object while unchanged, null before the first accepted handshake and after switch/remove/dispose).
+- session-ui `core` now exports `SessionMediaContext`, `useSessionMedia`, `useMediaUrl`, `useMediaItemUrl`, `SessionMedia`, `acquireMediaUrlCache` (moved to `media/shared-media-cache.ts`; desktop `SdkMediaProvider` uses it), `collectWorkGroupMedia`, `viewedImageItem`, `WorkGroupMedia`, `collageCellFrame` (moved to `lone-image-frame.ts`).
+- Mobile media: `src/session/media/MediaProvider.tsx` (per chat; provides `SessionMediaContext`; **`openViewer`/`closeViewer` are no-ops: Section 9 replaces them**), `mobile-media.ts` (`useMobileMedia().generation`), `MessageMediaContext.ts` (`useMessageMedia().openItem(item)` → that message's/work group's gallery), `use-message-markdown-media.ts`, `ChatImage`, `ChatVideo`, `ChatAudio`, `AudioSheet`, `MarkdownMediaBlock`, `MediaUnavailable`, `playback-uri.ts`. Route helpers: `src/lib/markdown-media-route.ts` (`routeImagePress`, `routeLinkPress`, `rendererOwnsImage`, `nextRendererKey`, `readyRevisions`).
+- File cache: `src/native/media-file-cache.ts` (pure core) + `media-file-store.ts` (`mediaFileCache()`: `setMachine`, `localOriginalFor`, `localThumbnailFor` → **leased** files with `release()`; no public `pin`). Files under `<Paths.cache>/media/<machineId>/`, generation-scoped names, 500 MiB LRU, 50 MiB (SVG 1 MiB) cap while receiving. `useMediaMachine()` in `App.tsx`. Section 9's viewer and Save/Share should take originals with `localOriginalFor` and hold the lease while shown.
+- Native module `modules/taskflow-media-viewer` (`TaskflowMediaViewerModule`, JS `src/native/media-thumbnail.ts` `makeThumbnail(fileUri, outputBase, maxPixel, budget)`; native appends `.png`/`.jpg`). API change from the plan: an explicit output path. Section 9 adds the viewer to this module.
+- The fork calls `resolveImageSource` for image paragraphs too; they resolve `{ uri: "" }` (the custom block owns them), as do failures (a rejection logs a red dev error).
+- Simulator recipe that worked (2026-12-18): sandbox backend `TASKFLOW_CONFIG_DIR=<scratch>/config TASKFLOW_DEV=1 TASKFLOW_DEV_PORT=47831 TASKFLOW_PORT_FILE=<scratch>/port.txt bun packages/backend/src/index.ts`; `dev-seed.ts --repos-dir <scratch>/repos`; `dev-pair.ts`; the `taskflow://pair` link did not fill the form (the Expo dev menu was over it), typing address `http://127.0.0.1:47831` + code works. Build: `APP_VARIANT=development bunx expo prebuild --platform ios --no-install`, `LANG=en_US.UTF-8 pod install`, `xcodebuild -workspace Taskflow.xcworkspace -scheme Taskflow -configuration Debug -sdk iphonesimulator -destination id=<TF iPhone> -derivedDataPath build`, `simctl install`, Metro `bunx expo start --dev-client --port 8081`, drive with the T3 device tools. Test media: ask a Claude session to read a markdown file and reply with its contents. `packages/mobile/ios/build` (DerivedData) is kept for Section 9's incremental build; delete it at the end of the mobile track.
+- Remote `https` images load on the phone (owner decision in 00-design.md); an automated security note flagged it, kept as decided.
+
