@@ -299,17 +299,21 @@ export function createConnectionController(deps: ConnectionControllerDeps): Conn
         notify();
     }
 
-    /** Bump the generation, detach, close, then reset the stores, in that order. */
+    /**
+     * Detach, bump the generation, close, then reset the stores, in that order. Detach runs while
+     * the transport is still current so its draft discards go out on the open client; anything
+     * after it finds the transport shut.
+     */
     function teardown(): void {
         const l = live;
         if (!l) return;
+        l.detach();
         live = null;
         setReadyEpoch(0);
         setMedia(null);
         generation += 1;
         stopUnreachableTimer(l);
         for (const off of l.unsubscribe) off();
-        l.detach();
         l.client.close();
         deps.resetStores();
     }
@@ -662,12 +666,13 @@ export function createConnectionController(deps: ConnectionControllerDeps): Conn
             let signingOut: Promise<boolean>;
             const l = live;
             if (l && l.machine.id === id) {
+                // First, as in teardown: the draft discards go out before the transport shuts.
+                l.detach();
                 live = null;
                 setMedia(null);
                 generation += 1;
                 stopUnreachableTimer(l);
                 for (const off of l.unsubscribe) off();
-                l.detach();
                 // logout() disconnects at once; reset before awaiting it, so a machine the
                 // owner switches to during a slow sign-out keeps its stores.
                 const liveToken = l.machine.token;

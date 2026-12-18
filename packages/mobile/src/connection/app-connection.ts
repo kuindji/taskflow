@@ -206,7 +206,8 @@ export function createAppConnection(): AppConnection {
                     archiveLoader.reconnected(archiveWanted);
                 }) ?? (() => {});
             return () => {
-                // Teardown runs this before closing the client: the discards still go out on it.
+                // Teardown runs this first, while the transport is still current: the discards go out
+                // on the open client.
                 attachmentDrafts.disposeAll();
                 offEvents();
                 offSocketReopened();

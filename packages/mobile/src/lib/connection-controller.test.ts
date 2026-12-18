@@ -4,7 +4,14 @@ import type {
     MobileTarget,
     PairExchangeResult,
 } from "@taskflow/mobile-core";
-import type { SystemInfo, WsEvent } from "@taskflow/shared";
+import { createAttachmentDrafts } from "@taskflow/session-ui/core";
+import {
+    MSG,
+    type AttachmentUploadCreateResponse,
+    type SystemInfo,
+    type WsEvent,
+} from "@taskflow/shared";
+import { createAttachmentDraftsRegistry } from "../session/attachment-drafts-registry";
 import {
     UNREACHABLE_AFTER_MS,
     createConnectionController,
@@ -51,6 +58,10 @@ class FakeClient implements ConnectionClient {
     loggedOut = 0;
     logoutConfirms = true;
     sent: string[] = [];
+    /** Every request with its payload, and whether `close()` had already run. */
+    requests: Array<{ type: string; payload: unknown; afterClose: boolean }> = [];
+    /** Replies by request type; others get `{}`. */
+    replies = new Map<string, (payload: unknown) => unknown>();
     private statusHandlers = new Set<(s: MobileConnectionStatus) => void>();
     private eventHandlers = new Set<(e: WsEvent) => void>();
     private reconnectHandlers = new Set<() => void>();
@@ -79,9 +90,11 @@ class FakeClient implements ConnectionClient {
         this.statusHandlers.add(listener);
         return () => this.statusHandlers.delete(listener);
     }
-    sendRequest<TRes>(type: string): Promise<TRes> {
+    sendRequest<TRes>(type: string, payload?: unknown): Promise<TRes> {
         this.sent.push(type);
-        return Promise.resolve({} as TRes);
+        this.requests.push({ type, payload, afterClose: this.closed });
+        const reply = this.replies.get(type);
+        return Promise.resolve((reply ? reply(payload) : {}) as TRes);
     }
     subscribeEvents(handler: (e: WsEvent) => void): () => void {
         this.eventHandlers.add(handler);
@@ -1397,4 +1410,82 @@ describe("connection controller: media", () => {
         await c.remove("a");
         expect(c.getMedia()?.origin).not.toBe(A);
     });
+});
+
+describe("connection controller: attachment drafts on teardown", () => {
+    /** The production attach's draft handling: drafts on the scope's transport, disposed on detach. */
+    function withDrafts(h: Harness) {
+        const registry = createAttachmentDraftsRegistry({
+            create: (target) =>
+                createAttachmentDrafts({
+                    ...target,
+                    // The first upload finishes (ready), later ones stay in flight (pending).
+                    upload: (url) =>
+                        url.endsWith("/r-1") ? Promise.resolve() : new Promise<void>(() => {}),
+                }),
+            discardFile: () => {},
+        });
+        const baseAttach = h.deps.attach;
+        h.deps.attach = (scope) => {
+            const detach = baseAttach(scope);
+            return () => {
+                registry.disposeAll();
+                detach();
+            };
+        };
+        return registry;
+    }
+
+    for (const how of ["switch", "remove"] as const) {
+        test(`${how}: the old client sends the drafts' discards before it closes, then stays shut`, async () => {
+            const h = harness(two);
+            const registry = withDrafts(h);
+            const c = createConnectionController(h.deps);
+            await c.init();
+            const client = h.clients[0];
+            const scope = h.scopes[0];
+            if (!client || !scope) throw new Error("no connection");
+            let reservations = 0;
+            client.replies.set(MSG.ATTACHMENT_UPLOAD_CREATE, () => {
+                const id = `r-${++reservations}`;
+                const reply: AttachmentUploadCreateResponse = {
+                    attachmentId: id,
+                    url: `/api/media/upload/${id}`,
+                    expiresAt: "",
+                };
+                return reply;
+            });
+            client.open();
+            await flush();
+            expect(c.getState().kind).toBe("connected");
+
+            const session = registry.forSession("chat", {
+                transport: scope.transport,
+                origin: A,
+                sessionId: "s1",
+            });
+            const file = { name: "a.jpg", mimeType: "image/jpeg", sizeBytes: 10 };
+            session.addFile({ ...file, uri: "file:///a.jpg" });
+            session.addFile({ ...file, uri: "file:///b.jpg" });
+            await flush();
+            expect(session.drafts.list().map((d) => d.state)).toEqual(["ready", "uploading"]);
+
+            if (how === "switch") await c.switchTo("b");
+            else await c.remove("a");
+
+            expect(client.closed).toBe(true);
+            expect(client.requests.filter((r) => r.type === MSG.ATTACHMENT_DISCARD)).toEqual([
+                {
+                    type: MSG.ATTACHMENT_DISCARD,
+                    payload: { sessionId: "s1", attachmentIds: ["r-1", "r-2"] },
+                    afterClose: false,
+                },
+            ]);
+            const sentBefore = client.requests.length;
+            expect(await rejection(scope.transport.sendRequest(MSG.ATTACHMENT_DISCARD, {}))).toBe(
+                "not ready",
+            );
+            expect(client.requests).toHaveLength(sentBefore);
+        });
+    }
 });
