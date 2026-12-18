@@ -10,10 +10,12 @@ import {
     parseStructuredSearchOutputText,
     type SdkApprovalDecision,
     type SdkApprovalRequestKind,
+    type SdkOutputImage,
     type SdkTodoEntry,
     type SdkUsageTotals,
     type SearchGroupTrackState,
 } from "@taskflow/shared";
+import { extractToolOutputImageBlocks } from "../media/tool-images";
 import {
     ACP_RAW_INPUT_PATCH_KEYS,
     ACP_RAW_INPUT_PATH_KEYS,
@@ -612,6 +614,9 @@ export function markExplicitDiffOperation(diff: AcpNormalizedToolDiff): void {
     explicitDiffOperations.add(diff);
 }
 
+/** A raster image block of tool output, as `extractToolOutputImageBlocks` reads it. */
+type AcpToolImageBlock = ReturnType<typeof extractToolOutputImageBlocks>[number];
+
 export interface AcpNormalizedToolCall {
     toolCallId: string;
     name?: string;
@@ -623,6 +628,14 @@ export interface AcpNormalizedToolCall {
     cwd?: string;
     outputText?: string;
     diffs: AcpNormalizedToolDiff[];
+    /** Raster image blocks of this payload's content, in order; absent when none. */
+    images?: AcpToolImageBlock[];
+    /**
+     * Driver-owned accumulation across updates and chunks: the SHA-256 of each distinct image's
+     * base64 body (its position is the image's index) and the entries the media sink stored.
+     */
+    imageKeys?: string[];
+    outputImages?: SdkOutputImage[];
     locations: string[];
     changedPaths: AcpChangedPaths;
     rawInput?: unknown;
@@ -1172,16 +1185,25 @@ function extractToolCallContentAndDiffs(
 ): {
     outputText?: string;
     diffs: AcpNormalizedToolDiff[];
+    images: AcpToolImageBlock[];
 } {
     if (!Array.isArray(rawContent)) {
-        return { diffs: [] };
+        return { diffs: [], images: [] };
     }
     const textChunks: string[] = [];
     const diffs: AcpNormalizedToolDiff[] = [];
+    const images: AcpToolImageBlock[] = [];
 
     for (const item of rawContent) {
         if (!isRecord(item)) continue;
         if (item.type === "content") {
+            // Raster images with data become tool-output images; any other image keeps its
+            // text form.
+            const [image] = extractToolOutputImageBlocks(item.content);
+            if (image !== undefined) {
+                images.push(image);
+                continue;
+            }
             const text = extractContentBlockText(item.content);
             if (text && text.length > 0) textChunks.push(text);
         } else if (item.type === "diff") {
@@ -1293,6 +1315,7 @@ function extractToolCallContentAndDiffs(
     return {
         ...(joined !== undefined ? { outputText: joined } : {}),
         diffs,
+        images,
     };
 }
 
@@ -1471,10 +1494,11 @@ export function normalizeToolCallPayload(
     const explicitCommand = extractExplicitCommandFromRawInput(raw.rawInput);
     const command = explicitCommand ?? extractCommandFromRawInput(undefined, title, kind);
     const cwd = extractCwdFromRawInput(raw.rawInput);
-    const { outputText: contentOutput, diffs: rawDiffs } = extractToolCallContentAndDiffs(
-        raw.content,
-        workspaceRoot,
-    );
+    const {
+        outputText: contentOutput,
+        diffs: rawDiffs,
+        images,
+    } = extractToolCallContentAndDiffs(raw.content, workspaceRoot);
     const diffs = resolveDiffOperationsFromRawInput(rawDiffs, raw.rawInput, kind, workspaceRoot);
     const outputText = contentOutput ?? extractRawOutputText(raw.rawOutput);
 
@@ -1510,6 +1534,7 @@ export function normalizeToolCallPayload(
         ...(cwd !== undefined ? { cwd } : {}),
         ...(outputText !== undefined ? { outputText } : {}),
         diffs,
+        ...(images.length > 0 ? { images } : {}),
         locations,
         changedPaths,
         ...(raw.rawInput !== undefined ? { rawInput: raw.rawInput } : {}),
@@ -1551,6 +1576,7 @@ export type AcpNormalizedUpdatePayload =
           toolCallId: string;
           text?: string;
           diffs: AcpNormalizedToolDiff[];
+          images?: AcpToolImageBlock[];
           changedPaths: AcpChangedPaths;
       }
     | {
@@ -1753,8 +1779,13 @@ export function normalizeSessionUpdate(
         case "tool_call_content_chunk": {
             const toolCallId = asNonEmptyString(rawUpdate.toolCallId);
             if (!toolCallId) return null;
-            const wrappedContent = rawUpdate.content !== undefined ? [rawUpdate.content] : [];
-            const { outputText, diffs } = extractToolCallContentAndDiffs(
+            // One content entry per chunk, or several (e.g. text and an image together).
+            const wrappedContent = Array.isArray(rawUpdate.content)
+                ? rawUpdate.content
+                : rawUpdate.content !== undefined
+                  ? [rawUpdate.content]
+                  : [];
+            const { outputText, diffs, images } = extractToolCallContentAndDiffs(
                 wrappedContent,
                 opts?.workspaceRoot,
             );
@@ -1767,6 +1798,7 @@ export function normalizeSessionUpdate(
                     toolCallId,
                     ...(outputText !== undefined ? { text: outputText } : {}),
                     diffs,
+                    ...(images.length > 0 ? { images } : {}),
                     changedPaths,
                 },
             };

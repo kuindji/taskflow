@@ -1062,6 +1062,55 @@ describe("SdkSessionManager", () => {
         expect(handle.prompts).toEqual(["hi from phone"]);
     });
 
+    test("a tool_call's outputImages survive .sdk.jsonl replay", async () => {
+        owners.set("s-images", { taskId: "t1" });
+        const reg = manager.registerLiveSession({
+            sessionId: "s-images",
+            agentType: "claude",
+            handle: new FakeHandle(),
+        });
+        const outputImages = [{ index: 0, mimeType: "image/png", sizeBytes: 80 }];
+        reg.onEvent({
+            type: "turn.started",
+            turnId: "turn-img",
+            startedAt: "2026-12-18T10:00:00.000Z",
+        });
+        reg.onEvent({
+            type: "item.upsert",
+            item: {
+                id: "tool-img",
+                turnId: "turn-img",
+                createdAt: "2026-12-18T10:00:00.000Z",
+                kind: "tool_call",
+                toolName: "mcp__shots__capture",
+                status: "completed",
+                output: "captured",
+                outputImages,
+            },
+        });
+        reg.onEvent({
+            type: "turn.completed",
+            turnId: "turn-img",
+            status: "completed",
+            finishedAt: "2026-12-18T10:00:01.000Z",
+        });
+
+        await queue.drain();
+        const persistedLines = await store.readSdkSessionEvents("t1", "s-images");
+        manager.registerLiveSession({
+            sessionId: "s-images-restored",
+            agentType: "claude",
+            handle: new FakeHandle(),
+            initialRecords: persistedLines,
+        });
+        const sub = await manager.subscribe("c-images", "s-images-restored");
+        expect(sub.kind).toBe("snapshot");
+        if (sub.kind === "snapshot") {
+            const item = sub.snapshot.items.find((i) => i.id === "tool-img");
+            expect(item?.kind === "tool_call" && item.outputImages).toEqual(outputImages);
+        }
+    });
+
     test("flushes uncheckpointed delta tails on turn completion, keeps checkpoints O(N), and enforces serialized JSON frame budgets", async () => {
         owners.set("s-replay", { taskId: "t1" });
         const handle = new FakeHandle();

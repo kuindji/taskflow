@@ -24,6 +24,7 @@ import type {
     SdkApprovalRequestKind,
     SdkFileSearchMatch,
     SdkItemStatus,
+    SdkOutputImage,
     SdkPendingApprovalRequest,
     SdkPendingUserInputRequest,
     SdkProposedPlanItem,
@@ -37,6 +38,8 @@ import type {
     SdkUserInputOption,
     SdkUserInputQuestion,
 } from "@taskflow/shared";
+import { MEDIA_LIMITS } from "@taskflow/shared";
+import { extractToolOutputImageBlocks } from "../media/tool-images";
 import { createProcessStopper, type StopCallOptions, type StopProcess } from "../process-stopper";
 import { buildShellPath } from "../shell-path";
 import { resolveClaudeLaunchDescriptor, type ClaudeLaunchDescriptor } from "./claude-executable";
@@ -44,6 +47,7 @@ import type {
     SdkDriverCallbacks,
     SdkDriverHandle,
     SdkDriverStartContext,
+    SdkMediaSink,
     SdkSessionDriver,
 } from "./types";
 
@@ -416,6 +420,31 @@ function extractToolResultText(content: unknown): string {
         }
     }
     return parts.join("\n");
+}
+
+/**
+ * Stores a tool result's image blocks and merges them into the item's list. A block's
+ * index is its position among all image blocks seen for the item (saved or not), so
+ * existing indices keep their files and new images append.
+ */
+function appendToolOutputImages(
+    media: SdkMediaSink,
+    itemId: string,
+    existing: readonly SdkOutputImage[] | undefined,
+    blocksSeen: number,
+    content: unknown,
+): { images: SdkOutputImage[]; blocksSeen: number } {
+    const images = existing ? [...existing] : [];
+    let seen = blocksSeen;
+    for (const block of extractToolOutputImageBlocks(content)) {
+        if (seen >= MEDIA_LIMITS.maxOutputImages) break;
+        const index = seen;
+        seen += 1;
+        if (images.some((image) => image.index === index)) continue;
+        const saved = media.saveToolImage(itemId, index, block.base64, block.mimeType);
+        if (saved) images.push(saved);
+    }
+    return { images, blocksSeen: seen };
 }
 
 const FILE_EXT_PATTERN = /\.[A-Za-z0-9]{1,10}$/;
@@ -1296,6 +1325,8 @@ export class ClaudeSdkDriver implements SdkSessionDriver {
             }>
         >();
         const toolItemsById = new Map<string, SdkTurnItem>();
+        /** Image blocks seen per tool_call item, for stable `outputImages` indices. */
+        const toolImageBlocksSeen = new Map<string, number>();
         const toolParentById = new Map<string, string | null>();
         const backgroundToolUseIds = new Set<string>();
         const grepOptionsByToolUseId = new Map<
@@ -2685,6 +2716,9 @@ export class ClaudeSdkDriver implements SdkSessionDriver {
                                 ...(existing.output !== undefined
                                     ? { output: existing.output }
                                     : {}),
+                                ...(existing.outputImages !== undefined
+                                    ? { outputImages: existing.outputImages }
+                                    : {}),
                             };
                         }
                     }
@@ -2793,6 +2827,17 @@ export class ClaudeSdkDriver implements SdkSessionDriver {
                     const resultStatus = structuredResult
                         ? asString(structuredResult.status)
                         : undefined;
+                    const merged = appendToolOutputImages(
+                        ctx.media,
+                        existing.id,
+                        existing.outputImages,
+                        toolImageBlocksSeen.get(toolUseId) ?? 0,
+                        block.content,
+                    );
+                    if (merged.blocksSeen > 0)
+                        toolImageBlocksSeen.set(toolUseId, merged.blocksSeen);
+                    const imageFields =
+                        merged.images.length > 0 ? { outputImages: merged.images } : {};
                     const isAsyncLaunched =
                         !isError &&
                         (resultStatus === "async_launched" ||
@@ -2813,12 +2858,14 @@ export class ClaudeSdkDriver implements SdkSessionDriver {
                             ...existing,
                             status: "running",
                             output: outputText,
+                            ...imageFields,
                         };
                     } else {
                         updated = {
                             ...existing,
                             status,
                             output: outputText,
+                            ...imageFields,
                         };
                     }
                 } else {

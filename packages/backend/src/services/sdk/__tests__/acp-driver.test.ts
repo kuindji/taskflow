@@ -1,8 +1,10 @@
-import { describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, test } from "bun:test";
+import { createHash } from "crypto";
+import { existsSync, readdirSync, readFileSync, statSync } from "fs";
 import { mkdtemp, mkdir, rm, symlink } from "fs/promises";
 import { tmpdir } from "os";
-import { join } from "path";
-import type { SdkStreamEvent, SdkTurnItem } from "@taskflow/shared";
+import { dirname, join } from "path";
+import type { SdkStreamEvent, SdkToolCallItem, SdkTurnItem } from "@taskflow/shared";
 import { expectRejects } from "../../../../tests/expect-rejects";
 import acpFixtures from "./fixtures/acp-agents.json";
 import {
@@ -22,7 +24,8 @@ import type {
     JsonRpcStdioClientOptions,
 } from "../jsonrpc-stdio";
 import type { SdkDriverCallbacks, SdkDriverStartContext } from "../types";
-import { DISABLED_MEDIA_SINK } from "../../media/tool-images";
+import { createMediaStore, type MediaStore } from "../../media/media-store";
+import { createToolImageSink, DISABLED_MEDIA_SINK } from "../../media/tool-images";
 
 interface RecordedRpcCall {
     kind: "request" | "notify";
@@ -14493,5 +14496,269 @@ describe("AcpDriver", () => {
             );
             await liveHandle.close();
         }
+    });
+});
+
+describe("AcpDriver tool-output images", () => {
+    const PNG_SIGNATURE = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
+    const SESSION_ID = "sdk-sess-img";
+    const tmpDirs: string[] = [];
+
+    afterEach(async () => {
+        await Promise.all(
+            tmpDirs.splice(0).map((dir) => rm(dir, { recursive: true, force: true })),
+        );
+    });
+
+    /** A distinct PNG per `fill` byte. */
+    function pngBase64(fill: number, size = 64): string {
+        const bytes = Buffer.alloc(size, fill);
+        bytes.set(PNG_SIGNATURE);
+        return bytes.toString("base64");
+    }
+
+    function imageContent(data: string): Record<string, unknown> {
+        return { type: "content", content: { type: "image", mimeType: "image/png", data } };
+    }
+
+    function toolFile(store: MediaStore, itemId: string, index: number): string {
+        const prefix = createHash("sha256").update(itemId).digest("hex").slice(0, 16);
+        return store.path(SESSION_ID, "tool", `${prefix}-${index}.png`);
+    }
+
+    async function startWithMedia(): Promise<{
+        store: MediaStore;
+        events: SdkStreamEvent[];
+        emit: (update: Record<string, unknown>) => void;
+        close: () => Promise<void>;
+    }> {
+        const dir = await mkdtemp(join(tmpdir(), "acp-media-"));
+        tmpDirs.push(dir);
+        const store = createMediaStore(dir, "test");
+        await store.init();
+        let peer!: FakeAcpRpcPeer;
+        const events: SdkStreamEvent[] = [];
+        const driver = new AcpDriver("opencode", {
+            resolveExecutable: () => "/usr/local/bin/opencode",
+            buildPath: () => "/usr/local/bin",
+            writeInstructionFile: async () => "/tmp/taskflow/index.js",
+            createRpcClient: (options) => {
+                peer = new FakeAcpRpcPeer(options, {
+                    onRequest: (method) => {
+                        if (method === "initialize") {
+                            return acpFixtures.agents.opencode.initializeResult;
+                        }
+                        if (method === "session/new") {
+                            return acpFixtures.agents.opencode.newSessionResult;
+                        }
+                        if (method === "session/prompt") return new Promise(() => {});
+                        return {};
+                    },
+                });
+                return peer;
+            },
+        });
+        const handle = await driver.start(
+            makeStartCtx({
+                sessionId: SESSION_ID,
+                media: createToolImageSink(store, SESSION_ID),
+            }),
+            {
+                onEvent: (ev) => events.push(ev),
+                onNativeSessionId: () => {},
+                onExit: () => {},
+            },
+        );
+        await handle.sendPrompt("Take screenshots");
+        const sid = acpFixtures.agents.opencode.newSessionResult.sessionId;
+        return {
+            store,
+            events,
+            emit: (update) => peer.emitNotification("session/update", { sessionId: sid, update }),
+            close: () => handle.close(),
+        };
+    }
+
+    function toolUpserts(events: SdkStreamEvent[], toolCallId: string): SdkToolCallItem[] {
+        const upserts: SdkToolCallItem[] = [];
+        for (const event of events) {
+            if (event.type !== "item.upsert" || event.item.kind !== "tool_call") continue;
+            if (!event.item.id.endsWith(`:tool:${toolCallId}`)) continue;
+            upserts.push(event.item);
+        }
+        return upserts;
+    }
+
+    const lastUpsert = (events: SdkStreamEvent[], toolCallId: string) =>
+        toolUpserts(events, toolCallId).at(-1);
+
+    test("a later update appends a new index and leaves the first file untouched", async () => {
+        const { store, events, emit, close } = await startWithMedia();
+        const first = pngBase64(1);
+        const second = pngBase64(2, 80);
+        emit({
+            sessionUpdate: "tool_call",
+            toolCallId: "tc-shot",
+            title: "screenshot",
+            status: "in_progress",
+            content: [imageContent(first)],
+        });
+        await waitFor(() => lastUpsert(events, "tc-shot")?.outputImages?.length === 1);
+        const itemId = lastUpsert(events, "tc-shot")?.id ?? "";
+        expect(lastUpsert(events, "tc-shot")?.outputImages).toEqual([
+            { index: 0, mimeType: "image/png", sizeBytes: 64 },
+        ]);
+        const firstPath = toolFile(store, itemId, 0);
+        const before = statSync(firstPath);
+        await Bun.sleep(15);
+
+        // Cumulative update: repeats the first image and adds a second.
+        emit({
+            sessionUpdate: "tool_call_update",
+            toolCallId: "tc-shot",
+            status: "completed",
+            content: [imageContent(first), imageContent(second)],
+        });
+        await waitFor(() => lastUpsert(events, "tc-shot")?.status === "completed");
+        expect(lastUpsert(events, "tc-shot")?.outputImages).toEqual([
+            { index: 0, mimeType: "image/png", sizeBytes: 64 },
+            { index: 1, mimeType: "image/png", sizeBytes: 80 },
+        ]);
+        const after = statSync(firstPath);
+        expect(after.mtimeMs).toBe(before.mtimeMs);
+        expect(readFileSync(firstPath).toString("base64")).toBe(first);
+        expect(readFileSync(toolFile(store, itemId, 1)).toString("base64")).toBe(second);
+        await close();
+    });
+
+    test("a streamed image-only chunk is captured and upserted with unchanged status", async () => {
+        const { store, events, emit, close } = await startWithMedia();
+        emit({
+            sessionUpdate: "tool_call",
+            toolCallId: "tc-chunk",
+            title: "browser",
+            status: "in_progress",
+        });
+        await waitFor(() => toolUpserts(events, "tc-chunk").length === 1);
+        const image = pngBase64(3);
+        emit({
+            sessionUpdate: "tool_call_content_chunk",
+            toolCallId: "tc-chunk",
+            content: imageContent(image),
+        });
+        await waitFor(() => toolUpserts(events, "tc-chunk").length === 2);
+        const upsert = lastUpsert(events, "tc-chunk");
+        expect(upsert?.status).toBe("running");
+        expect(upsert?.outputImages).toEqual([{ index: 0, mimeType: "image/png", sizeBytes: 64 }]);
+        expect(readFileSync(toolFile(store, upsert?.id ?? "", 0)).toString("base64")).toBe(image);
+
+        // A cumulative update repeating the chunk's image keeps one entry.
+        emit({
+            sessionUpdate: "tool_call_update",
+            toolCallId: "tc-chunk",
+            status: "completed",
+            content: [imageContent(image)],
+        });
+        await waitFor(() => lastUpsert(events, "tc-chunk")?.status === "completed");
+        expect(lastUpsert(events, "tc-chunk")?.outputImages).toEqual([
+            { index: 0, mimeType: "image/png", sizeBytes: 64 },
+        ]);
+        await close();
+    });
+
+    test("a mixed text and image chunk publishes both", async () => {
+        const { events, emit, close } = await startWithMedia();
+        emit({
+            sessionUpdate: "tool_call",
+            toolCallId: "tc-mixed",
+            title: "browser",
+            status: "in_progress",
+            content: [{ type: "content", content: { type: "text", text: "start " } }],
+        });
+        await waitFor(() => toolUpserts(events, "tc-mixed").length === 1);
+        emit({
+            sessionUpdate: "tool_call_content_chunk",
+            toolCallId: "tc-mixed",
+            content: [
+                { type: "content", content: { type: "text", text: "page" } },
+                imageContent(pngBase64(4)),
+            ],
+        });
+        await waitFor(() => toolUpserts(events, "tc-mixed").length === 2);
+        const upsert = lastUpsert(events, "tc-mixed");
+        expect(upsert?.output).toBe("start page");
+        expect(upsert?.outputImages).toEqual([{ index: 0, mimeType: "image/png", sizeBytes: 64 }]);
+        // The upsert carries the whole output, so no separate delta repeats the text.
+        expect(events.some((e) => e.type === "item.delta" && e.itemId === upsert?.id)).toBe(false);
+
+        // A later text-only chunk keeps the fast delta path; the next upsert carries images forward.
+        emit({
+            sessionUpdate: "tool_call_content_chunk",
+            toolCallId: "tc-mixed",
+            content: { type: "content", content: { type: "text", text: "!" } },
+        });
+        await waitFor(() => events.some((e) => e.type === "item.delta" && e.itemId === upsert?.id));
+        emit({ sessionUpdate: "tool_call_update", toolCallId: "tc-mixed", status: "completed" });
+        await waitFor(() => lastUpsert(events, "tc-mixed")?.status === "completed");
+        expect(lastUpsert(events, "tc-mixed")?.output).toBe("start page!");
+        expect(lastUpsert(events, "tc-mixed")?.outputImages).toHaveLength(1);
+        await close();
+    });
+
+    test("a 9th distinct image is ignored", async () => {
+        const { store, events, emit, close } = await startWithMedia();
+        const images = Array.from({ length: 9 }, (_, i) => pngBase64(10 + i));
+        emit({
+            sessionUpdate: "tool_call",
+            toolCallId: "tc-many",
+            title: "gallery",
+            status: "in_progress",
+            content: images.slice(0, 5).map(imageContent),
+        });
+        await waitFor(() => lastUpsert(events, "tc-many")?.outputImages?.length === 5);
+        emit({
+            sessionUpdate: "tool_call_update",
+            toolCallId: "tc-many",
+            status: "completed",
+            content: images.map(imageContent),
+        });
+        await waitFor(() => lastUpsert(events, "tc-many")?.status === "completed");
+        const upsert = lastUpsert(events, "tc-many");
+        expect(upsert?.outputImages?.map((image) => image.index)).toEqual([0, 1, 2, 3, 4, 5, 6, 7]);
+        expect(existsSync(toolFile(store, upsert?.id ?? "", 7))).toBe(true);
+        expect(readdirSync(dirname(toolFile(store, upsert?.id ?? "", 0)))).toHaveLength(8);
+        await close();
+    });
+
+    test("images on a read tool store nothing; agent message images keep their text form", async () => {
+        const { store, events, emit, close } = await startWithMedia();
+        emit({
+            sessionUpdate: "tool_call",
+            toolCallId: "tc-read",
+            title: "Read a.png",
+            kind: "read",
+            status: "completed",
+            locations: [{ path: "/x/a.png" }],
+            content: [imageContent(pngBase64(5))],
+        });
+        emit({
+            sessionUpdate: "agent_message_chunk",
+            content: { type: "image", mimeType: "image/png", data: pngBase64(6) },
+        });
+        await waitFor(() =>
+            events.some((e) => e.type === "item.upsert" && e.item.kind === "assistant_message"),
+        );
+        const read = events.find((e) => e.type === "item.upsert" && e.item.kind === "file_read");
+        expect(read?.type === "item.upsert" && "outputImages" in read.item).toBe(false);
+        const message = events.find(
+            (e) => e.type === "item.upsert" && e.item.kind === "assistant_message",
+        );
+        expect(
+            message?.type === "item.upsert" && message.item.kind === "assistant_message"
+                ? message.item.text
+                : "",
+        ).toBe("[ACP image (image/png)]");
+        expect(existsSync(dirname(toolFile(store, "any", 0)))).toBe(false);
+        await close();
     });
 });

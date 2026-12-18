@@ -10,6 +10,7 @@ import {
     type SdkApprovalDecision,
     type SdkFileChangeItem,
     type SdkItemStatus,
+    type SdkOutputImage,
     type SdkPendingApprovalRequest,
     type SdkPendingUserInputRequest,
     type SdkSessionConfig,
@@ -24,6 +25,7 @@ import {
 } from "@taskflow/shared";
 import appPackage from "../../../../../electron/package.json";
 import { inheritedAgentHome } from "../agent-accounts";
+import { extractToolOutputImageBlocks } from "../media/tool-images";
 import type { StopProcess } from "../process-stopper";
 import { buildShellPath } from "../shell-path";
 import {
@@ -434,6 +436,25 @@ function formatDynamicToolOutput(contentItems: unknown): string | undefined {
         }
     }
     return parts.length > 0 ? parts.join("\n") : undefined;
+}
+
+type ToolOutputImageBlocks = ReturnType<typeof extractToolOutputImageBlocks>;
+
+// From t3code (MIT): apps/server/src/orchestration-v2/Adapters/CodexAdapter.ts `CODEX_IMAGE_DATA_URL`.
+const CODEX_IMAGE_DATA_URL = /^data:(image\/[a-z0-9.+-]+);base64,([A-Za-z0-9+/=]+)$/i;
+
+/** `inputImage` content items carrying a base64 data URL; other URLs (http, file paths) are skipped. */
+function dynamicToolImageBlocks(contentItems: unknown): ToolOutputImageBlocks {
+    if (!Array.isArray(contentItems)) return [];
+    const blocks: unknown[] = [];
+    for (const entry of contentItems) {
+        if (!isRecord(entry) || entry.type !== "inputImage") continue;
+        const imageUrl = asString(entry.imageUrl);
+        const match = imageUrl ? CODEX_IMAGE_DATA_URL.exec(imageUrl) : null;
+        if (!match) continue;
+        blocks.push({ type: "image", mimeType: match[1].toLowerCase(), data: match[2] });
+    }
+    return extractToolOutputImageBlocks(blocks);
 }
 
 function formatTurnError(raw: unknown): { message: string; code?: string } {
@@ -1236,6 +1257,28 @@ export class CodexAppServerDriver implements SdkSessionDriver {
             }
         };
 
+        /**
+         * Stores a tool call's image blocks synchronously, merged with the images its
+         * previous upsert already carried, so every re-emit keeps them.
+         */
+        const saveToolOutputImages = (
+            itemId: string,
+            blocks: ToolOutputImageBlocks,
+        ): SdkOutputImage[] | undefined => {
+            const previous = activeItemsById.get(itemId);
+            const byIndex = new Map<number, SdkOutputImage>();
+            if (previous?.kind === "tool_call") {
+                for (const image of previous.outputImages ?? []) byIndex.set(image.index, image);
+            }
+            blocks.forEach((block, index) => {
+                if (byIndex.has(index)) return;
+                const saved = ctx.media.saveToolImage(itemId, index, block.base64, block.mimeType);
+                if (saved) byIndex.set(index, saved);
+            });
+            if (byIndex.size === 0) return undefined;
+            return [...byIndex.values()].sort((a, b) => a.index - b.index);
+        };
+
         const mapAndEmitThreadItem = (
             turnId: string,
             rawItem: Record<string, unknown>,
@@ -1467,6 +1510,10 @@ export class CodexAppServerDriver implements SdkSessionDriver {
                             ? JSON.stringify(rawItem.arguments, null, 2)
                             : undefined;
                     const output = formatMcpToolOutput(rawItem.result, rawItem.error);
+                    const outputImages = saveToolOutputImages(
+                        rawId,
+                        extractToolOutputImageBlocks(rawItem.result),
+                    );
                     const item: SdkTurnItem = {
                         id: rawId,
                         turnId,
@@ -1475,6 +1522,7 @@ export class CodexAppServerDriver implements SdkSessionDriver {
                         toolName: `${server}/${tool}`,
                         ...(inputJson ? { inputJson } : {}),
                         ...(output !== undefined ? { output } : {}),
+                        ...(outputImages ? { outputImages } : {}),
                         status,
                     };
                     if (completed) {
@@ -1500,6 +1548,10 @@ export class CodexAppServerDriver implements SdkSessionDriver {
                             ? JSON.stringify(rawItem.arguments, null, 2)
                             : undefined;
                     const output = formatDynamicToolOutput(rawItem.contentItems);
+                    const outputImages = saveToolOutputImages(
+                        rawId,
+                        dynamicToolImageBlocks(rawItem.contentItems),
+                    );
                     const item: SdkTurnItem = {
                         id: rawId,
                         turnId,
@@ -1508,6 +1560,7 @@ export class CodexAppServerDriver implements SdkSessionDriver {
                         toolName,
                         ...(inputJson ? { inputJson } : {}),
                         ...(output !== undefined ? { output } : {}),
+                        ...(outputImages ? { outputImages } : {}),
                         status,
                     };
                     if (completed) {

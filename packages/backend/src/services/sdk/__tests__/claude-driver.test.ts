@@ -1,5 +1,9 @@
-import { describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import type { ChildProcess } from "child_process";
+import { mkdtempSync, realpathSync } from "fs";
+import { readdir, rm } from "fs/promises";
+import { tmpdir } from "os";
+import { join } from "path";
 import { EventEmitter } from "events";
 import { PassThrough } from "stream";
 import type {
@@ -15,7 +19,12 @@ import type { SdkStreamEvent, SdkTurnItem } from "@taskflow/shared";
 import { expectRejects } from "../../../../tests/expect-rejects";
 import { ClaudeSdkDriver, type ClaudeQueryFn } from "../claude-driver";
 import type { SdkDriverCallbacks, SdkDriverStartContext } from "../types";
-import { DISABLED_MEDIA_SINK } from "../../media/tool-images";
+import { createMediaStore, type MediaStore } from "../../media/media-store";
+import {
+    createToolImageSink,
+    DISABLED_MEDIA_SINK,
+    toolOutputImageLookup,
+} from "../../media/tool-images";
 
 interface FakeQueryController {
     options: Options | undefined;
@@ -5769,6 +5778,172 @@ describe("ClaudeSdkDriver", () => {
             }
         }
 
+        await handle.close();
+    });
+});
+
+describe("ClaudeSdkDriver tool-output images", () => {
+    let dataDir: string;
+    let store: MediaStore;
+
+    beforeEach(async () => {
+        dataDir = realpathSync(mkdtempSync(join(tmpdir(), "taskflow-claude-images-")));
+        store = createMediaStore(dataDir, "test");
+        await store.init();
+    });
+
+    afterEach(async () => {
+        await rm(dataDir, { recursive: true, force: true });
+    });
+
+    const pngBase64 = (size = 64) => {
+        const bytes = Buffer.alloc(size, 7);
+        bytes.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+        return bytes.toString("base64");
+    };
+
+    const toolFiles = async () =>
+        (await readdir(join(store.sessionDir("sess-1"), "tool")).catch(() => [])).sort();
+
+    async function startWithImages() {
+        const { queryFn, getLast } = createFakeQueryFn();
+        const driver = new ClaudeSdkDriver({
+            queryFn,
+            resolveExecutable: () => ({ kind: "native", executablePath: "/usr/local/bin/claude" }),
+            baseEnv: () => ({ HOME: "/Users/test" }),
+        });
+        const collector = createEventCollector();
+        const handle = await driver.start(
+            makeStartCtx({ media: createToolImageSink(store, "sess-1") }),
+            collector.callbacks,
+        );
+        const ctrl = getLast();
+        ctrl.pushMessage({
+            type: "system",
+            subtype: "init",
+            session_id: "claude-native-1",
+            model: "claude-sonnet-5",
+            permissionMode: "default",
+        } as unknown as SDKMessage);
+        await handle.sendPrompt("Look");
+        await flushMicrotasks();
+        return { handle, ctrl, collector };
+    }
+
+    function pushToolUse(
+        ctrl: FakeQueryController,
+        id: string,
+        name: string,
+        input: Record<string, unknown>,
+    ) {
+        ctrl.pushMessage({
+            type: "assistant",
+            session_id: "claude-native-1",
+            parent_tool_use_id: null,
+            uuid: `00000000-0000-4000-8000-${id.padStart(12, "0").slice(-12)}`,
+            message: { id: `msg-${id}`, content: [{ type: "tool_use", id, name, input }] },
+        } as unknown as SDKMessage);
+    }
+
+    function pushToolResult(ctrl: FakeQueryController, id: string, content: unknown) {
+        ctrl.pushMessage({
+            type: "user",
+            session_id: "claude-native-1",
+            parent_tool_use_id: null,
+            message: {
+                role: "user",
+                content: [{ type: "tool_result", tool_use_id: id, content }],
+            },
+        } as unknown as SDKMessage);
+    }
+
+    function pushSuccessResult(ctrl: FakeQueryController) {
+        ctrl.pushMessage({
+            type: "result",
+            subtype: "success",
+            is_error: false,
+            session_id: "claude-native-1",
+            total_cost_usd: 0,
+            usage: { input_tokens: 1, output_tokens: 1 },
+            modelUsage: {},
+            result: "Done",
+        } as unknown as SDKMessage);
+    }
+
+    const lastUpsert = (events: SdkStreamEvent[], id: string): SdkTurnItem | undefined => {
+        let found: SdkTurnItem | undefined;
+        for (const e of events) {
+            if (e.type === "item.upsert" && e.item.id === id) found = e.item;
+        }
+        return found;
+    };
+
+    test("an MCP tool result with a PNG stores it and completes the tool_call with outputImages", async () => {
+        const { handle, ctrl, collector } = await startWithImages();
+        pushToolUse(ctrl, "tool_mcp_1", "mcp__shots__capture", { url: "x" });
+        const data = pngBase64(80);
+        pushToolResult(ctrl, "tool_mcp_1", [
+            { type: "text", text: "captured" },
+            { type: "image", source: { type: "base64", media_type: "image/png", data } },
+        ]);
+        await flushMicrotasks();
+
+        const item = lastUpsert(collector.events, "tool_mcp_1");
+        expect(item?.kind).toBe("tool_call");
+        if (item?.kind === "tool_call") {
+            expect(item.status).toBe("completed");
+            expect(item.output).toBe("captured");
+            expect(item.outputImages).toEqual([{ index: 0, mimeType: "image/png", sizeBytes: 80 }]);
+        }
+        expect(await toolOutputImageLookup(store)("sess-1", "tool_mcp_1", 0)).not.toBeNull();
+
+        // A later re-emit of the same tool_use carries the images forward.
+        pushToolUse(ctrl, "tool_mcp_1", "mcp__shots__capture", { url: "x" });
+        await flushMicrotasks();
+        const reEmitted = lastUpsert(collector.events, "tool_mcp_1");
+        expect(reEmitted?.kind === "tool_call" && reEmitted.outputImages).toEqual([
+            { index: 0, mimeType: "image/png", sizeBytes: 80 },
+        ]);
+        await handle.close();
+    });
+
+    test("a Read of an image path stores nothing and gets no outputImages", async () => {
+        const { handle, ctrl, collector } = await startWithImages();
+        pushToolUse(ctrl, "tool_read_img", "Read", { file_path: "/x/a.png" });
+        pushToolResult(ctrl, "tool_read_img", [
+            {
+                type: "image",
+                source: { type: "base64", media_type: "image/png", data: pngBase64() },
+            },
+        ]);
+        await flushMicrotasks();
+
+        const item = lastUpsert(collector.events, "tool_read_img");
+        expect(item?.kind).toBe("file_read");
+        expect(item && "outputImages" in item).toBe(false);
+        expect(await toolFiles()).toEqual([]);
+        await handle.close();
+    });
+
+    test("the tool upsert with images is emitted before the turn completes", async () => {
+        const { handle, ctrl, collector } = await startWithImages();
+        pushToolUse(ctrl, "tool_mcp_2", "mcp__shots__capture", {});
+        pushToolResult(ctrl, "tool_mcp_2", [
+            { type: "image", mimeType: "image/png", data: pngBase64() },
+        ]);
+        pushSuccessResult(ctrl);
+        await flushMicrotasks();
+
+        const withImages = collector.events.findIndex(
+            (e) =>
+                e.type === "item.upsert" &&
+                e.item.id === "tool_mcp_2" &&
+                e.item.kind === "tool_call" &&
+                (e.item.outputImages?.length ?? 0) === 1,
+        );
+        const completed = collector.events.findIndex((e) => e.type === "turn.completed");
+        expect(withImages).toBeGreaterThanOrEqual(0);
+        expect(completed).toBeGreaterThan(withImages);
         await handle.close();
     });
 });

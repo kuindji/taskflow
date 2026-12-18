@@ -1,7 +1,9 @@
-import { describe, expect, test } from "bun:test";
-import { homedir } from "os";
+import { afterEach, describe, expect, test } from "bun:test";
+import { mkdtempSync } from "fs";
+import { rm } from "fs/promises";
+import { homedir, tmpdir } from "os";
 import { join } from "path";
-import type { SdkStreamEvent } from "@taskflow/shared";
+import type { SdkStreamEvent, SdkTurnItem } from "@taskflow/shared";
 import { expectRejects } from "../../../../tests/expect-rejects";
 import {
     CodexAppServerDriver,
@@ -25,7 +27,12 @@ import {
 } from "../jsonrpc-stdio";
 import type { SdkDriverCallbacks, SdkDriverStartContext } from "../types";
 import codexSchemasFixture from "./fixtures/codex-schemas.json";
-import { DISABLED_MEDIA_SINK } from "../../media/tool-images";
+import { createMediaStore, type MediaStore } from "../../media/media-store";
+import {
+    createToolImageSink,
+    DISABLED_MEDIA_SINK,
+    toolOutputImageLookup,
+} from "../../media/tool-images";
 
 type JsonSchema = Record<string, unknown>;
 
@@ -3447,5 +3454,235 @@ describe("CodexAppServerDriver lifecycle, streaming, approvals & config", () => 
             }),
         ];
         expect(hasPriorSdkTurns(withTurnStarted)).toBe(true);
+    });
+});
+
+describe("CodexAppServerDriver tool-output images", () => {
+    const PNG_SIGNATURE = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
+    const tmpDirs: string[] = [];
+
+    afterEach(async () => {
+        await Promise.all(
+            tmpDirs.splice(0).map((dir) => rm(dir, { recursive: true, force: true })),
+        );
+    });
+
+    function pngBase64(size = 64): string {
+        const bytes = Buffer.alloc(size, 7);
+        bytes.set(PNG_SIGNATURE);
+        return bytes.toString("base64");
+    }
+
+    async function startWithMedia(): Promise<{
+        store: MediaStore;
+        cb: ReturnType<typeof makeCallbacks>;
+        handle: Awaited<ReturnType<CodexAppServerDriver["start"]>>;
+        h: FakeRpcHarness;
+    }> {
+        const dir = mkdtempSync(join(tmpdir(), "codex-media-"));
+        tmpDirs.push(dir);
+        const store = createMediaStore(dir, "test");
+        await store.init();
+        const rpcFactory = createFakeRpcFactory((method) => {
+            if (method === "initialize") return {};
+            if (method === "thread/start") return { thread: { id: "thr-img" } };
+            if (method === "turn/start") {
+                return { turn: { id: "turn-img-1", status: "inProgress", items: [] } };
+            }
+            return {};
+        });
+        const driver = new CodexAppServerDriver({
+            createRpcClient: rpcFactory.createRpcClient,
+            resolveExecutable: () => "/usr/local/bin/codex",
+            buildPath: () => "/usr/local/bin",
+        });
+        const cb = makeCallbacks();
+        const handle = await driver.start(
+            makeStartCtx({ media: createToolImageSink(store, "sess-1") }),
+            cb.callbacks,
+        );
+        await handle.sendPrompt("Show me a picture");
+        return { store, cb, handle, h: rpcFactory.getHarness() };
+    }
+
+    function upsertsFor(events: SdkStreamEvent[], id: string): SdkTurnItem[] {
+        const items: SdkTurnItem[] = [];
+        for (const event of events) {
+            if (event.type === "item.upsert" && event.item.id === id) items.push(event.item);
+        }
+        return items;
+    }
+
+    function mcpItem(status: string, result: unknown): Record<string, unknown> {
+        return {
+            type: "mcpToolCall",
+            id: "mcp-img-1",
+            server: "shots",
+            tool: "screenshot",
+            arguments: {},
+            status,
+            result,
+            error: null,
+        };
+    }
+
+    test("an MCP result image is stored and carried on the completed tool_call and every later upsert", async () => {
+        const { store, cb, handle, h } = await startWithMedia();
+        const data = pngBase64();
+        h.emitNotification("item/started", {
+            threadId: "thr-img",
+            turnId: "turn-img-1",
+            item: mcpItem("inProgress", null),
+        });
+        h.emitNotification("item/completed", {
+            threadId: "thr-img",
+            turnId: "turn-img-1",
+            item: mcpItem("completed", {
+                content: [
+                    { type: "text", text: "captured" },
+                    { type: "image", mimeType: "image/png", data },
+                ],
+            }),
+        });
+
+        const upserts = upsertsFor(cb.events, "mcp-img-1");
+        const completed = upserts[upserts.length - 1];
+        expect(completed).toMatchObject({
+            kind: "tool_call",
+            status: "completed",
+            output: "captured",
+            outputImages: [
+                { index: 0, mimeType: "image/png", sizeBytes: Buffer.from(data, "base64").length },
+            ],
+        });
+        expect(await toolOutputImageLookup(store)("sess-1", "mcp-img-1", 0)).not.toBeNull();
+
+        await handle.close();
+    });
+
+    test("a running MCP item's images survive an update without them and the settle on turn completion", async () => {
+        const { cb, handle, h } = await startWithMedia();
+        const image = { type: "image", mimeType: "image/png", data: pngBase64() };
+        h.emitNotification("item/started", {
+            threadId: "thr-img",
+            turnId: "turn-img-1",
+            item: mcpItem("inProgress", { content: [image] }),
+        });
+        h.emitNotification("item/started", {
+            threadId: "thr-img",
+            turnId: "turn-img-1",
+            item: mcpItem("inProgress", null),
+        });
+        h.emitNotification("turn/completed", {
+            threadId: "thr-img",
+            turn: { id: "turn-img-1", status: "completed", items: [] },
+        });
+
+        const upserts = upsertsFor(cb.events, "mcp-img-1");
+        expect(upserts.length).toBe(3);
+        for (const item of upserts) {
+            expect(item).toMatchObject({ outputImages: [{ index: 0, mimeType: "image/png" }] });
+        }
+        expect(upserts[2]).toMatchObject({ status: "completed" });
+
+        await handle.close();
+    });
+
+    test("a dynamicToolCall inputImage data URL becomes outputImages; a non-data URL stores nothing", async () => {
+        const { store, cb, handle, h } = await startWithMedia();
+        const data = pngBase64(80);
+        h.emitNotification("item/completed", {
+            threadId: "thr-img",
+            turnId: "turn-img-1",
+            item: {
+                type: "dynamicToolCall",
+                id: "dyn-img-1",
+                tool: "render",
+                arguments: {},
+                status: "completed",
+                contentItems: [
+                    { type: "inputText", text: "rendered" },
+                    { type: "inputImage", imageUrl: "https://example.com/a.png" },
+                    { type: "inputImage", imageUrl: "/tmp/a.png" },
+                    { type: "inputImage", imageUrl: `data:image/png;base64,${data}` },
+                ],
+            },
+        });
+        h.emitNotification("item/completed", {
+            threadId: "thr-img",
+            turnId: "turn-img-1",
+            item: {
+                type: "dynamicToolCall",
+                id: "dyn-img-2",
+                tool: "render",
+                arguments: {},
+                status: "completed",
+                contentItems: [
+                    { type: "inputImage", imageUrl: "https://example.com/b.png" },
+                    { type: "inputImage", imageUrl: `data:image/png,${data}` },
+                ],
+            },
+        });
+
+        const [first] = upsertsFor(cb.events, "dyn-img-1");
+        expect(first).toMatchObject({
+            kind: "tool_call",
+            output: "rendered",
+            outputImages: [{ index: 0, mimeType: "image/png", sizeBytes: 80 }],
+        });
+        expect(await toolOutputImageLookup(store)("sess-1", "dyn-img-1", 0)).not.toBeNull();
+
+        const [second] = upsertsFor(cb.events, "dyn-img-2");
+        expect(second.kind).toBe("tool_call");
+        expect("outputImages" in second).toBe(false);
+        expect(await toolOutputImageLookup(store)("sess-1", "dyn-img-2", 0)).toBeNull();
+
+        await handle.close();
+    });
+
+    test("imageView stays a file_read and stores nothing", async () => {
+        const { store, cb, handle, h } = await startWithMedia();
+        h.emitNotification("item/completed", {
+            threadId: "thr-img",
+            turnId: "turn-img-1",
+            item: { type: "imageView", id: "view-1", path: "/repo/project/a.png" },
+        });
+
+        const [item] = upsertsFor(cb.events, "view-1");
+        expect(item).toMatchObject({ kind: "file_read", path: "/repo/project/a.png" });
+        expect("outputImages" in item).toBe(false);
+        expect(await toolOutputImageLookup(store)("sess-1", "view-1", 0)).toBeNull();
+
+        await handle.close();
+    });
+
+    test("a tool completion followed at once by turn completion publishes the images first", async () => {
+        const { cb, handle, h } = await startWithMedia();
+        h.emitNotification("item/completed", {
+            threadId: "thr-img",
+            turnId: "turn-img-1",
+            item: mcpItem("completed", {
+                content: [{ type: "image", mimeType: "image/png", data: pngBase64() }],
+            }),
+        });
+        h.emitNotification("turn/completed", {
+            threadId: "thr-img",
+            turn: { id: "turn-img-1", status: "completed", items: [] },
+        });
+
+        const toolIdx = cb.events.findIndex(
+            (e) =>
+                e.type === "item.upsert" &&
+                e.item.id === "mcp-img-1" &&
+                e.item.kind === "tool_call" &&
+                (e.item.outputImages?.length ?? 0) === 1,
+        );
+        const turnIdx = cb.events.findIndex(
+            (e) => e.type === "turn.completed" && e.turnId === "turn-img-1",
+        );
+        expect(toolIdx).toBeGreaterThanOrEqual(0);
+        expect(toolIdx).toBeLessThan(turnIdx);
+
+        await handle.close();
     });
 });

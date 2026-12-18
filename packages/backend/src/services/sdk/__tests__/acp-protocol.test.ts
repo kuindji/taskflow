@@ -1618,4 +1618,98 @@ describe("acp-protocol", () => {
         ]);
         expect(groupedUnknownHeader.unparsedOutput).toBeDefined();
     });
+
+    describe("tool-output image blocks", () => {
+        const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]).toString(
+            "base64",
+        );
+
+        test("tool_call_update content images become image blocks, not text", () => {
+            const parsed = normalizeSessionUpdate({
+                sessionId: "s1",
+                update: {
+                    sessionUpdate: "tool_call_update",
+                    toolCallId: "tc-1",
+                    status: "completed",
+                    content: [
+                        { type: "content", content: { type: "text", text: "shot" } },
+                        {
+                            type: "content",
+                            content: { type: "image", mimeType: "image/png", data: png },
+                        },
+                    ],
+                },
+            });
+            expect(parsed?.update.kind).toBe("tool_call_update");
+            if (parsed?.update.kind !== "tool_call_update") return;
+            expect(parsed.update.toolCall.outputText).toBe("shot");
+            expect(parsed.update.toolCall.images).toEqual([{ base64: png, mimeType: "image/png" }]);
+        });
+
+        test("an image without data or a non-raster image keeps its text form", () => {
+            const parsed = normalizeSessionUpdate({
+                sessionId: "s1",
+                update: {
+                    sessionUpdate: "tool_call_update",
+                    toolCallId: "tc-1",
+                    content: [
+                        {
+                            type: "content",
+                            content: { type: "image", mimeType: "image/svg+xml", data: "PHN2Zz4=" },
+                        },
+                    ],
+                },
+            });
+            if (parsed?.update.kind !== "tool_call_update") throw new Error("wrong kind");
+            expect(parsed.update.toolCall.images).toBeUndefined();
+            expect(parsed.update.toolCall.outputText).toBe("[ACP image (image/svg+xml)]");
+        });
+
+        test("content chunks carry images, also mixed with text in one chunk", () => {
+            const single = normalizeSessionUpdate({
+                sessionId: "s1",
+                update: {
+                    sessionUpdate: "tool_call_content_chunk",
+                    toolCallId: "tc-1",
+                    content: {
+                        type: "content",
+                        content: { type: "image", mimeType: "image/png", data: png },
+                    },
+                },
+            });
+            if (single?.update.kind !== "tool_call_content_chunk") throw new Error("wrong kind");
+            expect(single.update.text).toBeUndefined();
+            expect(single.update.images).toEqual([{ base64: png, mimeType: "image/png" }]);
+
+            const mixed = normalizeSessionUpdate({
+                sessionId: "s1",
+                update: {
+                    sessionUpdate: "tool_call_content_chunk",
+                    toolCallId: "tc-1",
+                    content: [
+                        { type: "content", content: { type: "text", text: "see" } },
+                        {
+                            type: "content",
+                            content: { type: "image", mimeType: "image/png", data: png },
+                        },
+                    ],
+                },
+            });
+            if (mixed?.update.kind !== "tool_call_content_chunk") throw new Error("wrong kind");
+            expect(mixed.update.text).toBe("see");
+            expect(mixed.update.images).toEqual([{ base64: png, mimeType: "image/png" }]);
+        });
+
+        test("images in agent messages keep their text form", () => {
+            const parsed = normalizeSessionUpdate({
+                sessionId: "s1",
+                update: {
+                    sessionUpdate: "agent_message_chunk",
+                    content: { type: "image", mimeType: "image/png", data: png },
+                },
+            });
+            if (parsed?.update.kind !== "agent_message_chunk") throw new Error("wrong kind");
+            expect(parsed.update.text).toBe("[ACP image (image/png)]");
+        });
+    });
 });

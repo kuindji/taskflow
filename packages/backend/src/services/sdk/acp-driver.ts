@@ -2,7 +2,7 @@
 //   packages/effect-acp/src/client.ts
 //   packages/provider-acp/src/server/AcpSessionRuntime.ts
 //   apps/server/src/provider/acp/AntigravityAcpSupport.ts
-import { randomUUID } from "crypto";
+import { createHash, randomUUID } from "crypto";
 import { readFile, unlink } from "fs/promises";
 import { dirname, join } from "path";
 import type {
@@ -26,6 +26,7 @@ import type {
     SdkTurnStatus,
     SdkUsageTotals,
 } from "@taskflow/shared";
+import { MEDIA_LIMITS, type SdkOutputImage } from "@taskflow/shared";
 import appPackage from "../../../../../electron/package.json";
 import { writeAgentInstructionFile } from "../internal-agent-skill";
 import type { StopProcess } from "../process-stopper";
@@ -74,6 +75,7 @@ import type {
     SdkDriverCallbacks,
     SdkDriverHandle,
     SdkDriverStartContext,
+    SdkMediaSink,
     SdkSessionDriver,
 } from "./types";
 import {
@@ -664,6 +666,73 @@ function parseAcpSearchOutput(toolCall: AcpNormalizedToolCall): {
     return parseStructuredSearchOutputText(toolCall.outputText);
 }
 
+function areOutputImagesEqual(
+    a: readonly SdkOutputImage[] | undefined,
+    b: readonly SdkOutputImage[] | undefined,
+): boolean {
+    if ((a?.length ?? 0) !== (b?.length ?? 0)) return false;
+    return (a ?? []).every((image, i) => {
+        const other = b?.[i];
+        return (
+            other !== undefined &&
+            image.index === other.index &&
+            image.mimeType === other.mimeType &&
+            image.sizeBytes === other.sizeBytes
+        );
+    });
+}
+
+/** Kinds whose card is the generic `tool_call` item: the only cards that carry output images. */
+function isGenericToolKind(kind: string | undefined): boolean {
+    switch (kind) {
+        case "execute":
+        case "read":
+        case "edit":
+        case "delete":
+        case "move":
+        case "search":
+            return false;
+        default:
+            return true;
+    }
+}
+
+/**
+ * Stores the new distinct images of an update or chunk synchronously. Images are de-duplicated
+ * by the SHA-256 of their base64 body, so a cumulative update repeating an image already seen
+ * (in a chunk or an earlier update) neither re-adds it nor uses up a slot. An image's index is
+ * its position among the tool call's distinct images, saved or not; past
+ * `MEDIA_LIMITS.maxOutputImages` images are ignored. Returns `toolCall` itself when nothing new.
+ */
+function recordToolImages(
+    toolCall: AcpNormalizedToolCall,
+    incoming: AcpNormalizedToolCall["images"],
+    itemId: string,
+    media: SdkMediaSink,
+): AcpNormalizedToolCall {
+    if (!incoming || incoming.length === 0 || !isGenericToolKind(toolCall.kind)) {
+        return toolCall;
+    }
+    const keys = [...(toolCall.imageKeys ?? [])];
+    const outputImages = [...(toolCall.outputImages ?? [])];
+    const knownCount = keys.length;
+    for (const block of incoming) {
+        if (keys.length >= MEDIA_LIMITS.maxOutputImages) break;
+        const key = createHash("sha256").update(block.base64).digest("hex");
+        if (keys.includes(key)) continue;
+        const index = keys.length;
+        keys.push(key);
+        const saved = media.saveToolImage(itemId, index, block.base64, block.mimeType);
+        if (saved) outputImages.push(saved);
+    }
+    if (keys.length === knownCount) return toolCall;
+    return {
+        ...toolCall,
+        imageKeys: keys,
+        ...(outputImages.length > 0 ? { outputImages } : {}),
+    };
+}
+
 function areSdkTurnItemsEqual(a: SdkTurnItem, b: SdkTurnItem): boolean {
     if (a === b) return true;
     if (
@@ -692,7 +761,8 @@ function areSdkTurnItemsEqual(a: SdkTurnItem, b: SdkTurnItem): boolean {
             a.inputJson === b.inputJson &&
             a.output === b.output &&
             a.outputTruncated === b.outputTruncated &&
-            a.status === b.status
+            a.status === b.status &&
+            areOutputImagesEqual(a.outputImages, b.outputImages)
         );
     }
     if (a.kind === "command_execution" && b.kind === "command_execution") {
@@ -1342,6 +1412,7 @@ function buildCanonicalToolItem(
         ...(toolCall.title ? { inputSummary: toolCall.title } : {}),
         ...(inputJson !== undefined ? { inputJson } : {}),
         ...(output !== undefined ? { output } : {}),
+        ...(toolCall.outputImages !== undefined ? { outputImages: toolCall.outputImages } : {}),
         status,
     };
     return item;
@@ -1372,6 +1443,10 @@ function mergeAcpToolCall(
         command: mergedExplicitCommand ?? next.command ?? previous.command,
         ...(mergedCwd !== undefined ? { cwd: mergedCwd } : {}),
         outputText: next.outputText ?? previous.outputText,
+        // `images` belong to `next` only; the accumulated image state carries forward.
+        ...(next.images !== undefined ? { images: next.images } : {}),
+        ...(previous.imageKeys !== undefined ? { imageKeys: previous.imageKeys } : {}),
+        ...(previous.outputImages !== undefined ? { outputImages: previous.outputImages } : {}),
         diffs: resolveDiffOperationsFromRawInput(
             rawDiffs,
             mergedRawInput,
@@ -2791,12 +2866,14 @@ export class AcpDriver implements SdkSessionDriver {
                         };
                         existing.pendingSearchChunks = undefined;
                     }
-                    const merged = mergeAcpToolCall(
-                        existing?.acpToolCall,
-                        update.toolCall,
-                        ctx.cwd,
+                    const itemId =
+                        existing?.itemId ?? `${turn.turnId}:tool:${update.toolCall.toolCallId}`;
+                    const merged = recordToolImages(
+                        mergeAcpToolCall(existing?.acpToolCall, update.toolCall, ctx.cwd),
+                        update.toolCall.images,
+                        itemId,
+                        ctx.media,
                     );
-                    const itemId = existing?.itemId ?? `${turn.turnId}:tool:${merged.toolCallId}`;
                     const createdAt = existing?.createdAt ?? new Date().toISOString();
                     const canonicalItems = buildCanonicalToolItems(
                         itemId,
@@ -3272,8 +3349,15 @@ export class AcpDriver implements SdkSessionDriver {
                         existing.acpToolCall.changedPaths,
                         update.changedPaths,
                     );
+                    const withImages = recordToolImages(
+                        existing.acpToolCall,
+                        update.images,
+                        existing.itemId,
+                        ctx.media,
+                    );
+                    const imagesChanged = withImages !== existing.acpToolCall;
                     const mergedAcp: AcpNormalizedToolCall = {
-                        ...existing.acpToolCall,
+                        ...withImages,
                         ...(appendedOutput !== undefined ? { outputText: appendedOutput } : {}),
                         diffs: mergedDiffs,
                         changedPaths: mergedPaths,
@@ -3307,6 +3391,7 @@ export class AcpDriver implements SdkSessionDriver {
                     existing.canonicalItems = [...canonicalItems, ...chunkDisplacedRunning];
                     if (
                         update.text &&
+                        !imagesChanged &&
                         prevKind === canonicalItem.kind &&
                         canonicalItems.length === 1 &&
                         (canonicalItem.kind === "command_execution" ||
