@@ -6,7 +6,7 @@ Index: `../2026-12-18-chat-media.md`. Design and decisions: `00-design.md`. Task
 
 ## Next step
 
-**Section 7** (`s7-desktop-composer.md`), then the mobile track 8→9→10, then 11. After each section: Sol review of that section's commits, verify findings, fix, record triage in `reviews/sN-triage.md`.
+**Section 8** (`s8-mobile-rendering.md`), then 9 → 10, then 11. Desktop track (5–7) is done. After each section: Sol review of that section's commits, verify findings, fix, record triage in `reviews/sN-triage.md`.
 
 Sol review recipe: commits are interleaved with other sessions', so use `codex exec` (Mode B) with `git show <sha>…` dumped to a diff file in your scratchpad and `--add-dir` for it; run it with `nohup … &` and wait on its pid. Frame the prompt as a **feature correctness review** and say "no web search". Never list "authorization", "pairing checks", "security" or "resource cap" as focus words: two runs framed that way (S2, S4) were cut off by OpenAI's content filter and wrote no report. Opus subagents (one per task, strict brief file in your scratchpad + a short per-task prompt, independent tasks in parallel, a "failing test first" rule for review fixes) worked well for Sections 2–4b.
 
@@ -24,7 +24,8 @@ Sol review recipe: commits are interleaved with other sessions', so use `codex e
 | 4b | Client core | done, reviewed (reviews/s4b-triage.md) | af6d1b9c, 388a04bb, 1743bf15, fix 7afe5fc6 |
 | 5 | Desktop rendering | done, reviewed (reviews/s5-triage.md) | 1c298580, 5809e0f5, 50eb7c85, fix 4c4b5b10 |
 | 6 | Desktop lightbox and media actions | done, reviewed (reviews/s6-triage.md) | 237aa20f, 685ffd4d, 121b9144, fix e4edd5ce |
-| 7–11 | … | – | – |
+| 7 | Desktop composer attachments | done, reviewed (reviews/s7-triage.md) | fd6a7da7, fix e863a151 |
+| 8–11 | … | – | – |
 
 ## Facts for every section
 
@@ -80,3 +81,10 @@ Sol review recipe: commits are interleaved with other sessions', so use `codex e
 - Host callbacks reach media components through the provider's `host` prop (`MediaHostCallbacks` = `onOpenFile`, `onDownloadMedia`, `onOpenExternalUrl`; `openExternalUrl(host, url)` helper in `media-context.ts`). `SdkSessionPane` wires them: download only for `<pane media.origin>/api/media/`, Electron IPC `download-media-url` (`electron/src/media-download.ts`, accepts only a `read` match of the shared matcher on an attached origin), browser a hidden iframe.
 - Copy image: disabled for a URL for 60 s after a failed fetch (CORS can't be told from offline); size/format failures are silent (no toast in session-ui) — check by hand in Section 11. Shift+F10 / ContextMenu key only tested in happy-dom: check in Electron in Section 11.
 - Brief pattern: `brief-s6-common.md` in the S6 session scratchpad (`c0e4017e-…/scratchpad/`), one Opus subagent per task + one for review fixes.
+
+## Facts from Section 7
+
+- `media/composer-attachments.ts` (`fetchUpload`, `useComposerAttachments(target, upload, beforeRevoke)`, `useChatPaneImagePaste`), `media/ComposerAttachmentStrip.tsx`, `media/image-downscale.ts` (`prepareAttachmentImage(file, decode?)`, `downscaledSize`; canvas behind injectable `DecodeImage`). Mobile (Section 10) can reuse the downscale *decision* (`downscaledSize`) but not the canvas.
+- `SdkComposer` props `imageInput`, `attachmentTarget {transport, sessionId, origin}`, `uploadAttachment?`; `onSendPrompt(text, attachments: string[])`. Send/Enter gate = `canSendPrompt && !preparing`; `readyIds()` null blocks the send. Validation errors survive a send; replaced by the next add.
+- API: `SessionMedia.closeViewer(items)` closes the lightbox only if it still shows that exact items array (the composer closes its draft gallery before revoking blob URLs).
+- `SdkSessionView` root is `data-sdk-chat-pane` + `tabIndex={-1}` so paste reaches it after a timeline click: check focus side effects in Electron (Section 11).
