@@ -28,6 +28,8 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
                 NSAllowsArbitraryLoads: false,
                 NSAllowsLocalNetworking: isDevelopment,
             },
+            // The viewer's Save to Photos asks for add-only access.
+            NSPhotoLibraryAddUsageDescription: "Save images from chats to Photos.",
         },
     },
     plugins: [

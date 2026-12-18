@@ -61,6 +61,11 @@ The mobile app shows the t3code and JetBrains Mono entries below, plus the licen
   - `packages/mobile/src/session/media/ChatImage.tsx` (adapted from `apps/mobile/src/features/threads/ThreadMarkdownImage.tsx`)
   - `packages/mobile/src/session/media/ChatVideo.tsx` (adapted from `apps/mobile/src/components/MediaVideoPlayer.tsx`)
   - `packages/mobile/src/session/UserTurn.tsx` (the attachment collage, from `apps/mobile/src/features/threads/ThreadFeed.tsx` `UserMessageMedia`)
+  - `packages/mobile/modules/taskflow-media-viewer/ios/TaskflowImageViewer.swift` (adapted from `apps/mobile/modules/t3-native-controls/ios/T3NativeImageViewer.swift`)
+  - `packages/mobile/modules/taskflow-media-viewer/ios/TaskflowFilePresentation.swift` (adapted from `apps/mobile/modules/t3-native-controls/ios/T3NativeFilePresentation.swift`)
+  - `packages/mobile/modules/taskflow-media-viewer/ios/TaskflowPresentation.swift` (from `apps/mobile/modules/t3-native-controls/ios/T3NativePresentation.swift`)
+  - `packages/mobile/modules/taskflow-media-viewer/ios/TaskflowVideoPresentation.swift` (from `apps/mobile/modules/t3-native-controls/ios/T3NativeVideoPresentation.swift`)
+  - `packages/mobile/modules/taskflow-media-viewer/ios/TaskflowMediaViewerModule.swift` (the viewer functions, from `apps/mobile/modules/t3-native-controls/ios/T3NativeControlsModule.swift`)
 
 ```text
 MIT License
