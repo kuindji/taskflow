@@ -158,16 +158,25 @@ export function ChatImage(props: {
     const label = props.alt || item.name;
 
     let body: ReactElement;
-    if (unavailable || current?.status === "failed") {
+    if (current?.status === "failed" && current.tooLarge) {
+        // Over 50 MiB: no preview, but a long press still offers Copy path / Copy link.
         body = (
-            <MediaUnavailable
-                label="Image unavailable"
-                {...(current?.status === "failed" && current.tooLarge
-                    ? { detail: "Too large to preview" }
-                    : {})}
-                {...(box ? { frame: box } : {})}
-            />
+            <Pressable
+                ref={pressable}
+                accessibilityLabel={`${label}. Too large to preview`}
+                accessibilityHint="Long press to copy its path or link"
+                // The placeholder's default width is a percentage of this wrapper.
+                style={box ? undefined : styles.stretch}
+                onLongPress={() => showActions(item, findNodeHandle(pressable.current), true)}>
+                <MediaUnavailable
+                    label="Image unavailable"
+                    detail="Too large to preview"
+                    {...(box ? { frame: box } : {})}
+                />
+            </Pressable>
         );
+    } else if (unavailable || current?.status === "failed") {
+        body = <MediaUnavailable label="Image unavailable" {...(box ? { frame: box } : {})} />;
     } else if (shown === null) {
         body = (
             <View
@@ -232,4 +241,5 @@ const styles = StyleSheet.create({
     placeholder: { width: "100%", maxWidth: MAX_BOX, aspectRatio: 16 / 9 },
     loading: { fontSize: TYPE.caption },
     fill: { width: "100%", height: "100%" },
+    stretch: { alignSelf: "stretch" },
 });

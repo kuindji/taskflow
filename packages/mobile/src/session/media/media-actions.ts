@@ -27,7 +27,7 @@ export interface MediaActionDeps {
 type ActionContext = Omit<Parameters<MediaFileCache["localOriginalFor"]>[0], "item">;
 
 interface MediaActions {
-    /** The long-press sheet's actions for `item`, in order. */
+    /** `mediaActionsFor`, with items a Save or Share found too large restricted. */
     actionsFor(item: MediaItem): MediaAction[];
     /**
      * Runs an action. Save and Share lease the original from the file cache until they complete;
@@ -67,6 +67,23 @@ function webLink(item: MediaItem): string | null {
     return source.kind === "direct" && /^https?:/i.test(source.uri) ? source.uri : null;
 }
 
+/**
+ * The long-press sheet's actions for `item`, in order. A `tooLarge` item (over 50 MiB: refused by
+ * the file cache) can't be saved or shared from the phone, so it keeps only its copy actions.
+ */
+export function mediaActionsFor(item: MediaItem, tooLarge: boolean): MediaAction[] {
+    const ids: MediaActionId[] = [];
+    if (!tooLarge) {
+        if (item.kind === "image" && !item.isSvg && canSaveToPhotos(itemMimeType(item))) {
+            ids.push("save-to-photos");
+        }
+        ids.push("share");
+    }
+    if (item.path !== undefined) ids.push("copy-path");
+    if (webLink(item) !== null) ids.push("copy-link");
+    return ids.map((id) => ({ id, title: TITLES[id] }));
+}
+
 export function createMediaActions(deps: MediaActionDeps): MediaActions {
     /** Items the cache refused as over 50 MiB: they can't be saved or shared from the phone. */
     const tooLarge = new Set<string>();
@@ -94,16 +111,7 @@ export function createMediaActions(deps: MediaActionDeps): MediaActions {
 
     return {
         actionsFor(item) {
-            const ids: MediaActionId[] = [];
-            if (!tooLarge.has(item.key)) {
-                if (item.kind === "image" && !item.isSvg && canSaveToPhotos(itemMimeType(item))) {
-                    ids.push("save-to-photos");
-                }
-                ids.push("share");
-            }
-            if (item.path !== undefined) ids.push("copy-path");
-            if (webLink(item) !== null) ids.push("copy-link");
-            return ids.map((id) => ({ id, title: TITLES[id] }));
+            return mediaActionsFor(item, tooLarge.has(item.key));
         },
 
         async run(id, context, item) {

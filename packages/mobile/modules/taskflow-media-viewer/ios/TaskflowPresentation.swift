@@ -73,11 +73,15 @@ func presentFileShare(
     )
   }
 
-  let activity = UIActivityViewController(activityItems: [url], applicationActivities: nil)
+  let shared = namedShareFile(url, title: title)
+  let activity = UIActivityViewController(activityItems: [shared.url], applicationActivities: nil)
   activity.title = title
   activity.overrideUserInterfaceStyle = source?.traitCollection.userInterfaceStyle
     ?? presenter.traitCollection.userInterfaceStyle
-  activity.completionWithItemsHandler = { _, _, _, _ in promise.resolve(nil) }
+  activity.completionWithItemsHandler = { _, _, _, _ in
+    shared.cleanup()
+    promise.resolve(nil)
+  }
   if presenter.traitCollection.userInterfaceIdiom == .pad {
     activity.popoverPresentationController?.sourceView = origin
     activity.popoverPresentationController?.sourceRect = source?.bounds
@@ -87,4 +91,38 @@ func presentFileShare(
     activity.modalPresentationStyle = .automatic
   }
   presenter.present(activity, animated: true)
+}
+
+/// A file to share under its display name. Borrowed cache files are named after their cache key, so
+/// the file is hard-linked (copied if linking fails) under `title` into a temp directory of its own;
+/// `cleanup` deletes that directory once the share sheet is done. The file's own extension wins over
+/// the title's (a rasterised SVG is a PNG).
+func namedShareFile(_ url: URL, title: String) -> (url: URL, cleanup: () -> Void) {
+  guard url.isFileURL else { return (url, {}) }
+  let name = shareFileName(title: title, fileExtension: url.pathExtension)
+  guard url.lastPathComponent != name else { return (url, {}) }
+  let manager = FileManager.default
+  let directory = manager.temporaryDirectory.appendingPathComponent("taskflow-share-\(UUID().uuidString)")
+  let target = directory.appendingPathComponent(name)
+  do {
+    try manager.createDirectory(at: directory, withIntermediateDirectories: true)
+    do {
+      try manager.linkItem(at: url, to: target)
+    } catch {
+      try manager.copyItem(at: url, to: target)
+    }
+    return (target, { try? manager.removeItem(at: directory) })
+  } catch {
+    try? manager.removeItem(at: directory)
+    return (url, {})
+  }
+}
+
+private func shareFileName(title: String, fileExtension: String) -> String {
+  let base = URL(fileURLWithPath: title).lastPathComponent as NSString
+  var stem = base.deletingPathExtension.components(separatedBy: .controlCharacters).joined(separator: "_")
+  while stem.utf8.count > 100 { stem.removeLast() }
+  if stem.isEmpty || stem == "/" { stem = "Image" }
+  let ext = fileExtension.isEmpty ? base.pathExtension : fileExtension
+  return ext.isEmpty ? stem : "\(stem).\(ext)"
 }

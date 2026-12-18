@@ -37,6 +37,7 @@ function item(dest: string): MediaItem {
 type Call =
     | ["presentFiles", (string | null)[], string[], number, string[], string]
     | ["updateFile", string, number, string | null]
+    | ["updateFile", string, number, string | null, string]
     | ["presentVideo", string, string, string, string]
     | ["dismissFile", string];
 
@@ -45,7 +46,7 @@ interface Original {
     released: number;
 }
 
-function harness(options?: { mounted?: string[] }) {
+function harness(options?: { mounted?: string[]; mint?: Promise<{ url: string }> }) {
     const calls: Call[] = [];
     const presentations = new Map<string, Deferred<undefined>>();
     const originals = new Map<string, Original>();
@@ -57,6 +58,7 @@ function harness(options?: { mounted?: string[] }) {
         whenReady: () => Promise.reject(new Error("unused")),
         mintFresh: async (_sessionId: string, resource: unknown) => {
             mints.push(JSON.stringify(resource));
+            if (options?.mint) return options.mint;
             return { url: "https://backend/media/clip.mp4?token=fresh" };
         },
     } satisfies Pick<MediaUrlCache, "get" | "whenReady" | "mintFresh">;
@@ -80,8 +82,12 @@ function harness(options?: { mounted?: string[] }) {
                 presentations.set(id, presentation);
                 return presentation.promise;
             },
-            updateFile: async (id, index, uri) => {
-                calls.push(["updateFile", id, index, uri]);
+            updateFile: async (id, index, uri, shareUri) => {
+                calls.push(
+                    shareUri === undefined
+                        ? ["updateFile", id, index, uri]
+                        : ["updateFile", id, index, uri, shareUri],
+                );
             },
             presentVideo: (uri, name, sourceId, id) => {
                 calls.push(["presentVideo", uri, name, sourceId, id]);
@@ -126,6 +132,7 @@ function harness(options?: { mounted?: string[] }) {
     };
     return {
         calls,
+        deps,
         session,
         context,
         original,
@@ -216,6 +223,54 @@ describe("MediaViewerSession", () => {
         ]);
     });
 
+    test("an image tapped while a video URL is minting wins: the video never opens", async () => {
+        const mint = deferred<{ url: string }>();
+        const h = harness({ mint: mint.promise });
+        const video = item("/w/clip.mp4");
+        h.session.open(h.context, [video], 0);
+        await tick();
+        h.session.open(h.context, [item("/w/a.png")], 0);
+        mint.resolve({ url: "https://backend/media/clip.mp4?token=late" });
+        await tick();
+        expect(h.calls.filter((call) => call[0] === "presentVideo")).toEqual([]);
+        expect(h.calls.filter((call) => call[0] === "presentFiles")).toHaveLength(1);
+    });
+
+    test("dismiss while a video URL is minting cancels the video", async () => {
+        const mint = deferred<{ url: string }>();
+        const h = harness({ mint: mint.promise });
+        h.session.open(h.context, [item("/w/clip.mp4")], 0);
+        await tick();
+        h.session.dismiss();
+        mint.resolve({ url: "https://backend/media/clip.mp4?token=late" });
+        await tick();
+        expect(h.calls.filter((call) => call[0] === "presentVideo")).toEqual([]);
+    });
+
+    test("closeViewer with the video's items cancels its pending open; other items don't", async () => {
+        const mint = deferred<{ url: string }>();
+        const h = harness({ mint: mint.promise });
+        const items = [item("/w/clip.mp4")];
+        h.session.open(h.context, items, 0);
+        await tick();
+        h.session.close([...items]);
+        h.session.close(items);
+        mint.resolve({ url: "https://backend/media/clip.mp4?token=late" });
+        await tick();
+        expect(h.calls.filter((call) => call[0] === "presentVideo")).toEqual([]);
+    });
+
+    test("closeViewer with other items leaves a pending video to open", async () => {
+        const mint = deferred<{ url: string }>();
+        const h = harness({ mint: mint.promise });
+        h.session.open(h.context, [item("/w/clip.mp4")], 0);
+        await tick();
+        h.session.close([item("/w/clip.mp4")]);
+        mint.resolve({ url: "https://backend/media/clip.mp4?token=late" });
+        await tick();
+        expect(h.calls.filter((call) => call[0] === "presentVideo")).toHaveLength(1);
+    });
+
     test("a tapped audio item is only reported", () => {
         const h = harness();
         const audio = item("/w/song.mp3");
@@ -232,18 +287,52 @@ describe("MediaViewerSession", () => {
         expect(h.updates()).toEqual([]);
     });
 
-    test("an SVG without a mounted source view gets a raster; the original is released", async () => {
+    test("an SVG without a mounted source view gets a raster; Share gets the original", async () => {
         const h = harness();
         const svg = item("/w/d.svg");
         h.session.open(h.context, [svg], 0);
         h.original(svg.key).deferred.resolve({ uri: "file:///c/d.svg", mimeType: null });
         await tick();
         expect(h.rasters.map((raster) => raster.svg)).toEqual(["file:///c/d.svg"]);
-        expect(h.original(svg.key).released).toBe(1);
-        expect(h.updates()).toEqual([["updateFile", h.presentedId(), 0, "file:///c/d.svg.png"]]);
+        expect(h.updates()).toEqual([
+            ["updateFile", h.presentedId(), 0, "file:///c/d.svg.png", "file:///c/d.svg"],
+        ]);
+        // Both files stay until the viewer has closed.
+        expect(h.original(svg.key).released).toBe(0);
+        expect(h.rasters[0]?.released).toBe(0);
         h.settle(h.presentedId());
         await tick();
         expect(h.rasters[0]?.released).toBe(1);
+        expect(h.original(svg.key).released).toBe(1);
+    });
+
+    test("a raster that finishes after the viewer closed releases both files", async () => {
+        const h = harness();
+        const svg = item("/w/d.svg");
+        let finishRaster: () => void = () => {};
+        const rasterGate = new Promise<void>((resolve) => {
+            finishRaster = resolve;
+        });
+        const released = { raster: 0 };
+        h.deps.rasteriseSvg = async (svgUri) => {
+            await rasterGate;
+            return {
+                uri: `${svgUri}.png`,
+                release: () => {
+                    released.raster++;
+                },
+            };
+        };
+        h.session.open(h.context, [svg], 0);
+        h.original(svg.key).deferred.resolve({ uri: "file:///c/d.svg", mimeType: null });
+        await tick();
+        h.settle(h.presentedId());
+        await tick();
+        finishRaster();
+        await tick();
+        expect(h.updates()).toEqual([]);
+        expect(released.raster).toBe(1);
+        expect(h.original(svg.key).released).toBe(1);
     });
 
     test("an SVG whose source view is mounted is redrawn by the viewer from the original", async () => {

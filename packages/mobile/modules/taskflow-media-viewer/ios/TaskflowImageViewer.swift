@@ -19,6 +19,9 @@ final class TaskflowImageViewer: NSObject {
   private var files: [PreparedFile?] = []
   /// Remote originals refused for size: Share offers the link instead of the bytes.
   private var tooLargeLinks: [Int: URL] = [:]
+  /// Local files Share sends in place of the shown one (an SVG's original behind its PNG raster).
+  /// Borrowed from JS: never deleted here.
+  private var shareFiles: [Int: URL] = [:]
   private var placeholders: [UIImage?] = []
   private var loads: [Int: Task<Void, Never>] = [:]
   private var decodes: [Int: Task<Void, Never>] = [:]
@@ -49,6 +52,7 @@ final class TaskflowImageViewer: NSObject {
     viewer.sourceView = { [weak self] index in self?.sourceView(index) }
     viewer.fileForPage = { [weak self] index in self?.file(at: index)?.url }
     viewer.linkForPage = { [weak self] index in self?.tooLargeLinks[index] }
+    viewer.shareFileForPage = { [weak self] index in self?.shareFiles[index] }
     viewer.onRetry = { [weak self] index in self?.load(index, retry: true) }
     viewer.onDismissed = { [weak self] in self?.finish() }
     viewer.onPageChange = { [weak self] index in self?.show(page: index) }
@@ -63,13 +67,15 @@ final class TaskflowImageViewer: NSObject {
   }
 
   /// Delivers a URL that was still resolving when the gallery opened, or nil when it never will.
-  func update(index: Int, url: URL?) {
+  /// `shareUrl`, a local file, is what Share sends for that page instead of the shown file.
+  func update(index: Int, url: URL?, shareUrl: URL?) {
     guard !finished, urls.indices.contains(index), urls[index] == nil else { return }
     guard let url else {
       controller?.setFailed(at: index, retryable: false)
       return
     }
     urls[index] = url
+    if let shareUrl, shareUrl.isFileURL { shareFiles[index] = shareUrl }
     load(index, retry: false)
   }
 
@@ -194,6 +200,7 @@ final class TaskflowImageViewer: NSObject {
     for file in files.compactMap({ $0 }) { file.remove() }
     files.removeAll()
     tooLargeLinks.removeAll()
+    shareFiles.removeAll()
     controller = nil
     DispatchQueue.main.async { [completion] in completion(nil) }
     // After queueing the completion, so a new presentation JS starts on seeing this lands behind it.
@@ -268,8 +275,15 @@ final class TaskflowImageViewer: NSObject {
       let first = CGImageSourceCreateThumbnailAtIndex(source, 0, animationOptions as CFDictionary),
       first.bytesPerRow * first.height * count <= animationByteBudget {
       var frames: [(image: UIImage, delay: Double)] = [(UIImage(cgImage: first), frameDuration(source, 0))]
+      // Frames can differ in size, so the budget is a running total of what was really decoded.
+      var decodedBytes = first.bytesPerRow * first.height
       for index in 1..<count {
         guard let frame = CGImageSourceCreateThumbnailAtIndex(source, index, animationOptions as CFDictionary) else { continue }
+        decodedBytes += frame.bytesPerRow * frame.height
+        if decodedBytes > animationByteBudget {
+          frames = []
+          break
+        }
         frames.append((UIImage(cgImage: frame), frameDuration(source, index)))
       }
       // UIKit plays frames evenly, so each frame repeats once per tick of its delay; the repeats share
@@ -526,6 +540,8 @@ final class TaskflowImageViewerController: UIViewController, UIScrollViewDelegat
   var sourceView: (Int) -> UIView? = { _ in nil }
   var fileForPage: (Int) -> URL? = { _ in nil }
   var linkForPage: (Int) -> URL? = { _ in nil }
+  /// Share's file when it differs from the shown one; Save keeps the shown file (Photos takes no SVG).
+  var shareFileForPage: (Int) -> URL? = { _ in nil }
   var onRetry: (Int) -> Void = { _ in }
   var onPageChange: (Int) -> Void = { _ in }
   var onDismissed: () -> Void = {}
@@ -968,10 +984,17 @@ final class TaskflowImageViewerController: UIViewController, UIScrollViewDelegat
 
   private func share() {
     let page = pages[currentIndex]
-    let item: Any? = fileForPage(currentIndex) ?? (page.isFull ? page.image : nil)
+    let item: Any? = shareFileForPage(currentIndex) ?? fileForPage(currentIndex) ?? (page.isFull ? page.image : nil)
       ?? (page.isTooLarge ? linkForPage(currentIndex) : nil)
-    guard let item else { return }
+    guard var item else { return }
+    var cleanup: () -> Void = {}
+    if let file = item as? URL, file.isFileURL, let title = titles[safe: currentIndex] {
+      let shared = namedShareFile(file, title: title)
+      item = shared.url
+      cleanup = shared.cleanup
+    }
     let sheet = UIActivityViewController(activityItems: [item], applicationActivities: nil)
+    sheet.completionWithItemsHandler = { _, _, _, _ in cleanup() }
     sheet.popoverPresentationController?.sourceItem = shareItem
     present(sheet, animated: true)
   }

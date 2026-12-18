@@ -19,8 +19,17 @@ interface NativeMediaViewerModule {
         sourceIds: string[],
         id: string,
     ): Promise<void>;
-    /** Fills a slot opened with a null URI; null marks it as one that will never load. */
-    updateFile(id: string, index: number, uri: string | null): Promise<void>;
+    /**
+     * Fills a slot opened with a null URI; null marks it as one that will never load. `shareUri`
+     * is a local file Share sends instead of the shown one (an SVG's original behind its raster);
+     * the viewer borrows it and never deletes it.
+     */
+    updateFile(
+        id: string,
+        index: number,
+        uri: string | null,
+        shareUri: string | null,
+    ): Promise<void>;
     /** Quick Look, for PDFs and documents. */
     presentFile(uri: string, name: string, sourceId: string, id: string): Promise<void>;
     presentVideo(uri: string, name: string, sourceId: string, id: string): Promise<void>;
@@ -50,8 +59,14 @@ export const presentFiles: NativeMediaViewerModule["presentFiles"] = (
     id,
 ) => (native ? native.presentFiles(uris, names, selectedIndex, sourceIds, id) : Promise.resolve());
 
-export const updateFile: NativeMediaViewerModule["updateFile"] = (id, index, uri) =>
-    native ? native.updateFile(id, index, uri) : Promise.resolve();
+// Passes every argument (null for no share file) so the native signature never depends on arity.
+export const updateFile = (
+    id: string,
+    index: number,
+    uri: string | null,
+    shareUri?: string,
+): Promise<void> =>
+    native ? native.updateFile(id, index, uri, shareUri ?? null) : Promise.resolve();
 
 export const presentFile: NativeMediaViewerModule["presentFile"] = (uri, name, sourceId, id) =>
     native ? native.presentFile(uri, name, sourceId, id) : Promise.resolve();

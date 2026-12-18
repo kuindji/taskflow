@@ -78,6 +78,11 @@ function isSvgFile(uri: string): boolean {
 export function createMediaViewerSession(deps: MediaViewerDeps): MediaViewerSession {
     const { native } = deps;
     let current: Presentation | null = null;
+    /**
+     * A video still waiting for its URL (or for the previous viewer to close). Any later open,
+     * `dismiss`, or `close` with its items replaces it, and it then never presents.
+     */
+    let pendingVideo: { items: MediaItem[] } | null = null;
 
     /**
      * Makes a presentation current until its promise settles. `hold` keeps a lease until then, or
@@ -115,24 +120,25 @@ export function createMediaViewerSession(deps: MediaViewerDeps): MediaViewerSess
         };
     }
 
-    /** The file the pager shows for an image: the original, or a raster of an SVG. */
+    /**
+     * The files for an image's page: the one the pager shows (the original, or a raster of an SVG)
+     * and, for a raster, the original Share sends. Each lease goes to `hold` as soon as it exists.
+     */
     async function pageFile(
         context: ViewerContext,
         item: MediaItem,
-        isOpen: () => boolean,
-    ): Promise<LeasedFile | null> {
+        hold: (file: LeasedFile) => boolean,
+    ): Promise<{ shown: LeasedFile; share?: LeasedFile } | null> {
         const original = await deps.localOriginalFor({ ...context, item });
+        if (!hold(original)) return null;
         const svg = item.isSvg || original.mimeType === SVG_MIME;
         // The viewer redraws a mounted SVG thumbnail itself; it knows SVG by the extension.
         if (!svg || (isSvgFile(original.uri) && deps.isSourceMounted(viewerSourceId(item)))) {
-            return original;
+            return { shown: original };
         }
-        try {
-            if (!isOpen()) return null;
-            return await deps.rasteriseSvg(original.uri, SVG_RASTER_MAX_PIXEL);
-        } finally {
-            original.release();
-        }
+        const raster = await deps.rasteriseSvg(original.uri, SVG_RASTER_MAX_PIXEL);
+        if (!hold(raster)) return null;
+        return { shown: raster, share: original };
     }
 
     function openPager(
@@ -162,10 +168,12 @@ export function createMediaViewerSession(deps: MediaViewerDeps): MediaViewerSess
         );
         pager.forEach((item, index) => {
             if (call.uris[index] !== null) return;
-            pageFile(context, item, presentation.isOpen).then(
-                (file) => {
-                    if (file === null || !presentation.hold(file)) return;
-                    void native.updateFile(id, index, file.uri).catch(() => undefined);
+            pageFile(context, item, presentation.hold).then(
+                (files) => {
+                    if (files === null) return;
+                    void native
+                        .updateFile(id, index, files.shown.uri, files.share?.uri)
+                        .catch(() => undefined);
                 },
                 () => {
                     if (presentation.isOpen())
@@ -189,13 +197,18 @@ export function createMediaViewerSession(deps: MediaViewerDeps): MediaViewerSess
         item: MediaItem,
         fragment: string,
     ): Promise<void> {
+        const request = { items };
+        pendingVideo = request;
         // The player can't open over the pager: close it first.
         const previous = current;
         if (previous !== null) {
             void native.dismissFile(previous.id).catch(() => undefined);
             await previous.settled;
         }
+        if (pendingVideo !== request) return;
         const url = (await videoUrl(context, item)) + fragment;
+        if (pendingVideo !== request) return;
+        pendingVideo = null;
         const id = `media-viewer-${++nextViewerId}`;
         track(id, items, item.key, native.presentVideo(url, item.name, viewerSourceId(item), id));
     }
@@ -205,6 +218,8 @@ export function createMediaViewerSession(deps: MediaViewerDeps): MediaViewerSess
             // Frozen at opening (the pager's own array): later changes to `items` don't reach it.
             const target = viewerTarget(items, index);
             if (target === null) return null;
+            // Whatever opens now (an audio sheet too) supersedes a video still on its way.
+            pendingVideo = null;
             if (target.kind === "pager") openPager(context, items, target);
             if (target.kind === "video") {
                 openVideo(context, items, target.item, opts?.fragment ?? "").catch(
@@ -215,12 +230,14 @@ export function createMediaViewerSession(deps: MediaViewerDeps): MediaViewerSess
         },
 
         close(items) {
+            if (pendingVideo !== null && pendingVideo.items === items) pendingVideo = null;
             if (current !== null && current.items === items) {
                 void native.dismissFile(current.id).catch(() => undefined);
             }
         },
 
         dismiss() {
+            pendingVideo = null;
             if (current !== null) void native.dismissFile(current.id).catch(() => undefined);
         },
     };

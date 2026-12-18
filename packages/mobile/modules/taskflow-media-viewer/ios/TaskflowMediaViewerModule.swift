@@ -75,9 +75,12 @@ public final class TaskflowMediaViewerModule: Module {
       self.filePreviewActivity.withLock { self.finishedFilePreview == identifier }
     }
 
-    // A nil URL marks the item as one that could not be resolved.
-    AsyncFunction("updateFile") { (identifier: String, index: Int, url: URL?) in
-      if self.imageViewer?.identifier == identifier { self.imageViewer?.update(index: index, url: url) }
+    // A nil URL marks the item as one that could not be resolved. `shareUrl` is a borrowed local
+    // file Share sends instead of the shown one (an SVG's original behind its raster).
+    AsyncFunction("updateFile") { (identifier: String, index: Int, url: URL?, shareUrl: URL?) in
+      if self.imageViewer?.identifier == identifier {
+        self.imageViewer?.update(index: index, url: url, shareUrl: shareUrl)
+      }
     }.runOnQueue(.main)
 
     // Closes the viewer or Quick Look with this identifier; its downloads stop at once.

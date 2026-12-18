@@ -7,7 +7,7 @@ import {
 
 import { MediaFileError } from "../../native/media-file-cache";
 import { viewerSourceId } from "../../lib/viewer-items";
-import { createMediaActions, type MediaActionDeps } from "./media-actions";
+import { createMediaActions, mediaActionsFor, type MediaActionDeps } from "./media-actions";
 
 function item(dest: string): MediaItem {
     const made = mediaItemFromDestination(dest, { kind: "image" });
@@ -122,6 +122,27 @@ describe("media action lists", () => {
         expect(ids(actions.actionsFor(file))).toEqual(["copy-path"]);
         expect(ids(actions.actionsFor(direct))).toEqual(["copy-link"]);
         expect(ids(actions.actionsFor(item("/w/small.png")))).toContain("share");
+    });
+});
+
+describe("mediaActionsFor", () => {
+    test("a too-large item (the thumbnail refused it) gets only its copy actions", () => {
+        expect(ids(mediaActionsFor(item("/w/huge.png"), true))).toEqual(["copy-path"]);
+        expect(ids(mediaActionsFor(item("https://x/huge.png"), true))).toEqual(["copy-link"]);
+        const attachment: MediaItem = {
+            key: "attachment-1",
+            name: "photo.jpg",
+            kind: "image",
+            source: { kind: "resource", resource: { kind: "attachment", attachmentId: "a1" } },
+            isSvg: false,
+        };
+        expect(mediaActionsFor(attachment, true)).toEqual([]);
+    });
+
+    test("an item not known to be too large gets the full list", () => {
+        expect(mediaActionsFor(item("/w/a.png"), false)).toEqual(
+            harness().actions.actionsFor(item("/w/a.png")),
+        );
     });
 });
 
