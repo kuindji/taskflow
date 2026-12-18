@@ -1,6 +1,8 @@
 import { describe, it, expect } from "bun:test";
+import { bundledThemes } from "../../src/themes";
+import { contrastRatio, isLightColor } from "../../src/themes/color-utils";
 import { deriveTheme } from "../../src/themes/derive";
-import type { ThemeSource } from "../../src/types/theme";
+import type { AnsiColors, ThemeSource } from "../../src/types/theme";
 
 const dracula: ThemeSource = {
     version: 1,
@@ -124,5 +126,88 @@ describe("deriveTheme", () => {
     it("preserves the source in resolved theme", () => {
         const resolved = deriveTheme(dracula);
         expect(resolved.source.name).toBe("Dracula");
+    });
+});
+
+describe("bundled BST and Journal themes", () => {
+    const HEX_6 = /^#[0-9a-fA-F]{6}$/;
+
+    function getBundled(id: string) {
+        const record = bundledThemes.find((t) => t.id === id);
+        if (!record) throw new Error(`Missing bundled theme: ${id}`);
+        return record;
+    }
+
+    it("includes baby-sleep, journal-dark, and journal-light with valid hex colours", () => {
+        for (const id of ["baby-sleep", "journal-dark", "journal-light"]) {
+            const { source } = getBundled(id);
+            expect(source.version).toBe(1);
+            expect(source.origin).toBe("bundled");
+            for (const key of [
+                "foreground",
+                "background",
+                "cursor",
+                "cursorText",
+                "selection",
+                "selectionText",
+            ] as const) {
+                expect(HEX_6.test(source.colors[key])).toBe(true);
+            }
+            for (const key of Object.keys(source.colors.ansi) as (keyof AnsiColors)[]) {
+                expect(HEX_6.test(source.colors.ansi[key])).toBe(true);
+            }
+        }
+    });
+
+    it("derives Baby Sleep surfaces, accent, and legible dark ANSI black", () => {
+        const resolved = deriveTheme(getBundled("baby-sleep").source);
+        expect(isLightColor(resolved.css["--background"])).toBe(false);
+        expect(resolved.css["--background"]).toBe("#100d14");
+        expect(resolved.css["--card"]).toBe("#211b27");
+        expect(resolved.css["--accent"]).toBe("#ff9638");
+        expect(resolved.css["--accent-foreground"]).toBe("#211309");
+        expect(resolved.xterm.background).toBe("#211b27");
+        expect(
+            contrastRatio(resolved.xterm.black, resolved.xterm.background),
+        ).toBeGreaterThanOrEqual(3);
+    });
+
+    it("derives Journal Dark surfaces, plum accent, and legible dark ANSI black", () => {
+        const resolved = deriveTheme(getBundled("journal-dark").source);
+        expect(isLightColor(resolved.css["--background"])).toBe(false);
+        expect(resolved.css["--background"]).toBe("#090909");
+        expect(resolved.css["--card"]).toBe("#1c1c1c");
+        expect(resolved.css["--accent"]).toBe("#d97fa3");
+        expect(resolved.css["--accent-foreground"]).toBe("#090909");
+        expect(resolved.xterm.background).toBe("#1c1c1c");
+        expect(
+            contrastRatio(resolved.xterm.black, resolved.xterm.background),
+        ).toBeGreaterThanOrEqual(3);
+    });
+
+    it("derives Journal Light surfaces, light shells, and legible xterm selection", () => {
+        const resolved = deriveTheme(getBundled("journal-light").source);
+        expect(isLightColor(resolved.css["--background"])).toBe(true);
+        expect(isLightColor(resolved.css["--dialog-shell"])).toBe(true);
+        expect(isLightColor(resolved.css["--window-shell-fullscreen"])).toBe(true);
+        expect(resolved.css["--background"]).toBe("#f2ede8");
+        expect(resolved.css["--card"]).toBe("#ffffff");
+        expect(resolved.css["--accent"]).toBe("#873355");
+        expect(resolved.css["--accent-foreground"]).toBe("#fcf4e6");
+        expect(resolved.xterm.background).toBe("#ffffff");
+        expect(resolved.xterm.selectionBackground).toBe("#e1d9d3");
+        for (const color of [
+            resolved.xterm.foreground,
+            resolved.xterm.red,
+            resolved.xterm.green,
+            resolved.xterm.yellow,
+            resolved.xterm.blue,
+            resolved.xterm.magenta,
+            resolved.xterm.cyan,
+        ]) {
+            expect(contrastRatio(color, resolved.xterm.selectionBackground)).toBeGreaterThanOrEqual(
+                4.5,
+            );
+        }
     });
 });

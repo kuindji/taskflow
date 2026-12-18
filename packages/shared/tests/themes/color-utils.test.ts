@@ -2,6 +2,7 @@ import { describe, it, expect } from "bun:test";
 import {
     contrastRatio,
     hexToRgba,
+    isLightColor,
     lighten,
     mixColors,
     parseCssColor,
@@ -108,5 +109,25 @@ describe("parseCssColor", () => {
         expect(parseCssColor("")).toBeNull();
         expect(parseCssColor("#ggg")).toBeNull();
         expect(parseCssColor("rgb(1, 2)")).toBeNull();
+    });
+});
+
+describe("isLightColor", () => {
+    it("identifies light backgrounds", () => {
+        expect(isLightColor("#ffffff")).toBe(true);
+        expect(isLightColor("#f2ede8")).toBe(true);
+        expect(isLightColor("rgb(242, 237, 232)")).toBe(true);
+    });
+
+    it("identifies dark backgrounds", () => {
+        expect(isLightColor("#000000")).toBe(false);
+        expect(isLightColor("#100d14")).toBe(false);
+        expect(isLightColor("#090909")).toBe(false);
+        expect(isLightColor("#1e1e2e")).toBe(false);
+    });
+
+    it("falls back to dark for unreadable values", () => {
+        expect(isLightColor("")).toBe(false);
+        expect(isLightColor("var(--background)")).toBe(false);
     });
 });

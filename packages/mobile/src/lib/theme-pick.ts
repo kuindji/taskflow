@@ -1,12 +1,13 @@
 import { bundledThemes, DEFAULT_THEME_ID, type ThemeRecord } from "@taskflow/shared";
 
 function findTheme(id: string, records: readonly ThemeRecord[]): ThemeRecord | undefined {
-    return bundledThemes.find((t) => t.id === id) ?? records.find((t) => t.id === id);
+    return records.find((t) => t.id === id) ?? bundledThemes.find((t) => t.id === id);
 }
 
 /**
- * Whether a settings change must fetch THEMES_LIST again: the selected id is unknown here, or
- * a newly selected imported id (the desktop can reuse a deleted import's id for a new import).
+ * Whether a settings change must fetch THEMES_LIST again: the selected id is not advertised by
+ * the connected machine yet, or a newly selected non-bundled id (the desktop can reuse a deleted
+ * import's id for a new import).
  */
 export function themeSelectionNeedsFetch(
     previousId: string | undefined,
@@ -14,8 +15,10 @@ export function themeSelectionNeedsFetch(
     records: readonly ThemeRecord[],
 ): boolean {
     if (themeId === undefined) return false;
-    if (needsThemeRefetch(themeId, records)) return true;
-    return themeId !== previousId && !bundledThemes.some((t) => t.id === themeId);
+    if (records.length === 0) return needsThemeRefetch(themeId, records);
+    const hostRecord = records.find((t) => t.id === themeId);
+    if (!hostRecord) return true;
+    return themeId !== previousId && hostRecord.source.origin !== "bundled";
 }
 
 /** The machine's selected theme: bundled, or one of its imported `records`; else the default. */

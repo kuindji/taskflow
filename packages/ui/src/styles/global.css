@@ -61,6 +61,7 @@
 @import "tw-animate-css";
 @plugin "@tailwindcss/typography";
 @source "../../../session-ui/src";
+@custom-variant dark (&:where(:root:not([data-theme="light"]), :root:not([data-theme="light"]) *));
 
 /*
   Tailwind v4 requires namespaced variables in @theme for utility classes to work:
@@ -159,6 +160,12 @@
     --window-shell-fullscreen: #0c0c13;
 }
 
+:root[data-theme="light"] {
+    --window-shell: var(--sidebar-background);
+    --opencode: var(--foreground);
+    --opencode-foreground: var(--background);
+}
+
 html,
 body,
 #root {
@@ -183,7 +190,7 @@ body {
 }
 
 *:hover {
-    scrollbar-color: rgba(255, 255, 255, 0.15) transparent;
+    scrollbar-color: color-mix(in srgb, var(--foreground) 18%, transparent) transparent;
 }
 
 ::-webkit-scrollbar {
@@ -201,31 +208,47 @@ body {
 }
 
 *:hover::-webkit-scrollbar-thumb {
-    background: rgba(255, 255, 255, 0.15);
+    background: color-mix(in srgb, var(--foreground) 18%, transparent);
 }
 
 *:hover::-webkit-scrollbar-thumb:hover {
-    background: rgba(255, 255, 255, 0.25);
+    background: color-mix(in srgb, var(--foreground) 28%, transparent);
 }
 
 /* xterm.js: canvas overlay blocks hover on .xterm-viewport, so target parent.
    Must override scrollbar-color (set to transparent by the * rule above) because
    modern Chromium honours scrollbar-color over ::-webkit-scrollbar pseudo-elements. */
 .xterm:hover .xterm-viewport {
-    scrollbar-color: rgba(255, 255, 255, 0.15) transparent;
+    scrollbar-color: color-mix(in srgb, var(--foreground) 18%, transparent) transparent;
 }
 
 .xterm:hover .xterm-viewport::-webkit-scrollbar-thumb {
-    background: rgba(255, 255, 255, 0.15);
+    background: color-mix(in srgb, var(--foreground) 18%, transparent);
 }
 
 .xterm:hover .xterm-viewport::-webkit-scrollbar-thumb:hover {
-    background: rgba(255, 255, 255, 0.25);
+    background: color-mix(in srgb, var(--foreground) 28%, transparent);
 }
 
 /* Markdown preview — GFM tables, task lists, inline code */
 .markdown-preview {
     min-width: 0;
+    --tw-prose-body: var(--foreground);
+    --tw-prose-headings: var(--foreground);
+    --tw-prose-lead: var(--muted-foreground);
+    --tw-prose-links: var(--accent);
+    --tw-prose-bold: var(--foreground);
+    --tw-prose-counters: var(--muted-foreground);
+    --tw-prose-bullets: var(--muted-foreground);
+    --tw-prose-hr: var(--border);
+    --tw-prose-quotes: var(--muted-foreground);
+    --tw-prose-quote-borders: var(--accent);
+    --tw-prose-captions: var(--muted-foreground);
+    --tw-prose-code: var(--foreground);
+    --tw-prose-pre-code: var(--foreground);
+    --tw-prose-pre-bg: var(--background);
+    --tw-prose-th-borders: var(--border);
+    --tw-prose-td-borders: var(--border);
 }
 
 .markdown-preview p,
@@ -257,7 +280,7 @@ body {
 }
 
 .markdown-preview tr:nth-child(even) {
-    background: rgba(49, 50, 68, 0.3);
+    background: color-mix(in srgb, var(--secondary) 35%, transparent);
 }
 
 .markdown-preview :not(pre) > code {

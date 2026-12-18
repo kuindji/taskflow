@@ -1,13 +1,14 @@
 import { parsePairingLink } from "@taskflow/mobile-core";
-import { DEFAULT_THEME_ID } from "@taskflow/shared";
+import { DEFAULT_THEME_ID, isLightColor } from "@taskflow/shared";
 import {
     createNavigationContainerRef,
     DarkTheme,
+    DefaultTheme,
     NavigationContainer,
     type Theme,
 } from "@react-navigation/native";
 import { lazy, Suspense, useEffect, useMemo, type ReactElement } from "react";
-import { Linking } from "react-native";
+import { Appearance, Linking, StatusBar } from "react-native";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 
 import { AlertProvider } from "./alerts/AlertProvider";
@@ -56,11 +57,18 @@ function Navigation(): ReactElement {
     const theme = useTheme();
     const { resetKey } = useConnection();
     const links = usePairingLinks();
-    const navTheme = useMemo<Theme>(
-        () => ({
-            ...DarkTheme,
+    const isLight = isLightColor(theme.background);
+
+    useEffect(() => {
+        Appearance.setColorScheme(isLight ? "light" : "dark");
+    }, [isLight]);
+
+    const navTheme = useMemo<Theme>(() => {
+        const base = isLight ? DefaultTheme : DarkTheme;
+        return {
+            ...base,
             colors: {
-                ...DarkTheme.colors,
+                ...base.colors,
                 primary: theme.accent,
                 background: theme.background,
                 card: theme.card,
@@ -68,12 +76,12 @@ function Navigation(): ReactElement {
                 border: theme.border,
                 notification: theme.destructive,
             },
-        }),
-        [theme],
-    );
+        };
+    }, [isLight, theme]);
     // Keyed on resetKey: a machine switch, remove or revoke starts with clean routes and sheets.
     return (
         <AlertProvider navigationRef={navigationRef}>
+            <StatusBar barStyle={isLight ? "dark-content" : "light-content"} />
             <NavigationContainer
                 key={resetKey}
                 ref={navigationRef}

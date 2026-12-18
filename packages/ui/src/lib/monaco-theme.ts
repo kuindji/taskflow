@@ -1,5 +1,5 @@
 import * as monaco from "monaco-editor";
-import type { ResolvedTheme } from "@taskflow/shared";
+import { isLightColor, type ResolvedTheme } from "@taskflow/shared";
 
 const THEME_NAME = "taskflow";
 const RGB_RE = /^rgba?\((\d+),\s*(\d+),\s*(\d+)(?:,\s*([0-9.]+))?\)$/i;
@@ -146,8 +146,13 @@ function updateMonacoTheme(resolved: ResolvedTheme): void {
     const constant = xterm.red.replace("#", "");
     const operator = xterm.cyan.replace("#", "");
 
+    const isLight = isLightColor(bg);
+    const selectionAlpha = isLight ? 0.12 : 0.25;
+    const findMatchAlpha = isLight ? 0.12 : 0.3;
+    const findMatchHighlightAlpha = isLight ? 0.08 : 0.15;
+
     monaco.editor.defineTheme(THEME_NAME, {
-        base: "vs-dark",
+        base: isLight ? "vs" : "vs-dark",
         inherit: true,
         rules: [
             { token: "", foreground: fg, background: bg.slice(1) },
@@ -165,7 +170,11 @@ function updateMonacoTheme(resolved: ResolvedTheme): void {
         colors: {
             "editor.background": bg,
             "editor.foreground": toMonacoColor(css["--foreground"], FALLBACKS.foreground),
-            "editor.selectionBackground": toMonacoColor(css["--accent"], FALLBACKS.selection, 0.25),
+            "editor.selectionBackground": toMonacoColor(
+                css["--accent"],
+                FALLBACKS.selection,
+                selectionAlpha,
+            ),
             "editor.lineHighlightBackground": toMonacoColor(css["--card"], FALLBACKS.lineHighlight),
             "editorCursor.foreground": resolved.xterm.cursor,
             "editorWhitespace.foreground": toMonacoColor(
@@ -207,7 +216,11 @@ function updateMonacoTheme(resolved: ResolvedTheme): void {
                 FALLBACKS.comment,
             ),
             "inputOption.activeBorder": toMonacoColor(css["--accent"], FALLBACKS.keyword),
-            "inputOption.activeBackground": toMonacoColor(css["--accent"], FALLBACKS.keyword, 0.3),
+            "inputOption.activeBackground": toMonacoColor(
+                css["--accent"],
+                FALLBACKS.keyword,
+                findMatchAlpha,
+            ),
             "inputOption.activeForeground": toMonacoColor(
                 css["--foreground"],
                 FALLBACKS.foreground,
@@ -215,11 +228,15 @@ function updateMonacoTheme(resolved: ResolvedTheme): void {
             "inputOption.hoverBackground": toMonacoColor(css["--secondary"], "#313244", 0.8),
 
             // Find match highlights
-            "editor.findMatchBackground": toMonacoColor(css["--accent"], FALLBACKS.keyword, 0.3),
+            "editor.findMatchBackground": toMonacoColor(
+                css["--accent"],
+                FALLBACKS.keyword,
+                findMatchAlpha,
+            ),
             "editor.findMatchHighlightBackground": toMonacoColor(
                 css["--accent"],
                 FALLBACKS.keyword,
-                0.15,
+                findMatchHighlightAlpha,
             ),
 
             // Focus outline inside the widget

@@ -1,4 +1,5 @@
 import { useEffect } from "react";
+import { isLightColor } from "@taskflow/shared";
 import { useThemeStore } from "../stores/theme-store";
 import { updateMonacoTheme } from "../lib/monaco-theme";
 
@@ -12,6 +13,10 @@ function useTheme(): void {
         for (const [key, value] of Object.entries(resolved.css) as [string, string][]) {
             root.style.setProperty(key, value);
         }
+
+        const mode = isLightColor(resolved.css["--background"]) ? "light" : "dark";
+        root.dataset.theme = mode;
+        root.style.colorScheme = mode;
 
         // Update Monaco theme
         updateMonacoTheme(resolved);

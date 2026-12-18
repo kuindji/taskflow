@@ -1,29 +1,38 @@
 import { useEffect, useId, useRef, useState } from "react";
+import { isLightColor } from "@taskflow/shared";
+import { useThemeStore } from "@/stores/theme-store";
 
 interface MermaidBlockProps {
     code: string;
 }
 
-let mermaidReady: Promise<typeof import("mermaid").default> | null = null;
+type MermaidTheme = "default" | "dark";
+
+let mermaidModule: Promise<typeof import("mermaid").default> | null = null;
+let initializedTheme: MermaidTheme | null = null;
 
 /**
  * Load mermaid on first use only. The library is large and most pages contain
  * no diagrams, so it must never sit in the main chunk.
  */
-function loadMermaid(): Promise<typeof import("mermaid").default> {
-    mermaidReady ??= import("mermaid").then((module) => {
-        module.default.initialize({
+async function loadMermaid(theme: MermaidTheme): Promise<typeof import("mermaid").default> {
+    mermaidModule ??= import("mermaid").then((module) => module.default);
+    const mermaid = await mermaidModule;
+    if (initializedTheme !== theme) {
+        mermaid.initialize({
             startOnLoad: false,
-            theme: "dark",
+            theme,
             securityLevel: "strict",
         });
-        return module.default;
-    });
-    return mermaidReady;
+        initializedTheme = theme;
+    }
+    return mermaid;
 }
 
 function MermaidBlock({ code }: MermaidBlockProps) {
     const reactId = useId();
+    const isLight = useThemeStore((s) => isLightColor(s.resolved.css["--background"]));
+    const mermaidTheme: MermaidTheme = isLight ? "default" : "dark";
     const [svg, setSvg] = useState<string | null>(null);
     const [error, setError] = useState<string | null>(null);
     const renderIdRef = useRef(0);
@@ -31,9 +40,9 @@ function MermaidBlock({ code }: MermaidBlockProps) {
     useEffect(() => {
         const renderId = ++renderIdRef.current;
         setError(null);
-        void loadMermaid()
+        void loadMermaid(mermaidTheme)
             .then((mermaid) =>
-                mermaid.render(`mermaid-${reactId.replace(/[^a-zA-Z0-9]/g, "")}`, code),
+                mermaid.render(`mermaid-${reactId.replace(/[^a-zA-Z0-9]/g, "")}-${renderId}`, code),
             )
             .then(({ svg: rendered }) => {
                 if (renderId !== renderIdRef.current) return;
@@ -43,7 +52,7 @@ function MermaidBlock({ code }: MermaidBlockProps) {
                 if (renderId !== renderIdRef.current) return;
                 setError(err instanceof Error ? err.message : "Failed to render diagram");
             });
-    }, [code, reactId]);
+    }, [code, mermaidTheme, reactId]);
 
     if (error !== null) {
         return (

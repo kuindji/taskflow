@@ -202,3 +202,100 @@
 .prismjs .token.namespace {
     opacity: 0.8;
 }
+
+/* Light-theme overrides: bind Prism containers and tokens to active theme variables. */
+:root[data-theme="light"] .prismjs {
+    background: var(--background);
+    color: var(--foreground);
+    text-shadow: none;
+    border: 1px solid var(--border);
+}
+
+:root[data-theme="light"] .prismjs ::selection,
+:root[data-theme="light"] .prismjs::selection {
+    background: var(--secondary);
+}
+
+:root[data-theme="light"] .prismjs .token.comment,
+:root[data-theme="light"] .prismjs .token.prolog,
+:root[data-theme="light"] .prismjs .token.cdata,
+:root[data-theme="light"] .prismjs .language-markdown .token.blockquote.punctuation,
+:root[data-theme="light"] .prismjs .language-markdown .token.hr.punctuation {
+    color: var(--muted-foreground);
+}
+
+:root[data-theme="light"] .prismjs .token.doctype,
+:root[data-theme="light"] .prismjs .token.punctuation,
+:root[data-theme="light"] .prismjs .token.entity,
+:root[data-theme="light"] .prismjs .token.attr-value > .token.punctuation.attr-equals,
+:root[data-theme="light"] .prismjs .token.special-attr > .token.attr-value > .token.value.css,
+:root[data-theme="light"] .prismjs .language-css .token.property,
+:root[data-theme="light"] .prismjs .language-json .token.operator,
+:root[data-theme="light"] .prismjs .language-markdown .token.url,
+:root[data-theme="light"] .prismjs .language-markdown .token.url > .token.operator,
+:root[data-theme="light"] .prismjs .language-markdown .token.url-reference.url > .token.string {
+    color: var(--foreground);
+}
+
+:root[data-theme="light"] .prismjs .token.attr-name,
+:root[data-theme="light"] .prismjs .token.class-name,
+:root[data-theme="light"] .prismjs .token.boolean,
+:root[data-theme="light"] .prismjs .token.constant,
+:root[data-theme="light"] .prismjs .token.number,
+:root[data-theme="light"] .prismjs .token.atrule,
+:root[data-theme="light"] .prismjs .language-json .token.null.keyword,
+:root[data-theme="light"] .prismjs .language-markdown .token.bold .token.content {
+    color: var(--warning);
+}
+
+:root[data-theme="light"] .prismjs .token.keyword,
+:root[data-theme="light"] .prismjs .language-css .token.important,
+:root[data-theme="light"] .prismjs .language-css .token.atrule .token.rule,
+:root[data-theme="light"] .prismjs .language-javascript .token.operator,
+:root[data-theme="light"] .prismjs .language-markdown .token.italic .token.content {
+    color: var(--accent);
+}
+
+:root[data-theme="light"] .prismjs .token.property,
+:root[data-theme="light"] .prismjs .token.tag,
+:root[data-theme="light"] .prismjs .token.symbol,
+:root[data-theme="light"] .prismjs .token.deleted,
+:root[data-theme="light"] .prismjs .token.important,
+:root[data-theme="light"] .prismjs .language-css .token.selector,
+:root[data-theme="light"]
+    .prismjs
+    .language-javascript
+    .token.template-string
+    > .token.interpolation
+    > .token.interpolation-punctuation.punctuation,
+:root[data-theme="light"] .prismjs .language-markdown .token.strike .token.content,
+:root[data-theme="light"] .prismjs .language-markdown .token.strike .token.punctuation,
+:root[data-theme="light"] .prismjs .language-markdown .token.list.punctuation,
+:root[data-theme="light"] .prismjs .language-markdown .token.title.important > .token.punctuation {
+    color: var(--destructive);
+}
+
+:root[data-theme="light"] .prismjs .token.selector,
+:root[data-theme="light"] .prismjs .token.string,
+:root[data-theme="light"] .prismjs .token.char,
+:root[data-theme="light"] .prismjs .token.builtin,
+:root[data-theme="light"] .prismjs .token.inserted,
+:root[data-theme="light"] .prismjs .token.regex,
+:root[data-theme="light"] .prismjs .token.attr-value,
+:root[data-theme="light"] .prismjs .token.attr-value > .token.punctuation,
+:root[data-theme="light"] .prismjs .language-css .token.url > .token.string.url,
+:root[data-theme="light"] .prismjs .language-markdown .token.code-snippet {
+    color: var(--success);
+}
+
+:root[data-theme="light"] .prismjs .token.variable,
+:root[data-theme="light"] .prismjs .token.operator,
+:root[data-theme="light"] .prismjs .token.function,
+:root[data-theme="light"] .prismjs .token.url,
+:root[data-theme="light"] .prismjs .language-css .token.function,
+:root[data-theme="light"] .prismjs .language-css .token.url > .token.function,
+:root[data-theme="light"] .prismjs .language-markdown .token.url > .token.content,
+:root[data-theme="light"] .prismjs .language-markdown .token.url > .token.url,
+:root[data-theme="light"] .prismjs .language-markdown .token.url-reference.url {
+    color: var(--info);
+}

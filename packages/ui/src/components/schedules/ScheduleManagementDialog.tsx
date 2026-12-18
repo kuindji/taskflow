@@ -205,10 +205,10 @@ function ScheduleManagementDialog() {
                 {triggerError && (
                     <div
                         role="alert"
-                        className="mx-2 mb-1.5 flex items-start justify-between gap-2 rounded-md border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs text-red-400">
+                        className="border-destructive/30 bg-destructive/10 text-destructive mx-2 mb-1.5 flex items-start justify-between gap-2 rounded-md border px-3 py-2 text-xs">
                         <span>{triggerError}</span>
                         <button
-                            className="shrink-0 hover:text-red-300"
+                            className="hover:text-destructive/80 shrink-0"
                             title="Dismiss"
                             onClick={() => setTriggerError(null)}>
                             <PenIcon name="close" className="h-3.5 w-3.5" />

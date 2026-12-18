@@ -181,7 +181,7 @@ export function AppShell({
                     ? isWindowFullscreen
                         ? "bg-(--window-shell-fullscreen)"
                         : "bg-(--window-shell)"
-                    : "bg-[#2a2a2a]",
+                    : "bg-(--window-shell-fullscreen)",
             )}>
             <div
                 className="flex min-h-0 min-w-0 flex-1 overflow-hidden"

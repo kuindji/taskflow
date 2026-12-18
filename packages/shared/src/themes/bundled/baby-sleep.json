@@ -1,0 +1,52 @@
+{
+    "version": 1,
+    "name": "Baby Sleep",
+    "author": "BearingKind",
+    "origin": "bundled",
+    "colors": {
+        "foreground": "#f2ddc2",
+        "background": "#100d14",
+        "cursor": "#ff9638",
+        "cursorText": "#211309",
+        "selection": "#302837",
+        "selectionText": "#f2ddc2",
+        "ansi": {
+            "black": "#7a6e82",
+            "red": "#c95063",
+            "green": "#5d9b55",
+            "yellow": "#f1a45b",
+            "blue": "#6686e8",
+            "magenta": "#c9a7e8",
+            "cyan": "#6bc5c1",
+            "white": "#d8c5ae",
+            "brightBlack": "#a99aae",
+            "brightRed": "#de6f80",
+            "brightGreen": "#79b870",
+            "brightYellow": "#f6be78",
+            "brightBlue": "#88a3f2",
+            "brightMagenta": "#dcc3f2",
+            "brightCyan": "#8cd9d5",
+            "brightWhite": "#f2ddc2"
+        }
+    },
+    "overrides": {
+        "--card": "#211b27",
+        "--popover": "#292230",
+        "--accent": "#ff9638",
+        "--accent-foreground": "#211309",
+        "--destructive-foreground": "#000000",
+        "--warning": "#d17a2e",
+        "--warning-foreground": "#211309",
+        "--border": "#514657",
+        "--input": "#514657",
+        "--ring": "#ff9638",
+        "--island-base": "rgba(33, 27, 39, 0.5)",
+        "--dialog-shell": "#141017",
+        "--window-shell-fullscreen": "#110e14",
+        "--chart-1": "#ff9638",
+        "--sidebar-accent": "#ff9638",
+        "--sidebar-accent-foreground": "#211309",
+        "--sidebar-border": "#514657",
+        "--sidebar-ring": "#ff9638"
+    }
+}

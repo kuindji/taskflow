@@ -146,4 +146,30 @@ describe("buildMobileTheme", () => {
         expect(theme.destructiveTint).toBe(mixColors(theme.destructive, theme.background, 0.14));
         expect(theme.hairline).toBe(mixColors(theme.border, theme.background, 0.8));
     });
+
+    test("Baby Sleep, Journal Dark, and Journal Light preserve source palettes and ANSI contrast", () => {
+        const babySleep = buildMobileTheme(bundled("baby-sleep"));
+        expect(babySleep.background).toBe("#100d14");
+        expect(babySleep.card).toBe("#211b27");
+        expect(babySleep.accent).toBe("#ff9638");
+        expect(babySleep.accentForeground).toBe("#211309");
+
+        const journalDark = buildMobileTheme(bundled("journal-dark"));
+        expect(journalDark.background).toBe("#090909");
+        expect(journalDark.card).toBe("#1c1c1c");
+        expect(journalDark.accent).toBe("#d97fa3");
+        expect(journalDark.accentForeground).toBe("#090909");
+
+        const journalLight = buildMobileTheme(bundled("journal-light"));
+        expect(journalLight.background).toBe("#f2ede8");
+        expect(journalLight.card).toBe("#ffffff");
+        expect(journalLight.accent).toBe("#873355");
+        expect(journalLight.accentForeground).toBe("#fcf4e6");
+
+        for (const theme of [babySleep, journalDark, journalLight]) {
+            for (const key of Object.keys(theme.ansi) as (keyof AnsiColors)[]) {
+                expect(contrastRatio(theme.ansi[key], theme.card)).toBeGreaterThanOrEqual(3);
+            }
+        }
+    });
 });

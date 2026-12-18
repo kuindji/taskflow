@@ -62,8 +62,8 @@ function ResizeHandle({
                   backgroundImage: `linear-gradient(to bottom,
                       transparent 0%,
                       transparent 23%,
-                      rgba(255, 255, 255, 0.4) 40%,
-                      rgba(255, 255, 255, 0.4) 60%,
+                      color-mix(in srgb, var(--foreground) 40%, transparent) 40%,
+                      color-mix(in srgb, var(--foreground) 40%, transparent) 60%,
                       transparent 77%,
                       transparent 100%)`,
               }
@@ -71,8 +71,8 @@ function ResizeHandle({
                   backgroundImage: `linear-gradient(to right,
                       transparent 0%,
                       transparent 23%,
-                      rgba(255, 255, 255, 0.4) 40%,
-                      rgba(255, 255, 255, 0.4) 60%,
+                      color-mix(in srgb, var(--foreground) 40%, transparent) 40%,
+                      color-mix(in srgb, var(--foreground) 40%, transparent) 60%,
                       transparent 77%,
                       transparent 100%)`,
               };

@@ -62,6 +62,9 @@ describe("ThemeService", () => {
             const ids = themes.map((t) => t.id);
             expect(ids).toContain("catppuccin-mocha");
             expect(ids).toContain("dracula");
+            expect(ids).toContain("baby-sleep");
+            expect(ids).toContain("journal-dark");
+            expect(ids).toContain("journal-light");
         });
 
         it("lists user themes from directory", async () => {

@@ -19,7 +19,9 @@ import type { Components, Options } from "react-markdown";
 import { useFileStore } from "@/stores/file-store";
 import { useSessionStore } from "@/stores/session-store";
 import { useSettingsStore } from "@/stores/settings-store";
+import { useThemeStore } from "@/stores/theme-store";
 import { useUIStore } from "@/stores/ui-store";
+import { cn } from "@/lib/utils";
 import { onEvent } from "@/lib/connection-registry";
 import { fileChangeCovers } from "@/lib/file-change";
 import { markdownUrlTransform, resolveLinkTarget } from "@/lib/markdown/link-target";
@@ -48,6 +50,7 @@ import {
     markdownWidthCss,
     extractOutline,
     dirnameOf,
+    isLightColor,
     joinRelative,
     parseFrontmatter,
 } from "@taskflow/shared";
@@ -132,6 +135,7 @@ function MarkdownPaneImpl({ filePath, tabId, workspaceKey }: MarkdownPaneImplPro
     const markdownWidth = useSettingsStore(
         (s) => s.settings?.editor?.markdownWidth ?? DEFAULT_EDITOR_MARKDOWN_WIDTH,
     );
+    const isLightTheme = useThemeStore((s) => isLightColor(s.resolved.css["--background"]));
     const wikiRoot = useWikiRoot();
     const backendId = useWorkspaceBackend();
     useWorkspaceFileWatch(backendId, filePath);
@@ -604,7 +608,10 @@ function MarkdownPaneImpl({ filePath, tabId, workspaceKey }: MarkdownPaneImplPro
                     </div>
                 )}
                 <div
-                    className="markdown-preview prose prose-invert min-w-0"
+                    className={cn(
+                        "markdown-preview prose min-w-0",
+                        !isLightTheme && "prose-invert",
+                    )}
                     style={{
                         fontSize: editorFontSize,
                         fontFamily: editorFontFamily,

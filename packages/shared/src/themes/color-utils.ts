@@ -116,9 +116,20 @@ function relativeLuminance({ r, g, b }: RGB): number {
     return 0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b);
 }
 
+const LIGHT_LUMINANCE_THRESHOLD = Math.sqrt(0.05 * 1.05) - 0.05;
+
 /** WCAG contrast ratio between two colours (1 to 21). Alpha is ignored. */
 export function contrastRatio(a: string, b: string): number {
     const la = relativeLuminance(requireColor(a));
     const lb = relativeLuminance(requireColor(b));
     return (Math.max(la, lb) + 0.05) / (Math.min(la, lb) + 0.05);
+}
+
+/**
+ * True when a colour is lighter than the WCAG midpoint (dark text has higher contrast than white).
+ * Unreadable CSS values return false so callers default to dark polarity.
+ */
+export function isLightColor(value: string): boolean {
+    const color = parseCssColor(value);
+    return color !== null && relativeLuminance(color) > LIGHT_LUMINANCE_THRESHOLD;
 }

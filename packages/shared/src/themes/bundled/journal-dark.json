@@ -1,0 +1,51 @@
+{
+    "version": 1,
+    "name": "Journal Dark",
+    "author": "BearingKind",
+    "origin": "bundled",
+    "colors": {
+        "foreground": "#f2f1f0",
+        "background": "#090909",
+        "cursor": "#d97fa3",
+        "cursorText": "#090909",
+        "selection": "#303030",
+        "selectionText": "#f2f1f0",
+        "ansi": {
+            "black": "#767676",
+            "red": "#ff8c80",
+            "green": "#7ed090",
+            "yellow": "#f0b64d",
+            "blue": "#7fb3e8",
+            "magenta": "#d97fa3",
+            "cyan": "#7cc7cc",
+            "white": "#dadada",
+            "brightBlack": "#bdbdbd",
+            "brightRed": "#ffa69d",
+            "brightGreen": "#9be0aa",
+            "brightYellow": "#f5c976",
+            "brightBlue": "#9ec6ef",
+            "brightMagenta": "#e5a0bc",
+            "brightCyan": "#9dd8dc",
+            "brightWhite": "#f2f1f0"
+        }
+    },
+    "overrides": {
+        "--card": "#1c1c1c",
+        "--accent": "#d97fa3",
+        "--accent-foreground": "#090909",
+        "--destructive-foreground": "#000000",
+        "--success-foreground": "#000000",
+        "--warning-foreground": "#000000",
+        "--border": "#555555",
+        "--input": "#555555",
+        "--ring": "#d97fa3",
+        "--island-base": "rgba(28, 28, 28, 0.5)",
+        "--dialog-shell": "#111111",
+        "--window-shell-fullscreen": "#0e0e0e",
+        "--chart-1": "#d97fa3",
+        "--sidebar-accent": "#d97fa3",
+        "--sidebar-accent-foreground": "#090909",
+        "--sidebar-border": "#555555",
+        "--sidebar-ring": "#d97fa3"
+    }
+}
