@@ -17,6 +17,7 @@ function createFakeProcess(): EventEmitter &
             killSignals: Array<NodeJS.Signals | number | undefined>;
         };
     emitter.exitCode = null;
+    emitter.signalCode = null;
     emitter.killed = false;
     emitter.killSignals = [];
     emitter.kill = (signal?: NodeJS.Signals | number) => {
@@ -120,6 +121,28 @@ describe("stopBackendProcessGracefully", () => {
 
         expect(fetchCalled).toBe(false);
         expect(proc.killed).toBe(false);
+    });
+
+    test("is a no-op if the process was already killed by a signal", async () => {
+        const proc = createFakeProcess();
+        proc.signalCode = "SIGKILL";
+        let fetchCalled = false;
+        const started = Date.now();
+
+        await stopBackendProcessGracefully({
+            proc,
+            port: 4321,
+            token: "secret-token",
+            timeoutMs: 500,
+            fetchFn: async () => {
+                fetchCalled = true;
+                return new Response(null, { status: 202 });
+            },
+        });
+
+        expect(fetchCalled).toBe(false);
+        expect(proc.killed).toBe(false);
+        expect(Date.now() - started).toBeLessThan(100);
     });
 
     test("createBeforeQuitCoordinator blocks repeated quit events until cleanup finishes", async () => {

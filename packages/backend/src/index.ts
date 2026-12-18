@@ -238,6 +238,8 @@ async function main() {
         let requestShutdown = (): void => {
             process.exit(0);
         };
+        // Simulator teardown runs after the SDK drain; while it does, a quitting app keeps waiting.
+        let simTeardownActive = false;
         const agentTokenVerifier: {
             current?: (
                 token: string,
@@ -727,7 +729,7 @@ async function main() {
             withProjectRemoval: (projectId, work) =>
                 sessionLifecycle.withProjectRemoval(projectId, work),
             requestShutdown: () => requestShutdown(),
-            isShutdownSignaling: () => sessionLifecycle.isShutdownSignaling(),
+            isShutdownSignaling: () => sessionLifecycle.isShutdownSignaling() || simTeardownActive,
             mobileAuth,
             connectedMobileSessionIds: () => server.connectedMobileSessionIds(),
         });
@@ -883,7 +885,12 @@ async function main() {
             schedulerService.shutdown();
             changeTracker.dispose();
             ptyManager.closeAll();
-            await simTabService.closeAll();
+            simTeardownActive = true;
+            try {
+                await simTabService.closeAll();
+            } finally {
+                simTeardownActive = false;
+            }
             await sessionLifecycle.drainSessionOutput();
             await Promise.allSettled([
                 tailscaleShutdown,

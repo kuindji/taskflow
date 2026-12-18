@@ -2,6 +2,8 @@ import { backendHttpOrigin } from "@taskflow/shared";
 
 export interface ShutdownTargetProcess {
     exitCode: number | null;
+    /** Set instead of `exitCode` when a signal ended the process. */
+    signalCode: NodeJS.Signals | null;
     once(event: "exit", listener: () => void): unknown;
     off(event: "exit", listener: () => void): unknown;
     kill(signal?: NodeJS.Signals | number): unknown;
@@ -37,7 +39,8 @@ export async function stopBackendProcessGracefully(opts: GracefulStopBackendOpts
         signalingPollMs = 250,
         fetchFn = fetch,
     } = opts;
-    if (proc.exitCode !== null) return;
+    const hasExited = () => proc.exitCode !== null || proc.signalCode !== null;
+    if (hasExited()) return;
 
     let timer: ReturnType<typeof setTimeout> | undefined;
     let onExit: (() => void) | undefined;
@@ -76,14 +79,14 @@ export async function stopBackendProcessGracefully(opts: GracefulStopBackendOpts
 
     if (
         !exitedCleanly &&
-        proc.exitCode === null &&
+        !hasExited() &&
         shutdownUrl &&
         token &&
         initialRequestResponded &&
         maxSignalingExtensionMs > 0
     ) {
         const extensionDeadline = Date.now() + maxSignalingExtensionMs;
-        while (proc.exitCode === null) {
+        while (!hasExited()) {
             const remainingMs = extensionDeadline - Date.now();
             if (remainingMs <= 0) break;
 
@@ -146,7 +149,7 @@ export async function stopBackendProcessGracefully(opts: GracefulStopBackendOpts
     }
 
     if (onExit) proc.off("exit", onExit);
-    if (!exitedCleanly && proc.exitCode === null) {
+    if (!exitedCleanly && !hasExited()) {
         // On POSIX, proc.kill() defaults to SIGTERM, which a stalled shutdown handler ignores.
         // Force-terminate once the grace period expires; on Windows proc.kill() uses TerminateProcess.
         if (process.platform === "win32") {

@@ -1,5 +1,10 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { MASTER_OWNER_ID, MSG } from "@taskflow/shared";
+import {
+    DEFAULT_CHAT_FONT_FAMILY,
+    DEFAULT_CHAT_FONT_SIZE,
+    MASTER_OWNER_ID,
+    MSG,
+} from "@taskflow/shared";
 import type {
     ActionDefinition,
     FlowDefinition,
@@ -381,6 +386,30 @@ describe("the stores the sidebar reads, across backends", () => {
 
         expect(serverA.received.map((r) => r.type)).toContain(MSG.SETTINGS_UPDATE);
         expect(serverB.received.map((r) => r.type)).not.toContain(MSG.SETTINGS_UPDATE);
+    });
+
+    test("a machine older than the chat font gets the chat defaults", async () => {
+        const older = { general: { confirmBeforeExit: false }, claude: { permissionMode: "plan" } };
+        const [serverA] = await openTwo(
+            (type) => (type === MSG.SETTINGS_GET ? older : {}),
+            () => ({}),
+        );
+        setPrimary("a");
+        await useSettingsStore.getState().fetchSettings("a");
+        expect(useSettingsStore.getState().settings?.chat).toEqual({
+            fontFamily: DEFAULT_CHAT_FONT_FAMILY,
+            fontSize: DEFAULT_CHAT_FONT_SIZE,
+        });
+
+        serverA.broadcast(MSG.SETTINGS_UPDATED, {
+            settings: { ...older, chat: { fontFamily: "Inter", fontSize: 16 } },
+        });
+        await until(() => useSettingsStore.getState().settings?.chat.fontFamily === "Inter");
+        serverA.broadcast(MSG.SETTINGS_UPDATED, { settings: older });
+        await until(
+            () =>
+                useSettingsStore.getState().settings?.chat.fontFamily === DEFAULT_CHAT_FONT_FAMILY,
+        );
     });
 
     test("a settings broadcast replaces only that machine's copy", async () => {

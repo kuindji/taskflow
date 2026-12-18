@@ -5,7 +5,7 @@ import type {
     SettingsUpdatePayload,
     SettingsUpdatedEvent,
 } from "@taskflow/shared";
-import { MSG } from "@taskflow/shared";
+import { DEFAULT_CHAT_FONT_FAMILY, DEFAULT_CHAT_FONT_SIZE, MSG } from "@taskflow/shared";
 import { getPrimary, onEvent, sendRequest } from "@/lib/connection-registry";
 import { registerBackendReset } from "./store-reset";
 import { useUIStore } from "./ui-store";
@@ -33,6 +33,20 @@ function primaryOrThrow(): string {
     return primary;
 }
 
+/** What a machine sends: one older than a section leaves that section out. */
+type ReceivedSettings = Omit<AppSettings, "chat"> & Partial<Pick<AppSettings, "chat">>;
+
+function withSectionDefaults(settings: ReceivedSettings): AppSettings {
+    return {
+        ...settings,
+        chat: {
+            fontFamily: DEFAULT_CHAT_FONT_FAMILY,
+            fontSize: DEFAULT_CHAT_FONT_SIZE,
+            ...settings.chat,
+        },
+    };
+}
+
 function publish(byBackend: Record<string, AppSettings>): void {
     const primary = getPrimary();
     useSettingsStore.setState({
@@ -51,7 +65,9 @@ export const useSettingsStore = create<SettingsStore>((set) => ({
     settings: null,
     dataDirInfo: null,
     async fetchSettings(backendId) {
-        const settings = await sendRequest<AppSettings>(backendId, MSG.SETTINGS_GET);
+        const settings = withSectionDefaults(
+            await sendRequest<ReceivedSettings>(backendId, MSG.SETTINGS_GET),
+        );
         publish({ ...useSettingsStore.getState().byBackend, [backendId]: settings });
         // Layout and window state are this app's, which only primary's settings drive.
         if (backendId !== getPrimary()) return;
@@ -69,7 +85,9 @@ export const useSettingsStore = create<SettingsStore>((set) => ({
     },
     async updateSettings(partial) {
         const primary = primaryOrThrow();
-        const settings = await sendRequest<AppSettings>(primary, MSG.SETTINGS_UPDATE, partial);
+        const settings = withSectionDefaults(
+            await sendRequest<ReceivedSettings>(primary, MSG.SETTINGS_UPDATE, partial),
+        );
         publish({ ...useSettingsStore.getState().byBackend, [primary]: settings });
         if (partial.general && "confirmBeforeExit" in partial.general) {
             window.taskflow?.sendConfirmBeforeExitState(settings.general.confirmBeforeExit);
@@ -104,8 +122,9 @@ registerBackendReset("settings-mirror", (backendId) => {
 // Another client saved: launch payloads read these defaults, so a stale copy
 // would start agents with the old model. Layout stays this window's own.
 const _unsubSettingsUpdated = onEvent(MSG.SETTINGS_UPDATED, (payload, backendId) => {
-    const { settings } = payload as Partial<SettingsUpdatedEvent>;
-    if (!settings) return;
+    const { settings: received } = payload as Partial<SettingsUpdatedEvent>;
+    if (!received) return;
+    const settings = withSectionDefaults(received);
     publish({ ...useSettingsStore.getState().byBackend, [backendId]: settings });
     if (backendId === getPrimary()) {
         window.taskflow?.sendConfirmBeforeExitState(settings.general.confirmBeforeExit);
