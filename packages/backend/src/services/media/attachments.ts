@@ -24,7 +24,6 @@ import {
     readImageSize,
     sniffImageMime,
     type AttachmentUploadCreateResponse,
-    type SdkImageAttachment,
 } from "@taskflow/shared";
 import { KeyedQueue } from "../keyed-queue";
 import {
@@ -35,6 +34,7 @@ import {
 } from "./media-access";
 import { IMAGE_EXTENSIONS, type MediaStore, type Reservation } from "./media-store";
 import type { PayloadSigner } from "./payload-signer";
+import type { SdkPromptImage } from "../sdk/types";
 
 export interface AttachmentStoreDeps {
     signer: PayloadSigner;
@@ -56,9 +56,6 @@ export interface AttachmentStoreDeps {
     freeDiskBytes?(dir: string): Promise<number>;
 }
 
-/** `file` is the absolute path of the attachment's bytes in `att/`. */
-export type ClaimedAttachment = SdkImageAttachment & { file: string };
-
 type ReceiveStatus = 204 | 400 | 404 | 409 | 413 | 507;
 
 export interface AttachmentStore {
@@ -74,7 +71,8 @@ export interface AttachmentStore {
         body: ReadableStream<Uint8Array> | null,
         contentLength: number | null,
     ): Promise<ReceiveStatus>;
-    claim(sessionId: string, pendingIds: string[]): Promise<ClaimedAttachment[]>;
+    /** Each claimed image's `file` is the absolute path of its bytes in `att/`. */
+    claim(sessionId: string, pendingIds: string[]): Promise<SdkPromptImage[]>;
     discard(sessionId: string, pendingIds: string[]): Promise<void>;
     lookup(
         sessionId: string,
@@ -459,7 +457,7 @@ export function createAttachmentStore(deps: AttachmentStoreDeps): AttachmentStor
     };
 
     /** Idempotent promotion of one pending upload; the caller holds its lock and the session queue. */
-    const promote = async (sessionId: string, id: string): Promise<ClaimedAttachment> => {
+    const promote = async (sessionId: string, id: string): Promise<SdkPromptImage> => {
         const attId = `att-${id.slice("pending-".length)}`;
         const requireLive = () => {
             if (deps.liveGeneration(sessionId) === null) {
@@ -684,7 +682,7 @@ export function createAttachmentStore(deps: AttachmentStoreDeps): AttachmentStor
                 if (deps.liveGeneration(sessionId) === null) {
                     throw new Error("Session is not running");
                 }
-                const claimed: ClaimedAttachment[] = [];
+                const claimed: SdkPromptImage[] = [];
                 for (const id of pendingIds) {
                     claimed.push(await locks.run(id, () => promote(sessionId, id)));
                 }

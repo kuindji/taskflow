@@ -77,8 +77,10 @@ import type {
     SdkDriverHandle,
     SdkDriverStartContext,
     SdkMediaSink,
+    SdkPromptImage,
     SdkSessionDriver,
 } from "./types";
+import { promptImageAttachment } from "./types";
 import {
     parseAcpElicitationForm,
     type AcpElicitationResponse,
@@ -303,6 +305,44 @@ interface TrackedTextMessage {
     createdAt: string;
     text: string;
     streaming: boolean;
+}
+
+/** A prompt waiting for its turn; `images` stay files until the prompt is dispatched. */
+interface PendingPrompt {
+    text: string;
+    images: SdkPromptImage[];
+}
+
+/** ACP `ImageContent` block sent in `session/prompt`. */
+interface AcpPromptImageBlock {
+    type: "image";
+    mimeType: string;
+    data: string;
+}
+
+type AcpPromptBlock = { type: "text"; text: string } | AcpPromptImageBlock;
+
+/** The `session/prompt` `prompt` array: the text block (omitted when empty), then the images. */
+function buildPromptContent(
+    promptText: string,
+    imageBlocks: readonly AcpPromptImageBlock[],
+): AcpPromptBlock[] {
+    return [
+        ...(promptText.length > 0 ? [{ type: "text" as const, text: promptText }] : []),
+        ...imageBlocks,
+    ];
+}
+
+async function readPromptImageBlocks(
+    images: readonly SdkPromptImage[],
+): Promise<AcpPromptImageBlock[]> {
+    return Promise.all(
+        images.map(async (image) => ({
+            type: "image" as const,
+            mimeType: image.mimeType,
+            data: (await readFile(image.file)).toString("base64"),
+        })),
+    );
 }
 
 interface ActiveTurnState {
@@ -1904,7 +1944,7 @@ export class AcpDriver implements SdkSessionDriver {
             };
         };
         let dispatchingTurn = false;
-        const pendingPrompts: string[] = [];
+        const pendingPrompts: PendingPrompt[] = [];
         const pendingRequests = new Map<string, PendingRequestEntry>();
         const cancelledRpcRequestKeys = new Set<string>();
         type PublishedPlanEntry =
@@ -4890,7 +4930,7 @@ export class AcpDriver implements SdkSessionDriver {
             emitEvent({ type: "session.usage", usage: { ...sessionUsage } });
         }
 
-        const startTurnExecution = (text: string): Promise<void> => {
+        const startTurnExecution = ({ text, images }: PendingPrompt): Promise<void> => {
             const turnId = `turn-${randomUUID()}`;
             const startedAt = new Date().toISOString();
 
@@ -4948,6 +4988,9 @@ export class AcpDriver implements SdkSessionDriver {
                     createdAt: startedAt,
                     kind: "user_message",
                     text,
+                    ...(images.length > 0
+                        ? { attachments: images.map(promptImageAttachment) }
+                        : {}),
                 },
             });
 
@@ -5001,12 +5044,13 @@ export class AcpDriver implements SdkSessionDriver {
             };
 
             const needsKimiCommandsWait = shouldAwaitKimiCommands();
+            const hasImages = images.length > 0;
             let initialDispatch: {
                 promptText: string;
                 injectedContextThisTurn: boolean;
                 promptRpc: Promise<unknown>;
             } | null = null;
-            if (!needsKimiCommandsWait) {
+            if (!needsKimiCommandsWait && !hasImages) {
                 const { promptText, injectedContextThisTurn } = buildPromptDispatch();
                 // Initiate `session/prompt` immediately (FIFO ordered on rpc's write queue),
                 // and settle the turn asynchronously so `sendPrompt()` acknowledges dispatch
@@ -5014,7 +5058,7 @@ export class AcpDriver implements SdkSessionDriver {
                 turnState.promptDispatched = true;
                 const promptRpc = rpc.request("session/prompt", {
                     sessionId: acpSessionId,
-                    prompt: [{ type: "text", text: promptText }],
+                    prompt: buildPromptContent(promptText, []),
                 });
                 initialDispatch = { promptText, injectedContextThisTurn, promptRpc };
             }
@@ -5028,33 +5072,47 @@ export class AcpDriver implements SdkSessionDriver {
                         injectedContextThisTurn = initialDispatch.injectedContextThisTurn;
                         promptRpc = initialDispatch.promptRpc;
                     } else {
-                        // Kimi 0.29.2 discovers skills asynchronously after `session/new` and
-                        // publishes them via `available_commands_update`. Wait briefly (bounded)
-                        // before dispatching a potential launch skill invocation.
-                        let waitTimer: ReturnType<typeof setTimeout> | undefined;
-                        try {
-                            await Promise.race([
-                                availableCommandsReadyPromise,
-                                new Promise<void>((resolve) => {
-                                    waitTimer = setTimeout(resolve, this.kimiCommandsWaitTimeoutMs);
-                                }),
-                            ]);
-                        } finally {
-                            clearTimeout(waitTimer);
+                        // Settles the turn when it was interrupted or the session is closing
+                        // before `session/prompt` went out.
+                        const stoppedBeforeDispatch = (): boolean => {
+                            if (turnState.settled) return true;
+                            if (turnState.cancelRequested || closing || closed || forceStopping) {
+                                finalizeActiveTurn("interrupted", {
+                                    terminal: closing || closed || forceStopping,
+                                });
+                                return true;
+                            }
+                            return false;
+                        };
+                        if (needsKimiCommandsWait) {
+                            // Kimi 0.29.2 discovers skills asynchronously after `session/new` and
+                            // publishes them via `available_commands_update`. Wait briefly (bounded)
+                            // before dispatching a potential launch skill invocation.
+                            let waitTimer: ReturnType<typeof setTimeout> | undefined;
+                            try {
+                                await Promise.race([
+                                    availableCommandsReadyPromise,
+                                    new Promise<void>((resolve) => {
+                                        waitTimer = setTimeout(
+                                            resolve,
+                                            this.kimiCommandsWaitTimeoutMs,
+                                        );
+                                    }),
+                                ]);
+                            } finally {
+                                clearTimeout(waitTimer);
+                            }
+                            if (stoppedBeforeDispatch()) return;
                         }
-                        if (turnState.settled) return;
-                        if (turnState.cancelRequested || closing || closed || forceStopping) {
-                            finalizeActiveTurn("interrupted", {
-                                terminal: closing || closed || forceStopping,
-                            });
-                            return;
-                        }
+                        // Image bytes are read only now, at dispatch.
+                        const imageBlocks = await readPromptImageBlocks(images);
+                        if (stoppedBeforeDispatch()) return;
                         const dispatched = buildPromptDispatch();
                         injectedContextThisTurn = dispatched.injectedContextThisTurn;
                         turnState.promptDispatched = true;
                         promptRpc = rpc.request("session/prompt", {
                             sessionId: acpSessionId,
-                            prompt: [{ type: "text", text: dispatched.promptText }],
+                            prompt: buildPromptContent(dispatched.promptText, imageBlocks),
                         });
                     }
 
@@ -5146,10 +5204,10 @@ export class AcpDriver implements SdkSessionDriver {
         const drainPendingPrompts = (): void => {
             if (dispatchingTurn || activeTurn !== null) return;
             if (pendingPrompts.length === 0 || closed || closing || forceStopping) return;
-            const nextText = pendingPrompts.shift();
-            if (nextText === undefined) return;
+            const nextPrompt = pendingPrompts.shift();
+            if (nextPrompt === undefined) return;
             dispatchingTurn = true;
-            void startTurnExecution(nextText).finally(() => {
+            void startTurnExecution(nextPrompt).finally(() => {
                 dispatchingTurn = false;
                 if (
                     activeTurn === null &&
@@ -5167,10 +5225,14 @@ export class AcpDriver implements SdkSessionDriver {
 
         const handle: SdkDriverHandle = {
             managesProcessTree: true,
+            imageInput: capabilities.promptCapabilities.image,
 
-            sendPrompt: async (text: string): Promise<void> => {
+            sendPrompt: async (text: string, images: SdkPromptImage[] = []): Promise<void> => {
                 if (closed || closing || forceStopping) {
                     throw new Error(`ACP (${this.agentType}) SDK session is closed`);
+                }
+                if (images.length > 0 && !capabilities.promptCapabilities.image) {
+                    throw new Error("This agent can't take images");
                 }
                 if (this.agentType === "opencode") {
                     const trimmed = text.trim();
@@ -5192,7 +5254,7 @@ export class AcpDriver implements SdkSessionDriver {
                         }
                     }
                 }
-                pendingPrompts.push(text);
+                pendingPrompts.push({ text, images });
                 drainPendingPrompts();
             },
 

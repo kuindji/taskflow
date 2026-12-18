@@ -39,6 +39,7 @@ import { MAX_DELTA_CHUNK_BYTES, splitUtf8Chunks, TextDeltaCoalescer } from "./de
 import { parseStructuredSearchOutputText } from "./acp-protocol";
 import type {
     SdkDriverHandle,
+    SdkPromptImage,
     SdkSessionDriver,
     SdkTranscriptLoader,
     SdkTranscriptSource,
@@ -145,6 +146,8 @@ export interface SdkSessionManagerDeps {
     stopTimeoutMs?: number;
     managedStopTimeoutMs?: number;
     drivers?: Iterable<SdkSessionDriver>;
+    /** Claims pending image uploads for a prompt (the attachment store's `claim`). */
+    claimAttachments?: (sessionId: string, ids: string[]) => Promise<SdkPromptImage[]>;
 }
 
 interface PersistedSdkRecord {
@@ -2149,7 +2152,7 @@ export class SdkSessionManager {
 
             return {
                 kind: "snapshot",
-                snapshot: this.buildSnapshot(session, session),
+                snapshot: this.buildSnapshot(session, session, session.handle.imageInput === true),
             };
         } catch (error) {
             session.subscribers.delete(clientId);
@@ -2170,6 +2173,7 @@ export class SdkSessionManager {
     private buildSnapshot(
         session: SdkSessionState,
         cursor: { generation: string; lastSequence: number },
+        imageInput = false,
     ): SdkSessionSnapshot {
         // Cap pendingRequests and turns metadata so the full serialized snapshot
         // always stays strictly within SDK_MAX_SNAPSHOT_BYTES (1 MiB).
@@ -2227,6 +2231,7 @@ export class SdkSessionManager {
             ...(session.usage ? { usage: { ...session.usage } } : {}),
             ...(budgetedConfig ? { config: budgetedConfig } : {}),
             ...(session.error ? { error: truncateUtf8(session.error, 4096).value } : {}),
+            ...(imageInput ? { imageInput: true } : {}),
         };
 
         const baseBytes = jsonByteLength(baseSnapshot);
@@ -2486,11 +2491,24 @@ export class SdkSessionManager {
         sessionId: string,
         text: string,
         callerCtx?: ClientContext,
-        opts?: { skipAsyncEligibilityCheck?: boolean },
+        opts?: { skipAsyncEligibilityCheck?: boolean; attachments?: string[] },
     ): Promise<void> {
+        const attachmentIds = opts?.attachments ?? [];
+        if (text.trim().length === 0 && attachmentIds.length === 0) {
+            throw new Error("Prompt is empty");
+        }
         const session = this.requireMutableSession(sessionId);
+        if (attachmentIds.length > 0 && session.handle.imageInput !== true) {
+            throw new Error("This agent can't take images");
+        }
         if (callerCtx?.principal === "mobile" && !opts?.skipAsyncEligibilityCheck) {
             await this.assertMobileReadEligible(sessionId, callerCtx);
+        }
+        let images: SdkPromptImage[] | undefined;
+        if (attachmentIds.length > 0) {
+            const claim = this.deps.claimAttachments;
+            if (!claim) throw new Error("Image attachments are not available");
+            images = await claim(sessionId, attachmentIds);
         }
         // Synchronous critical section right before invoking the driver.
         const current = this.requireMutableSession(sessionId);
@@ -2498,7 +2516,7 @@ export class SdkSessionManager {
             throw new Error(`SDK session restarted: ${sessionId}`);
         }
         this.assertAndBindMobileMutationSync(sessionId, callerCtx);
-        await session.handle.sendPrompt(text);
+        await session.handle.sendPrompt(text, images);
     }
 
     /**
@@ -2516,6 +2534,7 @@ export class SdkSessionManager {
                 : undefined;
         try {
             const session = this.requireMutableSession(sessionId);
+            if (session.handle.imageInput !== true) return null;
             await this.assertMobileReadEligible(sessionId, callerCtx);
             if (this.requireMutableSession(sessionId) !== session) return null;
             this.assertMobileMutationSync(sessionId, callerCtx);

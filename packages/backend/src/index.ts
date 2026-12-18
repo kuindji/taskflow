@@ -24,7 +24,7 @@ import { createMediaStore } from "./services/media/media-store";
 import { createToolImageSink, toolOutputImageLookup } from "./services/media/tool-images";
 import { createMediaAccess, mediaSessionHooks } from "./services/media/media-access";
 import { createPayloadSigner } from "./services/media/payload-signer";
-import { createAttachmentStore } from "./services/media/attachments";
+import { createAttachmentStore, type AttachmentStore } from "./services/media/attachments";
 import { PtyManager } from "./services/pty-manager";
 import { GitService } from "./services/git-service";
 import { FileWatcher } from "./services/file-watcher";
@@ -349,6 +349,8 @@ async function main() {
             mediaSinkFor: (sessionId) => createToolImageSink(mediaStore, sessionId),
         });
         mobileRefs.sessionLifecycle = sessionLifecycle;
+        // The attachment store needs the manager (uploadTarget), so it is built after it.
+        const attachmentsRef: { current?: AttachmentStore } = {};
         const sdkSessionManager = new SdkSessionManager({
             taskStore: store,
             trayStateTracker,
@@ -369,6 +371,11 @@ async function main() {
                 new AcpDriver("kimi"),
                 new AcpDriver("antigravity"),
             ],
+            claimAttachments: (sessionId, ids) => {
+                const store = attachmentsRef.current;
+                if (!store) return Promise.reject(new Error("Attachments are not ready"));
+                return store.claim(sessionId, ids);
+            },
         });
         mobileRefs.sdkSessionManager = sdkSessionManager;
         sessionLifecycle.setSdkSessionManager(sdkSessionManager);
@@ -411,6 +418,7 @@ async function main() {
         });
         // Pending uploads are rebuilt from disk before the server serves anything.
         await attachments.init();
+        attachmentsRef.current = attachments;
         const attachmentSweep = setInterval(() => {
             void attachments.sweep().catch((error: unknown) => {
                 console.error("Attachment sweep failed:", error);

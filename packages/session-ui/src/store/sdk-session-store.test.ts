@@ -944,3 +944,46 @@ describe("read-only transcripts", () => {
         expect(session?.error).toContain("not found");
     });
 });
+
+describe("prompt images", () => {
+    test("sendPrompt forwards attachment ids only when there are some", async () => {
+        const fake = createFakeTransport(() => ({ success: true }));
+        const store = useSdkSessionStore.getState();
+        await store.sendPrompt(fake.transport, "sess-1", "", ["pending-a", "pending-b"]);
+        await store.sendPrompt(fake.transport, "sess-1", "plain", []);
+        await store.sendPrompt(fake.transport, "sess-1", "plain");
+        expect(fake.requests).toEqual([
+            {
+                type: MSG.SDK_SESSION_PROMPT,
+                payload: { sessionId: "sess-1", text: "", attachments: ["pending-a", "pending-b"] },
+            },
+            { type: MSG.SDK_SESSION_PROMPT, payload: { sessionId: "sess-1", text: "plain" } },
+            { type: MSG.SDK_SESSION_PROMPT, payload: { sessionId: "sess-1", text: "plain" } },
+        ]);
+    });
+
+    test("the snapshot's imageInput reaches the session meta", async () => {
+        for (const [sessionId, imageInput] of [
+            ["sess-img", true],
+            ["sess-noimg", undefined],
+        ] as const) {
+            const fake = createFakeTransport((type) => {
+                if (type === MSG.SDK_SESSION_TRANSCRIPT) {
+                    return {
+                        snapshot: makeSnapshot({
+                            sessionId,
+                            generation: SDK_TRANSCRIPT_GENERATION,
+                            lastSequence: 0,
+                            ...(imageInput ? { imageInput } : {}),
+                        }),
+                    };
+                }
+                throw new Error(`unexpected ${type}`);
+            });
+            await useSdkSessionStore.getState().loadTranscript("b1", sessionId, fake.transport);
+            const session =
+                useSdkSessionStore.getState().sessions[makeSdkSessionKey("b1", sessionId)];
+            expect(session?.snapshotMeta.imageInput).toBe(imageInput);
+        }
+    });
+});

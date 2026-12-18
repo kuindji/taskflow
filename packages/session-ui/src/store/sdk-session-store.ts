@@ -94,7 +94,13 @@ export interface SdkSessionStoreState {
         options?: SdkSubscribeOptions,
     ) => Promise<void>;
     loadOlderHistory: (key: string, transport: SdkTransport, sessionId: string) => Promise<void>;
-    sendPrompt: (transport: SdkTransport, sessionId: string, text: string) => Promise<void>;
+    /** `attachments`: pending upload ids, sent only when non-empty. */
+    sendPrompt: (
+        transport: SdkTransport,
+        sessionId: string,
+        text: string,
+        attachments?: string[],
+    ) => Promise<void>;
     interrupt: (transport: SdkTransport, sessionId: string, force?: boolean) => Promise<void>;
     respondRequest: (
         transport: SdkTransport,
@@ -198,6 +204,7 @@ function buildSnapshotMeta(snapshot: SdkSessionSnapshot, agentType?: SdkAgentTyp
         config,
         usage: snapshot.usage,
         error: derivedError,
+        ...(snapshot.imageInput ? { imageInput: true } : {}),
     };
 }
 
@@ -1297,8 +1304,12 @@ export const useSdkSessionStore = create<SdkSessionStoreState>((set, get) => {
             }
         },
 
-        async sendPrompt(transport, sessionId, text) {
-            const payload: SdkSessionPromptPayload = { sessionId, text };
+        async sendPrompt(transport, sessionId, text, attachments) {
+            const payload: SdkSessionPromptPayload = {
+                sessionId,
+                text,
+                ...(attachments && attachments.length > 0 ? { attachments } : {}),
+            };
             await transport.sendRequest(MSG.SDK_SESSION_PROMPT, payload);
         },
 

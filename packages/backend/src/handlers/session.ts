@@ -1,4 +1,4 @@
-import { isSessionMode, MSG } from "@taskflow/shared";
+import { isSessionMode, MEDIA_LIMITS, MSG } from "@taskflow/shared";
 import type {
     AttachmentUploadCreatePayload,
     MediaUrlCreatePayload,
@@ -344,11 +344,21 @@ export function registerSessionHandlers(deps: SessionHandlerDeps): void {
     });
 
     router.register(MSG.SDK_SESSION_PROMPT, async (payload, ctx) => {
-        const { sessionId, text } = payload as SdkSessionPromptPayload;
+        const { sessionId, text, attachments } = payload as SdkSessionPromptPayload;
         if (typeof text !== "string") {
             throw new Error('Field "text" must be a string');
         }
-        await requireSdkManager().sendPrompt(sessionId, text, ctx);
+        if (
+            attachments !== undefined &&
+            (!Array.isArray(attachments) ||
+                attachments.length > MEDIA_LIMITS.maxAttachments ||
+                !attachments.every((id) => typeof id === "string" && id.length > 0))
+        ) {
+            throw new Error(
+                `Field "attachments" must be at most ${MEDIA_LIMITS.maxAttachments} non-empty strings`,
+            );
+        }
+        await requireSdkManager().sendPrompt(sessionId, text, ctx, { attachments });
         return { success: true };
     });
 

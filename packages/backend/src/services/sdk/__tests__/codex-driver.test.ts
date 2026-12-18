@@ -25,7 +25,7 @@ import {
     type JsonRpcServerRequestResponder,
     type JsonRpcStdioClientOptions,
 } from "../jsonrpc-stdio";
-import type { SdkDriverCallbacks, SdkDriverStartContext } from "../types";
+import type { SdkDriverCallbacks, SdkDriverStartContext, SdkPromptImage } from "../types";
 import codexSchemasFixture from "./fixtures/codex-schemas.json";
 import { createMediaStore, type MediaStore } from "../../media/media-store";
 import {
@@ -4038,5 +4038,242 @@ describe("CodexAppServerDriver generated images", () => {
         expect("generatedImages" in upserts[1]).toBe(false);
         expect(upserts[2]).toMatchObject({ generatedImages: [{ path: "/tmp/a.png" }] });
         await t.handle.close();
+    });
+});
+
+describe("CodexAppServerDriver prompt images", () => {
+    const IMAGE: SdkPromptImage = {
+        id: "att-1",
+        name: "shot.png",
+        mimeType: "image/png",
+        sizeBytes: 1234,
+        width: 10,
+        height: 20,
+        file: "/store/sess-1/att-1.png",
+    };
+    const ATTACHMENT = {
+        id: "att-1",
+        name: "shot.png",
+        mimeType: "image/png",
+        sizeBytes: 1234,
+        width: 10,
+        height: 20,
+    };
+
+    async function start(
+        turnStart: (params: unknown) => unknown = () => ({
+            turn: { id: "turn-pi-1", status: "inProgress", items: [] },
+        }),
+    ): Promise<{
+        cb: ReturnType<typeof makeCallbacks>;
+        handle: Awaited<ReturnType<CodexAppServerDriver["start"]>>;
+        h: FakeRpcHarness;
+    }> {
+        const rpcFactory = createFakeRpcFactory((method, params) => {
+            if (method === "initialize") return {};
+            if (method === "thread/start") return { thread: { id: "thr-pi" } };
+            if (method === "turn/start") return turnStart(params);
+            return {};
+        });
+        const driver = new CodexAppServerDriver({
+            createRpcClient: rpcFactory.createRpcClient,
+            resolveExecutable: () => "/usr/local/bin/codex",
+            buildPath: () => "/usr/local/bin",
+        });
+        const cb = makeCallbacks();
+        const handle = await driver.start(makeStartCtx(), cb.callbacks);
+        return { cb, handle, h: rpcFactory.getHarness() };
+    }
+
+    function userItems(events: SdkStreamEvent[]): SdkTurnItem[] {
+        const items: SdkTurnItem[] = [];
+        for (const event of events) {
+            if (event.type === "item.upsert" && event.item.kind === "user_message") {
+                items.push(event.item);
+            }
+        }
+        return items;
+    }
+
+    function turnStartInputs(h: FakeRpcHarness): unknown[] {
+        return h.requests
+            .filter((r) => r.method === "turn/start")
+            .map((r) => (r.params as { input?: unknown }).input);
+    }
+
+    test("handle declares image input", async () => {
+        const { handle } = await start();
+        expect(handle.imageInput).toBe(true);
+        await handle.close();
+    });
+
+    test("one prompt with one image sends a localImage entry and yields one user item with attachments", async () => {
+        const { cb, handle, h } = await start();
+        await handle.sendPrompt("Look at this", [IMAGE]);
+        const turnStart = h.requests.find((r) => r.method === "turn/start");
+        assertValidSchema(
+            turnStart?.params,
+            codexSchemasFixture.schemas["turn/start"],
+            "turn/start with image",
+        );
+        expect(turnStartInputs(h)).toEqual([
+            [
+                { type: "text", text: "Look at this" },
+                { type: "localImage", path: "/store/sess-1/att-1.png" },
+            ],
+        ]);
+
+        // The native echo replaces the fallback item and keeps the attachments.
+        h.emitNotification("item/started", {
+            threadId: "thr-pi",
+            turnId: "turn-pi-1",
+            item: {
+                type: "userMessage",
+                id: "native-user-pi",
+                content: [
+                    { type: "text", text: "Look at this", text_elements: [] },
+                    { type: "localImage", path: "/store/sess-1/att-1.png" },
+                ],
+            },
+        });
+
+        const items = userItems(cb.events);
+        expect(new Set(items.map((i) => i.id)).size).toBe(1);
+        for (const item of items) {
+            expect(item).toMatchObject({ text: "Look at this", attachments: [ATTACHMENT] });
+            expect(JSON.stringify(item)).not.toContain("/store/sess-1");
+        }
+        await handle.close();
+    });
+
+    test("an image-only prompt sends no text entry", async () => {
+        const { cb, handle, h } = await start();
+        await handle.sendPrompt("", [IMAGE]);
+        expect(turnStartInputs(h)).toEqual([
+            [{ type: "localImage", path: "/store/sess-1/att-1.png" }],
+        ]);
+        const items = userItems(cb.events);
+        expect(items.length).toBe(1);
+        expect(items[0]).toMatchObject({ text: "", attachments: [ATTACHMENT] });
+        await handle.close();
+    });
+
+    test("a userMessage notification before the turn/start reply yields one user item with attachments", async () => {
+        let resolveTurnStart!: (value: unknown) => void;
+        const { cb, handle, h } = await start(
+            () =>
+                new Promise((resolve) => {
+                    resolveTurnStart = resolve;
+                }),
+        );
+        const sending = handle.sendPrompt("Early echo", [IMAGE]);
+        await Bun.sleep(5);
+        h.emitNotification("turn/started", {
+            threadId: "thr-pi",
+            turn: { id: "turn-pi-1", status: "inProgress", items: [] },
+        });
+        h.emitNotification("item/started", {
+            threadId: "thr-pi",
+            turnId: "turn-pi-1",
+            item: {
+                type: "userMessage",
+                id: "native-early",
+                content: [
+                    { type: "text", text: "Early echo", text_elements: [] },
+                    { type: "localImage", path: "/store/sess-1/att-1.png" },
+                ],
+            },
+        });
+        resolveTurnStart({ turn: { id: "turn-pi-1", status: "inProgress", items: [] } });
+        await sending;
+        h.emitNotification("item/completed", {
+            threadId: "thr-pi",
+            turnId: "turn-pi-1",
+            item: {
+                type: "userMessage",
+                id: "native-early",
+                content: [
+                    { type: "text", text: "Early echo", text_elements: [] },
+                    { type: "localImage", path: "/store/sess-1/att-1.png" },
+                ],
+            },
+        });
+
+        const items = userItems(cb.events);
+        expect(items.length).toBeGreaterThan(0);
+        expect(new Set(items.map((i) => i.id))).toEqual(new Set(["native-early"]));
+        for (const item of items) {
+            expect(item).toMatchObject({ attachments: [ATTACHMENT] });
+        }
+        await handle.close();
+    });
+
+    test("an echo without the image entry before the reply still ends with attachments", async () => {
+        let resolveTurnStart!: (value: unknown) => void;
+        const { cb, handle, h } = await start(
+            () =>
+                new Promise((resolve) => {
+                    resolveTurnStart = resolve;
+                }),
+        );
+        const sending = handle.sendPrompt("Rewritten path", [IMAGE]);
+        await Bun.sleep(5);
+        h.emitNotification("item/started", {
+            threadId: "thr-pi",
+            turnId: "turn-pi-1",
+            item: {
+                type: "userMessage",
+                id: "native-other",
+                content: [
+                    { type: "text", text: "Rewritten path", text_elements: [] },
+                    { type: "localImage", path: "/private/store/sess-1/att-1.png" },
+                ],
+            },
+        });
+        resolveTurnStart({ turn: { id: "turn-pi-1", status: "inProgress", items: [] } });
+        await sending;
+
+        const items = userItems(cb.events);
+        expect(new Set(items.map((i) => i.id))).toEqual(new Set(["native-other"]));
+        expect(items[items.length - 1]).toMatchObject({ attachments: [ATTACHMENT] });
+        await handle.close();
+    });
+
+    test("a queued prompt keeps its images", async () => {
+        let turnCount = 0;
+        const { cb, handle, h } = await start(() => {
+            turnCount += 1;
+            return { turn: { id: `turn-q-${turnCount}`, status: "inProgress", items: [] } };
+        });
+        await handle.sendPrompt("first");
+        await handle.sendPrompt("second", [IMAGE]);
+        expect(turnStartInputs(h).length).toBe(1);
+
+        h.emitNotification("turn/completed", {
+            threadId: "thr-pi",
+            turn: { id: "turn-q-1", status: "completed", items: [] },
+        });
+        await Bun.sleep(10);
+        expect(turnStartInputs(h)).toEqual([
+            [{ type: "text", text: "first" }],
+            [
+                { type: "text", text: "second" },
+                { type: "localImage", path: "/store/sess-1/att-1.png" },
+            ],
+        ]);
+        const second = userItems(cb.events).filter((i) => i.turnId === "turn-q-2");
+        expect(second.length).toBe(1);
+        expect(second[0]).toMatchObject({ text: "second", attachments: [ATTACHMENT] });
+        await handle.close();
+    });
+
+    test("a plain text prompt is unchanged", async () => {
+        const { cb, handle, h } = await start();
+        await handle.sendPrompt("just text");
+        expect(turnStartInputs(h)).toEqual([[{ type: "text", text: "just text" }]]);
+        const items = userItems(cb.events);
+        expect(items.length).toBe(1);
+        expect("attachments" in items[0]).toBe(false);
+        await handle.close();
     });
 });

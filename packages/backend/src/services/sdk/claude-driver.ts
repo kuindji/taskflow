@@ -1,6 +1,6 @@
 import { spawn as nodeSpawn, type ChildProcess } from "child_process";
 import { randomUUID, type UUID } from "crypto";
-import { closeSync, fstatSync, openSync, readSync } from "fs";
+import { closeSync, fstatSync, openSync, readFileSync, readSync } from "fs";
 import {
     query,
     type CanUseTool,
@@ -38,7 +38,7 @@ import type {
     SdkUserInputOption,
     SdkUserInputQuestion,
 } from "@taskflow/shared";
-import { MEDIA_LIMITS } from "@taskflow/shared";
+import { isSendableImageMime, MEDIA_LIMITS, SENDABLE_IMAGE_MIME_TYPES } from "@taskflow/shared";
 import { extractToolOutputImageBlocks } from "../media/tool-images";
 import { createProcessStopper, type StopCallOptions, type StopProcess } from "../process-stopper";
 import { buildShellPath } from "../shell-path";
@@ -48,8 +48,10 @@ import type {
     SdkDriverHandle,
     SdkDriverStartContext,
     SdkMediaSink,
+    SdkPromptImage,
     SdkSessionDriver,
 } from "./types";
+import { promptImageAttachment } from "./types";
 
 const DEFAULT_INIT_TIMEOUT_MS = 20_000;
 const DEFAULT_INTERRUPT_TIMEOUT_MS = 10_000;
@@ -58,6 +60,40 @@ const DEFAULT_STOP_TERM_GRACE_MS = 700;
 const DEFAULT_STOP_KILL_GRACE_MS = 400;
 const STDERR_TAIL_MAX_CHARS = 4096;
 const TASK_OUTPUT_FILE_MAX_BYTES = 128 * 1024;
+
+/**
+ * Messages API user content blocks the driver sends. Typed here because the SDK's
+ * `MessageParam` comes from the optional `@anthropic-ai/sdk` peer, which is not installed.
+ */
+type ClaudePromptBlock =
+    | { type: "text"; text: string }
+    | {
+          type: "image";
+          source: {
+              type: "base64";
+              media_type: (typeof SENDABLE_IMAGE_MIME_TYPES)[number];
+              data: string;
+          };
+      };
+
+/** The prompt's content: the text block (omitted when empty with images), then one base64 block per image. */
+function buildPromptContent(text: string, images: readonly SdkPromptImage[]): ClaudePromptBlock[] {
+    const imageBlocks = images.map((image): ClaudePromptBlock => {
+        if (!isSendableImageMime(image.mimeType)) {
+            throw new Error(`Claude can't take ${image.mimeType} images`);
+        }
+        return {
+            type: "image",
+            source: {
+                type: "base64",
+                media_type: image.mimeType,
+                data: readFileSync(image.file).toString("base64"),
+            },
+        };
+    });
+    if (text.length === 0 && imageBlocks.length > 0) return imageBlocks;
+    return [{ type: "text", text }, ...imageBlocks];
+}
 
 const SCRUBBED_INHERITED_ENV_KEYS = new Set([
     "CLAUDECODE",
@@ -1252,7 +1288,7 @@ export class ClaudeSdkDriver implements SdkSessionDriver {
         // Track live-emitted unstamped items on a legacy/unknown producer so a surprise
         // background result can still re-attribute them out of `activeTurnId`.
         const liveUnstampedTurnItems = new Map<string, SdkTurnItem>();
-        const pendingPrompts: Array<{ turnId: UUID; text: string }> = [];
+        const pendingPrompts: Array<{ turnId: UUID; text: string; images: SdkPromptImage[] }> = [];
         // Resumed sessions start with an unknown prior spend/token baseline, so wait
         // for the first authoritative `result` before adding live message token deltas.
         let lastKnownSessionCostUsd: number | null = ctx.resumeNativeSessionId ? null : 0;
@@ -1530,7 +1566,35 @@ export class ClaudeSdkDriver implements SdkSessionDriver {
             return ensureActiveTurn();
         };
 
-        const dispatchPromptTurn = (turnId: UUID, text: string): void => {
+        const emitPromptUserItem = (
+            turnId: UUID,
+            createdAt: string,
+            text: string,
+            images: readonly SdkPromptImage[],
+        ): void => {
+            callbacks.onEvent({
+                type: "item.upsert",
+                item: {
+                    id: randomUUID(),
+                    turnId,
+                    createdAt,
+                    kind: "user_message",
+                    text,
+                    ...(images.length > 0
+                        ? { attachments: images.map(promptImageAttachment) }
+                        : {}),
+                },
+            });
+        };
+
+        // Image bytes are read here, at dispatch, so a queued prompt reads them when it runs.
+        // Throws before any state change or event when an image can't be read.
+        const dispatchPromptTurn = (
+            turnId: UUID,
+            text: string,
+            images: readonly SdkPromptImage[] = [],
+        ): void => {
+            const content = buildPromptContent(text, images);
             const now = new Date().toISOString();
             activeTurnId = turnId;
             activePromptUuid = turnId;
@@ -1543,26 +1607,43 @@ export class ClaudeSdkDriver implements SdkSessionDriver {
                 turnId,
                 startedAt: now,
             });
-            callbacks.onEvent({
-                type: "item.upsert",
-                item: {
-                    id: randomUUID(),
-                    turnId,
-                    createdAt: now,
-                    kind: "user_message",
-                    text,
-                },
-            });
+            emitPromptUserItem(turnId, now, text, images);
             promptQueue.push({
                 type: "user",
                 uuid: turnId,
                 message: {
                     role: "user",
-                    content: [{ type: "text", text }],
+                    content,
                 },
                 parent_tool_use_id: null,
                 session_id: nativeSessionId ?? "",
             });
+        };
+
+        // A queued prompt whose images can no longer be read gets its own failed turn
+        // (with its user item) and the queue moves on to the next prompt.
+        const dispatchNextPendingPrompt = (): void => {
+            for (let next = pendingPrompts.shift(); next; next = pendingPrompts.shift()) {
+                try {
+                    dispatchPromptTurn(next.turnId, next.text, next.images);
+                    return;
+                } catch (err) {
+                    const now = new Date().toISOString();
+                    callbacks.onEvent({
+                        type: "turn.started",
+                        turnId: next.turnId,
+                        startedAt: now,
+                    });
+                    emitPromptUserItem(next.turnId, now, next.text, next.images);
+                    callbacks.onEvent({
+                        type: "turn.completed",
+                        turnId: next.turnId,
+                        status: "failed",
+                        finishedAt: now,
+                        error: `Couldn't send the prompt: ${err instanceof Error ? err.message : String(err)}`,
+                    });
+                }
+            }
         };
 
         // Settles a streamed text/thinking block and remembers it by message id so a
@@ -3117,11 +3198,8 @@ export class ClaudeSdkDriver implements SdkSessionDriver {
                 callbacks.onEvent({ type: "session.usage", usage: sessionUsage });
             }
 
-            if (!closed && !closing && pendingPrompts.length > 0) {
-                const next = pendingPrompts.shift();
-                if (next) {
-                    dispatchPromptTurn(next.turnId, next.text);
-                }
+            if (!closed && !closing) {
+                dispatchNextPendingPrompt();
             }
         };
 
@@ -3642,7 +3720,8 @@ export class ClaudeSdkDriver implements SdkSessionDriver {
 
         const handle: SdkDriverHandle = {
             managesProcessTree: true,
-            sendPrompt: async (text: string): Promise<void> => {
+            imageInput: true,
+            sendPrompt: async (text: string, images: SdkPromptImage[] = []): Promise<void> => {
                 if (closed || forceStopping || pendingStopOps.size > 0 || treeStopConfirmed) {
                     throw new Error(
                         closed || treeStopConfirmed
@@ -3652,9 +3731,9 @@ export class ClaudeSdkDriver implements SdkSessionDriver {
                 }
                 const turnId = randomUUID();
                 if (activeTurnId === null) {
-                    dispatchPromptTurn(turnId, text);
+                    dispatchPromptTurn(turnId, text, images);
                 } else {
-                    pendingPrompts.push({ turnId, text });
+                    pendingPrompts.push({ turnId, text, images });
                 }
             },
 

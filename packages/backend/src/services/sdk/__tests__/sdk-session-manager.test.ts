@@ -22,7 +22,7 @@ import {
     SDK_STOP_TERM_GRACE_MS,
     SdkSessionManager,
 } from "../sdk-session-manager";
-import type { SdkDriverHandle } from "../types";
+import type { SdkDriverHandle, SdkPromptImage } from "../types";
 import { ApiRouter } from "../../../api/router";
 import { registerApiRoutes } from "../../../api/routes";
 import { registerTaskRoutes } from "../../../api/routes/task-routes";
@@ -37,14 +37,17 @@ import { expectRejects } from "../../../../tests/expect-rejects";
 
 class FakeHandle implements SdkDriverHandle {
     prompts: string[] = [];
+    promptImages: Array<SdkPromptImage[] | undefined> = [];
+    imageInput?: boolean;
     responses: unknown[] = [];
     configs: unknown[] = [];
     interrupted = 0;
     closed = false;
     closeGate: Promise<void> | null = null;
 
-    async sendPrompt(text: string): Promise<void> {
+    async sendPrompt(text: string, images?: SdkPromptImage[]): Promise<void> {
         this.prompts.push(text);
+        this.promptImages.push(images);
     }
 
     async interrupt(): Promise<void> {
@@ -76,6 +79,8 @@ describe("SdkSessionManager", () => {
     let owners: Map<string, SessionOwnerRef>;
     let activeMobileSessions: Set<string>;
     let stoppedPids: number[];
+    let claimCalls: Array<{ sessionId: string; ids: string[] }>;
+    let claimImpl: (sessionId: string, ids: string[]) => Promise<SdkPromptImage[]>;
     let manager: SdkSessionManager;
 
     beforeEach(async () => {
@@ -98,6 +103,15 @@ describe("SdkSessionManager", () => {
         owners = new Map();
         activeMobileSessions = new Set(["mob-1"]);
         stoppedPids = [];
+        claimCalls = [];
+        claimImpl = async (_sessionId, ids) =>
+            ids.map((id) => ({
+                id,
+                name: `${id}.png`,
+                mimeType: "image/png",
+                sizeBytes: 10,
+                file: `/media/${id}.png`,
+            }));
         manager = new SdkSessionManager({
             taskStore: store,
             trayStateTracker: tray,
@@ -114,6 +128,10 @@ describe("SdkSessionManager", () => {
                 return { status: "stopped" };
             },
             coalesceWindowMs: 25,
+            claimAttachments: (sessionId, ids) => {
+                claimCalls.push({ sessionId, ids });
+                return claimImpl(sessionId, ids);
+            },
         });
     });
 
@@ -4462,5 +4480,123 @@ describe("SdkSessionManager", () => {
 
         releaseClose();
         await stopPromise;
+    });
+    describe("prompt images", () => {
+        function startImageSession(sessionId: string, imageInput: boolean) {
+            owners.set(sessionId, { taskId: "t1" });
+            const handle = new FakeHandle();
+            if (imageInput) handle.imageInput = true;
+            manager.registerLiveSession({ sessionId, agentType: "claude", handle });
+            return handle;
+        }
+
+        test("claims the attachments, then dispatches the text with the images", async () => {
+            const handle = startImageSession("s-img", true);
+            await manager.sendPrompt("s-img", "look", undefined, { attachments: ["pending-a"] });
+            expect(claimCalls).toEqual([{ sessionId: "s-img", ids: ["pending-a"] }]);
+            expect(handle.prompts).toEqual(["look"]);
+            expect(handle.promptImages).toEqual([
+                [
+                    {
+                        id: "pending-a",
+                        name: "pending-a.png",
+                        mimeType: "image/png",
+                        sizeBytes: 10,
+                        file: "/media/pending-a.png",
+                    },
+                ],
+            ]);
+        });
+
+        test("an image-only prompt is accepted", async () => {
+            const handle = startImageSession("s-img", true);
+            await manager.sendPrompt("s-img", "", undefined, { attachments: ["pending-a"] });
+            expect(handle.prompts).toEqual([""]);
+            expect(handle.promptImages[0]?.map((image) => image.id)).toEqual(["pending-a"]);
+        });
+
+        test("an empty prompt without attachments is rejected", async () => {
+            const handle = startImageSession("s-img", true);
+            await expectRejects(manager.sendPrompt("s-img", ""), "empty");
+            await expectRejects(
+                manager.sendPrompt("s-img", "  ", undefined, { attachments: [] }),
+                "empty",
+            );
+            expect(handle.prompts).toEqual([]);
+        });
+
+        test("a prompt without attachments passes no images", async () => {
+            const handle = startImageSession("s-img", false);
+            await manager.sendPrompt("s-img", "plain");
+            expect(handle.promptImages).toEqual([undefined]);
+            expect(claimCalls).toEqual([]);
+        });
+
+        test("an agent without image input refuses attachments before claiming", async () => {
+            const handle = startImageSession("s-noimg", false);
+            await expectRejects(
+                manager.sendPrompt("s-noimg", "look", undefined, { attachments: ["pending-a"] }),
+                "This agent can't take images",
+            );
+            expect(claimCalls).toEqual([]);
+            expect(handle.prompts).toEqual([]);
+        });
+
+        test("a failed claim dispatches nothing", async () => {
+            const handle = startImageSession("s-img", true);
+            claimImpl = async () => {
+                throw new Error("Attachment not found");
+            };
+            await expectRejects(
+                manager.sendPrompt("s-img", "look", undefined, { attachments: ["pending-x"] }),
+                "Attachment not found",
+            );
+            expect(handle.prompts).toEqual([]);
+        });
+
+        test("a session restarted during the claim dispatches nothing", async () => {
+            const handle = startImageSession("s-img", true);
+            claimImpl = async (sessionId, ids) => {
+                manager.registerLiveSession({
+                    sessionId,
+                    agentType: "claude",
+                    handle: new FakeHandle(),
+                });
+                return ids.map((id) => ({
+                    id,
+                    name: "a.png",
+                    mimeType: "image/png",
+                    sizeBytes: 1,
+                    file: "/a.png",
+                }));
+            };
+            await expectRejects(
+                manager.sendPrompt("s-img", "look", undefined, { attachments: ["pending-a"] }),
+                "restarted",
+            );
+            expect(handle.prompts).toEqual([]);
+        });
+
+        test("the live snapshot says whether the agent takes images", async () => {
+            startImageSession("s-img", true);
+            startImageSession("s-noimg", false);
+            const withImages = await manager.subscribe("c1", "s-img");
+            const without = await manager.subscribe("c1", "s-noimg");
+            if (withImages.kind !== "snapshot" || without.kind !== "snapshot") {
+                throw new Error("expected snapshots");
+            }
+            expect(withImages.snapshot.imageInput).toBe(true);
+            expect("imageInput" in without.snapshot).toBe(false);
+        });
+
+        test("uploadGeneration is null when the agent can't take images", async () => {
+            startImageSession("s-img", true);
+            startImageSession("s-noimg", false);
+            expect(await manager.uploadGeneration("s-img", { kind: "local" })).toBe(
+                manager.liveGeneration("s-img"),
+            );
+            expect(manager.liveGeneration("s-img")).not.toBeNull();
+            expect(await manager.uploadGeneration("s-noimg", { kind: "local" })).toBeNull();
+        });
     });
 });

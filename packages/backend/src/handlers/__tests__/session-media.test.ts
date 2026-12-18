@@ -344,7 +344,13 @@ describe("ATTACHMENT_UPLOAD_CREATE and ATTACHMENT_DISCARD", () => {
     let task: Task;
 
     beforeEach(async () => {
-        h = await createSdkSessionHarness("taskflow-session-attachments-");
+        h = await createSdkSessionHarness("taskflow-session-attachments-", {
+            claimAttachments: (sessionId, ids) => attachments.claim(sessionId, ids),
+        });
+        // Uploads are only offered to agents that take images.
+        h.driver.configureHandle = (handle) => {
+            handle.imageInput = true;
+        };
         const mediaStore = createMediaStore(join(h.tempDir, "data"), "test");
         await mediaStore.init();
         const signer = createPayloadSigner("session-attachments-test-key");
@@ -430,6 +436,61 @@ describe("ATTACHMENT_UPLOAD_CREATE and ATTACHMENT_DISCARD", () => {
         });
         expect(minted.url).toEndWith("/pic.png");
         expect(minted.width).toBe(6);
+    });
+
+    test("SDK_SESSION_PROMPT claims its attachments and hands the images to the agent", async () => {
+        const sessionId = await liveSdkSession();
+        const bytes = png(6, 2);
+        const created = await createUpload({
+            sessionId,
+            name: "pic.png",
+            mimeType: "image/png",
+            sizeBytes: bytes.byteLength,
+        });
+        const token = created.url.slice("/api/media/upload/".length);
+        expect(await attachments.receive(token, new Response(bytes).body, bytes.byteLength)).toBe(
+            204,
+        );
+        await router.handle(MSG.SDK_SESSION_PROMPT, {
+            sessionId,
+            text: "",
+            attachments: [created.attachmentId],
+        });
+        const handle = h.driver.last().handle;
+        expect(handle.prompts).toEqual([""]);
+        const [image] = handle.promptImages[0] ?? [];
+        expect(image?.name).toBe("pic.png");
+        expect(image?.mimeType).toBe("image/png");
+        expect(image?.file).toStartWith(h.tempDir);
+    });
+
+    test("SDK_SESSION_PROMPT refuses malformed attachments without dispatching", async () => {
+        const sessionId = await liveSdkSession();
+        const handle = h.driver.last().handle;
+        for (const attachments of [
+            "pending-1",
+            [1],
+            [""],
+            Array.from({ length: MEDIA_LIMITS.maxAttachments + 1 }, (_, i) => `pending-${i}`),
+        ]) {
+            await expectRejects(
+                router.handle(MSG.SDK_SESSION_PROMPT, { sessionId, text: "hi", attachments }),
+                'Field "attachments"',
+            );
+        }
+        await expectRejects(
+            router.handle(MSG.SDK_SESSION_PROMPT, { sessionId, text: "", attachments: [] }),
+            "empty",
+        );
+        expect(handle.prompts).toEqual([]);
+    });
+
+    test("an agent that can't take images gets no upload", async () => {
+        h.driver.configureHandle = null;
+        const sessionId = await liveSdkSession();
+        await expectRejects(
+            createUpload({ sessionId, name: "a.png", mimeType: "image/png", sizeBytes: 33 }),
+        );
     });
 
     test("an unknown, closing or CLI session and a revoked phone are refused; an eligible phone is not", async () => {

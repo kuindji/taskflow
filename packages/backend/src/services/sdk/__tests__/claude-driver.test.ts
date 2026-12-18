@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import type { ChildProcess } from "child_process";
-import { mkdtempSync, realpathSync } from "fs";
+import { mkdtempSync, realpathSync, writeFileSync } from "fs";
 import { readdir, rm } from "fs/promises";
 import { tmpdir } from "os";
 import { join } from "path";
@@ -18,7 +18,7 @@ import type {
 import type { SdkStreamEvent, SdkTurnItem } from "@taskflow/shared";
 import { expectRejects } from "../../../../tests/expect-rejects";
 import { ClaudeSdkDriver, type ClaudeQueryFn } from "../claude-driver";
-import type { SdkDriverCallbacks, SdkDriverStartContext } from "../types";
+import type { SdkDriverCallbacks, SdkDriverStartContext, SdkPromptImage } from "../types";
 import { createMediaStore, type MediaStore } from "../../media/media-store";
 import {
     createToolImageSink,
@@ -5951,6 +5951,175 @@ describe("ClaudeSdkDriver tool-output images", () => {
         const completed = collector.events.findIndex((e) => e.type === "turn.completed");
         expect(withImages).toBeGreaterThanOrEqual(0);
         expect(completed).toBeGreaterThan(withImages);
+        await handle.close();
+    });
+});
+
+describe("ClaudeSdkDriver prompt images", () => {
+    let dir: string;
+
+    beforeEach(() => {
+        dir = realpathSync(mkdtempSync(join(tmpdir(), "taskflow-claude-prompt-images-")));
+    });
+
+    afterEach(async () => {
+        await rm(dir, { recursive: true, force: true });
+    });
+
+    const writeImage = (name: string, fill: number): { file: string; base64: string } => {
+        const bytes = Buffer.alloc(32, fill);
+        bytes.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+        const file = join(dir, name);
+        writeFileSync(file, bytes);
+        return { file, base64: bytes.toString("base64") };
+    };
+
+    const promptImage = (id: string, file: string): SdkPromptImage => ({
+        id,
+        name: `${id}.png`,
+        mimeType: "image/png",
+        sizeBytes: 32,
+        width: 4,
+        height: 2,
+        file,
+    });
+
+    const userItems = (events: SdkStreamEvent[]) =>
+        events.flatMap((e) =>
+            e.type === "item.upsert" && e.item.kind === "user_message" ? [e.item] : [],
+        );
+
+    const promptContent = (ctrl: FakeQueryController, index: number) =>
+        (ctrl.prompts[index].message as { content?: unknown }).content;
+
+    async function start() {
+        const { queryFn, getLast } = createFakeQueryFn();
+        const driver = new ClaudeSdkDriver({
+            queryFn,
+            resolveExecutable: () => ({ kind: "native", executablePath: "/usr/local/bin/claude" }),
+        });
+        const collector = createEventCollector();
+        const handle = await driver.start(makeStartCtx(), collector.callbacks);
+        return { handle, ctrl: getLast(), collector };
+    }
+
+    const succeed = (ctrl: FakeQueryController) =>
+        ctrl.pushMessage({
+            type: "result",
+            subtype: "success",
+            is_error: false,
+            session_id: "s1",
+            total_cost_usd: 0,
+            usage: { input_tokens: 1, output_tokens: 1 },
+            modelUsage: {},
+            result: "ok",
+        } as unknown as SDKMessage);
+
+    test("the handle takes images", async () => {
+        const { handle } = await start();
+        expect(handle.imageInput).toBe(true);
+        await handle.close();
+    });
+
+    test("a prompt with one image sends a text block and a base64 image block and one user item with attachments", async () => {
+        const { handle, ctrl, collector } = await start();
+        const { file, base64 } = writeImage("a.png", 1);
+        await handle.sendPrompt("What is this?", [promptImage("att-1", file)]);
+        await flushMicrotasks();
+
+        expect(ctrl.prompts).toHaveLength(1);
+        expect(promptContent(ctrl, 0)).toEqual([
+            { type: "text", text: "What is this?" },
+            { type: "image", source: { type: "base64", media_type: "image/png", data: base64 } },
+        ]);
+        const items = userItems(collector.events);
+        expect(items).toHaveLength(1);
+        expect(items[0].text).toBe("What is this?");
+        expect(items[0].attachments).toEqual([
+            {
+                id: "att-1",
+                name: "att-1.png",
+                mimeType: "image/png",
+                sizeBytes: 32,
+                width: 4,
+                height: 2,
+            },
+        ]);
+        expect(items[0].attachments?.[0]).not.toHaveProperty("file");
+        await handle.close();
+    });
+
+    test("an image-only prompt sends no text block", async () => {
+        const { handle, ctrl, collector } = await start();
+        const { file, base64 } = writeImage("b.png", 2);
+        await handle.sendPrompt("", [promptImage("att-2", file)]);
+        await flushMicrotasks();
+
+        expect(promptContent(ctrl, 0)).toEqual([
+            { type: "image", source: { type: "base64", media_type: "image/png", data: base64 } },
+        ]);
+        const items = userItems(collector.events);
+        expect(items).toHaveLength(1);
+        expect(items[0].attachments?.[0]?.mimeType).toBe("image/png");
+        await handle.close();
+    });
+
+    test("a queued prompt keeps its images and yields one user item when dispatched", async () => {
+        const { handle, ctrl, collector } = await start();
+        await handle.sendPrompt("First");
+        const { file, base64 } = writeImage("c.png", 3);
+        await handle.sendPrompt("Second", [promptImage("att-3", file)]);
+        await flushMicrotasks();
+        expect(ctrl.prompts).toHaveLength(1);
+        expect(userItems(collector.events)).toHaveLength(1);
+
+        succeed(ctrl);
+        await flushMicrotasks();
+
+        expect(ctrl.prompts).toHaveLength(2);
+        expect(promptContent(ctrl, 1)).toEqual([
+            { type: "text", text: "Second" },
+            { type: "image", source: { type: "base64", media_type: "image/png", data: base64 } },
+        ]);
+        const items = userItems(collector.events);
+        expect(items).toHaveLength(2);
+        expect(items[0].attachments).toBeUndefined();
+        expect(items[1].text).toBe("Second");
+        expect(items[1].attachments?.map((a) => a.id)).toEqual(["att-3"]);
+        await handle.close();
+    });
+
+    test("a plain text prompt keeps its payload shape and its user item has no attachments", async () => {
+        const { handle, ctrl, collector } = await start();
+        await handle.sendPrompt("Just text");
+        await flushMicrotasks();
+
+        expect(promptContent(ctrl, 0)).toEqual([{ type: "text", text: "Just text" }]);
+        const items = userItems(collector.events);
+        expect(items).toHaveLength(1);
+        expect(items[0]).not.toHaveProperty("attachments");
+        await handle.close();
+    });
+
+    test("a queued prompt whose image is gone fails its own turn and the next prompt still runs", async () => {
+        const { handle, ctrl, collector } = await start();
+        await handle.sendPrompt("First");
+        await handle.sendPrompt("Broken", [promptImage("att-4", join(dir, "missing.png"))]);
+        await handle.sendPrompt("Third");
+        succeed(ctrl);
+        await flushMicrotasks();
+
+        const failed = collector.events.filter(
+            (e) => e.type === "turn.completed" && e.status === "failed",
+        );
+        expect(failed).toHaveLength(1);
+        expect(userItems(collector.events).map((i) => i.text)).toEqual([
+            "First",
+            "Broken",
+            "Third",
+        ]);
+        expect(ctrl.prompts).toHaveLength(2);
+        expect(promptContent(ctrl, 1)).toEqual([{ type: "text", text: "Third" }]);
         await handle.close();
     });
 });

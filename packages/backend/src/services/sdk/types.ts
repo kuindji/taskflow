@@ -1,6 +1,7 @@
 import type {
     AgentLaunchOptions,
     SdkAgentType,
+    SdkImageAttachment,
     SdkOutputImage,
     SdkSessionConfig,
     SdkSessionRespondRequestPayload,
@@ -103,6 +104,17 @@ export interface SdkDriverCallbacks {
     onExit(exitCode: number, error?: string): void;
 }
 
+/** A claimed attachment handed to a driver: `file` is its absolute path in the media store. */
+export interface SdkPromptImage extends SdkImageAttachment {
+    file: string;
+}
+
+/** The wire attachment of a prompt image: everything but its media-store `file`. */
+export function promptImageAttachment(image: SdkPromptImage): SdkImageAttachment {
+    const { file: _file, ...attachment } = image;
+    return attachment;
+}
+
 export interface SdkDriverHandle {
     /**
      * When true, `interrupt({ force: true })` and `close()` own full process-tree
@@ -110,7 +122,13 @@ export interface SdkDriverHandle {
      * second fallback `stopProcess(pid)` call that could miss reparented descendants.
      */
     readonly managesProcessTree?: boolean;
-    sendPrompt(text: string): Promise<void>;
+    /** The agent accepts image attachments in prompts (ACP: `promptCapabilities.image`). Absent = no. */
+    readonly imageInput?: boolean;
+    /**
+     * `images` are claimed attachments (files in the session's media store). The driver's own
+     * canonical user item carries them as `attachments`; `text` may be empty when images are given.
+     */
+    sendPrompt(text: string, images?: SdkPromptImage[]): Promise<void>;
     interrupt(opts?: { force?: boolean }): Promise<void>;
     respondRequest(payload: Omit<SdkSessionRespondRequestPayload, "sessionId">): Promise<void>;
     setConfig?(payload: Omit<SdkSessionSetConfigPayload, "sessionId">): Promise<void>;

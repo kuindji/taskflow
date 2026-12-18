@@ -32,6 +32,8 @@ export interface SdkSessionMeta {
     config?: SdkSessionConfig;
     usage?: SdkUsageTotals;
     error?: string;
+    /** The agent takes images with a prompt. */
+    imageInput?: boolean;
 }
 
 export interface SdkConfigOption {

@@ -11,6 +11,7 @@ import {
     type SdkApprovalDecision,
     type SdkAssistantMessageItem,
     type SdkFileChangeItem,
+    type SdkImageAttachment,
     type SdkItemStatus,
     type SdkOutputImage,
     type SdkPendingApprovalRequest,
@@ -43,8 +44,10 @@ import type {
     SdkDriverCallbacks,
     SdkDriverHandle,
     SdkDriverStartContext,
+    SdkPromptImage,
     SdkSessionDriver,
 } from "./types";
+import { promptImageAttachment } from "./types";
 
 const DEFAULT_INIT_TIMEOUT_MS = 20_000;
 const DEFAULT_INTERRUPT_TIMEOUT_MS = 10_000;
@@ -382,6 +385,19 @@ function mapPatchChangeOperation(kind: unknown): SdkFileChangeItem["operation"] 
         return asString(kind.move_path) ? "rename" : "edit";
     }
     return "edit";
+}
+
+interface CodexPendingPrompt {
+    text: string;
+    images: SdkPromptImage[];
+}
+
+/** `turn/start` input: the text entry (omitted when empty), then one `localImage` per image. */
+function buildTurnInput(text: string, images: SdkPromptImage[]): Array<Record<string, unknown>> {
+    return [
+        ...(text.length > 0 ? [{ type: "text", text }] : []),
+        ...images.map((image) => ({ type: "localImage", path: image.file })),
+    ];
 }
 
 function extractUserMessageText(content: unknown): string {
@@ -999,6 +1015,11 @@ export class CodexAppServerDriver implements SdkSessionDriver {
         const completedTurnIds = new Set<string>();
         const userMessageIdByTurn = new Map<string, string>();
         const userMessageCodexIdMap = new Map<string, string>();
+        // Attachments of the canonical user item, carried onto every later upsert of it.
+        const userAttachmentsById = new Map<string, SdkImageAttachment[]>();
+        // Store path -> attachment for the prompt whose `turn/start` is in flight, so a
+        // native userMessage that arrives before the reply can be matched to its images.
+        const dispatchAttachmentsByPath = new Map<string, SdkImageAttachment>();
         const itemCreatedAt = new Map<string, string>();
         const activeItemsById = new Map<string, SdkTurnItem>();
         const fileChangesByItemId = new Map<
@@ -1019,7 +1040,7 @@ export class CodexAppServerDriver implements SdkSessionDriver {
 
         const pendingByRequestId = new Map<string, PendingCodexRequest>();
         const pendingByRpcKey = new Map<string, PendingCodexRequest>();
-        const pendingPrompts: string[] = [];
+        const pendingPrompts: CodexPendingPrompt[] = [];
         let dispatchingTurn = false;
         let drainingQueue = false;
         let setConfigQueue: Promise<void> = Promise.resolve();
@@ -1225,6 +1246,7 @@ export class CodexAppServerDriver implements SdkSessionDriver {
             const evictedCanonicalUserId = userMessageIdByTurn.get(targetTurnId);
             userMessageIdByTurn.delete(targetTurnId);
             if (evictedCanonicalUserId) {
+                userAttachmentsById.delete(evictedCanonicalUserId);
                 for (const [codexId, canonicalId] of [...userMessageCodexIdMap.entries()]) {
                     if (canonicalId === evictedCanonicalUserId) {
                         userMessageCodexIdMap.delete(codexId);
@@ -1243,6 +1265,7 @@ export class CodexAppServerDriver implements SdkSessionDriver {
                 planAccumulatedMarkdown.clear();
                 userMessageIdByTurn.clear();
                 userMessageCodexIdMap.clear();
+                userAttachmentsById.clear();
                 return;
             }
             // Keep user-message deduplication until an in-flight `turn/start` reply
@@ -1428,6 +1451,18 @@ export class CodexAppServerDriver implements SdkSessionDriver {
             publishGeneratedImages(item.turnId, state, emitEvent);
         };
 
+        const matchDispatchAttachments = (content: unknown): SdkImageAttachment[] | undefined => {
+            if (dispatchAttachmentsByPath.size === 0 || !Array.isArray(content)) return undefined;
+            const matched: SdkImageAttachment[] = [];
+            for (const entry of content) {
+                if (!isRecord(entry) || entry.type !== "localImage") continue;
+                const path = asString(entry.path);
+                const attachment = path ? dispatchAttachmentsByPath.get(path) : undefined;
+                if (attachment) matched.push(attachment);
+            }
+            return matched.length > 0 ? matched : undefined;
+        };
+
         const mapAndEmitThreadItem = (
             turnId: string,
             rawItem: Record<string, unknown>,
@@ -1451,12 +1486,17 @@ export class CodexAppServerDriver implements SdkSessionDriver {
                         userMessageCodexIdMap.get(rawId) ?? existingTurnUserId ?? rawId;
                     userMessageIdByTurn.set(turnId, canonicalId);
                     userMessageCodexIdMap.set(rawId, canonicalId);
+                    const attachments =
+                        userAttachmentsById.get(canonicalId) ??
+                        matchDispatchAttachments(rawItem.content);
+                    if (attachments) userAttachmentsById.set(canonicalId, attachments);
                     const item: SdkTurnItem = {
                         id: canonicalId,
                         turnId,
                         createdAt,
                         kind: "user_message",
                         text,
+                        ...(attachments ? { attachments } : {}),
                     };
                     activeItemsById.set(canonicalId, item);
                     emitEvent({ type: "item.upsert", item });
@@ -1775,17 +1815,19 @@ export class CodexAppServerDriver implements SdkSessionDriver {
             }
         };
 
-        const dispatchTurn = async (text: string): Promise<void> => {
+        const dispatchTurn = async (prompt: CodexPendingPrompt): Promise<void> => {
             if (!threadId) {
                 throw new Error("Codex thread is not initialized");
             }
+            const { text, images } = prompt;
+            const attachments = images.map(promptImageAttachment);
             const sentModel = currentModel;
             const sentEffort = currentEffort;
             const reviewer = effectiveApprovalsReviewer();
             const sandboxPolicy = resolveTurnSandboxPolicy();
             const turnStartParams: Record<string, unknown> = {
                 threadId,
-                input: [{ type: "text", text }],
+                input: buildTurnInput(text, images),
                 ...(sentModel ? { model: sentModel } : {}),
                 ...(sentEffort ? { effort: sentEffort } : {}),
                 ...(currentApprovalPolicy ? { approvalPolicy: currentApprovalPolicy } : {}),
@@ -1794,6 +1836,10 @@ export class CodexAppServerDriver implements SdkSessionDriver {
             };
             if (sentModel) inFlightModelOverrides += 1;
             if (sentEffort) inFlightEffortOverrides += 1;
+            dispatchAttachmentsByPath.clear();
+            images.forEach((image, index) => {
+                dispatchAttachmentsByPath.set(image.file, attachments[index]);
+            });
             let response: unknown;
             try {
                 response = await rpc.request("turn/start", turnStartParams);
@@ -1804,6 +1850,7 @@ export class CodexAppServerDriver implements SdkSessionDriver {
                     effortSentOnPriorTurn = true;
                 }
             } finally {
+                dispatchAttachmentsByPath.clear();
                 if (sentModel) inFlightModelOverrides = Math.max(0, inFlightModelOverrides - 1);
                 if (sentEffort) inFlightEffortOverrides = Math.max(0, inFlightEffortOverrides - 1);
             }
@@ -1821,6 +1868,9 @@ export class CodexAppServerDriver implements SdkSessionDriver {
                         const fallbackUserId = `user-${returnedTurnId}`;
                         if (!completedTurnIds.has(returnedTurnId)) {
                             userMessageIdByTurn.set(returnedTurnId, fallbackUserId);
+                            if (attachments.length > 0) {
+                                userAttachmentsById.set(fallbackUserId, attachments);
+                            }
                         }
                         emitEvent({
                             type: "item.upsert",
@@ -1830,16 +1880,38 @@ export class CodexAppServerDriver implements SdkSessionDriver {
                                 createdAt: new Date().toISOString(),
                                 kind: "user_message",
                                 text,
+                                ...(attachments.length > 0 ? { attachments } : {}),
                             },
                         });
-                    } else if (completedTurnIds.has(returnedTurnId)) {
-                        evictUserMessageDedup(returnedTurnId);
+                    } else {
+                        attachToEchoedUserItem(returnedTurnId, attachments);
+                        if (completedTurnIds.has(returnedTurnId)) {
+                            evictUserMessageDedup(returnedTurnId);
+                        }
                     }
                 }
             }
             if (activeTurnId === null) {
                 resolveTurnStartWaiters(null);
             }
+        };
+
+        /**
+         * The native userMessage arrived before the `turn/start` reply but its image entries
+         * did not match the sent paths: put the attachments on that item now.
+         */
+        const attachToEchoedUserItem = (
+            turnId: string,
+            attachments: SdkImageAttachment[],
+        ): void => {
+            const userId = userMessageIdByTurn.get(turnId);
+            if (attachments.length === 0 || !userId || userAttachmentsById.has(userId)) return;
+            const existing = activeItemsById.get(userId);
+            if (existing?.kind !== "user_message") return;
+            userAttachmentsById.set(userId, attachments);
+            const item: SdkTurnItem = { ...existing, attachments };
+            activeItemsById.set(userId, item);
+            emitEvent({ type: "item.upsert", item });
         };
 
         const drainPendingPrompts = async (): Promise<void> => {
@@ -2759,12 +2831,15 @@ export class CodexAppServerDriver implements SdkSessionDriver {
         const handle: SdkDriverHandle = {
             managesProcessTree: true,
 
-            sendPrompt: async (text: string): Promise<void> => {
+            imageInput: true,
+
+            sendPrompt: async (text: string, images: SdkPromptImage[] = []): Promise<void> => {
                 if (closed || closing || forceStopping) {
                     throw new Error("Codex SDK session is closed");
                 }
+                const prompt: CodexPendingPrompt = { text, images };
                 if (activeTurnId !== null || dispatchingTurn || pendingPrompts.length > 0) {
-                    pendingPrompts.push(text);
+                    pendingPrompts.push(prompt);
                     if (activeTurnId === null && !dispatchingTurn) {
                         void drainPendingPrompts();
                     }
@@ -2772,7 +2847,7 @@ export class CodexAppServerDriver implements SdkSessionDriver {
                 }
                 dispatchingTurn = true;
                 try {
-                    await dispatchTurn(text);
+                    await dispatchTurn(prompt);
                 } finally {
                     dispatchingTurn = false;
                     if (activeTurnId === null) {

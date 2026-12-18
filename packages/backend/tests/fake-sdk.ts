@@ -16,8 +16,10 @@ import type {
     SdkDriverHandle,
     SdkDriverStartContext,
     SdkMediaSink,
+    SdkPromptImage,
     SdkSessionDriver,
 } from "../src/services/sdk/types";
+import type { SdkSessionManagerDeps } from "../src/services/sdk/sdk-session-manager";
 
 export class FakePtyManager {
     private sessions = new Map<
@@ -74,6 +76,9 @@ export interface FakeDriverInstance {
 
 export class FakeSdkHandle implements SdkDriverHandle {
     prompts: string[] = [];
+    /** The images of each `sendPrompt` call, parallel to `prompts`. */
+    promptImages: Array<SdkPromptImage[] | undefined> = [];
+    imageInput?: boolean;
     responses: unknown[] = [];
     configs: unknown[] = [];
     closed = false;
@@ -81,8 +86,9 @@ export class FakeSdkHandle implements SdkDriverHandle {
     promptGate: Promise<void> | null = null;
     promptError: Error | null = null;
 
-    async sendPrompt(text: string): Promise<void> {
+    async sendPrompt(text: string, images?: SdkPromptImage[]): Promise<void> {
         this.prompts.push(text);
+        this.promptImages.push(images);
         if (this.promptGate) await this.promptGate;
         if (this.promptError) throw this.promptError;
     }
@@ -133,7 +139,10 @@ export class FakeSdkDriver implements SdkSessionDriver {
  */
 export async function createSdkSessionHarness(
     prefix: string,
-    opts: { mediaSinkFor?: (sessionId: string) => SdkMediaSink } = {},
+    opts: {
+        mediaSinkFor?: (sessionId: string) => SdkMediaSink;
+        claimAttachments?: SdkSessionManagerDeps["claimAttachments"];
+    } = {},
 ) {
     const tempDir = await realpath(await mkdtemp(join(tmpdir(), prefix)));
     const projectPath = join(tempDir, "project");
@@ -191,6 +200,7 @@ export async function createSdkSessionHarness(
         loadTranscript: (id, ctx, build) => lifecycle.loadSdkTranscript(id, ctx, build),
         drivers: [driver],
         coalesceWindowMs: 10,
+        claimAttachments: opts.claimAttachments,
     });
     lifecycle.setSdkSessionManager(sdkManager);
     registerSessionHandlers({

@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { createHash } from "crypto";
 import { existsSync, readdirSync, readFileSync, statSync } from "fs";
-import { mkdtemp, mkdir, rm, symlink } from "fs/promises";
+import { mkdtemp, mkdir, rm, symlink, writeFile } from "fs/promises";
 import { tmpdir } from "os";
 import { dirname, join } from "path";
 import type { SdkStreamEvent, SdkToolCallItem, SdkTurnItem } from "@taskflow/shared";
@@ -24,7 +24,12 @@ import type {
     JsonRpcServerRequestResponder,
     JsonRpcStdioClientOptions,
 } from "../jsonrpc-stdio";
-import type { SdkDriverCallbacks, SdkDriverStartContext, SdkMediaSink } from "../types";
+import type {
+    SdkDriverCallbacks,
+    SdkDriverStartContext,
+    SdkMediaSink,
+    SdkPromptImage,
+} from "../types";
 import { createMediaStore, type MediaStore } from "../../media/media-store";
 import { createToolImageSink, DISABLED_MEDIA_SINK } from "../../media/tool-images";
 
@@ -14836,5 +14841,227 @@ describe("recordToolImages", () => {
         const again = recordToolImages({ ...first, images: [block] }, [block], "item", sink);
         expect(again.images).toBeUndefined();
         expect(again.imageKeys).toEqual(first.imageKeys);
+    });
+});
+
+describe("AcpDriver prompt images", () => {
+    const PNG_BYTES = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3]);
+    let imageDir: string | undefined;
+
+    afterEach(async () => {
+        if (imageDir) await rm(imageDir, { recursive: true, force: true });
+        imageDir = undefined;
+    });
+
+    async function makeImage(): Promise<SdkPromptImage> {
+        imageDir = await mkdtemp(join(tmpdir(), "acp-prompt-images-"));
+        const file = join(imageDir, "shot.png");
+        await writeFile(file, PNG_BYTES);
+        return {
+            id: "att-1",
+            name: "shot.png",
+            mimeType: "image/png",
+            sizeBytes: PNG_BYTES.length,
+            width: 4,
+            height: 3,
+            file,
+        };
+    }
+
+    type PromptBlock = { type: string; text?: string; mimeType?: string; data?: string };
+
+    async function startAgent(
+        agentType: "opencode" | "kimi",
+        opts: {
+            image?: boolean;
+            kimiSkillDiscovery?: boolean;
+            systemPrompt?: string;
+        } = {},
+    ) {
+        const fixture = acpFixtures.agents[agentType];
+        const initializeResult =
+            opts.image === false
+                ? {
+                      ...fixture.initializeResult,
+                      agentCapabilities: {
+                          ...fixture.initializeResult.agentCapabilities,
+                          promptCapabilities: { image: false, embeddedContext: true },
+                      },
+                  }
+                : fixture.initializeResult;
+        let peer!: FakeAcpRpcPeer;
+        const events: SdkStreamEvent[] = [];
+        const driver = new AcpDriver(agentType, {
+            resolveExecutable: () => `/usr/local/bin/${agentType}`,
+            buildPath: () => "/usr/local/bin",
+            kimiCommandsWaitTimeoutMs: 500,
+            writeInstructionFile: async () => "/tmp/taskflow-skills/prompt.md",
+            createRpcClient: (options) => {
+                peer = new FakeAcpRpcPeer(options, {
+                    onRequest: (method) => {
+                        if (method === "initialize") return initializeResult;
+                        if (method === "session/new") {
+                            if (opts.kimiSkillDiscovery) {
+                                setTimeout(() => {
+                                    peer.emitNotification("session/update", {
+                                        sessionId: fixture.newSessionResult.sessionId,
+                                        update: {
+                                            sessionUpdate: "available_commands_update",
+                                            availableCommands: [
+                                                { name: "skill:ship", description: "Ship" },
+                                            ],
+                                        },
+                                    });
+                                }, 20);
+                            }
+                            return fixture.newSessionResult;
+                        }
+                        if (method === "session/set_config_option") {
+                            return { configOptions: fixture.newSessionResult.configOptions };
+                        }
+                        if (method === "session/prompt") return { stopReason: "end_turn" };
+                        return {};
+                    },
+                });
+                return peer;
+            },
+        });
+        const handle = await driver.start(
+            makeStartCtx({
+                agentType,
+                ...(opts.systemPrompt !== undefined ? { systemPrompt: opts.systemPrompt } : {}),
+            }),
+            {
+                onEvent: (ev) => events.push(ev),
+                onNativeSessionId: () => {},
+                onExit: () => {},
+            },
+        );
+        const sentPrompts = (): PromptBlock[][] =>
+            peer.calls
+                .filter((c) => c.method === "session/prompt")
+                .map((c) => (c.params as { prompt: PromptBlock[] }).prompt);
+        const userItems = () =>
+            events.flatMap((e) =>
+                e.type === "item.upsert" && e.item.kind === "user_message" ? [e.item] : [],
+            );
+        return { handle, events, sentPrompts, userItems };
+    }
+
+    test("one attachment yields one user item with attachments and one image block", async () => {
+        const image = await makeImage();
+        const { handle, events, sentPrompts, userItems } = await startAgent("opencode", {
+            systemPrompt: "",
+        });
+        expect(handle.imageInput).toBe(true);
+
+        await handle.sendPrompt("What is this?", [image]);
+        await waitFor(() => events.some((e) => e.type === "turn.completed"));
+
+        const items = userItems();
+        expect(items).toHaveLength(1);
+        expect(items[0]?.attachments).toEqual([
+            {
+                id: "att-1",
+                name: "shot.png",
+                mimeType: "image/png",
+                sizeBytes: PNG_BYTES.length,
+                width: 4,
+                height: 3,
+            },
+        ]);
+        expect(sentPrompts()).toEqual([
+            [
+                { type: "text", text: "What is this?" },
+                { type: "image", mimeType: "image/png", data: PNG_BYTES.toString("base64") },
+            ],
+        ]);
+        await handle.close();
+    });
+
+    test("an agent without image capability rejects images and emits no user item", async () => {
+        const image = await makeImage();
+        const { handle, events, sentPrompts, userItems } = await startAgent("opencode", {
+            image: false,
+        });
+        expect(handle.imageInput).toBe(false);
+
+        await expectRejects(handle.sendPrompt("Look", [image]), "This agent can't take images");
+        await Bun.sleep(20);
+        expect(userItems()).toHaveLength(0);
+        expect(events.some((e) => e.type === "turn.started")).toBe(false);
+        expect(sentPrompts()).toHaveLength(0);
+        await handle.close();
+    });
+
+    test("a delayed Kimi slash prompt with an attachment sends the image block", async () => {
+        const image = await makeImage();
+        const { handle, events, sentPrompts, userItems } = await startAgent("kimi", {
+            kimiSkillDiscovery: true,
+        });
+
+        await handle.sendPrompt("/ship now", [image]);
+        await waitFor(() => events.some((e) => e.type === "turn.completed"));
+
+        const prompts = sentPrompts();
+        expect(prompts).toHaveLength(1);
+        const blocks = prompts[0] ?? [];
+        expect(blocks).toHaveLength(2);
+        expect(blocks[0]?.type).toBe("text");
+        expect(blocks[0]?.text?.startsWith("/ship now\n\n<taskflow-context>\n")).toBe(true);
+        expect(blocks[1]).toEqual({
+            type: "image",
+            mimeType: "image/png",
+            data: PNG_BYTES.toString("base64"),
+        });
+        expect(userItems()).toHaveLength(1);
+        expect(userItems()[0]?.attachments?.[0]?.mimeType).toBe("image/png");
+        await handle.close();
+    });
+
+    test("an image-only first turn still sends the injected context as its text block", async () => {
+        const image = await makeImage();
+        const { handle, events, sentPrompts, userItems } = await startAgent("kimi");
+
+        await handle.sendPrompt("", [image]);
+        await waitFor(() => events.some((e) => e.type === "turn.completed"));
+
+        const blocks = sentPrompts()[0] ?? [];
+        expect(blocks).toHaveLength(2);
+        expect(blocks[0]?.type).toBe("text");
+        expect(blocks[0]?.text).toContain("<taskflow-context>");
+        expect(blocks[1]?.type).toBe("image");
+        expect(userItems()).toHaveLength(1);
+        expect(userItems()[0]?.text).toBe("");
+        await handle.close();
+    });
+
+    test("an image-only prompt with no context sends no text block", async () => {
+        const image = await makeImage();
+        const { handle, events, sentPrompts } = await startAgent("opencode", {
+            systemPrompt: "",
+        });
+
+        await handle.sendPrompt("", [image]);
+        await waitFor(() => events.some((e) => e.type === "turn.completed"));
+
+        expect(sentPrompts()).toEqual([
+            [{ type: "image", mimeType: "image/png", data: PNG_BYTES.toString("base64") }],
+        ]);
+        await handle.close();
+    });
+
+    test("a plain text prompt is unchanged", async () => {
+        const { handle, events, sentPrompts, userItems } = await startAgent("opencode", {
+            systemPrompt: "",
+        });
+
+        await handle.sendPrompt("Just text");
+        await waitFor(() => events.some((e) => e.type === "turn.completed"));
+
+        expect(sentPrompts()).toEqual([[{ type: "text", text: "Just text" }]]);
+        expect(userItems()).toHaveLength(1);
+        expect(userItems()[0]?.attachments).toBeUndefined();
+        await handle.close();
     });
 });
