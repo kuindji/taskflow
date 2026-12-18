@@ -1,13 +1,18 @@
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import type { SdkSessionMedia, SdkTransport } from "../types";
 import { SessionMediaContext, type SessionMedia } from "./media-context";
 import { createMediaUrlCache, type MediaUrlCache } from "./media-url-cache";
+
+// Section 6 brings the viewer.
+const noViewer: SessionMedia["openViewer"] = () => {};
 
 interface SdkMediaProviderProps {
     sessionId: string;
     transport: SdkTransport;
     /** Absent: the host knows nothing about media; minted media shows as unavailable. */
     media: SdkSessionMedia | undefined;
+    /** Overrides the viewer (tests, hosts with their own); a no-op until Section 6 brings one. */
+    openViewer?: SessionMedia["openViewer"];
     children: ReactNode;
 }
 
@@ -15,7 +20,13 @@ interface SdkMediaProviderProps {
  * Owns one media URL cache per `(transport, origin, readSupported)`; a change of any of them
  * (a reattach at a new port, an old backend upgraded) disposes it and starts a new one.
  */
-export function SdkMediaProvider({ sessionId, transport, media, children }: SdkMediaProviderProps) {
+export function SdkMediaProvider({
+    sessionId,
+    transport,
+    media,
+    openViewer: openViewerOverride,
+    children,
+}: SdkMediaProviderProps) {
     const origin = media?.origin ?? "";
     const readSupported = media?.readSupported ?? false;
     const attachmentsSupported = media?.attachmentsSupported ?? false;
@@ -32,8 +43,7 @@ export function SdkMediaProvider({ sessionId, transport, media, children }: SdkM
         };
     }, [transport, origin, readSupported]);
 
-    // Section 6 brings the viewer.
-    const openViewer = useCallback<SessionMedia["openViewer"]>(() => {}, []);
+    const openViewer = openViewerOverride ?? noViewer;
 
     const value = useMemo<SessionMedia>(
         () => ({ sessionId, cache, attachmentsSupported, openViewer }),

@@ -1098,6 +1098,71 @@ describe("SdkSessionView", () => {
     });
 });
 
+describe("SdkSessionView media", () => {
+    test("an assistant message's file image mints through the view's transport", async () => {
+        const fake = createFakeTransport((type) => {
+            if (type === MSG.SDK_SESSION_SUBSCRIBE) {
+                return {
+                    kind: "snapshot",
+                    snapshot: makeBaseSnapshot({
+                        status: "idle",
+                        activeTurnId: null,
+                        hasMoreHistory: false,
+                        historyCursor: undefined,
+                        items: [
+                            {
+                                id: "a-img",
+                                turnId: "turn-1",
+                                createdAt: "2026-12-13T00:00:01.000Z",
+                                kind: "assistant_message",
+                                text: "Here: ![](/tmp/a.png)",
+                                streaming: false,
+                            },
+                        ],
+                    }),
+                } satisfies SdkSessionSubscribeResponse;
+            }
+            if (type === MSG.MEDIA_URL_CREATE) {
+                return {
+                    url: "/api/media/t1/a.png",
+                    expiresAt: new Date(Date.now() + 3_600_000).toISOString(),
+                };
+            }
+            return { success: true };
+        });
+        const container = document.createElement("div");
+        document.body.appendChild(container);
+        const root = createRoot(container);
+        await act(async () => {
+            root.render(
+                <SdkSessionView
+                    backendId="local"
+                    sessionId="sess-1"
+                    transport={fake.transport}
+                    media={{
+                        origin: "http://127.0.0.1:4000",
+                        readSupported: true,
+                        attachmentsSupported: false,
+                    }}
+                />,
+            );
+        });
+        cleanups.push(() => {
+            act(() => root.unmount());
+            container.remove();
+        });
+        await flushMicrotasks();
+
+        const mints = fake.requests.filter((r) => r.type === MSG.MEDIA_URL_CREATE);
+        expect(mints.map((r) => r.payload)).toEqual([
+            { sessionId: "sess-1", resource: { kind: "file", path: "/tmp/a.png" } },
+        ]);
+        expect(container.querySelector("img")?.getAttribute("src")).toBe(
+            "http://127.0.0.1:4000/api/media/t1/a.png",
+        );
+    });
+});
+
 describe("SdkSessionView readOnly", () => {
     const planApproval: SdkPendingApprovalRequest = {
         requestId: "plan-req",

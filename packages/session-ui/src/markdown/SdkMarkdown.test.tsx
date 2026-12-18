@@ -1,0 +1,250 @@
+import { afterEach, describe, expect, test } from "bun:test";
+import { act, type ReactNode } from "react";
+import { createRoot } from "react-dom/client";
+import { MSG, type MediaUrlCreatePayload } from "@taskflow/shared";
+import type { SdkSessionMedia, SdkTransport } from "../types";
+import type { MediaItem } from "../media/media-items";
+import { SdkMediaProvider } from "../media/MediaContext";
+import { SdkMarkdown } from "./SdkMarkdown";
+
+// @ts-expect-error react act env flag
+globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+
+const cleanups: (() => void)[] = [];
+
+afterEach(() => {
+    cleanups.splice(0).forEach((fn) => fn());
+    document.body.innerHTML = "";
+});
+
+const MEDIA: SdkSessionMedia = {
+    origin: "http://127.0.0.1:4000",
+    readSupported: true,
+    attachmentsSupported: false,
+};
+
+function fakeTransport() {
+    const mints: MediaUrlCreatePayload[] = [];
+    const transport: SdkTransport = {
+        sendRequest<TRes>(type: string, payload: unknown): Promise<TRes> {
+            if (type !== MSG.MEDIA_URL_CREATE) return Promise.reject(new Error(type));
+            const request = payload as MediaUrlCreatePayload;
+            mints.push(request);
+            const response = {
+                url: `/api/media/t${mints.length}/file`,
+                expiresAt: new Date(Date.now() + 3_600_000).toISOString(),
+            };
+            return Promise.resolve(response as TRes);
+        },
+        subscribeEvents: () => () => {},
+    };
+    return { transport, mints };
+}
+
+interface Harness {
+    container: HTMLElement;
+    mints: MediaUrlCreatePayload[];
+    viewer: { items: MediaItem[]; index: number }[];
+    opened: { path: string; line?: number }[];
+    render(text: string, opts?: { isStreaming?: boolean }): Promise<void>;
+}
+
+async function mount(
+    text: string,
+    opts?: { media?: SdkSessionMedia; isStreaming?: boolean },
+): Promise<Harness> {
+    const { transport, mints } = fakeTransport();
+    const viewer: Harness["viewer"] = [];
+    const opened: Harness["opened"] = [];
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    const root = createRoot(container);
+    cleanups.push(() => act(() => root.unmount()));
+    const openViewer = (items: MediaItem[], index: number) => viewer.push({ items, index });
+    const onOpenFile = (path: string, line?: number) => opened.push({ path, line });
+    const media = opts && "media" in opts ? opts.media : MEDIA;
+    const tree = (markdown: string, isStreaming?: boolean): ReactNode => (
+        <SdkMediaProvider
+            sessionId="s1"
+            transport={transport}
+            media={media}
+            openViewer={openViewer}>
+            <SdkMarkdown text={markdown} isStreaming={isStreaming} onOpenFile={onOpenFile} />
+        </SdkMediaProvider>
+    );
+    const render = async (markdown: string, renderOpts?: { isStreaming?: boolean }) => {
+        await act(async () => {
+            root.render(tree(markdown, renderOpts?.isStreaming));
+        });
+        await act(async () => {
+            await Promise.resolve();
+        });
+    };
+    await render(text, { isStreaming: opts?.isStreaming });
+    return { container, mints, viewer, opened, render };
+}
+
+function img(container: HTMLElement): HTMLImageElement {
+    const el = container.querySelector("img");
+    if (!el) throw new Error("no img");
+    return el;
+}
+
+function link(container: HTMLElement, label: string): HTMLAnchorElement {
+    const el = Array.from(container.querySelectorAll("a")).find((a) => a.textContent === label);
+    if (!el) throw new Error(`no link ${label}`);
+    return el;
+}
+
+function click(el: Element, init?: MouseEventInit) {
+    act(() => {
+        el.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, ...init }));
+    });
+}
+
+describe("SdkMarkdown media", () => {
+    test("a file image mints through the transport and loads from the backend origin", async () => {
+        const { container, mints } = await mount("![](/tmp/a.png)");
+        expect(mints).toEqual([
+            { sessionId: "s1", resource: { kind: "file", path: "/tmp/a.png" } },
+        ]);
+        expect(img(container).getAttribute("src")).toBe("http://127.0.0.1:4000/api/media/t1/file");
+        expect(img(container).getAttribute("loading")).toBe("lazy");
+    });
+
+    test("a direct image renders as is with no request", async () => {
+        const { container, mints } = await mount("![](https://x.test/a.png)");
+        expect(mints).toHaveLength(0);
+        expect(img(container).getAttribute("src")).toBe("https://x.test/a.png");
+    });
+
+    test("a file: URL mints its decoded path", async () => {
+        const { mints } = await mount("![](file:///tmp/%C3%A9.png)");
+        expect(mints.map((m) => m.resource)).toEqual([{ kind: "file", path: "/tmp/é.png" }]);
+    });
+
+    test("an encoded # stays part of the file name", async () => {
+        const { mints } = await mount("![](</tmp/a%23b.png>)");
+        expect(mints.map((m) => m.resource)).toEqual([{ kind: "file", path: "/tmp/a#b.png" }]);
+    });
+
+    test("a data: image renders directly", async () => {
+        const { container, mints } = await mount("![](data:image/png;base64,iVBO)");
+        expect(mints).toHaveLength(0);
+        expect(img(container).getAttribute("src")).toBe("data:image/png;base64,iVBO");
+    });
+
+    test("a non-media image destination is the file link", async () => {
+        const { container, mints, opened } = await mount("![](notes.txt)");
+        expect(mints).toHaveLength(0);
+        expect(container.querySelector("img")).toBeNull();
+        const anchor = container.querySelector("a");
+        if (!anchor) throw new Error("no link");
+        click(anchor);
+        expect(opened).toEqual([{ path: "notes.txt", line: undefined }]);
+    });
+
+    test("a link to an image opens the viewer; with a modifier it opens the file", async () => {
+        const { container, viewer, opened } = await mount("See [shot](/tmp/a.png)");
+        click(link(container, "shot"));
+        expect(viewer).toHaveLength(1);
+        expect(opened).toHaveLength(0);
+        click(link(container, "shot"), { metaKey: true });
+        expect(viewer).toHaveLength(1);
+        expect(opened).toEqual([{ path: "/tmp/a.png", line: undefined }]);
+    });
+
+    test("a path:line link still opens the editor at that line", async () => {
+        const { container, viewer, opened } = await mount("[src](src/x.ts:12)");
+        click(link(container, "src"));
+        expect(opened).toEqual([{ path: "src/x.ts", line: 12 }]);
+        expect(viewer).toHaveLength(0);
+    });
+
+    test("a backend without media shows the image as unavailable", async () => {
+        const { container, mints } = await mount("![](/tmp/a.png)", {
+            media: { ...MEDIA, readSupported: false },
+        });
+        expect(mints).toHaveLength(0);
+        expect(container.querySelector("img")).toBeNull();
+        expect(container.textContent).toContain("Image unavailable");
+    });
+
+    test("a message holding only a media link opens a one-item viewer", async () => {
+        const { container, viewer } = await mount("[shot](/tmp/a.png)");
+        click(link(container, "shot"));
+        expect(viewer).toHaveLength(1);
+        expect(viewer[0]?.index).toBe(0);
+        expect(viewer[0]?.items.map((i) => i.path)).toEqual(["/tmp/a.png"]);
+    });
+
+    test("a link to audio opens the viewer with an audio item", async () => {
+        const { container, viewer } = await mount("[song](/tmp/a.m4a)");
+        click(link(container, "song"));
+        expect(viewer[0]?.items[viewer[0].index]?.kind).toBe("audio");
+    });
+
+    test("clicking a direct image opens the viewer at it", async () => {
+        const { container, viewer } = await mount("![](/tmp/a.png)\n\n![](https://x.test/a.png)");
+        const direct = Array.from(container.querySelectorAll("img")).find(
+            (el) => el.getAttribute("src") === "https://x.test/a.png",
+        );
+        if (!direct) throw new Error("no direct img");
+        click(direct);
+        expect(viewer).toHaveLength(1);
+        expect(viewer[0]?.index).toBe(1);
+        expect(viewer[0]?.items).toHaveLength(2);
+    });
+
+    test("Enter on an image opens the viewer", async () => {
+        const { container, viewer } = await mount("![](/tmp/a.png)");
+        act(() => {
+            img(container).dispatchEvent(
+                new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }),
+            );
+        });
+        expect(viewer).toHaveLength(1);
+    });
+
+    test("a linked thumbnail follows the link destination", async () => {
+        const { container, viewer } = await mount("[![](/tmp/a.png)](/tmp/b.png)");
+        click(img(container));
+        expect(viewer).toHaveLength(1);
+        const { items, index } = viewer[0] ?? { items: [], index: -1 };
+        expect(items[index]?.path).toBe("/tmp/b.png");
+    });
+
+    test("video and audio embeds render players that mint their files", async () => {
+        const { container, mints } = await mount("![](/tmp/a.mp4)\n\n![](/tmp/b.mp3)");
+        expect(mints.map((m) => m.resource)).toEqual([
+            { kind: "file", path: "/tmp/a.mp4" },
+            { kind: "file", path: "/tmp/b.mp3" },
+        ]);
+        const video = container.querySelector("video");
+        const audio = container.querySelector("audio");
+        expect(video?.getAttribute("src")).toBe("http://127.0.0.1:4000/api/media/t1/file");
+        expect(video?.hasAttribute("controls")).toBe(true);
+        expect(audio?.getAttribute("preload")).toBe("none");
+        expect(audio?.getAttribute("src")).toBe("http://127.0.0.1:4000/api/media/t2/file");
+    });
+
+    test("a streaming message mints each image once across chunks", async () => {
+        const h = await mount("Here ![](/tmp/a.png)", { isStreaming: true });
+        await h.render("Here ![](/tmp/a.png) and more", { isStreaming: true });
+        await h.render("Here ![](/tmp/a.png) and more\n\nNext block", { isStreaming: true });
+        await h.render("Here ![](/tmp/a.png) and more\n\nNext block");
+        expect(h.mints).toHaveLength(1);
+        expect(img(h.container).getAttribute("src")).toBe(
+            "http://127.0.0.1:4000/api/media/t1/file",
+        );
+    });
+
+    test("unsafe links stay inert", async () => {
+        const { container } = await mount(
+            "[bad](javascript:alert(1)) [proto](//evil.example/x) [ext](https://example.com)",
+        );
+        expect(Array.from(container.querySelectorAll("a")).map((a) => a.textContent)).toEqual([
+            "ext",
+        ]);
+    });
+});
