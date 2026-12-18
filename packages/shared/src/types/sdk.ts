@@ -1,4 +1,5 @@
 import type { SdkPendingAttentionKind } from "../utils/pending-kind";
+import type { SdkImageAttachment, SdkOutputImage } from "./media";
 import type { SessionStatus } from "./task";
 
 export type SdkTurnStatus = "running" | "completed" | "interrupted" | "failed";
@@ -24,6 +25,8 @@ export interface SdkUserMessageItem extends SdkTurnItemBase {
     kind: "user_message";
     text: string;
     textTruncated?: boolean;
+    /** Images sent with the prompt (≤ `MEDIA_LIMITS.maxAttachments`). */
+    attachments?: SdkImageAttachment[];
 }
 
 export interface SdkAssistantMessageItem extends SdkTurnItemBase {
@@ -31,6 +34,8 @@ export interface SdkAssistantMessageItem extends SdkTurnItemBase {
     text: string;
     textTruncated?: boolean;
     streaming: boolean;
+    /** Images the agent generated (Codex), ≤ 8. Kept apart from `text` so truncation can't hide them. */
+    generatedImages?: { path: string }[];
 }
 
 export interface SdkReasoningItem extends SdkTurnItemBase {
@@ -88,6 +93,8 @@ export interface SdkToolCallItem extends SdkTurnItemBase {
     inputJson?: string;
     output?: string;
     outputTruncated?: boolean;
+    /** Images in the tool result, stored by the backend (≤ `MEDIA_LIMITS.maxOutputImages`). */
+    outputImages?: SdkOutputImage[];
     status: SdkItemStatus;
 }
 
@@ -224,6 +231,8 @@ export interface SdkSessionSnapshot {
     usage?: SdkUsageTotals;
     config?: SdkSessionConfig;
     error?: string;
+    /** The agent accepts image attachments in prompts. */
+    imageInput?: boolean;
 }
 
 export type SdkStreamEvent =
@@ -336,6 +345,8 @@ export interface SdkSessionHistoryPageResponse {
 export interface SdkSessionPromptPayload {
     sessionId: string;
     text: string;
+    /** Ids of uploaded attachments (`AttachmentUploadCreateResponse.attachmentId`). */
+    attachments?: string[];
 }
 
 export interface SdkSessionInterruptPayload {

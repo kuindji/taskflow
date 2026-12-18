@@ -30,6 +30,8 @@ export interface SystemInfo {
     os?: string;
     /** The phone app protocol window. Absent on a backend older than the native app. */
     mobileProtocol?: { current: number; minSupported: number };
+    /** Chat media support. Absent on a backend older than it: clients show placeholders and hide attach. */
+    media?: { version: 1; attachments: boolean };
 }
 
 export interface DesktopUpdateState {

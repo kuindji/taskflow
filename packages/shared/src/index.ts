@@ -7,6 +7,7 @@ export * from "./utils/browser-tab-label";
 export * from "./types/project";
 export * from "./types/task";
 export * from "./types/sdk";
+export * from "./types/media";
 export * from "./types/ws";
 export * from "./types/file";
 export * from "./types/git";

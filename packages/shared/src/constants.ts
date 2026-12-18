@@ -66,6 +66,31 @@ export const DISCOVERY_MAX_DISPLAY_NAME = 64;
  */
 export const DISCOVERY_MAX_BACKENDS = 64;
 
+/** Chat media limits. See docs/superpowers/plans/2026-12-18-chat-media/00-design.md → Limits. */
+export const MEDIA_LIMITS = {
+    urlTtlMs: 3_600_000,
+    urlRefreshMs: 1_800_000,
+    uploadTtlMs: 600_000,
+    maxOutputImages: 8,
+    maxImageBytes: 10 * 1024 * 1024,
+    maxAttachments: 10,
+    maxAttachmentBytes: 3.75 * 1024 * 1024,
+    maxAttachmentBytesPerMessage: 20 * 1024 * 1024,
+    pendingSweepMs: 86_400_000,
+    maxToolImageBytesPerItem: 32 * 1024 * 1024,
+    maxPendingPerSession: 20,
+    maxPendingBytesPerSession: 100 * 1024 * 1024,
+    storeBudgetBytes: 1024 * 1024 * 1024,
+} as const;
+
+/** Image types every agent accepts in a prompt. */
+export const SENDABLE_IMAGE_MIME_TYPES = [
+    "image/png",
+    "image/jpeg",
+    "image/gif",
+    "image/webp",
+] as const;
+
 // WebSocket message types
 export const MSG = {
     // Projects
@@ -143,6 +168,11 @@ export const MSG = {
     SDK_SESSION_ITEM_DETAIL: "sdk-session:item-detail",
     SDK_SESSION_EVENT: "sdk-session:event",
     SDK_PENDING_REQUESTS_CHANGED: "sdk-session:pending-requests-changed",
+
+    // Chat media (session-scoped: `sessionId` at the top of the payload)
+    MEDIA_URL_CREATE: "media:url-create",
+    ATTACHMENT_UPLOAD_CREATE: "media:attachment-upload-create",
+    ATTACHMENT_DISCARD: "media:attachment-discard",
     SDK_PENDING_REQUESTS_LIST: "sdk-session:pending-requests-list",
 
     // Files
