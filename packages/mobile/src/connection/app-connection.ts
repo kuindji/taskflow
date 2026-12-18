@@ -29,6 +29,7 @@ import { createAppLifecycleSource } from "../native/lifecycle";
 import { loadLastMachineId, saveLastMachineId } from "../native/preferences";
 import { loadSavedMachines, saveSavedMachines } from "../native/secure-store";
 import { createNativeWebSocket } from "../native/websocket";
+import { attachmentDrafts } from "../session/attachment-drafts-store";
 import { sessionUi } from "../session/session-ui-store";
 
 const EXCHANGE_DEADLINE_MS = 15_000;
@@ -214,6 +215,7 @@ export function createAppConnection(): AppConnection {
             useMobileStore.getState().reset();
             if (previous) useSdkSessionStore.getState().clearBackend(previous.backendId);
             sessionUi.clearAll();
+            attachmentDrafts.disposeAll();
             eventTap?.reset();
             archiveWanted = false;
             archiveLoader = newArchiveLoader();

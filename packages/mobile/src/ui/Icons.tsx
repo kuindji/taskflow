@@ -1,5 +1,6 @@
 import type { ReactElement } from "react";
 import { StyleSheet, View } from "react-native";
+import Svg, { Path } from "react-native-svg";
 
 /** Crisp hairline chevron pointing right (or down when `rotated`). */
 export function ChevronIcon(props: {
@@ -166,6 +167,23 @@ export function SlidersIcon(props: {
                 </View>
             ))}
         </View>
+    );
+}
+
+/** Paperclip outline (attach photos), drawn with the same 1.75 stroke as the outline icons. */
+export function PaperclipIcon(props: { color: string; size?: number }): ReactElement {
+    const size = props.size ?? 18;
+    return (
+        <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+            <Path
+                d="M16.5 7.5v8.25a4.5 4.5 0 0 1-9 0V5.25a3 3 0 0 1 6 0v10.5a1.5 1.5 0 0 1-3 0V7.5"
+                stroke={props.color}
+                strokeWidth={1.75 * (24 / size)}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                transform="rotate(40 12 12)"
+            />
+        </Svg>
     );
 }
 

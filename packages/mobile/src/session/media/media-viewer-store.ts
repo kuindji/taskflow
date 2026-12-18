@@ -5,6 +5,7 @@
 import { Alert } from "react-native";
 
 import { isPresentationSourceMounted } from "../../lib/viewer-items";
+import { localFileHolds } from "../../native/local-file-holds-store";
 import { mediaFileCache } from "../../native/media-file-store";
 import {
     dismissFile,
@@ -26,6 +27,7 @@ export function mediaViewerSession(): MediaViewerSession {
         localOriginalFor: (request) => mediaFileCache().localOriginalFor(request),
         rasteriseSvg: (svgUri, maxPixel) => svgRasteriser().rasterise(svgUri, maxPixel),
         isSourceMounted: isPresentationSourceMounted,
+        holdLocalFile: (uri) => localFileHolds().hold(uri),
         onError: (error) => Alert.alert("Couldn't open media", mediaErrorText(error)),
     });
     return instance;

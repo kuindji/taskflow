@@ -48,6 +48,19 @@ interface DraftEntry {
     pendingId: string | null;
 }
 
+const UPLOAD_ERRORS: Record<number, string> = {
+    404: "Upload expired, retry",
+    409: "Upload expired, retry",
+    413: "Image is too large",
+    503: "Backend is busy, retry",
+    507: "Backend disk is full",
+};
+
+/** What a failed upload's HTTP status means to the user. */
+export function uploadErrorMessage(status: number): string {
+    return UPLOAD_ERRORS[status] ?? `Upload failed (${status})`;
+}
+
 function errorMessage(error: unknown): string {
     return error instanceof Error ? error.message : String(error);
 }

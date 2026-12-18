@@ -8,6 +8,7 @@ import type { SdkTransport } from "../types";
 import {
     canSendPrompt,
     createAttachmentDrafts,
+    uploadErrorMessage,
     type AttachmentDraft,
     type UploadFn,
 } from "./attachment-drafts";
@@ -404,5 +405,16 @@ describe("canSendPrompt", () => {
         expect(canSendPrompt("hi", [])).toBe(true);
         expect(canSendPrompt("hi", [draft("uploading")])).toBe(false);
         expect(canSendPrompt("hi", [draft("failed")])).toBe(false);
+    });
+});
+
+describe("uploadErrorMessage", () => {
+    test("names the statuses the upload route answers, and the code otherwise", () => {
+        expect(uploadErrorMessage(404)).toBe("Upload expired, retry");
+        expect(uploadErrorMessage(409)).toBe("Upload expired, retry");
+        expect(uploadErrorMessage(413)).toBe("Image is too large");
+        expect(uploadErrorMessage(503)).toBe("Backend is busy, retry");
+        expect(uploadErrorMessage(507)).toBe("Backend disk is full");
+        expect(uploadErrorMessage(500)).toBe("Upload failed (500)");
     });
 });

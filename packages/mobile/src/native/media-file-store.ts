@@ -12,6 +12,7 @@ import {
     type MediaFileCache,
 } from "./media-file-cache";
 import { decodeDataUri, mimeTypeOf } from "../lib/data-uri";
+import { deleteLocalFile, localFileHolds } from "./local-file-holds-store";
 import { makeThumbnail } from "./media-thumbnail";
 
 function fileSink(destUri: string) {
@@ -22,7 +23,7 @@ function fileSink(destUri: string) {
         return {
             write: (bytes: Uint8Array) => handle.writeBytes(bytes),
             close: () => handle.close(),
-            remove: () => deleteFile(destUri),
+            remove: () => deleteLocalFile(destUri),
         };
     };
 }
@@ -80,15 +81,6 @@ async function download(url: string, destUri: string, maxBytes: number): Promise
     );
 }
 
-function deleteFile(uri: string): void {
-    try {
-        const file = new File(uri);
-        if (file.exists) file.delete();
-    } catch {
-        // Already gone or unreachable: nothing to free.
-    }
-}
-
 function deleteDirectory(uri: string): void {
     try {
         const directory = new Directory(uri);
@@ -120,8 +112,9 @@ export function mediaFileCache(): MediaFileCache {
         ensureDirectory: (uri) => {
             new Directory(uri).create({ intermediates: true, idempotent: true });
         },
-        deleteFile,
+        deleteFile: deleteLocalFile,
         deleteDirectory,
+        holdLocalFile: (uri) => localFileHolds().hold(uri),
         now: Date.now,
     });
     return instance;

@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { MEDIA_LIMITS } from "@taskflow/shared";
-import { downscaledSize, prepareAttachmentImage, type DecodeImage } from "./image-downscale";
+import { attachmentFileName, downscaledSize } from "./downscale-size";
+import { prepareAttachmentImage, type DecodeImage } from "./image-downscale";
 
 const LARGE = MEDIA_LIMITS.maxAttachmentBytes + 1;
 
@@ -57,6 +58,15 @@ describe("downscaledSize", () => {
 
     test("never upscales", () => {
         expect(downscaledSize(1200, 800)).toEqual({ width: 1200, height: 800 });
+    });
+});
+
+describe("attachmentFileName", () => {
+    test("swaps the extension for the output type", () => {
+        expect(attachmentFileName("IMG_1.HEIC", "image/jpeg")).toBe("IMG_1.jpg");
+        expect(attachmentFileName("shot.tiff", "image/png")).toBe("shot.png");
+        expect(attachmentFileName("noext", "image/jpeg")).toBe("noext.jpg");
+        expect(attachmentFileName("", "image/jpeg")).toBe("image.jpg");
     });
 });
 

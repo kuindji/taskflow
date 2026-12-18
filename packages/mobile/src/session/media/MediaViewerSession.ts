@@ -31,6 +31,8 @@ export interface MediaViewerDeps {
     rasteriseSvg(svgUri: string, maxPixel: number): Promise<LeasedFile>;
     /** A `PresentationSource` with this id is mounted (see `mountPresentationSource`). */
     isSourceMounted(sourceId: string): boolean;
+    /** Keeps a file the app made (a composer draft) until the returned release runs. */
+    holdLocalFile(uri: string): () => void;
     /** A presentation that could not open (or a video whose URL could not be minted). */
     onError?(error: unknown): void;
 }
@@ -167,7 +169,12 @@ export function createMediaViewerSession(deps: MediaViewerDeps): MediaViewerSess
             native.presentFiles(call.uris, call.names, target.index, call.sourceIds, id),
         );
         pager.forEach((item, index) => {
-            if (call.uris[index] !== null) return;
+            const localUri = call.uris[index];
+            // A local bitmap is shown in place: keep its file until the viewer closes.
+            if (typeof localUri === "string") {
+                presentation.hold({ uri: localUri, release: deps.holdLocalFile(localUri) });
+                return;
+            }
             pageFile(context, item, presentation.hold).then(
                 (files) => {
                     if (files === null) return;

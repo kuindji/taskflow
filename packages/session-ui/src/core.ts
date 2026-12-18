@@ -51,9 +51,16 @@ export {
 export {
     canSendPrompt,
     createAttachmentDrafts,
+    uploadErrorMessage,
     type AttachmentDraft,
     type UploadFn,
 } from "./media/attachment-drafts";
+
+export {
+    ATTACHMENT_JPEG_QUALITY,
+    attachmentFileName,
+    downscaledSize,
+} from "./media/downscale-size";
 
 export {
     galleryAt,

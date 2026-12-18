@@ -53,6 +53,8 @@ function harness(options?: { mounted?: string[]; mint?: Promise<{ url: string }>
     const rasters: { svg: string; released: number }[] = [];
     const finished = new Set<string>();
     const mints: string[] = [];
+    /** Holds on local files: +1 on hold, -1 on release. */
+    const localHolds = new Map<string, number>();
     const cache = {
         get: () => ({ status: "loading", url: null }) as const,
         whenReady: () => Promise.reject(new Error("unused")),
@@ -122,6 +124,10 @@ function harness(options?: { mounted?: string[]; mint?: Promise<{ url: string }>
             };
         },
         isSourceMounted: (id) => options?.mounted?.includes(id) ?? false,
+        holdLocalFile: (uri) => {
+            localHolds.set(uri, (localHolds.get(uri) ?? 0) + 1);
+            return () => localHolds.set(uri, (localHolds.get(uri) ?? 0) - 1);
+        },
     };
     const session = createMediaViewerSession(deps);
     const context = { sessionId: "s1", cache };
@@ -138,6 +144,7 @@ function harness(options?: { mounted?: string[]; mint?: Promise<{ url: string }>
         original,
         rasters,
         mints,
+        localHolds,
         settle,
         presentedId,
         updates: () => calls.filter((call) => call[0] === "updateFile"),
@@ -287,6 +294,18 @@ describe("MediaViewerSession", () => {
         expect(h.updates()).toEqual([]);
     });
 
+    test("a local draft's file is held until the viewer closes", async () => {
+        const h = harness();
+        const draft = localMediaItem("file:///picker/a.jpg", "a.jpg", "image/jpeg");
+        const remote = item("https://example.com/b.png");
+        h.session.open(h.context, [draft, remote], 0);
+        expect(h.localHolds.get("file:///picker/a.jpg")).toBe(1);
+        expect(h.localHolds.size).toBe(1);
+        h.settle(h.presentedId());
+        await tick();
+        expect(h.localHolds.get("file:///picker/a.jpg")).toBe(0);
+    });
+
     test("an SVG without a mounted source view gets a raster; Share gets the original", async () => {
         const h = harness();
         const svg = item("/w/d.svg");
@@ -410,6 +429,7 @@ describe("MediaViewerSession", () => {
             deleteFile: () => {},
             deleteDirectory: () => {},
             now: () => 0,
+            holdLocalFile: () => () => {},
         });
         files.setMachine("m1");
         const asked: string[] = [];
@@ -438,6 +458,7 @@ describe("MediaViewerSession", () => {
             localOriginalFor: files.localOriginalFor,
             rasteriseSvg: () => Promise.reject(new Error("unused")),
             isSourceMounted: () => false,
+            holdLocalFile: () => () => {},
         });
         session.open({ sessionId: "s1", cache: urlCache }, [shot], 0);
         await tick();

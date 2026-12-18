@@ -30,6 +30,7 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
             },
             // The viewer's Save to Photos asks for add-only access.
             NSPhotoLibraryAddUsageDescription: "Save images from chats to Photos.",
+            NSPhotoLibraryUsageDescription: "Attach photos to chat messages.",
         },
     },
     plugins: [

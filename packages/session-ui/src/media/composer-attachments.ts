@@ -8,7 +8,12 @@ import {
     type RefObject,
 } from "react";
 import type { SdkTransport } from "../types";
-import { createAttachmentDrafts, type AttachmentDraft, type UploadFn } from "./attachment-drafts";
+import {
+    createAttachmentDrafts,
+    uploadErrorMessage,
+    type AttachmentDraft,
+    type UploadFn,
+} from "./attachment-drafts";
 import { prepareAttachmentImage } from "./image-downscale";
 
 /** Where a composer's images go: the session, over its backend's transport and HTTP origin. */
@@ -17,14 +22,6 @@ export interface ComposerAttachmentTarget {
     sessionId: string;
     origin: string;
 }
-
-const UPLOAD_ERRORS: Record<number, string> = {
-    404: "Upload expired, retry",
-    409: "Upload expired, retry",
-    413: "Image is too large",
-    503: "Backend is busy, retry",
-    507: "Backend disk is full",
-};
 
 /** POSTs the file to the reservation's URL (the route answers the CORS preflight). */
 export const fetchUpload: UploadFn = async (url, body, mimeType, _sizeBytes, signal) => {
@@ -36,7 +33,7 @@ export const fetchUpload: UploadFn = async (url, body, mimeType, _sizeBytes, sig
         signal,
     });
     if (!response.ok) {
-        throw new Error(UPLOAD_ERRORS[response.status] ?? `Upload failed (${response.status})`);
+        throw new Error(uploadErrorMessage(response.status));
     }
 };
 

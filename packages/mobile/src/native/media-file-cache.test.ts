@@ -64,6 +64,8 @@ function fakeDeps(opts?: { sizeBytes?: number }) {
     const downloads: { url: string; dest: string; maxBytes: number }[] = [];
     const thumbnails: string[] = [];
     const deletedDirs: string[] = [];
+    /** Holds on local files, by URI. */
+    const holds = new Map<string, number>();
     let clock = 0;
     const deps: MediaFileCacheDeps = {
         rootUri: ROOT,
@@ -94,8 +96,12 @@ function fakeDeps(opts?: { sizeBytes?: number }) {
             }
         },
         now: () => ++clock,
+        holdLocalFile: (uri) => {
+            holds.set(uri, (holds.get(uri) ?? 0) + 1);
+            return () => holds.set(uri, (holds.get(uri) ?? 0) - 1);
+        },
     };
-    return { deps, files, downloads, thumbnails, deletedDirs };
+    return { deps, files, downloads, thumbnails, deletedDirs, holds };
 }
 
 function deferred() {
@@ -186,6 +192,22 @@ describe("media file cache", () => {
             mimeType: null,
         });
         expect(downloads).toHaveLength(0);
+    });
+
+    test("a local original holds its file until released", async () => {
+        const { deps, holds } = fakeDeps();
+        const cache = createMediaFileCache(deps);
+        const item: MediaItem = {
+            key: "local",
+            name: "pick.jpg",
+            kind: "image",
+            source: { kind: "local", uri: "file:///picks/pick.jpg" },
+            isSvg: false,
+        };
+        const original = await cache.localOriginalFor({ sessionId: "s", item, cache: null });
+        expect(holds.get("file:///picks/pick.jpg")).toBe(1);
+        original.release();
+        expect(holds.get("file:///picks/pick.jpg")).toBe(0);
     });
 
     test("a new revision gives a new file; the old one stays until evicted", async () => {

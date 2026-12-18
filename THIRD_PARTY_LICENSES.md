@@ -55,6 +55,7 @@ The mobile app shows the t3code and JetBrains Mono entries below, plus the licen
   - `packages/session-ui/src/media/media-download.ts` (adapted from `apps/web/src/components/media/mediaContent.ts`)
   - `packages/session-ui/src/media/ComposerAttachmentStrip.tsx` (adapted from `apps/web/src/components/chat/ComposerAttachmentStrip.tsx`)
   - `packages/session-ui/src/media/image-downscale.ts` (adapted from `apps/web/src/lib/imageCompression.ts`)
+  - `packages/session-ui/src/media/downscale-size.ts` (the size cap and JPEG quality, from `apps/web/src/lib/imageCompression.ts`)
   - `packages/session-ui/src/media/composer-attachments.ts` (blurred-composer paste routing, adapted from `apps/web/src/components/chat/usePasteToFocusComposer.ts`)
   - `packages/session-ui/src/components/SdkTimeline.tsx` (the user-message image collage, from `apps/web/src/components/chat/TimelineUserMessageRow.tsx`)
   - `packages/backend/src/services/sdk/codex-driver.ts` (the image data-URL pattern, from `apps/server/src/orchestration-v2/Adapters/CodexAdapter.ts`)
@@ -69,6 +70,10 @@ The mobile app shows the t3code and JetBrains Mono entries below, plus the licen
   - `packages/mobile/src/lib/viewer-items.ts` (adapted from `apps/mobile/src/lib/filePreviewGallery.ts`)
   - `packages/mobile/src/session/media/MediaViewerSession.ts` (adapted from `apps/mobile/src/components/ui/FilePreviewSession.tsx` and `FilePreviewModal.tsx`)
   - `packages/mobile/src/session/media/media-actions.ts` (adapted from `apps/mobile/src/state/mediaActions.ts` and `lib/saveToMediaLibrary.ts`)
+  - `packages/mobile/src/native/attachment-upload.ts` (adapted from `apps/mobile/src/lib/attachmentUpload.ts` `uploadFileBytes`)
+  - `packages/mobile/src/lib/composer-images.ts` (adapted from `apps/mobile/src/lib/composerImages.ts` and `composerImageFit.ts`)
+  - `packages/mobile/src/native/composer-image-deps.ts` (adapted from `apps/mobile/src/lib/composerImageFit.ts`)
+  - `packages/mobile/src/session/media/ComposerAttachments.tsx` (adapted from `apps/mobile/src/components/ComposerAttachmentStrip.tsx`)
 
 ```text
 MIT License

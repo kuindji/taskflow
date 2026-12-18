@@ -92,6 +92,8 @@ export interface MediaFileCacheDeps {
     deleteFile(uri: string): void;
     deleteDirectory(uri: string): void;
     now(): number;
+    /** Keeps a file the app made (a composer draft) until the returned release runs. */
+    holdLocalFile(uri: string): () => void;
 }
 
 type MediaFileFailure =
@@ -148,7 +150,8 @@ export interface MediaFileCache {
     /**
      * The item's bytes as a local file, leased to the caller (call `release` when it is no
      * longer shown or read). Resource items use the URL the session cache already keeps fresh
-     * (no extra mint); direct items download their URI; local items return as they are.
+     * (no extra mint); direct items download their URI; local items return as they are, held
+     * (`holdLocalFile`) so a discarded draft's file outlives the lease.
      * Concurrent calls for one file share a download; a new revision is a new file. SVG items
      * (and `image/svg+xml` responses) are capped at 1 MiB, the rest at 50 MiB. Rejects with a
      * `MediaFileError`.
@@ -186,8 +189,6 @@ interface MintedUrl {
     url: string;
     revision?: string;
 }
-
-const NO_LEASE = (): void => {};
 
 const FNV_OFFSET = 0xcbf29ce484222325n;
 const FNV_PRIME = 0x100000001b3n;
@@ -383,7 +384,12 @@ export function createMediaFileCache(
         const { sessionId, item, cache } = request;
         const source = item.source;
         if (source.kind === "local") {
-            return { uri: source.uri, mimeType: null, fileKey: null, release: NO_LEASE };
+            return {
+                uri: source.uri,
+                mimeType: null,
+                fileKey: null,
+                release: deps.holdLocalFile(source.uri),
+            };
         }
         if (machineDir === null) throw new MediaFileError("no-machine");
         const gen = generation;

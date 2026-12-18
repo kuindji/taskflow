@@ -1,6 +1,13 @@
 import { buildComposerConfigOptions } from "@taskflow/mobile-core";
-import { sessionTurnKey, useSdkSessionStore, type SdkTransport } from "@taskflow/session-ui/core";
-import { useEffect, useMemo, useState, type ReactElement } from "react";
+import {
+    sessionTurnKey,
+    useSdkSessionStore,
+    type AttachmentDraft,
+    type SdkTransport,
+} from "@taskflow/session-ui/core";
+import { MEDIA_LIMITS } from "@taskflow/shared";
+import { launchImageLibraryAsync } from "expo-image-picker";
+import { useEffect, useMemo, useState, useSyncExternalStore, type ReactElement } from "react";
 import {
     ActionSheetIOS,
     Keyboard,
@@ -12,14 +19,28 @@ import {
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
-import { composerMode, type ComposerStopState } from "../lib/composer-state";
+import { useConnection } from "../connection/useConnection";
+import { prepareComposerImage } from "../lib/composer-images";
+import {
+    canSendComposer,
+    composerMode,
+    sendComposer,
+    type ComposerStopState,
+} from "../lib/composer-state";
+import { composerImageDeps } from "../native/composer-image-deps";
+import { localFileHolds } from "../native/local-file-holds-store";
 import { useTheme } from "../theme/useTheme";
-import { SlidersIcon } from "../ui/Icons";
+import { PaperclipIcon, SlidersIcon } from "../ui/Icons";
 import { TYPE } from "../ui/type";
+import { attachmentDrafts } from "./attachment-drafts-store";
+import { ComposerAttachments } from "./media/ComposerAttachments";
 import { sessionUi, useSessionUi } from "./session-ui-store";
 
 const MAX_LINES = 6;
 const LINE_HEIGHT = 22;
+const NO_DRAFTS: AttachmentDraft[] = [];
+const noSubscription = () => () => {};
+const notPreparing = () => false;
 
 function errorMessage(error: unknown): string {
     return error instanceof Error ? error.message : String(error);
@@ -74,6 +95,30 @@ export function Composer(props: {
     const mode = composerMode(turnKey, stop, now);
     const closed = meta?.state === "closed";
 
+    const { media } = useConnection();
+    const attachEnabled =
+        meta?.imageInput === true && media?.attachmentsSupported === true && !closed;
+    const mediaOrigin = media?.origin ?? null;
+    const session = useMemo(
+        () =>
+            mediaOrigin === null
+                ? null
+                : attachmentDrafts.forSession(sessionKey, {
+                      transport,
+                      origin: mediaOrigin,
+                      sessionId,
+                  }),
+        [sessionKey, transport, mediaOrigin, sessionId],
+    );
+    const drafts = useSyncExternalStore(
+        session?.subscribe ?? noSubscription,
+        session ? () => session.drafts.list() : () => NO_DRAFTS,
+    );
+    const preparing = useSyncExternalStore(
+        session?.subscribe ?? noSubscription,
+        session ? session.preparing : notPreparing,
+    );
+
     // Re-render once a second only while waiting for Force stop to unlock.
     useEffect(() => {
         if (mode !== "interrupting") return undefined;
@@ -94,21 +139,69 @@ export function Composer(props: {
         return { modes: options.permissionModes, field, current };
     }, [meta?.agentType, meta?.config]);
 
+    const canSend = canSendComposer({ text: draft, drafts, preparing, sending, closed });
+
     const send = async () => {
-        const text = draft.trim();
-        if (!text || sending || closed) return;
+        if (!canSend) return;
         const store = useSdkSessionStore.getState();
         const revision = store.draftRevisionsBySession[sessionKey] ?? 0;
         sessionUi.setSending(sessionKey, true);
         setError(null);
         try {
-            await store.sendPrompt(transport, sessionId, text);
-            useSdkSessionStore.getState().clearDraftIfRevision(sessionKey, revision);
+            await sendComposer({
+                text: draft,
+                readyIds: () => (session ? session.drafts.readyIds() : []),
+                sendPrompt: (text, ids) => store.sendPrompt(transport, sessionId, text, ids),
+                onSent: (ids) => {
+                    useSdkSessionStore.getState().clearDraftIfRevision(sessionKey, revision);
+                    session?.drafts.clear(ids);
+                },
+            });
         } catch (failure) {
             setError(errorMessage(failure));
         } finally {
             sessionUi.setSending(sessionKey, false);
         }
+    };
+
+    /** Picks photos and adds each prepared one as a draft; failures are listed in the error. */
+    const attach = async () => {
+        if (!session) return;
+        const messages: string[] = [];
+        try {
+            const result = await launchImageLibraryAsync({
+                mediaTypes: ["images"],
+                allowsMultipleSelection: true,
+                selectionLimit: Math.max(1, MEDIA_LIMITS.maxAttachments - drafts.length),
+                base64: false,
+                quality: 1,
+                shouldDownloadFromNetwork: true,
+            });
+            if (result.canceled) return;
+            for (const asset of result.assets) {
+                const done = session.beginPreparing();
+                try {
+                    const prepared = await prepareComposerImage(asset, composerImageDeps);
+                    if ("error" in prepared) {
+                        for (const uri of [...prepared.temporaries, asset.uri]) {
+                            localFileHolds().discard(uri);
+                        }
+                        messages.push(`${asset.fileName || "Image"}: ${prepared.error}`);
+                        continue;
+                    }
+                    const { uri, name, mimeType, sizeBytes, temporaries } = prepared;
+                    // The original pick goes with the draft when a render replaced it.
+                    const extra = uri === asset.uri ? temporaries : [...temporaries, asset.uri];
+                    const added = session.addFile({ uri, name, mimeType, sizeBytes }, extra);
+                    if ("error" in added) messages.push(`${name}: ${added.error}`);
+                } finally {
+                    done();
+                }
+            }
+        } catch (failure) {
+            messages.push(errorMessage(failure));
+        }
+        setError(messages.length > 0 ? messages.join("\n") : null);
     };
 
     const pressStop = async () => {
@@ -171,7 +264,6 @@ export function Composer(props: {
                 : mode === "stopping"
                   ? "Stopping…"
                   : null;
-    const canSend = draft.trim().length > 0 && !sending && !closed;
     const currentLabel =
         permission?.modes.find((option) => option.value === permission.current)?.label ??
         permission?.current ??
@@ -189,6 +281,11 @@ export function Composer(props: {
                     paddingBottom: keyboardVisible ? 8 : Math.max(insets.bottom, 8),
                 },
             ]}>
+            <ComposerAttachments
+                drafts={drafts}
+                onRemove={(id) => session?.drafts.remove(id)}
+                onRetry={(id) => session?.drafts.retry(id)}
+            />
             <View
                 style={[styles.box, { backgroundColor: theme.card, borderColor: theme.hairline }]}>
                 {permission ? (
@@ -204,6 +301,16 @@ export function Composer(props: {
                                 {currentLabel}
                             </Text>
                         ) : null}
+                    </Pressable>
+                ) : null}
+                {attachEnabled ? (
+                    <Pressable
+                        accessibilityRole="button"
+                        accessibilityLabel="Attach photos"
+                        hitSlop={6}
+                        onPress={() => void attach()}
+                        style={styles.attach}>
+                        <PaperclipIcon color={theme.mutedForeground} />
                     </Pressable>
                 ) : null}
                 <TextInput
@@ -295,6 +402,7 @@ const styles = StyleSheet.create({
         marginLeft: -6,
         paddingHorizontal: 4,
     },
+    attach: { minHeight: 32, justifyContent: "center", paddingHorizontal: 4 },
     optionsLabel: { fontSize: TYPE.caption, fontWeight: "600" },
     box: {
         flexDirection: "row",

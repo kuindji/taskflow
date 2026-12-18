@@ -1,8 +1,6 @@
 // Ported from t3code (MIT): apps/web/src/lib/imageCompression.ts at 9fee7d719e (shrink the long side to the edge cap before encoding; a JPEG gets a white matte because it has no alpha).
 import { MEDIA_LIMITS, isSendableImageMime } from "@taskflow/shared";
-
-const MAX_LONG_SIDE = 2048;
-const JPEG_QUALITY = 0.9;
+import { ATTACHMENT_JPEG_QUALITY, attachmentFileName, downscaledSize } from "./downscale-size";
 
 type OutputMime = "image/png" | "image/jpeg";
 
@@ -22,22 +20,6 @@ interface DecodedImage {
 
 /** Decodes an image file; null when the browser can't. */
 export type DecodeImage = (file: Blob) => Promise<DecodedImage | null>;
-
-/** The size an image is drawn at: the long side at most 2048 px, never upscaled. */
-export function downscaledSize(width: number, height: number): { width: number; height: number } {
-    const scale = Math.min(1, MAX_LONG_SIDE / Math.max(width, height));
-    return {
-        width: Math.max(1, Math.round(width * scale)),
-        height: Math.max(1, Math.round(height * scale)),
-    };
-}
-
-function renamed(name: string, mimeType: OutputMime): string {
-    const extension = mimeType === "image/png" ? ".png" : ".jpg";
-    const dot = name.lastIndexOf(".");
-    const base = dot > 0 ? name.slice(0, dot) : name || "image";
-    return base + extension;
-}
 
 const decodeWithCanvas: DecodeImage = async (file) => {
     if (typeof createImageBitmap !== "function") return null;
@@ -103,10 +85,10 @@ export async function prepareAttachmentImage(
             file.type === "image/png" && rendered.hasAlpha() ? "image/png" : "image/jpeg";
         const blob = await rendered.encode(
             mimeType,
-            mimeType === "image/jpeg" ? JPEG_QUALITY : undefined,
+            mimeType === "image/jpeg" ? ATTACHMENT_JPEG_QUALITY : undefined,
         );
         if (!blob) return file;
-        return new File([blob], renamed(file.name, mimeType), { type: mimeType });
+        return new File([blob], attachmentFileName(file.name, mimeType), { type: mimeType });
     } finally {
         image.close();
     }
