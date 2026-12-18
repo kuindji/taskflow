@@ -1,5 +1,11 @@
 import { describe, expect, test } from "bun:test";
-import { FORCE_STOP_AFTER_MS, type AttachmentDraft } from "@taskflow/session-ui/core";
+import {
+    FORCE_STOP_AFTER_MS,
+    createAttachmentDrafts,
+    type AttachmentDraft,
+    type SdkTransport,
+} from "@taskflow/session-ui/core";
+import { MSG, type AttachmentUploadCreateResponse } from "@taskflow/shared";
 
 import {
     attachPhotos,
@@ -84,6 +90,7 @@ describe("sendComposer", () => {
             deps: (text: string) => ({
                 text,
                 readyIds: () => readyIds,
+                submit: () => () => {},
                 sendPrompt: async (prompt: string, ids: string[]) => {
                     prompts.push([prompt, ids]);
                 },
@@ -115,11 +122,13 @@ describe("sendComposer", () => {
         expect(await sendComposer(h.deps(" "))).toBe(false);
         expect(h.prompts).toEqual([]);
     });
-    test("a failed send propagates and claims nothing", async () => {
+    test("a failed send propagates, claims nothing, and releases its submission", async () => {
         const sent: string[][] = [];
+        let released = 0;
         const send = sendComposer({
             text: "hi",
             readyIds: () => ["att1"],
+            submit: () => () => released++,
             sendPrompt: () => Promise.reject(new Error("offline")),
             onSent: (ids) => sent.push(ids),
         });
@@ -130,6 +139,58 @@ describe("sendComposer", () => {
         expect(error).toBeInstanceOf(Error);
         expect(error instanceof Error ? error.message : "").toBe("offline");
         expect(sent).toEqual([]);
+        expect(released).toBe(1);
+    });
+    test("a dispose while the send is pending discards nothing it submitted", async () => {
+        const discarded: string[][] = [];
+        const transport: SdkTransport = {
+            sendRequest<TRes>(type: string, payload: unknown): Promise<TRes> {
+                if (type === MSG.ATTACHMENT_UPLOAD_CREATE) {
+                    const reply: AttachmentUploadCreateResponse = {
+                        attachmentId: "att1",
+                        url: "/api/upload/att1",
+                        expiresAt: "",
+                    };
+                    return Promise.resolve(reply as TRes);
+                }
+                if (type === MSG.ATTACHMENT_DISCARD) {
+                    discarded.push((payload as { attachmentIds: string[] }).attachmentIds);
+                }
+                return Promise.resolve({} as TRes);
+            },
+            subscribeEvents: () => () => {},
+        };
+        const drafts = createAttachmentDrafts({
+            transport,
+            origin: "http://host:1",
+            sessionId: "s1",
+            upload: async () => {},
+        });
+        drafts.add({
+            name: "a.png",
+            mimeType: "image/png",
+            sizeBytes: 10,
+            body: "file:///a.png",
+            previewUri: "file:///a.png",
+        });
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        expect(drafts.readyIds()).toEqual(["att1"]);
+
+        let finishSend: () => void = () => {};
+        const send = sendComposer({
+            text: "",
+            readyIds: drafts.readyIds,
+            submit: drafts.submit,
+            sendPrompt: () =>
+                new Promise<void>((resolve) => {
+                    finishSend = resolve;
+                }),
+            onSent: (ids) => drafts.clear(ids),
+        });
+        drafts.dispose();
+        finishSend();
+        expect(await send).toBe(true);
+        expect(discarded).toEqual([]);
     });
 });
 

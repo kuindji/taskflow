@@ -158,6 +158,7 @@ export function Composer(props: {
             await sendComposer({
                 text: draft,
                 readyIds: () => (session ? session.drafts.readyIds() : []),
+                submit: (ids) => (session ? session.drafts.submit(ids) : () => {}),
                 sendPrompt: (text, ids) => store.sendPrompt(transport, sessionId, text, ids),
                 onSent: (ids) => {
                     useSdkSessionStore.getState().clearDraftIfRevision(sessionKey, revision);

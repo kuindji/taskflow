@@ -51,13 +51,14 @@ export function canSendComposer(input: {
 }
 
 /**
- * Sends the trimmed text with the ready drafts' attachment ids, then reports them sent. Returns
- * false, sending nothing, when a draft isn't ready or there is nothing to send; a failed send
- * rejects.
+ * Sends the trimmed text with the ready drafts' attachment ids, then reports them sent. The ids
+ * stay submitted (a dispose meanwhile doesn't discard them) until the send settles. Returns false,
+ * sending nothing, when a draft isn't ready or there is nothing to send; a failed send rejects.
  */
 export async function sendComposer(deps: {
     text: string;
     readyIds(): string[] | null;
+    submit(attachmentIds: string[]): () => void;
     sendPrompt(text: string, attachmentIds: string[]): Promise<void>;
     onSent(attachmentIds: string[]): void;
 }): Promise<boolean> {
@@ -65,8 +66,13 @@ export async function sendComposer(deps: {
     const ids = deps.readyIds();
     if (ids === null) return false;
     if (text === "" && ids.length === 0) return false;
-    await deps.sendPrompt(text, ids);
-    deps.onSent(ids);
+    const release = deps.submit(ids);
+    try {
+        await deps.sendPrompt(text, ids);
+        deps.onSent(ids);
+    } finally {
+        release();
+    }
     return true;
 }
 

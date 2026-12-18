@@ -171,6 +171,12 @@ export function useComposerAttachments(
         (attachmentIds: string[]) => current?.drafts.clear(attachmentIds),
         [current],
     );
+    /** A send went out with these ids: dispose won't discard them until the release runs. */
+    const submit = useCallback(
+        (attachmentIds: string[]): (() => void) =>
+            current ? current.drafts.submit(attachmentIds) : () => {},
+        [current],
+    );
     /** The drafts' attachment ids; null while any isn't ready. */
     const readyIds = useCallback(
         (): string[] | null => (current ? current.drafts.readyIds() : []),
@@ -186,6 +192,7 @@ export function useComposerAttachments(
         remove,
         retry,
         clearSent,
+        submit,
         readyIds,
     };
 }

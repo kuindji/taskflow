@@ -239,6 +239,32 @@ describe("MediaLightbox", () => {
         expect(dialog()?.querySelector("[role=alert]")).not.toBeNull();
     });
 
+    test("a failed video's saved position doesn't carry over to the next video", async () => {
+        const items = [fileItem("/tmp/a.mp4"), fileItem("/tmp/b.mp4")];
+        const { release } = await openLightbox(items, 0, undefined, true);
+        await act(async () => {
+            release(0);
+        });
+        const first = dialog()?.querySelector("video");
+        if (!first) throw new Error("no video");
+        first.currentTime = 42;
+        await act(async () => {
+            first.dispatchEvent(new Event("error"));
+        });
+        await press("ArrowRight");
+        await act(async () => {
+            release(2);
+        });
+        const second = dialog()?.querySelector("video");
+        if (!second) throw new Error("no video");
+        expect(second.getAttribute("src")).toBe("http://127.0.0.1:4000/api/media/t3/a.png");
+        second.currentTime = 0;
+        await act(async () => {
+            second.dispatchEvent(new Event("loadedmetadata"));
+        });
+        expect(second.currentTime).toBe(0);
+    });
+
     test("a reattach while open mints the current item again from the new cache", async () => {
         const { mints, show } = await openLightbox(THREE, 0);
         expect(dialog()?.querySelector("img")?.getAttribute("src")).toBe(

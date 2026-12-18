@@ -86,8 +86,8 @@ export function MediaLightbox({
     const currentKeyRef = useRef<MintKey | null>(null);
     /** The showing whose URL already failed once and was minted again. */
     const retriedKeyRef = useRef<MintKey | null>(null);
-    /** Where a failed video or audio was, restored once its fresh URL loads. */
-    const resumeAtRef = useRef(0);
+    /** Where a failed video or audio was, restored once its fresh URL loads in that showing. */
+    const resumeAtRef = useRef<{ showing: number; time: number } | null>(null);
     const zoomableImageRef = useRef<ZoomableImageHandle>(null);
     const closeButtonRef = useRef<HTMLButtonElement>(null);
     // Only a press that starts and ends on the empty area closes; a drag across it does not.
@@ -174,16 +174,18 @@ export function MediaLightbox({
         ) {
             retriedKeyRef.current = key;
             const target = event?.currentTarget;
-            resumeAtRef.current = target instanceof HTMLMediaElement ? target.currentTime : 0;
+            const time = target instanceof HTMLMediaElement ? target.currentTime : 0;
+            resumeAtRef.current = { showing: nav.showing, time };
             mint(key, resource);
             return;
         }
         setLoadError({ showing: nav.showing, url: readyUrl });
     };
     const onLoadedMetadata = (event: SyntheticEvent<HTMLMediaElement>) => {
-        if (resumeAtRef.current <= 0) return;
-        event.currentTarget.currentTime = resumeAtRef.current;
-        resumeAtRef.current = 0;
+        const resume = resumeAtRef.current;
+        if (!resume || resume.showing !== nav.showing) return;
+        resumeAtRef.current = null;
+        if (resume.time > 0) event.currentTarget.currentTime = resume.time;
     };
     const originalUrl =
         item.source.kind === "direct" && /^https?:/i.test(item.source.uri) ? item.source.uri : null;

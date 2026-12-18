@@ -189,7 +189,7 @@ export const SdkComposer = memo(function SdkComposer({
         }
     }, [text]);
 
-    const { readyIds, clearSent } = attachments;
+    const { readyIds, clearSent, submit } = attachments;
     const handleSend = useCallback(async () => {
         if (!canSend) return;
         const trimmed = text.trim();
@@ -197,6 +197,8 @@ export const SdkComposer = memo(function SdkComposer({
         if (attachmentIds === null) return;
         const submittedRev = uncontrolledRevRef.current;
         setSending(true);
+        // An unmount meanwhile disposes the drafts: it must not discard what this send claims.
+        const release = submit(attachmentIds);
         try {
             await onSendPrompt(trimmed, attachmentIds);
             clearSent(attachmentIds);
@@ -211,9 +213,10 @@ export const SdkComposer = memo(function SdkComposer({
         } catch {
             // Preserve draft text; parent handles surfacing the error.
         } finally {
+            release();
             setSending(false);
         }
-    }, [canSend, text, readyIds, onSendPrompt, clearSent, clearDraftOnSend, onValueChange]);
+    }, [canSend, text, readyIds, submit, onSendPrompt, clearSent, clearDraftOnSend, onValueChange]);
 
     const handleKeyDown = (event: React.KeyboardEvent<HTMLTextAreaElement>) => {
         if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {

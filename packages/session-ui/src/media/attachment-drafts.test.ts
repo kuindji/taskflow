@@ -356,6 +356,30 @@ describe("dispose", () => {
         expect(draftOf(ctx, inFlight)).toBeUndefined();
     });
 
+    test("drafts a pending send submitted are dropped but not discarded", async () => {
+        const ctx = setup();
+        await addReady(ctx, "att1");
+        await addReady(ctx, "att2");
+        ctx.drafts.submit(["att1"]);
+        ctx.drafts.dispose();
+        expect(ctx.drafts.list()).toEqual([]);
+        expect(ctx.discarded.flat()).toEqual(["att2"]);
+    });
+
+    test("released submissions (a failed send) are discarded again", async () => {
+        const ctx = setup();
+        const localId = await addReady(ctx, "att1");
+        await addReady(ctx, "att2");
+        const releaseFirst = ctx.drafts.submit(["att1"]);
+        ctx.drafts.remove(localId);
+        expect(ctx.discarded).toEqual([]);
+        const releaseSecond = ctx.drafts.submit(["att2"]);
+        releaseSecond();
+        releaseFirst();
+        ctx.drafts.dispose();
+        expect(ctx.discarded.flat()).toEqual(["att2"]);
+    });
+
     test("add after dispose is refused and sends nothing", () => {
         const ctx = setup();
         ctx.drafts.dispose();

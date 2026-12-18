@@ -122,6 +122,11 @@ export function createAttachmentDrafts(opts: {
     let snapshot: AttachmentDraft[] = [];
     let nextLocalId = 0;
     let disposed = false;
+    /**
+     * Attachment ids a pending send submitted, with how many sends hold each. The backend claims
+     * them in the session's queue, so a discard sent meanwhile would delete them first.
+     */
+    const submitted = new Map<string, number>();
 
     const emit = () => {
         snapshot = entries.map((entry) => entry.draft);
@@ -129,6 +134,9 @@ export function createAttachmentDrafts(opts: {
     };
 
     const discard = (attachmentIds: string[]) => sendDiscard(transport, sessionId, attachmentIds);
+    /** Discards the ids no pending send submitted. */
+    const discardUnsubmitted = (attachmentIds: string[]) =>
+        discard(attachmentIds.filter((id) => !submitted.has(id)));
 
     const isCurrent = (entry: DraftEntry, attempt: number) =>
         !disposed && !entry.removed && entry.attempt === attempt;
@@ -253,7 +261,7 @@ export function createAttachmentDrafts(opts: {
         remove(localId: string): void {
             const entry = entries.find((e) => e.draft.localId === localId);
             if (!entry) return;
-            discard(drop([entry]));
+            discardUnsubmitted(drop([entry]));
             emit();
         },
         retry(localId: string): void {
@@ -278,6 +286,24 @@ export function createAttachmentDrafts(opts: {
             }
             return ids;
         },
+        /**
+         * A send went out with these attachment ids: until the returned release (idempotent) runs,
+         * remove and dispose drop their drafts without discarding them. Release after the send
+         * settles; on success `clear` first.
+         */
+        submit(attachmentIds: string[]): () => void {
+            for (const id of attachmentIds) submitted.set(id, (submitted.get(id) ?? 0) + 1);
+            let released = false;
+            return () => {
+                if (released) return;
+                released = true;
+                for (const id of attachmentIds) {
+                    const count = (submitted.get(id) ?? 1) - 1;
+                    if (count > 0) submitted.set(id, count);
+                    else submitted.delete(id);
+                }
+            };
+        },
         /** After a successful send: forgets the drafts it claimed. Drafts added meanwhile stay. */
         clear(sentAttachmentIds: string[]): void {
             const sent = new Set(sentAttachmentIds);
@@ -294,7 +320,7 @@ export function createAttachmentDrafts(opts: {
         },
         dispose(): void {
             if (disposed) return;
-            discard(drop([...entries]));
+            discardUnsubmitted(drop([...entries]));
             disposed = true;
             emit();
             listeners.clear();
