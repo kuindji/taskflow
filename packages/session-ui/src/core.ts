@@ -46,3 +46,10 @@ export {
     type MediaUrlCache,
     type MediaUrlState,
 } from "./media/media-url-cache";
+
+export {
+    canSendPrompt,
+    createAttachmentDrafts,
+    type AttachmentDraft,
+    type UploadFn,
+} from "./media/attachment-drafts";

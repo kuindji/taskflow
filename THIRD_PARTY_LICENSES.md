@@ -42,6 +42,7 @@ The mobile app shows the t3code and JetBrains Mono entries below, plus the licen
   - `packages/backend/src/services/media/tool-images.ts` (tool-result image blocks, from `packages/shared/src/toolOutput.ts`)
   - `packages/backend/src/services/media/attachments.ts` (adapted from `apps/server/src/assets/AttachmentUpload.ts` and `attachmentStore.ts`)
   - `packages/session-ui/src/media/media-url-cache.ts` (adapted from `packages/client-runtime/src/state/assets.ts` and `assetUrlMinter.ts`)
+  - `packages/session-ui/src/media/attachment-drafts.ts` (adapted from `packages/client-runtime/src/state/attachments.ts`)
   - `packages/backend/src/services/sdk/codex-driver.ts` (the image data-URL pattern, from `apps/server/src/orchestration-v2/Adapters/CodexAdapter.ts`)
 
 ```text
