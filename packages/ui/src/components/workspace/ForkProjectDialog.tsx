@@ -135,7 +135,7 @@ export function ForkProjectDialog({ open, onOpenChange, project }: ForkProjectDi
                             placeholder={slugify(branch) || "derived-from-branch"}
                         />
                         {targetPath && (
-                            <p className="text-muted-foreground text-xs">
+                            <p className="text-muted-foreground text-xs break-all">
                                 Will be created at: {targetPath}
                             </p>
                         )}
