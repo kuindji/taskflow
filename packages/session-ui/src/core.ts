@@ -40,3 +40,9 @@ export {
 } from "./requests/user-input-answers";
 
 export { isSessionRunning, sessionTurnKey } from "./timeline/turn-key";
+
+export {
+    createMediaUrlCache,
+    type MediaUrlCache,
+    type MediaUrlState,
+} from "./media/media-url-cache";
