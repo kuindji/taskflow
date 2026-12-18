@@ -66,3 +66,14 @@ export {
 } from "./media/media-items";
 
 export { fitImageBox, loneImageFrameSize } from "./media/lone-image-frame";
+
+export {
+    SessionMediaContext,
+    useMediaUrl,
+    useSessionMedia,
+    type SessionMedia,
+} from "./media/media-context";
+
+export { acquireMediaUrlCache } from "./media/shared-media-cache";
+
+export { useMediaItemUrl } from "./media/media-item-url";

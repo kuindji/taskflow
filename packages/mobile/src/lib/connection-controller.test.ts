@@ -1295,3 +1295,106 @@ describe("connection controller: remove", () => {
         expect(c.getMachines().map((m) => m.id)).toEqual(["a"]);
     });
 });
+
+describe("connection controller: media", () => {
+    const WITH_MEDIA = { ...OK, media: { version: 1, attachments: true } } as SystemInfo;
+
+    test("media appears only after an accepted handshake, from the target's origin", async () => {
+        const h = harness(two, { autoHandshake: null });
+        const c = createConnectionController(h.deps);
+        await c.init();
+        expect(c.getMedia()).toBeNull();
+        h.clients[0]?.open();
+        await flush();
+        expect(c.getMedia()).toBeNull();
+        h.handshakes[0]?.resolve(WITH_MEDIA);
+        await flush();
+        expect(c.getMedia()).toEqual({
+            origin: A,
+            readSupported: true,
+            attachmentsSupported: true,
+        });
+    });
+
+    test("an old backend reports media off; an incompatible one leaves none", async () => {
+        const h = harness(two, { autoHandshake: OK });
+        const c = createConnectionController(h.deps);
+        await c.init();
+        h.clients[0]?.open();
+        await flush();
+        expect(c.getMedia()).toEqual({
+            origin: A,
+            readSupported: false,
+            attachmentsSupported: false,
+        });
+
+        const h2 = harness(two, { autoHandshake: info({ current: 3, minSupported: 3 }) });
+        const c2 = createConnectionController(h2.deps);
+        await c2.init();
+        h2.clients[0]?.open();
+        await flush();
+        expect(c2.getMedia()).toBeNull();
+    });
+
+    test("a stale handshake after a switch doesn't set media", async () => {
+        const h = harness(two, { autoHandshake: null });
+        const c = createConnectionController(h.deps);
+        await c.init();
+        h.clients[0]?.open();
+        await c.switchTo("b");
+        h.handshakes[0]?.resolve(WITH_MEDIA);
+        await flush();
+        expect(c.getMedia()).toBeNull();
+    });
+
+    test("an old → new backend reconnect flips readSupported; the same facts keep identity", async () => {
+        const h = harness(two, { autoHandshake: null });
+        const c = createConnectionController(h.deps);
+        await c.init();
+        h.clients[0]?.open();
+        h.handshakes[0]?.resolve(OK);
+        await flush();
+        expect(c.getMedia()?.readSupported).toBe(false);
+
+        h.clients[0]?.setStatus("reconnecting");
+        h.clients[0]?.reopen();
+        h.handshakes[1]?.resolve(WITH_MEDIA);
+        await flush();
+        const upgraded = c.getMedia();
+        expect(upgraded?.readSupported).toBe(true);
+
+        h.clients[0]?.setStatus("reconnecting");
+        h.clients[0]?.reopen();
+        h.handshakes[2]?.resolve(WITH_MEDIA);
+        await flush();
+        expect(c.getMedia()).toBe(upgraded);
+    });
+
+    test("a machine switch clears media until the new machine's handshake", async () => {
+        const h = harness(two, { autoHandshake: null });
+        const c = createConnectionController(h.deps);
+        await c.init();
+        h.clients[0]?.open();
+        h.handshakes[0]?.resolve(WITH_MEDIA);
+        await flush();
+        expect(c.getMedia()?.origin).toBe(A);
+
+        await c.switchTo("b");
+        expect(c.getMedia()).toBeNull();
+        h.clients[1]?.open();
+        h.handshakes[1]?.resolve(WITH_MEDIA);
+        await flush();
+        expect(c.getMedia()?.origin).toBe(B);
+    });
+
+    test("removing the connected machine clears media", async () => {
+        const h = harness(two);
+        const c = createConnectionController(h.deps);
+        await c.init();
+        h.clients[0]?.open();
+        await flush();
+        expect(c.getMedia()).not.toBeNull();
+        await c.remove("a");
+        expect(c.getMedia()?.origin).not.toBe(A);
+    });
+});

@@ -7,7 +7,8 @@ import {
     type SessionMedia,
 } from "./media-context";
 import type { MediaItem } from "./media-items";
-import { createMediaUrlCache, type MediaUrlCache } from "./media-url-cache";
+import type { MediaUrlCache } from "./media-url-cache";
+import { acquireMediaUrlCache } from "./shared-media-cache";
 import { MediaLightbox } from "./MediaLightbox";
 
 interface ViewerState extends MediaViewerOptions {
@@ -15,41 +16,6 @@ interface ViewerState extends MediaViewerOptions {
     index: number;
     /** A new opening remounts the viewer. */
     id: number;
-}
-
-interface SharedCache {
-    cache: MediaUrlCache;
-    refs: number;
-}
-
-/** One cache (and so one six-mint queue) per backend, shared by every chat pane on it. */
-const sharedCaches = new WeakMap<SdkTransport, Map<string, SharedCache>>();
-
-function acquireCache(transport: SdkTransport, origin: string, supported: boolean) {
-    let byKey = sharedCaches.get(transport);
-    if (!byKey) {
-        byKey = new Map();
-        sharedCaches.set(transport, byKey);
-    }
-    const key = `${supported ? "1" : "0"}|${origin}`;
-    let shared = byKey.get(key);
-    if (!shared) {
-        shared = { cache: createMediaUrlCache({ transport, origin, supported }), refs: 0 };
-        byKey.set(key, shared);
-    }
-    shared.refs += 1;
-    const held = shared;
-    const owner = byKey;
-    let released = false;
-    const release = () => {
-        if (released) return;
-        released = true;
-        held.refs -= 1;
-        if (held.refs > 0) return;
-        held.cache.dispose();
-        owner.delete(key);
-    };
-    return { cache: held.cache, release };
 }
 
 interface HeldCache {
@@ -92,7 +58,7 @@ export function SdkMediaProvider({
     // An effect, not a memo: the cache subscribes to the transport, and StrictMode's second
     // mount must get a live cache, not the one its first cleanup released.
     useEffect(() => {
-        const { cache: next, release } = acquireCache(transport, origin, readSupported);
+        const { cache: next, release } = acquireMediaUrlCache(transport, origin, readSupported);
         const entry: HeldCache = { cache: next, transport, origin, readSupported };
         setHeld(entry);
         return () => {

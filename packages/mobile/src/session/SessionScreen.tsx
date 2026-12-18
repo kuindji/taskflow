@@ -22,6 +22,7 @@ import { ChatFeed } from "./ChatFeed";
 import { CliSessionCard } from "./CliSessionCard";
 import { Composer } from "./Composer";
 import { KeyboardAvoider } from "./KeyboardAvoider";
+import { MediaProvider } from "./media/MediaProvider";
 import { sessionHolds } from "./hold";
 import { RequestSubmitContext, SessionActionsContext } from "./SessionContexts";
 import { SessionGone } from "./SessionGone";
@@ -110,39 +111,47 @@ function SessionConversation(props: {
     );
 
     return (
-        <SessionActionsContext.Provider value={actions}>
-            <RequestSubmitContext.Provider value={requestSubmit}>
-                <KeyboardAvoider>
-                    <ChatFeed
-                        sessionKey={sessionKey}
-                        sessionId={sessionId}
-                        transport={transport}
-                        focusRequestId={props.focusRequestId}
-                        registerScroll={registerScroll}
-                    />
-                    {error ? (
-                        <Banner
-                            tone="error"
-                            text={error}
-                            onRetry={sdk?.connectionState === "error" ? props.onRetry : undefined}
-                        />
-                    ) : null}
-                    {actionError ? (
-                        <Banner tone="error" text={actionError} onDismiss={dismissActionError} />
-                    ) : null}
-                    {props.reconnecting ? <Banner tone="info" text="Reconnecting…" /> : null}
-                    {readOnly ? (
-                        props.footer
-                    ) : (
-                        <Composer
+        <MediaProvider sessionId={sessionId} transport={transport}>
+            <SessionActionsContext.Provider value={actions}>
+                <RequestSubmitContext.Provider value={requestSubmit}>
+                    <KeyboardAvoider>
+                        <ChatFeed
                             sessionKey={sessionKey}
                             sessionId={sessionId}
                             transport={transport}
+                            focusRequestId={props.focusRequestId}
+                            registerScroll={registerScroll}
                         />
-                    )}
-                </KeyboardAvoider>
-            </RequestSubmitContext.Provider>
-        </SessionActionsContext.Provider>
+                        {error ? (
+                            <Banner
+                                tone="error"
+                                text={error}
+                                onRetry={
+                                    sdk?.connectionState === "error" ? props.onRetry : undefined
+                                }
+                            />
+                        ) : null}
+                        {actionError ? (
+                            <Banner
+                                tone="error"
+                                text={actionError}
+                                onDismiss={dismissActionError}
+                            />
+                        ) : null}
+                        {props.reconnecting ? <Banner tone="info" text="Reconnecting…" /> : null}
+                        {readOnly ? (
+                            props.footer
+                        ) : (
+                            <Composer
+                                sessionKey={sessionKey}
+                                sessionId={sessionId}
+                                transport={transport}
+                            />
+                        )}
+                    </KeyboardAvoider>
+                </RequestSubmitContext.Provider>
+            </SessionActionsContext.Provider>
+        </MediaProvider>
     );
 }
 

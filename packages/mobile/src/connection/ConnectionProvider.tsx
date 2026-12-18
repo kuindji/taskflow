@@ -24,6 +24,7 @@ export function ConnectionProvider(props: { children: ReactNode }): ReactElement
     const state = useSyncExternalStore(controller.subscribe, controller.getState);
     const machines = useSyncExternalStore(controller.subscribe, controller.getMachines);
     const readyEpoch = useSyncExternalStore(controller.subscribe, controller.getReadyEpoch);
+    const media = useSyncExternalStore(controller.subscribe, controller.getMedia);
     const snapshot = useSyncExternalStore(app.subscribe, app.getSnapshot);
 
     useEffect(() => {
@@ -52,8 +53,9 @@ export function ConnectionProvider(props: { children: ReactNode }): ReactElement
             setEventTap: app.setEventTap,
             resetKey: snapshot.resetKey,
             readyEpoch,
+            media,
         }),
-        [state, controller, machines, snapshot.scope, snapshot.resetKey, app, readyEpoch],
+        [state, controller, machines, snapshot.scope, snapshot.resetKey, app, readyEpoch, media],
     );
 
     return (

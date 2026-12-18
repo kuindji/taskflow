@@ -40,6 +40,17 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
             },
         ],
         "expo-secure-store",
+        "expo-image",
+        // Chat media plays in the foreground only; nothing records.
+        ["expo-video", { supportsBackgroundPlayback: false, supportsPictureInPicture: false }],
+        [
+            "expo-audio",
+            {
+                microphonePermission: false,
+                recordAudioAndroid: false,
+                enableBackgroundPlayback: false,
+            },
+        ],
         [
             "expo-font",
             {

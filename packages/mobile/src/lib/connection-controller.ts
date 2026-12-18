@@ -5,7 +5,7 @@ import {
     type MobileTarget,
     type PairExchangeResult,
 } from "@taskflow/mobile-core";
-import type { SdkTransport } from "@taskflow/session-ui/core";
+import type { SdkSessionMedia, SdkTransport } from "@taskflow/session-ui/core";
 import { MOBILE_PROTOCOL_VERSION, normalizePairCode, type SystemInfo } from "@taskflow/shared";
 import {
     markRevoked,
@@ -76,6 +76,11 @@ export interface ConnectionController {
      * (an SDK visit) can run again after a reconnect.
      */
     getReadyEpoch(): number;
+    /**
+     * Chat media facts of the live connection: set by every accepted handshake (same object
+     * while the facts don't change), null before the first one and after a switch or reset.
+     */
+    getMedia(): SdkSessionMedia | null;
     /** Called on every state change and every change to the machine list. */
     subscribe(listener: (s: ConnectionState) => void): () => void;
     /** Loads the list and connects to `lastUsedId` (or the first machine). */
@@ -188,6 +193,7 @@ export function createConnectionController(deps: ConnectionControllerDeps): Conn
     const listeners = new Set<(s: ConnectionState) => void>();
     let gateOpenings = 0;
     let readyEpoch = 0;
+    let media: SdkSessionMedia | null = null;
 
     function notify(): void {
         for (const listener of listeners) listener(state);
@@ -272,6 +278,21 @@ export function createConnectionController(deps: ConnectionControllerDeps): Conn
         }, UNREACHABLE_AFTER_MS);
     }
 
+    function setMedia(next: SdkSessionMedia | null): void {
+        if (
+            media === next ||
+            (media &&
+                next &&
+                media.origin === next.origin &&
+                media.readSupported === next.readSupported &&
+                media.attachmentsSupported === next.attachmentsSupported)
+        ) {
+            return;
+        }
+        media = next;
+        notify();
+    }
+
     function setReadyEpoch(next: number): void {
         if (readyEpoch === next) return;
         readyEpoch = next;
@@ -284,6 +305,7 @@ export function createConnectionController(deps: ConnectionControllerDeps): Conn
         if (!l) return;
         live = null;
         setReadyEpoch(0);
+        setMedia(null);
         generation += 1;
         stopUnreachableTimer(l);
         for (const off of l.unsubscribe) off();
@@ -324,6 +346,11 @@ export function createConnectionController(deps: ConnectionControllerDeps): Conn
         }
 
         l.gateOpen = true;
+        setMedia({
+            origin: l.machine.origin,
+            readSupported: info.media !== undefined,
+            attachmentsSupported: info.media?.attachments === true,
+        });
         setReadyEpoch(++gateOpenings);
         stopUnreachableTimer(l);
         l.updateSuggested = verdict === "update-suggested";
@@ -488,6 +515,7 @@ export function createConnectionController(deps: ConnectionControllerDeps): Conn
         getState: () => state,
         getMachines: () => list.machines,
         getReadyEpoch: () => readyEpoch,
+        getMedia: () => media,
 
         subscribe(listener) {
             listeners.add(listener);
@@ -635,6 +663,7 @@ export function createConnectionController(deps: ConnectionControllerDeps): Conn
             const l = live;
             if (l && l.machine.id === id) {
                 live = null;
+                setMedia(null);
                 generation += 1;
                 stopUnreachableTimer(l);
                 for (const off of l.unsubscribe) off();
@@ -693,6 +722,7 @@ export function createConnectionController(deps: ConnectionControllerDeps): Conn
             if (!l) return;
             live = null;
             setReadyEpoch(0);
+            setMedia(null);
             generation += 1;
             stopUnreachableTimer(l);
             for (const off of l.unsubscribe) off();

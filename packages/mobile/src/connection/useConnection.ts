@@ -1,4 +1,4 @@
-import type { SdkTransport } from "@taskflow/session-ui/core";
+import type { SdkSessionMedia, SdkTransport } from "@taskflow/session-ui/core";
 import { createContext, useContext } from "react";
 
 import type { ConnectionController, ConnectionState } from "../lib/connection-controller";
@@ -23,6 +23,8 @@ export interface ConnectionContextValue {
     setEventTap: (tap: EventTap | null) => void;
     /** 0 while the connection isn't ready; new for every ready socket (see `getReadyEpoch`). */
     readyEpoch: number;
+    /** Chat media facts from the last accepted handshake; null until then. */
+    media: SdkSessionMedia | null;
     /** Bumped on every machine switch, remove or revoke: key the navigator on it. */
     resetKey: number;
 }
