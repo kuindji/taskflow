@@ -1,61 +1,37 @@
 # Section 5: desktop media in the chat
 
-t3code sources (web): `apps/web/src/components/ChatMarkdown.tsx:446-479` (urlTransform, `file:` rewrite via `markdown-links.ts:34-44`), `:1793-1815` (links to media), `:2013-2214` (the `img` decision order), `chat/ChatMarkdownMedia.tsx` (`ChatMarkdownImage`, `ChatMarkdownAssetImage`, fallback pill), `media/MediaVideoPlayer.tsx`, `InlineAudioPreview`, `TimelineUserMessageRow.tsx:650-1060` + `TimelineUserMessageRow.logic.ts` (`loneImageFrameSize`: ≤192 px tall, never upscaled, ≥24 px wide; collage), `TimelineWorkEntryRow.tsx:379-408, 877-888` (viewed images), `V2ItemInspector.tsx:185-197` (tool-output images), `packages/client-runtime/src/state/assets.ts` + `assetUrlMinter.ts` (cache, refresh, keep-shown URL, 6 in flight).
+t3code sources (web): `apps/web/src/components/ChatMarkdown.tsx:446-479` (urlTransform, `file:` handling via `markdown-links.ts:34-44`), `:1793-1815` (links to media), `:2013-2214` (the `img` decision order), `chat/ChatMarkdownMedia.tsx` (`ChatMarkdownImage`, `ChatMarkdownAssetImage`, fallback pill), `media/MediaVideoPlayer.tsx` (`preload="none"` until visible), `InlineAudioPreview`, `TimelineUserMessageRow.tsx:650-1060` (lone image, collage), `TimelineWorkEntryRow.tsx:379-408, 877-888` (viewed images), `V2ItemInspector.tsx:185-197` (tool-output images).
 
-### Task 5.1: media URL cache (DOM-free, shared with mobile)
+**Consumes (Section 4b):** `createMediaUrlCache`, `MediaItem`, `messageMediaItems`, `loneImageFrameSize`, `fitImageBox`. **Section 1:** `classifyMarkdownMediaSource`, `isMediaLinkTarget`, `mediaKindFromPath`.
 
-**Files:**
-- Create: `packages/session-ui/src/media/media-url-cache.ts` (+ test); export from `packages/session-ui/src/core.ts`.
-
-**Consumes:** `SdkTransport.sendRequest`, `MSG.MEDIA_URL_CREATE`, `mediaResourceKey`, `MEDIA_LIMITS`.
-
-**Produces:**
-```ts
-type MediaUrlState =
-  | { status: "loading"; url: null }
-  | { status: "ready"; url: string; revision?: string; width?: number; height?: number }
-  | { status: "unavailable"; url: null; reason: "not-found" | "forbidden" | "unsupported" | "offline" };
-createMediaUrlCache(opts: { transport: SdkTransport; origin: string; now?: () => number; maxInFlight?: number }): {
-  get(sessionId: string, resource: SdkMediaResource): MediaUrlState;
-  subscribe(listener: () => void): () => void;        // for useSyncExternalStore
-  refresh(sessionId: string, resource: SdkMediaResource): void;  // after an <img> load error
-  dispose(): void;
-}
-```
-Rules: one mint per resource key until it is older than `urlRefreshMs`, then re-mint in the background while keeping the shown URL (t3 "keep shown URL"); at most 6 requests in flight; an "unknown message type" error marks the whole cache `unsupported` and stops minting (Review Focus 3); `refresh` re-mints once per failure, never in a loop (a second failure within 10 s → `unavailable`); `url` = `origin + response.url`.
-
-Tests (fake transport and clock): two `get`s of one resource → one request (Review Focus 5); a 7th concurrent mint waits; after 31 min `get` returns the old URL and issues one new request, then the new URL; unknown-type error → `unsupported` for every later resource with no more requests; `refresh` twice quickly → `unavailable`.
-
-- [ ] failing tests → implement → `bun test packages/session-ui/src/media/media-url-cache.test.ts` → commit `feat(session-ui): signed media URL cache`.
-
-### Task 5.2: media context and hooks
+### Task 5.1: media context
 
 **Files:**
-- Create: `packages/session-ui/src/media/MediaContext.tsx` (`SdkMediaProvider`, `useMediaUrl(resource | null)`, `useSessionMedia()` → `{ sessionId, cache, openViewer }`).
-- Modify: `SdkSessionView.tsx` (new prop `mediaOrigin?: string`; builds one cache per `(transport, origin)`; without `mediaOrigin` media shows the placeholder), `packages/ui/src/components/workspace/SdkSessionPane.tsx` (passes `originFor(backendId)`).
+- Create: `packages/session-ui/src/media/MediaContext.tsx` (`SdkMediaProvider`, `useMediaUrl(resource | null)` = `retain` in an effect + `useSyncExternalStore(get)`, `useSessionMedia()` → `{ sessionId, cache, openViewer(items, index) }`).
+- Modify: `SdkSessionView.tsx` (props `mediaOrigin?: string`, `mediaSupported?: boolean`; one cache per `(transport, origin)`, disposed when either changes), `packages/ui/src/components/workspace/SdkSessionPane.tsx` (passes `originFor(backendId)` and `SYSTEM_INFO.media` for that backend; subscribes to the connection registry so a reattach at a new SSH port yields the new origin).
 
-`openViewer` is a no-op until Section 6 wires the lightbox.
+`openViewer` is a no-op until Section 6.
 
-- [ ] Steps: implement with a small render test in `SdkSessionView.test.tsx` (a file image mints through the fake transport) → run that file → commit `feat(session-ui): media context for SDK chats`.
+- [ ] Steps: a render test in `SdkSessionView.test.tsx` (a file image mints through the fake transport; a changed `mediaOrigin` rebuilds the cache) → run that file → commit `feat(session-ui): media context for SDK chats`.
 
-### Task 5.3: markdown images and links to media
+### Task 5.2: markdown images and links to media
 
 **Files:**
-- Create: `packages/session-ui/src/media/ChatImage.tsx` (`ChatImage`, `MediaUnavailable`), `ChatVideo.tsx`, `ChatAudio.tsx`.
-- Modify: `markdown/SdkMarkdown.tsx` (urlTransform lets `file:` through by rewriting it to the decoded path; `img` and `a` overrides), its test.
+- Create: `media/ChatImage.tsx` (`ChatImage`, `MediaUnavailable`), `media/ChatVideo.tsx`, `media/ChatAudio.tsx`.
+- Modify: `markdown/SdkMarkdown.tsx` (+ its test).
 
-`img` order (t3): empty/blocked → `MediaUnavailable`; video extension → `ChatVideo`; audio → `ChatAudio`; direct → `<img>` (`//` → `https:`); file → `ChatImage` with `{kind:"file", path}` + fragment; a file path whose extension is not media → the existing file link. `ChatImage`: reserves `width`/`height` from the mint (max 480×480 box), `loading="lazy"`, `onError` → `cache.refresh`, click / Enter / Space → `openViewer`. `a`: when `isMediaLinkTarget(href)` and no modifier key, a click opens the viewer instead of the editor/browser; with a modifier the old behaviour stays.
+URL handling: react-markdown's `urlTransform(url, key, node)`: for `key === "src"` on `img`, return the raw destination unless `classifyMarkdownMediaSource` says blocked (so `data:`, `blob:`, `//`, `file:` and paths reach the component undecoded); for `href`, keep today's rules, plus `file:` URLs pass through raw. Components classify the raw value once.
 
-Tests (`SdkMarkdown` test file, one file run): `![](/tmp/a.png)` renders an `<img>` whose src is `origin + /api/media/…` from the fake transport; `![](https://x.test/a.png)` renders the URL directly with no request; `![](file:///tmp/a.png)` mints `/tmp/a.png`; `![](notes.txt)` renders a file link; `[shot](/tmp/a.png)` click calls `openViewer`, cmd-click calls `onOpenFile`; an unsupported backend renders "Image unavailable".
+`img` order (t3): blocked → `MediaUnavailable`; video → `ChatVideo`; audio → `ChatAudio`; direct → `<img>` (`//` → `https:`); file → `ChatImage` with `{ kind: "file", path }` (fragment re-appended to the URL); a file whose extension is not media → the existing file link. `ChatImage` sizes from the mint (`fitImageBox`), `loading="lazy"`, `onError` → `reportLoadError`, click / Enter / Space → `openViewer` with the message's `messageMediaItems`. `a`: `isMediaLinkTarget(href)` (image, video or audio) and no modifier → `openViewer`; with a modifier the existing behaviour (`onOpenFile` / new tab).
+
+Tests (one file run): `![](/tmp/a.png)` → `<img>` src `origin + /api/media/…`; `![](https://x.test/a.png)` → no request; `![](file:///tmp/%C3%A9.png)` mints `/tmp/é.png`; `![](</tmp/a%23b.png>)` mints `/tmp/a#b.png`; `![](data:image/png;base64,iVBO)` renders directly; `![](notes.txt)` → file link; `[shot](/tmp/a.png)` click → `openViewer`, cmd-click → `onOpenFile("/tmp/a.png")`; `[src](src/x.ts:12)` still opens the editor at line 12; unsupported backend → "Image unavailable".
 
 - [ ] failing tests → implement → run → commit `feat(session-ui): local images and image links in chat markdown`.
 
-### Task 5.4: viewed images, tool-output images, user attachments
+### Task 5.3: viewed images, tool-output images, user attachments
 
-**Files:**
-- Modify: `components/WorkLog.tsx` / `FileReadResult.tsx` (completed `file_read` of an image → thumbnail, max 16 rem tall), `SdkToolCallCard.tsx` (`outputImages` → thumbnails via `{kind:"tool-output"}`), `SdkTimeline.tsx` user message (attachments: one image → `loneImageFrameSize` frame; 2–4 → collage grid; `{kind:"attachment"}`), and a "viewed images" strip under a work group listing that group's viewed images (t3 `ViewedImagesTimelineRow`), pending reads show an empty frame and mint nothing.
-- Create: `packages/session-ui/src/media/lone-image-frame.ts` (pure port of `loneImageFrameSize`, + test).
+**Files:** Modify `components/WorkLog.tsx` / `FileReadResult.tsx` (completed `file_read` of an image → thumbnail ≤ 16 rem tall), `SdkToolCallCard.tsx` (`outputImages` → thumbnails, `{ kind: "tool-output" }`), `SdkTimeline.tsx` (user message attachments: one → `loneImageFrameSize`, 2–4+ → collage grid; `{ kind: "attachment" }`; and a viewed-images strip under a work group with `data-image-gallery`; pending reads render an empty frame and mint nothing).
 
-Tests: `loneImageFrameSize` cases from t3's logic test (tall, wide, tiny); a running `file_read` of `a.png` mints nothing; a completed one mints once; a `tool_call` with two `outputImages` renders two images; a user message with three attachments renders a collage of three.
+Tests: a running `file_read` of `a.png` mints nothing; completed → one mint; a `tool_call` with two `outputImages` → two images; a user message with three attachments → collage of three; the work group strip lists each viewed path once.
 
-- [ ] failing tests → implement → run each test file alone → commit `feat(session-ui): viewed, tool-output and attached images in the timeline`.
+- [ ] failing tests → implement → run each file alone → commit `feat(session-ui): viewed, tool-output and attached images in the timeline`.

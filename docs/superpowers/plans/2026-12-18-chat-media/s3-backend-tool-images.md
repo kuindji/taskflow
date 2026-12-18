@@ -1,47 +1,51 @@
 # Section 3: tool-output, viewed and generated images
 
-t3code sources: `packages/shared/src/toolOutput.ts:399-469` (`readToolOutputImage`, `toolOutputImages`, the two accepted block shapes), `apps/server/src/orchestration-v2/toolOutputImageBytes.ts:115-131` (store only served blocks; none when the item has a viewed image path), `Adapters/CodexAdapter.ts:623-638` (`inputImage`), `:6885-6922` (`imageGeneration` `savedPath`, `imageView`), `:8018-8054` (`projectGeneratedImages`), `Adapters/ClaudeAdapter.ts:8621, 8692` (Read on an image).
+t3code sources: `packages/shared/src/toolOutput.ts:399-469` (`readToolOutputImage`, `toolOutputImages`, the two accepted block shapes), `apps/server/src/orchestration-v2/toolOutputImageBytes.ts:115-131` (none stored when the item has a viewed image path), `Adapters/CodexAdapter.ts:623-638` (`inputImage`), `:6885-6922` (`imageGeneration` `savedPath`, `imageView`), `:8018-8054` (`projectGeneratedImages`, also after settlement), `Adapters/ClaudeAdapter.ts:8621, 8692`.
 
 Viewed images need **no backend change**: Codex `imageView` and Claude `Read` already emit `file_read` items with the path; clients show a thumbnail when the item is completed and `mediaKindFromPath(path) === "image"` (Sections 5 and 8).
 
-### Task 3.1: media sink for drivers
+### Task 3.1: synchronous media sink
 
 **Files:**
-- Create: `packages/backend/src/services/media/tool-images.ts` (+ test).
-- Modify: `packages/backend/src/services/sdk/types.ts` (`SdkDriverStartContext.media: SdkMediaSink`), `sdk-session-manager.ts` (build the sink per session from `mediaStoreDir`), Section 2's `MediaAccessDeps.toolOutputImage` implementation.
+- Create: `services/media/tool-images.ts` (+ test).
+- Modify: `sdk/types.ts` (`SdkDriverStartContext.media: SdkMediaSink`), `sdk-session-manager.ts` (build the sink per session from the media store), Section 2's `toolOutputImage` dep.
 
 **Produces:**
 ```ts
 interface SdkMediaSink {
-  /** Decodes, sniffs and stores one tool-output image; null when over limits or not a sendable image. */
-  saveToolImage(itemId: string, index: number, base64: string, claimedMime: string | undefined): Promise<SdkOutputImage | null>;
+  /** Decodes, sniffs and writes synchronously; null when over limits, over the session budget, or not a sendable image. */
+  saveToolImage(itemId: string, index: number, base64: string, claimedMime: string | undefined): SdkOutputImage | null;
 }
-extractToolOutputImageBlocks(content: unknown): Array<{ base64: string; mimeType?: string }>  // t3 shapes: {type:"image", mimeType, data} and {type:"image", source:{type:"base64", media_type, data}}; first MEDIA_LIMITS.maxOutputImages
+extractToolOutputImageBlocks(content: unknown): Array<{ base64: string; mimeType?: string }>;  // t3 shapes; first MEDIA_LIMITS.maxOutputImages
 ```
-Files: `<store>/tool/<encodeURIComponent(itemId)>-<index>.<png|jpg|gif|webp>`; the type comes from `sniffImageMime`, never the claim; over `maxImageBytes` → skipped. `toolOutputImage(sessionId, itemId, index)` finds that file.
+**Synchronous on purpose** (`writeFileSync` to a `.part`, then `renameSync`): the Claude consume loop (`claude-driver.ts:3399-3406`) and JSON-RPC notifications (`jsonrpc-stdio.ts:991`) call handlers synchronously, and an async save would let a tool completion publish after its turn settles or after close. Bytes per item are capped at 32 MiB, so the block is short. Store file name: `<sha256(itemId)[0..16]>-<index>.<ext>`, type from `sniffImageMime`, never the claim.
 
-Tests: both block shapes are found; a 9th image is ignored; an SVG or HTML "image" block is ignored; a base64 body over 10 MiB is skipped; claimed `image/png` with JPEG bytes stores `.jpg`; the stored file resolves through `toolOutputImage`.
+Tests: both block shapes are found; a 9th image is ignored; an SVG or HTML "image" block is ignored; a body over 10 MiB is skipped; images past 32 MiB in one item are skipped; claimed `image/png` with JPEG bytes stores `.jpg`; over the session budget → null; the stored file resolves through `toolOutputImage`.
 
 - [ ] failing tests → implement → run → commit `feat(backend): store tool-output images per session`.
 
 ### Task 3.2: drivers emit `outputImages`
 
-**Files:**
-- Modify: `claude-driver.ts` (`handleUserToolResults`: for `tool_call` items, save each image block, set `outputImages`; skip when the item is a `file_read` of an image path — t3's "viewed image wins" rule), `acp-driver.ts` / `acp-protocol.ts` (tool-call content `image` blocks → `outputImages` instead of the `[ACP image …]` text; keep the text form for images inside agent messages), `codex-driver.ts` (`mcpToolCall` result content images and `dynamicToolCall` `inputImage` data URLs → `outputImages`).
-- Tests: extend each driver's existing tests in `packages/backend/src/services/sdk/__tests__/` (one new case per driver).
+**Files:** Modify `claude-driver.ts` (`handleUserToolResults`), `acp-driver.ts` / `acp-protocol.ts`, `codex-driver.ts`; tests beside each driver's existing tests.
 
-Rule for all drivers: the item update with `outputImages` is emitted only after the images are stored (await the sink before `emitEvent`); a failed save logs and leaves that image out.
+Rules for every driver:
+- Images attach to `tool_call` items only. A `file_read` of an image path stores nothing (t3's "viewed image wins").
+- An item's image `index` is its position in that tool call's accumulated list; a later update **merges** (existing indices keep their files; new images append) and every re-emitted upsert of that item carries `outputImages` forward (later upserts replace the whole item, `sdk-session-manager.ts:1518-1528`).
+- ACP: images arrive both in `tool_call_update` content and as streamed content chunks (`acp-protocol.ts:1741-1771`); both forms feed the same list. Images inside agent messages keep today's text form.
+- Codex: `mcpToolCall` result content images and `dynamicToolCall` `inputImage` data URLs.
 
-Tests: Claude MCP tool result with one PNG block → the completed `tool_call` has `outputImages: [{ index: 0, mimeType: "image/png", sizeBytes }]` and the file exists; Claude Read of `/x/a.png` with an image block → `file_read`, no `outputImages`, nothing stored; ACP tool call with an image block → `outputImages`; Codex MCP result with an image → `outputImages`.
+Tests: Claude MCP result with one PNG → completed `tool_call` with `outputImages: [{ index: 0, mimeType: "image/png", sizeBytes }]` and the file exists; Claude Read of `/x/a.png` with an image block → no `outputImages`, nothing stored; ACP update with an image followed by a second update with another image → indices 0 and 1, the first file untouched; an ACP streamed image chunk is captured; Codex MCP result with an image → `outputImages`; a tool completion immediately followed by turn completion → the tool upsert with images precedes the turn-completed event; replay of the `.sdk.jsonl` keeps `outputImages`.
 
-- [ ] failing tests → implement → run the driver tests one file at a time → commit `feat(backend): tool-output images in Claude, ACP and Codex sessions`.
+- [ ] failing tests → implement → run each driver test file alone → commit `feat(backend): tool-output images in Claude, ACP and Codex sessions`.
 
 ### Task 3.3: Codex generated images
 
-**Files:**
-- Modify: `codex-driver.ts` (handle `imageGeneration` items: on completion remember `savedPath`; when the turn's final assistant message completes, rewrite its text with `appendGeneratedImageEmbeds(text, savedPaths)` from Section 1; keep the item out of the feed, or map it to a `tool_call` named `image_generation` if Codex sends no final message — copy t3's `projectGeneratedImages` choice).
-- Test: `codex-driver` test with an `imageGeneration` item then an agent message → the final `assistant_message` text ends with an embed that classifies back to the saved path.
+**Files:** Modify `codex-driver.ts` (+ test).
 
-First confirm the app-server item shape (`imageGeneration`, `savedPath`) against t3 `CodexAdapter.ts:6885-6891` and the Codex version Taskflow drives; if Taskflow's Codex never sends it, record that in the handoff and skip this task.
+First check the app-server schema of the Codex version Taskflow drives for `imageGeneration` items and `savedPath` (compare with t3 `CodexAdapter.ts:6885-6891`). If the installed Codex never emits them, record "unsupported by Codex <version>" in the handoff and skip the rest of this task.
 
-- [ ] failing test → implement → run → commit `feat(backend): Codex generated images appear in the reply`.
+Behaviour: track, per turn, the saved paths and the turn's canonical final assistant item. When the answer completes, or when an image completes after it, re-emit **that same item** with `appendGeneratedImageEmbeds(text, savedPaths)`. If the turn settles with images and no answer, emit one assistant item (stable id `<turnId>:generated-images`) holding only the embeds. A failed generation adds nothing.
+
+Tests: image before answer; image after answer (same item updated); two images; failed generation; images with no final text → the standalone item; the final item replayed from `.sdk.jsonl` keeps the embeds.
+
+- [ ] failing tests → implement → run → commit `feat(backend): Codex generated images appear in the reply`.

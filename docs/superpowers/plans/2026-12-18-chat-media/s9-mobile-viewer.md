@@ -16,13 +16,17 @@ Port with logic unchanged; rename `T3`/`t3` identifiers; drop what Taskflow does
 
 ### Task 9.2: JS viewer session and wiring
 
+**Consumes:** Section 4b `MediaItem`, `galleryAt`, `MediaUrlCache.mintFresh`; Section 8 `MediaProvider`, `ChatImage`.
+
 **Files:**
-- Create: `packages/mobile/src/session/media/viewer.ts` (JS binding, port of `FilePreviewModal.tsx` iOS path), `MediaViewerSession.tsx` (port of `FilePreviewSession.tsx`), `media-gallery.ts` (pure: per-message gallery from markdown sources via `markdownImageSources`, attachments, viewed images; de-dupe by resource key; tapped item first-class; + test), `NativePresentationSource.tsx`.
-- Modify: `MediaProvider.tsx` (`openViewer(item, gallery)`), `ChatImage.tsx` (wrap in `PresentationSource`, tap → viewer, long press → action sheet), `AssistantText.tsx` (`onImagePress`/media link → viewer with the message gallery).
+- Create: `packages/mobile/src/session/media/viewer.ts` (JS binding, port of `FilePreviewModal.tsx` iOS path), `MediaViewerSession.ts` (port of `FilePreviewSession.tsx`: freezes the gallery at open, presents immediately with the thumbnails, resolves each resource item with `mintFresh` and sends it with `updateFile`), `NativePresentationSource.tsx`, `src/lib/viewer-items.ts` (pure: `MediaItem[]` → the native call's `uris`/`names`/`sourceIds`, direct `//` → `https:`; + test).
+- Modify: `MediaProvider.tsx` (`openViewer(items, index)`), `ChatImage.tsx` (wrap in `PresentationSource`, long press → action sheet), `AssistantText.tsx` block and native press paths.
 
-Long press (`ActionSheetIOS`, no new dependency): "Save to Photos" (images: png/jpeg/gif/webp/heic only), "Share", "Copy path" (file resources, `expo-clipboard`), "Copy link" (direct). Each action mints a fresh URL first. Video taps → `presentVideo`; PDF links stay links (out of scope).
+Swift side keeps the limits in `00-design.md`: `prepareFile` refuses downloads over 50 MiB (the page shows "Too large to preview" with Share), ImageIO thumbnail decode at ≤ 4096 px, animations ≤ 200 frames.
 
-Tests: `media-gallery.test.ts` — three images in a message, tapping the second gives index 1 of 3; a duplicate source appears once; a direct and a file image of different keys both appear.
+Long press (`ActionSheetIOS`, no new dependency): "Save to Photos" (png/jpeg/gif/webp/heic), "Share", "Copy path" (file resources, `expo-clipboard`), "Copy link" (direct). Save and Share call `mintFresh` first. Video taps → `presentVideo`; audio plays inline; PDF links stay links.
+
+Tests: `viewer-items.test.ts` — three items map to three uris in order with stable source ids; resource items start as `null` uris (filled by `updateFile`); `//x/a.png` → `https://x/a.png`.
 
 - [ ] failing tests → implement → typecheck → commit `feat(mobile): full-screen viewer with gallery, save and share`.
 

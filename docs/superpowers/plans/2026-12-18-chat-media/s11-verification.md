@@ -2,25 +2,31 @@
 
 ### Task 11.1: automated checks
 
-- [ ] `bun run typecheck` (root), `bun run lint`; failures in files this plan didn't touch belong to other sessions: note them, don't fix.
+- [ ] `bun run typecheck` (root) and `bun run lint`. Failures in files this plan didn't touch belong to other sessions: note them, don't fix.
 - [ ] Every test file this plan added or changed, one file at a time from the repo root.
+- [ ] An integration test per driver in the backend suite, built on `packages/backend/tests/fake-sdk.ts` (provider-shaped events): a tool result with a screenshot, a Read of an image, a Codex generated image (if supported), and a prompt with an attachment. Each asserts live delivery, the same items after a backend restart (`.sdk.jsonl` replay), the items in a history page, a successful mint and GET for every image, and that deleting the session removes its media store.
 
-### Task 11.2: sandbox backend and seed
+### Task 11.2: live sandbox with real agents
 
-Recipe: native-app handoff "Facts for the next step" (real `HOME`, `TASKFLOW_CONFIG_DIR=<scratch>`, `TASKFLOW_DEV=1 TASKFLOW_DEV_PORT=<port>`, seed over WS). Seed one Claude SDK session whose transcript contains: a reply with `![](/tmp/tsk20/a.png)`, `![](rel/b.png)` (file in the session cwd), `![](https://…)` (a stable public PNG), `[link](/tmp/tsk20/c.png)`, `![](/tmp/tsk20/clip.mp4)`; a Read of an image; an MCP tool result with a screenshot (e.g. a Playwright screenshot); a user message with two attached images. Create the fixtures with a script under the scratchpad.
+Recipe: native-app handoff "Facts for the next step" (real `HOME`, `TASKFLOW_CONFIG_DIR=<scratch>`, `TASKFLOW_DEV=1 TASKFLOW_DEV_PORT=<port>`). Fixtures in `<scratch>/tsk20/`: `a.png`, `b.svg`, `clip.mp4`, `tone.m4a`, `name with space #1.png`, and `rel/c.png` inside a seeded project. Drive real sessions over the WS API:
+- Claude: "Read `<scratch>/tsk20/a.png`, then reply with markdown embedding a.png, rel/c.png, b.svg, clip.mp4, tone.m4a, a public https PNG, the file with a space and `#` (percent-encoded), and a plain link to a.png."
+- Claude with the Playwright MCP: take a screenshot (tool-output image).
+- Codex: "Generate an image of a red square" (generated image), and view an image (`imageView`).
+- A prompt with two attached images through the real upload route.
 
 ### Task 11.3: desktop
 
-Vite on a spare port against the sandbox (`TASKFLOW_UI_ORIGINS`), Playwright or the preview browser:
-- every item from 11.2 renders; the lightbox opens from an image and from the link; ←/→ moves within the message only; zoom with click and keys; Copy image and Save image work in the Electron build (copy is checked once there).
-- Review Focus 2: set the sandbox `MEDIA_LIMITS.urlTtlMs` override (a test-only env, or wait) and confirm images re-mint.
-- Review Focus 3: point a desktop at a backend from `main` (no media route) → placeholders, no request loop (watch the WS log).
+- Vite against the sandbox (`TASKFLOW_UI_ORIGINS`), Playwright or the preview browser: every item from 11.2 renders; lightbox from an image and from the link; ←/→ stays within the message; zoom by click and keys; Copy image, Save image; composer paste and drop.
+- Review Focus 2: run the sandbox with a test-only env `TASKFLOW_MEDIA_URL_TTL_MS=120000` (read in Section 2's `index.ts` wiring, dev only) and leave a chat idle for 3 min: images stay.
+- Review Focus 3: attach the desktop to a backend built from `main` (no media capability): placeholders and no request loop (watch the WS log).
+- Packaged Electron (`electron` build, `loadFile`): Copy image, Save image and an upload against the local backend and against an SSH-attached backend.
 
-### Task 11.4: iOS simulator (one simulator, shut down afterwards)
+### Task 11.4: iOS
 
-Dev build on one simulator, pair with the sandbox (`scripts/dev-pair.ts`). Check every item from 11.2, the viewer (paging, zoom, swipe down, Save to Photos permission, Share sheet), a video, attaching two sample photos. Screenshots to the scratchpad; delete the simulator, `ios/build` DerivedData, Metro, Vite and the sandbox afterwards.
+- One simulator (dev build), paired with the sandbox (`scripts/dev-pair.ts`): every item from 11.2; viewer paging, zoom, swipe down, Save to Photos permission, Share sheet; video; audio; attaching two sample photos. Shut down and delete the simulator, `ios/build`, Metro, Vite and the sandbox afterwards.
+- iPhone 15 Pro over Tailscale (Release build via `ios:device`, driven with agent-device per the global instructions): one chat with a local image, the viewer, and a revoked pairing replaying an old URL (404).
 
 ### Task 11.5: final review
 
-- [ ] Sol review of the whole change (`codex-review` skill, `codex exec review --base <first TSK-20 commit>^ -m gpt-6.2-sol -c sandbox_mode=read-only`, background). Verify findings yourself; fix confirmed ones; repeat until clean or minor only. Triage in `reviews/final-triage.md`.
-- [ ] Update `handoff.md`, TaskTray TSK-20 handoff, and leave the task `in-review` (not done). Owner checks to list: the iPhone over Tailscale, Copy image on the Electron build, TestFlight upload after the owner agrees (new native modules need a new build).
+- [ ] Sol review of the whole change (`codex-review` skill, Mode A: `codex exec review --base <first TSK-20 commit>^ -m gpt-6.2-sol -c sandbox_mode=read-only`, background). Verify findings yourself; fix confirmed ones; repeat until clean or minor only. Triage in `reviews/final-triage.md`.
+- [ ] Update `handoff.md` and the TaskTray TSK-20 handoff; leave the task `in-review`. Owner checks: Copy image on their Electron build, the TestFlight upload once they agree (new native modules need a new build).

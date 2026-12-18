@@ -1,0 +1,69 @@
+# Section 4b: client core shared by desktop and mobile
+
+DOM-free and React-Native-free TypeScript in `packages/session-ui/src/media/`, exported from `packages/session-ui/src/core.ts` (the platform-neutral surface the mobile app imports). Sections 5–10 consume only what this section produces.
+
+t3code sources: `packages/client-runtime/src/state/assets.ts` (refresh every 30 min, keep the shown URL, `fileRevision` reuse), `assetUrlMinter.ts` (6 in flight per environment), `state/attachments.ts`, `apps/web/src/components/chat/TimelineUserMessageRow.logic.ts` (`loneImageFrameSize`), `apps/mobile/src/lib/filePreviewGallery.ts`, `features/threads/messageImageGallery.ts`.
+
+### Task 4b.1: media URL cache
+
+**Files:** Create `media/media-url-cache.ts` (+ test).
+
+**Produces:**
+```ts
+type MediaUrlState =
+  | { status: "loading"; url: null }
+  | { status: "ready"; url: string; revision?: string; width?: number; height?: number; expiresAt: number }
+  | { status: "unavailable"; url: null; reason: "not-found" | "forbidden" | "not-media" | "unsupported" | "offline" };
+createMediaUrlCache(opts: { transport: SdkTransport; origin: string; supported: boolean; now?: () => number;
+  setTimer?: (fn: () => void, ms: number) => () => void; maxInFlight?: number }): MediaUrlCache;
+interface MediaUrlCache {
+  get(sessionId: string, resource: SdkMediaResource): MediaUrlState;            // pure read, never requests
+  retain(sessionId: string, resource: SdkMediaResource): () => void;           // subscribe-and-schedule; release on unmount
+  subscribe(listener: () => void): () => void;                                  // for useSyncExternalStore
+  mintFresh(sessionId: string, resource: SdkMediaResource, opts?: { download?: boolean }): Promise<string>;  // absolute URL, never cached (viewer, Save)
+  reportLoadError(sessionId: string, resource: SdkMediaResource): void;
+  dispose(): void;
+}
+```
+Rules: `retain` mints if needed and schedules a background re-mint at `min(issued + urlRefreshMs, expiresAt − 5 min)` while retained, keeping the shown URL until the new one is ready (Review Focus 2); one request per resource key at a time (Review Focus 5); ≤ 6 in flight; `supported: false` or an error whose message starts with `No handler for message type` → every state `unsupported`, no requests (Review Focus 3); `forbidden`/`not-found`/`not-media` are permanent until `dispose`; network errors → `offline`, retried when `transport.onReconnect` fires; `reportLoadError` re-mints once, a second error within 10 s → `unavailable`. The host disposes and rebuilds the cache when the origin changes.
+
+Tests (fake transport, clock, timers): two `retain`s → one request; a 7th concurrent mint waits; a retained resource re-mints at 30 min with no `get` call and swaps the URL; an unretained one does not; `No handler for message type: media:url-create` → `unsupported`, no further requests; an offline failure retries on reconnect; `reportLoadError` twice → `unavailable`; `mintFresh` always requests.
+
+- [ ] failing tests → implement → `bun test packages/session-ui/src/media/media-url-cache.test.ts` → commit `feat(session-ui): signed media URL cache`.
+
+### Task 4b.2: attachment drafts
+
+**Files:** Create `media/attachment-drafts.ts` (+ test).
+
+**Produces:**
+```ts
+type AttachmentDraft = { localId: string; name: string; mimeType: string; sizeBytes: number; previewUri: string;
+  state: "uploading" | "ready" | "failed"; attachmentId?: string; error?: string };
+type UploadFn = (url: string, body: unknown, mimeType: string, sizeBytes: number) => Promise<void>;
+createAttachmentDrafts(opts: { transport: SdkTransport; origin: string; sessionId: string; upload: UploadFn }): {
+  add(file: { name: string; mimeType: string; sizeBytes: number; body: unknown; previewUri: string }): { localId: string } | { error: string };
+  remove(localId: string): void; retry(localId: string): void;
+  list(): AttachmentDraft[]; subscribe(l: () => void): () => void;
+  readyIds(): string[] | null;   // null while any draft is uploading or failed
+  clear(): void; dispose(): void; // dispose aborts uploads; callers revoke preview URIs
+}
+canSendPrompt(text: string, drafts: AttachmentDraft[]): boolean;   // text non-blank, or ≥1 draft and all ready
+```
+Tests: an 11th image → `"Up to 10 images per message"`; a TIFF → `"PNG, JPEG, GIF or WebP only"`; an 11 MiB file → `"Images must be 10 MB or smaller"`; `readyIds` null while uploading; a failed upload keeps the draft with its error and `retry` re-uploads; `canSendPrompt("", [ready])` true, `("", [])` false, `("hi", [uploading])` false.
+
+- [ ] failing tests → implement → run → commit `feat(session-ui): composer attachment drafts`.
+
+### Task 4b.3: gallery and sizing helpers
+
+**Files:** Create `media/media-items.ts`, `media/lone-image-frame.ts` (+ tests).
+
+**Produces:**
+- `type MediaItem = { key: string; name: string; kind: "image" | "video" | "audio"; source: { kind: "direct"; uri: string } | { kind: "resource"; resource: SdkMediaResource }; isSvg: boolean; path?: string }`
+- `messageMediaItems(input: { markdown?: string; attachments?: SdkImageAttachment[]; viewedPaths?: string[]; outputImages?: { itemId: string; images: SdkOutputImage[] }[] }): MediaItem[]` — document order, de-duplicated by `key`; markdown sources via `markdownImageSources` + `classifyMarkdownMediaSource`, blocked ones skipped.
+- `galleryAt(items: MediaItem[], tappedKey: string): { items: MediaItem[]; index: number }`.
+- `loneImageFrameSize(natural: { width: number; height: number } | null, maxHeight = 192): { width: number; height: number }` (port: ≤ 192 tall, never upscaled, ≥ 24 wide; unknown size → 192×192).
+- `fitImageBox(natural, availableWidth, max = 480): { width: number; height: number }`.
+
+Tests: three markdown images + one attachment → four items in order; the same path twice → one item; a blocked source is skipped; `galleryAt` index; `loneImageFrameSize` tall, wide, tiny and unknown cases; `fitImageBox` never upscales.
+
+- [ ] failing tests → implement → run → commit `feat(session-ui): media gallery and sizing helpers`.

@@ -2,74 +2,72 @@
 
 t3code sources: `apps/server/src/assets/AssetAccess.ts` (mint `:344-472, 644-673`, token `:982-1025`, fetch checks `:1134-1198`), `assets/MediaFile.ts:56-167` (inode-pinned open, streaming), `auth/PayloadSigner.ts`, `auth/serverInternalPaths.ts`, `http.ts:94-193, 273-461, 775-855` (headers, Range, ETag, route).
 
-Taskflow hooks: `packages/backend/src/config.ts` (`readOrCreateSecret`), `api/router.ts` (principals, `register`), `ws/auth.ts` (`isMobilePublicRequest` and the local-candidate logic), `ws/mobile-policy.ts` (`MOBILE_SCOPED_SESSION_WS_TYPES`, `isMobileHttpRouteAllowed`), `handlers/session.ts` (WS handlers), `services/task-store.ts` (`.sdk.jsonl` naming), `services/session-lifecycle.ts` (`.sdk.jsonl` deletion), the session-log orphan sweep (see memory `project_session_log_findings`).
+Taskflow hooks: `config.ts` (`readOrCreateSecret`, data vs config roots `:26-40, :192-208`), `ws/auth.ts` (verdicts; loopback public branch `:329`, Tailnet branch `:235`), `ws/server.ts:250-266` (verdict dispatch), `api/router.ts` (`ApiPrincipal`, principal checks `:189`), `index.ts:225` (API guard), `ws/mobile-policy.ts`, `handlers/session.ts`, `services/task-store.ts` (session file naming `:803`, orphan sweep `:297-325`, reparent `:2197-2224`, owner-wide delete `:2307-2330`), `services/session-lifecycle.ts:2568-2604` (guarded transcript lookup).
 
-### Task 2.1: payload signer and media store paths
+Read `00-design.md` → Architecture, Security rules and Limits first: this section implements them exactly.
+
+### Task 2.1: signer, store root and the descriptor read path
 
 **Files:**
-- Create: `packages/backend/src/services/media/payload-signer.ts`, `media-store.ts`, tests in `packages/backend/src/services/media/__tests__/`.
-- Modify: `packages/backend/src/config.ts` (`readOrCreateMediaSigningKey(baseDir, instanceId): string`, 32 random bytes base64url, file `media-signing-key-<instanceId>`).
+- Create: `packages/backend/src/services/media/payload-signer.ts`, `media-store.ts`, `open-media-file.ts`; tests in `packages/backend/src/services/media/__tests__/`.
+- Modify: `config.ts` (`readOrCreateMediaSigningKey(baseDir, instanceId)`), `task-store.ts` (call `removeMediaStore` from single-session deletion, owner-wide deletion and global cleanup; the reference-based sweep removes stores with no SessionRef older than 24 h).
 
 **Produces:**
-- `createPayloadSigner(key: string): { sign<T>(claims: T): string; verify<T>(token: string): T | null }` — `base64url(JSON) + "." + base64url(HMAC-SHA256)`, constant-time compare; `verify` returns null on any malformation.
-- `mediaStoreDir(sessionId: string): string` — `<dir of that session's .sdk.jsonl>/<sessionId>.media`. Find the directory the `.sdk.jsonl` files live in (`task-store.ts`) and reuse its helper; do not duplicate the path logic.
-- `removeMediaStore(sessionId): Promise<void>` (rm -rf, no throw when missing) — call it wherever `.sdk.jsonl` is deleted (`session-lifecycle.ts`) and from the orphan sweep for stores whose `.sdk.jsonl` no longer exists.
+- `createPayloadSigner(key: string): PayloadSigner` with `sign<T>(claims: T): string` and `verify<T>(token: string): T | null` (constant-time compare; null on any malformation).
+- `createMediaStore(dataDir: string): MediaStore` — `root` (created `0700`, realpath pinned), `sessionDir(sessionId)` (validates the id `[A-Za-z0-9-]{1,128}`), `path(sessionId, area: "tool" | "att" | "pending", name: string)` (name validated `[A-Za-z0-9-]+\.(png|jpg|gif|webp|json|part)`), `usage(sessionId): Promise<number>`, `remove(sessionId)`, `sweepOrphans(knownSessionIds: Set<string>, olderThanMs: number)`.
+- `openMediaFile(path: string, expect: { dev: number; ino: number } | { canonical: string }, forbiddenRoots: string[]): Promise<OpenedMedia | null>` → `{ fd, size, mtimeMs, dev, ino, close(): Promise<void> }`, the sequence in `00-design.md` → Security rules.
 
-Tests: round trip; flipped signature byte → null; edited claims with old signature → null; `"a.b.c"` → null; `removeMediaStore` on a missing dir resolves.
+Tests: signer round trip, flipped signature byte, edited claims, `"a.b.c"` → null; store rejects `../x`, `a/b`, an id with `.`; `remove` on a missing dir resolves; `openMediaFile` returns null for: a path under a forbidden root, a directory, a FIFO named `f.png` (`mkfifo`), a final symlink, an ancestor directory replaced by a symlink after `realpath`, a dev/ino mismatch; the fd is closed on every null path (count open fds via `/dev/fd` before and after); the sweep removes an unreferenced old store and keeps a referenced one; task deletion and owner-wide deletion remove the session's store.
 
-- [ ] failing tests → implement → `bun test packages/backend/src/services/media/__tests__` → commit `feat(backend): media payload signer and per-session media store`.
+- [ ] failing tests → implement → `bun test packages/backend/src/services/media/__tests__` + the task-store test file → commit `feat(backend): media signer, session media store and safe file opener`.
 
 ### Task 2.2: MediaAccess mint and resolve
 
-**Files:**
-- Create: `packages/backend/src/services/media/media-access.ts` (+ test).
+**Files:** Create `services/media/media-access.ts` (+ test).
 
-**Consumes:** `SdkMediaResource`, `MediaUrlCreateResponse`, `MEDIA_LIMITS`, `mediaKindFromPath`, `mediaMimeType`, `readImageSize` (Section 1).
+**Consumes:** Section 1 types and helpers; Task 2.1.
 
 **Produces:**
 ```ts
 interface MediaAccessDeps {
-  signer: PayloadSigner; now(): number;
-  sessionCwd(sessionId: string): Promise<string | null>;
-  forbiddenRoots: string[];                // base dir, data dir, config dir (realpath'd), "/dev", "/proc"
-  storeFile(sessionId: string, rel: string): string;   // path inside mediaStoreDir
-  toolOutputImage(sessionId: string, itemId: string, index: number): Promise<{ file: string; mimeType: string } | null>;
-  attachment(sessionId: string, attachmentId: string): Promise<{ file: string; mimeType: string; name: string } | null>;
+  signer: PayloadSigner; store: MediaStore; now(): number; forbiddenRoots: string[];
+  /** Guarded live/transcript lookup; null when the session no longer exists or is not readable. */
+  sessionContext(sessionId: string): Promise<{ cwd: string | null } | null>;
+  /** Mobile pairing still valid, Mobile Access on, session eligible. */
+  mobileAllowed(mobileSessionId: string, sessionId: string): Promise<boolean>;
+  toolOutputImage(sessionId: string, itemId: string, index: number): Promise<{ name: string; mimeType: string } | null>;  // store file name in tool/
+  attachment(sessionId: string, attachmentId: string): Promise<{ name: string; displayName: string; mimeType: string } | null>;  // from att/<id>.json
 }
 createMediaAccess(deps): {
-  mint(sessionId: string, resource: SdkMediaResource, opts?: { download?: boolean }): Promise<MediaUrlCreateResponse>;  // throws MediaError(code: "not-found" | "forbidden" | "not-media")
-  resolve(token: string, fileName: string): Promise<ResolvedMedia | null>;   // null → 404
+  mint(principal: { kind: "local" } | { kind: "mobile"; mobileSessionId: string }, sessionId: string, resource: SdkMediaResource, opts?: { download?: boolean }): Promise<MediaUrlCreateResponse>;  // throws MediaError("not-found" | "forbidden" | "not-media")
+  resolve(token: string, fileName: string): Promise<ResolvedMedia | null>;   // null → 404; caller owns the fd
 }
-type ResolvedMedia = { file: string; mimeType: string; size: number; mtimeMs: number; download: boolean; fd: number };
+type ResolvedMedia = { media: OpenedMedia; mimeType: string; download: boolean; cache: "desktop" | "mobile"; expiresAt: number };
 ```
-Claims: `{ v: 1, kind: "file", path, dev, ino, exp, download? } | { v: 1, kind: "store", sessionId, rel, mimeType, exp, download? }`. URL `/api/media/<token>/<encodeURIComponent(basename)>`; `resolve` rejects a `fileName` that differs from the claim's basename.
+Claims: `{ v: 1, sid, msid?, exp, dl?, name, src: { kind: "file", path, dev, ino } | { kind: "store", area, file, mime } }`. Redemption: verify → `exp` → `name === fileName` → `sessionContext(sid)` non-null → for `msid`, `mobileAllowed` → `openMediaFile`.
 
-`file` rules exactly as `00-design.md` → Security rules (copy t3 `MediaFile.ts` open sequence: `realpath` → equals claim → `open(O_RDONLY|O_NOFOLLOW|O_NONBLOCK)` → `fstat` regular file with the claimed dev/ino; close the fd on any failure). `revision` = `${dev}:${ino}:${size}:${mtimeMs}`; `width`/`height` from `readImageSize` on the first 64 KiB for images.
-
-Tests (Review Focus 4): relative path resolves against `sessionCwd`; `~/x.png` → forbidden; `<forbiddenRoot>/api-token-x.png` → forbidden; `.txt` → not-media; a directory named `a.png` → not-found; a FIFO named `f.png` (`mkfifo` in a temp dir) → not-found; mint, then replace the file with a symlink to another image → `resolve` null; mint, then advance `now` past 1 h → null; wrong `fileName` → null; a valid mint resolves to the right size and mime; `tool-output`/`attachment` resolve only through the deps callbacks.
+Tests (Review Focus 4): relative path resolves against the session cwd; `~/x.png` → forbidden; `<dataDir>/x.png` → forbidden; `.txt` → not-media; mint then swap the file for a symlink → `resolve` null; `now` past 1 h → null; wrong `fileName` → null; session deleted after minting → null; mobile claim after the pairing is revoked → null; mobile claim after Mobile Access is turned off → null; `tool-output`/`attachment` resolve only through the deps callbacks and their store files; `width`/`height` and `revision` present for a PNG.
 
 - [ ] failing tests → implement → run → commit `feat(backend): mint and resolve signed media URLs (from t3code)`.
 
-### Task 2.3: HTTP route `/api/media/<token>/<name>`
+### Task 2.3: the `media` auth verdict and the HTTP route
 
 **Files:**
-- Create: `packages/backend/src/api/routes/media-routes.ts` (+ `packages/backend/tests/api/media-routes.test.ts`).
-- Modify: `api/routes.ts` (register), `ws/auth.ts` (requests whose path starts with `/api/media/` and method GET/HEAD — and POST `/api/media/upload/` from Section 4 — pass authentication for every principal, like `isMobilePublicRequest`; the token in the path is the credential), `ws/mobile-policy.ts` (`isMobileHttpRouteAllowed` allows them too).
+- Create: `api/routes/media-routes.ts`, `packages/backend/tests/api/media-routes.test.ts`, real-server cases in `ws/server.test.ts`.
+- Modify: `ws/auth.ts` (verdict `kind: "media"` per `00-design.md` → Architecture), `ws/server.ts` (dispatch it to `apiRouter.handle(req, { principal: "media-token" })`), `api/router.ts` (`ApiPrincipal` gains `"media-token"`; it reaches only the media routes; other principals keep their rules), `index.ts` (the API guard accepts the new principal for media routes only), `api/routes.ts` (register).
 
-Behaviour: GET and HEAD; headers, ETag/304, single `Range` (206 with `Content-Range`, 416 on unsatisfiable), SVG CSP, audio/video `no-store`, download disposition — all per `00-design.md`. Stream from the fd (`Bun.file(fd)` with `slice` for ranges) and close the fd after the response. Never log the token.
+Route behaviour: headers, ETag/304, Range, SVG CSP, cache policy, CORS and `OPTIONS` exactly as `00-design.md`. Stream with a `ReadableStream` that reads from the fd in 64 KiB chunks and closes it on end and in `cancel`; HEAD/304/416 close before responding.
 
-Tests: 200 with `nosniff` and `private, max-age=3600`; HEAD has no body; `Range: bytes=0-9` → 206, 10 bytes; `bytes=999999-` on a small file → 416; `If-None-Match` with the ETag → 304; SVG → CSP header; `.mp4` → `no-store`; bad token → 404; a request with **no** auth header and no cookie succeeds (route is public); a mobile bearer request succeeds; `/api/media` with a different method → 405 or 404.
+Tests (real server, `ws/server.test.ts` style): token-only GET works on loopback with Mobile Access **off**, on the active Tailnet host, and on the provisional probe host; an upgrade request to `/api/media/…` is refused; a cross-origin request with a foreign `Origin` header still gets the media (non-credentialed, `Access-Control-Allow-Origin: *`) but the same Origin on `/api/settings` is still refused; route tests: 200 headers, HEAD no body, `bytes=0-9` → 206, `bytes=999999-` → 416, `If-None-Match` → 304, SVG CSP, `.mp4` `no-store`, bad token 404, `OPTIONS` on the upload path → 204 with the CORS headers; fd count unchanged after each.
 
-- [ ] failing tests → implement → `bun test packages/backend/tests/api/media-routes.test.ts packages/backend/tests/ws/auth.test.ts packages/backend/src/ws/auth.mobile.test.ts` → commit `feat(backend): serve signed media over /api/media`.
+- [ ] failing tests → implement → `bun test packages/backend/tests/api/media-routes.test.ts`, then `packages/backend/src/ws/server.test.ts`, `packages/backend/tests/ws/auth.test.ts`, `packages/backend/src/ws/auth.mobile.test.ts` one at a time → commit `feat(backend): token-authenticated /api/media route`.
 
-### Task 2.4: `MEDIA_URL_CREATE` WS handler and mobile policy
+### Task 2.4: `MEDIA_URL_CREATE`, capability, mobile policy
 
 **Files:**
-- Modify: `packages/backend/src/handlers/session.ts` (register `MSG.MEDIA_URL_CREATE`), `ws/mobile-policy.ts` (add to `MOBILE_SCOPED_SESSION_WS_TYPES`), the backend wiring that constructs handlers (`index.ts`) to build `createMediaAccess` once.
-- Test: `packages/backend/src/handlers/__tests__/session-media.test.ts`, plus a case in `ws/auth.mobile.test.ts`.
+- Modify: `handlers/session.ts` (register `MSG.MEDIA_URL_CREATE`; validate payload; principal → mint principal; `sdk-agent` refused), `ws/mobile-policy.ts` (add to `MOBILE_SCOPED_SESSION_WS_TYPES`), `SYSTEM_INFO` handler (`media: { version: 1 }`), `index.ts` (build `createMediaStore` + `createMediaAccess` once; `sessionContext` from the guarded lookup; `mobileAllowed` from `MobileAuthService.isSessionActive` + the mobile-enabled flag + `isSessionMobileEligible`).
+- Test: `handlers/__tests__/session-media.test.ts`, a case in `ws/auth.mobile.test.ts`.
 
-Handler: validate payload shape (string `sessionId`, known `resource.kind`, `index` a non-negative integer); refuse `principal === "sdk-agent"`; the session must exist (live or with a transcript); `sessionCwd` = the session's recorded cwd (the SDK session manager knows it; fall back to the owning task/project workspace dir, the same rule `SdkSessionPane` uses on the desktop).
+Tests: local mints for a file in `/tmp`; mobile mints for an eligible session and is refused for an ineligible one; `sdk-agent` refused; unknown session → error; malformed payload (missing `sessionId`, negative `index`, unknown `kind`) → error; `SYSTEM_INFO` includes `media.version === 1`.
 
-Tests: local mints for a file in `/tmp`; mobile mints for an eligible session; mobile is rejected for an ineligible session (guard); `sdk-agent` rejected; unknown session → error; malformed payload → error.
-
-- [ ] failing tests → implement → run the handler test and `bun test packages/backend/src/ws/auth.mobile.test.ts` → commit `feat(backend): MEDIA_URL_CREATE for desktop and mobile clients`.
+- [ ] failing tests → implement → run each file → commit `feat(backend): MEDIA_URL_CREATE and the media capability`.

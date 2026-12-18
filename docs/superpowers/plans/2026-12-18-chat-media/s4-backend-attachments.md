@@ -1,36 +1,44 @@
 # Section 4: image attachments in prompts
 
-t3code sources: `apps/server/src/assets/AttachmentUpload.ts:69-355` (upload URL, `storeAttachmentUpload` with exact byte count, `.part` then `link`), `attachmentStore.ts:70-72, 231-322` (ids, claim, sweep), `http.ts:857-913` (upload route), `orchestration-v2/AttachmentClaims.ts:62-168`, `Adapters/ClaudeAdapter.ts:3842-3888` (base64 image blocks), `CodexAdapter.ts:4606-4631` (`{ type: "image", url: "data:…" }`).
+t3code sources: `apps/server/src/assets/AttachmentUpload.ts:69-355` (upload URL, exact byte count, `.part` then no-overwrite `link`), `attachmentStore.ts:70-72, 231-322` (ids, claim by copy, sweep), `http.ts:857-913`, `orchestration-v2/AttachmentClaims.ts:62-168`, `Adapters/ClaudeAdapter.ts:3842-3888`, `CodexAdapter.ts:4606-4631`.
 
-### Task 4.1: upload URL and upload route
+### Task 4.1: upload reservation and the upload route
 
 **Files:**
-- Create: `packages/backend/src/services/media/attachments.ts` (+ test).
-- Modify: `handlers/session.ts` (`MSG.ATTACHMENT_UPLOAD_CREATE`), `ws/mobile-policy.ts` (scoped type), `api/routes/media-routes.ts` (`POST /api/media/upload/<token>`), `ws/auth.ts` (public like the GET route).
+- Create: `services/media/attachments.ts` (+ test).
+- Modify: `handlers/session.ts` (`MSG.ATTACHMENT_UPLOAD_CREATE`), `ws/mobile-policy.ts` (scoped type), `api/routes/media-routes.ts` (`POST /api/media/upload/<token>`; the `media` verdict from Section 2 already covers it).
 
 **Produces:**
 ```ts
-createAttachmentStore(deps: { signer; now(); storeFile(sessionId, rel): string }): {
-  createUpload(sessionId: string, input: { name; mimeType; sizeBytes }): AttachmentUploadCreateResponse;  // id "pending-<uuid>", url "/api/media/upload/<token>", ttl MEDIA_LIMITS.uploadTtlMs
-  receive(token: string, body: ReadableStream<Uint8Array>, contentLength: number | null): Promise<204 | 400 | 404 | 409 | 413>;
-  claim(sessionId: string, pendingIds: string[]): Promise<Array<SdkImageAttachment & { file: string }>>;  // moves pending → att/<newId>.<ext>
-  sweep(): Promise<void>;   // pending older than MEDIA_LIMITS.pendingSweepMs, .part older than 1 h
+createAttachmentStore(deps: { signer; store: MediaStore; now();
+  canPrompt(sessionId: string): Promise<boolean>;    // live, not read-only, accepts images (imageInput)
+}): {
+  createUpload(principal, sessionId: string, input: { name; mimeType; sizeBytes }): Promise<AttachmentUploadCreateResponse>;
+  receive(token: string, body: ReadableStream<Uint8Array>, contentLength: number | null): Promise<204 | 400 | 404 | 409 | 413 | 507>;
+  claim(sessionId: string, pendingIds: string[]): Promise<ClaimedAttachment[]>;
+  lookup(sessionId: string, attachmentId: string): Promise<{ name: string; displayName: string; mimeType: string } | null>;
+  sweep(): Promise<void>;
 }
+type ClaimedAttachment = SdkImageAttachment & { file: string };
 ```
-Rules: `mimeType` must be sendable and `sizeBytes` ≤ `maxImageBytes`; `Content-Length` must equal `sizeBytes`; write to `pending/<id>.part`, enforce the exact byte count while streaming, sniff (`sniffImageMime`) and require it to match the claimed type family, then rename to `pending/<id>.<ext>`; a second upload to the same id → 409. `claim` refuses unknown ids, more than `maxAttachments`, and ids from another session; it fills `width`/`height` with `readImageSize`. Run `sweep` at most every 15 min from `createUpload`.
+Rules:
+- `createUpload`: session must pass `canPrompt` (mobile principals also pass the scoped guard); sendable type; `sizeBytes` ≤ 10 MiB; per session ≤ 20 pending files and ≤ 100 MiB pending; store budget and 1 GiB free disk. Id `pending-<uuid>`. Upload claims bind `sid` and, for mobile, `msid` (rechecked in `receive`).
+- `receive`: `Content-Length` must equal `sizeBytes`; open `pending/<id>.part` with `wx` (an existing file → 409, which also covers a concurrent second upload); enforce the exact byte count while streaming; sniff and require the claimed type; publish with `link(part, pending/<id>.<ext>)` (no overwrite), then unlink the part; any failure unlinks the part.
+- `claim`: validate the whole batch first (≤ 10, no duplicates, every id pending in this session); then **copy** each to `att/<attachment-uuid>.<ext>` plus `att/<id>.json` (`{ name: displayName, mimeType, sizeBytes, width, height }`). Pending files stay for retries until the sweep. A failed dispatch leaves only `att/` files, which die with the session.
+- `sweep` at most every 15 min from `createUpload`: pending older than 24 h, parts older than 1 h.
 
-Tests: happy path upload then claim; wrong length → 400; 11 MiB → 413 at `createUpload`; bytes that are a GIF under `image/png` → 400; replay of a used token → 409; claim of another session's id → error; an expired upload token → 404; the sweep removes an old pending file.
+Tests: upload then claim; wrong length → 400; 11 MiB → refused at `createUpload`; a GIF sent as `image/png` → 400; two concurrent uploads to one id → one 204, one 409; replay after publish → 409; a 21st pending upload → refused; claim with a duplicate id → error and nothing copied; claim of another session's id → error; claim twice (retry) → succeeds again from the pending copy; expired upload token → 404; revoked phone's upload → 404; `lookup` returns the display name; the sweep removes an old pending file.
 
 - [ ] failing tests → implement → run → commit `feat(backend): signed image uploads for chat attachments`.
 
 ### Task 4.2: prompts carry images to the agent
 
 **Files:**
-- Modify: `sdk/types.ts` (`sendPrompt(text: string, images?: SdkPromptImage[])`, `interface SdkPromptImage { file: string; mimeType: string }`), `sdk-session-manager.ts` (`sendPrompt` claims `payload.attachments`, emits the `user_message` item with `attachments` metadata, passes images to the driver; queued prompts keep their images), `claude-driver.ts`, `codex-driver.ts`, `acp-driver.ts`, the shared session snapshot meta (`imageInput?: boolean`, true for Claude and Codex, for ACP agents only when the agent's `promptCapabilities.image` is true).
-- Tests: manager test (claim + user item + driver call), one driver test each.
+- Modify: `packages/session-ui/src/store/sdk-session-store.ts` (`sendPrompt(text, attachments?)` forwards ids, `:1286`), `handlers/session.ts` (`SDK_SESSION_PROMPT` forwards `attachments`, `:259`), `sdk/types.ts` (`sendPrompt(text: string, images?: SdkPromptImage[])`, `interface SdkPromptImage extends SdkImageAttachment { file: string }`), `sdk-session-manager.ts` (`sendPrompt` claims, then passes images; **no user item of its own**), `claude-driver.ts`, `codex-driver.ts`, `acp-driver.ts`, the shared snapshot meta (`imageInput`: Claude and Codex true; ACP agents per `promptCapabilities.image`).
+- Tests: manager, store, handler, one per driver.
 
-Driver formats: Claude — user message content `[{type:"text",text}, {type:"image", source:{type:"base64", media_type, data}}…]`; Codex — `input: [{type:"text",text}, {type:"image", url:"data:<mime>;base64,…"}…]` (confirm the field name against the Codex app-server schema Taskflow drives; if it takes `{type:"localImage", path}`, use that and pass the file path); ACP — `{type:"image", mimeType, data}` blocks when `imageInput`, else reject the prompt with "This agent can't take images".
+Each driver's **own** canonical user-item emission carries `attachments` (Claude `:1502` dispatch, ACP `:4844`, Codex `:1255`/`:1612` including a provider notification that arrives before the `turn/start` reply); queued prompts keep their images. Formats: Claude `[{type:"text"}?, {type:"image", source:{type:"base64", media_type, data}}…]`; Codex `input: [{type:"text"}?, {type:"image", url:"data:…"}…]` (if the installed app-server takes `{type:"localImage", path}`, use the file path); ACP `{type:"image", mimeType, data}`. The text block is omitted when the text is empty. ACP without `imageInput` → error "This agent can't take images".
 
-Tests: a prompt with one attachment reaches the Claude fake with one image block and the `user_message` item has `attachments[0].mimeType`; a queued prompt (turn running) keeps its image; an ACP agent without the capability → error and no user item; a prompt with an already-claimed id → error; `text: ""` with one attachment is accepted (image-only prompt), `text: ""` with none is still rejected.
+Tests: one prompt with one attachment → exactly one `user_message` item, with `attachments[0].mimeType`, and the Claude fake received one image block; image-only prompt (`text: ""`) → no text block, accepted; `text: ""` with no attachments still rejected; queued prompt keeps its images and yields one user item; Codex notification-before-reply → one user item with attachments; ACP without capability → error and no user item; the store and handler forward `attachments`.
 
-- [ ] failing tests → implement → run each test file alone → commit `feat(sessions): send image attachments to Claude, Codex and ACP agents`.
+- [ ] failing tests → implement → run each file alone → commit `feat(sessions): send image attachments to Claude, Codex and ACP agents`.
