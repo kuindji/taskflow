@@ -66,6 +66,9 @@ The mobile app shows the t3code and JetBrains Mono entries below, plus the licen
   - `packages/mobile/modules/taskflow-media-viewer/ios/TaskflowPresentation.swift` (from `apps/mobile/modules/t3-native-controls/ios/T3NativePresentation.swift`)
   - `packages/mobile/modules/taskflow-media-viewer/ios/TaskflowVideoPresentation.swift` (from `apps/mobile/modules/t3-native-controls/ios/T3NativeVideoPresentation.swift`)
   - `packages/mobile/modules/taskflow-media-viewer/ios/TaskflowMediaViewerModule.swift` (the viewer functions, from `apps/mobile/modules/t3-native-controls/ios/T3NativeControlsModule.swift`)
+  - `packages/mobile/src/lib/viewer-items.ts` (adapted from `apps/mobile/src/lib/filePreviewGallery.ts`)
+  - `packages/mobile/src/session/media/MediaViewerSession.ts` (adapted from `apps/mobile/src/components/ui/FilePreviewSession.tsx` and `FilePreviewModal.tsx`)
+  - `packages/mobile/src/session/media/media-actions.ts` (adapted from `apps/mobile/src/state/mediaActions.ts` and `lib/saveToMediaLibrary.ts`)
 
 ```text
 MIT License

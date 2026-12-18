@@ -6,12 +6,10 @@ import {
     type MediaItem,
 } from "@taskflow/session-ui/core";
 import { Image } from "expo-image";
-import { File } from "expo-file-system";
-import { useEffect, useState, type ReactElement } from "react";
-import { Pressable, StyleSheet, Text, View, type ViewStyle } from "react-native";
+import { useEffect, useRef, useState, type ComponentRef, type ReactElement } from "react";
+import { Pressable, StyleSheet, Text, View, findNodeHandle, type ViewStyle } from "react-native";
 import { SvgXml } from "react-native-svg";
 
-import { MAX_SVG_BYTES, sanitizeSvg, svgViewport } from "../../lib/svg-sanitize";
 import { MediaFileError, type MediaFileCache } from "../../native/media-file-cache";
 import { mediaFileCache } from "../../native/media-file-store";
 import { useTheme } from "../../theme/useTheme";
@@ -19,6 +17,9 @@ import { TYPE } from "../../ui/type";
 import { MediaUnavailable } from "./MediaUnavailable";
 import { useMessageMedia } from "./MessageMediaContext";
 import { useMobileMedia } from "./mobile-media";
+import { PresentationSource } from "./NativePresentationSource";
+import { readSanitizedSvg } from "./svg-file";
+import { useMediaActionSheet } from "./use-media-action-sheet";
 
 interface ImageBox {
     width: number;
@@ -44,12 +45,7 @@ async function loadSvg(
 ): Promise<{ shown: Shown; release: () => void }> {
     const original = await files.localOriginalFor(request);
     try {
-        const file = new File(original.uri);
-        // The download is already capped at 1 MiB; a local file isn't.
-        if (file.size > MAX_SVG_BYTES) throw new MediaFileError("too-large");
-        const sanitized = sanitizeSvg(await file.text());
-        const viewport = sanitized === null ? null : svgViewport(sanitized);
-        if (viewport === null) throw new MediaFileError("unreadable");
+        const viewport = await readSanitizedSvg(original.uri);
         return { shown: { kind: "svg", ...viewport }, release: original.release };
     } catch (error) {
         original.release();
@@ -78,7 +74,8 @@ async function loadImage(
 /**
  * A chat image from the phone's media file cache: a bounded thumbnail (or sanitised SVG) in a
  * frame fitted to the available width, or to `frame` when given. Tapping opens the message's
- * viewer. A resource waits for its URL; a failure or an oversized file shows a placeholder.
+ * viewer (from this thumbnail), a long press its actions (save, share, copy). A resource waits
+ * for its URL; a failure or an oversized file shows a placeholder.
  */
 export function ChatImage(props: {
     /** Keep it stable (memoise it): a new item object loads the image again. */
@@ -97,6 +94,8 @@ export function ChatImage(props: {
     const media = useSessionMedia();
     const { generation } = useMobileMedia();
     const { openItem } = useMessageMedia();
+    const showActions = useMediaActionSheet();
+    const pressable = useRef<ComponentRef<typeof Pressable>>(null);
     const resource = item.source.kind === "resource" ? item.source.resource : null;
     const minted = useMediaUrl(resource);
     const revision = minted?.status === "ready" ? (minted.revision ?? "") : null;
@@ -183,26 +182,32 @@ export function ChatImage(props: {
     } else {
         const failed = () => setLoad({ key: loadKey, status: "failed", tooLarge: false });
         body = (
-            <Pressable
-                accessibilityRole="imagebutton"
-                accessibilityLabel={label}
-                onPress={() => openItem(item)}
-                style={[styles.frame, frameStyle, { backgroundColor: theme.card }]}>
-                {shown.kind === "svg" ? (
-                    <SvgXml xml={shown.xml} width="100%" height="100%" onError={failed} />
-                ) : (
-                    // The file cache is the disk store: expo-image keeps decoded images in memory
-                    // only, keyed by the thumbnail URI (it names the machine, generation and file).
-                    <Image
-                        source={{ uri: shown.uri }}
-                        contentFit={props.fit ?? "contain"}
-                        cachePolicy="memory"
-                        accessible={false}
-                        onError={failed}
-                        style={styles.fill}
-                    />
-                )}
-            </Pressable>
+            <PresentationSource item={item} style={frameStyle}>
+                <Pressable
+                    ref={pressable}
+                    accessibilityRole="imagebutton"
+                    accessibilityLabel={label}
+                    accessibilityHint="Long press for save and share"
+                    onPress={() => openItem(item)}
+                    onLongPress={() => showActions(item, findNodeHandle(pressable.current))}
+                    style={[styles.frame, styles.fill, { backgroundColor: theme.card }]}>
+                    {shown.kind === "svg" ? (
+                        <SvgXml xml={shown.xml} width="100%" height="100%" onError={failed} />
+                    ) : (
+                        // The file cache is the disk store: expo-image keeps decoded images in
+                        // memory only, keyed by the thumbnail URI (it names the machine,
+                        // generation and file).
+                        <Image
+                            source={{ uri: shown.uri }}
+                            contentFit={props.fit ?? "contain"}
+                            cachePolicy="memory"
+                            accessible={false}
+                            onError={failed}
+                            style={styles.fill}
+                        />
+                    )}
+                </Pressable>
+            </PresentationSource>
         );
     }
 

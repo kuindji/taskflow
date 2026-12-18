@@ -1,11 +1,13 @@
 import {
     SessionMediaContext,
     acquireMediaUrlCache,
+    type MediaItem,
     type MediaUrlCache,
     type SdkTransport,
     type SessionMedia,
 } from "@taskflow/session-ui/core";
 import {
+    useCallback,
     useEffect,
     useLayoutEffect,
     useMemo,
@@ -16,6 +18,8 @@ import {
 
 import { useConnection } from "../../connection/useConnection";
 import { mediaFileCache } from "../../native/media-file-store";
+import { AudioSheet } from "./AudioSheet";
+import { mediaViewerSession } from "./media-viewer-store";
 import { MobileMediaContext, type MobileMedia } from "./mobile-media";
 
 interface HeldCache {
@@ -25,11 +29,10 @@ interface HeldCache {
     supported: boolean;
 }
 
-const noop = (): void => {};
-
 /**
  * The chat's media: the shared URL cache of `(transport, origin, supported)`, taken again when
- * any of them changes (an old → new backend reconnect at the same origin turns media on).
+ * any of them changes (an old → new backend reconnect at the same origin turns media on), and
+ * the viewer: images open in the native pager, a video in the native player, audio in a sheet.
  */
 export function MediaProvider(props: {
     sessionId: string;
@@ -77,17 +80,26 @@ export function MediaProvider(props: {
     const [generation, setGeneration] = useState(readyEpoch);
     if (readyEpoch !== 0 && readyEpoch !== generation) setGeneration(readyEpoch);
 
+    const [audioItem, setAudioItem] = useState<MediaItem | null>(null);
+    const closeAudio = useCallback(() => setAudioItem(null), []);
+    const openViewer = useCallback<SessionMedia["openViewer"]>(
+        (items, index, opts) => {
+            const target = mediaViewerSession().open({ sessionId, cache }, items, index, opts);
+            if (target?.kind === "audio") setAudioItem(target.item);
+        },
+        [sessionId, cache],
+    );
+
     const value = useMemo<SessionMedia>(
         () => ({
             sessionId,
             cache,
             attachmentsSupported,
-            // The viewer arrives in Section 9.
-            openViewer: noop,
-            closeViewer: noop,
+            openViewer,
+            closeViewer: (items) => mediaViewerSession().close(items),
             host: {},
         }),
-        [sessionId, cache, attachmentsSupported],
+        [sessionId, cache, attachmentsSupported, openViewer],
     );
     const mobile = useMemo<MobileMedia>(() => ({ generation }), [generation]);
 
@@ -95,6 +107,7 @@ export function MediaProvider(props: {
         <SessionMediaContext.Provider value={value}>
             <MobileMediaContext.Provider value={mobile}>
                 {machineSet || machineId === null ? props.children : null}
+                {audioItem ? <AudioSheet item={audioItem} onClose={closeAudio} /> : null}
             </MobileMediaContext.Provider>
         </SessionMediaContext.Provider>
     );
