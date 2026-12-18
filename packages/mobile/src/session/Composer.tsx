@@ -7,7 +7,14 @@ import {
 } from "@taskflow/session-ui/core";
 import { MEDIA_LIMITS } from "@taskflow/shared";
 import { launchImageLibraryAsync } from "expo-image-picker";
-import { useEffect, useMemo, useState, useSyncExternalStore, type ReactElement } from "react";
+import {
+    useEffect,
+    useMemo,
+    useRef,
+    useState,
+    useSyncExternalStore,
+    type ReactElement,
+} from "react";
 import {
     ActionSheetIOS,
     Keyboard,
@@ -22,8 +29,10 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useConnection } from "../connection/useConnection";
 import { prepareComposerImage } from "../lib/composer-images";
 import {
+    attachPhotos,
     canSendComposer,
     composerMode,
+    errorMessage,
     sendComposer,
     type ComposerStopState,
 } from "../lib/composer-state";
@@ -41,10 +50,6 @@ const LINE_HEIGHT = 22;
 const NO_DRAFTS: AttachmentDraft[] = [];
 const noSubscription = () => () => {};
 const notPreparing = () => false;
-
-function errorMessage(error: unknown): string {
-    return error instanceof Error ? error.message : String(error);
-}
 
 function useKeyboardVisible(): boolean {
     const [visible, setVisible] = useState(false);
@@ -90,6 +95,7 @@ export function Composer(props: {
             typeof change === "function" ? change(current) : change,
         );
     const [now, setNow] = useState(() => Date.now());
+    const attaching = useRef(false);
 
     const turnKey = sessionTurnKey(meta);
     const mode = composerMode(turnKey, stop, now);
@@ -142,7 +148,8 @@ export function Composer(props: {
     const canSend = canSendComposer({ text: draft, drafts, preparing, sending, closed });
 
     const send = async () => {
-        if (!canSend) return;
+        // Live, not the render's value: two presses from one render must not both send.
+        if (!canSend || sessionUi.isSending(sessionKey)) return;
         const store = useSdkSessionStore.getState();
         const revision = store.draftRevisionsBySession[sessionKey] ?? 0;
         sessionUi.setSending(sessionKey, true);
@@ -167,41 +174,22 @@ export function Composer(props: {
     /** Picks photos and adds each prepared one as a draft; failures are listed in the error. */
     const attach = async () => {
         if (!session) return;
-        const messages: string[] = [];
-        try {
-            const result = await launchImageLibraryAsync({
-                mediaTypes: ["images"],
-                allowsMultipleSelection: true,
-                selectionLimit: Math.max(1, MEDIA_LIMITS.maxAttachments - drafts.length),
-                base64: false,
-                quality: 1,
-                shouldDownloadFromNetwork: true,
-            });
-            if (result.canceled) return;
-            for (const asset of result.assets) {
-                const done = session.beginPreparing();
-                try {
-                    const prepared = await prepareComposerImage(asset, composerImageDeps);
-                    if ("error" in prepared) {
-                        for (const uri of [...prepared.temporaries, asset.uri]) {
-                            localFileHolds().discard(uri);
-                        }
-                        messages.push(`${asset.fileName || "Image"}: ${prepared.error}`);
-                        continue;
-                    }
-                    const { uri, name, mimeType, sizeBytes, temporaries } = prepared;
-                    // The original pick goes with the draft when a render replaced it.
-                    const extra = uri === asset.uri ? temporaries : [...temporaries, asset.uri];
-                    const added = session.addFile({ uri, name, mimeType, sizeBytes }, extra);
-                    if ("error" in added) messages.push(`${name}: ${added.error}`);
-                } finally {
-                    done();
-                }
-            }
-        } catch (failure) {
-            messages.push(errorMessage(failure));
-        }
-        setError(messages.length > 0 ? messages.join("\n") : null);
+        const messages = await attachPhotos({
+            attaching,
+            session,
+            launch: () =>
+                launchImageLibraryAsync({
+                    mediaTypes: ["images"],
+                    allowsMultipleSelection: true,
+                    selectionLimit: Math.max(1, MEDIA_LIMITS.maxAttachments - drafts.length),
+                    base64: false,
+                    quality: 1,
+                    shouldDownloadFromNetwork: true,
+                }),
+            prepare: (asset) => prepareComposerImage(asset, composerImageDeps),
+            discard: (uri) => localFileHolds().discard(uri),
+        });
+        if (messages !== null) setError(messages.length > 0 ? messages.join("\n") : null);
     };
 
     const pressStop = async () => {
@@ -283,6 +271,7 @@ export function Composer(props: {
             ]}>
             <ComposerAttachments
                 drafts={drafts}
+                locked={sending}
                 onRemove={(id) => session?.drafts.remove(id)}
                 onRetry={(id) => session?.drafts.retry(id)}
             />

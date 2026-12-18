@@ -70,6 +70,10 @@ export const sessionUi = {
     setSynced(sessionKey: string, synced: boolean): void {
         update(sessionKey, (ui) => setSynced(ui, synced));
     },
+    /** The live value, so a second press from the same render can't send twice. */
+    isSending(sessionKey: string): boolean {
+        return (useStore.getState().byKey[sessionKey] ?? EMPTY_SESSION_UI).sending;
+    },
     setSending(sessionKey: string, sending: boolean): void {
         update(sessionKey, (ui) => setSending(ui, sending));
     },

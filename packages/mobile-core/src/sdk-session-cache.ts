@@ -6,10 +6,14 @@ export function mobileBackendId(machineId: string): string {
     return `mobile:${machineId}`;
 }
 
-/** Drops a closed session's transcript, loaded output, and draft; they cannot come back. */
-export function forgetExitedSdkSession(event: WsEvent, backendId: string): void {
-    if (event.type !== MSG.SESSION_EXITED) return;
+/**
+ * Drops a closed session's transcript, loaded output, and draft; they cannot come back. Returns
+ * the exited session's id (null for any other event), for the caller's own per-session state.
+ */
+export function forgetExitedSdkSession(event: WsEvent, backendId: string): string | null {
+    if (event.type !== MSG.SESSION_EXITED) return null;
     const payload = event.payload as { sessionId?: unknown } | null;
-    if (typeof payload?.sessionId !== "string") return;
+    if (typeof payload?.sessionId !== "string") return null;
     useSdkSessionStore.getState().forgetSession(backendId, payload.sessionId);
+    return payload.sessionId;
 }

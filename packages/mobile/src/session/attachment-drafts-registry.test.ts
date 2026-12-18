@@ -161,6 +161,57 @@ describe("attachment drafts registry", () => {
         expect(notified).toBe(before);
     });
 
+    test("disposeAll sends the discards for ready and pending drafts before returning", async () => {
+        const h = setup();
+        const sent: { type: string; payload: unknown }[] = [];
+        const sendRequest = h.transport.sendRequest;
+        h.transport.sendRequest = <TRes>(type: string, payload: unknown): Promise<TRes> => {
+            sent.push({ type, payload });
+            return sendRequest<TRes>(type, payload);
+        };
+        const session = h.registry.forSession("k1", h.target);
+        session.addFile(h.file("file:///a.jpg"));
+        session.addFile(h.file("file:///b.jpg"));
+        await flush();
+        h.finishUploads[0]?.();
+        await flush();
+        expect(session.drafts.readyIds()).toBeNull();
+
+        h.registry.disposeAll();
+        expect(sent.filter((request) => request.type === MSG.ATTACHMENT_DISCARD)).toEqual([
+            {
+                type: MSG.ATTACHMENT_DISCARD,
+                payload: { sessionId: "s1", attachmentIds: ["pending-1", "pending-2"] },
+            },
+        ]);
+    });
+
+    test("disposeSession disposes and forgets only that session", async () => {
+        const h = setup();
+        const one = h.registry.forSession("k1", h.target);
+        const two = h.registry.forSession("k2", { ...h.target, sessionId: "s2" });
+        one.addFile(h.file("file:///a.jpg"));
+        two.addFile(h.file("file:///b.jpg"));
+        await flush();
+
+        h.registry.disposeSession("k1");
+        expect(h.signals[0]?.aborted).toBe(true);
+        expect(h.signals[1]?.aborted).toBe(false);
+        expect(h.discarded).toEqual(["file:///a.jpg"]);
+        expect(one.drafts.list()).toEqual([]);
+        expect(h.registry.peek("k1")).toBeNull();
+        expect(h.registry.peek("k2")).toBe(two);
+        expect(two.drafts.list()).toHaveLength(1);
+    });
+
+    test("disposeSession of an unknown key does nothing", () => {
+        const h = setup();
+        const one = h.registry.forSession("k1", h.target);
+        h.registry.disposeSession("nope");
+        expect(h.registry.peek("k1")).toBe(one);
+        expect(h.discarded).toEqual([]);
+    });
+
     test("subscribers hear draft changes", () => {
         const h = setup();
         const session = h.registry.forSession("k1", h.target);

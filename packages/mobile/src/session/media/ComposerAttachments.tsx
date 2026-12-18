@@ -10,13 +10,17 @@ import { PresentationSource } from "./NativePresentationSource";
 const SIZE = 56;
 const RADIUS = 10;
 
-/** The composer's image drafts: tap opens the viewer, × removes, a failed upload retries. */
+/**
+ * The composer's image drafts: tap opens the viewer, × removes, a failed upload retries. While
+ * `locked` (a send is in flight) remove and retry are disabled; the viewer still opens.
+ */
 export function ComposerAttachments(props: {
     drafts: AttachmentDraft[];
+    locked: boolean;
     onRemove(localId: string): void;
     onRetry(localId: string): void;
 }): ReactElement | null {
-    const { drafts, onRemove, onRetry } = props;
+    const { drafts, locked, onRemove, onRetry } = props;
     const theme = useTheme();
     const media = useSessionMedia();
     // Drafts are local files: they open as local items, never through the Markdown classifier.
@@ -71,9 +75,15 @@ export function ComposerAttachments(props: {
                             accessibilityRole="button"
                             accessibilityLabel={`Retry ${draft.name}`}
                             {...(draft.error ? { accessibilityHint: draft.error } : {})}
+                            accessibilityState={{ disabled: locked }}
+                            disabled={locked}
                             hitSlop={6}
                             onPress={() => onRetry(draft.localId)}
-                            style={[styles.retry, { backgroundColor: theme.destructive }]}>
+                            style={[
+                                styles.retry,
+                                { backgroundColor: theme.destructive },
+                                locked && styles.dim,
+                            ]}>
                             <Text
                                 style={[styles.retryGlyph, { color: theme.destructiveForeground }]}>
                                 ↻
@@ -83,11 +93,14 @@ export function ComposerAttachments(props: {
                     <Pressable
                         accessibilityRole="button"
                         accessibilityLabel={`Remove ${draft.name}`}
+                        accessibilityState={{ disabled: locked }}
+                        disabled={locked}
                         hitSlop={8}
                         onPress={() => onRemove(draft.localId)}
                         style={[
                             styles.remove,
                             { backgroundColor: theme.foreground, borderColor: theme.card },
+                            locked && styles.dim,
                         ]}>
                         <Text style={[styles.removeGlyph, { color: theme.background }]}>×</Text>
                     </Pressable>
@@ -138,4 +151,5 @@ const styles = StyleSheet.create({
         justifyContent: "center",
     },
     removeGlyph: { fontSize: 14, fontWeight: "700", lineHeight: 16 },
+    dim: { opacity: 0.5 },
 });

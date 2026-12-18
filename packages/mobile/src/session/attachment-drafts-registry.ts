@@ -138,6 +138,13 @@ export function createAttachmentDraftsRegistry(deps: RegistryDeps) {
         peek(sessionKey: string): SessionDrafts | null {
             return bySession.get(sessionKey)?.session ?? null;
         },
+        /** The session exited: aborts its uploads and discards its drafts' files. */
+        disposeSession(sessionKey: string): void {
+            const held = bySession.get(sessionKey);
+            if (!held) return;
+            bySession.delete(sessionKey);
+            held.dispose();
+        },
         /** Machine switch: aborts every upload and discards every draft's files. */
         disposeAll(): void {
             const all = [...bySession.values()];

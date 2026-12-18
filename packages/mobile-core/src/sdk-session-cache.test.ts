@@ -66,3 +66,16 @@ test("backend ids are per machine, and an exit only drops that machine's session
     );
     expect(remaining).toEqual([MACHINE_A]);
 });
+
+test("it returns the exited session's id, null for other events", () => {
+    expect(
+        forgetExitedSdkSession(
+            { type: MSG.SESSION_EXITED, payload: { sessionId: "a", exitCode: 0 } },
+            MACHINE_A,
+        ),
+    ).toBe("a");
+    expect(forgetExitedSdkSession({ type: MSG.SESSION_EXITED, payload: {} }, MACHINE_A)).toBeNull();
+    expect(
+        forgetExitedSdkSession({ type: MSG.TASK_UPDATED, payload: { sessionId: "a" } }, MACHINE_A),
+    ).toBeNull();
+});

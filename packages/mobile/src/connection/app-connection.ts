@@ -5,7 +5,7 @@ import {
     useMobileStore,
     type MobileStoreState,
 } from "@taskflow/mobile-core";
-import { useSdkSessionStore } from "@taskflow/session-ui/core";
+import { makeSdkSessionKey, useSdkSessionStore } from "@taskflow/session-ui/core";
 import {
     MSG,
     type SystemInfo,
@@ -189,7 +189,10 @@ export function createAppConnection(): AppConnection {
                 const restored = isUnseenActiveParentRestore(event, store);
                 eventTap?.handle(event, store);
                 store.applyEvent(event);
-                forgetExitedSdkSession(event, scope.backendId);
+                const exited = forgetExitedSdkSession(event, scope.backendId);
+                if (exited !== null) {
+                    attachmentDrafts.disposeSession(makeSdkSessionKey(scope.backendId, exited));
+                }
                 if (restored) void store.refreshTasks(scope.transport);
                 if (event.type === MSG.SETTINGS_UPDATED) onSettingsUpdated(scope);
             });
@@ -203,6 +206,8 @@ export function createAppConnection(): AppConnection {
                     archiveLoader.reconnected(archiveWanted);
                 }) ?? (() => {});
             return () => {
+                // Teardown runs this before closing the client: the discards still go out on it.
+                attachmentDrafts.disposeAll();
                 offEvents();
                 offSocketReopened();
                 offReconnect();

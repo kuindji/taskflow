@@ -95,26 +95,30 @@ export async function prepareComposerImage(
     const tooLarge = (candidate: Candidate) =>
         candidate.sizeBytes > MEDIA_LIMITS.maxAttachmentBytes;
 
+    const sendableMime = pickedMime !== null && isSendableImageMime(pickedMime) ? pickedMime : null;
+    const pickedBytes = picked.fileSize ?? deps.fileSize(picked.uri);
+    const size = downscaledSize(picked.width, picked.height);
+
     let image: Candidate;
     try {
-        image =
-            pickedMime !== null && isSendableImageMime(pickedMime)
-                ? {
-                      uri: picked.uri,
-                      width: picked.width,
-                      height: picked.height,
-                      mimeType: pickedMime,
-                      name: pickedName,
-                      sizeBytes: picked.fileSize ?? deps.fileSize(picked.uri),
-                  }
-                : await render(null, "jpeg");
-
-        if (tooLarge(image)) {
-            const size = downscaledSize(image.width, image.height);
-            image = await render(size, image.mimeType === "image/png" ? "png" : "jpeg");
-            if (tooLarge(image) && image.mimeType === "image/png") {
-                image = await render(size, "jpeg");
-            }
+        if (pickedBytes > MEDIA_LIMITS.maxAttachmentBytes) {
+            // Decided on the pick: an oversized one is drawn small even when converting it.
+            image = await render(size, sendableMime === "image/png" ? "png" : "jpeg");
+        } else if (sendableMime !== null) {
+            image = {
+                uri: picked.uri,
+                width: picked.width,
+                height: picked.height,
+                mimeType: sendableMime,
+                name: pickedName,
+                sizeBytes: pickedBytes,
+            };
+        } else {
+            image = await render(null, "jpeg");
+            if (tooLarge(image)) image = await render(size, "jpeg");
+        }
+        if (tooLarge(image) && image.mimeType === "image/png") {
+            image = await render(size, "jpeg");
         }
     } catch {
         // The renders made so far go back to the caller to discard.

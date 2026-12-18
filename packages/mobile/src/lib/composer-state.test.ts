@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { FORCE_STOP_AFTER_MS, type AttachmentDraft } from "@taskflow/session-ui/core";
 
 import {
+    attachPhotos,
     canSendComposer,
     composerMode,
     sendComposer,
@@ -129,5 +130,108 @@ describe("sendComposer", () => {
         expect(error).toBeInstanceOf(Error);
         expect(error instanceof Error ? error.message : "").toBe("offline");
         expect(sent).toEqual([]);
+    });
+});
+
+describe("attachPhotos", () => {
+    type Asset = { uri: string; fileName?: string | null };
+    type Launched = { canceled: true } | { canceled: false; assets: Asset[] };
+
+    function setup() {
+        const log: string[] = [];
+        const added: string[] = [];
+        const discarded: string[] = [];
+        let launches = 0;
+        let resolveLaunch: (result: Launched | PromiseLike<Launched>) => void = () => {};
+        const attaching = { current: false };
+        const session = {
+            beginPreparing() {
+                log.push("begin");
+                return () => log.push("release");
+            },
+            addFile(file: { uri: string }) {
+                added.push(file.uri);
+                return { localId: file.uri };
+            },
+        };
+        const run = () =>
+            attachPhotos<Asset>({
+                attaching,
+                session,
+                launch: () => {
+                    launches++;
+                    log.push("launch");
+                    return new Promise<Launched>((resolve) => (resolveLaunch = resolve));
+                },
+                prepare: async (asset) => {
+                    log.push(`prepare ${asset.uri}`);
+                    return asset.uri.endsWith("bad")
+                        ? { error: "Couldn't read it", temporaries: ["file:///tmp"] }
+                        : {
+                              uri: asset.uri,
+                              name: "a.jpg",
+                              mimeType: "image/jpeg",
+                              sizeBytes: 1,
+                              temporaries: [],
+                          };
+                },
+                discard: (uri) => discarded.push(uri),
+            });
+        return {
+            log,
+            added,
+            discarded,
+            attaching,
+            run,
+            launches: () => launches,
+            finishLaunch: (result: Launched | PromiseLike<Launched>) => resolveLaunch(result),
+        };
+    }
+
+    test("preparing holds from before the picker opens until the last pick is added", async () => {
+        const h = setup();
+        const done = h.run();
+        expect(h.log).toEqual(["begin", "launch"]);
+        h.finishLaunch({ canceled: false, assets: [{ uri: "file:///a" }, { uri: "file:///b" }] });
+        expect(await done).toEqual([]);
+        expect(h.log).toEqual([
+            "begin",
+            "launch",
+            "prepare file:///a",
+            "prepare file:///b",
+            "release",
+        ]);
+        expect(h.added).toEqual(["file:///a", "file:///b"]);
+    });
+
+    test("a second press while a batch runs does nothing", async () => {
+        const h = setup();
+        const first = h.run();
+        expect(await h.run()).toBeNull();
+        expect(h.launches()).toBe(1);
+        h.finishLaunch({ canceled: true });
+        expect(await first).toBeNull();
+        expect(h.log).toEqual(["begin", "launch", "release"]);
+        expect(h.attaching.current).toBe(false);
+        void h.run();
+        expect(h.launches()).toBe(2);
+    });
+
+    test("a pick that can't be prepared is listed and its files discarded", async () => {
+        const h = setup();
+        const done = h.run();
+        h.finishLaunch({ canceled: false, assets: [{ uri: "file:///bad", fileName: "x.heic" }] });
+        expect(await done).toEqual(["x.heic: Couldn't read it"]);
+        expect(h.discarded).toEqual(["file:///tmp", "file:///bad"]);
+        expect(h.log.at(-1)).toBe("release");
+    });
+
+    test("a picker failure is listed and releases preparing", async () => {
+        const h = setup();
+        const done = h.run();
+        h.finishLaunch(Promise.reject(new Error("denied")));
+        expect(await done).toEqual(["denied"]);
+        expect(h.log).toEqual(["begin", "launch", "release"]);
+        expect(h.attaching.current).toBe(false);
     });
 });

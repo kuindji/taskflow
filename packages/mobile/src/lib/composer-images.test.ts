@@ -189,6 +189,31 @@ describe("prepareComposerImage", () => {
         });
     });
 
+    test("an oversized HEIC is converted at a 2048 px long side however small its JPEG", async () => {
+        const { deps, renders } = fakeDeps([500]);
+        const result = await prepareComposerImage(
+            {
+                uri: "file:///p/c.heic",
+                width: 5000,
+                height: 4000,
+                fileName: "c.heic",
+                mimeType: "image/heic",
+                fileSize: 6 * 1024 * 1024,
+            },
+            deps,
+        );
+        expect(renders).toEqual([
+            { uri: "file:///p/c.heic", size: { width: 2048, height: 1638 }, format: "jpeg" },
+        ]);
+        expect(result).toEqual({
+            uri: "file:///renders/1.jpg",
+            name: "c.jpg",
+            mimeType: "image/jpeg",
+            sizeBytes: 500,
+            temporaries: [],
+        });
+    });
+
     test("an image that can't be made small enough is an error with its temporaries", async () => {
         const { deps } = fakeDeps([LIMIT + 1]);
         const result = await prepareComposerImage({ ...picked, fileSize: LIMIT + 1 }, deps);

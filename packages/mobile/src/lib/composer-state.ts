@@ -4,6 +4,9 @@ import {
     type AttachmentDraft,
 } from "@taskflow/session-ui/core";
 
+import type { SessionDrafts } from "../session/attachment-drafts-registry";
+import type { prepareComposerImage } from "./composer-images";
+
 /** The stop control only; Send is a separate button. */
 export type ComposerMode = "none" | "interrupt" | "interrupting" | "force-stop" | "stopping";
 
@@ -65,4 +68,50 @@ export async function sendComposer(deps: {
     await deps.sendPrompt(text, ids);
     deps.onSent(ids);
     return true;
+}
+
+export function errorMessage(error: unknown): string {
+    return error instanceof Error ? error.message : String(error);
+}
+
+/**
+ * Opens the picker and adds each prepared pick as a draft. The session counts as preparing from
+ * before the picker opens until the last pick is added, so Send can't go out without them; a press
+ * while a batch runs does nothing. Returns the failures, one per pick, or null when nothing ran
+ * (a batch was running, or the picker was cancelled).
+ */
+export async function attachPhotos<A extends { uri: string; fileName?: string | null }>(deps: {
+    attaching: { current: boolean };
+    session: Pick<SessionDrafts, "beginPreparing" | "addFile">;
+    launch(): Promise<{ canceled: true } | { canceled: false; assets: A[] }>;
+    prepare(asset: A): ReturnType<typeof prepareComposerImage>;
+    discard(uri: string): void;
+}): Promise<string[] | null> {
+    if (deps.attaching.current) return null;
+    deps.attaching.current = true;
+    const done = deps.session.beginPreparing();
+    const messages: string[] = [];
+    try {
+        const result = await deps.launch();
+        if (result.canceled) return null;
+        for (const asset of result.assets) {
+            const prepared = await deps.prepare(asset);
+            if ("error" in prepared) {
+                for (const uri of [...prepared.temporaries, asset.uri]) deps.discard(uri);
+                messages.push(`${asset.fileName || "Image"}: ${prepared.error}`);
+                continue;
+            }
+            const { uri, name, mimeType, sizeBytes, temporaries } = prepared;
+            // The original pick goes with the draft when a render replaced it.
+            const extra = uri === asset.uri ? temporaries : [...temporaries, asset.uri];
+            const added = deps.session.addFile({ uri, name, mimeType, sizeBytes }, extra);
+            if ("error" in added) messages.push(`${name}: ${added.error}`);
+        }
+    } catch (failure) {
+        messages.push(errorMessage(failure));
+    } finally {
+        done();
+        deps.attaching.current = false;
+    }
+    return messages;
 }
