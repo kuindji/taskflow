@@ -668,9 +668,15 @@ describe("SdkSessionPane outcome visits", () => {
         return requests.filter((req) => req.type === MSG.SDK_SESSION_VISIT).map((r) => r.payload);
     }
 
+    const realHasFocus = document.hasFocus.bind(document);
+    afterEach(() => {
+        document.hasFocus = realHasFocus;
+    });
+
     function focusWindow(): void {
-        // No Electron bridge here: the visit sender follows page visibility.
-        document.dispatchEvent(new Event("visibilitychange"));
+        // No Electron bridge here: the visit sender follows the page's focus.
+        document.hasFocus = () => true;
+        window.dispatchEvent(new Event("focus"));
     }
 
     test("a live pane visits its outcome once the conversation is ready, and stops on unmount", async () => {

@@ -7,7 +7,7 @@ import type {
     SessionExitedEvent,
     SessionStatus,
 } from "@taskflow/shared";
-import { MSG } from "@taskflow/shared";
+import { displaySessionStatus, MSG } from "@taskflow/shared";
 import { useSdkSessionStore } from "@taskflow/session-ui";
 import { onBackendReady } from "@/lib/backend-ready";
 import { getPrimary, onEvent, onPrimaryChange } from "@/lib/connection-registry";
@@ -97,8 +97,11 @@ function switchToStatusTab(
             tabs.find(
                 (tab) =>
                     tab.sessionId &&
-                    tab.sessionMode === "sdk" &&
-                    (pending[tab.sessionId]?.count ?? 0) > 0,
+                    displaySessionStatus(
+                        sessionStore.sessionStatus[tab.sessionId],
+                        tab.sessionMode,
+                        pending[tab.sessionId]?.count ?? 0,
+                    ) === "input",
             ) ??
             tabs.find(
                 (tab) => tab.sessionId && sessionStore.sessionStatus[tab.sessionId] === "attention",

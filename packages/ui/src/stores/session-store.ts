@@ -525,6 +525,11 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
             if (masterBackendId === backendId) ownedKeys.add("master");
             const prevTracked = sdkStatusSessionsByBackend.get(backendId) ?? new Set<string>();
             const backendSdkIds = new Set<string>(prevTracked);
+            // A session known only from a live event (no tab, not in the last list) is this
+            // machine's too when it reported an outcome from here.
+            for (const sessionId of Object.keys(s.sdkOutcomes)) {
+                if (sessionBackendOf(sessionId) === backendId) backendSdkIds.add(sessionId);
+            }
             for (const [key, tabs] of Object.entries(s.tabsByWorkspace)) {
                 if (!ownedKeys.has(baseWorkspaceKey(key))) continue;
                 for (const tab of tabs) {
@@ -556,9 +561,7 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
 
             // This machine's SDK outcomes are replaced by the list's.
             const nextOutcomes: Record<string, string> = Object.fromEntries(
-                Object.entries(s.sdkOutcomes).filter(
-                    ([id]) => !backendSdkIds.has(id) && sessionBackendOf(id) !== backendId,
-                ),
+                Object.entries(s.sdkOutcomes).filter(([id]) => !backendSdkIds.has(id)),
             );
             for (const [sessionId, outcome] of Object.entries(outcomes)) {
                 if (typeof outcome === "string") nextOutcomes[sessionId] = outcome;
@@ -573,7 +576,11 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
     },
     getTaskStatus(taskId) {
         const { tabsByWorkspace, sessionStatus, pendingRequestsBySession } = get();
-        const tabs = tabsByWorkspace[getTaskWorkspaceKey(taskId)] ?? [];
+        const workspaceKey = getTaskWorkspaceKey(taskId);
+        const tabs = [
+            ...(tabsByWorkspace[workspaceKey] ?? []),
+            ...(tabsByWorkspace[`${workspaceKey}:right`] ?? []),
+        ];
         return aggregateDisplayStatus(
             tabs.map((tab) =>
                 tab.sessionId

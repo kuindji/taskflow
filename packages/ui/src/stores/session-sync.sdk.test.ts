@@ -397,6 +397,29 @@ describe("session-store SDK lifecycle", () => {
         });
     });
 
+    test("a list without a live-reported SDK session clears its status with its outcome", async () => {
+        const server = startTestServer("A", (type) =>
+            type === MSG.SDK_PENDING_REQUESTS_LIST
+                ? { counts: {}, statuses: {}, outcomes: {} }
+                : {},
+        );
+        servers.push(server);
+        await openConnection("a", server.origin);
+        // No tab and no earlier list: only the live event knows the session.
+        server.broadcast(MSG.SESSION_STATUS, {
+            sessionId: "sdk-tabless",
+            status: "attention",
+            mode: "sdk",
+            outcome: "o1",
+        });
+        await until(() => useSessionStore.getState().sdkOutcomes["sdk-tabless"] === "o1");
+
+        await useSessionStore.getState().fetchPendingRequests("a");
+
+        expect(useSessionStore.getState().sessionStatus["sdk-tabless"]).toBeUndefined();
+        expect(useSessionStore.getState().sdkOutcomes["sdk-tabless"]).toBeUndefined();
+    });
+
     test("getTaskStatus shows an SDK tab with open requests as input, above attention", () => {
         const sdkTab = createSessionTab(makeSdkSession("sdk-in"));
         const cliTab = createSessionTab({ ...makeSdkSession("cli-at"), mode: "cli" });
@@ -409,9 +432,17 @@ describe("session-store SDK lifecycle", () => {
         useSessionStore.getState().setPendingRequestCount("a", "sdk-in", 1);
         expect(useSessionStore.getState().getTaskStatus("t1")).toBe("input");
 
+        // The right split pane counts too.
+        useSessionStore.setState({
+            tabsByWorkspace: { "task:t1": [cliTab], "task:t1:right": [sdkTab] },
+            sessionStatus: { "sdk-in": "attention", "cli-at": "working" },
+        });
+        expect(useSessionStore.getState().getTaskStatus("t1")).toBe("input");
+
         // A CLI session never shows input, whatever its count.
         useSessionStore.setState({
             tabsByWorkspace: { "task:t1": [cliTab] },
+            sessionStatus: { "cli-at": "attention" },
             pendingRequestsBySession: { "cli-at": { backendId: "a", count: 2 } },
         });
         expect(useSessionStore.getState().getTaskStatus("t1")).toBe("attention");

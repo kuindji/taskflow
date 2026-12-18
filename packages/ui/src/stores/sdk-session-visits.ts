@@ -69,7 +69,8 @@ export function registerRenderedSdkSession(backendId: string, sessionId: string)
 }
 
 export function initSdkSessionVisits(store: VisitStoreApi): () => void {
-    let focused = document.hasFocus() && document.visibilityState === "visible";
+    const pageFocused = () => document.hasFocus() && document.visibilityState === "visible";
+    let focused = pageFocused();
 
     const sweep = () => {
         if (!focused || overlayRects().length > 0) return;
@@ -110,10 +111,16 @@ export function initSdkSessionVisits(store: VisitStoreApi): () => void {
     if (window.taskflow?.onWindowFocusChanged) {
         unsubFocus = window.taskflow.onWindowFocusChanged(setFocused);
     } else {
-        // Browser dev mode has no window focus events.
-        const onVisibility = () => setFocused(document.visibilityState === "visible");
-        document.addEventListener("visibilitychange", onVisibility);
-        unsubFocus = () => document.removeEventListener("visibilitychange", onVisibility);
+        // Browser dev mode has no window focus events: follow the page's own focus.
+        const onPageFocus = () => setFocused(pageFocused());
+        window.addEventListener("focus", onPageFocus);
+        window.addEventListener("blur", onPageFocus);
+        document.addEventListener("visibilitychange", onPageFocus);
+        unsubFocus = () => {
+            window.removeEventListener("focus", onPageFocus);
+            window.removeEventListener("blur", onPageFocus);
+            document.removeEventListener("visibilitychange", onPageFocus);
+        };
     }
 
     const unsubOverlays = subscribeOverlays(sweep);

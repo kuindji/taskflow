@@ -163,6 +163,22 @@ test("a reload in an unfocused window sends nothing until focus is gained", asyn
     expect(visits()).toEqual([{ sessionId: "s1", outcome: "o1" }]);
 });
 
+test("without the Electron bridge, a blurred page sends nothing until it is focused", async () => {
+    setFocusSeed(true);
+    cleanups.push(initSdkSessionVisits(store));
+    setFocusSeed(false);
+    window.dispatchEvent(new Event("blur"));
+    setSession("s1", "attention", "o1");
+    render("s1");
+    await waitForVisits(0);
+    expect(visits()).toEqual([]);
+
+    setFocusSeed(true);
+    window.dispatchEvent(new Event("focus"));
+    await waitForVisits(1);
+    expect(visits()).toEqual([{ sessionId: "s1", outcome: "o1" }]);
+});
+
 test("an open dialog overlay holds the visit until it closes", async () => {
     init();
     const dialog = document.createElement("div");
