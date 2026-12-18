@@ -34,6 +34,20 @@ describe("migrateDataDir", () => {
         expect(await readFile(join(to, "sessions", "main", "master.json"), "utf-8")).toBe("[]");
     });
 
+    it("moves the session media store", async () => {
+        const from = join(root, "old");
+        const to = join(root, "new");
+        await mkdir(join(from, "sdk-media", "main", "s1", "tool"), { recursive: true });
+        await writeFile(join(from, "sdk-media", "main", "s1", "tool", "img-1.png"), "png");
+
+        await migrateDataDir(from, to, async () => {});
+
+        expect(
+            await readFile(join(to, "sdk-media", "main", "s1", "tool", "img-1.png"), "utf-8"),
+        ).toBe("png");
+        expect(await readdir(from)).toEqual([]);
+    });
+
     it("refuses to move into the parent folder of a data folder named like a data item", async () => {
         const current = join(root, "tasks");
         await mkdir(join(current, "tasks"), { recursive: true });

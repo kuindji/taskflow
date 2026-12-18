@@ -118,6 +118,15 @@ export function readOrCreateApiToken(baseDir: string, instanceId: string): strin
     );
 }
 
+/** HMAC key for signed media URLs. Per instance, like the API token. */
+export function readOrCreateMediaSigningKey(baseDir: string, instanceId: string): string {
+    return readOrCreateSecret(
+        join(baseDir, `media-signing-key-${instanceId}`),
+        (value) => /^[A-Za-z0-9_-]{43}$/.test(value),
+        () => randomBytes(32).toString("base64url"),
+    );
+}
+
 function readOrCreateSecret(
     file: string,
     isValid: (value: string) => boolean,

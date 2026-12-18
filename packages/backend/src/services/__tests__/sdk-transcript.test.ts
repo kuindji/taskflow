@@ -262,4 +262,112 @@ describe("read-only transcript of interrupted SDK sessions", () => {
         };
         await expectRejects(transcript("s1", MOBILE), "revoked");
     });
+
+    test("media fields survive compaction checkpoints and come back in a history page", async () => {
+        const attachments = [
+            { id: "att-1", name: "shot.png", mimeType: "image/png", sizeBytes: 10, width: 2 },
+        ];
+        const outputImages = [{ index: 0, mimeType: "image/png", sizeBytes: 20 }];
+        const generatedImages = [{ path: "/tmp/generated.png" }];
+        const lines = [
+            record({ type: "turn.started", turnId: "t1", startedAt: "2026-12-16T10:00:00.000Z" }),
+            record({
+                type: "item.upsert",
+                item: {
+                    id: "u1",
+                    turnId: "t1",
+                    createdAt: "2026-12-16T10:00:00.000Z",
+                    kind: "user_message",
+                    text: "Look",
+                    attachments,
+                },
+            }),
+            record({
+                type: "item.upsert",
+                item: {
+                    id: "a1",
+                    turnId: "t1",
+                    createdAt: "2026-12-16T10:00:01.000Z",
+                    kind: "assistant_message",
+                    text: "Made one",
+                    streaming: true,
+                    generatedImages,
+                },
+            }),
+            record({
+                type: "item.upsert",
+                item: {
+                    id: "tool-1",
+                    turnId: "t1",
+                    createdAt: "2026-12-16T10:00:02.000Z",
+                    kind: "tool_call",
+                    toolName: "screenshot",
+                    status: "running",
+                    output: "",
+                    outputImages,
+                },
+            }),
+        ];
+        await seedTaskSession("media", lines);
+
+        // More than 32 MiB of deltas trims the upserts above, so compaction must
+        // rebuild each item from a metadata checkpoint.
+        const chunk = "x".repeat(1024 * 1024);
+        const targets = [
+            { itemId: "u1", field: "text" },
+            { itemId: "a1", field: "text" },
+            { itemId: "tool-1", field: "output" },
+        ] as const;
+        const deltas: string[] = [];
+        for (let i = 0; i < 34; i += 1) {
+            const target = targets[i % targets.length];
+            deltas.push(
+                record({ type: "item.delta", turnId: "t1", ...target, delta: `${i}:${chunk}` }),
+            );
+        }
+        // Later items push the media items out of the first snapshot into history.
+        for (let i = 0; i < 40; i += 1) {
+            deltas.push(
+                record({
+                    type: "item.upsert",
+                    item: {
+                        id: `f${i}`,
+                        turnId: "t1",
+                        createdAt: "2026-12-16T10:00:03.000Z",
+                        kind: "assistant_message",
+                        text: `${i}:`.padEnd(60_000, "y"),
+                        streaming: false,
+                    },
+                }),
+            );
+        }
+        await h.store.appendSdkSessionEvents(taskId, "media", deltas);
+
+        const retained = await h.store.readSdkSessionEvents(taskId, "media");
+        expect(retained.some((line) => line.includes('"Look"'))).toBe(false);
+
+        // The transcript is rebuilt from disk, as after a restart.
+        const { snapshot } = await transcript("media");
+        expect(snapshot.hasMoreHistory).toBe(true);
+        const seen = [...snapshot.items];
+        let cursor = snapshot.historyCursor ?? null;
+        while (cursor) {
+            const page = (await h.router.handle(MSG.SDK_SESSION_HISTORY_PAGE, {
+                sessionId: "media",
+                cursor,
+                limitBytes: 512 * 1024,
+            })) as SdkSessionHistoryPageResponse;
+            seen.push(...page.items);
+            cursor = page.nextCursor;
+        }
+        const byId = new Map(seen.map((item) => [item.id, item]));
+        const user = byId.get("u1");
+        const assistant = byId.get("a1");
+        const tool = byId.get("tool-1");
+        expect(user?.kind === "user_message" && user.attachments).toEqual(attachments);
+        expect(assistant?.kind === "assistant_message" && assistant.generatedImages).toEqual(
+            generatedImages,
+        );
+        expect(tool?.kind === "tool_call" && tool.outputImages).toEqual(outputImages);
+    });
 });

@@ -20,6 +20,7 @@ import { MobileAuthService } from "./services/mobile-auth";
 import { TailscaleServeService } from "./services/tailscale-serve";
 import { registerMobileHandlers } from "./handlers/mobile";
 import { TaskStore } from "./services/task-store";
+import { createMediaStore } from "./services/media/media-store";
 import { PtyManager } from "./services/pty-manager";
 import { GitService } from "./services/git-service";
 import { FileWatcher } from "./services/file-watcher";
@@ -131,6 +132,7 @@ async function main() {
     let advertisedPort: number | undefined;
 
     try {
+        const mediaStore = createMediaStore(config.dataDir, config.instanceId);
         const store = new TaskStore({
             projectsFile: config.projectsFile,
             tasksDir: config.tasksDir,
@@ -138,6 +140,7 @@ async function main() {
             sessionLogsDir: config.sessionLogsDir,
             taskLogsDir: config.taskLogsDir,
             masterSessionsFile: config.masterSessionsFile,
+            mediaStore,
         });
         await store.init();
         const browserTabService = createBrowserTabService({
@@ -192,6 +195,8 @@ async function main() {
                       }),
         });
         const simStreamGateway = createSimStreamGateway(simTabService);
+        // The media ledger is rebuilt before anything can reserve or delete.
+        await mediaStore.init();
         await store.repairMovedSessions(config.instanceId);
         await store.reconcileInterruptedSessions(config.instanceId, config.bootId);
         const sweptLogs = await store.sweepOrphanSessionLogs();

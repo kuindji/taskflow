@@ -27,6 +27,7 @@ const DATA_ITEMS = [
     "task-logs",
     "session-logs",
     "sessions",
+    "sdk-media",
     "themes",
     "flows",
     "flow-runs",

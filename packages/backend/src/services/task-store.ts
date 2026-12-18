@@ -8,7 +8,13 @@ import type {
     TaskLogEntryType,
     TaskWorktree,
 } from "@taskflow/shared";
-import { isAgentType, orderProjectsByIds, sortTasksByCreatedAtDesc } from "@taskflow/shared";
+import {
+    isAgentType,
+    MEDIA_LIMITS,
+    orderProjectsByIds,
+    sortTasksByCreatedAtDesc,
+} from "@taskflow/shared";
+import type { SdkImageAttachment, SdkOutputImage } from "@taskflow/shared";
 import { appendFile, open, readFile, readdir, mkdir, realpath, rm, stat } from "fs/promises";
 import { basename, dirname, join } from "path";
 import { randomUUID } from "crypto";
@@ -17,6 +23,7 @@ import { addAttribute, editAttribute, removeAttribute } from "./attribute-mutati
 import { ConflictError, NotFoundError } from "./errors";
 import { acquireFileMutationLock } from "./file-mutation-lock";
 import { ownerKey } from "./session-owner";
+import type { MediaStore } from "./media/media-store";
 import {
     advanceSearchGroupState,
     isSearchGroupMatchLine,
@@ -42,6 +49,87 @@ const SESSION_LOG_KEEP_BYTES = 1024 * 1024;
 const SDK_SESSION_LOG_MAX_BYTES = 32 * 1024 * 1024;
 /** What SDK transcript compaction keeps when exceeding the 32 MiB cap. */
 const SDK_SESSION_LOG_KEEP_BYTES = 24 * 1024 * 1024;
+/** A media store no SessionRef refers to is swept once untouched this long. */
+const ORPHAN_MEDIA_STORE_AGE_MS = 24 * 60 * 60 * 1000;
+
+/** Codex generated images per assistant message (`SdkAssistantMessageItem.generatedImages`). */
+const MAX_GENERATED_IMAGES = 8;
+/** Display names in media metadata are capped in UTF-8 bytes. */
+const MAX_MEDIA_NAME_BYTES = 100;
+const MAX_MEDIA_ID_LENGTH = 256;
+const MAX_MEDIA_MIME_LENGTH = 128;
+const MAX_MEDIA_PATH_LENGTH = 4096;
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+    return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function isByteCount(value: unknown): value is number {
+    return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+}
+
+function isBoundedString(value: unknown, maxLength: number): value is string {
+    return typeof value === "string" && value.length > 0 && value.length <= maxLength;
+}
+
+/** `value` cut to at most `maxBytes` of UTF-8, never inside a character. */
+function capUtf8Bytes(value: string, maxBytes: number): string {
+    if (Buffer.byteLength(value, "utf-8") <= maxBytes) return value;
+    let bytes = 0;
+    let end = 0;
+    for (const char of value) {
+        const size = Buffer.byteLength(char, "utf-8");
+        if (bytes + size > maxBytes) break;
+        bytes += size;
+        end += char.length;
+    }
+    return value.slice(0, end);
+}
+
+/** The valid entries of an untrusted media array, at most `max`; undefined when none. */
+function boundedMediaArray<T>(
+    value: unknown,
+    max: number,
+    parse: (entry: unknown) => T | null,
+): T[] | undefined {
+    if (!Array.isArray(value)) return undefined;
+    const entries: T[] = [];
+    for (const entry of value) {
+        if (entries.length >= max) break;
+        const parsed = parse(entry);
+        if (parsed !== null) entries.push(parsed);
+    }
+    return entries.length > 0 ? entries : undefined;
+}
+
+function parseImageAttachment(entry: unknown): SdkImageAttachment | null {
+    if (!isRecord(entry)) return null;
+    const { id, name, mimeType, sizeBytes, width, height } = entry;
+    if (!isBoundedString(id, MAX_MEDIA_ID_LENGTH) || typeof name !== "string") return null;
+    if (!isBoundedString(mimeType, MAX_MEDIA_MIME_LENGTH) || !isByteCount(sizeBytes)) return null;
+    const attachment: SdkImageAttachment = {
+        id,
+        name: capUtf8Bytes(name, MAX_MEDIA_NAME_BYTES),
+        mimeType,
+        sizeBytes,
+    };
+    if (isByteCount(width)) attachment.width = width;
+    if (isByteCount(height)) attachment.height = height;
+    return attachment;
+}
+
+function parseOutputImage(entry: unknown): SdkOutputImage | null {
+    if (!isRecord(entry)) return null;
+    const { index, mimeType, sizeBytes } = entry;
+    if (!isByteCount(index) || !isBoundedString(mimeType, MAX_MEDIA_MIME_LENGTH)) return null;
+    if (!isByteCount(sizeBytes)) return null;
+    return { index, mimeType, sizeBytes };
+}
+
+function parseGeneratedImage(entry: unknown): { path: string } | null {
+    if (!isRecord(entry) || !isBoundedString(entry.path, MAX_MEDIA_PATH_LENGTH)) return null;
+    return { path: entry.path };
+}
 
 interface ParsedSessionHistoryFile {
     ownerId: string;
@@ -119,6 +207,8 @@ interface TaskStoreConfig {
     taskLogsDir: string;
     sessionLogsDir: string;
     masterSessionsFile?: string;
+    /** Session media lives and dies with its session. */
+    mediaStore?: MediaStore;
 }
 
 interface TaskTombstone extends Task {
@@ -299,8 +389,8 @@ export class TaskStore {
         try {
             files = await readdir(this.config.sessionLogsDir);
         } catch (error) {
-            if (isMissingFileError(error)) return 0;
-            throw error;
+            if (!isMissingFileError(error)) throw error;
+            files = [];
         }
         const [tasks, archived, projects] = await Promise.all([
             this.listTasks(),
@@ -312,6 +402,7 @@ export class TaskStore {
             for (const session of owner.sessions) referenced.add(`${owner.id}--${session.id}`);
         }
         for (const session of this.masterSessions) referenced.add(`master--${session.id}`);
+        await this.sweepOrphanMediaStores([...tasks, ...archived, ...projects]);
 
         const orphans = files.filter((file) => {
             const parsed = parseSessionHistoryFile(file);
@@ -329,6 +420,24 @@ export class TaskStore {
     async cleanupAllSessionLogs(): Promise<void> {
         await rm(this.config.sessionLogsDir, { recursive: true, force: true });
         await mkdir(this.config.sessionLogsDir, { recursive: true });
+        await this.config.mediaStore?.sweepOrphans(new Set(), 0);
+    }
+
+    /** Media stores with no SessionRef anywhere, untouched for a day. This instance's only. */
+    private async sweepOrphanMediaStores(owners: Array<{ sessions: SessionRef[] }>): Promise<void> {
+        const mediaStore = this.config.mediaStore;
+        if (!mediaStore) return;
+        const known = new Set<string>();
+        for (const owner of owners) for (const session of owner.sessions) known.add(session.id);
+        for (const session of this.masterSessions) known.add(session.id);
+        const swept = await mediaStore.sweepOrphans(known, ORPHAN_MEDIA_STORE_AGE_MS);
+        if (swept > 0) console.log(`Removed ${swept} orphaned session media store(s)`);
+    }
+
+    private async removeMediaStores(sessionIds: string[]): Promise<void> {
+        const mediaStore = this.config.mediaStore;
+        if (!mediaStore) return;
+        await Promise.all(sessionIds.map((id) => mediaStore.remove(id)));
     }
 
     // --- Master Sessions ---
@@ -766,6 +875,7 @@ export class TaskStore {
                     await this.removeTaskRecord(this.archivePath(task.id), task.id);
                 });
                 await this.deleteTaskSessionHistory(task.id);
+                await this.removeMediaStores(task.sessions.map((session) => session.id));
                 await this.deleteTaskLog(task.id);
             }),
         );
@@ -1124,10 +1234,27 @@ export class TaskStore {
                     kind: item.kind,
                 };
                 switch (item.kind) {
-                    case "user_message":
+                    case "user_message": {
                         base.text = "";
+                        const attachments = boundedMediaArray(
+                            item.attachments,
+                            MEDIA_LIMITS.maxAttachments,
+                            parseImageAttachment,
+                        );
+                        if (attachments) base.attachments = attachments;
                         break;
-                    case "assistant_message":
+                    }
+                    case "assistant_message": {
+                        base.text = "";
+                        base.streaming = Boolean(item.streaming);
+                        const generatedImages = boundedMediaArray(
+                            item.generatedImages,
+                            MAX_GENERATED_IMAGES,
+                            parseGeneratedImage,
+                        );
+                        if (generatedImages) base.generatedImages = generatedImages;
+                        break;
+                    }
                     case "reasoning":
                         base.text = "";
                         base.streaming = Boolean(item.streaming);
@@ -1139,7 +1266,7 @@ export class TaskStore {
                         base.output = "";
                         if (item.exitCode !== undefined) base.exitCode = item.exitCode;
                         break;
-                    case "tool_call":
+                    case "tool_call": {
                         base.toolName = capMetaString(item.toolName, 512) ?? "";
                         if (typeof item.inputSummary === "string") {
                             base.inputSummary = capMetaString(item.inputSummary, 1024);
@@ -1149,7 +1276,14 @@ export class TaskStore {
                         }
                         base.status = typeof item.status === "string" ? item.status : "running";
                         base.output = "";
+                        const outputImages = boundedMediaArray(
+                            item.outputImages,
+                            MEDIA_LIMITS.maxOutputImages,
+                            parseOutputImage,
+                        );
+                        if (outputImages) base.outputImages = outputImages;
                         break;
+                    }
                     case "file_change":
                         base.path = capMetaString(item.path, 2048) ?? "";
                         base.operation =
@@ -2179,14 +2313,15 @@ export class TaskStore {
             this.sessionLogPath(taskId, sessionId),
             this.sdkSessionLogPath(taskId, sessionId),
         ];
-        await Promise.all(
-            paths.map((logPath) =>
+        await Promise.all([
+            ...paths.map((logPath) =>
                 this.withSessionLogMutation(logPath, async () => {
                     this.sessionLogSizes.delete(logPath);
                     await this.unlinkIfPresent(logPath);
                 }),
             ),
-        );
+            this.removeMediaStores([sessionId]),
+        ]);
     }
 
     /**
@@ -2668,18 +2803,27 @@ export class TaskStore {
     }
 
     async deleteTask(id: string): Promise<void> {
-        await this.withTaskMutation(id, async () => {
-            await this.removeTaskRecord(this.taskPath(id), id);
-        });
-        await this.deleteTaskSessionHistory(id);
-        await this.deleteTaskLog(id);
+        await this.deleteTaskRecordAndHistory(id, this.taskPath(id));
     }
 
     async deleteArchived(id: string): Promise<void> {
+        await this.deleteTaskRecordAndHistory(id, this.archivePath(id));
+    }
+
+    /**
+     * The task's session ids are read from its SessionRefs before the record
+     * goes: a session that never wrote a transcript has no log to find it by,
+     * but may still have media.
+     */
+    private async deleteTaskRecordAndHistory(id: string, filePath: string): Promise<void> {
+        let sessionIds: string[] = [];
         await this.withTaskMutation(id, async () => {
-            await this.removeTaskRecord(this.archivePath(id), id);
+            const task = await this.readTask(filePath);
+            sessionIds = task?.sessions.map((session) => session.id) ?? [];
+            await this.removeTaskRecord(filePath, id);
         });
         await this.deleteTaskSessionHistory(id);
+        await this.removeMediaStores(sessionIds);
         await this.deleteTaskLog(id);
     }
 
