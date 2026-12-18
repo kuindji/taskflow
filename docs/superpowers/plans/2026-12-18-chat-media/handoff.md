@@ -6,7 +6,7 @@ Index: `../2026-12-18-chat-media.md`. Design and decisions: `00-design.md`. Task
 
 ## Next step
 
-**Section 11** (`s11-verification.md`). Sections 1–10 are done and reviewed. Read "Facts from Section 10" first: it lists a TSK-20 typecheck failure 11.1 must fix, and the desktop checks Section 10 left to 11. The final Sol review (11.5) follows the same recipe below.
+**Owner review.** All sections are done and the task is `in-review`. What remains is in "Facts from Section 11" → "Owner checks". The only open engineering item is the deferred viewer windowing (final-triage #5).
 
 Sol review recipe: commits are interleaved with other sessions', so use `codex exec` (Mode B) with `git show <sha>…` dumped to a diff file in your scratchpad and `--add-dir` for it; run it with `nohup … &` and wait on its pid. Frame the prompt as a **feature correctness review** and say "no web search". Never list "authorization", "pairing checks", "security" or "resource cap" as focus words: two runs framed that way (S2, S4) were cut off by OpenAI's content filter and wrote no report. Opus subagents (one per task, strict brief file in your scratchpad + a short per-task prompt, independent tasks in parallel, a "failing test first" rule for review fixes) worked well for Sections 2–4b.
 
@@ -28,7 +28,7 @@ Sol review recipe: commits are interleaved with other sessions', so use `codex e
 | 8 | Mobile rendering | done, reviewed (reviews/s8-triage.md), simulator-checked | 980ed3c0, da879eb3, dbe3d78b, f4aeb396, cb801f43, 57a770a4, fix d9b66606 |
 | 9 | Mobile viewer, save and share | done, reviewed (reviews/s9-triage.md), simulator-checked | b3d325e4, 97df20f1, fix 26aae99e |
 | 10 | Mobile composer attachments | done, reviewed (reviews/s10-triage.md), simulator-checked | b5195d69, fix 6334e37e |
-| 11 | Verification and final review | – | – |
+| 11 | Verification and final review | done (reviews/final-triage.md), simulator-checked, owner checks open | 9e639a5a, 275ea604, 340a3b38, fixes b914f027, eff9258f, 2b02c07d, d75f39c9, triage |
 
 ## Facts for every section
 
@@ -121,3 +121,20 @@ Sol review recipe: commits are interleaved with other sessions', so use `codex e
 - Simulator 2026-12-18: two sample photos (one HEIC, which the picker already delivered as `IMG_0111.jpg`) → strip, viewer on drafts (2 of 2), sent with text, user turn shows both, Claude described them; `Caches/ImagePicker` and `ImageManipulator` empty after send; after the fixes an image-only message sent fine. **Not checked:** the same user turn on the desktop (do it in 11.3), the oversize/HEIC conversion paths on a real large photo (11.4 on the iPhone).
 - **11.1 must fix (TSK-20's own regression):** `bun run --cwd packages/mobile-core typecheck` fails: `session-ui/src/media/media-context.ts:52` (`window`) and `media/media-item-url.ts:64-65` (`HTMLMediaElement`) are reachable through `session-ui/core`, which mobile-core checks without the DOM lib. Keep DOM code out of what `core.ts` re-exports (split the desktop-only helpers).
 - agent-device: the photo picker's Done button didn't always take `press @ref`; a coordinate press on the checkmark (361,133 points) did.
+
+## Facts from Section 11
+
+- 11.1: the mobile-core typecheck regression is fixed (9e639a5a). `openExternalUrl` now lives in `media/open-external-url.ts` and `useMediaPlaybackUrl` in `media/media-playback-url.ts`; both are desktop-only and kept out of `core.ts`. The root typecheck is clean. Lint (with the config-copy trick) is clean on all 198 TSK-20 TS files. All 67 TSK-20 test files pass one at a time. Real-adapter driver tests already covered the provider cases. `services/media/__tests__/media-end-to-end.test.ts` (340a3b38) adds mint + GET for every image kind, restart replay (including URLs minted before the restart), and deletion → 404. `createSdkSessionHarness` takes `mediaStore` and `tempDir`.
+- `TASKFLOW_MEDIA_URL_TTL_MS` (≥ 60000, read only with `TASKFLOW_DEV=1`, `devMediaUrlTtl` in media-access.ts) shortens URL lifetimes for re-mint checks (275ea604).
+- 11.2, live sandbox with real agents: one Claude turn covering markdown images (absolute, relative `rel/c.png`, SVG, mp4, m4a, https, `name%20with%20space%20%231.png`) and a Read; a Playwright MCP screenshot (tool-output); a Codex imageView plus a generated image (`~/.codex/generated_images/…`, served as a `file` resource); a two-image upload through the real POST route. Every mint + GET returned 200 with matching bytes. A PNG inside `TASKFLOW_CONFIG_DIR` is refused ("Media forbidden"). The driver script (`drive.ts`, WS client that imports `session-ui/core` `messageMediaItems`) was in the S11 session scratchpad.
+- 11.3, desktop (Vite + T3 preview browser): every item rendered. The lightbox opens from an image and from the link, ←/→ wraps within the message's 8 items, click zooms to 200% and `+` to 300% (the zoom keys act on the focused image). Copy image put a PNG on the clipboard. Save image downloaded c.png. Composer paste and drop went to the strip, were sent, and Claude answered. Attachments sent over WS (the phone's path) render on desktop. Focus 2 (TTL 120 s, 4 min idle): exactly one re-mint per resource per minute, no broken images. Focus 3, a backend at `b652f270^` (pre-TSK-20; `main` has no SDK chats at all): placeholders, https still loads, attach hidden, zero mint requests and no loop. Recipe: `git archive b652f270^ packages/backend packages/shared` into the scratchpad with per-package `node_modules` symlinks, `@taskflow/shared` pointing at the archived copy, plus `electron/package.json`.
+- 11.4, simulator (TF iPhone): pairing with a new sandbox through "Pair again" works, but the pair screen stays up; press Back to reach the list. Checked: every 11.2 item, the viewer (images only, 6 pages, SVG), swipe-down dismiss, inline video and audio, Codex generated image, tool-output thumbnail. Save, Share and photo attach were checked on this build in S9/S10. The simulator is shut down, `ios/build` is deleted, Metro is stopped.
+- 11.5: reviews/final-triage.md. Fixed: drafts discarded on iOS teardown (b914f027); desktop draft removal during send, lightbox re-mint for video and audio, offline placeholder after a failed GET, scheme-relative media links (eff9258f, 2b02c07d); then the re-check's R1 (dispose no longer discards drafts a pending send submitted) and R3 (resume position scoped to the showing). Deferred: #5, viewer windowing (a gallery leases every original while open).
+
+### Owner checks
+
+- iPhone 15 Pro (11.4 second bullet): not run. It needs a Release build installed over the TestFlight app and a pairing to a sandbox; the owner decides when. The revoked-pairing replay → 404 is covered by backend tests (`media-access.test.ts` "after the pairing is revoked: null", `session-media.test.ts`).
+- Packaged Electron (`loadFile`): Copy image, Save image (IPC `download-media-url`), an upload against the local and an SSH-attached backend, the Shift+F10 / ContextMenu key on media, and focus side effects of the `data-sdk-chat-pane` root (`tabIndex=-1`). The browser-mode equivalents passed.
+- Copy image size/format failures are silent (no toast).
+- A new TestFlight build once the owner agrees (new native modules).
+- HEIC/oversize conversion on a real large photo (the simulator samples are small).
