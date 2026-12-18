@@ -3,11 +3,14 @@
 ## Status
 
 - Plan written 2026-12-18. Sol plan review: R1 (3 P1, 5 P2, 2 P3) folded in. R2 (5 P1, 4 P2, 1 P3) led to a simpler contract: the wire status vocabulary stays the same, `input` is derived on the client from pending counts, and visits target an opaque unseen-outcome id. R3: the earlier blockers are resolved; 1 P1 (desktop backend-id rekey) was removed by dropping the ownership check; P2s folded in; the P3 stale-list ordering is accepted as a known limitation (`02-desktop.md`). R4 found no P1s. Its P2s and P3s are folded in: moves of closing sessions are rejected, visits are gated on view readiness, `sent` keys are evicted on clear, and mixed-version fixtures are added. Recovery after a failed nested owner drain is an accepted known limitation (`01-backend.md`). The plan is ready for implementation.
-- Sections done: none.
+- Section 1 (backend) is implemented in `ccf1f2c9`, plan commit `e57ad7a5`. The backend suite passes (2097 tests). Its Sol review is in progress in the orchestrating thread, which applies any fixes.
+- Sections 2 (desktop) and 3 (mobile) are running in parallel T3 threads on this worktree.
 
 ## Next step
 
-Implement Section 1 (`01-backend.md`).
+- Section 2 → `02-desktop.md`.
+- Section 3 → `03-mobile.md`.
+- Section 4 (`04-verify.md`) runs after both are done.
 
 ## Owner decision (verbatim, 2026-12-18)
 
@@ -25,3 +28,9 @@ Implement Section 1 (`01-backend.md`).
 - Shared worktree: other T3 threads work here too (TSK-15/16/17/18/19/20/21). Stage your own files by path, scope `bun fmt`, and don't fix their failing files.
 - The TUI shows SDK sessions only as placeholder tabs. It needs no change.
 - `lastSequence` restarts per generation, which is why outcomes are identified by a UUID rather than a sequence watermark.
+
+## Section 1 facts (for Sections 2 and 3)
+
+- The wire contract is exactly the one in `01-backend.md`. On the manager side, the public API is `getUnseenOutcomeId`, `getUnseenOutcomes(principal)`, `publishCurrentStatus(id, "all" | {clientId})` and `visit(id, outcome, ctx)`. `visit` replies `{ ok: true }` and then sends the requester a `SESSION_STATUS` and an `SDK_PENDING_REQUESTS_CHANGED` snapshot.
+- `@taskflow/shared` exports `displaySessionStatus`, `aggregateDisplayStatus` and `DisplaySessionStatus` (`packages/shared/src/utils/display-status.ts`).
+- A status broadcast for an SDK session is suppressed until the session is published, and while it is closing or closed. Pending-count broadcasts are not gated on publication; they are suppressed only while closing.
