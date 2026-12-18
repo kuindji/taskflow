@@ -1,0 +1,195 @@
+import { afterEach, describe, expect, test } from "bun:test";
+import { act } from "react";
+import { createRoot } from "react-dom/client";
+import { MSG, type MediaUrlCreatePayload, type SdkTurnItem } from "@taskflow/shared";
+import { makeSdkSessionKey, useSdkSessionStore } from "../store/sdk-session-store";
+import type { SdkSessionMedia, SdkTransport } from "../types";
+import type { MediaItem } from "../media/media-items";
+import { SdkMediaProvider } from "../media/MediaContext";
+import { SdkTimeline } from "./SdkTimeline";
+
+// @ts-expect-error react act env flag
+globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+
+const cleanups: (() => void)[] = [];
+const SESSION_KEY = makeSdkSessionKey("b1", "s1");
+
+afterEach(() => {
+    cleanups.splice(0).forEach((fn) => fn());
+    document.body.innerHTML = "";
+    useSdkSessionStore.setState({ sessions: {} });
+});
+
+const MEDIA: SdkSessionMedia = {
+    origin: "http://127.0.0.1:4000",
+    readSupported: true,
+    attachmentsSupported: true,
+};
+
+const BASE = { turnId: "turn-1", createdAt: "2026-12-18T00:00:00.000Z" };
+
+function seed(items: SdkTurnItem[]) {
+    useSdkSessionStore.setState({
+        sessions: {
+            [SESSION_KEY]: {
+                backendId: "b1",
+                sessionId: "s1",
+                connectionState: "ready",
+                generation: "gen-1",
+                snapshotEpoch: 1,
+                lastSequence: 1,
+                hasMoreHistory: false,
+                loadingHistory: false,
+                snapshotMeta: { state: "idle", turnStatus: "completed", activeTurnId: null },
+                itemOrder: items.map((item) => item.id),
+                itemsById: Object.fromEntries(items.map((item) => [item.id, item])),
+                itemDetailLoading: {},
+                fileSearchFullOutputByItemId: {},
+                fileSearchStreamOutputByItemId: {},
+                pendingRequests: [],
+            },
+        },
+    });
+}
+
+async function mount(items: SdkTurnItem[]) {
+    seed(items);
+    const mints: MediaUrlCreatePayload[] = [];
+    const viewer: { items: MediaItem[]; index: number }[] = [];
+    const transport: SdkTransport = {
+        sendRequest<TRes>(type: string, payload: unknown): Promise<TRes> {
+            if (type !== MSG.MEDIA_URL_CREATE) return Promise.reject(new Error(type));
+            mints.push(payload as MediaUrlCreatePayload);
+            const response = {
+                url: `/api/media/t${mints.length}/file`,
+                expiresAt: new Date(Date.now() + 3_600_000).toISOString(),
+            };
+            return Promise.resolve(response as TRes);
+        },
+        subscribeEvents: () => () => {},
+    };
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    const root = createRoot(container);
+    cleanups.push(() => act(() => root.unmount()));
+    await act(async () => {
+        root.render(
+            <SdkMediaProvider
+                sessionId="s1"
+                transport={transport}
+                media={MEDIA}
+                openViewer={(galleryItems, index) => viewer.push({ items: galleryItems, index })}>
+                <SdkTimeline sessionKey={SESSION_KEY} />
+            </SdkMediaProvider>,
+        );
+    });
+    await act(async () => {
+        await Promise.resolve();
+    });
+    return { container, mints, viewer };
+}
+
+function click(el: Element) {
+    act(() => {
+        el.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+    });
+}
+
+function attachment(id: string) {
+    return { id, name: `${id}.png`, mimeType: "image/png", sizeBytes: 10 };
+}
+
+describe("SdkTimeline media", () => {
+    test("a user message with three attachments shows a collage of three", async () => {
+        const { container, mints, viewer } = await mount([
+            {
+                ...BASE,
+                id: "u1",
+                kind: "user_message",
+                text: "look",
+                attachments: [attachment("a1"), attachment("a2"), attachment("a3")],
+            },
+        ]);
+        const collage = container.querySelector("[data-attachment-collage]");
+        expect(collage).not.toBeNull();
+        expect(collage?.querySelectorAll("img")).toHaveLength(3);
+        expect(mints.map((mint) => mint.resource)).toEqual([
+            { kind: "attachment", attachmentId: "a1" },
+            { kind: "attachment", attachmentId: "a2" },
+            { kind: "attachment", attachmentId: "a3" },
+        ]);
+        const third = collage?.querySelectorAll("img")[2];
+        if (!third) throw new Error("no third image");
+        click(third);
+        expect(viewer[0]?.items.map((item) => item.name)).toEqual(["a1.png", "a2.png", "a3.png"]);
+        expect(viewer[0]?.index).toBe(2);
+    });
+
+    test("a lone attachment keeps its own shape", async () => {
+        const { container } = await mount([
+            {
+                ...BASE,
+                id: "u1",
+                kind: "user_message",
+                text: "",
+                attachments: [{ ...attachment("a1"), width: 800, height: 400 }],
+            },
+        ]);
+        expect(container.querySelector("[data-attachment-collage]")).toBeNull();
+        const img = container.querySelector("img");
+        expect(img?.style.width).toBe("384px");
+        expect(img?.style.height).toBe("192px");
+    });
+
+    test("the work group strip lists each viewed image once and opens with its own items", async () => {
+        const read = (id: string, path: string) => ({
+            ...BASE,
+            id,
+            kind: "file_read" as const,
+            path,
+            status: "completed" as const,
+        });
+        const { container, viewer } = await mount([
+            { ...BASE, id: "u1", kind: "user_message", text: "go" },
+            read("r1", "/tmp/a.png"),
+            read("r2", "/tmp/notes.txt"),
+            read("r3", "/tmp/a.png"),
+            read("r4", "/tmp/b.png"),
+        ]);
+        const strip = container.querySelector("[data-image-gallery]");
+        if (!strip) throw new Error("no strip");
+        const images = strip.querySelectorAll("img");
+        expect(images).toHaveLength(2);
+        click(images[1]);
+        expect(viewer[0]?.items.map((item) => item.path)).toEqual(["/tmp/a.png", "/tmp/b.png"]);
+        expect(viewer[0]?.index).toBe(1);
+    });
+
+    test("a generated image follows the assistant text and shares its gallery", async () => {
+        const { container, viewer } = await mount([
+            { ...BASE, id: "u1", kind: "user_message", text: "draw" },
+            {
+                ...BASE,
+                id: "a1",
+                kind: "assistant_message",
+                text: "Here: ![chart](/tmp/chart.png)",
+                streaming: false,
+                generatedImages: [{ path: "/tmp/gen.png" }],
+            },
+        ]);
+        const images = Array.from(container.querySelectorAll("img"));
+        expect(images).toHaveLength(2);
+        const generated = container.querySelector<HTMLImageElement>("[data-generated-images] img");
+        if (!generated) throw new Error("no generated image");
+        expect(images.indexOf(generated)).toBe(1);
+        click(generated);
+        expect(viewer[0]?.items.map((item) => item.path)).toEqual([
+            "/tmp/chart.png",
+            "/tmp/gen.png",
+        ]);
+        expect(viewer[0]?.index).toBe(1);
+        click(images[0]);
+        expect(viewer[1]?.items).toHaveLength(2);
+        expect(viewer[1]?.index).toBe(0);
+    });
+});

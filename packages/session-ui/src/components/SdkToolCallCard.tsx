@@ -7,6 +7,9 @@ import { FileSearchResults } from "./FileSearchResults";
 import { WorkLogDetails, WorkLogRow } from "./WorkLog";
 import { cn, formatWorkspaceRelativePath } from "../utils/cn";
 import type { SdkToolItem } from "../timeline/segments";
+import { ChatThumbnail, PendingThumbnail } from "../media/ChatThumbnail";
+import { messageMediaItems, type MediaItem } from "../media/media-items";
+import { viewedImageItem } from "../media/work-group-media";
 
 export type { SdkToolItem };
 
@@ -20,7 +23,12 @@ export interface SdkToolCallCardProps {
     onOpenFile?: (path: string, line?: number) => void;
     onOpenDiff?: (path: string) => void;
     onLoadDetail?: (itemId: string, field: SdkItemDeltaField) => void;
+    /** The work group's media; a thumbnail opens the viewer within it (else within this item's). */
+    mediaGallery?: MediaItem[];
 }
+
+/** Viewed and tool-output images are drawn at most 16rem tall. */
+const TOOL_IMAGE_MAX_PX = 256;
 
 function StatusGlyph({ status }: { status: SdkItemStatus }) {
     if (status === "running") {
@@ -153,6 +161,7 @@ export const SdkToolCallCard = memo(function SdkToolCallCard({
     onOpenFile,
     onOpenDiff,
     onLoadDetail,
+    mediaGallery,
 }: SdkToolCallCardProps) {
     const [expanded, setExpanded] = useState(defaultExpanded);
 
@@ -329,6 +338,7 @@ export const SdkToolCallCard = memo(function SdkToolCallCard({
 
         case "file_read": {
             const displayPath = formatWorkspaceRelativePath(item.path, workspaceRoot);
+            const viewedImage = item.status === "failed" ? null : viewedImageItem(item.path);
             const lineRange =
                 item.startLine !== undefined
                     ? item.endLine !== undefined && item.endLine !== item.startLine
@@ -359,7 +369,20 @@ export const SdkToolCallCard = memo(function SdkToolCallCard({
                         </div>
                     }
                     toggle={toggleHeaderProps}>
-                    {expanded ? (
+                    {expanded && viewedImage ? (
+                        <WorkLogDetails kind="media">
+                            {/* The file may not exist until the read completes: mint nothing. */}
+                            {item.status === "running" ? (
+                                <PendingThumbnail size={TOOL_IMAGE_MAX_PX} label={displayPath} />
+                            ) : (
+                                <ChatThumbnail
+                                    item={viewedImage}
+                                    gallery={mediaGallery ?? [viewedImage]}
+                                    maxHeight={TOOL_IMAGE_MAX_PX}
+                                />
+                            )}
+                        </WorkLogDetails>
+                    ) : expanded ? (
                         <WorkLogDetails kind="panel">
                             <FileReadResult
                                 path={item.path}
@@ -432,6 +455,11 @@ export const SdkToolCallCard = memo(function SdkToolCallCard({
         }
 
         case "tool_call": {
+            const outputImages = item.outputImages?.length
+                ? messageMediaItems({
+                      outputImages: [{ itemId: item.id, images: item.outputImages }],
+                  })
+                : [];
             return (
                 <WorkLogRow
                     icon={<StatusGlyph status={item.status} />}
@@ -478,6 +506,18 @@ export const SdkToolCallCard = memo(function SdkToolCallCard({
                                                 : undefined
                                         }
                                     />
+                                ) : null}
+                                {outputImages.length > 0 ? (
+                                    <div className="flex flex-wrap items-start gap-2">
+                                        {outputImages.map((image) => (
+                                            <ChatThumbnail
+                                                key={image.key}
+                                                item={image}
+                                                gallery={mediaGallery ?? outputImages}
+                                                maxHeight={TOOL_IMAGE_MAX_PX}
+                                            />
+                                        ))}
+                                    </div>
                                 ) : null}
                             </div>
                         </WorkLogDetails>

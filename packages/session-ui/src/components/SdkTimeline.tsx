@@ -2,6 +2,7 @@ import { memo, useCallback, useLayoutEffect, useMemo, useRef, useState } from "r
 import { useShallow } from "zustand/react/shallow";
 import type {
     SdkApprovalDecision,
+    SdkImageAttachment,
     SdkItemDeltaField,
     SdkPendingApprovalRequest,
     SdkPendingRequest,
@@ -18,11 +19,143 @@ import {
     serializePlanItemRefs,
 } from "./plan-approval-link";
 import { cn } from "../utils/cn";
+import { ChatImage } from "../media/ChatImage";
+import { ChatThumbnail, PendingThumbnail } from "../media/ChatThumbnail";
+import { mediaItemFromFilePath, messageMediaItems, type MediaItem } from "../media/media-items";
+import { collectWorkGroupMedia, type WorkGroupMedia } from "../media/work-group-media";
 
 const AUTO_FOLLOW_THRESHOLD_PX = 32;
 
 const EMPTY_ITEM_ORDER: string[] = [];
 const EMPTY_PENDING_REQUESTS: SdkPendingRequest[] = [];
+/** The viewed-images strip under a work group draws images at most 10rem tall. */
+const VIEWED_STRIP_MAX_PX = 160;
+/** A lone attached image is at most 12rem tall (`loneImageFrameSize`'s default). */
+const LONE_ATTACHMENT_MAX_PX = 192;
+/** A collage is 20rem wide, split by 1px hairlines. */
+const COLLAGE_WIDTH_PX = 320;
+const COLLAGE_GAP_PX = 1;
+
+function isAttachmentItem(item: MediaItem): boolean {
+    return item.source.kind === "resource" && item.source.resource.kind === "attachment";
+}
+
+/**
+ * A collage cell's box, matching the grid below: two side by side 12rem tall; three as one tall
+ * image left (3fr) and two stacked right (2fr); four or more in 6rem rows of two, an odd last
+ * one across both columns.
+ */
+function collageCellFrame(count: number, index: number): { width: number; height: number } {
+    const half = (COLLAGE_WIDTH_PX - COLLAGE_GAP_PX) / 2;
+    if (count === 2) return { width: half, height: 192 };
+    if (count === 3) {
+        const columns = COLLAGE_WIDTH_PX - COLLAGE_GAP_PX;
+        return index === 0
+            ? { width: (columns * 3) / 5, height: 192 }
+            : { width: (columns * 2) / 5, height: (192 - COLLAGE_GAP_PX) / 2 };
+    }
+    const spansRow = count % 2 === 1 && index === count - 1;
+    return { width: spansRow ? COLLAGE_WIDTH_PX : half, height: 96 };
+}
+
+// Ported from t3code (MIT): apps/web/src/components/chat/TimelineUserMessageRow.tsx at 9fee7d719e (media above the bubble: a lone image in its own shape, several in one rounded collage split by hairlines).
+function UserMessageMedia({
+    attachments,
+    gallery,
+}: {
+    attachments: SdkImageAttachment[];
+    gallery: MediaItem[];
+}) {
+    const images = gallery.filter(isAttachmentItem);
+    if (images.length === 0) return null;
+    const sizeOf = (item: MediaItem) => {
+        const resource = item.source.kind === "resource" ? item.source.resource : null;
+        const attachment =
+            resource?.kind === "attachment"
+                ? attachments.find((candidate) => candidate.id === resource.attachmentId)
+                : undefined;
+        return attachment?.width !== undefined && attachment.height !== undefined
+            ? { width: attachment.width, height: attachment.height }
+            : undefined;
+    };
+
+    if (images.length === 1) {
+        const [image] = images;
+        if (!image) return null;
+        return (
+            <ChatThumbnail
+                item={image}
+                gallery={gallery}
+                maxHeight={LONE_ATTACHMENT_MAX_PX}
+                knownSize={sizeOf(image)}
+                fit="cover"
+                className="rounded-2xl"
+            />
+        );
+    }
+
+    const count = images.length;
+    return (
+        <div
+            data-attachment-collage=""
+            className={cn(
+                "bg-border/60 grid w-80 max-w-full gap-px overflow-hidden rounded-2xl",
+                count === 2
+                    ? "auto-rows-[12rem] grid-cols-2"
+                    : count === 3
+                      ? "auto-rows-[calc(6rem-0.5px)] grid-cols-[3fr_2fr]"
+                      : "auto-rows-[6rem] grid-cols-2",
+            )}>
+            {images.map((image, index) => (
+                <div
+                    key={image.key}
+                    className={cn(
+                        "bg-background overflow-hidden",
+                        count === 3 && index === 0 && "row-span-2",
+                        count > 3 && count % 2 === 1 && index === count - 1 && "col-span-2",
+                    )}>
+                    <ChatImage
+                        item={image}
+                        gallery={gallery}
+                        alt={image.name}
+                        frame={collageCellFrame(count, index)}
+                        className="block max-w-full rounded-none border-0"
+                    />
+                </div>
+            ))}
+        </div>
+    );
+}
+
+/** The work group's viewed images, each once; a pending read holds an empty frame. */
+function ViewedImagesStrip({ viewed }: { viewed: WorkGroupMedia["viewed"] }) {
+    const gallery = useMemo(
+        () =>
+            messageMediaItems({
+                viewedPaths: viewed.filter((entry) => !entry.pending).map((entry) => entry.path),
+            }),
+        [viewed],
+    );
+    if (viewed.length === 0) return null;
+    return (
+        <div className="flex flex-wrap items-start gap-2 px-0.5 pt-2" data-image-gallery="">
+            {viewed.map(({ path, pending }) => {
+                if (pending) {
+                    return <PendingThumbnail key={path} size={VIEWED_STRIP_MAX_PX} label={path} />;
+                }
+                const item = mediaItemFromFilePath(path);
+                return item ? (
+                    <ChatThumbnail
+                        key={path}
+                        item={item}
+                        gallery={gallery}
+                        maxHeight={VIEWED_STRIP_MAX_PX}
+                    />
+                ) : null;
+            })}
+        </div>
+    );
+}
 
 const WorkLogLeafRow = memo(function WorkLogLeafRow({
     sessionKey,
@@ -31,6 +164,7 @@ const WorkLogLeafRow = memo(function WorkLogLeafRow({
     onOpenFile,
     onOpenDiff,
     onLoadDetail,
+    mediaGallery,
 }: {
     sessionKey: string;
     itemId: string;
@@ -38,6 +172,7 @@ const WorkLogLeafRow = memo(function WorkLogLeafRow({
     onOpenFile?: (path: string, line?: number) => void;
     onOpenDiff?: (path: string) => void;
     onLoadDetail?: (itemId: string, field: SdkItemDeltaField) => void;
+    mediaGallery: MediaItem[];
 }) {
     const item = useSdkSessionStore((state) => state.sessions[sessionKey]?.itemsById[itemId]);
     const fileSearchFullOutput = useSdkSessionStore(
@@ -69,6 +204,7 @@ const WorkLogLeafRow = memo(function WorkLogLeafRow({
                 onOpenFile={onOpenFile}
                 onOpenDiff={onOpenDiff}
                 onLoadDetail={onLoadDetail}
+                mediaGallery={mediaGallery}
             />
         );
     }
@@ -113,6 +249,19 @@ const WorkLogGroupRow = memo(function WorkLogGroupRow({
             };
         }),
     );
+
+    // A string, like the summary's scalars: equal media keeps the same selection.
+    const mediaKey = useSdkSessionStore((state) =>
+        JSON.stringify(collectWorkGroupMedia(itemIds, state.sessions[sessionKey]?.itemsById ?? {})),
+    );
+    const groupMedia = useMemo(() => {
+        const media = JSON.parse(mediaKey) as WorkGroupMedia;
+        const gallery = messageMediaItems({
+            viewedPaths: media.viewed.filter((entry) => !entry.pending).map((entry) => entry.path),
+            outputImages: media.outputImages,
+        });
+        return { viewed: media.viewed, gallery };
+    }, [mediaKey]);
 
     const isActivelyRunning =
         groupSummary.active || (isTrailing && isSessionWorking && !hasFollowingAssistant);
@@ -180,12 +329,14 @@ const WorkLogGroupRow = memo(function WorkLogGroupRow({
                                     onOpenFile={onOpenFile}
                                     onOpenDiff={onOpenDiff}
                                     onLoadDetail={onLoadDetail}
+                                    mediaGallery={groupMedia.gallery}
                                 />
                             ))}
                         </WorkLogList>
                     </div>
                 ) : null}
             </div>
+            <ViewedImagesStrip viewed={groupMedia.viewed} />
         </WorkLogBlock>
     );
 });
@@ -218,36 +369,68 @@ const TimelineItemLeafRow = memo(function TimelineItemLeafRow({
     const loadingMarkdown = useSdkSessionStore(
         (state) => state.sessions[sessionKey]?.itemDetailLoading[`${itemId}:markdown`] ?? false,
     );
+    // One gallery per message: markdown images, attachments and generated images open together.
+    const gallery = useMemo(() => {
+        if (item?.kind === "user_message") {
+            return messageMediaItems({ markdown: item.text, attachments: item.attachments });
+        }
+        if (item?.kind === "assistant_message") {
+            return messageMediaItems({
+                markdown: item.text,
+                generatedImages: item.generatedImages,
+            });
+        }
+        return undefined;
+    }, [item]);
 
     if (!item) return null;
 
     switch (item.kind) {
-        case "user_message":
+        case "user_message": {
+            const hasText = item.text.trim() !== "" || item.textTruncated === true;
             return (
-                <div className="flex justify-end py-1.5">
-                    <div className="bg-secondary/90 text-foreground border-border/70 max-w-[85%] rounded-2xl border px-3.5 py-2.5 text-sm leading-relaxed break-words whitespace-pre-wrap select-text">
-                        <div>{item.text}</div>
-                        {item.textTruncated && onLoadDetail ? (
-                            <button
-                                type="button"
-                                disabled={loadingText}
-                                onClick={() => onLoadDetail(item.id, "text")}
-                                className="text-accent hover:text-accent/80 mt-1.5 block text-xs font-medium disabled:opacity-50">
-                                {loadingText ? "Loading…" : "Load full message"}
-                            </button>
-                        ) : null}
-                    </div>
+                <div className="flex flex-col items-end gap-1 py-1.5">
+                    {item.attachments?.length && gallery ? (
+                        <UserMessageMedia attachments={item.attachments} gallery={gallery} />
+                    ) : null}
+                    {hasText ? (
+                        <div className="bg-secondary/90 text-foreground border-border/70 max-w-[85%] rounded-2xl border px-3.5 py-2.5 text-sm leading-relaxed break-words whitespace-pre-wrap select-text">
+                            <div>{item.text}</div>
+                            {item.textTruncated && onLoadDetail ? (
+                                <button
+                                    type="button"
+                                    disabled={loadingText}
+                                    onClick={() => onLoadDetail(item.id, "text")}
+                                    className="text-accent hover:text-accent/80 mt-1.5 block text-xs font-medium disabled:opacity-50">
+                                    {loadingText ? "Loading…" : "Load full message"}
+                                </button>
+                            ) : null}
+                        </div>
+                    ) : null}
                 </div>
             );
+        }
 
-        case "assistant_message":
+        case "assistant_message": {
+            const generated = (item.generatedImages ?? []).flatMap((image) => {
+                const media = mediaItemFromFilePath(image.path);
+                return media?.kind === "image" ? [media] : [];
+            });
             return (
                 <div className="py-1.5">
                     <SdkMarkdown
                         text={item.text}
                         isStreaming={item.streaming}
                         onOpenFile={onOpenFile}
+                        mediaItems={gallery}
                     />
+                    {generated.length > 0 && gallery ? (
+                        <div data-generated-images="" className="mt-2 flex flex-wrap gap-2">
+                            {generated.map((media) => (
+                                <ChatImage key={media.key} item={media} gallery={gallery} />
+                            ))}
+                        </div>
+                    ) : null}
                     {item.textTruncated ? (
                         item.streaming ? (
                             <div className="text-muted-foreground mt-1.5 text-xs italic">
@@ -266,6 +449,7 @@ const TimelineItemLeafRow = memo(function TimelineItemLeafRow({
                     ) : null}
                 </div>
             );
+        }
 
         case "proposed_plan":
             return (

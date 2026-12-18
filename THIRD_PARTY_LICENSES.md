@@ -45,6 +45,11 @@ The mobile app shows the t3code and JetBrains Mono entries below, plus the licen
   - `packages/session-ui/src/media/attachment-drafts.ts` (adapted from `packages/client-runtime/src/state/attachments.ts`)
   - `packages/session-ui/src/media/media-items.ts` (adapted from `apps/mobile/src/lib/filePreviewGallery.ts`, `markdownImageSources.ts` and `features/threads/messageImageGallery.ts`)
   - `packages/session-ui/src/media/lone-image-frame.ts` (`loneImageFrameSize`, from `apps/web/src/components/chat/TimelineUserMessageRow.logic.ts`)
+  - `packages/session-ui/src/media/ChatImage.tsx` (adapted from `apps/web/src/components/chat/ChatMarkdownMedia.tsx`)
+  - `packages/session-ui/src/media/ChatThumbnail.tsx` (adapted from `apps/web/src/components/chat/ChatMarkdownMedia.tsx`)
+  - `packages/session-ui/src/media/ChatVideo.tsx` (adapted from `apps/web/src/components/media/MediaVideoPlayer.tsx`)
+  - `packages/session-ui/src/media/work-group-media.ts` (adapted from `apps/web/src/components/chat/MessagesTimeline.logic.ts`)
+  - `packages/session-ui/src/components/SdkTimeline.tsx` (the user-message image collage, from `apps/web/src/components/chat/TimelineUserMessageRow.tsx`)
   - `packages/backend/src/services/sdk/codex-driver.ts` (the image data-URL pattern, from `apps/server/src/orchestration-v2/Adapters/CodexAdapter.ts`)
 
 ```text
