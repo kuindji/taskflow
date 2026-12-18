@@ -3,6 +3,7 @@ import { act, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { MSG, type MediaUrlCreatePayload } from "@taskflow/shared";
 import type { SdkSessionMedia, SdkTransport } from "../types";
+import type { MediaViewerOptions } from "../media/media-context";
 import type { MediaItem } from "../media/media-items";
 import { SdkMediaProvider } from "../media/MediaContext";
 import { SdkMarkdown } from "./SdkMarkdown";
@@ -44,7 +45,7 @@ function fakeTransport() {
 interface Harness {
     container: HTMLElement;
     mints: MediaUrlCreatePayload[];
-    viewer: { items: MediaItem[]; index: number }[];
+    viewer: { items: MediaItem[]; index: number; fragment?: string }[];
     opened: { path: string; line?: number }[];
     render(text: string, opts?: { isStreaming?: boolean }): Promise<void>;
 }
@@ -60,7 +61,8 @@ async function mount(
     document.body.appendChild(container);
     const root = createRoot(container);
     cleanups.push(() => act(() => root.unmount()));
-    const openViewer = (items: MediaItem[], index: number) => viewer.push({ items, index });
+    const openViewer = (items: MediaItem[], index: number, viewerOpts?: MediaViewerOptions) =>
+        viewer.push({ items, index, ...viewerOpts });
     const onOpenFile = (path: string, line?: number) => opened.push({ path, line });
     const media = opts && "media" in opts ? opts.media : MEDIA;
     const tree = (markdown: string, isStreaming?: boolean): ReactNode => (
@@ -182,6 +184,13 @@ describe("SdkMarkdown media", () => {
         const { container, viewer } = await mount("[song](/tmp/a.m4a)");
         click(link(container, "song"));
         expect(viewer[0]?.items[viewer[0].index]?.kind).toBe("audio");
+    });
+
+    test("a file link's #t= fragment is handed to the viewer", async () => {
+        const { container, viewer } = await mount("[clip](/tmp/a.mp4#t=10)");
+        click(link(container, "clip"));
+        expect(viewer[0]?.items[viewer[0].index]?.path).toBe("/tmp/a.mp4");
+        expect(viewer[0]?.fragment).toBe("#t=10");
     });
 
     test("clicking a direct image opens the viewer at it", async () => {

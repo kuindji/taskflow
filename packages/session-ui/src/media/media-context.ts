@@ -16,8 +16,15 @@ export interface SessionMedia {
     cache: MediaUrlCache | null;
     /** The backend takes image uploads with prompts. */
     attachmentsSupported: boolean;
-    /** Opens the media viewer on `items[index]`. */
-    openViewer(items: MediaItem[], index: number): void;
+    /**
+     * Opens the media viewer on `items[index]`. `fragment` (a link's `#t=…`, with its `#`) is
+     * appended to that item's URL when it is a video or audio.
+     */
+    openViewer(items: MediaItem[], index: number, opts?: MediaViewerOptions): void;
+}
+
+export interface MediaViewerOptions {
+    fragment?: string;
 }
 
 export const SessionMediaContext = createContext<SessionMedia | null>(null);

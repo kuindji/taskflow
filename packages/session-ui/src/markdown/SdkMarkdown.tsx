@@ -235,7 +235,13 @@ function MediaLink({
         }
         event.preventDefault();
         const { items, index } = galleryAt(mediaItems, item);
-        media?.openViewer(items, index);
+        // A file link's `#t=…` starts its video or audio there.
+        const source = classifyMarkdownMediaSource(href);
+        media?.openViewer(
+            items,
+            index,
+            source.kind === "file" ? { fragment: source.fragment } : undefined,
+        );
     };
     return (
         <a

@@ -1,10 +1,16 @@
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import type { SdkSessionMedia, SdkTransport } from "../types";
-import { SessionMediaContext, type SessionMedia } from "./media-context";
+import { SessionMediaContext, type MediaViewerOptions, type SessionMedia } from "./media-context";
+import type { MediaItem } from "./media-items";
 import { createMediaUrlCache, type MediaUrlCache } from "./media-url-cache";
+import { MediaLightbox } from "./MediaLightbox";
 
-// Section 6 brings the viewer.
-const noViewer: SessionMedia["openViewer"] = () => {};
+interface ViewerState extends MediaViewerOptions {
+    items: MediaItem[];
+    index: number;
+    /** A new opening remounts the viewer. */
+    id: number;
+}
 
 interface SharedCache {
     cache: MediaUrlCache;
@@ -53,7 +59,7 @@ interface SdkMediaProviderProps {
     transport: SdkTransport;
     /** Absent: the host knows nothing about media; minted media shows as unavailable. */
     media: SdkSessionMedia | undefined;
-    /** Overrides the viewer (tests, hosts with their own); a no-op until Section 6 brings one. */
+    /** Overrides the built-in lightbox (tests, hosts with their own viewer). */
     openViewer?: SessionMedia["openViewer"];
     children: ReactNode;
 }
@@ -96,11 +102,34 @@ export function SdkMediaProvider({
             ? held.cache
             : null;
 
-    const openViewer = openViewerOverride ?? noViewer;
+    const [viewer, setViewer] = useState<ViewerState | null>(null);
+    const openLightbox = useCallback<SessionMedia["openViewer"]>((items, index, opts) => {
+        setViewer((current) => ({
+            items,
+            index,
+            fragment: opts?.fragment,
+            id: (current?.id ?? 0) + 1,
+        }));
+    }, []);
+    const closeLightbox = useCallback(() => setViewer(null), []);
+    const openViewer = openViewerOverride ?? openLightbox;
 
     const value = useMemo<SessionMedia>(
         () => ({ sessionId, cache, attachmentsSupported, openViewer }),
         [cache, sessionId, attachmentsSupported, openViewer],
     );
-    return <SessionMediaContext.Provider value={value}>{children}</SessionMediaContext.Provider>;
+    return (
+        <SessionMediaContext.Provider value={value}>
+            {children}
+            {viewer && !openViewerOverride ? (
+                <MediaLightbox
+                    key={viewer.id}
+                    items={viewer.items}
+                    index={viewer.index}
+                    fragment={viewer.fragment}
+                    onClose={closeLightbox}
+                />
+            ) : null}
+        </SessionMediaContext.Provider>
+    );
 }
