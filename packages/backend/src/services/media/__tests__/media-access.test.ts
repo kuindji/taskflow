@@ -6,7 +6,12 @@ import * as fsp from "fs/promises";
 import { mkdir, rm, symlink, unlink, writeFile } from "fs/promises";
 import { tmpdir } from "os";
 import { join } from "path";
-import { createMediaAccess, MediaError, type MediaAccessDeps } from "../media-access";
+import {
+    createMediaAccess,
+    devMediaUrlTtl,
+    MediaError,
+    type MediaAccessDeps,
+} from "../media-access";
 import { createMediaStore, type MediaStore } from "../media-store";
 import { createPayloadSigner } from "../payload-signer";
 
@@ -165,6 +170,25 @@ describe("MediaAccess", () => {
         expect(error).toBeInstanceOf(MediaError);
         if (error instanceof MediaError) expect(error.code).toBe(code);
     }
+
+    test("an injected URL lifetime replaces the default", async () => {
+        const path = await writeWork("short.png");
+        const minted = await createMediaAccess(deps({ urlTtlMs: 120_000 })).mint(local, SID, {
+            kind: "file",
+            path,
+        });
+        expect(minted.expiresAt).toBe(new Date(START + 120_000).toISOString());
+    });
+
+    test("the dev URL lifetime is read only in dev, and never below a minute", () => {
+        const ttl = "120000";
+        expect(devMediaUrlTtl({ TASKFLOW_DEV: "1", TASKFLOW_MEDIA_URL_TTL_MS: ttl })).toEqual({
+            urlTtlMs: 120_000,
+        });
+        expect(devMediaUrlTtl({ TASKFLOW_MEDIA_URL_TTL_MS: ttl })).toEqual({});
+        expect(devMediaUrlTtl({ TASKFLOW_DEV: "1", TASKFLOW_MEDIA_URL_TTL_MS: "500" })).toEqual({});
+        expect(devMediaUrlTtl({ TASKFLOW_DEV: "1" })).toEqual({});
+    });
 
     test("mints an absolute image path and resolves it to an open fd", async () => {
         const path = await writeWork("shot.png");

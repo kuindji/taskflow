@@ -69,6 +69,8 @@ export interface MediaAccessDeps {
     ): Promise<{ name: string; displayName: string; mimeType: string } | null>;
     /** Path flavour for string checks; defaults to `process.platform`. Tests inject `"win32"`. */
     platform?: NodeJS.Platform;
+    /** URL lifetime; defaults to `MEDIA_LIMITS.urlTtlMs`. Dev sandboxes shorten it. */
+    urlTtlMs?: number;
 }
 
 export interface ResolvedMedia {
@@ -224,6 +226,16 @@ async function headerImageSize(
 }
 
 /** Signs per-file media URLs and redeems them, rechecking the session at every step. */
+/**
+ * `TASKFLOW_MEDIA_URL_TTL_MS` shortens media URL lifetimes for manual re-mint checks; it is read
+ * only when `TASKFLOW_DEV=1`.
+ */
+export function devMediaUrlTtl(env: Record<string, string | undefined>): { urlTtlMs?: number } {
+    if (env.TASKFLOW_DEV !== "1") return {};
+    const ttl = Number(env.TASKFLOW_MEDIA_URL_TTL_MS);
+    return Number.isInteger(ttl) && ttl >= 60_000 ? { urlTtlMs: ttl } : {};
+}
+
 export function createMediaAccess(deps: MediaAccessDeps): MediaAccess {
     const windows = (deps.platform ?? process.platform) === "win32";
     const flavour = windows ? win32 : posix;
@@ -307,7 +319,7 @@ export function createMediaAccess(deps: MediaAccessDeps): MediaAccess {
             if (context === null) throw new MediaError("not-found");
             if (!allowed) throw new MediaError("forbidden");
 
-            const expiresAt = deps.now() + MEDIA_LIMITS.urlTtlMs;
+            const expiresAt = deps.now() + (deps.urlTtlMs ?? MEDIA_LIMITS.urlTtlMs);
             let src: MediaClaims["src"];
             let name: string;
             let media: OpenedMedia | null;

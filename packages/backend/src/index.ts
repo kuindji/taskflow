@@ -22,7 +22,11 @@ import { registerMobileHandlers } from "./handlers/mobile";
 import { TaskStore } from "./services/task-store";
 import { createMediaStore } from "./services/media/media-store";
 import { createToolImageSink, toolOutputImageLookup } from "./services/media/tool-images";
-import { createMediaAccess, mediaSessionHooks } from "./services/media/media-access";
+import {
+    createMediaAccess,
+    devMediaUrlTtl,
+    mediaSessionHooks,
+} from "./services/media/media-access";
 import { createPayloadSigner } from "./services/media/payload-signer";
 import { createAttachmentStore, type AttachmentStore } from "./services/media/attachments";
 import { PtyManager } from "./services/pty-manager";
@@ -437,6 +441,7 @@ async function main() {
             ...mediaHooks,
             toolOutputImage: toolOutputImageLookup(mediaStore),
             attachment: (sessionId, attachmentId) => attachments.lookup(sessionId, attachmentId),
+            ...devMediaUrlTtl(process.env),
         });
 
         const connectivityService = new ConnectivityService();
