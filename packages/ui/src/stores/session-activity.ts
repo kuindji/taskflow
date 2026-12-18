@@ -1,3 +1,4 @@
+import type { SessionStatus } from "@taskflow/shared";
 import { isSessionFocused } from "./session-helpers";
 import type { Tab } from "./session-helpers";
 import { registerBackendReset } from "./store-reset";
@@ -5,8 +6,8 @@ import { registerBackendReset } from "./store-reset";
 type SessionStateGetter = () => {
     activeTabByWorkspace: Record<string, string>;
     tabsByWorkspace: Record<string, Tab[]>;
-    sessionStatus: Partial<Record<string, string>>;
-    setSessionStatus(sessionId: string, status?: string): void;
+    sessionStatus: Partial<Record<string, SessionStatus>>;
+    setSessionStatus(sessionId: string, status?: SessionStatus): void;
 };
 
 // Debounce timers for working → attention transitions

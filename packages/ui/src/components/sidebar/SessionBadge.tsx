@@ -1,4 +1,4 @@
-import type { SessionMode, SessionRef } from "@taskflow/shared";
+import { displaySessionStatus, type SessionMode, type SessionRef } from "@taskflow/shared";
 import { useSessionStore } from "@/stores/session-store";
 import { Badge } from "@/components/ui/badge";
 import { StatusDot } from "@/components/ui/status-dot";
@@ -21,7 +21,10 @@ export function SessionBadge({ session, mode, pendingCount }: SessionBadgeProps)
 
     return (
         <Badge variant="outline" colorScheme={colorScheme} className="px-1 py-0 text-xs">
-            <StatusDot status={status} className="mr-0.5" />
+            <StatusDot
+                status={displaySessionStatus(status, effectiveMode, effectivePendingCount)}
+                className="mr-0.5"
+            />
             {session.type}
             {effectiveMode === "sdk" && (
                 <span className="bg-background/60 ml-0.5 rounded px-0.5 text-[9px] leading-3 font-semibold uppercase opacity-80">

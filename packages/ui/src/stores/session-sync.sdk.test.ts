@@ -55,6 +55,7 @@ beforeEach(() => {
         activeTabByWorkspace: {},
         sessionStatus: {},
         pendingRequestsBySession: {},
+        sdkOutcomes: {},
     });
 });
 
@@ -327,5 +328,92 @@ describe("session-store SDK lifecycle", () => {
                 useSessionStore.getState().sessionStatus["sdk-move"] === undefined &&
                 useSessionStore.getState().pendingRequestsBySession["sdk-move"] === undefined,
         );
+    });
+
+    test("SESSION_STATUS carries the SDK outcome and a null status clears both", async () => {
+        const server = startTestServer("A");
+        servers.push(server);
+        await openConnection("a", server.origin);
+
+        server.broadcast(MSG.SESSION_STATUS, {
+            sessionId: "sdk-o",
+            status: "attention",
+            mode: "sdk",
+            outcome: "o1",
+        });
+        await until(() => useSessionStore.getState().sdkOutcomes["sdk-o"] === "o1");
+        expect(useSessionStore.getState().sessionStatus["sdk-o"]).toBe("attention");
+
+        // An older backend sends no outcome key: the outcome stays.
+        server.broadcast(MSG.SESSION_STATUS, {
+            sessionId: "sdk-o",
+            status: "working",
+            mode: "sdk",
+        });
+        await until(() => useSessionStore.getState().sessionStatus["sdk-o"] === "working");
+        expect(useSessionStore.getState().sdkOutcomes["sdk-o"]).toBe("o1");
+
+        server.broadcast(MSG.SESSION_STATUS, {
+            sessionId: "sdk-o",
+            status: null,
+            mode: "sdk",
+            outcome: null,
+        });
+        await until(() => !("sdk-o" in useSessionStore.getState().sessionStatus));
+        expect(useSessionStore.getState().sdkOutcomes).toEqual({});
+    });
+
+    test("fetchPendingRequests seeds SDK outcomes and drops untracked SDK sessions", async () => {
+        const server = startTestServer("A", (type) =>
+            type === MSG.SDK_PENDING_REQUESTS_LIST
+                ? {
+                      counts: {},
+                      statuses: { "sdk-seen": "working", "sdk-new": "attention" },
+                      outcomes: { "sdk-new": "o2" },
+                  }
+                : {},
+        );
+        servers.push(server);
+        await openConnection("a", server.origin);
+        useSessionStore
+            .getState()
+            .syncWithTasks("a", [
+                makeTask("t1", [makeSdkSession("sdk-gone"), makeSdkSession("sdk-seen")]),
+            ]);
+        useSessionStore.setState({
+            sessionStatus: { "sdk-gone": "attention", "sdk-seen": "attention" },
+            sdkOutcomes: { "sdk-gone": "o0", "sdk-seen": "o1", "other-backend": "x" },
+        });
+
+        await useSessionStore.getState().fetchPendingRequests("a");
+
+        expect(useSessionStore.getState().sessionStatus).toEqual({
+            "sdk-seen": "working",
+            "sdk-new": "attention",
+        });
+        expect(useSessionStore.getState().sdkOutcomes).toEqual({
+            "other-backend": "x",
+            "sdk-new": "o2",
+        });
+    });
+
+    test("getTaskStatus shows an SDK tab with open requests as input, above attention", () => {
+        const sdkTab = createSessionTab(makeSdkSession("sdk-in"));
+        const cliTab = createSessionTab({ ...makeSdkSession("cli-at"), mode: "cli" });
+        useSessionStore.setState({
+            tabsByWorkspace: { "task:t1": [cliTab, sdkTab] },
+            sessionStatus: { "sdk-in": "attention", "cli-at": "attention" },
+        });
+        expect(useSessionStore.getState().getTaskStatus("t1")).toBe("attention");
+
+        useSessionStore.getState().setPendingRequestCount("a", "sdk-in", 1);
+        expect(useSessionStore.getState().getTaskStatus("t1")).toBe("input");
+
+        // A CLI session never shows input, whatever its count.
+        useSessionStore.setState({
+            tabsByWorkspace: { "task:t1": [cliTab] },
+            pendingRequestsBySession: { "cli-at": { backendId: "a", count: 2 } },
+        });
+        expect(useSessionStore.getState().getTaskStatus("t1")).toBe("attention");
     });
 });

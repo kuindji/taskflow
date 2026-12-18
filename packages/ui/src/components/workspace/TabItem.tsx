@@ -2,6 +2,7 @@ import { useMemo, useState, useRef, useCallback } from "react";
 import { useSortable } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
 import type { Tab } from "@/stores/session-store";
+import { displaySessionStatus } from "@taskflow/shared";
 import { useSessionStore } from "@/stores/session-store";
 import { Button } from "@/components/ui/button";
 import { StatusDot } from "@/components/ui/status-dot";
@@ -53,14 +54,25 @@ function SdkTabTags({ pendingCount }: { pendingCount: number }) {
     );
 }
 
+/** The tab's dot: an SDK session with open requests shows input. */
+function useTabDisplayStatus(tab: Tab) {
+    return useSessionStore((s) =>
+        tab.sessionId
+            ? displaySessionStatus(
+                  s.sessionStatus[tab.sessionId],
+                  tab.sessionMode,
+                  s.pendingRequestsBySession[tab.sessionId]?.count ?? 0,
+              )
+            : undefined,
+    );
+}
+
 /**
  * Static tab clone rendered inside DragOverlay (no sortable hooks).
  */
 function TabItemOverlay({ tab, isActive }: { tab: Tab; isActive: boolean }) {
     const classes = cn(tabVariants({ type: tab.type, active: isActive }));
-    const status = useSessionStore((s) =>
-        tab.sessionId ? s.sessionStatus[tab.sessionId] : undefined,
-    );
+    const status = useTabDisplayStatus(tab);
     const pendingCount = useSessionStore((s) =>
         tab.sessionId ? (s.pendingRequestsBySession[tab.sessionId]?.count ?? 0) : 0,
     );
@@ -92,9 +104,7 @@ function TabItem({
         () => cn(tabVariants({ type: tab.type, active: isActive })),
         [tab.type, isActive],
     );
-    const status = useSessionStore((s) =>
-        tab.sessionId ? s.sessionStatus[tab.sessionId] : undefined,
-    );
+    const status = useTabDisplayStatus(tab);
     const pendingCount = useSessionStore((s) =>
         tab.sessionId ? (s.pendingRequestsBySession[tab.sessionId]?.count ?? 0) : 0,
     );

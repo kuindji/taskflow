@@ -45,7 +45,12 @@ interface SessionStoreApi {
         activeTabByWorkspace: Record<string, string>;
         sessionStatus: Partial<Record<string, SessionStatus>>;
         pendingRequestsBySession?: Record<string, { backendId: string; count: number }>;
-        setSessionStatus(sessionId: string, status?: SessionStatus): void;
+        sdkOutcomes?: Record<string, string>;
+        setSessionStatus(
+            sessionId: string,
+            status?: SessionStatus | null,
+            outcome?: string | null,
+        ): void;
         setPendingRequestCount?(backendId: string, sessionId: string, count: number): void;
         fetchPendingRequests?(backendId: string): Promise<void>;
         setActiveTab(workspaceKey: string, tabId: string): void;
@@ -60,6 +65,7 @@ interface SessionStoreApi {
             | Partial<{
                   sessionStatus: Partial<Record<string, SessionStatus>>;
                   pendingRequestsBySession: Record<string, { backendId: string; count: number }>;
+                  sdkOutcomes: Record<string, string>;
                   tabsByWorkspace: Record<string, Tab[]>;
                   activeTabByWorkspace: Record<string, string>;
               }>
@@ -69,10 +75,35 @@ interface SessionStoreApi {
     ): void;
     subscribe(
         listener: (
-            state: { sessionStatus: Partial<Record<string, SessionStatus>> },
-            prevState: { sessionStatus: Partial<Record<string, SessionStatus>> },
+            state: ReturnType<SessionStoreApi["getState"]>,
+            prevState: ReturnType<SessionStoreApi["getState"]>,
         ) => void,
     ): () => void;
+}
+
+/**
+ * Makes the first tab of the workspace (and its right pane) that waits on the user active:
+ * an SDK session with open requests first, else any session needing attention.
+ */
+function switchToStatusTab(
+    sessionStore: ReturnType<SessionStoreApi["getState"]>,
+    workspaceKey: string,
+): void {
+    const pending = sessionStore.pendingRequestsBySession ?? {};
+    for (const key of [workspaceKey, `${workspaceKey}:right`]) {
+        const tabs = sessionStore.tabsByWorkspace[key] ?? [];
+        const target =
+            tabs.find(
+                (tab) =>
+                    tab.sessionId &&
+                    tab.sessionMode === "sdk" &&
+                    (pending[tab.sessionId]?.count ?? 0) > 0,
+            ) ??
+            tabs.find(
+                (tab) => tab.sessionId && sessionStore.sessionStatus[tab.sessionId] === "attention",
+            );
+        if (target) sessionStore.setActiveTab(key, target.id);
+    }
 }
 
 // --- Tray icon state aggregation ---
@@ -171,9 +202,17 @@ function initSessionSubscriptions(store: SessionStoreApi): void {
             return;
         }
 
-        const { sessionId, status, mode } = payload as SessionStatusEvent;
+        const event = payload as SessionStatusEvent;
+        const { sessionId, status, mode } = event;
         noteSessionBackend(sessionId, backendId);
-        store.getState().setSessionStatus(sessionId, status);
+        // An event without the `outcome` key comes from an older backend: leave outcomes alone.
+        store
+            .getState()
+            .setSessionStatus(
+                sessionId,
+                status,
+                "outcome" in event ? (event.outcome ?? null) : undefined,
+            );
 
         const isSdk =
             mode === "sdk" || getSessionTab(sessionId, store.getState)?.sessionMode === "sdk";
@@ -221,15 +260,16 @@ function initSessionSubscriptions(store: SessionStoreApi): void {
         useSdkSessionStore.getState().forgetSession(backendId, sessionId);
         const state = store.getState();
         const { [sessionId]: _, ...remaining } = state.sessionStatus;
+        const next: Parameters<SessionStoreApi["setState"]>[0] = { sessionStatus: remaining };
         if (state.pendingRequestsBySession && sessionId in state.pendingRequestsBySession) {
             const { [sessionId]: _pending, ...remainingPending } = state.pendingRequestsBySession;
-            store.setState({
-                sessionStatus: remaining,
-                pendingRequestsBySession: remainingPending,
-            });
-            return;
+            next.pendingRequestsBySession = remainingPending;
         }
-        store.setState({ sessionStatus: remaining });
+        if (state.sdkOutcomes && sessionId in state.sdkOutcomes) {
+            const { [sessionId]: _outcome, ...remainingOutcomes } = state.sdkOutcomes;
+            next.sdkOutcomes = remainingOutcomes;
+        }
+        store.setState(next);
     });
 
     const _unsubBrowserTabs = useBrowserTabStore.subscribe((state, previous) => {
@@ -322,38 +362,16 @@ function initSessionSubscriptions(store: SessionStoreApi): void {
             return;
         }
 
-        const sessionStore = store.getState();
-
-        // Task activated → switch to attention tab if any, then clear its attention
+        // Task activated → switch to its input or attention tab, which clears CLI attention.
         if (state.activeTaskId) {
-            const workspaceKey = getTaskWorkspaceKey(state.activeTaskId);
-            for (const key of [workspaceKey, `${workspaceKey}:right`]) {
-                const tabs = sessionStore.tabsByWorkspace[key] ?? [];
-                const attentionTab = tabs.find(
-                    (tab) =>
-                        tab.sessionId && sessionStore.sessionStatus[tab.sessionId] === "attention",
-                );
-                if (attentionTab) {
-                    sessionStore.setActiveTab(key, attentionTab.id);
-                }
-            }
+            switchToStatusTab(store.getState(), getTaskWorkspaceKey(state.activeTaskId));
             return;
         }
 
-        // Task deactivated (back to project view) → switch to attention tab if any
+        // Task deactivated (back to project view) → the same for the project's tabs.
         const activeProjectId = useUIStore.getState().activeProjectId;
         if (activeProjectId) {
-            const workspaceKey = getProjectWorkspaceKey(activeProjectId);
-            for (const key of [workspaceKey, `${workspaceKey}:right`]) {
-                const tabs = sessionStore.tabsByWorkspace[key] ?? [];
-                const attentionTab = tabs.find(
-                    (tab) =>
-                        tab.sessionId && sessionStore.sessionStatus[tab.sessionId] === "attention",
-                );
-                if (attentionTab) {
-                    sessionStore.setActiveTab(key, attentionTab.id);
-                }
-            }
+            switchToStatusTab(store.getState(), getProjectWorkspaceKey(activeProjectId));
         }
     });
 
@@ -362,17 +380,7 @@ function initSessionSubscriptions(store: SessionStoreApi): void {
             return;
         }
 
-        const sessionStore = store.getState();
-        const workspaceKey = getProjectWorkspaceKey(state.activeProjectId);
-        for (const key of [workspaceKey, `${workspaceKey}:right`]) {
-            const tabs = sessionStore.tabsByWorkspace[key] ?? [];
-            const attentionTab = tabs.find(
-                (tab) => tab.sessionId && sessionStore.sessionStatus[tab.sessionId] === "attention",
-            );
-            if (attentionTab) {
-                sessionStore.setActiveTab(key, attentionTab.id);
-            }
-        }
+        switchToStatusTab(store.getState(), getProjectWorkspaceKey(state.activeProjectId));
     });
 
     const _unsubTrayState = store.subscribe((state, prevState) => {

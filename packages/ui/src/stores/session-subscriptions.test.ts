@@ -10,6 +10,7 @@ import { closeConnection, openConnection, setPrimary } from "@/lib/connection-re
 import { startTestServer } from "@/lib/test-ws-server";
 import { MASTER_WORKSPACE_KEY } from "@/hooks/useActiveWorkspace";
 import { useBrowserTabStore } from "./browser-tab-store";
+import { useTaskStore } from "./task-store";
 import type { Tab } from "./session-helpers";
 import { useSessionStore } from "./session-store";
 import { initSessionSubscriptions } from "./session-subscriptions";
@@ -95,5 +96,39 @@ test("the old primary's teardown keeps the new primary's master browser tabs", a
         closeConnection("new", "detach");
         resetBackend("new");
         server.stop();
+    }
+});
+
+test("activating a task switches to its SDK input tab before an attention tab", () => {
+    const tab = (id: string, sessionMode: "sdk" | "cli"): Tab => ({
+        id,
+        type: "claude",
+        label: id,
+        sessionId: id,
+        sessionMode,
+    });
+    useSessionStore.setState({
+        tabsByWorkspace: { "task:t-input": [tab("cli-attn", "cli"), tab("sdk-input", "sdk")] },
+        activeTabByWorkspace: {},
+        sessionStatus: { "cli-attn": "attention", "sdk-input": "attention" },
+        pendingRequestsBySession: { "sdk-input": { backendId: "a", count: 1 } },
+    });
+    try {
+        useTaskStore.setState({ activeTaskId: "t-input" });
+        expect(useSessionStore.getState().activeTabByWorkspace["task:t-input"]).toBe("sdk-input");
+
+        // Without open requests the attention tab wins again.
+        useTaskStore.setState({ activeTaskId: null });
+        useSessionStore.setState({ pendingRequestsBySession: {} });
+        useTaskStore.setState({ activeTaskId: "t-input" });
+        expect(useSessionStore.getState().activeTabByWorkspace["task:t-input"]).toBe("cli-attn");
+    } finally {
+        useTaskStore.setState({ activeTaskId: null });
+        useSessionStore.setState({
+            tabsByWorkspace: {},
+            activeTabByWorkspace: {},
+            sessionStatus: {},
+            pendingRequestsBySession: {},
+        });
     }
 });

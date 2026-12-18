@@ -3,6 +3,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { DndContext } from "@dnd-kit/core";
 import { SortableContext } from "@dnd-kit/sortable";
+import { useSessionStore } from "@/stores/session-store";
 import { TabItem } from "./TabItem";
 
 let root: Root | null = null;
@@ -63,4 +64,50 @@ test("Enter and Space on the close button are left to the button, not taken by t
     });
     expect(onTab.defaultPrevented).toBe(true);
     expect(selected).toEqual(["t1"]);
+});
+
+test("an SDK tab with open requests shows the input dot, a CLI tab does not", async () => {
+    useSessionStore.setState({
+        sessionStatus: { s1: "attention", s2: "attention" },
+        pendingRequestsBySession: {
+            s1: { backendId: "a", count: 1 },
+            s2: { backendId: "a", count: 1 },
+        },
+    });
+    container = document.createElement("div");
+    document.body.appendChild(container);
+    root = createRoot(container);
+    try {
+        await act(async () => {
+            root?.render(
+                <DndContext>
+                    <SortableContext items={["t1", "t2"]}>
+                        {(["sdk", "cli"] as const).map((sessionMode, index) => (
+                            <TabItem
+                                key={sessionMode}
+                                tab={{
+                                    id: `t${index + 1}`,
+                                    type: "claude",
+                                    label: sessionMode,
+                                    sessionId: `s${index + 1}`,
+                                    sessionMode,
+                                }}
+                                isActive={false}
+                                index={index}
+                                cmdHeld={false}
+                                onTabClick={() => {}}
+                                onTabClose={() => {}}
+                                onTabRename={() => {}}
+                            />
+                        ))}
+                    </SortableContext>
+                </DndContext>,
+            );
+        });
+        const dots = [...container.querySelectorAll<HTMLElement>("span.rounded-full.h-2")];
+        expect(dots.map((dot) => dot.classList.contains("bg-info"))).toEqual([true, false]);
+        expect(dots[1]?.classList.contains("bg-warning")).toBe(true);
+    } finally {
+        useSessionStore.setState({ sessionStatus: {}, pendingRequestsBySession: {} });
+    }
 });

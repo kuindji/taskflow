@@ -1,7 +1,13 @@
 import { Fragment, useCallback, useMemo, useState } from "react";
 import { useSortable } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
-import type { Project, SessionStatus, Task } from "@taskflow/shared";
+import {
+    aggregateDisplayStatus,
+    displaySessionStatus,
+    type Project,
+    type SessionMode,
+    type Task,
+} from "@taskflow/shared";
 import { Badge } from "@/components/ui/badge";
 import { Collapsible, CollapsibleContent } from "@/components/ui/collapsible";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
@@ -131,44 +137,16 @@ export function ProjectGroup({
 
     const projectToggleLabel = open ? "Collapse project" : "Expand project";
     const projectStatus = useSessionStore((state) => {
-        let hasWorking = false;
-        const sessionStatus = state.sessionStatus;
-
-        const getAggregateStatus = (sessionIds: string[]): SessionStatus | undefined => {
-            let hasLocalWorking = false;
-            let hasInitializing = false;
-
-            for (const sessionId of sessionIds) {
-                const status = sessionStatus[sessionId];
-                if (status === "attention") return "attention";
-                if (status === "working") hasLocalWorking = true;
-                if (status === "initializing") hasInitializing = true;
-            }
-
-            if (hasLocalWorking) return "working";
-            if (hasInitializing) return "initializing";
-            return undefined;
-        };
-
-        let hasInitializing = false;
-
-        const projectLevelStatus = getAggregateStatus(
-            project.sessions.map((session) => session.id),
-        );
-        if (projectLevelStatus === "attention") return "attention";
-        if (projectLevelStatus === "working") hasWorking = true;
-        if (projectLevelStatus === "initializing") hasInitializing = true;
-
-        for (const task of tasks) {
-            const taskStatus = getAggregateStatus(task.sessions.map((session) => session.id));
-            if (taskStatus === "attention") return "attention";
-            if (taskStatus === "working") hasWorking = true;
-            if (taskStatus === "initializing") hasInitializing = true;
-        }
-
-        if (hasWorking) return "working";
-        if (hasInitializing) return "initializing";
-        return undefined;
+        const statusOf = (session: { id: string; mode?: SessionMode }) =>
+            displaySessionStatus(
+                state.sessionStatus[session.id],
+                session.mode,
+                state.pendingRequestsBySession[session.id]?.count ?? 0,
+            );
+        return aggregateDisplayStatus([
+            ...project.sessions.map(statusOf),
+            ...tasks.flatMap((task) => task.sessions.map(statusOf)),
+        ]);
     });
 
     const branch = useDiffStore((s) => s.branchByProject[project.id] ?? null);

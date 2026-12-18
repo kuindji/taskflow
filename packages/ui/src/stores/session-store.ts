@@ -2,6 +2,7 @@ import { create } from "zustand";
 import { arrayMove } from "@dnd-kit/sortable";
 import type {
     AgentLaunchOptions,
+    DisplaySessionStatus,
     SdkPendingRequestsListResponse,
     SessionMode,
     SessionRef,
@@ -10,7 +11,7 @@ import type {
     SessionCreateResponse,
     SessionResumeResponse,
 } from "@taskflow/shared";
-import { isAgentType, MSG } from "@taskflow/shared";
+import { aggregateDisplayStatus, displaySessionStatus, isAgentType, MSG } from "@taskflow/shared";
 import { useSdkSessionStore } from "@taskflow/session-ui";
 import {
     BackendDetachedError,
@@ -137,6 +138,8 @@ interface SessionStore {
     activeTabByWorkspace: Record<string, string>;
     sessionStatus: Partial<Record<string, SessionStatus>>;
     pendingRequestsBySession: Record<string, { backendId: string; count: number }>;
+    /** SDK session ID → the id of its outcome (finished turn or error) nobody has viewed yet. */
+    sdkOutcomes: Record<string, string>;
     lastTerminalSize: { cols: number; rows: number } | null;
     /**
      * `owner.backendId` names the owner's machine; without it the machine is
@@ -162,10 +165,18 @@ interface SessionStore {
     addTab(workspaceKey: string, tab: Tab): void;
     closeTab(workspaceKey: string, tabId: string): Promise<void>;
     setActiveTab(workspaceKey: string, tabId: string): void;
-    setSessionStatus(sessionId: string, status?: SessionStatus): void;
+    /**
+     * A falsy `status` drops the entry. `outcome`: `null` drops the SDK outcome, `undefined`
+     * leaves it as it is, a string sets it.
+     */
+    setSessionStatus(
+        sessionId: string,
+        status?: SessionStatus | null,
+        outcome?: string | null,
+    ): void;
     setPendingRequestCount(backendId: string, sessionId: string, count: number): void;
     fetchPendingRequests(backendId: string): Promise<void>;
-    getTaskStatus(taskId: string): SessionStatus | undefined;
+    getTaskStatus(taskId: string): DisplaySessionStatus | undefined;
     renameTab(workspaceKey: string, tabId: string, newLabel: string): void;
     setTabMode(workspaceKey: string, tabId: string, mode: "preview" | "edit"): void;
     setTabScrollTop(workspaceKey: string, tabId: string, scrollTop: number): void;
@@ -193,6 +204,7 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
     activeTabByWorkspace: {},
     sessionStatus: {},
     pendingRequestsBySession: {},
+    sdkOutcomes: {},
     lastTerminalSize: null,
     async createSession(
         owner,
@@ -402,6 +414,7 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
             const { [tab?.sessionId ?? ""]: _, ...remainingStatus } = s.sessionStatus;
             const { [tab?.sessionId ?? ""]: _pending, ...remainingPending } =
                 s.pendingRequestsBySession;
+            const { [tab?.sessionId ?? ""]: _outcome, ...remainingOutcomes } = s.sdkOutcomes;
             return {
                 tabsByWorkspace: { ...s.tabsByWorkspace, [workspaceKey]: tabs },
                 activeTabByWorkspace: { ...s.activeTabByWorkspace, [workspaceKey]: activeId },
@@ -409,6 +422,7 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
                 pendingRequestsBySession: tab?.sessionId
                     ? remainingPending
                     : s.pendingRequestsBySession,
+                sdkOutcomes: tab?.sessionId ? remainingOutcomes : s.sdkOutcomes,
             };
         });
     },
@@ -433,17 +447,30 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
             return next;
         });
     },
-    setSessionStatus(sessionId, status) {
+    setSessionStatus(sessionId, status, outcome) {
         set((s) => {
+            let sessionStatus = s.sessionStatus;
             if (!status) {
-                if (!(sessionId in s.sessionStatus)) return s;
-                const { [sessionId]: _, ...nextStatus } = s.sessionStatus;
-                return { sessionStatus: nextStatus };
+                if (sessionId in sessionStatus) {
+                    const { [sessionId]: _, ...nextStatus } = sessionStatus;
+                    sessionStatus = nextStatus;
+                }
+            } else if (sessionStatus[sessionId] !== status) {
+                sessionStatus = { ...sessionStatus, [sessionId]: status };
             }
 
-            return {
-                sessionStatus: { ...s.sessionStatus, [sessionId]: status },
-            };
+            let sdkOutcomes = s.sdkOutcomes;
+            if (outcome === null) {
+                if (sessionId in sdkOutcomes) {
+                    const { [sessionId]: _, ...nextOutcomes } = sdkOutcomes;
+                    sdkOutcomes = nextOutcomes;
+                }
+            } else if (outcome !== undefined && sdkOutcomes[sessionId] !== outcome) {
+                sdkOutcomes = { ...sdkOutcomes, [sessionId]: outcome };
+            }
+
+            if (sessionStatus === s.sessionStatus && sdkOutcomes === s.sdkOutcomes) return s;
+            return { sessionStatus, sdkOutcomes };
         });
     },
     setPendingRequestCount(backendId, sessionId, count) {
@@ -475,6 +502,7 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
         if (pendingRequestsEpoch.get(backendId) !== epoch) return;
         const counts = response?.counts ?? {};
         const statuses = response?.statuses;
+        const outcomes = response?.outcomes ?? {};
         set((s) => {
             const nextPending: Record<string, { backendId: string; count: number }> = {};
             for (const [sessionId, entry] of Object.entries(s.pendingRequestsBySession)) {
@@ -526,27 +554,37 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
             }
             sdkStatusSessionsByBackend.set(backendId, nextTracked);
 
+            // This machine's SDK outcomes are replaced by the list's.
+            const nextOutcomes: Record<string, string> = Object.fromEntries(
+                Object.entries(s.sdkOutcomes).filter(
+                    ([id]) => !backendSdkIds.has(id) && sessionBackendOf(id) !== backendId,
+                ),
+            );
+            for (const [sessionId, outcome] of Object.entries(outcomes)) {
+                if (typeof outcome === "string") nextOutcomes[sessionId] = outcome;
+            }
+
             return {
                 pendingRequestsBySession: nextPending,
                 sessionStatus: nextStatus,
+                sdkOutcomes: nextOutcomes,
             };
         });
     },
     getTaskStatus(taskId) {
-        const tabs = get().tabsByWorkspace[getTaskWorkspaceKey(taskId)] ?? [];
-        const statuses = get().sessionStatus;
-        let hasAttention = false;
-        let hasInitializing = false;
-        for (const tab of tabs) {
-            if (!tab.sessionId) continue;
-            const s = statuses[tab.sessionId];
-            if (s === "working") return "working";
-            if (s === "attention") hasAttention = true;
-            if (s === "initializing") hasInitializing = true;
-        }
-        if (hasAttention) return "attention";
-        if (hasInitializing) return "initializing";
-        return undefined;
+        const { tabsByWorkspace, sessionStatus, pendingRequestsBySession } = get();
+        const tabs = tabsByWorkspace[getTaskWorkspaceKey(taskId)] ?? [];
+        return aggregateDisplayStatus(
+            tabs.map((tab) =>
+                tab.sessionId
+                    ? displaySessionStatus(
+                          sessionStatus[tab.sessionId],
+                          tab.sessionMode,
+                          pendingRequestsBySession[tab.sessionId]?.count ?? 0,
+                      )
+                    : undefined,
+            ),
+        );
     },
     setTabMode(workspaceKey, tabId, mode) {
         set((s) => {
@@ -900,6 +938,9 @@ registerBackendReset("session-store", (backendId) => {
             Object.entries(state.pendingRequestsBySession).filter(
                 ([sessionId, entry]) => entry.backendId !== backendId && !sessions.has(sessionId),
             ),
+        ),
+        sdkOutcomes: Object.fromEntries(
+            Object.entries(state.sdkOutcomes).filter(([sessionId]) => !sessions.has(sessionId)),
         ),
     });
 });
