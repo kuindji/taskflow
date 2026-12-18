@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { createStore, type StoreApi } from "zustand";
+import { makeSdkSessionKey, useSdkSessionStore, type SdkSessionState } from "@taskflow/session-ui";
 import { displaySessionStatus, MSG, type SessionStatus } from "@taskflow/shared";
 import { notifyBackendReady } from "@/lib/backend-ready";
 import { closeConnection, openConnection } from "@/lib/connection-registry";
@@ -41,7 +42,33 @@ function init(): void {
     cleanups.push(initSdkSessionVisits(store));
 }
 
-function render(sessionId: string): () => void {
+/** The session-ui transcript for a session: connected, and syncing or settled. */
+function setTranscript(sessionId: string, syncing: boolean): void {
+    const transcript: SdkSessionState = {
+        backendId: BACKEND,
+        sessionId,
+        connectionState: "ready",
+        syncing,
+        generation: "g1",
+        snapshotEpoch: 1,
+        lastSequence: 0,
+        hasMoreHistory: false,
+        loadingHistory: false,
+        snapshotMeta: { state: "idle", turnStatus: null, activeTurnId: null },
+        itemOrder: [],
+        itemsById: {},
+        itemDetailLoading: {},
+        fileSearchFullOutputByItemId: {},
+        fileSearchStreamOutputByItemId: {},
+        pendingRequests: [],
+    };
+    useSdkSessionStore.setState((s) => ({
+        sessions: { ...s.sessions, [makeSdkSessionKey(BACKEND, sessionId)]: transcript },
+    }));
+}
+
+function render(sessionId: string, opts: { syncing?: boolean } = {}): () => void {
+    setTranscript(sessionId, opts.syncing ?? false);
     const dispose = registerRenderedSdkSession(BACKEND, sessionId);
     cleanups.push(dispose);
     return dispose;
@@ -96,6 +123,18 @@ afterEach(() => {
     document.hasFocus = realHasFocus;
     Reflect.deleteProperty(window, "taskflow");
     focusListener = null;
+    useSdkSessionStore.setState({ sessions: {} });
+});
+
+test("a pane still resyncing its old transcript holds the visit until the sync lands", async () => {
+    init();
+    setSession("s1", "attention", "o1");
+    render("s1", { syncing: true });
+    await Bun.sleep(40);
+    expect(visits()).toEqual([]);
+    setTranscript("s1", false);
+    await waitForVisits(1);
+    expect(visits()).toEqual([{ sessionId: "s1", outcome: "o1" }]);
 });
 
 test("a rendered session's outcome is visited once and its status is left to the backend", async () => {

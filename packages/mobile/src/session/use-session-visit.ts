@@ -6,6 +6,7 @@ import { useEffect, useRef, useState } from "react";
 import { AppState } from "react-native";
 
 import { useConnection } from "../connection/useConnection";
+import { sessionUi } from "./session-ui-store";
 import { shouldVisitSession } from "../lib/session-visit";
 
 function useAppActive(): boolean {
@@ -30,6 +31,8 @@ export function useSessionVisit(args: {
     state: "live" | "interrupted" | "resuming";
     obscured: boolean;
     chatReady: boolean;
+    /** Rechecked when the visit would go out: a remount renders once with the last mount's sync. */
+    sessionKey: string | null;
 }): void {
     const { transport, sessionId } = args;
     const outcome = useMobileStore((s) => s.sessionOutcomes[sessionId]);
@@ -52,6 +55,9 @@ export function useSessionVisit(args: {
 
     useEffect(() => {
         if (!visit || !transport || outcome === undefined) return;
+        // This screen's resubscribe (run by an earlier effect) may have reset the sync since
+        // the render: wait for it to land, which re-renders and re-runs this effect.
+        if (args.sessionKey && !sessionUi.isSynced(args.sessionKey)) return;
         const key = `${readyEpoch}:${outcome}`;
         if (sent.current === key) return;
         // A failed send keeps its key: the next ready socket (a new epoch) retries.
@@ -60,5 +66,5 @@ export function useSessionVisit(args: {
         transport.sendRequest(MSG.SDK_SESSION_VISIT, payload).catch((err: unknown) => {
             console.warn("[taskflow] marking the session seen failed", err);
         });
-    }, [visit, transport, sessionId, outcome, readyEpoch]);
+    }, [visit, transport, sessionId, outcome, readyEpoch, args.sessionKey]);
 }

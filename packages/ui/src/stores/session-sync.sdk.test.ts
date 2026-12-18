@@ -420,6 +420,31 @@ describe("session-store SDK lifecycle", () => {
         expect(useSessionStore.getState().sdkOutcomes["sdk-tabless"]).toBeUndefined();
     });
 
+    test("a list without a tabless SDK session clears its input-era attention (no outcome)", async () => {
+        const server = startTestServer("A", (type) =>
+            type === MSG.SDK_PENDING_REQUESTS_LIST
+                ? { counts: {}, statuses: {}, outcomes: {} }
+                : {},
+        );
+        servers.push(server);
+        await openConnection("a", server.origin);
+        // A secondary machine's master session with an open approval: attention, no outcome.
+        server.broadcast(MSG.SESSION_STATUS, {
+            sessionId: "sdk-master-approval",
+            status: "attention",
+            mode: "sdk",
+            outcome: null,
+        });
+        await until(
+            () => useSessionStore.getState().sessionStatus["sdk-master-approval"] === "attention",
+        );
+
+        // Answered and seen while this renderer was away: the next list omits it.
+        await useSessionStore.getState().fetchPendingRequests("a");
+
+        expect(useSessionStore.getState().sessionStatus["sdk-master-approval"]).toBeUndefined();
+    });
+
     test("getTaskStatus shows an SDK tab with open requests as input, above attention", () => {
         const sdkTab = createSessionTab(makeSdkSession("sdk-in"));
         const cliTab = createSessionTab({ ...makeSdkSession("cli-at"), mode: "cli" });

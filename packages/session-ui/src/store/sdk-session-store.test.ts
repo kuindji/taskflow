@@ -378,6 +378,37 @@ describe("useSdkSessionStore", () => {
         expect(useSdkSessionStore.getState().sessions[key]?.snapshotMeta.state).toBe("idle");
     });
 
+    test("a resubscribe marks a ready transcript syncing until its reply lands", async () => {
+        let release: () => void = () => {};
+        let hold = false;
+        const fake = createFakeTransport(async (type) => {
+            if (type !== MSG.SDK_SESSION_SUBSCRIBE) return {};
+            if (hold) {
+                await new Promise<void>((resolve) => {
+                    release = resolve;
+                });
+            }
+            return {
+                kind: "snapshot",
+                snapshot: makeSnapshot({ generation: "gen-1", lastSequence: 1 }),
+            } satisfies SdkSessionSubscribeResponse;
+        });
+        await useSdkSessionStore.getState().subscribe("local", "sess-1", fake.transport);
+        const key = makeSdkSessionKey("local", "sess-1");
+        expect(useSdkSessionStore.getState().sessions[key]?.syncing).toBe(false);
+
+        hold = true;
+        fake.triggerReconnect();
+        await Promise.resolve();
+        const during = useSdkSessionStore.getState().sessions[key];
+        expect(during?.connectionState).toBe("ready");
+        expect(during?.syncing).toBe(true);
+
+        release();
+        for (let i = 0; i < 5; i++) await Promise.resolve();
+        expect(useSdkSessionStore.getState().sessions[key]?.syncing).toBe(false);
+    });
+
     test("resyncOnReconnect: false leaves reconnects to the caller", async () => {
         const fake = createFakeTransport((type) => {
             if (type === MSG.SDK_SESSION_SUBSCRIBE) {

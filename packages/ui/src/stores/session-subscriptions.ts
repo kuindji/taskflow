@@ -29,6 +29,7 @@ import {
     clearActivityTimer,
     forgetSession,
     noteSessionBackend,
+    noteSdkStatusSession,
     scheduleActivityTimeout,
     settleInactiveSession,
 } from "./session-activity";
@@ -220,6 +221,7 @@ function initSessionSubscriptions(store: SessionStoreApi): void {
 
         const isSdk =
             mode === "sdk" || getSessionTab(sessionId, store.getState)?.sessionMode === "sdk";
+        if (mode === "sdk") noteSdkStatusSession(sessionId);
 
         if (!isSdk && status === "working") {
             scheduleActivityTimeout(sessionId, store.getState);

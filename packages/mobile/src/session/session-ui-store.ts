@@ -63,6 +63,10 @@ export const sessionUi = {
     updateStop(sessionKey: string, change: (stop: ComposerStopState) => ComposerStopState): void {
         update(sessionKey, (ui) => setStop(ui, change(ui.stop)));
     },
+    /** The live value, for effects that must not trust a render from before a resubscribe. */
+    isSynced(sessionKey: string): boolean {
+        return (useStore.getState().byKey[sessionKey] ?? EMPTY_SESSION_UI).synced;
+    },
     setSynced(sessionKey: string, synced: boolean): void {
         update(sessionKey, (ui) => setSynced(ui, synced));
     },

@@ -37,6 +37,11 @@ export interface SdkSessionState {
     backendId: string;
     sessionId: string;
     connectionState: SdkConnectionState;
+    /**
+     * True while a (re)subscribe is fetching its snapshot or delta: a `ready` transcript on
+     * screen may still be the one from before, so it doesn't yet show the latest turn.
+     */
+    syncing?: boolean;
     error?: string;
     generation: string | null;
     snapshotEpoch: number;
@@ -761,6 +766,14 @@ export const useSdkSessionStore = create<SdkSessionStoreState>((set, get) => {
             });
         }
 
+        set((state) => {
+            const current = state.sessions[runtime.key];
+            if (!current || current.syncing) return state;
+            return {
+                sessions: { ...state.sessions, [runtime.key]: { ...current, syncing: true } },
+            };
+        });
+
         const payload: SdkSessionSubscribePayload = canResumeDelta
             ? {
                   sessionId: runtime.sessionId,
@@ -806,6 +819,7 @@ export const useSdkSessionStore = create<SdkSessionStoreState>((set, get) => {
                             ...current,
                             connectionState: "error",
                             error: message,
+                            syncing: false,
                         },
                     },
                 };
@@ -923,7 +937,7 @@ export const useSdkSessionStore = create<SdkSessionStoreState>((set, get) => {
         set((state) => ({
             sessions: {
                 ...state.sessions,
-                [runtime.key]: nextSession,
+                [runtime.key]: { ...nextSession, syncing: gapDetected },
             },
         }));
 

@@ -256,6 +256,7 @@ export function SessionScreen(props: {
             connectionState: sdk?.connectionState,
             synced,
         }),
+        sessionKey,
     });
 
     const transcriptFailed = shouldReloadTranscript(view, sdk);

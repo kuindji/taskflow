@@ -43,6 +43,7 @@ import {
     forgetSession,
     markInteraction,
     noteSessionBackend,
+    sdkStatusSessionsOf,
     sessionBackendOf,
     sessionsOwnedBy,
 } from "./session-activity";
@@ -526,7 +527,8 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
             const prevTracked = sdkStatusSessionsByBackend.get(backendId) ?? new Set<string>();
             const backendSdkIds = new Set<string>(prevTracked);
             // A session known only from a live event (no tab, not in the last list) is this
-            // machine's too when it reported an outcome from here.
+            // machine's too when it reported an SDK status or an outcome from here.
+            for (const sessionId of sdkStatusSessionsOf(backendId)) backendSdkIds.add(sessionId);
             for (const sessionId of Object.keys(s.sdkOutcomes)) {
                 if (sessionBackendOf(sessionId) === backendId) backendSdkIds.add(sessionId);
             }

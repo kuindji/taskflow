@@ -3,6 +3,7 @@ import { onBackendReady } from "@/lib/backend-ready";
 import { sendRequest } from "@/lib/connection-registry";
 import { overlayRects, subscribeOverlays } from "@/lib/overlay-registry";
 import { registerBackendReset } from "./store-reset";
+import { makeSdkSessionKey, useSdkSessionStore } from "@taskflow/session-ui";
 
 /**
  * Marks an SDK session's unseen outcome (a finished turn or an error) seen while its pane is
@@ -72,12 +73,18 @@ export function initSdkSessionVisits(store: VisitStoreApi): () => void {
     const pageFocused = () => document.hasFocus() && document.visibilityState === "visible";
     let focused = pageFocused();
 
+    /** The pane shows the current transcript: connected, and not mid-(re)subscribe. */
+    const transcriptCurrent = (backendId: string, sessionId: string): boolean => {
+        const sdk = useSdkSessionStore.getState().sessions[makeSdkSessionKey(backendId, sessionId)];
+        return sdk?.connectionState === "ready" && !sdk.syncing;
+    };
+
     const sweep = () => {
         if (!focused || overlayRects().length > 0) return;
         const outcomes = store.getState().sdkOutcomes ?? {};
         for (const [sessionId, { backendId }] of rendered) {
             const outcome = outcomes[sessionId];
-            if (!outcome) continue;
+            if (!outcome || !transcriptCurrent(backendId, sessionId)) continue;
             const key = sentKey(backendId, sessionId, outcome);
             if (sent.has(key)) continue;
             sent.add(key);
@@ -124,6 +131,22 @@ export function initSdkSessionVisits(store: VisitStoreApi): () => void {
     }
 
     const unsubOverlays = subscribeOverlays(sweep);
+    // A remounted pane can show its old transcript while it resubscribes: sweep again once a
+    // rendered session's sync settles.
+    const unsubSdk = useSdkSessionStore.subscribe((state, prev) => {
+        for (const [sessionId, { backendId }] of rendered) {
+            const key = makeSdkSessionKey(backendId, sessionId);
+            const next = state.sessions[key];
+            const before = prev.sessions[key];
+            if (
+                next?.syncing !== before?.syncing ||
+                next?.connectionState !== before?.connectionState
+            ) {
+                sweep();
+                return;
+            }
+        }
+    });
     const unsubReady = onBackendReady((backendId) => {
         // A reconnect retries an unchanged outcome, and corrects a stale list.
         dropSent((keyBackend) => keyBackend === backendId);
@@ -137,6 +160,7 @@ export function initSdkSessionVisits(store: VisitStoreApi): () => void {
         unsubStore();
         unsubFocus();
         unsubOverlays();
+        unsubSdk();
         unsubReady();
         if (sweepActive === sweep) sweepActive = null;
     };

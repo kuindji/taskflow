@@ -17,6 +17,22 @@ const lastInteractionAt = new Map<string, number>();
 const INTERACTION_SUPPRESSION_MS = 500;
 /** The machine each session reported its activity from, so a detach can find its timers. */
 const sessionBackends = new Map<string, string>();
+/**
+ * Sessions an SDK status event named, tab or not, so a machine's pending list can drop a
+ * status it no longer reports (a secondary machine's master session has no tab here).
+ */
+const sdkStatusSessions = new Set<string>();
+
+function noteSdkStatusSession(sessionId: string): void {
+    sdkStatusSessions.add(sessionId);
+}
+
+/** SDK sessions a status event reported from `backendId`. */
+function sdkStatusSessionsOf(backendId: string): string[] {
+    return [...sdkStatusSessions].filter(
+        (sessionId) => sessionBackends.get(sessionId) === backendId,
+    );
+}
 
 function noteSessionBackend(sessionId: string, backendId: string): void {
     sessionBackends.set(sessionId, backendId);
@@ -61,6 +77,7 @@ function forgetSession(sessionId: string): void {
     clearActivityTimer(sessionId);
     clearInteraction(sessionId);
     sessionBackends.delete(sessionId);
+    sdkStatusSessions.delete(sessionId);
 }
 
 function settleInactiveSession(sessionId: string, getState: SessionStateGetter): void {
@@ -91,6 +108,8 @@ registerBackendReset("session-activity", (backendId) => {
 
 export {
     noteSessionBackend,
+    noteSdkStatusSession,
+    sdkStatusSessionsOf,
     sessionBackendOf,
     sessionsOwnedBy,
     forgetSession,
