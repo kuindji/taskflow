@@ -288,6 +288,21 @@ describe("SdkMarkdown media", () => {
         expect(viewer[0]?.items.map((i) => i.path)).toEqual(["/tmp/a.png"]);
     });
 
+    test("a scheme-relative media link opens the viewer as https; other // links stay inert", async () => {
+        const { container, viewer } = await mount(
+            "[Screenshot](//example.test/shot.png) [page](//example.test/page)",
+        );
+        expect(Array.from(container.querySelectorAll("a")).map((a) => a.textContent)).toEqual([
+            "Screenshot",
+        ]);
+        click(link(container, "Screenshot"));
+        expect(viewer).toHaveLength(1);
+        expect(viewer[0]?.items[viewer[0].index]?.source).toEqual({
+            kind: "direct",
+            uri: "https://example.test/shot.png",
+        });
+    });
+
     test("unsafe links stay inert", async () => {
         const { container } = await mount(
             "[bad](javascript:alert(1)) [proto](//evil.example/x) [ext](https://example.com)",

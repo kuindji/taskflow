@@ -211,6 +211,34 @@ describe("MediaLightbox", () => {
         expect(link?.getAttribute("target")).toBe("_blank");
         expect(link?.getAttribute("rel")).toBe("noopener noreferrer");
     });
+    test("a video whose URL fails mints once more, resumes its position, then gives up", async () => {
+        const { mints } = await openLightbox([fileItem("/tmp/clip.mp4")], 0);
+        const video = () => dialog()?.querySelector("video") ?? null;
+        expect(video()?.getAttribute("src")).toBe("http://127.0.0.1:4000/api/media/t1/a.png");
+        const first = video();
+        if (!first) throw new Error("no video");
+        first.currentTime = 42;
+        await act(async () => {
+            first.dispatchEvent(new Event("error"));
+        });
+        expect(mints).toHaveLength(2);
+        expect(video()?.getAttribute("src")).toBe("http://127.0.0.1:4000/api/media/t2/a.png");
+        const second = video();
+        if (!second) throw new Error("no video");
+        second.currentTime = 0;
+        await act(async () => {
+            second.dispatchEvent(new Event("loadedmetadata"));
+        });
+        expect(second.currentTime).toBe(42);
+
+        await act(async () => {
+            second.dispatchEvent(new Event("error"));
+        });
+        expect(mints).toHaveLength(2);
+        expect(video()).toBeNull();
+        expect(dialog()?.querySelector("[role=alert]")).not.toBeNull();
+    });
+
     test("a reattach while open mints the current item again from the new cache", async () => {
         const { mints, show } = await openLightbox(THREE, 0);
         expect(dialog()?.querySelector("img")?.getAttribute("src")).toBe(

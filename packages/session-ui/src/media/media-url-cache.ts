@@ -310,8 +310,11 @@ export function createMediaUrlCache(opts: MediaUrlCacheOptions): MediaUrlCache {
                 const reason = classifyError(error);
                 if (reason === "offline") {
                     entry.retryOnReconnect = true;
-                    // Keep the shown URL: only an answer from the backend replaces it.
-                    if (entry.state.status !== "ready") entry.state = unavailable("offline");
+                    // Keep the shown URL (only an answer from the backend replaces it), unless it
+                    // already failed to load: then the placeholder shows until a reconnect.
+                    if (entry.state.status !== "ready" || entry.state.url === entry.loadErrorUrl) {
+                        entry.state = unavailable("offline");
+                    }
                 } else {
                     entry.state = unavailable(reason);
                     entry.refreshAt = null;

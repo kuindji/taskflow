@@ -358,6 +358,26 @@ describe("createMediaUrlCache", () => {
         expect(t.calls).toHaveLength(1);
     });
 
+    test("a load error whose re-mint fails offline drops the broken URL, then reconnect mints", async () => {
+        const t = setup();
+        const r = fileResource("/a.png");
+        t.cache.retain(SESSION, r);
+        await t.flush();
+        await t.answer();
+        t.cache.reportLoadError(SESSION, r, readyUrl(t.cache.get(SESSION, r)));
+        await t.flush();
+        await t.fail("Connection lost");
+        expect(t.cache.get(SESSION, r)).toEqual({
+            status: "unavailable",
+            url: null,
+            reason: "offline",
+        });
+        await t.reconnect();
+        expect(t.calls).toHaveLength(1);
+        await t.answer();
+        expect(t.cache.get(SESSION, r)).toMatchObject({ status: "ready" });
+    });
+
     test("reportLoadError re-mints once; a second error within 10 s → unavailable", async () => {
         const t = setup();
         const r = fileResource("/a.png");

@@ -294,6 +294,7 @@ export const SdkComposer = memo(function SdkComposer({
                 <ComposerAttachmentStrip
                     drafts={drafts}
                     errors={attachments.errors}
+                    locked={sending}
                     onOpen={openDraft}
                     onRemove={attachments.remove}
                     onRetry={attachments.retry}

@@ -655,6 +655,29 @@ describe("SdkComposer image attachments", () => {
         expect(env.fake.discards).toEqual([]);
     });
 
+    test("drafts can't be removed while their send is pending", async () => {
+        const ack = deferred();
+        const env = await setup1({ onSendPrompt: () => ack.promise });
+        await paste(textarea(env.container), [png("a.png")]);
+        await resolveUpload(env, 0);
+        await pressEnter(textarea(env.container));
+        expect(env.sent).toEqual([{ text: "", attachments: ["pending-1"] }]);
+        const remove = () =>
+            env.container.querySelector<HTMLButtonElement>("button[aria-label='Remove a.png']");
+        expect(remove()?.disabled).toBe(true);
+        act(() => remove()?.click());
+        expect(env.fake.discards).toEqual([]);
+        expect(thumbnails(env.container)).toEqual(["a.png"]);
+        await act(async () => {
+            ack.reject(new Error("offline"));
+            await Bun.sleep(0);
+        });
+        expect(remove()?.disabled).toBe(false);
+        act(() => remove()?.click());
+        expect(env.fake.discards).toEqual([{ sessionId: "s1", attachmentIds: ["pending-1"] }]);
+        expect(thumbnails(env.container)).toEqual([]);
+    });
+
     test("a validation error raised while a send is pending outlives its success", async () => {
         const ack = deferred();
         const env = await setup1({ value: "hello", onSendPrompt: () => ack.promise });

@@ -5,6 +5,8 @@ interface ComposerAttachmentStripProps {
     drafts: AttachmentDraft[];
     /** Validation errors from the last add, shown under the strip. */
     errors: string[];
+    /** A send is in flight: remove and retry are disabled; previews still open. */
+    locked: boolean;
     onOpen: (index: number) => void;
     onRemove: (localId: string) => void;
     onRetry: (localId: string) => void;
@@ -33,6 +35,7 @@ const RETRY_PATH = "M3 12a9 9 0 1 0 3-6.7L3 8M3 3v5h5";
 export function ComposerAttachmentStrip({
     drafts,
     errors,
+    locked,
     onOpen,
     onRemove,
     onRetry,
@@ -71,16 +74,18 @@ export function ComposerAttachmentStrip({
                                     type="button"
                                     aria-label={`Retry upload for ${draft.name}`}
                                     title={draft.error ?? "Upload failed"}
+                                    disabled={locked}
                                     onClick={() => onRetry(draft.localId)}
-                                    className="bg-destructive text-destructive-foreground focus-visible:ring-ring absolute bottom-1 left-1 inline-flex size-5 items-center justify-center rounded-full focus-visible:ring-2 focus-visible:outline-none">
+                                    className="bg-destructive text-destructive-foreground focus-visible:ring-ring absolute bottom-1 left-1 inline-flex size-5 items-center justify-center rounded-full focus-visible:ring-2 focus-visible:outline-none disabled:opacity-50">
                                     <Icon path={RETRY_PATH} className="size-3" />
                                 </button>
                             ) : null}
                             <button
                                 type="button"
                                 aria-label={`Remove ${draft.name}`}
+                                disabled={locked}
                                 onClick={() => onRemove(draft.localId)}
-                                className="bg-background/85 text-foreground hover:bg-background focus-visible:ring-ring absolute top-1 right-1 inline-flex size-5 items-center justify-center rounded-full focus-visible:ring-2 focus-visible:outline-none">
+                                className="bg-background/85 text-foreground hover:bg-background focus-visible:ring-ring absolute top-1 right-1 inline-flex size-5 items-center justify-center rounded-full focus-visible:ring-2 focus-visible:outline-none disabled:opacity-50">
                                 <Icon path={X_PATH} className="size-3" />
                             </button>
                         </li>

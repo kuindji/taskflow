@@ -1,5 +1,14 @@
 // Ported from t3code (MIT): apps/web/src/components/chat/ExpandedImageDialog.tsx at 9fee7d719e (wrap-around prev/next, arrow keys that pan a zoomed image first, a press that starts and ends on the empty area closes, focus returns to the opener, the "(i/n)" header, the unavailable state with "Open original").
-import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import {
+    useCallback,
+    useEffect,
+    useRef,
+    useState,
+    type KeyboardEvent,
+    type ReactNode,
+    type SyntheticEvent,
+} from "react";
+import type { SdkMediaResource } from "@taskflow/shared";
 import { flushSync } from "react-dom";
 import { Dialog } from "radix-ui";
 import { cn } from "../utils/cn";
@@ -75,6 +84,10 @@ export function MediaLightbox({
     const [loadError, setLoadError] = useState<{ showing: number; url: string } | null>(null);
     const mintedKeyRef = useRef<MintKey | null>(null);
     const currentKeyRef = useRef<MintKey | null>(null);
+    /** The showing whose URL already failed once and was minted again. */
+    const retriedKeyRef = useRef<MintKey | null>(null);
+    /** Where a failed video or audio was, restored once its fresh URL loads. */
+    const resumeAtRef = useRef(0);
     const zoomableImageRef = useRef<ZoomableImageHandle>(null);
     const closeButtonRef = useRef<HTMLButtonElement>(null);
     // Only a press that starts and ends on the empty area closes; a drag across it does not.
@@ -88,20 +101,24 @@ export function MediaLightbox({
     const item = items[index];
     const resource = item?.source.kind === "resource" ? item.source.resource : null;
 
+    const mint = useCallback((key: MintKey, mediaResource: SdkMediaResource) => {
+        const settle = (url: ShownUrl) => {
+            if (sameMint(currentKeyRef.current, key)) setMinted({ key, url });
+        };
+        key.cache.mintFresh(key.sessionId, mediaResource).then(
+            ({ url }) => settle({ status: "ready", url }),
+            () => settle({ status: "unavailable" }),
+        );
+    }, []);
+
     const mintKey = cache ? { cache, sessionId, showing: nav.showing } : null;
     useEffect(() => {
         const key = cache ? { cache, sessionId, showing: nav.showing } : null;
         currentKeyRef.current = key;
         if (!resource || !key || sameMint(mintedKeyRef.current, key)) return;
         mintedKeyRef.current = key;
-        const settle = (url: ShownUrl) => {
-            if (sameMint(currentKeyRef.current, key)) setMinted({ key, url });
-        };
-        key.cache.mintFresh(sessionId, resource).then(
-            ({ url }) => settle({ status: "ready", url }),
-            () => settle({ status: "unavailable" }),
-        );
-    }, [cache, sessionId, resource, nav.showing]);
+        mint(key, resource);
+    }, [cache, sessionId, resource, nav.showing, mint]);
 
     // The host unmounts the dialog outright; focus goes back to what opened it.
     const close = () => {
@@ -141,8 +158,30 @@ export function MediaLightbox({
         readyUrl !== null && loadError?.showing === nav.showing && loadError.url === readyUrl
             ? null
             : readyUrl;
-    const onError = () => {
-        if (readyUrl !== null) setLoadError({ showing: nav.showing, url: readyUrl });
+    // A minted URL can expire while the viewer stays open (a paused video's next Range request):
+    // the first failure in a showing mints once more; a second one shows unavailable.
+    const onError = (event?: SyntheticEvent<HTMLElement>) => {
+        if (readyUrl === null) return;
+        const key = currentKeyRef.current;
+        if (
+            resource &&
+            key &&
+            minted &&
+            sameMint(minted.key, key) &&
+            !sameMint(retriedKeyRef.current, key)
+        ) {
+            retriedKeyRef.current = key;
+            const target = event?.currentTarget;
+            resumeAtRef.current = target instanceof HTMLMediaElement ? target.currentTime : 0;
+            mint(key, resource);
+            return;
+        }
+        setLoadError({ showing: nav.showing, url: readyUrl });
+    };
+    const onLoadedMetadata = (event: SyntheticEvent<HTMLMediaElement>) => {
+        if (resumeAtRef.current <= 0) return;
+        event.currentTarget.currentTime = resumeAtRef.current;
+        resumeAtRef.current = 0;
     };
     const originalUrl =
         item.source.kind === "direct" && /^https?:/i.test(item.source.uri) ? item.source.uri : null;
@@ -183,6 +222,7 @@ export function MediaLightbox({
                 playsInline
                 aria-label={item.name}
                 onError={onError}
+                onLoadedMetadata={onLoadedMetadata}
                 className="border-border/70 max-h-[min(86vh,calc(100vh-160px))] max-w-[92vw] rounded-lg border bg-black shadow-2xl sm:max-w-[calc(92vw-96px)]"
             />
         );
@@ -194,6 +234,7 @@ export function MediaLightbox({
                 controls
                 aria-label={item.name}
                 onError={onError}
+                onLoadedMetadata={onLoadedMetadata}
                 className="w-[min(92vw,32rem)]"
             />
         );

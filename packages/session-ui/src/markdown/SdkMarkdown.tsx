@@ -53,7 +53,11 @@ function sdkMarkdownLinkUrlTransform(rawUrl: string): string {
     if (url.startsWith("#")) return url;
     // Raw, so the link renderer classifies it once (percent escapes decoded after the split).
     if (FILE_URL.test(url)) return url;
-    if (url.startsWith("//")) return "";
+    // A scheme-relative link is followed only to media, as the https URL images get.
+    if (url.startsWith("//")) {
+        const source = classifyMarkdownMediaSource(url);
+        return source.kind === "direct" && isMediaLinkTarget(source.uri) ? source.uri : "";
+    }
     if (SAFE_EXTERNAL_SCHEME.test(url)) return url;
     if (UNSAFE_SCHEME.test(url)) return "";
     if (WINDOWS_DRIVE_PATH.test(url)) return url;
