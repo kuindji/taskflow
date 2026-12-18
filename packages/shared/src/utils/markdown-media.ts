@@ -1,7 +1,7 @@
 // Ported from t3code (MIT): packages/shared/src/markdownLinks.ts:342-474, fileLinks.ts
 // (`parseFileUrlHref`) and path.ts at 9fee7d719e. Relative paths stay relative: the backend
 // resolves them against the session cwd, so clients need no workspace root.
-import { mediaKindFromPath, mediaKindFromUrl } from "./media-kind";
+import { decodeUriPath, mediaKindFromPath, mediaKindFromUrl } from "./media-kind";
 
 export type MarkdownMediaSource =
     | { kind: "direct"; uri: string }
@@ -13,14 +13,6 @@ const DIRECT_SOURCE_PATTERN = /^(?:https?:|data:|blob:|\/\/)/i;
 const URI_SCHEME_PATTERN = /^[A-Za-z][A-Za-z0-9+.-]*:/;
 const SLASH_PREFIXED_WINDOWS_DRIVE_PATTERN = /^\/[A-Za-z]:[\\/]/;
 const BLOCKED: MarkdownMediaSource = { kind: "blocked" };
-
-function safeDecodeURIComponent(value: string): string {
-    try {
-        return decodeURIComponent(value);
-    } catch {
-        return value;
-    }
-}
 
 // Markdown whitespace is ASCII, so a path may end in U+00A0.
 function trimAscii(value: string): string {
@@ -61,17 +53,6 @@ function isNetworkPath(value: string): boolean {
     return /^[\\/]{2}/.test(value);
 }
 
-// URL parsing keeps a literal `%` (`100%/`), which would stop the escapes beside it decoding.
-function quoteStrayPercents(path: string): string {
-    const quoted = path.replace(/%(?![0-9A-Fa-f]{2})/g, "%25");
-    try {
-        decodeURIComponent(quoted);
-        return quoted;
-    } catch {
-        return path;
-    }
-}
-
 /** A `file:` URL's still-encoded path and hash, or null when it does not parse or names a host. */
 function parseFileUrl(href: string): { path: string; hash: string } | null {
     try {
@@ -80,7 +61,7 @@ function parseFileUrl(href: string): { path: string; hash: string } | null {
         const host = parsed.hostname.toLowerCase();
         if (host !== "" && host !== "localhost") return null;
         if (parsed.pathname.length === 0) return null;
-        return { path: quoteStrayPercents(parsed.pathname), hash: parsed.hash };
+        return { path: parsed.pathname, hash: parsed.hash };
     } catch {
         return null;
     }
@@ -99,24 +80,26 @@ function fileSource(path: string, fragment: string): MarkdownMediaSource {
 export function classifyMarkdownMediaSource(src: string): MarkdownMediaSource {
     const source = normalizeDestination(src);
     if (source.length === 0 || source.startsWith("#") || source.startsWith("?")) return BLOCKED;
-    if (DIRECT_SOURCE_PATTERN.test(source)) return { kind: "direct", uri: source };
+    if (DIRECT_SOURCE_PATTERN.test(source)) {
+        // A scheme-relative URL would resolve against a `file:` page (the packaged desktop app) as a
+        // UNC path, so it always means https.
+        return { kind: "direct", uri: source.startsWith("//") ? `https:${source}` : source };
+    }
 
     if (/^file:/i.test(source)) {
         const target = parseFileUrl(source);
         if (target === null) return BLOCKED;
-        return fileSource(
-            stripSlashPrefixedWindowsDrive(safeDecodeURIComponent(target.path)),
-            target.hash,
-        );
+        return fileSource(stripSlashPrefixedWindowsDrive(decodeUriPath(target.path)), target.hash);
     }
 
     const { path: rawPath, hash } = splitSearchAndHash(source);
-    const path = stripSlashPrefixedWindowsDrive(safeDecodeURIComponent(rawPath));
+    const path = stripSlashPrefixedWindowsDrive(decodeUriPath(rawPath));
     if (path.length === 0) return BLOCKED;
     if (path.startsWith("/") || isWindowsDrivePath(path)) {
         return fileSource(path, hash);
     }
-    if (URI_SCHEME_PATTERN.test(path) || path.startsWith("~/") || path.startsWith("~\\")) {
+    // The scheme check reads the authored spelling: `img%3Av2.png` names the file `img:v2.png`.
+    if (URI_SCHEME_PATTERN.test(rawPath) || path.startsWith("~/") || path.startsWith("~\\")) {
         return BLOCKED;
     }
     return fileSource(path, hash);

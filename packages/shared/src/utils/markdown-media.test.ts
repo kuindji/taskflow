@@ -26,6 +26,23 @@ describe("classifyMarkdownMediaSource", () => {
         });
     });
 
+    test("a literal % does not stop the escapes beside it decoding", () => {
+        expect(classifyMarkdownMediaSource("</tmp/100% done/shot%231%3F.png#view>")).toEqual({
+            kind: "file",
+            path: "/tmp/100% done/shot#1?.png",
+            fragment: "#view",
+        });
+        expect(classifyMarkdownMediaSource("file:///tmp/100%25/%C3%A9.png").kind).toBe("file");
+    });
+
+    test("an escaped colon names a relative file, not a scheme", () => {
+        expect(classifyMarkdownMediaSource("img%3Av2.png")).toEqual({
+            kind: "file",
+            path: "img:v2.png",
+            fragment: "",
+        });
+    });
+
     test("file URLs are decoded", () => {
         expect(classifyMarkdownMediaSource("file:///tmp/%C3%A9.png")).toEqual({
             kind: "file",
@@ -71,7 +88,10 @@ describe("classifyMarkdownMediaSource", () => {
             kind: "direct",
             uri: "https://x.test/a.png",
         });
-        expect(classifyMarkdownMediaSource("//cdn.test/a.png").kind).toBe("direct");
+        expect(classifyMarkdownMediaSource("//cdn.test/a.png")).toEqual({
+            kind: "direct",
+            uri: "https://cdn.test/a.png",
+        });
         expect(classifyMarkdownMediaSource("data:image/png;base64,AA").kind).toBe("direct");
         expect(classifyMarkdownMediaSource("blob:https://x/1").kind).toBe("direct");
     });
@@ -101,6 +121,7 @@ describe("isMediaLinkTarget", () => {
     });
 
     test("other links", () => {
+        expect(isMediaLinkTarget("data:text/plain,notes.png")).toBe(false);
         expect(isMediaLinkTarget("/tmp/a.txt")).toBe(false);
         expect(isMediaLinkTarget("https://x.test/page")).toBe(false);
         expect(isMediaLinkTarget("~/a.png")).toBe(false);

@@ -47,11 +47,12 @@ const AUDIO_MIME_TYPE_BY_EXTENSION = new Map([
     [".m4a", "audio/mp4"],
     [".opus", "audio/ogg"],
     [".aiff", "audio/aiff"],
+    [".webm-audio", "audio/webm"],
     [".weba", "audio/webm"],
 ]);
 
 function mimeTypeFromExtension(extension: string): string | null {
-    if (!/^\.[a-z0-9]+$/i.test(extension)) return null;
+    if (!/^\.[a-z0-9-]+$/i.test(extension)) return null;
     const lower = extension.toLowerCase();
     return (
         IMAGE_MIME_TYPE_BY_EXTENSION.get(lower) ??
@@ -81,8 +82,10 @@ export function mediaMimeType(url: string): string | null {
     const trimmed = url.trim();
     const source =
         trimmed.startsWith("<") && trimmed.endsWith(">") ? trimmed.slice(1, -1) : trimmed;
-    const dataMimeType = /^data:((?:image|video|audio)\/[\w.+-]+)[;,]/i.exec(source)?.[1];
-    if (dataMimeType) return dataMimeType.toLowerCase();
+    if (/^data:/i.test(source)) {
+        const dataMimeType = /^data:((?:image|video|audio)\/[\w.+-]+)[;,]/i.exec(source)?.[1];
+        return dataMimeType ? dataMimeType.toLowerCase() : null;
+    }
 
     let sourcePath = source.split(/[?#]/, 1)[0] ?? "";
     if (/^(?:https?:|file:|\/\/)/i.test(source)) {
@@ -92,12 +95,20 @@ export function mediaMimeType(url: string): string | null {
             return null;
         }
     }
+    return mimeTypeFromBasename(decodeUriPath(sourcePath).split(/[\\/]/).at(-1) ?? "");
+}
+
+/**
+ * Percent-decodes an authored URI path. A literal `%` that starts no escape (`100%/`) stays as
+ * written without stopping the escapes beside it decoding; a path that still can't decode keeps
+ * its spelling.
+ */
+export function decodeUriPath(value: string): string {
     try {
-        sourcePath = decodeURIComponent(sourcePath);
+        return decodeURIComponent(value.replace(/%(?![0-9A-Fa-f]{2})/g, "%25"));
     } catch {
-        // A stray `%` keeps the spelling as written.
+        return value;
     }
-    return mimeTypeFromBasename(sourcePath.split(/[\\/]/).at(-1) ?? "");
 }
 
 /**

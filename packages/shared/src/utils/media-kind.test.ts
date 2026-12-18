@@ -62,6 +62,9 @@ describe("media kind", () => {
 
     test("authored URLs are decoded", () => {
         expect(mediaMimeType("/tmp/report%2Epng")).toBe("image/png");
+        expect(mediaMimeType("https://x.test/100%/shot%2Epng")).toBe("image/png");
+        expect(mediaMimeType("data:text/plain,notes.png")).toBeNull();
+        expect(mediaKindFromPath("/tmp/recording.webm-audio")).toBe("audio");
     });
 
     test("sendable image types", () => {
