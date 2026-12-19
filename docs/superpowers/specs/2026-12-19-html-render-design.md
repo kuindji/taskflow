@@ -62,7 +62,7 @@ The 3D previews the owner has seen are web pages with a WebGL viewer (three.js o
 
 1. Approach A: port t3code.
 2. It covers screenshots-adjacent "show me" content: 3D previews and quick HTML components, interactive on desktop and phone.
-3. **Neon implements** every section's code; Sol (`gpt-6.2-sol`) reviews. **Device steps stay with Opus:** on-device iPhone/iPad checks (agent-device), device builds and the TestFlight upload run in short Opus sessions, so phone sections end with an Opus step.
+3. **Neon implements** every section's code; Sol (`gpt-6.2-sol`) reviews. **Device steps stay with Opus:** on-device iPhone/iPad checks (agent-device), device builds and the TestFlight upload run in short Opus sessions (a Claude session, or Opus through AGY), so phone sections end with an Opus step.
 4. **The headless Chrome download is accepted:** about 100 MB, once per machine that runs a backend (remote ones included), the first time an agent previews a page.
 
 ## Design
