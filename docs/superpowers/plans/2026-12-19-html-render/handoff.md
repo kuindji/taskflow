@@ -13,7 +13,7 @@ Index: `../2026-12-19-html-render.md`. Spec: `docs/superpowers/specs/2026-12-19-
 | # | Step | Status | Commits |
 |---|---|---|---|
 | – | Brainstorm, spec | done, owner-approved 2026-12-19 | c15ba37b, 123b2f32 |
-| – | Plan | written 2026-12-19 | (this commit) |
+| – | Plan | written 2026-12-19 | 56103545, bc8ed101 |
 | – | Plan review | – | – |
 | 1 | Shared contracts and page assets | – | – |
 | 2 | Backend render store, publish, serving | – | – |
