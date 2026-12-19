@@ -1,0 +1,99 @@
+# Section 6: Phone and iPad: WebView, feed rows, full screen
+
+**Implementer:** Neon for Tasks 6.1–6.3 (code and unit tests). **Opus** for Task 6.4 (simulator and device checks; owner decision 2026-12-19). **Review:** Sol (Mode A) after Task 6.3, before 6.4.
+
+t3code sources: `apps/mobile/src/features/threads/HtmlRenderWebView.tsx` (306 lines: `HtmlRenderWebView`, `ThreadHtmlRender`, `htmlRenderRowHeight`, `OVERFLOW_SCRIPT`), `apps/mobile/src/lib/htmlRenderTheme.ts` (56 lines), the full-screen body in `apps/mobile/src/features/files/AttachmentDocumentBody.tsx:98-100`, `apps/mobile/src/lib/webViewDecelerationRate.ts`. **Not ported:** the Android WebView patch, `FilePreviewModal` routing (Taskflow opens images from a page in its own viewer instead), mobile-nitro.
+
+## Files
+
+- Modify `packages/mobile/package.json`: add `react-native-webview` at the version `bunx expo install react-native-webview` picks for this Expo SDK. It's a native module, so it needs prebuild and a new app build (no Expo config plugin is needed for iOS).
+- Create `packages/mobile/src/session/html-render/`:
+  - `HtmlRenderView.tsx`: the WebView, inline or full screen.
+  - `HtmlRenderRow.tsx`: a feed row with a title, an expand button and an inline view.
+  - `HtmlRenderScreen.tsx`: full screen in a React Native `Modal` (`presentationStyle="fullScreen"`), with a close button.
+  - `web-view-scroll.ts`: the pure gesture rules.
+  - tests.
+- Create `packages/mobile/src/lib/html-render-theme.ts`: `mobileHtmlRenderTheme`.
+- Modify `packages/mobile/src/lib/feed-rows.ts`: `FeedRow` gains `{ kind: "html-render"; id: string; itemId: string; render: SdkHtmlRender }`. `buildFeedRows` emits one per completed render in a work group, right after that group's `work` row, in item order, with `id = "html-render:" + itemId`. Add a `sameHtmlRenderRow` comparator.
+- Modify `packages/mobile/src/session/ChatFeed.tsx` `renderRow`: the new row.
+- Modify the media capability plumbing (`lib/connection-controller.ts` `setMedia` ~:281-353, `session/media/MediaProvider.tsx`): carry `htmlRenderSupported` from `SystemInfo.media.htmlRender`. Without it no render rows are emitted.
+
+## Interfaces
+
+**Consumes:** Section 1's `SdkHtmlRender`, `htmlRenderFrameHeight`, `htmlRenderThemeFragment`, `htmlRenderThemeMessage`, `HTML_RENDER_NATIVE_OPEN_IMAGE_SCRIPT`, `readHtmlRenderImageRequest`; the session-ui core media hooks the phone already uses (`useMediaUrl`); the phone's viewer and its web-link rule (`lib/web-link.ts` `webLinkUrl`).
+
+**Produces:**
+
+```ts
+// lib/html-render-theme.ts
+export function mobileHtmlRenderTheme(theme: MobileTheme, appearance: "dark" | "light"): HtmlRenderTheme;
+// Maps MobileTheme fields to Taskflow CSS variable names, then htmlRenderThemeFromCssVariables
+// with HTML_RENDER_DEFAULT_FONTS (WebViews can't load the app's bundled fonts).
+// Appearance: the machine theme record's own light/dark if ThemeProvider exposes it; otherwise
+// "dark" when the background's relative luminance < 0.5.
+
+// session/html-render/web-view-scroll.ts
+export interface PageOverflow { x: boolean; y: boolean }
+export function webViewScrollProps(nested: boolean, overflow: PageOverflow): {
+    scrollEnabled: boolean;      // !nested || overflow.x || overflow.y
+    nestedScrollEnabled: boolean; // nested && overflow.y
+    bounces: boolean;             // !nested
+    showsVerticalScrollIndicator: boolean;   // !nested
+    showsHorizontalScrollIndicator: boolean; // !nested
+};
+
+// session/html-render/HtmlRenderView.tsx
+export function HtmlRenderView(props: { render: SdkHtmlRender; nested: boolean; width: number }): ReactElement;
+```
+
+Behaviour (t3code's `HtmlRenderWebView`, with these specifics):
+- **Source:** `{ uri: url + htmlRenderThemeFragment(theme) }`. The first ready URL is kept for the view's life.
+- **Inline height:** `htmlRenderFrameHeight(render, width)` (no live height on the phone, as in t3code). The row is a 32 pt header, then the frame, then an 8 pt margin.
+- **Injected scripts:** t3code's `OVERFLOW_SCRIPT` posts `{type:"taskflow-html-render-overflow", x, y}`; the view feeds it to `webViewScrollProps`. `HTML_RENDER_NATIVE_OPEN_IMAGE_SCRIPT` posts open-image requests; those open the phone's media viewer for `data:image/*` sources (images only).
+- **Navigation:** `onShouldStartLoadWithRequest` allows subframes, and allows a top-frame load only for the same URL ignoring the fragment. `onOpenWindow` opens `webLinkUrl(url)` in the browser and ignores anything else. Set `allowsInlineMediaPlayback`. `originWhitelist` stays the library default.
+- **Theme:** live changes go in through `injectJavaScript("window.postMessage(" + JSON.stringify(htmlRenderThemeMessage(theme)) + ", '*'); true;")`, and again on `onLoadEnd` if the theme changed while loading.
+- **States:** a spinner until `onLoadEnd`. `onError` / `onHttpError`: re-mint once and retry, then "Page unavailable" with a tap to reload. A web content process termination remounts once, then shows the error.
+- **Full screen:** `nested={false}`, 16 pt side gutter, the theme's background, bounces on.
+
+## Tasks
+
+### Task 6.1: Theme mapping and gesture rules
+
+- [ ] **Step 1: Write failing tests:**
+  - `html-render-theme.test.ts`: a `MobileTheme` with `background "#0b0b0b"` → `appearance` passed through, `variables["--background"] === "#0b0b0b"`, and every variable named in `HTML_RENDER_THEME_GUIDE` present.
+  - `web-view-scroll.test.ts` (**Review Focus 1**): nested with no overflow → `scrollEnabled false`, so horizontal and two-finger drags reach the page's own handlers and vertical drags scroll the feed; nested with `y` overflow → `scrollEnabled true, nestedScrollEnabled true`; nested with only `x` overflow → `scrollEnabled true, nestedScrollEnabled false`; not nested → `scrollEnabled true, bounces true`.
+- [ ] **Step 2: Run** `bun test packages/mobile/src/lib/html-render-theme.test.ts packages/mobile/src/session/html-render/web-view-scroll.test.ts` → fails.
+- [ ] **Step 3: Implement** both modules.
+- [ ] **Step 4: Run** → passes.
+- [ ] **Step 5: Commit** `feat(mobile): html render theme mapping and WebView gesture rules`.
+
+### Task 6.2: Feed rows
+
+- [ ] **Step 1: Write failing tests** in `lib/feed-rows.test.ts`: a work group with a completed render → rows `[work, html-render]` with id `html-render:<itemId>`; a running render → no html-render row; two renders → two rows in item order; `htmlRenderSupported` false → no rows; the row ids are stable across a rebuild with a new streaming chunk.
+- [ ] **Step 2: Run** → fails.
+- [ ] **Step 3: Implement** the row kind, `buildFeedRows` change, comparator and capability plumbing.
+- [ ] **Step 4: Run** → passes.
+- [ ] **Step 5: Commit** `feat(mobile): html render rows after their work group`.
+
+### Task 6.3: WebView, row and full screen
+
+- [ ] **Step 1:** `bunx expo install react-native-webview` in `packages/mobile`. Then `bun install` at the repo root (worktree quirk: the temporary `.worktrees/@kuindji` symlink, per chat-media `handoff.md`).
+- [ ] **Step 2: Write failing tests** (component tests with the WebView mocked, as the repo mocks other native modules): `HtmlRenderRow` shows the title and an expand button; expand opens `HtmlRenderScreen`; the WebView `source.uri` contains `#theme=`; a re-mint keeps the first URI; `onShouldStartLoadWithRequest` returns false for `https://evil.test` as a top-frame load and true for the same URL with another fragment.
+- [ ] **Step 3: Run** → fails.
+- [ ] **Step 4: Implement** `HtmlRenderView.tsx`, `HtmlRenderRow.tsx`, `HtmlRenderScreen.tsx` and the `ChatFeed` change.
+- [ ] **Step 5: Run** the tests → pass; `bun run typecheck` → passes; `APP_VARIANT=development bunx expo prebuild --platform ios --no-install` and `pod install` succeed.
+- [ ] **Step 6: Commit** `feat(mobile): live html renders in the chat with full screen`.
+- [ ] **Step 7:** Run the Sol review, triage, fix. Then hand off to Opus for Task 6.4 (see `chain.md`).
+
+### Task 6.4: Simulator and device checks (Opus)
+
+Use the dev backend sandbox with a fixed test session that holds three renders: a three.js scene that rotates on drag, a tall page that overflows vertically, and a chart using `--chart-1`. Follow the user's device rules (agent-device, `AGENT_DEVICE_IOS_TEAM_ID`, open by bundle id, shut the simulator down after). Install the **dev** variant (`com.bearingkind.taskflow.dev`, next to TestFlight) on the simulator first, then the iPhone 15 Pro and the iPad Pro.
+
+- [ ] **Step 1:** On the iPhone simulator: horizontal drag rotates the scene; a vertical drag on it scrolls the chat; the tall page scrolls inside itself; expand → full screen → close.
+- [ ] **Step 2:** Switch the machine theme on the desktop → the open page recolours without reloading.
+- [ ] **Step 3:** Repeat Steps 1–2 on the iPhone 15 Pro and the iPad Pro (iPad in landscape and in a narrow Split View if agent-device can set it; otherwise leave that to the owner).
+- [ ] **Step 4:** Screenshots to `reviews/s6/`, results in `handoff.md`. A failure → back to Neon with a failing test.
+
+## Done when
+
+Tests pass, typecheck and lint pass, prebuild succeeds, and Task 6.4's checks are recorded.
