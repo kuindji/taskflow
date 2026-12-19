@@ -14,6 +14,20 @@ t3code sources (relative to a clone at `6e8a3394`): `packages/shared/src/htmlRen
   - `packages/session-ui/src/types.ts`: `SdkSessionMedia` gains `htmlRenderSupported: boolean`.
   - `packages/session-ui/src/media/media-context.ts` (`SessionMedia`) and both providers (`session-ui/src/media/MediaContext.tsx` `SdkMediaProvider`, memo deps ~:97-113; `packages/mobile/src/session/media/MediaProvider.tsx`) expose it.
   - Producers set it from `SystemInfo.media?.htmlRender === true` and add it to their field-by-field equality checks: desktop `packages/ui/src/stores/backend-store.ts` `publishBackendMedia` (~:283-302), mobile `packages/mobile/src/lib/connection-controller.ts` `setMedia` (~:281-294, built ~:353-357).
+- **URL recovery (owned here so Sections 5 and 6 edit no common files):**
+  - `packages/session-ui/src/media/media-url-cache.ts`: `MintedMediaUrl` gains `expiresAt: number`, filled by `mintedFrom` from the ready state. Update the assertions and fakes that build a `MintedMediaUrl` without it: `media-url-cache.test.ts` (~:459, 474, 476 `toEqual({ url, revision })`), `packages/mobile/src/session/media/MediaViewerSession.test.ts` (~:61-66, 438-443) and `packages/mobile/src/native/media-file-cache.test.ts` (~:51-57).
+  - Create `packages/session-ui/src/html-render/recover-url.ts`, exported from session-ui core:
+
+    ```ts
+    export interface FrozenHtmlRenderUrl { url: string; expiresAt: number; attempt: number }
+    export function recoverHtmlRenderUrl(cache: MediaUrlCache, sessionId: string, resource: SdkMediaResource,
+        current: FrozenHtmlRenderUrl | null): Promise<FrozenHtmlRenderUrl>;
+    // next = await cache.mintFresh(sessionId, resource).
+    // current === null (the first mint failed) → { url: next.url, expiresAt: next.expiresAt, attempt: 0 }.
+    // next.url !== current.url → { url: next.url, expiresAt: next.expiresAt, attempt: current.attempt }.
+    // else (a same-bucket re-mint) → { ...current, expiresAt: next.expiresAt, attempt: current.attempt + 1 }.
+    // A rejection propagates (the caller shows "Page unavailable").
+    ```
 - Create `packages/shared/src/utils/html-render/` with:
   - `constants.ts`: the constants below.
   - `reference.ts`: `clampHtmlRenderHeight`, `readHtmlRenderReference`, `htmlRenderFrameHeight`, `createHtmlRenderHeightFollower`, `isHtmlRenderToolName`, `isHtmlPreviewToolName`.
@@ -118,7 +132,7 @@ export const HTML_RENDER_NATIVE_OPEN_IMAGE_SCRIPT: string;
 export const HTML_RENDER_CONTAIN_SCROLL_FRAGMENT: string; // "&contain-scroll"
 ```
 
-The page-side fragment keys change from t3code's `t3-theme` / `t3-contain-scroll` to `theme` / `contain-scroll`; `bootstrap.js` and `scroll-into-view.js` read the new keys. The message method names (`ui/notifications/size-changed`, `ui/open-link`, `ui/notifications/host-context-changed`) stay as t3code has them; `t3/notifications/open-image` and `t3/notifications/keydown` become `taskflow/notifications/open-image` and `taskflow/notifications/keydown`.
+The page-side fragment keys change from t3code's `t3-theme` / `t3-contain-scroll` to `theme` / `contain-scroll`; `bootstrap.js` (which reads both, ~:110) and `scroll-into-view.js` read the new keys. The baseline `<style>` id changes from `t3-theme` to `taskflow-theme`, including `bootstrap.js`'s `document.getElementById("t3-theme")` (~:108): it gates the whole page bridge, so a missed rename silently disables theme, height, links, images and scroll containment. The message method names (`ui/notifications/size-changed`, `ui/open-link`, `ui/notifications/host-context-changed`) stay as t3code has them; `t3/notifications/open-image` and `t3/notifications/keydown` become `taskflow/notifications/open-image` and `taskflow/notifications/keydown`.
 
 ## Tasks
 
@@ -148,10 +162,19 @@ The page-side fragment keys change from t3code's `t3-theme` / `t3-contain-scroll
   - `readHtmlRenderLinkRequest`: accepts `https://x.y`, rejects `javascript:alert(1)` and `file:///etc/passwd`.
   - `readHtmlRenderEscape({jsonrpc:"2.0", method:"taskflow/notifications/keydown", params:{key:"Escape", code:"Escape"}})` → true; without `code` → false; any other key → false.
   - `htmlRenderThemeMessage(theme)` has `method: "ui/notifications/host-context-changed"` and carries every variable.
+  - The generated bootstrap asset contains `"taskflow-theme"` and no `t3-` string.
 - [ ] **Step 2: Run** → fails.
 - [ ] **Step 3: Port** `bootstrap.js`, `base.css`, `escape.js`, `scroll-into-view.js`, `open-image.js`, `native-open-image.js` into `assets/`, apply the key and method renames above, write `scripts/generate-html-render.ts`, run `bun run html-render:generate`, and implement `theme.ts`, `bootstrap.ts`, `protocol.ts`.
 - [ ] **Step 4: Run** the tests → pass; `bun run html-render:generate --check` → exit 0.
 - [ ] **Step 5: Commit** `feat(shared): html render page assets, theme mapping and bridge protocol`.
+
+### Task 1.3: URL recovery
+
+- [ ] **Step 1: Write the failing tests:** `media-url-cache.test.ts`: `mintFresh` and `whenReady` results carry the ready state's `expiresAt`. `recover-url.test.ts` (a fake cache): `current` null → `attempt 0` with the minted URL; a new URL → replaced, `attempt` unchanged; the same URL → kept, `attempt + 1`, new `expiresAt`; a rejection → rejects.
+- [ ] **Step 2: Run** → fails.
+- [ ] **Step 3: Implement** `expiresAt`, `recover-url.ts` and the core export; update the listed tests and fakes.
+- [ ] **Step 4: Run** the session-ui file and both mobile files, one per `bun test` run → pass; `bun run typecheck` → passes.
+- [ ] **Step 5: Commit** `feat(session-ui): media URL expiry on minted URLs and html render URL recovery`.
 
 ## Done when
 

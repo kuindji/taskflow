@@ -6,7 +6,7 @@ Index: `../2026-12-19-html-render.md`. Spec: `docs/superpowers/specs/2026-12-19-
 
 ## Next step
 
-**Plan review, round 3** (Neon, at the owner's request, 2026-12-19: Sol usage is out and AGY Opus limits are too low to use). Round 1 (5 B, 10 M, 3 m) and round 2 (2 B, 8 M, 2 m; `reviews/plan-round-2.md`, triage `reviews/plan-round-2-triage.md`) are confirmed and folded. Round 3 checks the folded plan; fold confirmed fixes and repeat until no confirmed blocker or major remains, then **stop for the owner's go** (the owner said to stop once the plan is ready).
+**Plan review, round 4** (Neon, at the owner's request, 2026-12-19; AGY Opus limits are too low to use). Rounds 1 (5 B, 10 M, 3 m), 2 (2 B, 8 M, 2 m) and 3 (0 B, 4 M, 2 m) are confirmed and folded; reports and triages in `reviews/`. Round 4 checks the folded plan; fold confirmed fixes and repeat until no confirmed blocker or major remains, then **stop for the owner's go** (the owner said to stop once the plan is ready).
 
 **Owner decisions waiting for plan approval** (from round 1; the plan assumes the first option):
 1. Page CSP gains fetch directives (`default-src https: data: blob: 'unsafe-inline' 'unsafe-eval'; form-action https:`) so a page can't reach `http:`/`ws:` hosts (LAN, loopback, Tailnet IPs) through the client. Alternative: keep t3code's sandbox-only header and narrow the spec's anti-goal. On a yes, also update the spec's Anti-goals and Serving lines to the new header.
@@ -18,7 +18,7 @@ Index: `../2026-12-19-html-render.md`. Spec: `docs/superpowers/specs/2026-12-19-
 |---|---|---|---|
 | – | Brainstorm, spec | done, owner-approved 2026-12-19 | c15ba37b, 123b2f32 |
 | – | Plan | written 2026-12-19 | 56103545, bc8ed101 |
-| – | Plan review | rounds 1–2 done and folded; round 3 (Neon) next | – |
+| – | Plan review | rounds 1–3 done and folded; round 4 (Neon) next | – |
 | 1 | Shared contracts and page assets | – | – |
 | 2 | Backend render store, publish, serving | – | – |
 | 3 | MCP endpoint, drivers, live check (gate) | – | – |

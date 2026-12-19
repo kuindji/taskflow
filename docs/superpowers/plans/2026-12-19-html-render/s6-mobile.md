@@ -23,7 +23,7 @@ t3code sources: `apps/mobile/src/features/threads/HtmlRenderWebView.tsx` (306 li
 
 ## Interfaces
 
-**Consumes:** Section 5's `recoverHtmlRenderUrl` (session-ui core); Section 1's `SdkHtmlRender`, `htmlRenderFrameHeight`, `htmlRenderThemeFragment`, `htmlRenderThemeMessage`, `HTML_RENDER_NATIVE_OPEN_IMAGE_SCRIPT`, `readHtmlRenderImageRequest`; the session-ui core media hooks the phone already uses (`useMediaUrl`); the phone's viewer and its web-link rule (`lib/web-link.ts` `webLinkUrl`).
+**Consumes:** Section 1's `recoverHtmlRenderUrl`, `FrozenHtmlRenderUrl` (session-ui core), `SdkHtmlRender`, `htmlRenderFrameHeight`, `htmlRenderThemeFragment`, `htmlRenderThemeMessage`, `HTML_RENDER_NATIVE_OPEN_IMAGE_SCRIPT`, `readHtmlRenderImageRequest`; the session-ui core media hooks the phone already uses (`useMediaUrl`); the phone's viewer and its web-link rule (`lib/web-link.ts` `webLinkUrl`).
 
 **Produces:**
 
@@ -52,13 +52,13 @@ export function htmlRenderRowHeight(frameHeight: number): number;   // 32 (heade
 ```
 
 Behaviour (t3code's `HtmlRenderWebView`, with these specifics):
-- **Source:** `{ uri: url + htmlRenderThemeFragment(initialTheme) }`, where `initialTheme` is frozen at mount (`useState(theme)`, t3code :105, 113) and the URL is frozen as on desktop (`FrozenHtmlRenderUrl` from the first ready state), so neither a theme change nor a background re-mint changes `source.uri`. The WebView is keyed `${url}:${attempt}`.
+- **Source:** `{ uri: url + htmlRenderThemeFragment(initialTheme) }`, where `initialTheme` is frozen at mount (`useState(theme)`, t3code :105, 113) and the URL is frozen as on desktop (Section 5 **URL**: `FrozenHtmlRenderUrl` from the first ready state), so neither a theme change nor a background re-mint changes `source.uri`. The WebView is keyed `${url}:${attempt}`.
 - **Inline height:** `htmlRenderFrameHeight(render, width)` (no live height on the phone, as in t3code). The row is a 32 pt header, then the frame, then an 8 pt margin.
 - **Injected scripts:** t3code's `OVERFLOW_SCRIPT` posts `{type:"taskflow-html-render-overflow", x, y}`; the view feeds it to `webViewScrollProps`. `HTML_RENDER_NATIVE_OPEN_IMAGE_SCRIPT` posts open-image requests; those open the phone's media viewer for `data:image/*` sources (images only).
 - **Navigation:** `onShouldStartLoadWithRequest` allows subframes, and allows a top-frame load only for the same URL ignoring the fragment. `onOpenWindow` opens `webLinkUrl(url)` in the browser and ignores anything else. Set `allowsInlineMediaPlayback`. `originWhitelist` stays the library default.
 - **Theme:** `theme = mobileHtmlRenderTheme(useConnection().themeCss)`. Live changes go in through `injectJavaScript("window.postMessage(" + JSON.stringify(htmlRenderThemeMessage(theme)) + ", '*'); true;")`, only after the first load and only when the theme differs from the last one shown (a `shownTheme` ref, t3code :112-119); `onLoadEnd` injects when the theme changed while loading (:169-173); a content-process restart resets `shownTheme` (:126).
 - **Gestures:** t3code has no iOS two-finger code (its two-finger rule is in an Android-only patch). Port the `webViewScrollProps` rules as they are; Task 6.4 checks two-finger gestures on iOS, and a failure there goes back to Neon with the observed behaviour.
-- **States:** a spinner until `onLoadEnd`. `onError` / `onHttpError`: one automatic `recoverHtmlRenderUrl` (Section 5), then "Page unavailable" with a tap that runs it again. A web content process termination: one automatic `recoverHtmlRenderUrl` (a fresh URL if the frozen one expired meanwhile; else the same URL with `attempt + 1`, a remount), then the error.
+- **States:** a spinner until `onLoadEnd`. `onError` / `onHttpError`: one automatic `recoverHtmlRenderUrl`, then "Page unavailable" with a tap that runs it again. A web content process termination: one automatic `recoverHtmlRenderUrl` (a fresh URL if the frozen one expired meanwhile; else the same URL with `attempt + 1`, a remount), then the error.
 - **Full screen:** `nested={false}`, 16 pt side gutter, the theme's background, bounces on.
 
 ## Tasks

@@ -35,7 +35,8 @@ Owner decision (spec, 2026-12-19): the ~100 MB one-time download per backend mac
 // preview-browser.ts
 export interface PreviewBrowser {
     installed(): string | null;               // executable path if present; never installs
-    executable(): Promise<string>;            // installs on demand; waits ≤ 45 s, then
+    executable(signal?: AbortSignal): Promise<string>; // installs on demand; an abort stops the wait (the
+                                              // download keeps going for the next caller); waits ≤ 45 s, then
                                               // HtmlRenderError("unavailable", "Taskflow is installing its headless browser (…). Try again in a minute.")
 }
 export function createPreviewBrowser(opts: { baseDir: string }): PreviewBrowser;
@@ -49,12 +50,17 @@ export function startPublicProxy(opts?: { onRefused?: (host: string) => void }):
 
 // headless-chrome.ts
 export function captureHtmlScreenshot(executable: string, html: string, opts: {
-    width: number; theme: HtmlRenderTheme; signal: AbortSignal; profileRoot?: string;   // profileRoot injectable for tests
+    width: number; theme: HtmlRenderTheme; signal: AbortSignal;
+    profileRoot?: string; onProxyRefused?: (host: string) => void;   // test hooks; onProxyRefused goes to startPublicProxy
 }): Promise<{
     png: Uint8Array; width: number; height: number; contentHeight: number; capturedHeight: number;
     consoleMessages: { level: "log" | "info" | "warning" | "error"; text: string }[];
 }>;
-export function measureHtmlHeights(executable: string, html: string, opts: { signal: AbortSignal; profileRoot?: string }): Promise<[number, number][]>;
+export function measureHtmlHeights(executable: string, html: string, opts: {
+    theme: HtmlRenderTheme; signal: AbortSignal; profileRoot?: string;
+}): Promise<[number, number][]>;
+// The service passes the dark baseline theme with HTML_RENDER_MEASURE_FONTS (t3code MEASURE_FRAGMENT,
+// HtmlRender.ts:519-521), so measured heights use the Arial-metric fonts the clients fall back to.
 // Both own one Chrome process, one proxy and one profile dir for their call. On abort (or any
 // error) they kill Chrome, close the proxy, remove the profile, and only then reject; the promise
 // never settles before cleanup has finished.

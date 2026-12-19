@@ -20,11 +20,11 @@ Each section runs in a fresh session. Read [handoff.md](2026-12-19-html-render/h
 | 2 | [Backend: render store, publish and serving](2026-12-19-html-render/s2-backend-render.md) | 1 |
 | 3 | [Backend: MCP endpoint, driver wiring, live agent check](2026-12-19-html-render/s3-mcp-drivers.md) | 2 |
 | 4 | [Backend: headless Chrome, `html_preview`, height measurement](2026-12-19-html-render/s4-headless-chrome.md) | 3 |
-| 5 | [Desktop: page frame, full screen, theme](2026-12-19-html-render/s5-desktop.md) | 1 (types, capability field), 2 (serving), 3 (live checks) |
-| 6 | [Phone and iPad: WebView, feed rows, full screen](2026-12-19-html-render/s6-mobile.md) | 1 (types, capability field), 2 (serving), 3 (live checks) |
+| 5 | [Desktop: page frame, full screen, theme](2026-12-19-html-render/s5-desktop.md) | 1 (types, capability field, URL recovery), 2 (serving), 3 (live checks), 4 (headless Chrome for the Escape test) |
+| 6 | [Phone and iPad: WebView, feed rows, full screen](2026-12-19-html-render/s6-mobile.md) | 1 (types, capability field, URL recovery), 2 (serving), 3 (live checks) |
 | 7 | [Verification and final review](2026-12-19-html-render/s7-verification.md) | all |
 
-Sections 5 and 6 edit no common files (Section 1 owns the shared `SdkSessionMedia.htmlRenderSupported` field and both capability producers) and can run in parallel after Section 3.
+Sections 5 and 6 edit no common files (Section 1 owns the shared `SdkSessionMedia.htmlRenderSupported` field, both capability producers, `MintedMediaUrl.expiresAt` and `recoverHtmlRenderUrl`), so their order doesn't matter: Section 5 can start after Section 4, Section 6 after Section 3.
 
 ## Global Constraints
 

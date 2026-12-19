@@ -23,7 +23,7 @@ t3code sources: `apps/server/src/htmlRender/HtmlRender.ts` (`readPageFile` :597-
 - Modify `packages/backend/src/services/media/media-access.ts`:
   - `StoreArea` (`:97`) gains `"html"`; `isClaimsSource` (`:139-153`) admits `area === "html"`.
   - `storeEntry` handles `{ kind: "html-render" }` (area `html`, file `<renderId>.html`, mime `text/html`, display name `<renderId>.html`); not-found when the file is absent from this session's store. Render mints skip `isSendableImageMime`.
-  - Render mints' `exp` rounds **up** to the next 30-minute boundary after `now + (deps.urlTtlMs ?? MEDIA_LIMITS.urlTtlMs)`, and their claims carry no per-mint randomness, so re-minting within a bucket returns the same URL.
+  - Render mints' `exp` is the first 30-minute boundary strictly after `now + (deps.urlTtlMs ?? MEDIA_LIMITS.urlTtlMs)` (`(Math.floor(t / 1_800_000) + 1) * 1_800_000`, so a `t` on a boundary and `t + 1 s` share a bucket; t3code's `Math.ceil` splits them), and their claims carry no per-mint randomness, so re-minting within a bucket returns the same URL.
 - Modify `packages/backend/src/api/routes/media-routes.ts` (`mediaResponse`, ~:184-227):
   - `text/html` gets `Content-Type: text/html; charset=utf-8` and `Content-Security-Policy: HTML_RENDER_PAGE_CSP`, with the existing `nosniff` and private caching.
   - **Fullscreen branch:** `?fullscreen` (`HTML_RENDER_FULLSCREEN_PARAM`) on a `text/html` response that is not a download: status 200; no `ETag`, no `Last-Modified`, `Range` and conditional headers ignored (no 206/304/416); `Content-Length` = file size + `Buffer.byteLength(HTML_RENDER_ESCAPE_SCRIPT)`; the body streams the **same verified fd** (`fdStream`) and then the script bytes; the fd is closed and the stream slot freed (`finish()`) on completion, cancel and error. `HEAD` sends the same headers and no body (and calls `finish()`).
@@ -175,7 +175,7 @@ export function createHtmlRenderService(deps: {
 ### Task 2.3: Minting, serving, capability, persistence
 
 - [ ] **Step 1: Write failing tests:**
-  - `media-access` test: minting `{kind:"html-render", renderId}` for a published render → URL ending `/<renderId>.html`; two mints 1 s apart → identical URL; an unknown renderId → "Media not-found"; another session's renderId → not-found; a token whose claims say `area: "html"` resolves.
+  - `media-access` test: minting `{kind:"html-render", renderId}` for a published render → URL ending `/<renderId>.html`; two mints 1 s apart starting exactly on a 30-minute boundary (the harness's `START`) → identical URL; one mint each side of a bucket edge → different URLs; an unknown renderId → "Media not-found"; another session's renderId → not-found; a token whose claims say `area: "html"` resolves.
   - `handlers/session` test: `MSG.MEDIA_URL_CREATE` with `{kind:"html-render", renderId:"abc"}` reaches `mint`; `renderId:"../x"` → "Invalid media request".
   - `media-routes` test: GET the minted URL → 200, `text/html; charset=utf-8`, CSP exactly `HTML_RENDER_PAGE_CSP`, `nosniff`; `?fullscreen` → 200, body = file + `HTML_RENDER_ESCAPE_SCRIPT`, `Content-Length` matches the body, no `ETag`; `?fullscreen` with `Range: bytes=0-9` → 200 full body; `?fullscreen` with the plain response's `If-None-Match` → 200; `HEAD ?fullscreen` → same headers, empty body; a cancelled fullscreen stream releases its slot (the route's existing slot-count assertion); a PNG's headers are unchanged.
   - `system.test.ts`: `media.htmlRender === true`.
