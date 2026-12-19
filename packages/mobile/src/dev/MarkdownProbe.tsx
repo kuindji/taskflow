@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ReactElement } from "react";
-import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from "react-native";
 import {
     EnrichedMarkdownText,
     type MarkdownCodeBlock,
@@ -7,6 +7,7 @@ import {
 } from "react-native-enriched-markdown";
 import { SafeAreaView } from "react-native-safe-area-context";
 
+import { isRegularWidth } from "../lib/layout";
 import { buildMarkdownStyle } from "../session/markdown-style";
 import { FONT_CODE } from "../theme/ThemeProvider";
 import { useTheme } from "../theme/useTheme";
@@ -36,7 +37,8 @@ const RENDERERS: MarkdownRenderers = {
 /** Streams a fixed reply at 20 Hz for 10 s and counts JS frames that took longer than 20 ms. */
 export function MarkdownProbe(): ReactElement {
     const theme = useTheme();
-    const style = useMemo(() => buildMarkdownStyle(theme), [theme]);
+    const regular = isRegularWidth(useWindowDimensions().width);
+    const style = useMemo(() => buildMarkdownStyle(theme, regular), [theme, regular]);
     const [length, setLength] = useState(PROBE_REPLY.length);
     const [running, setRunning] = useState(false);
     const [dropped, setDropped] = useState<number | null>(null);

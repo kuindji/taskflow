@@ -1,7 +1,7 @@
 import type { SdkAssistantMessageItem } from "@taskflow/shared";
 import { useSdkSessionStore, viewedImageItem } from "@taskflow/session-ui/core";
 import { memo, useMemo, type ReactElement } from "react";
-import { Pressable, StyleSheet, Text, View } from "react-native";
+import { Pressable, StyleSheet, Text, useWindowDimensions, View } from "react-native";
 import {
     EnrichedMarkdownText,
     type MarkdownCodeBlock,
@@ -10,6 +10,7 @@ import {
 } from "react-native-enriched-markdown";
 
 import { sameAssistantRow, type FeedRow } from "../lib/feed-rows";
+import { isRegularWidth } from "../lib/layout";
 import { useTheme } from "../theme/useTheme";
 import { TYPE } from "../ui/type";
 import { CodeBlock } from "./CodeBlock";
@@ -42,7 +43,8 @@ export function ThemedMarkdown(props: {
     generatedImages?: SdkAssistantMessageItem["generatedImages"];
 }): ReactElement {
     const theme = useTheme();
-    const style = useMemo(() => buildMarkdownStyle(theme), [theme]);
+    const regular = isRegularWidth(useWindowDimensions().width);
+    const style = useMemo(() => buildMarkdownStyle(theme, regular), [theme, regular]);
     const { generatedImages } = props;
     const media = useMessageMarkdownMedia(props.markdown, generatedImages);
     // As on the desktop: only image paths show; items stay stable while the array does.
