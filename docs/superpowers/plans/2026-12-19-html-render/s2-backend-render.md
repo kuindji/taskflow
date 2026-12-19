@@ -18,6 +18,7 @@ t3code sources: `apps/server/src/htmlRender/HtmlRender.ts` (`readPageFile` :597-
   - `tool-render.ts`: `resolveToolHtmlRender` (the decision Section 3's drivers share).
   - `html-render-service.ts`: `createHtmlRenderService` (`publish` now; Section 4 adds `preview` and measurement).
   - `errors.ts`: `HtmlRenderError`.
+  - `baseline-theme.ts`: `htmlRenderBaselineTheme(): { dark: HtmlRenderTheme; light: HtmlRenderTheme }` (see `baselineTheme` below), with a test that both have every guide variable.
   - `__tests__/` for each.
 - Modify `packages/backend/src/handlers/session.ts` `parseMediaResource` (~:59-77): a `"html-render"` case accepting `renderId` matching `/^[a-z0-9-]{1,64}$/`, else null.
 - Modify `packages/backend/src/services/media/media-access.ts`:
@@ -30,7 +31,6 @@ t3code sources: `apps/server/src/htmlRender/HtmlRender.ts` (`readPageFile` :597-
   - `download=true` on a render keeps today's download headers.
 - Modify `packages/backend/src/handlers/system.ts`: `media: { version: 1, attachments: true, htmlRender: true }` (the system test's fixture too).
 - Modify `packages/backend/src/services/task-store.ts` (`TaskStore.compactSdkLogBuffer` → its inner `buildBoundedItemMetadataCheckpoint`, `case "tool_call"` ~:1269-1284): keep `htmlRender` when `readHtmlRenderReference` accepts it.
-- Modify `packages/backend/src/index.ts`: build one `htmlRenderService` next to `mediaAccess` (same `forbiddenRoots`, same `mediaStore`) and export nothing new from it; Section 3 wires it into the MCP route and driver context.
 
 ## Interfaces
 
@@ -144,7 +144,7 @@ export function createHtmlRenderService(deps: {
 3. Write, following `saveToolImage` (`tool-images.ts:151-179`): `renderId` = `crypto.randomUUID()` lowercased; `store.reserve(sessionId, bytes)` (null → `unavailable`, "Media storage is full"); `reservation.openWriter()` (null → `release()`, `unavailable`); create the `html` dir (`0o700`); write `<renderId>.html.part` (`0o600`, or the `.part` name `FILE_NAME` accepts), rename to `<renderId>.html`; `reservation.commit()` false → remove the final file, `unavailable`. On any throw: remove the `.part`, `release()`. Always end the writer.
 4. Only after a successful `commit()`: `ledger.record(sessionId, { html: <source text>, path, title, height }, render)` and return `render = { renderId, title: <trimmed>, height: clampHtmlRenderHeight(height) }`.
 
-`baselineTheme` in `index.ts`: `htmlRenderThemeFromCssVariables(deriveTheme(<the backend's default dark and light theme records>).css, …)`. Use the theme records the backend already knows (`packages/shared/src/themes`); if no default light/dark pair exists, use the first built-in dark and light records and say so in `handoff.md`.
+`baselineTheme` comes from `services/html-render/baseline-theme.ts` `htmlRenderBaselineTheme()` (Section 3 passes it when it builds the service in `index.ts`): `htmlRenderThemeFromCssVariables(deriveTheme(<the backend's default dark and light theme records>).css, …)`. Use the theme records the backend already knows (`packages/shared/src/themes`); if no default light/dark pair exists, use the first built-in dark and light records and say so in `handoff.md`.
 
 ## Tasks
 
@@ -168,7 +168,7 @@ export function createHtmlRenderService(deps: {
   - `html-render-service.test.ts` (a temp `MediaStore`): inline `html` of exactly 512,000 characters → accepted, 512,001 → `invalid_request`; a page whose inlined images push the prepared bytes past 25 MiB (each image under 10 MiB) → `too_large`, no file; publish `{html:"<!doctype html><p>hi</p>", title:"T", height:5000}` → `height 2000`, a file `html/<renderId>.html` containing `taskflow-theme` and `<p>hi</p>`, no `.part` left, ledger has it; both `html` and `path` → `invalid_request`; title `"   "` → `invalid_request`; missing image → `images_missing` with the path and no file left behind; a store over budget → `unavailable`, no file; **deletion during publish**: a store wrapper whose `openWriter` triggers `store.remove(sessionId)` before the write → `unavailable`, no file, nothing in the ledger; **snapshot**: publish from `path` with an inlined image, then change the page file and delete the image → the stored file's bytes are unchanged.
   - `media-store` test: a name `abc-1.html` in area `html` is accepted; `x.htm` is not.
 - [ ] **Step 2: Run** each file → fails.
-- [ ] **Step 3: Implement** `render-ledger.ts`, `tool-render.ts`, `html-render-service.ts`, the store change, and build the service in `index.ts`.
+- [ ] **Step 3: Implement** `render-ledger.ts`, `tool-render.ts`, `html-render-service.ts`, `baseline-theme.ts` and the store change. Don't touch `index.ts` (Section 3 builds the service there).
 - [ ] **Step 4: Run** → passes.
 - [ ] **Step 5: Commit** `feat(backend): html render publish into the media store, with a per-session ledger`.
 
@@ -194,4 +194,4 @@ export function createHtmlRenderService(deps: {
 
 ## Done when
 
-All tests above pass, typecheck and lint (config copy, see `handoff.md`) pass, and `handoff.md` records: the `baselineTheme` source, the exact render URL lifetime, and the `index.ts` variable name of the service.
+All tests above pass, typecheck and lint (config copy, see `handoff.md`) pass, and `handoff.md` records: the `baselineTheme` source, and the exact render URL lifetime.

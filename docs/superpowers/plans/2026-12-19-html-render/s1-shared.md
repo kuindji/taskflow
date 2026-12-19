@@ -122,6 +122,10 @@ export function injectHtmlRenderBootstrap(html: string, baseline: { dark: HtmlRe
 export function readHtmlRenderContentHeight(data: unknown): number | undefined;
 export function readHtmlRenderLinkRequest(data: unknown): { id: string | number; url: string } | undefined; // http(s) only
 export function readHtmlRenderImageRequest(data: unknown): { src: string; name: string } | undefined;
+// Deviation from t3code's isHtmlRenderImageSource (which also takes http(s) and untyped or generic
+// data: URIs): only `data:image/<subtype>` sources. The host viewers aren't sandboxed, so an http(s)
+// src would let a page make the host fetch LAN/loopback URLs past the page CSP, and the viewers
+// render a data: URI only as the type it declares (media-items.ts mediaItemFromDestination).
 export function readHtmlRenderEscape(data: unknown): boolean;
 // t3code readHtmlRenderKeyDown (htmlRender.ts:418-447) narrowed to Escape: jsonrpc "2.0",
 // method "taskflow/notifications/keydown", object params with string `key` AND string `code`,
@@ -138,7 +142,7 @@ The page-side fragment keys change from t3code's `t3-theme` / `t3-contain-scroll
 
 ### Task 1.1: Types and the reference helpers
 
-- [ ] **Step 1: Write the failing tests** in `html-render.test.ts`:
+- [ ] **Step 1: Write the failing tests** in `html-render.test.ts` (and update the exact `SdkSessionMedia` `toEqual` in `packages/ui/src/providers/WebSocketProvider.test.tsx` ~:74-78 to include `htmlRenderSupported`; typecheck doesn't catch it):
   - `clampHtmlRenderHeight`: `10 → 80`, `5000 → 2000`, `333.6 → 334`.
   - `readHtmlRenderReference`: accepts `{renderId:"abc-1", title:"  Chart ", height:400}` → title `"Chart"`; rejects `renderId:"../x"` and `"A"` (uppercase); title `""` → `"HTML"`; 25 `heights` pairs → `heights` undefined; `[[640,300],[320,500]]` → sorted `[[320,500],[640,300]]`.
   - `htmlRenderFrameHeight` (values computed from t3code's algorithm): `{height:400}` at width 500 → 400; `{height:400, heights:[[320,900],[640,300]]}` at width 500 → 900 and at width 300 → 900 (measured at 728 is 300 ≤ 400, so the cap is 2000); `{height:400, heights:[[320,900],[728,500]]}` at width 320 → 400 (measured at 728 is 500 > 400, so capped at 400); with `contentHeight: 50000` → 20000. Port t3code's own case verbatim (`htmlRender.test.ts:13-30`): heights `[[728,350],[1000,700],[1144,250]]`, height 600, at widths 1143, 1144, 1145, 1300 → 700, 250, 250, 250.
@@ -160,6 +164,7 @@ The page-side fragment keys change from t3code's `t3-theme` / `t3-contain-scroll
   - An `hsl(…)` and an `oklch(…)` input normalise to `#rrggbb`.
   - `injectHtmlRenderBootstrap`: inserts after `<head>`; with no `<head>` inserts after `<html>`; with a `<!-- <head> -->` comment and a `<script>"<head>"</script>` it never lands inside them; adds `<meta charset>` only when absent in the first 4 KB; output contains `id="taskflow-theme"` and both the dark `:root` block and `prefers-color-scheme: light`. Port t3code's injection cases from `htmlRender.test.ts`.
   - `readHtmlRenderLinkRequest`: accepts `https://x.y`, rejects `javascript:alert(1)` and `file:///etc/passwd`.
+  - `readHtmlRenderImageRequest`: accepts `data:image/png;base64,…`; rejects `https://x.y/a.png`, `http://192.168.1.2/a.png`, `data:;base64,…`, `data:application/octet-stream;base64,…` and `data:text/html,…`.
   - `readHtmlRenderEscape({jsonrpc:"2.0", method:"taskflow/notifications/keydown", params:{key:"Escape", code:"Escape"}})` → true; without `code` → false; any other key → false.
   - `htmlRenderThemeMessage(theme)` has `method: "ui/notifications/host-context-changed"` and carries every variable.
   - The generated bootstrap asset contains `"taskflow-theme"` and no `t3-` string.

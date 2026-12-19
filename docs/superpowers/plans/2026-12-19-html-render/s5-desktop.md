@@ -15,6 +15,7 @@ t3code sources: `apps/web/src/components/chat/HtmlRenderFrame.tsx` (156 lines), 
   - tests next to them.
 - Modify `packages/session-ui/src/components/SdkTimeline.tsx`: after a work group's `ViewedImagesStrip` (~:319), draw one `HtmlRenderFrame` per item in the group with `kind === "tool_call"`, `status === "completed"` and a `htmlRender`, in item order. Collect them in a selector next to `collectWorkGroupMedia` (`media/work-group-media.ts`), e.g. `collectWorkGroupRenders(itemIds, itemsById): { itemId: string; render: SdkHtmlRender }[]`, serialised the way that selector is so the row doesn't re-render per chunk.
 - Read the media capability `htmlRenderSupported` from the session media context (Section 1 adds the field and its producers). Without it, `HtmlRenderFrame` renders nothing, and the tool row stays as today.
+- Modify `packages/session-ui/src/media/media-context.ts` and `MediaContext.tsx`: `SessionMedia` gains an optional `viewerOpen?: boolean` (true while the built-in lightbox shows, i.e. `viewer !== null && !openViewerOverride`; add it to the memo deps). `HtmlRenderDocument` passes `imageOpen: useSessionMedia()?.viewerOpen === true` to the bridge, so an Escape that closes the lightbox over the dialog doesn't also close the dialog. The phone's provider leaves it unset (the phone has no page Escape bridge).
 - Modify `packages/session-ui/src/media/media-items.ts` / the lightbox only if needed so `open-image` can show a `data:image/*` URI as a `direct` item (images only).
 
 ## Interfaces
@@ -88,6 +89,7 @@ Behaviour (t3code's, with these specifics):
   - `HtmlRenderFrame.test.tsx`, URL recovery: opening full screen with a frozen URL 4 minutes from expiry → the dialog's `src` uses the fresh URL and the inline iframe's `src` and key are unchanged; Retry after an error with a same-URL answer remounts the iframe (its key changes); a background cache refresh to a new URL leaves `src` unchanged.
   - `work-group-media` (or the new selector) test: a group with a completed render, a running render and a non-render tool → one entry, the completed one.
   - `SdkTimeline` test: the frame appears after the collapsed group, not inside it.
+  - `MediaContext` test: `viewerOpen` is false, true after `openViewer`, false after the lightbox closes; with an `openViewerOverride` it stays false. A rendered dialog whose bridge receives an Escape while `viewerOpen` is true stays open.
 - [ ] **Step 2: Run** → fails.
 - [ ] **Step 3: Implement** `HtmlRenderFrame.tsx`, `HtmlRenderDialog.tsx`, the selector and the timeline change.
 - [ ] **Step 4: Run** → passes; `bun run typecheck` → passes.
