@@ -87,11 +87,15 @@ export interface HtmlRenderLedger {
     take(sessionId: string, query: HtmlRenderTakeQuery): SdkHtmlRender | null;
     // t3code takeHtmlRender: reportedRenderId given → the untaken entry with that id, else null
     // (no input matching). Else port matchingPageIndex on `input` (the call's raw arguments):
-    // both path and html → null; path → first entry with the same path, title and height
-    // (height may arrive as a numeric string); html → path-less entries with the same title and
+    // both path and html → null; path → the untaken entries with the same path, title and height
+    // (height may arrive as a numeric string): one → it; several with the same content hash →
+    // the oldest; several with different content → null (deviation from t3code, which assumes
+    // publish-order completion: an ambiguous match shows a plain tool row, never a wrong page);
+    // html → path-less entries with the same title and
     // height whose html hash matches, or whose kept 8,000-character tail ends with the input's
     // tail after Antigravity's "[Earlier output truncated]\n\n" marker; several matches with the
-    // same hash → the oldest; several different matches → null. A taken entry is removed.
+    // same hash → the oldest; several different matches → null. A taken entry is removed, and
+    // its renderId is remembered as taken (≤ 256 per session) so it is never returned again.
     forget(sessionId: string): void;                                   // on session end/delete
 }
 export function createHtmlRenderLedger(): HtmlRenderLedger;
@@ -113,7 +117,8 @@ export function resolveToolHtmlRender(
 // 2. previous?.htmlRender → return it; never look up again (a repeated completion must not take a
 //    sibling's entry).
 // 3. completed && !isError: reported = readHtmlRenderReference(htmlRender of the first JSON object
-//    in output). reported → take({ reportedRenderId }) ?? reported. No reported →
+//    in output). reported → take({ reportedRenderId }) ?? undefined (an id the ledger doesn't hold,
+//    or one another item already took, shows a plain tool row). No reported →
 //    take({ input }) ?? undefined.
 // 4. failed or isError, and previous is not already completed/failed → take({ reportedRenderId?,
 //    input }) and discard it (the server may have published before the agent lost the result);
@@ -158,9 +163,9 @@ export function createHtmlRenderService(deps: {
 ### Task 2.2: Ledger, render decision, publish, store area
 
 - [ ] **Step 1: Write failing tests:**
-  - `render-ledger.test.ts`: record r1 (html A), r2 (html B); `take(s, {reportedRenderId:"r2"})` → r2; `take(s, {reportedRenderId:"r9"})` → null and r1 is still there; `take(s, {input:{html:B, title, height}})` after r2 was taken → null; `take(s, {input:{html:A, title, height:String(height)}})` → r1; two records of the same html → taken oldest first; two different pages with the same title and height and an input matching neither → null; a path record matches `{path, title, height}` only; `{path, html}` → null; an Antigravity-truncated input (`"[Earlier output truncated]\n\n" + last 500 chars of A`) → r1; another session's ids are never returned; the 65th record drops the oldest.
-  - `tool-render.test.ts` (**Review Focus 2**): two renders r1 (html A), r2 (html B); the completion for B arrives first with output `"done"` (no JSON) and its input → r2, then A's → r1; a completion whose output names r1 → r1; a repeated completion of an item whose `previous.htmlRender` is r1 → r1 with no ledger call (assert via a spy `take`), while r2 stays untaken; a failed call drains its own entry and returns undefined; a failed call whose previous status was already `failed` takes nothing; a non-render tool never calls `take`; an output naming an unknown but valid renderId → that reference, and no other entry is taken.
-  - `html-render-service.test.ts` (a temp `MediaStore`): publish `{html:"<!doctype html><p>hi</p>", title:"T", height:5000}` → `height 2000`, a file `html/<renderId>.html` containing `taskflow-theme` and `<p>hi</p>`, no `.part` left, ledger has it; both `html` and `path` → `invalid_request`; title `"   "` → `invalid_request`; missing image → `images_missing` with the path and no file left behind; a store over budget → `unavailable`, no file; **deletion during publish**: a store wrapper whose `openWriter` triggers `store.remove(sessionId)` before the write → `unavailable`, no file, nothing in the ledger; **snapshot**: publish from `path` with an inlined image, then change the page file and delete the image → the stored file's bytes are unchanged.
+  - `render-ledger.test.ts`: record r1 (html A), r2 (html B); `take(s, {reportedRenderId:"r2"})` → r2; `take(s, {reportedRenderId:"r9"})` → null and r1 is still there; `take(s, {input:{html:B, title, height}})` after r2 was taken → null; `take(s, {input:{html:A, title, height:String(height)}})` → r1; two records of the same html → taken oldest first; two different pages with the same title and height and an input matching neither → null; a path record matches `{path, title, height}` only; two records of the **same path** with different content and the same title/height → `take({input:{path,…}})` is null and both stay recorded (each still resolves by its reported id); two records of the same path with identical content → oldest first; `{path, html}` → null; an Antigravity-truncated input (`"[Earlier output truncated]\n\n" + last 500 chars of A`) → r1; another session's ids are never returned; the 65th record drops the oldest.
+  - `tool-render.test.ts` (**Review Focus 2**): two renders r1 (html A), r2 (html B); the completion for B arrives first with output `"done"` (no JSON) and its input → r2, then A's → r1; a completion whose output names r1 → r1; a repeated completion of an item whose `previous.htmlRender` is r1 → r1 with no ledger call (assert via a spy `take`), while r2 stays untaken; a failed call drains its own entry and returns undefined; a failed call whose previous status was already `failed` takes nothing; a non-render tool never calls `take`; an output naming an unknown but valid renderId → undefined, and no other entry is taken; item A takes r1 by its reported id, then a different item B whose output reports r1 → undefined.
+  - `html-render-service.test.ts` (a temp `MediaStore`): inline `html` of exactly 512,000 characters → accepted, 512,001 → `invalid_request`; a page whose inlined images push the prepared bytes past 25 MiB (each image under 10 MiB) → `too_large`, no file; publish `{html:"<!doctype html><p>hi</p>", title:"T", height:5000}` → `height 2000`, a file `html/<renderId>.html` containing `taskflow-theme` and `<p>hi</p>`, no `.part` left, ledger has it; both `html` and `path` → `invalid_request`; title `"   "` → `invalid_request`; missing image → `images_missing` with the path and no file left behind; a store over budget → `unavailable`, no file; **deletion during publish**: a store wrapper whose `openWriter` triggers `store.remove(sessionId)` before the write → `unavailable`, no file, nothing in the ledger; **snapshot**: publish from `path` with an inlined image, then change the page file and delete the image → the stored file's bytes are unchanged.
   - `media-store` test: a name `abc-1.html` in area `html` is accepted; `x.htm` is not.
 - [ ] **Step 2: Run** each file → fails.
 - [ ] **Step 3: Implement** `render-ledger.ts`, `tool-render.ts`, `html-render-service.ts`, the store change, and build the service in `index.ts`.
@@ -177,7 +182,11 @@ export function createHtmlRenderService(deps: {
   - Persistence (**Review Focus 3**), beside the existing precedents in `services/sdk/__tests__/sdk-session-manager.test.ts`:
     - next to :1196 ("outputImages and generatedImages survive log compaction…"): a `tool_call` with a valid `htmlRender` keeps it through `TaskStore.compactSdkLogBuffer(buf, 16 * 1024)` → `registerLiveSession` → snapshot; one with `renderId: "../x"` loses it;
     - next to :1132: the field survives a history page with a tight byte limit (`getHistoryPage(id, "1", 16 * 1024)`) and replay from `store.readSdkSessionEvents`.
-  - End to end, extending `services/media/__tests__/media-end-to-end.test.ts`: publish a render into a session, add a tool item carrying it, `h.lifecycle.prepareForShutdown()`, rewrite the session's `.sdk.jsonl` with `TaskStore.compactSdkLogBuffer`, `boot(h.tempDir)`, page the history with a small limit and follow `nextCursor` until the item appears, then `mint` the recovered `htmlRender` through `MSG.MEDIA_URL_CREATE` and GET it → 200 with the stored bytes. Closing the session → the render URL 404s and the `html/` dir is gone.
+  - End to end, extending `services/media/__tests__/media-end-to-end.test.ts`, with a production-shaped log (a render tool item completed by a single `item.upsert` with no later deltas, as Codex emits it, followed by enough later turns to push past `keepBytes`):
+    - **kept suffix:** compact with a `keepBytes` that keeps the render's upsert → after `h.lifecycle.prepareForShutdown()` and `boot(h.tempDir)`, page the history with a small limit and follow `nextCursor` until the item appears, then `mint` its `htmlRender` through `MSG.MEDIA_URL_CREATE` and GET it → 200 with the stored bytes;
+    - **checkpoint:** the render's upsert falls in the discarded prefix while a later retained line still references the item (an `item.delta` for it) → the item comes back from the metadata checkpoint with `htmlRender`, and mint + GET work;
+    - **dropped:** the render's upsert and everything about it fall in the discarded prefix → the item is gone from the transcript, exactly like a dropped `outputImages` tool item (the existing compaction contract; spec "The transcript item"), and the file stays in `html/` until the session is deleted.
+    - Closing the session → the render URL 404s and the `html/` dir is gone.
 - [ ] **Step 2: Run** each file → fails.
 - [ ] **Step 3: Implement** the session-handler, media-access, route, system and task-store changes (and the e2e `boot()` wiring).
 - [ ] **Step 4: Run** the backend tests for touched files → pass; `bun run typecheck` → pass.

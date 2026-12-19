@@ -101,7 +101,7 @@ Port t3code's `HtmlRender` service, page assets and tool definitions, keeping it
 - Whether this is a new item kind or a field on `SdkToolCallItem` is the builder's call. Either way:
   - the timeline draws it outside the collapsed work group, like the viewed-images strip, in the turn's position before the reply;
   - an old client still shows a plain tool row;
-  - the render's stored file is referenced from the transcript, so cleanup and compaction keep it as long as the session.
+  - the render's stored file lives in the session's media store until the session is deleted, and the transcript keeps the reference wherever it keeps the tool item: compaction's metadata checkpoints carry it, and a turn that compaction drops entirely loses its render with its text and images, as today.
 - `html_preview` calls stay ordinary tool rows in the work group. Their PNG goes through the existing tool-output image path, so it shows as a tool thumbnail.
 
 ### Desktop (session-ui)

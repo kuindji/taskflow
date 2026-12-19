@@ -26,7 +26,7 @@
   | iPhone | – | – | ✓ required |
   | iPad | – | – | ✓ required |
 
-  Each passed cell shows the page live, full screen works, and the Section 5 network fixture's `http:`/`ws:` requests are blocked.
+  Each passed cell shows the page live, full screen works, and the Section 5 network fixture matches the expectations for the owner's CSP decision (with the fetch directives: `http:`/`ws:` blocked, the CDN script runs, `https:` private hosts not blocked by policy, recorded as the known residual).
 - [ ] **Step 6:** Run every test file the sections touched (one file per `bun test` run for UI and mobile), `bun run typecheck`, lint with the config copy in `handoff.md` (oxlint ignores worktrees), `bun run html-render:generate --check`.
 
 ### Task 7.2: Final review

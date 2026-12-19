@@ -12,6 +12,7 @@ Owner decision (spec, 2026-12-19): the ~100 MB one-time download per backend mac
   - `preview-browser.ts`: install and locate chrome-headless-shell.
   - `public-proxy.ts`: the SOCKS5 proxy.
   - `headless-chrome.ts`: launch, CDP, screenshot, measure.
+  - `browser-slots.ts`: the shared 2-permit, abortable semaphore.
   - `__tests__/` for each.
 - Modify `html-render-service.ts`: add `preview`, and measure heights in `publish` when Chrome is installed.
 - Modify `services/mcp/html-tools.ts`: add `htmlPreviewTool`; register it in the MCP route's tool list.
@@ -43,17 +44,29 @@ export function createPreviewBrowser(opts: { baseDir: string }): PreviewBrowser;
 // Unsupported platform → HtmlRenderError("unavailable", "…not supported on this platform").
 
 // public-proxy.ts
-export function startPublicProxy(): Promise<{ port: number; close(): Promise<void> }>;
+export function startPublicProxy(opts?: { onRefused?: (host: string) => void }): Promise<{ port: number; close(): Promise<void> }>;
 // SOCKS5 on 127.0.0.1:0; refuses private, loopback, link-local, CGNAT, 198.18/15 and the host's own addresses.
 
 // headless-chrome.ts
 export function captureHtmlScreenshot(executable: string, html: string, opts: {
-    width: number; theme: HtmlRenderTheme; profileRoot?: string;   // profileRoot injectable for tests
+    width: number; theme: HtmlRenderTheme; signal: AbortSignal; profileRoot?: string;   // profileRoot injectable for tests
 }): Promise<{
     png: Uint8Array; width: number; height: number; contentHeight: number; capturedHeight: number;
     consoleMessages: { level: "log" | "info" | "warning" | "error"; text: string }[];
 }>;
-export function measureHtmlHeights(executable: string, html: string, opts?: { profileRoot?: string }): Promise<[number, number][]>;
+export function measureHtmlHeights(executable: string, html: string, opts: { signal: AbortSignal; profileRoot?: string }): Promise<[number, number][]>;
+// Both own one Chrome process, one proxy and one profile dir for their call. On abort (or any
+// error) they kill Chrome, close the proxy, remove the profile, and only then reject; the promise
+// never settles before cleanup has finished.
+
+// browser-slots.ts
+export interface BrowserSlots {
+    run<T>(signal: AbortSignal, work: (signal: AbortSignal) => Promise<T>): Promise<T>;
+    // At most 2 `work`s at once. Aborted while queued → removed from the queue, rejects, `work`
+    // never starts. Aborted while running → the signal reaches `work`; the permit is released only
+    // after `work` settles (i.e. after its cleanup).
+}
+export function createBrowserSlots(limit: number): BrowserSlots;
 
 // html-render-service.ts (additions)
 export interface HtmlRenderPreviewInput { html?: string; path?: string; width?: number; appearance?: "dark" | "light" }
@@ -68,8 +81,10 @@ export interface HtmlRenderService {
     preview(sessionId: string, input: HtmlRenderPreviewInput): Promise<HtmlRenderPreviewResult>;
     readonly ledger: HtmlRenderLedger;
 }
-// createHtmlRenderService deps gain: browser: PreviewBrowser; capture/measure functions (default the
-// real ones; tests inject fakes); measureTimeoutMs (default 6000); previewDeadlineMs (default 90_000).
+// createHtmlRenderService deps gain: browser: PreviewBrowser; slots: BrowserSlots; capture/measure
+// functions (default the real ones; tests inject fakes); measureTimeoutMs (default 6000);
+// previewDeadlineMs (default 90_000). Each deadline is one AbortController whose signal goes to
+// the install wait, slots.run and the browser call.
 ```
 
 - `preview`: the same source rules as publish; images missing → reported in `missingImages`, not an error. Width clamped to 240–1,600 (default 728). Appearance from the argument, else `"dark"` with the baseline themes. *(Deviation from t3code, which falls back to the last viewer's theme: Taskflow has no viewer-theme registry. Recorded, not a gap.)* Screenshot clip height `min(contentHeight, 4000)`, console ≤ 20 messages of ≤ 500 characters each, capture timeout 20 s, at most 2 browsers at once (the shared semaphore), and an overall deadline of 90 s covering the install wait (≤ 45 s), the permit wait and the capture, so it always answers inside the endpoint's 120 s HTTP deadline (Section 3).
@@ -97,15 +112,20 @@ export interface HtmlRenderService {
   - a page `<div style="height:900px">` at width 728 → `contentHeight` ≥ 900 and a PNG starting with the PNG signature;
   - `console.error("x")` → a captured `{level:"error", text:"x"}`;
   - **positive control:** an inline script that writes into the DOM and a `data:image/png` image both take effect (visible in the measured height or a console line);
-  - **refusals:** `fetch("http://127.0.0.1:<port>/x")`, an `<img>` and an `<iframe>` pointing at the local server, and `fetch`/`<img>`/`<iframe>` on `file://<tmp>/secret.txt` all fail (console reports it, and the local server's request count stays 0); `new RTCPeerConnection` throws or is undefined; `location.href = "http://127.0.0.1:<port>/"` leaves the page in place (count stays 0); another path on the page origin is refused;
-  - **cleanup:** after a capture and after a capture that throws, no `taskflow-html-preview-*` dir is left under the injected `profileRoot`;
+  - **refusals, proven at the layer that refuses them:**
+    - CSP (only if the owner keeps the fetch directives; otherwise these move to the proxy list below): `fetch("http://127.0.0.1:<port>/x")`, an `<img>` and an `<iframe>` on the local HTTP server fail with a CSP violation in the console, and the server's request count stays 0.
+    - Proxy: `fetch("https://127.0.0.1:<tcp port>/")` (allowed by the CSP, so it reaches the SOCKS proxy) against a raw TCP server that counts connections → the proxy's refusal counter (an injectable hook on `startPublicProxy`) goes up by one and the TCP server sees 0 connections.
+    - Interception: `fetch`/`<img>`/`<iframe>` on `file://<tmp>/secret.txt` fail and the secret text never appears in the DOM or console; `location.href = "http://127.0.0.1:<port>/"` leaves the page in place (count stays 0); another path on the page origin is refused.
+    - `new RTCPeerConnection` throws or is undefined.
+  - **cleanup:** after a capture, after a capture that throws, and after a capture aborted mid-load, no `taskflow-html-preview-*` dir is left under the injected `profileRoot` and no Chrome child process is left running;
   - `measureHtmlHeights` on a fluid page returns 9 pairs, non-increasing in height as width grows.
-  - Non-browser unit tests in `html-render-service.test.ts` (fakes, no Chrome): `publish` with a browser that is not installed → no `heights` and no install attempt; with a measure that never resolves and `measureTimeoutMs: 50` → published without `heights`; three concurrent previews with a fake capture that waits → at most 2 run at once (the third starts when one finishes); a measurement waiting behind two previews times out on `measureTimeoutMs`; a preview whose install wait never ends answers by `previewDeadlineMs` with the "installing" error.
+  - `browser-slots.test.ts`: three `run`s with works that wait → at most 2 run at once, the third starts when one finishes; aborting the queued third → it rejects and its `work` never starts; aborting a running `work` whose cleanup takes 50 ms → the next queued `work` starts only after that cleanup.
+  - Non-browser unit tests in `html-render-service.test.ts` (fakes, no Chrome): `publish` with a browser that is not installed → no `heights` and no install attempt; with a measure that only settles on abort and `measureTimeoutMs: 50` → published without `heights`, and the fake saw the abort; a measurement waiting behind two previews times out on `measureTimeoutMs` and never starts; a preview whose install wait never ends answers by `previewDeadlineMs` with the "installing" error; `preview` with a fake capture: a page with a missing image → `missingImages` lists its path; `appearance: "light"` reaches the capture's theme as light, and no `appearance` → dark; no `width` → 728, `width: 100` → 240, `width: 5000` → 1600.
   - `json-rpc.test.ts`: `tools/list` now has both tools, with `html_preview`'s schema and annotations equal to literal values copied from t3code; `html_preview` returns `structuredContent` with `screenshot.{mimeType,width,height}` and no bytes, a text block equal to `JSON.stringify(structuredContent)`, and an image block.
 - [ ] **Step 3: Run** → fails.
 - [ ] **Step 4: Implement** `headless-chrome.ts`, `preview`, the measuring `publish`, and `htmlPreviewTool`.
 - [ ] **Step 5: Run** the tests (with `TASKFLOW_TEST_CHROME` pointing at the installed browser) → pass.
-- [ ] **Step 6: Live check:** in the dev sandbox, ask a Claude session to preview then render a small chart page. Confirm the preview thumbnail appears on its tool row and the render item carries `heights`. Note it in `handoff.md`.
+- [ ] **Step 6: Live check:** in the dev sandbox, for **each installed agent that passed Task 3.5**, in its default (prompting) permission mode, ask it to preview then render a small chart page. Confirm no approval prompt appears for either tool, the preview thumbnail appears on its tool row and the render item carries `heights`. Add an `html_preview` column to `handoff.md` → "Live agent check"; a prompt or failure gets the Task 3.5 Step 3 treatment.
 - [ ] **Step 7: Commit** `feat(backend): html_preview and measured render heights through headless Chrome`.
 
 ## Done when
