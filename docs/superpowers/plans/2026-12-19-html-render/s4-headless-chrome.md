@@ -13,9 +13,12 @@ Owner decision (spec, 2026-12-19): the ~100 MB one-time download per backend mac
   - `public-proxy.ts`: the SOCKS5 proxy.
   - `headless-chrome.ts`: launch, CDP, screenshot, measure.
   - `browser-slots.ts`: the shared 2-permit, abortable semaphore.
+  - `zip-archive.ts`: a promise wrapper over `yauzl` (`lazyEntries: true`, one entry at a time), ported from t3code `apps/server/src/zipArchive.ts` (112 lines). Add `yauzl` and `@types/yauzl` (dev) to `packages/backend/package.json` (pure JS, so `bun build --compile` bundles it on every target). The extract step ports t3code `PreviewBrowser.ts:245-300` exactly: only entries under `chrome-headless-shell-<platform>/`, no `..`, no path escaping the destination, regular files and directories only (unix mode), no encrypted entries, compression store or deflate only, else the whole install fails with "unsafe entry".
   - `__tests__/` for each.
 - Modify `html-render-service.ts`: add `preview`, and measure heights in `publish` when Chrome is installed.
-- Modify `services/mcp/html-tools.ts`: add `htmlPreviewTool`; register it in the MCP route's tool list.
+- Modify `services/mcp/html-tools.ts`: add `htmlPreviewTool`; register it in the MCP route's tool list (`api/routes/mcp-routes.ts`).
+- Modify `packages/backend/src/index.ts` where Section 3 builds `htmlRenderService`: create `createPreviewBrowser({ baseDir: config.baseDir })` and `createBrowserSlots(2)` and pass them to it.
+- Modify `THIRD_PARTY_LICENSES.md`: add `yauzl` (MIT), and this section's ported files under the `6e8a3394` t3code entry (Global Constraints).
 - Rename t3code identifiers: page host `taskflow-page.localhost`, temp profile prefix `taskflow-html-preview-`, env switch `TASKFLOW_HTML_PREVIEW_SANDBOX=0` for `--no-sandbox`.
 
 **Isolation controls to port exactly** (t3code `headlessChrome.ts`; each is pinned by a test below):
@@ -59,7 +62,7 @@ export function captureHtmlScreenshot(executable: string, html: string, opts: {
 export function measureHtmlHeights(executable: string, html: string, opts: {
     theme: HtmlRenderTheme; signal: AbortSignal; profileRoot?: string;
 }): Promise<[number, number][]>;
-// The service passes the dark baseline theme with HTML_RENDER_MEASURE_FONTS (t3code MEASURE_FRAGMENT,
+// The service passes deps.baselineTheme(HTML_RENDER_MEASURE_FONTS).dark (t3code MEASURE_FRAGMENT,
 // HtmlRender.ts:519-521), so measured heights use the Arial-metric fonts the clients fall back to.
 // Both own one Chrome process, one proxy and one profile dir for their call. On abort (or any
 // error) they kill Chrome, close the proxy, remove the profile, and only then reject; the promise
@@ -104,7 +107,7 @@ export interface HtmlRenderService {
 ### Task 4.1: Preview browser install and the proxy
 
 - [ ] **Step 1: Write failing tests:**
-  - `preview-browser.test.ts` with an injected fetch and a fake zip: a size mismatch or SHA-256 mismatch → no executable installed and an error; a correct archive → `installed()` returns the path; two concurrent `executable()` calls download once; an unsupported platform → "not supported".
+  - `preview-browser.test.ts` with an injected fetch and a fake zip: a size mismatch or SHA-256 mismatch → no executable installed and an error; a correct archive → `installed()` returns the path; an archive with a `../x` entry, a symlink entry or an entry outside the platform root → install fails and nothing is left in the install dir; two concurrent `executable()` calls download once; an unsupported platform → "not supported".
   - `public-proxy.test.ts` (port t3code's): CONNECT to 127.0.0.1, 10.0.0.1, 192.168.1.1, 169.254.1.1, 100.64.0.1, 198.18.0.1 and the host's own interface address are refused; a public address is attempted (use a stub resolver/connector so the test needs no network).
 - [ ] **Step 2: Run** → fails.
 - [ ] **Step 3: Implement** `preview-browser.ts` and `public-proxy.ts`.

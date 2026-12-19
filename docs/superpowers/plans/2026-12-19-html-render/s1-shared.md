@@ -31,7 +31,7 @@ t3code sources (relative to a clone at `6e8a3394`): `packages/shared/src/htmlRen
 - Create `packages/shared/src/utils/html-render/` with:
   - `constants.ts`: the constants below.
   - `reference.ts`: `clampHtmlRenderHeight`, `readHtmlRenderReference`, `htmlRenderFrameHeight`, `createHtmlRenderHeightFollower`, `isHtmlRenderToolName`, `isHtmlPreviewToolName`.
-  - `theme.ts`: `htmlRenderTheme` (t3code's contrast push included), `htmlRenderThemeFromCssVariables`, `htmlRenderThemeFragment`, `htmlRenderThemeMessage`, `HTML_RENDER_DEFAULT_FONTS`, `HTML_RENDER_MEASURE_FONTS`.
+  - `theme.ts`: `htmlRenderThemeFromCssVariables` (t3code's contrast push included; t3code's `htmlRenderTheme` palette builder isn't ported, every caller starts from CSS variables), `htmlRenderThemeFragment`, `htmlRenderThemeMessage`, `HTML_RENDER_DEFAULT_FONTS`, `HTML_RENDER_MEASURE_FONTS`.
   - `bootstrap.ts`: `injectHtmlRenderBootstrap`.
   - `protocol.ts`: `readHtmlRenderContentHeight`, `readHtmlRenderLinkRequest`, `readHtmlRenderImageRequest`, `readHtmlRenderEscape`, `htmlRenderResult`, `HTML_RENDER_ESCAPE_SCRIPT`, `HTML_RENDER_NATIVE_OPEN_IMAGE_SCRIPT`, `HTML_RENDER_CONTAIN_SCROLL_FRAGMENT`.
   - `assets/` (ported page sources: `bootstrap.js`, `base.css`, `escape.js`, `scroll-into-view.js`, `open-image.js`, `native-open-image.js`).
