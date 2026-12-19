@@ -44,7 +44,7 @@ Neon gets strict guidance: do only the section's tasks, make no design decisions
 ## Gates where the chain stops for the owner
 
 - **Plan approval:** after the plan review reaches zero confirmed blockers and majors.
-- **Section 3, Task 3.4:** an agent can't reach the MCP endpoint, or an ACP agent needs a stdio bridge.
+- **Section 3, Task 3.5:** an agent still can't use the tools after the fallback (SDK transport, and both HTTP and stdio for ACP agents).
 - **Section 7, Task 7.3:** the owner tries it and decides on TestFlight.
 - **Anything** that needs a spec change, or a check that fails for reasons outside the section.
 

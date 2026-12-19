@@ -17,6 +17,13 @@ Owner decision (spec, 2026-12-19): the ~100 MB one-time download per backend mac
 - Modify `services/mcp/html-tools.ts`: add `htmlPreviewTool`; register it in the MCP route's tool list.
 - Rename t3code identifiers: page host `taskflow-page.localhost`, temp profile prefix `taskflow-html-preview-`, env switch `TASKFLOW_HTML_PREVIEW_SANDBOX=0` for `--no-sandbox`.
 
+**Isolation controls to port exactly** (t3code `headlessChrome.ts`; each is pinned by a test below):
+- Launch flags (:195-210): `--headless=new --remote-debugging-pipe` (or the port fallback below) `--no-first-run --no-default-browser-check --disable-gpu --hide-scrollbars --mute-audio --block-new-web-contents --proxy-server=socks5://127.0.0.1:<proxy port> --proxy-bypass-list=<-loopback> --force-webrtc-ip-handling-policy=disable_non_proxied_udp [--no-sandbox] --user-data-dir=<temp profile> about:blank`.
+- Per page (:457-478): `Page.addScriptToEvaluateOnNewDocument` (runImmediately) deletes `RTCPeerConnection` and `webkitRTCPeerConnection`; `Fetch.enable` with patterns `[{ urlPattern: "http://taskflow-page.localhost/*" }, { urlPattern: "*", resourceType: "Document" }]`.
+- `Fetch.requestPaused` (:300-319): fulfil only the exact page URL, with the page bytes and `Content-Security-Policy: HTML_RENDER_PAGE_CSP` (so the preview obeys the same rules as the clients); continue subframe documents of other origins (they go through the proxy); fail everything else intercepted with `AccessDenied` (main-frame navigations, other paths on the page origin).
+- Profile: a temp dir with the prefix above, removed recursively on every path (:559-570).
+- Concurrency: one 2-permit semaphore shared by preview and measurement (`HtmlRender.ts:516, 534, 547`); the measurement timeout covers the wait for a permit too.
+
 ## Interfaces
 
 **Consumes:** Section 2's `HtmlRenderService`, `HtmlRenderError`, `readPageFile`, `rejectViewportHeight`, `inlineLocalImages`; Section 1's constants, `htmlRenderThemeFromCssVariables`, `HTML_RENDER_MEASURE_FONTS`; Section 3's `McpTool`.
@@ -41,30 +48,33 @@ export function startPublicProxy(): Promise<{ port: number; close(): Promise<voi
 
 // headless-chrome.ts
 export function captureHtmlScreenshot(executable: string, html: string, opts: {
-    width: number; theme: HtmlRenderTheme;
+    width: number; theme: HtmlRenderTheme; profileRoot?: string;   // profileRoot injectable for tests
 }): Promise<{
-    png: Uint8Array; width: number; contentHeight: number; capturedHeight: number;
+    png: Uint8Array; width: number; height: number; contentHeight: number; capturedHeight: number;
     consoleMessages: { level: "log" | "info" | "warning" | "error"; text: string }[];
 }>;
-export function measureHtmlHeights(executable: string, html: string): Promise<[number, number][]>;
+export function measureHtmlHeights(executable: string, html: string, opts?: { profileRoot?: string }): Promise<[number, number][]>;
 
 // html-render-service.ts (additions)
 export interface HtmlRenderPreviewInput { html?: string; path?: string; width?: number; appearance?: "dark" | "light" }
+export interface HtmlRenderPreviewResult {
+    width: number; contentHeight: number; capturedHeight: number;
+    consoleMessages: { level: "log" | "info" | "warning" | "error"; text: string }[];
+    missingImages?: string[];
+    screenshot: { mimeType: "image/png"; data: Uint8Array; width: number; height: number };
+}
 export interface HtmlRenderService {
-    publish(…): Promise<SdkHtmlRender>;        // now with `heights` when installed() and measuring succeeds in 6 s
-    preview(sessionId: string, input: HtmlRenderPreviewInput): Promise<{
-        width: number; contentHeight: number; capturedHeight: number;
-        consoleMessages: { level: string; text: string }[];
-        missingImages?: string[];
-        png: Uint8Array;
-    }>;
+    publish(…): Promise<SdkHtmlRender>;        // now with `heights` when installed() and measuring succeeds in time
+    preview(sessionId: string, input: HtmlRenderPreviewInput): Promise<HtmlRenderPreviewResult>;
     readonly ledger: HtmlRenderLedger;
 }
+// createHtmlRenderService deps gain: browser: PreviewBrowser; capture/measure functions (default the
+// real ones; tests inject fakes); measureTimeoutMs (default 6000); previewDeadlineMs (default 90_000).
 ```
 
-- `preview`: the same source rules as publish; images missing → reported in `missingImages`, not an error. Width clamped to 240–1,600 (default 728). Appearance from the argument, else the backend's baseline appearance (dark). Screenshot clip height `min(contentHeight, 4000)`, console ≤ 20 messages of ≤ 500 characters each, overall timeout 20 s, at most 2 browsers at once (a semaphore shared with measurement).
-- `measure` in `publish`: only when `installed()` is non-null; a 6 s timeout; on any failure log a warning and publish without `heights`. Never triggers an install.
-- `html_preview` tool: input `{ path?, html?, width?, appearance? }` with t3code's descriptions (`tools.ts:28-74`, renamed). The result is a text block with the JSON metadata (no image bytes) plus an `image` block (`image/png`, base64). The drivers' existing tool-output image path stores it, so it shows as a tool thumbnail.
+- `preview`: the same source rules as publish; images missing → reported in `missingImages`, not an error. Width clamped to 240–1,600 (default 728). Appearance from the argument, else `"dark"` with the baseline themes. *(Deviation from t3code, which falls back to the last viewer's theme: Taskflow has no viewer-theme registry. Recorded, not a gap.)* Screenshot clip height `min(contentHeight, 4000)`, console ≤ 20 messages of ≤ 500 characters each, capture timeout 20 s, at most 2 browsers at once (the shared semaphore), and an overall deadline of 90 s covering the install wait (≤ 45 s), the permit wait and the capture, so it always answers inside the endpoint's 120 s HTTP deadline (Section 3).
+- `measure` in `publish`: only when `installed()` is non-null; `measureTimeoutMs` (6 s) including the permit wait; on any failure log a warning and publish without `heights`. Never triggers an install.
+- `html_preview` tool: input `{ path?, html?, width?, appearance? }` with t3code's schema and descriptions (`tools.ts:28-74`, renamed); annotations `{ title: "Preview HTML", readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true }`. Result (t3code `McpHttpServer.ts:993-1063`): `metadata = { width, contentHeight, capturedHeight, consoleMessages, missingImages?, screenshot: { mimeType, width, height } }` (no bytes); `structuredContent = metadata`; `content = [{ type: "text", text: JSON.stringify(metadata) }, { type: "image", data: <base64 PNG>, mimeType: "image/png" }]`. The drivers' existing tool-output image path stores the image, so it shows as a tool thumbnail.
 
 **CDP transport:** t3code uses `--remote-debugging-pipe` on fds 3/4. Step 1 of Task 4.2 checks whether Bun 1.5 `Bun.spawn` (or `node:child_process` under Bun) passes extra pipe fds. If it does, use the pipe. If not, use `--remote-debugging-port=0`, read `DevToolsActivePort` from the profile dir, and connect over WebSocket. Record the choice in `handoff.md`.
 
@@ -83,13 +93,15 @@ export interface HtmlRenderService {
 ### Task 4.2: Screenshot, measurement, `html_preview`
 
 - [ ] **Step 1: Spike the CDP transport** (see above) in a scratch script, not committed. Record the result.
-- [ ] **Step 2: Write failing tests** in `headless-chrome.test.ts`, skipped unless `TASKFLOW_TEST_CHROME=<path>` is set (so CI without Chrome stays green), plus a run with the real installed browser on this machine:
+- [ ] **Step 2: Write failing tests** in `headless-chrome.test.ts`, skipped unless `TASKFLOW_TEST_CHROME=<path>` is set (so CI without Chrome stays green), plus a run with the real installed browser on this machine. Fixtures are controlled: a temp dir with `secret.txt`, and a local HTTP server on `127.0.0.1:<random port>` that counts requests.
   - a page `<div style="height:900px">` at width 728 → `contentHeight` ≥ 900 and a PNG starting with the PNG signature;
   - `console.error("x")` → a captured `{level:"error", text:"x"}`;
-  - a page that fetches `http://127.0.0.1:<backend port>/api/system` → the request fails (proxy), and the page cannot navigate the top frame away;
+  - **positive control:** an inline script that writes into the DOM and a `data:image/png` image both take effect (visible in the measured height or a console line);
+  - **refusals:** `fetch("http://127.0.0.1:<port>/x")`, an `<img>` and an `<iframe>` pointing at the local server, and `fetch`/`<img>`/`<iframe>` on `file://<tmp>/secret.txt` all fail (console reports it, and the local server's request count stays 0); `new RTCPeerConnection` throws or is undefined; `location.href = "http://127.0.0.1:<port>/"` leaves the page in place (count stays 0); another path on the page origin is refused;
+  - **cleanup:** after a capture and after a capture that throws, no `taskflow-html-preview-*` dir is left under the injected `profileRoot`;
   - `measureHtmlHeights` on a fluid page returns 9 pairs, non-increasing in height as width grows.
-  - Non-browser unit tests in `html-render-service.test.ts`: `publish` with a fake browser that is not installed → no `heights` and no install attempt; with a fake measure that hangs → published after ~6 s without `heights`.
-  - `json-rpc.test.ts`: `tools/list` now has both tools; `html_preview` returns a text block and an image block.
+  - Non-browser unit tests in `html-render-service.test.ts` (fakes, no Chrome): `publish` with a browser that is not installed → no `heights` and no install attempt; with a measure that never resolves and `measureTimeoutMs: 50` → published without `heights`; three concurrent previews with a fake capture that waits → at most 2 run at once (the third starts when one finishes); a measurement waiting behind two previews times out on `measureTimeoutMs`; a preview whose install wait never ends answers by `previewDeadlineMs` with the "installing" error.
+  - `json-rpc.test.ts`: `tools/list` now has both tools, with `html_preview`'s schema and annotations equal to literal values copied from t3code; `html_preview` returns `structuredContent` with `screenshot.{mimeType,width,height}` and no bytes, a text block equal to `JSON.stringify(structuredContent)`, and an image block.
 - [ ] **Step 3: Run** → fails.
 - [ ] **Step 4: Implement** `headless-chrome.ts`, `preview`, the measuring `publish`, and `htmlPreviewTool`.
 - [ ] **Step 5: Run** the tests (with `TASKFLOW_TEST_CHROME` pointing at the installed browser) → pass.
@@ -98,4 +110,4 @@ export interface HtmlRenderService {
 
 ## Done when
 
-Tests pass (browser tests run once with the real browser), typecheck and lint pass, and `handoff.md` records the CDP transport choice, the install path, and the live check.
+Tests pass (browser tests run once with the real browser), typecheck and lint (config copy) pass, and `handoff.md` records the CDP transport choice, the install path, and the live check.

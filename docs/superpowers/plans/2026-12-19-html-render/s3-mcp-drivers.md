@@ -1,33 +1,41 @@
-# Section 3: MCP endpoint, driver wiring, live agent check
+# Section 3: MCP endpoint, driver wiring, stdio bridge, live agent check
 
-**Implementer:** Neon. **Review:** Sol (Mode A). **Gate:** Task 3.4 (see `chain.md`).
+**Implementer:** Neon. **Review:** Sol (Mode A). **Gate:** Task 3.5 (see `chain.md`).
 
-t3code sources: `apps/server/src/mcp/toolkits/html/{tools.ts,handlers.ts}` (tool schemas, descriptions, result message), `apps/server/src/mcp/McpHttpServer.ts` (result shaping :993-1066), provider wiring `apps/server/src/orchestration-v2/Adapters/ClaudeAdapter.ts:3024-3065`, `CodexAdapter.ts:1827-1875`, `packages/provider-acp/src/server/adapter.ts:1279-1330` (HTTP vs stdio), ACP recovery `adapter.ts:7233-7277`.
+t3code sources: `apps/server/src/mcp/toolkits/html/{tools.ts,handlers.ts}` (tool schemas, descriptions, annotations, result message), `apps/server/src/mcp/McpHttpServer.ts` (result shaping :993-1066), `apps/server/src/mcp/AcpMcpStdioBridge.ts` + `apps/server/src/cli/acpMcpBridge.ts` (the stdio bridge), provider wiring `apps/server/src/orchestration-v2/Adapters/ClaudeAdapter.ts:3024-3065` (incl. the MCP tool timeout :3027, :3061 and `allowedTools`), `CodexAdapter.ts:1775, 1827-1875` (incl. `tool_timeout_sec`) and its elicitation handling `:7248-7290`, `packages/provider-acp/src/server/adapter.ts:1337-1372` (built-in stdio vs HTTP entry, HTTP opt-in per flavor) and `packages/provider-acp/src/server/AcpSessionRuntime.ts:2309-2327` (transport selection).
 
-**MCP server library: none.** Write a minimal stateless streamable-HTTP JSON-RPC handler: every `POST` answers `application/json` (never SSE), `GET` and `DELETE` answer 405, notifications answer 202 with no body. Task 3.4 proves Claude, Codex and the ACP agents accept it; if one does not, switch to `@modelcontextprotocol/sdk`'s web-standard streamable HTTP transport in stateless mode, keeping the same tool handlers, and record why in `handoff.md`.
+**MCP server library: none.** Write a minimal stateless streamable-HTTP JSON-RPC handler: every `POST` answers `application/json` (never SSE), `GET` and `DELETE` answer 405, notifications answer 202 with no body.
+
+**Fallback order (decided here, not at the gate):** if Task 3.5 shows an agent rejecting the minimal handler, first switch to `@modelcontextprotocol/sdk`'s web-standard streamable HTTP transport in stateless mode, keeping the same tool handlers, and repeat that agent's check; record why in `handoff.md`. Only if the agent still can't use the tools does the gate stop the chain.
 
 ## Files
 
 - Create `packages/backend/src/services/mcp/`:
   - `json-rpc.ts`: request/response types and `handleMcpPost`.
   - `html-tools.ts`: the `html_render` tool (definition + handler). Section 4 adds `html_preview` here.
+  - `stdio-bridge.ts`: `runMcpStdioBridge` (stdin lines → `POST` → stdout lines).
+  - `self-invocation.ts`: `mcpBridgeCommand()`.
   - `__tests__/`.
-- Create `packages/backend/src/api/routes/mcp-routes.ts`: `registerMcpRoutes(router, deps)` for `POST|GET|DELETE /api/mcp`; called from `api/routes.ts` `registerApiRoutes`.
-- Modify `packages/backend/src/api/router.ts`: `isSdkAgentRouteAllowed` allows `/api/mcp` (all three methods). Every other principal gets 403 there.
-- Modify the route guard path so a request to `/api/mcp` carrying any `Origin` header gets 403 before the handler runs (`ws/auth.ts` already rejects `sdk-agent` on the Tailnet host).
+- Create `packages/backend/src/api/routes/mcp-routes.ts`: `registerMcpRoutes(router, deps)` for `POST|GET|DELETE /api/mcp`; called from `api/routes.ts` `registerApiRoutes`. The handler itself requires `ctx.principal === "sdk-agent"` (403 otherwise: the router lets the `local` principal reach every route, `api/router.ts:192-212`) and 403s any request carrying an `Origin` header, before parsing the body.
+- Modify `packages/backend/src/api/router.ts`: `isSdkAgentRouteAllowed` allows `/api/mcp` (all three methods).
+- Modify `packages/backend/src/ws/server.ts` (~:372-386, next to the other `server.timeout(req, …)` branches): `POST /api/mcp` from an authenticated `sdk-agent` context gets `server.timeout(req, 120)`. Unauthenticated requests keep the default.
+- Modify `packages/backend/src/index.ts`: before the backend starts, `process.argv` containing `mcp-stdio-bridge` runs `runMcpStdioBridge()` and exits (the bridge never starts a server).
 - Modify `packages/backend/src/services/sdk/types.ts`: `SdkDriverStartContext` gains `mcp` and `htmlRenders` (below).
-- Modify `packages/backend/src/services/session-lifecycle.ts` (~:1481-1572, where `env` and the token are built): fill `mcp` from `backendHttpOrigin(getPort())` and the same `sdk-agent` token, and `htmlRenders` from the service's ledger bound to the session. Call `ledger.forget(sessionId)` where the session's other per-session state is released.
+- Modify `packages/backend/src/services/session-lifecycle.ts` (~:1481-1572, where `env` and the token are built): fill `mcp` from `backendHttpOrigin(getPort())` and the same `sdk-agent` token, and `htmlRenders.take` from the service's ledger bound to the session. Call `ledger.forget(sessionId)` where the session's other per-session state is released.
 - Modify the drivers:
-  - `claude-driver.ts`: `sdkOptions.mcpServers = { taskflow: { type: "http", url, headers: { Authorization } } }`. `canUseTool` (~:2101) returns allow, without a pending request, when `isHtmlRenderToolName(toolName) || isHtmlPreviewToolName(toolName)`.
-  - `codex-driver.ts` (`threadConfigOverrides`, ~:2689-2694, used by `thread/start` and `thread/resume`): add `mcp_servers.taskflow.url` and `mcp_servers.taskflow.http_headers` = `{ Authorization }`, plus whatever key the installed Codex uses to skip approval for this server's tools (check `codex-schemas.json` or `codex --help`; record it in `handoff.md`).
+  - `claude-driver.ts`: `sdkOptions.mcpServers = { taskflow: { type: "http", url, headers: { Authorization }, timeout: 120_000 } }` (`McpHttpServerConfig.timeout`, SDK 0.3.341; Claude's default is 60 s). Add `mcp__taskflow__html_render` and `mcp__taskflow__html_preview` to `allowedTools` (t3code pre-approves the same way), and `canUseTool` (~:2101) also returns allow, without a pending request, when `isHtmlRenderToolName(toolName) || isHtmlPreviewToolName(toolName)`, in every permission mode.
+  - `codex-driver.ts` (`threadConfigOverrides`, ~:2689-2694, used by `thread/start` and `thread/resume`): add `mcp_servers.taskflow.url`, `mcp_servers.taskflow.http_headers` = `{ Authorization }` and `mcp_servers.taskflow.tool_timeout_sec = 120`. Approvals: handle the `mcpServer/elicitation/request` server request (today unknown requests get `-32601`, `codex-driver.ts:2622-2624`) by accepting it, in every permission mode, when it names server `taskflow` and tool `html_render` or `html_preview` (t3code `CodexAdapter.ts:7248-7290` for the request and reply shapes); any other elicitation keeps today's `-32601`. If the installed Codex (`codex app-server generate-json-schema`) has a per-server or per-tool approval key, set it too and record it in `handoff.md`.
   - `acp-protocol.ts` `parseInitializeResult`: read `mcpCapabilities.http` (v1 `agentCapabilities.mcpCapabilities`, v2 `capabilities.mcp`, snake-case variants as the function already handles) into `AcpInitializeCapabilities.mcpHttp: boolean`.
-  - `acp-driver.ts`: `session/new`, `session/load`, `session/resume` (~:4381, 4401, 4423, 4457) send `[{ type: "http", name: "taskflow", url, headers: [{ name: "Authorization", value }] }]` when `mcpHttp`, else `[]` (Task 3.4 decides whether a stdio bridge is needed).
-  - All three: when a `tool_call` item completes and `isHtmlRenderToolName(item.toolName)`, set `item.htmlRender = ctx.htmlRenders.take(item.output) ?? undefined` before emitting. A later upsert that replaces the item carries `htmlRender` forward (the same way `outputImages` is carried).
-- Tests: `services/mcp/__tests__/json-rpc.test.ts`, `api/routes/__tests__/mcp-routes.test.ts` (or the repo's route-test location), driver tests next to the existing ones (`services/sdk/__tests__/`, the `createSdkSessionHarness` fake).
+  - `acp-driver.ts`: `session/new`, `session/load`, `session/resume` (~:4381 resume, 4401 load, 4423 resume, 4457 new) send the `taskflow` server as:
+    - **HTTP** `{ type: "http", name: "taskflow", url, headers: [{ name: "Authorization", value }] }` only when the agent advertises `mcpHttp` **and** its `AcpAgentType` opts in (`ACP_MCP_OVER_HTTP: Record<AcpAgentType, boolean>`, `antigravity: true`, the others `false`, as t3code opts in per flavor because some agents drop injected HTTP servers);
+    - else **stdio** `{ name: "taskflow", command, args, env: [{ name: "TASKFLOW_MCP_URL", value: url }, { name: "TASKFLOW_MCP_AUTHORIZATION", value }] }` from `mcpBridgeCommand()`. Stdio is the transport every ACP agent must accept.
+    - `session/request_permission` (~:3755-3790): auto-allow (`allow_once`), in every mode, when the tool's name or title resolves to `html_render`/`html_preview` via `isHtmlRenderToolName`/`isHtmlPreviewToolName`; everything else keeps today's rules.
+  - All three: when emitting a `tool_call` item, set `item.htmlRender = resolveToolHtmlRender(ctx.htmlRenders.take, { toolName, status, isError, input: <the raw arguments object the driver parsed>, output, previous: <the item this upsert replaces> })` (Section 2). A later upsert that replaces the item carries `htmlRender` forward (the same way `outputImages` is carried: `claude-driver.ts:2800`, `acp-driver.ts:1466, 1499`, codex's item rebuild ~:1708-1758).
+- Tests: `services/mcp/__tests__/json-rpc.test.ts`, `stdio-bridge.test.ts`, `self-invocation.test.ts`, `api/routes/__tests__/mcp-routes.test.ts` (or the repo's route-test location), a real-listener test next to `ws/server.test.ts`, and driver tests next to the existing ones using **the real drivers' fixtures**: `createFakeQueryFn` (`claude-driver.test.ts:48`, `makeStartCtx` :230), `createFakeRpcFactory` (`codex-driver.test.ts:216`, `makeStartCtx` :322), `FakeAcpRpcPeer` (`acp-driver.test.ts:42`, `makeStartCtx` :172). Each `makeStartCtx` gains `mcp` and `htmlRenders`. (`createSdkSessionHarness` only wires `FakeSdkDriver`; use it only for transcript behaviour.)
 
 ## Interfaces
 
-**Consumes:** Section 2's `HtmlRenderService`, `HtmlRenderError`; Section 1's tool-name helpers, constants and guides.
+**Consumes:** Section 2's `HtmlRenderService`, `HtmlRenderError`, `HtmlRenderTakeQuery`, `resolveToolHtmlRender`; Section 1's tool-name helpers, constants and guides.
 
 **Produces:**
 
@@ -36,19 +44,20 @@ t3code sources: `apps/server/src/mcp/toolkits/html/{tools.ts,handlers.ts}` (tool
 interface SdkDriverStartContext {
     // …existing
     mcp: { url: string; authorization: string };          // url = `${origin}/api/mcp`, authorization = `Bearer <token>`
-    htmlRenders: { take(toolOutput: string | undefined): SdkHtmlRender | null };
+    htmlRenders: { take(query: HtmlRenderTakeQuery): SdkHtmlRender | null };
 }
 
 // services/mcp/json-rpc.ts
 export interface McpTool {
     name: string;
     description: string;
-    inputSchema: object;                                   // JSON Schema
-    annotations?: { readOnlyHint?: boolean; destructiveHint?: boolean; idempotentHint?: boolean; openWorldHint?: boolean };
+    inputSchema: object;                                   // JSON Schema, advertised as is
+    annotations: { title: string; readOnlyHint: boolean; destructiveHint: boolean; idempotentHint: boolean; openWorldHint: boolean };
     call(sessionId: string, args: unknown): Promise<McpToolResult>;
 }
 export interface McpToolResult {
     content: ({ type: "text"; text: string } | { type: "image"; data: string; mimeType: string })[];
+    structuredContent?: Record<string, unknown>;
     isError?: boolean;
 }
 export function handleMcpPost(
@@ -62,56 +71,89 @@ export function handleMcpPost(
 
 // services/mcp/html-tools.ts
 export function htmlRenderTool(service: HtmlRenderService): McpTool;
+
+// services/mcp/stdio-bridge.ts
+export function runMcpStdioBridge(io?: {
+    stdin: AsyncIterable<string>; write(line: string): void;
+    env: Record<string, string | undefined>; fetch: typeof fetch;
+}): Promise<void>;
+// Reads newline-delimited JSON-RPC from stdin; POSTs each message to TASKFLOW_MCP_URL with
+// Authorization: TASKFLOW_MCP_AUTHORIZATION and Content-Type/Accept application/json; writes a
+// 200 body as one line; writes nothing for 202; an HTTP or network failure on a request → a
+// JSON-RPC error line (-32603) with that request's id. Exits when stdin closes. Port the parts of
+// t3code's AcpMcpStdioBridge.ts this needs (no SSE: Taskflow's endpoint never streams).
+
+// services/mcp/self-invocation.ts
+export function mcpBridgeCommand(runtime?: { execPath: string; main: string }): { command: string; args: string[] };
+// Compiled backend (Bun.main under "/$bunfs/") → { command: execPath, args: ["mcp-stdio-bridge"] };
+// dev (`bun run src/index.ts`) → { command: execPath, args: [main, "mcp-stdio-bridge"] }.
 ```
 
-`html_render` tool (t3code `tools.ts:77-112`, `handlers.ts`):
-- input schema `{ path?: string; html?: string (1–512,000); title: string (1–200); height: integer }`;
+`html_render` tool (t3code `tools.ts:77-115`, `handlers.ts`):
+- input schema `{ path?: string; html?: string (1–512,000); title: string (1–200); height: integer }`, with t3code's parameter descriptions;
 - description: t3code's template with `HTML_RENDER_MAX_FIT_HEIGHT`, `HTML_RENDER_LAYOUT_GUIDE`, `HTML_RENDER_THEME_GUIDE`;
-- annotations readOnly, not destructive, not idempotent, openWorld;
-- success: one text block `JSON.stringify({ htmlRender: <SdkHtmlRender>, message: "Shown to the reader above your reply. Don't mention or describe the page; reply with only what it doesn't already say." })`;
+- annotations `{ title: "Render HTML", readOnlyHint: true, destructiveHint: false, idempotentHint: false, openWorldHint: true }`;
+- success: `structuredContent = { htmlRender: <SdkHtmlRender>, message }` and one text block `JSON.stringify(structuredContent)`, with `message` = "Shown to the reader above your reply. Don't mention or describe the page; reply with only what it doesn't already say." (as `McpHttpServer.ts:993-1066` shapes results);
 - `HtmlRenderError` → `isError: true` with its message (and the missing image list).
 
 ## Tasks
 
 ### Task 3.1: JSON-RPC handler and the `html_render` tool
 
-- [ ] **Step 1: Write failing tests** (`json-rpc.test.ts`): `initialize` with `protocolVersion:"2025-03-26"` echoes it; `tools/list` lists `html_render` with the guide texts inside its description; `tools/call html_render` with a fake service returns one text block whose JSON has `htmlRender.renderId`; a service throwing `HtmlRenderError("images_missing", …, ["/a.png"])` → `isError: true` and the text names `/a.png`; `notifications/initialized` → 202; a batch of two requests → two responses; `foo/bar` → -32601; invalid JSON → -32700.
+- [ ] **Step 1: Write failing tests** (`json-rpc.test.ts`): `initialize` with `protocolVersion:"2025-03-26"` echoes it; `tools/list` returns `html_render` whose `inputSchema`, `annotations` and `description` equal literal values in the test (copied from t3code `tools.ts:77-115` with T3 → Taskflow; the description contains the exact guide strings); `tools/call html_render` with a fake service returns `structuredContent.htmlRender.renderId` and one text block equal to `JSON.stringify(structuredContent)`; a service throwing `HtmlRenderError("images_missing", …, ["/a.png"])` → `isError: true` and the text names `/a.png`; `notifications/initialized` → 202; a batch of two requests → two responses; `foo/bar` → -32601; invalid JSON → -32700.
 - [ ] **Step 2: Run** → fails.
 - [ ] **Step 3: Implement** `json-rpc.ts` and `html-tools.ts`.
 - [ ] **Step 4: Run** → passes.
 - [ ] **Step 5: Commit** `feat(backend): minimal MCP JSON-RPC handler with the html_render tool`.
 
-### Task 3.2: The route and its guards
+### Task 3.2: The route, its guards and its deadline
 
-- [ ] **Step 1: Write failing tests:** POST `/api/mcp` with a valid `sdk-agent` bearer on loopback → 200 and the call is scoped to that token's session (a render lands in that session's store); same with an `Origin: http://evil.test` header → 403; with a local desktop (master) credential → 403; with no credential → 401 (as other routes); GET → 405; the same token on the Tailnet host → rejected (existing behaviour, asserted).
+- [ ] **Step 1: Write failing tests** through the **real listener** (`createServer(router, 0, apiRouter, undefined, auth, IDENTITY)` as `ws/server.test.ts:386` does, with a test auth that adds `verifyAgentToken`):
+  - POST `/api/mcp` with a valid `sdk-agent` bearer on loopback → 200, and the call is scoped to that token's session (a render lands in that session's store).
+  - The same bearer with `Origin: null`, with `Origin: file://`, and with a configured `TASKFLOW_UI_ORIGINS` origin → 403 each (all three pass the general auth layer, `ws/auth.ts:61-72, 284-290`, so only the new guard can refuse them).
+  - A local desktop (master) credential → 403; a mobile credential → 403; no credential → 401 (as other routes).
+  - GET → 405; DELETE → 405.
+  - The same token on the Tailnet host → rejected (existing behaviour, asserted).
+  - **Deadline:** a tool whose call resolves after 12 s returns its result over the real listener (`{ timeout: 30_000 }` on the test). Without the `server.timeout` branch the connection drops at 10 s.
 - [ ] **Step 2: Run** → fails.
-- [ ] **Step 3: Implement** `mcp-routes.ts`, the router allowance and the Origin guard.
+- [ ] **Step 3: Implement** `mcp-routes.ts`, the router allowance, the principal and Origin guards, and the `ws/server.ts` deadline branch.
 - [ ] **Step 4: Run** → passes.
 - [ ] **Step 5: Commit** `feat(backend): loopback-only /api/mcp for chat agents`.
 
 ### Task 3.3: Driver wiring and render attachment
 
-- [ ] **Step 1: Write failing tests** with the fake SDK harness, one per driver family:
-  - start context reaches the driver: Claude's `query()` options include `mcpServers.taskflow` with the bearer header; Codex `thread/start` and `thread/resume` params include the `mcp_servers.taskflow.*` overrides; ACP `session/new` sends the HTTP server entry when the initialize result advertises `mcpCapabilities.http`, and `[]` when it does not.
-  - Claude `canUseTool("mcp__taskflow__html_render", …)` allows without emitting an approval request; `canUseTool("mcp__other__x")` still asks.
-  - a completed `tool_call` named per that driver's format (`mcp__taskflow__html_render`, `taskflow/html_render`, an ACP name) whose ledger holds a render gets `htmlRender`; an output that is not JSON still gets the oldest untaken render; a non-render tool never takes one.
-  - **Review Focus 2:** two render calls completing in reverse order, each output naming its own `renderId`, each get their own render.
+- [ ] **Step 1: Write failing tests** with each real driver's fixture (see Files):
+  - Start context reaches the driver: Claude's `query()` options include `mcpServers.taskflow` with the bearer header and `timeout: 120000`, and `allowedTools` includes both tool names; Codex `thread/start` and `thread/resume` params include the `mcp_servers.taskflow.*` overrides incl. `tool_timeout_sec`; ACP `session/new`, `session/load` and `session/resume` send the HTTP entry for `antigravity` advertising `mcpCapabilities.http`, the stdio entry for `opencode` and `kimi` (even though their fixtures advertise HTTP), and the stdio entry for an agent that doesn't advertise HTTP. Add a v1 initialize fixture without `mcpCapabilities`; the synthetic `acpV2.initializeResult` already covers v2 without `mcp`.
+  - **No prompts, in the modes that normally prompt:** Claude `canUseTool("mcp__taskflow__html_render" | "mcp__taskflow__html_preview", …)` in `default` and `plan` modes allows without emitting an approval request, while `canUseTool("mcp__other__x")` still asks. Codex: an `mcpServer/elicitation/request` for `taskflow`/`html_render` is accepted in the default (prompting) mode; one for another server still gets `-32601`. ACP: a `session/request_permission` for `html_preview` in manual and workspace modes is answered `allow_once` with no pending request; one for an unrelated tool in the same modes still creates a pending request.
+  - Render attachment, per driver name format (`mcp__taskflow__html_render`, `taskflow/html_render`, an ACP name): a completed call whose output names a recorded render gets it; a completed call whose output is a summary (not JSON) gets the render matching its raw input; a non-render tool never calls `take`.
+  - **Review Focus 2:** two render calls with different html completing in reverse order with summary outputs each get their own render; a repeated completion upsert of the first while the second is still pending keeps the first's render and leaves the second's entry untaken; a failed render call gets no `htmlRender` and drains its own entry.
   - **Review Focus 3:** a later upsert of the same item id without `htmlRender` keeps the earlier `htmlRender`.
 - [ ] **Step 2: Run** → fails.
 - [ ] **Step 3: Implement** the context fields, `session-lifecycle` wiring and the driver changes.
 - [ ] **Step 4: Run** → passes; `bun run typecheck` → passes.
 - [ ] **Step 5: Commit** `feat(backend): give chat agents the taskflow MCP server and attach html renders to tool items`.
 
-### Task 3.4: Live agent check (gate)
+### Task 3.4: The stdio bridge for ACP agents
 
-Use the dev backend sandbox (`docs/superpowers/plans/2026-12-16-native-mobile-app/handoff.md`, Section 3–7 facts; memory: fake `HOME` + `TASKFLOW_DEV_PORT`, seeded over the WS API). For **each installed chat agent** (Claude, Codex, OpenCode, Kimi, Antigravity; skip any not installed and say so):
+- [ ] **Step 1: Write failing tests:**
+  - `stdio-bridge.test.ts` (injected `io`): an `initialize` line → one POST with the bearer header and the response written as one line; a notification (202) → nothing written; two lines → two POSTs in order; a 403 or a network error on a request → a `-32603` error line with that request's id; closing stdin resolves.
+  - `self-invocation.test.ts`: `{ execPath: "/opt/tf/taskflow-backend", main: "/$bunfs/root/index.js" }` → `{ command: "/opt/tf/taskflow-backend", args: ["mcp-stdio-bridge"] }`; `{ execPath: "/usr/local/bin/bun", main: "/repo/packages/backend/src/index.ts" }` → `{ command: "/usr/local/bin/bun", args: ["/repo/packages/backend/src/index.ts", "mcp-stdio-bridge"] }`.
+  - An integration test: spawn `bun packages/backend/src/index.ts mcp-stdio-bridge` with `TASKFLOW_MCP_URL` pointing at a test listener serving `handleMcpPost`, send `initialize` and `tools/list` on stdin, read both responses from stdout, close stdin → the process exits 0 and started no backend (no port bound, no data dir created).
+- [ ] **Step 2: Run** → fails.
+- [ ] **Step 3: Implement** `stdio-bridge.ts`, `self-invocation.ts` and the `index.ts` subcommand. Check `bun run --cwd packages/backend build:bin` produces a binary whose `mcp-stdio-bridge` subcommand answers the same integration exchange; delete the build output afterwards.
+- [ ] **Step 4: Run** → passes.
+- [ ] **Step 5: Commit** `feat(backend): stdio bridge to the taskflow MCP endpoint for ACP agents`.
 
-- [ ] **Step 1:** Start an SDK session and prompt: "Call the html_render tool with html `<!doctype html><h1>ok</h1>`, title `check`, height 120. Then say done."
-- [ ] **Step 2:** Record in `handoff.md` → "Live agent check": whether the agent saw the tool, the exact `toolName` the driver emitted, whether `item.output` contained the `htmlRender` JSON, whether any approval prompt appeared, and the render file's presence under `sdk-media/<instance>/<session>/html/`.
-- [ ] **Step 3:** Fix what the results demand, test-first: a new tool-name form → add it to `isHtmlRenderToolName` with a test; an approval prompt → the per-agent setting.
-- [ ] **Step 4 (gate):** If an ACP agent has no HTTP MCP support, **stop the chain** and report to the owner: that agent needs a stdio bridge (t3code `adapter.ts:1279-1330`), which is extra scope. If any agent cannot reach the endpoint for another reason, stop the same way. Otherwise continue.
+### Task 3.5: Live agent check (gate)
+
+Use the dev backend sandbox recipe in `handoff.md` (real `HOME` so agent CLIs stay logged in, `TASKFLOW_CONFIG_DIR=<scratch>`, `TASKFLOW_DEV=1 TASKFLOW_DEV_PORT=<port>`, seeded over the WS API). For **each installed chat agent** (Claude, Codex, OpenCode, Kimi, Antigravity; skip any not installed and say so):
+
+- [ ] **Step 1:** Start an SDK session in the agent's default (prompting) permission mode and prompt: "Call the html_render tool with html `<!doctype html><h1>ok</h1>`, title `check`, height 120. Then say done."
+- [ ] **Step 2:** Record in `handoff.md` → "Live agent check": the transport used (HTTP or stdio), whether the agent saw the tool, the exact `toolName` the driver emitted, whether `item.output` contained the `htmlRender` JSON, whether `item.htmlRender` was set, whether any approval prompt appeared, and the render file's presence under `sdk-media/<instance>/<session>/html/`.
+- [ ] **Step 3:** Fix what the results demand, test-first: a new tool-name form → add it to `isHtmlRenderToolName` with a test; an approval prompt → the per-agent rule; a rejected handshake → the fallback order at the top of this section.
+- [ ] **Step 4 (gate):** If an agent still can't use the tools after the fallback (HTTP and stdio both tried for ACP agents), **stop the chain** and report to the owner with the evidence. Otherwise continue.
 - [ ] **Step 5:** Commit the fixes and the handoff notes.
 
 ## Done when
 
-Unit tests pass, typecheck and lint pass, the live check passed for every installed agent (or the gate stopped the chain), and `handoff.md` has the "Live agent check" table.
+Unit tests pass, typecheck and lint (config copy) pass, the live check passed for every installed agent (or the gate stopped the chain), and `handoff.md` has the "Live agent check" table.

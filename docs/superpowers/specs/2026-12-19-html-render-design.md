@@ -37,7 +37,7 @@ The 3D previews the owner has seen are web pages with a WebGL viewer (three.js o
 
 - A page can reach Taskflow: read the backend API, the owner's tokens, other sessions or the local network through the client. Pages run in an opaque-origin sandbox, served with `Content-Security-Policy: sandbox allow-scripts allow-forms allow-popups allow-downloads`, never `allow-same-origin`.
 - `html_preview`'s headless browser reaches the local network or local files. As in t3code, it loads the page from an intercepted URL and sends all traffic through an in-process SOCKS5 proxy that refuses private, loopback, link-local, CGNAT and own addresses.
-- A page hijacks the chat: it scrolls the transcript, steals keyboard shortcuts, or navigates the app. The desktop bridge accepts messages only from the frame's own window, and acts on links, keys and images only with user activation. The phone allows no top-frame navigation away from the page.
+- A page hijacks the chat: it scrolls the transcript, steals keyboard shortcuts, or navigates the app. The desktop bridge accepts messages only from the frame's own window, acts on keys only while the frame has focus (and forwards only Escape), and acts on links and images only with user activation. The phone allows no top-frame navigation away from the page.
 - A tool row that permanently hides the page inside the collapsed "Worked through N steps" group.
 - Approval prompts for these two tools. They only display things.
 
@@ -74,7 +74,7 @@ The 3D previews the owner has seen are web pages with a WebGL viewer (three.js o
 - **Per driver:**
   - Claude: SDK option `mcpServers: { taskflow: { type: "http", url, headers } }`.
   - Codex: `thread/start` and `thread/resume` config overrides `mcp_servers.taskflow.url` and `mcp_servers.taskflow.http_headers`, next to the existing `shell_environment_policy` override (`codex-driver.ts:2689-2694`).
-  - ACP: `mcpServers` in `session/new`, `session/load` and `session/resume`, as HTTP when the agent advertises `mcpCapabilities.http` (read it in `parseInitializeResult`), otherwise through a small stdio bridge (as t3code does).
+  - ACP: `mcpServers` in `session/new`, `session/load` and `session/resume`, as HTTP when the agent advertises `mcpCapabilities.http` (read it in `parseInitializeResult`) and is known to accept injected HTTP servers (t3code opts in per agent), otherwise through a small stdio bridge (as t3code does).
 - `SdkDriverStartContext` gains the endpoint and its header, so drivers don't build them.
 - **No approvals:** Claude's `canUseTool` allows both tools without asking. Codex and ACP agents are configured, where their config supports it, not to ask for these tools; the plan confirms each agent's behaviour.
 
@@ -139,7 +139,7 @@ Port t3code's `HtmlRender` service, page assets and tool definitions, keeping it
 
 ## t3code feature map (for the plan)
 
-- Server: `apps/server/src/htmlRender/{HtmlRender.ts,headlessChrome.ts,publicProxy.ts}`, `apps/server/src/preview/{PreviewBrowser.ts,PreviewBrowserHost.ts}`, `apps/server/src/mcp/toolkits/html/{tools.ts,handlers.ts}`, render record in `McpProviderSessions.ts`, provider wiring in `ClaudeAdapter.ts:3024-3065`, `CodexAdapter.ts:1827-1875`, `provider-acp/src/server/adapter.ts:1279-1330`.
+- Server: `apps/server/src/htmlRender/{HtmlRender.ts,headlessChrome.ts,publicProxy.ts}`, `apps/server/src/preview/{PreviewBrowser.ts,PreviewBrowserHost.ts}`, `apps/server/src/mcp/toolkits/html/{tools.ts,handlers.ts}`, render record in `packages/provider-core/src/server/McpProviderSessions.ts`, provider wiring in `ClaudeAdapter.ts:3024-3065`, `CodexAdapter.ts:1827-1875`, `provider-acp/src/server/adapter.ts:1337-1372`.
 - Shared: `packages/shared/src/htmlRender.ts`, `packages/shared/src/htmlRender/*` (bootstrap, base CSS, protocol, escape and scroll scripts; built by `scripts/generate-html-render.ts`), `toolOutput.ts:276-288` (`htmlRenderFromToolItem`).
 - Web: `apps/web/src/components/chat/HtmlRenderFrame.tsx`, `HtmlRenderDialog.tsx`, `apps/web/src/components/files/BrowserDocumentFrame.tsx:349-548`, `apps/web/src/hooks/useHtmlRenderTheme.ts`.
 - Mobile: `apps/mobile/src/features/threads/HtmlRenderWebView.tsx`, `apps/mobile/src/lib/htmlRenderTheme.ts`, `patches/react-native-webview@14.0.1.patch` (Android only, not needed).
