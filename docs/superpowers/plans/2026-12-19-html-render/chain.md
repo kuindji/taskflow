@@ -8,7 +8,7 @@ One step per fresh session, so each keeps a small context. The chain runs as T3 
 |---|---|---|
 | Plan review rounds | Opus | `{ instanceId: "claudeAgent", model: "claude-opus-5-5" }` |
 | Sections 1–5, Section 6 Tasks 6.1–6.3, review fixes | Neon | `{ instanceId: "antigravity", model: "gemini-4-neon", options: { thought_level: "high" } }` |
-| Section 6 Task 6.4, Section 7 | Opus | as plan review. The owner also allows Opus through AGY (Antigravity); use it only if Antigravity's catalog lists an Opus model |
+| Section 6 Task 6.4, Section 7 | Opus | as plan review, or Opus through AGY (owner allows it): `{ instanceId: "antigravity", model: "claude-opus-5-5", options: { thought_level: "high" } }` (listed in T3's catalog since 2026-12-19; AGY's Opus tops out at `high`) |
 
 Neon gets strict guidance: do only the section's tasks, make no design decisions, stop and write the question in `handoff.md` when the plan doesn't decide something. The owner may change this table; follow the latest note in `handoff.md`.
 
