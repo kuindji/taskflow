@@ -49,3 +49,11 @@ Owner approved ID-only failure cleanup and both fixes. Base before edits: `adca1
 - Entity references are decoded before srcset tokenization. The existing attribute decoder now optionally reports each reference's raw span; the matcher uses that to map decoded URL boundaries back to original markup without decoding twice. Numeric/hex/named spaces, tabs and commas work; raw descriptors/separators are preserved, including entity syntax. New regression also checks encoded ampersands in paths and missing/forbidden candidates. It fails before the fix and passes after it.
 - All 194 tests across 17 backend files pass in separate processes. Repository typecheck, scoped lint with the worktree ignore removed, scoped formatting, and whitespace checks pass. Parent reproduction confirms the successful page survives both duplicate failures, and literal/entity-space/entity-comma forms each inline 2/2 candidates.
 - Fresh Sol 6.2 round 3 review required before Section 3.
+
+## Round 3 — P2 confirmed and fixed
+
+Sol 6.2 found decoded non-ASCII whitespace splitting local srcset filenames. Base before edits: `8129d871ed06fe79acae48289af120a11e4b41da`. Parent added a regression with real SVG files containing U+00A0 (`&nbsp;`) and U+202F (`&#8239;`) in their filenames. It reproduced the finding on old code (only one of two images inlined, missing list empty).
+
+Changed both srcset token-boundary checks from JavaScript whitespace to HTML ASCII whitespace (tab, LF, FF, CR and space). The regression now inlines both candidates with descriptors intact; deleting each Unicode-named file reports its full decoded name as missing. No plan amendment or owner gate is needed: this corrects parsing within the existing contract.
+
+All 195 backend tests in 17 files pass in separate processes, along with repository typecheck, scoped lint using the config copy, scoped formatting and whitespace checks. Prior snapshot, memory, failed-duplicate and entity-ASCII-separator regressions remain passing. Fresh Sol 6.2 round 4 review required before chaining.

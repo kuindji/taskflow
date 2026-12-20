@@ -90,9 +90,9 @@ const imageAttributeReferences = (html: string) => {
             }
             let cursor = 0;
             while (cursor < value.length) {
-                while (/[\s,]/.test(value.charAt(cursor)) && cursor < value.length) cursor++;
+                while (/[\t\n\f\r ,]/.test(value.charAt(cursor)) && cursor < value.length) cursor++;
                 const start = cursor;
-                while (cursor < value.length && !/\s/.test(value.charAt(cursor))) cursor++;
+                while (cursor < value.length && !/[\t\n\f\r ]/.test(value.charAt(cursor))) cursor++;
                 let end = cursor;
                 while (end > start && value[end - 1] === ",") end--;
                 if (end > start) add(start, end);

@@ -141,3 +141,31 @@ test("srcset tokenization decodes entity separators and preserves raw markup spa
         await rm(dir, { recursive: true, force: true });
     }
 });
+
+test("srcset preserves non-ASCII whitespace inside decoded filenames", async () => {
+    const dir = await realpath(await mkdtemp(join(tmpdir(), "html-srcset-unicode-")));
+    const opts = { forbiddenRoots: [], pageBytesBudget: 25 * 1024 * 1024 };
+    try {
+        const other = join(dir, "second.svg");
+        await writeFile(other, "<svg/>");
+        for (const [space, entity] of [
+            ["\u00a0", "&nbsp;"],
+            ["\u202f", "&#8239;"],
+        ] as const) {
+            const path = join(dir, `chart${space}2.svg`);
+            await writeFile(path, "<svg/>");
+            const encoded = path.replace(space, entity);
+            const html = `<img srcset="${encoded} 1x, ${other} 2x">`;
+            const result = await inlineLocalImages(html, opts);
+            expect(result.html.match(/data:image/g)).toHaveLength(2);
+            expect(result.missing).toEqual([]);
+            expect(result.html).toBe(
+                '<img srcset="data:image/svg+xml;base64,PHN2Zy8+ 1x, data:image/svg+xml;base64,PHN2Zy8+ 2x">',
+            );
+            await rm(path);
+            expect((await inlineLocalImages(html, opts)).missing).toEqual([path]);
+        }
+    } finally {
+        await rm(dir, { recursive: true, force: true });
+    }
+});
