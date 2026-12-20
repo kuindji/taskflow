@@ -28,7 +28,7 @@ Sections 5 and 6 edit no common files (Section 1 owns the shared `SdkSessionMedi
 
 ## Global Constraints
 
-- **Owner scope update (2026-12-20):** current delivery agent acceptance is Claude, Codex and Antigravity. Kimi and OpenCode are deferred (OpenCode for now); preserve their existing driver code/tests, but they do not block this chain. The Antigravity wrapper approach is being resolved with Neon at the owner's request.
+- **Owner scope update (2026-12-20):** current delivery agent acceptance is Claude, Codex and Antigravity. Kimi and OpenCode are deferred (OpenCode for now); preserve their existing driver code/tests, but they do not block this chain. The Antigravity wrapper approach was resolved with Neon at the owner's request and passed live acceptance and Sol 6.2 review.
 
 - Copy t3code from `6e8a3394` (`https://github.com/pingdotgg/t3code`). Every ported file starts with `// Ported from t3code (MIT): <path> at 6e8a3394 (<what>).` Each section also lists the files it ports in `THIRD_PARTY_LICENSES.md` under a t3code entry for commit `6e8a3394` (the existing entry is pinned to `33ee8713`; Section 1 adds the new entry, later sections append to it), and adds any new third-party package. Section 6 regenerates the phone's `licenses.json`., as TSK-20 did.
 - Product names in copied text: "T3" / "T3 Code" → "Taskflow". The guide texts are otherwise verbatim (Section 1 pins them).

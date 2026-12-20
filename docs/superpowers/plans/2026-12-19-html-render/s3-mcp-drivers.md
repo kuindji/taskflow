@@ -2,7 +2,7 @@
 
 **Implementer:** per `chain.md` (currently Sol 6.1). **Review:** Sol 6.2. **Gate:** Task 3.5 (see `chain.md`).
 
-**Owner scope update, 2026-12-20:** current delivery acceptance covers Claude, Codex and Antigravity. Kimi and OpenCode are deferred; their existing wiring and regression tests remain, but no further integration work or live acceptance is required for this delivery. Neon is being consulted on the Antigravity wrapper approach; see `handoff.md`.
+**Owner scope update, 2026-12-20:** current delivery acceptance covers Claude, Codex and Antigravity. Kimi and OpenCode are deferred; their existing wiring and regression tests remain, but no further integration work or live acceptance is required for this delivery. Neon's Antigravity wrapper contract is implemented and passed live acceptance and Sol 6.2 review round 3; see the amendment below and `handoff.md`.
 
 t3code sources: `apps/server/src/mcp/toolkits/html/{tools.ts,handlers.ts}` (tool schemas, descriptions, annotations, result message), `apps/server/src/mcp/McpHttpServer.ts` (result shaping :993-1066), `apps/server/src/mcp/AcpMcpStdioBridge.ts` + `apps/server/src/cli/acpMcpBridge.ts` (the stdio bridge), provider wiring `apps/server/src/orchestration-v2/Adapters/ClaudeAdapter.ts:3024-3065` (incl. the MCP tool timeout :3027, :3061 and `allowedTools`), `CodexAdapter.ts:1775, 1827-1875` (incl. `tool_timeout_sec`) and its elicitation handling `:7248-7290`, `packages/provider-acp/src/server/adapter.ts:1337-1372` (built-in stdio vs HTTP entry, HTTP opt-in per flavor) and `packages/provider-acp/src/server/AcpSessionRuntime.ts:2309-2327` (transport selection).
 
