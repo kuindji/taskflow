@@ -6,7 +6,13 @@ Index: `../2026-12-19-html-render.md`. Spec: `docs/superpowers/specs/2026-12-19-
 
 ## Next step
 
-Implement **Section 3** (`s3-mcp-drivers.md`) with **Sol 6.1** (`gpt-6.1-sol`, `reasoningEffort: "high"`), per `chain.md`, then review with Sol 6.2 and chain to Section 4. Section 2 is complete and **Clear** after round 5; no open findings or owner gates. Task 3.5's live-agent fallback gate remains as specified in the chain.
+**Owner gate — Section 3 is paused at Task 3.5. Do not start Section 4.** Sol 6.1 implemented the planned endpoint, stdio bridge and driver wiring; Sol 6.2 review is running. Before continuing, the owner/planner must specify ACP wrapper normalization and resolve Kimi authentication:
+
+1. **OpenCode 2.0.29:** a real call succeeds and stores the page, but the ACP item is `execute` with `rawInput.code` and nested completed calls under `rawOutput.metadata.toolCalls` (`tool: "taskflow.html_render"`, `input: { html, title, height }`). The row's output contains the render JSON but its name is not a render tool, so `item.htmlRender` is absent. One `execute` may contain multiple nested render calls; the plan only defines one render per tool item. Specify how these nested calls become transcript items/references, including summary outputs and multiple renders, without weakening the resolver's non-render-tool rule.
+2. **Antigravity 1.6.1:** native tool is `call_mcp_tool`, title `MCP Tool html_render`, kind `execute`, raw input `{ ServerName: "taskflow", ToolName: "html_render", Arguments: { html, title, height } }`. Its permission request advertises `{ optionId: "allow", kind: "allow_once" }` and `{ optionId: "deny", kind: "reject_once" }`, but current normalization emits an approval with only `deny`. Specify wrapper normalization for tool name/kind/raw arguments and permissions. The tool did not execute; no approval was granted.
+3. **Kimi 0.29.2:** `session/new` fails with `Authentication required` before any MCP handshake. The installed CLI needs the owner's sign-in; no credentials were requested or changed.
+
+These are a plan-definition gap and an external authentication failure, not a rejected minimal MCP handshake. The SDK transport fallback has not been triggered, and alternate ACP transports have not been tried. Follow the specified fallback order if a handshake rejection is later observed. Strict `chain.md` guidance forbids Sol 6.1 from choosing these missing wrapper rules.
 
 The owner approved parser defaults on 2026-12-20: Color.js scoped to HTML rendering; invalid/missing tokens fall back to the matching token from Taskflow's default theme (`DEFAULT_THEME_ID`, currently Catppuccin Mocha, resolved with `deriveTheme`); translucent background composites over its opaque background; other translucent tokens composite over the resolved page background. Existing shared parser behaviour is preserved.
 
@@ -24,7 +30,7 @@ The owner gave the go on 2026-12-20 and named Sol and Neon as implementers (tabl
 | – | Plan review | done 2026-12-19 (5 rounds, all folded); owner go 2026-12-20 | – |
 | 1 | Shared contracts and page assets | done; Sol 6.2 Clear, round 4 | `c826c1d2`, `9dc90a02`, `be4fefab`, `991af0c9`, `1c660ea4`, `0e64a508` |
 | 2 | Backend render store, publish, serving | done; Sol 6.2 Clear, round 5 | `2ac4b659`, `47205255`, `631383e9`, `0b36473e`, `8129d871`, `a8d062b2`, `ccaf08a6` |
-| 3 | MCP endpoint, drivers, live check (gate) | – | – |
+| 3 | MCP endpoint, drivers, live check (gate) | implemented through 3.3/3.4; **paused at 3.5 owner gate**; review running | `ec0673a8`, `484155be`, `8c72b9ba`, `1bfb24de` |
 | 4 | Headless Chrome, preview, measurement | – | – |
 | 5 | Desktop | – | – |
 | 6 | Phone and iPad (6.4 by Opus) | – | – |
@@ -76,3 +82,30 @@ The owner gave the go on 2026-12-20 and named Sol and Neon as implementers (tabl
 - Final validation by parent and reviewer: **196 tests in 17 backend files pass**, one file per process; repository typecheck, scoped lint with the worktree ignore removed, formatting and whitespace checks pass. Reviewer also independently exercised real publisher/store scenarios.
 - Sol 6.2 final verdict: **Clear**, round 5 at `ccaf08a6`, no material defects or follow-ups. See `reviews/s2-review-5.md` and `reviews/s2-triage.md`. Reviews used T3 delegates under current orchestration rules.
 - No open findings or owner gates. No push or merge. Chain proceeds to Section 3 on this worktree.
+
+
+### Section 3 (paused)
+
+- Base: `8519d1dde9ff68c01a96f4019cba9e5ac63f639d`. Working tree was clean. Tasks 3.1 and 3.2, then 3.4 before 3.3, implemented by Sol 6.1 high. No Section 4 code, pushes or merges.
+- Added stateless JSON MCP POST handler and the exact ported `html_render` tool. Notifications return 202; GET/DELETE return 405 after guards. Real-listener tests verify sdk-agent scoping, all three allowed-Origin forms refused, master/mobile refusal, unauthenticated 401, Tailnet agent rejection (401), and a 12-second tool result surviving Bun's default idle deadline.
+- Backend builds one render service and shares media forbidden roots. Lifecycle supplies the same scoped token to drivers and MCP, binds ledger lookup by session, and forgets ledger state on SDK stop/natural exit/close.
+- Stdio bridge sends JSON+SSE Accept, handles JSON and SSE results, preserves request IDs on HTTP/network errors, and exits on EOF. Development and compiled `mcp-stdio-bridge` exchanges passed without starting a backend or creating a data directory. Compiled output deleted.
+- Claude HTTP config has 120000 ms timeout and both pre-approved tool names; callback allows them in prompting modes. Codex start/resume overrides use a 120-second timeout; dedicated elicitation handler handles one-call forms, cancelling URL/unfillable forms and preserving other-server rejection. Installed Codex 0.179.0 JSON schemas expose connector/app approval config, but no MCP-server/tool approval key; no additional override chosen.
+- ACP HTTP capability reads v1/v2 and v1 snake-case fields; only Antigravity opts into HTTP. OpenCode/Kimi use stdio even when advertising HTTP. All new/load/resume branches receive the server. Synthetic permission tests retain opaque option IDs; driver fixtures cover HTTP opt-in and absent capabilities.
+- All drivers use Section 2's `resolveToolHtmlRender`. Codex uses one bounded record map for images/render/status, preserving terminal references after active-map eviction and after a later image-bearing update. Tests cover reverse/repeated completions, failure draining by reported ID, and the existing image suites.
+- Validation: **401 tests in 11 backend files passed**, one file per process, including 60 Claude, 67 Codex, 103 ACP, 23 ACP protocol, 50 manager, 85 listener, and 13 MCP/route/elicitation tests. Root typecheck, scoped lint (worktree ignore removed), formatting and whitespace checks passed. The later post-lint rerun is recorded with the final review result.
+- Review: Sol 6.2 high T3 delegate running against base through `1bfb24de`; parent will write `reviews/s3-review-1.md` and `reviews/s3-triage.md` on completion. Known live gates are explicitly included in the review brief.
+
+### Live agent check (Section 3, 2026-12-20)
+
+Real HOME, isolated `TASKFLOW_CONFIG_DIR`, `TASKFLOW_DEV=1`, loopback port 47841; sessions created/subscribed/prompted over WS. `SHELL=/bin/bash` was set only for the sandbox process because the user's zsh startup hung before listener initialization; user shell configuration was not changed. All test sessions were closed. Sandbox files/logs live in ignored `.superpowers/sdd/s3-mcp-drivers/live/`; no credentials are copied into tracked evidence.
+
+| Agent | Transport | Saw/called tool | Emitted toolName | Output has render JSON | item.htmlRender | Approval | Stored HTML verified before session close |
+|---|---|---|---|---|---|---|---|
+| Claude 2.1.353 | HTTP | yes | `mcp__taskflow__html_render` | yes | yes | none | `a985955f-7e81-4d30-96da-18d71027775f.html` |
+| Codex 0.179.0 | HTTP | yes | `taskflow/html_render` | yes | yes | none | `70fb25d0-32a3-404a-b075-70bdab25e409.html` |
+| OpenCode 2.0.29 | stdio | yes, nested | `execute` | yes | **no** | none | `5dbfe21f-e14c-423a-b8ef-04ded11bec40.html` |
+| Kimi 0.29.2 | stdio configured | not reached | none | not reached | not reached | authentication required at session/new | none |
+| Antigravity 1.6.1 | HTTP | saw, attempted | raw `call_mcp_tool`; current canonical row is command_execution | not reached | no | **prompted**, deny-only normalized choices | none |
+
+Claude/Codex were each rerun to verify actual render-file presence. All three published pages had title `check`, height 120 and source `<!doctype html><h1>ok</h1>`. OpenCode/Antigravity wire evidence was captured by a scratch-only prototype wrapper around the JSON-RPC dispatch method; production code has no debug capture. The transport is usable for OpenCode and Antigravity (the latter discovered/read the tool schema); changing the MCP server library would not define the missing transcript/permission wrapper behavior.
