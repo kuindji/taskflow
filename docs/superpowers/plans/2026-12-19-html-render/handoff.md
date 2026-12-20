@@ -6,7 +6,16 @@ Index: `../2026-12-19-html-render.md`. Spec: `docs/superpowers/specs/2026-12-19-
 
 ## Next step
 
-**Section 1** (Sol 6.1), per `chain.md`. The owner gave the go on 2026-12-20 and named Sol and Neon as implementers (table in `chain.md`). Both plan-approval decisions were confirmed with the plan's defaults: the page CSP with fetch directives (now in the spec's Anti-goals and the index) and Escape needing only frame focus.
+**GATE — Section 1 theme mapping needs an explicit decision.** Resolve the question below in `s1-shared.md`, then resume Section 1 (Sol 6.1), per `chain.md`. No implementation has started; do not chain to Section 2.
+
+The owner gave the go on 2026-12-20 and named Sol and Neon as implementers (table in `chain.md`). Both plan-approval decisions were confirmed with the plan's defaults: the page CSP with fetch directives (now in the spec's Anti-goals and the index) and Escape needing only frame focus.
+
+### Section 1 gate (2026-12-20)
+
+- Base before edits: `713e380e1c221e850ab01e9cf2343145a504f28b`.
+- `s1-shared.md`'s `htmlRenderThemeFromCssVariables` contract says the `-surface` / `--code-background` values are "derived as t3code derives them". At the pinned source, `packages/shared/src/htmlRender.ts:255-271` instead reads `accentSurface`, `accentSurfaceForeground`, `errorSurface`, `warningSurface`, `codeBackground`, and `codeForeground` directly from `ThemeColors`. `themePalettes.ts` supplies literal palette values, not derivation formulas. Taskflow's `packages/shared/src/types/theme.ts` `CssVariables` has no corresponding surface/code tokens, and `themes/derive.ts` does not derive them.
+- **Question:** Which existing Taskflow tokens, or exact derivation formulas, should supply `--accent-surface`, `--accent-surface-foreground`, `--destructive-surface`, `--warning-surface`, `--code-background`, and `--code-foreground`? Specify these mappings in the plan so the implementer can follow it without making a design decision.
+- Stopped under `chain.md`'s strict implementer rule. Only this handoff changed; implementation tests, typecheck, and code review were not run because implementation has not started.
 
 ## Status
 
@@ -15,7 +24,7 @@ Index: `../2026-12-19-html-render.md`. Spec: `docs/superpowers/specs/2026-12-19-
 | – | Brainstorm, spec | done, owner-approved 2026-12-19 | c15ba37b, 123b2f32 |
 | – | Plan | written 2026-12-19 | 56103545, bc8ed101 |
 | – | Plan review | done 2026-12-19 (5 rounds, all folded); owner go 2026-12-20 | – |
-| 1 | Shared contracts and page assets | – | – |
+| 1 | Shared contracts and page assets | gated before implementation: theme mapping question above | – |
 | 2 | Backend render store, publish, serving | – | – |
 | 3 | MCP endpoint, drivers, live check (gate) | – | – |
 | 4 | Headless Chrome, preview, measurement | – | – |
