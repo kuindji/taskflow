@@ -3,6 +3,7 @@ import { act, useLayoutEffect } from "react";
 import { createRoot } from "react-dom/client";
 import {
     MSG,
+    SIZE_CHANGED_METHOD,
     type MediaUrlCreatePayload,
     type SdkHtmlRender,
     type SdkMediaResource,
@@ -332,5 +333,48 @@ describe("HtmlRenderFrame", () => {
         expect(iframe?.getAttribute("src")).toStartWith(
             "http://127.0.0.1:4000/api/media/recovered/sales.html#theme=",
         );
+    });
+
+    test("an iframe load without bootstrap size-changed marks Page unavailable, while a bootstrapped load stays healthy", async () => {
+        const { container } = await mountFrame({
+            answers: [{ ok: true, url: "/api/media/t1/sales.html" }],
+        });
+        const iframe = container.querySelector("iframe");
+        if (!iframe) throw new Error("expected iframe");
+
+        // Wait past the load verification window after happy-dom's script-less load event.
+        await act(async () => {
+            await Bun.sleep(320);
+        });
+        expect(container.textContent).toContain("Page unavailable");
+        expect(container.querySelector("iframe")).toBeNull();
+
+        // Now verify that delivering a bootstrap size-changed message keeps a loaded frame healthy.
+        const second = await mountFrame({
+            answers: [{ ok: true, url: "/api/media/t2/sales.html" }],
+        });
+        const secondFrame = second.container.querySelector("iframe");
+        if (!secondFrame) throw new Error("expected second iframe");
+        const fakeWindow = { postMessage: () => {}, focus: () => {} };
+        Object.defineProperty(secondFrame, "contentWindow", {
+            value: fakeWindow,
+            configurable: true,
+        });
+        await act(async () => {
+            window.dispatchEvent(
+                new MessageEvent("message", {
+                    data: {
+                        jsonrpc: "2.0",
+                        method: SIZE_CHANGED_METHOD,
+                        params: { height: 240 },
+                    },
+                    source: fakeWindow as unknown as MessageEventSource,
+                }),
+            );
+            secondFrame.dispatchEvent(new Event("load"));
+            await Bun.sleep(320);
+        });
+        expect(second.container.textContent).not.toContain("Page unavailable");
+        expect(second.container.querySelector("iframe")).toBe(secondFrame);
     });
 });

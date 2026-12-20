@@ -65,7 +65,7 @@ function HtmlRenderFrameBody({
     const [frameFailed, setFrameFailed] = useState(false);
     const [retrying, setRetrying] = useState(false);
     const [retryFailed, setRetryFailed] = useState(false);
-    const [expandedSrc, setExpandedSrc] = useState<string | null>(null);
+    const [expanded, setExpanded] = useState<{ src: string; expiresAt: number } | null>(null);
     const [openingFullscreen, setOpeningFullscreen] = useState(false);
     const [fullscreenFailed, setFullscreenFailed] = useState(false);
 
@@ -111,18 +111,20 @@ function HtmlRenderFrameBody({
         if (!frozen || openingFullscreen) return;
         setOpeningFullscreen(true);
         setFullscreenFailed(false);
-        const resolveUrl = async (): Promise<string> => {
-            if (frozen.expiresAt - Date.now() >= MIN_URL_LIFE_MS) return frozen.url;
+        const resolveUrl = async (): Promise<{ url: string; expiresAt: number }> => {
+            if (frozen.expiresAt - Date.now() >= MIN_URL_LIFE_MS) {
+                return { url: frozen.url, expiresAt: frozen.expiresAt };
+            }
             if (!media.cache) throw new Error("Media cache unavailable");
             const fresh = await media.cache.mintFresh(media.sessionId, resource);
-            return fresh.url;
+            return { url: fresh.url, expiresAt: fresh.expiresAt };
         };
         void resolveUrl().then(
-            (url) => {
+            ({ url, expiresAt }) => {
                 if (!mountedRef.current) return;
                 const parsed = new URL(url, window.location.href);
                 parsed.searchParams.set(HTML_RENDER_FULLSCREEN_PARAM, "");
-                setExpandedSrc(parsed.href);
+                setExpanded({ src: parsed.href, expiresAt });
                 setOpeningFullscreen(false);
             },
             () => {
@@ -205,11 +207,12 @@ function HtmlRenderFrameBody({
                     </div>
                 )}
             </div>
-            {expandedSrc !== null ? (
+            {expanded !== null ? (
                 <HtmlRenderDialog
-                    src={expandedSrc}
+                    src={expanded.src}
+                    expiresAt={expanded.expiresAt}
                     render={render}
-                    onClose={() => setExpandedSrc(null)}
+                    onClose={() => setExpanded(null)}
                 />
             ) : null}
         </div>

@@ -80,7 +80,7 @@ describe("useHtmlRenderTheme", () => {
         await act(async () => {
             document.documentElement.dataset.theme = "light";
             document.documentElement.style.setProperty("--background", "#f5f5f5");
-            await Promise.resolve();
+            await Bun.sleep(10);
         });
 
         expect(seen.at(-1)?.appearance).toBe("light");
@@ -127,7 +127,7 @@ describe("useHtmlRenderTheme", () => {
         await act(async () => {
             document.documentElement.dataset.theme = "light";
             document.documentElement.style.setProperty("--background", "#ffffff");
-            await Promise.resolve();
+            await Bun.sleep(10);
         });
 
         expect(frame.getAttribute("src")).toBe(initialSrc);

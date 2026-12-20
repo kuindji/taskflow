@@ -2,6 +2,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import {
     HTML_RENDER_CONTAIN_SCROLL_FRAGMENT,
+    SIZE_CHANGED_METHOD,
     createHtmlRenderHeightFollower,
     htmlRenderThemeFragment,
     htmlRenderThemeMessage,
@@ -12,6 +13,15 @@ import { mediaItemFromDestination } from "../media/media-items";
 import { openExternalUrl } from "../media/open-external-url";
 import { htmlRenderBridgeAction } from "./html-render-bridge";
 import { useHtmlRenderTheme } from "./use-html-render-theme";
+
+/** Grace window after iframe `load` for bootstrap.js to deliver its initial size-changed postMessage. */
+const LOAD_VERIFY_DELAY_MS = 250;
+
+function isBootstrapReadyMessage(data: unknown): boolean {
+    if (typeof data !== "object" || data === null) return false;
+    const { jsonrpc, method } = data as Record<string, unknown>;
+    return jsonrpc === "2.0" && method === SIZE_CHANGED_METHOD;
+}
 
 interface HtmlRenderDocumentProps {
     readonly src: string;
@@ -46,6 +56,9 @@ export function HtmlRenderDocument({
     );
     const [loaded, setLoaded] = useState(false);
     const [followHeight] = useState(createHtmlRenderHeightFollower);
+    const bridgeSeenRef = useRef(false);
+    const loadFiredRef = useRef(false);
+    const verifyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
     useEffect(() => {
         frameRef.current?.contentWindow?.postMessage(htmlRenderThemeMessage(theme), "*");
@@ -101,16 +114,33 @@ export function HtmlRenderDocument({
         const frame = frameRef.current;
         if (frame === null) return;
         const onMessage = (event: MessageEvent) => {
-            if (event.source === frame.contentWindow) handleFrameMessage.current(frame, event);
+            if (event.source !== frame.contentWindow) return;
+            if (isBootstrapReadyMessage(event.data)) {
+                bridgeSeenRef.current = true;
+                if (verifyTimerRef.current !== null) {
+                    clearTimeout(verifyTimerRef.current);
+                    verifyTimerRef.current = null;
+                }
+                if (loadFiredRef.current) setLoaded(true);
+            }
+            handleFrameMessage.current(frame, event);
         };
         // React does not bind non-bubbling `error` directly on `<iframe>`, so listen on the element.
         const onFrameError = () => {
+            if (verifyTimerRef.current !== null) {
+                clearTimeout(verifyTimerRef.current);
+                verifyTimerRef.current = null;
+            }
             onErrorRef.current?.();
         };
         const view = frame.ownerDocument.defaultView ?? window;
         view.addEventListener("message", onMessage);
         frame.addEventListener("error", onFrameError);
         return () => {
+            if (verifyTimerRef.current !== null) {
+                clearTimeout(verifyTimerRef.current);
+                verifyTimerRef.current = null;
+            }
             view.removeEventListener("message", onMessage);
             frame.removeEventListener("error", onFrameError);
         };
@@ -127,7 +157,7 @@ export function HtmlRenderDocument({
             allow="fullscreen"
             loading={onUnhandledEscape === undefined ? "lazy" : "eager"}
             onLoad={(event) => {
-                setLoaded(true);
+                loadFiredRef.current = true;
                 const frame = event.currentTarget;
                 // A navigation can leave the frame element focused while keys still go to the old document.
                 if (
@@ -138,6 +168,17 @@ export function HtmlRenderDocument({
                 }
                 // Covers a theme change that landed while the page was loading.
                 frame.contentWindow?.postMessage(htmlRenderThemeMessage(theme), "*");
+                if (bridgeSeenRef.current) {
+                    setLoaded(true);
+                    return;
+                }
+                // Browsers fire `load` (not `error`) for HTTP 404/503 and network error pages; a
+                // real Taskflow render page always posts `size-changed` from injected bootstrap.js.
+                if (verifyTimerRef.current !== null) clearTimeout(verifyTimerRef.current);
+                verifyTimerRef.current = setTimeout(() => {
+                    verifyTimerRef.current = null;
+                    if (!bridgeSeenRef.current) onErrorRef.current?.();
+                }, LOAD_VERIFY_DELAY_MS);
             }}
             // Match the blank document's scheme to avoid dark-mode white flashes, then follow the app after load.
             className={cn("border-0 scheme-light", className)}

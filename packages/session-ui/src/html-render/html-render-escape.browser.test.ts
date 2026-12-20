@@ -1,3 +1,4 @@
+// Ported from t3code (MIT): apps/web/src/components/files/BrowserDocumentFrame.browser.test.tsx at 6e8a3394 (HTML render Escape and contain-scroll browser tests).
 import { describe, expect, test } from "bun:test";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -62,6 +63,14 @@ const SCROLL_PAGE = injectHtmlRenderBootstrap(
 </script></body></html>`,
     BASELINE,
 );
+
+const RECOVERED_PAGE =
+    injectHtmlRenderBootstrap(
+        `<!doctype html><html><body><div style="height:180px">Recovered OK</div><script>
+      parent.postMessage({ type: "recovered-loaded", search: location.search }, "*");
+    </script></body></html>`,
+        BASELINE,
+    ) + HTML_RENDER_ESCAPE_SCRIPT;
 
 interface CdpResponse {
     id?: number;
@@ -154,7 +163,11 @@ async function buildHostBundle(): Promise<string> {
     const virtualEntry = join(import.meta.dir, "__html-render-escape-host-entry__.tsx");
     const source = `import React, { useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
+import { MSG } from "@taskflow/shared";
+import type { SdkTransport } from "../types";
+import { SdkMediaProvider } from "../media/MediaContext";
 import { HtmlRenderDocument } from "./HtmlRenderDocument";
+import { HtmlRenderFrame } from "./HtmlRenderFrame";
 
 declare global {
     interface Window {
@@ -166,6 +179,10 @@ declare global {
             scrollerTop: () => number;
             scrollToBottom: () => number;
             trigger: (id: string) => void;
+        };
+        __recoveryState?: {
+            mintCount: number;
+            recoveredLoads: Array<{ search: string }>;
         };
     }
 }
@@ -275,9 +292,71 @@ function ScrollHarness() {
     );
 }
 
-const mode = new URLSearchParams(location.search).get("mode");
+function RecoveryHarness({ scenario }: { scenario: string }) {
+    useEffect(() => {
+        window.__recoveryState = { mintCount: 0, recoveredLoads: [] };
+        const onMessage = (event: MessageEvent) => {
+            if (event.data?.type === "recovered-loaded" && window.__recoveryState) {
+                window.__recoveryState.recoveredLoads.push({ search: String(event.data.search ?? "") });
+            }
+        };
+        window.addEventListener("message", onMessage);
+        return () => window.removeEventListener("message", onMessage);
+    }, []);
+
+    const [transport] = useState<SdkTransport>(() => ({
+        sendRequest<TRes>(type: string): Promise<TRes> {
+            if (type !== MSG.MEDIA_URL_CREATE) return Promise.reject(new Error(type));
+            const count = (window.__recoveryState ? ++window.__recoveryState.mintCount : 1);
+            const url =
+                scenario === "404"
+                    ? count === 1
+                        ? "/page/expired-404.html"
+                        : "/page/recovered-200.html"
+                    : scenario === "503"
+                      ? "/page/transient-503.html"
+                      : count === 1
+                        ? "/page/dialog-inline-ok.html"
+                        : "/page/recovered-200.html";
+            const expiresAt =
+                scenario === "dialog-503" && count === 1
+                    ? new Date(Date.now() + 60 * 60_000).toISOString()
+                    : new Date(Date.now() + 60 * 60_000).toISOString();
+            return Promise.resolve({ url, expiresAt } as TRes);
+        },
+        subscribeEvents: () => () => {},
+    }));
+
+    return (
+        <SdkMediaProvider
+            sessionId="s1"
+            transport={transport}
+            media={{
+                origin: location.origin,
+                readSupported: true,
+                attachmentsSupported: false,
+                htmlRenderSupported: true,
+            }}>
+            <HtmlRenderFrame
+                itemId="item-rec"
+                render={{ renderId: "r-rec", title: "Recovery Page", height: 220 }}
+            />
+        </SdkMediaProvider>
+    );
+}
+
+const params = new URLSearchParams(location.search);
+const mode = params.get("mode");
 const root = createRoot(document.getElementById("root")!);
-root.render(mode === "contain-scroll" ? <ScrollHarness /> : <EscapeHarness />);
+root.render(
+    mode === "contain-scroll" ? (
+        <ScrollHarness />
+    ) : mode === "recovery" ? (
+        <RecoveryHarness scenario={params.get("scenario") ?? "404"} />
+    ) : (
+        <EscapeHarness />
+    ),
+);
 `;
 
     const build = await Bun.build({
@@ -310,6 +389,8 @@ async function withBrowserHarness(
     const workDir = await mkdtemp(join(tmpdir(), "hr-escape-test-"));
     const userDataDir = join(workDir, "profile");
     const hostJs = await buildHostBundle();
+    let transient503Served = false;
+    let dialog503Served = false;
     const server = Bun.serve({
         hostname: "127.0.0.1",
         port: 0,
@@ -340,6 +421,50 @@ async function withBrowserHarness(
             }
             if (url.pathname === "/page/scroll.html") {
                 return new Response(SCROLL_PAGE, {
+                    headers: {
+                        "Content-Type": "text/html; charset=utf-8",
+                        "Content-Security-Policy": HTML_RENDER_PAGE_CSP,
+                    },
+                });
+            }
+            if (url.pathname === "/page/expired-404.html") {
+                return new Response("Not Found", {
+                    status: 404,
+                    headers: { "Content-Type": "text/plain; charset=utf-8" },
+                });
+            }
+            if (url.pathname === "/page/transient-503.html") {
+                if (!transient503Served) {
+                    transient503Served = true;
+                    return new Response("Too many media streams", {
+                        status: 503,
+                        headers: { "Content-Type": "text/plain; charset=utf-8" },
+                    });
+                }
+                return new Response(RECOVERED_PAGE, {
+                    headers: {
+                        "Content-Type": "text/html; charset=utf-8",
+                        "Content-Security-Policy": HTML_RENDER_PAGE_CSP,
+                    },
+                });
+            }
+            if (url.pathname === "/page/dialog-inline-ok.html") {
+                if (url.searchParams.has("fullscreen") && !dialog503Served) {
+                    dialog503Served = true;
+                    return new Response("Too many media streams", {
+                        status: 503,
+                        headers: { "Content-Type": "text/plain; charset=utf-8" },
+                    });
+                }
+                return new Response(RECOVERED_PAGE, {
+                    headers: {
+                        "Content-Type": "text/html; charset=utf-8",
+                        "Content-Security-Policy": HTML_RENDER_PAGE_CSP,
+                    },
+                });
+            }
+            if (url.pathname === "/page/recovered-200.html") {
+                return new Response(RECOVERED_PAGE, {
                     headers: {
                         "Content-Type": "text/html; charset=utf-8",
                         "Content-Security-Policy": HTML_RENDER_PAGE_CSP,
@@ -533,6 +658,95 @@ describe("HtmlRenderDocument real browser bridge", () => {
                 expect(await scrollTab.evaluate<number>("window.__scrollState.scrollerTop()")).toBe(
                     initialScrollTop,
                 );
+            });
+        },
+        30_000,
+    );
+
+    browserTest(
+        "HTTP 404 and transient HTTP 503 on inline frame and full-screen dialog show Page unavailable and recover on Retry",
+        async () => {
+            await withBrowserHarness(async ({ openTab }) => {
+                // 1. Inline 404 -> Page unavailable + Retry -> fresh 200 URL recovers.
+                const tab404 = await openTab("/?mode=recovery&scenario=404");
+                await waitFor(
+                    () => tab404.evaluate<string>("document.body.innerText"),
+                    (text) => text.includes("Page unavailable") && text.includes("Retry"),
+                );
+                await tab404.evaluate(`(() => {
+                    const btn = Array.from(document.querySelectorAll("button")).find((b) => b.textContent?.includes("Retry"));
+                    btn?.click();
+                })()`);
+                const recovered404 = await waitFor(
+                    () =>
+                        tab404.evaluate<{
+                            mintCount: number;
+                            recoveredLoads: Array<{ search: string }>;
+                        }>("window.__recoveryState"),
+                    (state) => state.recoveredLoads.length >= 1,
+                );
+                expect(recovered404.mintCount).toBe(2);
+
+                // 2. Inline transient 503 with same-bucket URL -> Page unavailable + Retry remounts and recovers.
+                const tab503 = await openTab("/?mode=recovery&scenario=503");
+                await waitFor(
+                    () => tab503.evaluate<string>("document.body.innerText"),
+                    (text) => text.includes("Page unavailable") && text.includes("Retry"),
+                );
+                await tab503.evaluate(`(() => {
+                    const btn = Array.from(document.querySelectorAll("button")).find((b) => b.textContent?.includes("Retry"));
+                    btn?.click();
+                })()`);
+                const recovered503 = await waitFor(
+                    () =>
+                        tab503.evaluate<{
+                            mintCount: number;
+                            recoveredLoads: Array<{ search: string }>;
+                        }>("window.__recoveryState"),
+                    (state) => state.recoveredLoads.length >= 1,
+                );
+                expect(recovered503.mintCount).toBe(2);
+
+                // 3. Full-screen dialog 503 -> dialog shows Page unavailable + Retry -> recovers with ?fullscreen without reloading inline.
+                const tabDialog = await openTab("/?mode=recovery&scenario=dialog-503");
+                await waitFor(
+                    () =>
+                        tabDialog.evaluate<{
+                            mintCount: number;
+                            recoveredLoads: Array<{ search: string }>;
+                        } | null>("window.__recoveryState ?? null"),
+                    (state) => state?.recoveredLoads.length === 1,
+                );
+                const inlineSrcBefore = await tabDialog.evaluate<string>(
+                    'document.querySelector(\'[data-html-render-frame] iframe\')?.getAttribute("src") ?? ""',
+                );
+                await tabDialog.evaluate(
+                    "document.querySelector('button[aria-label=\"Full screen\"]')?.click()",
+                );
+                await waitFor(
+                    () =>
+                        tabDialog.evaluate<string>(
+                            'document.querySelector(\'[role="dialog"]\')?.textContent ?? ""',
+                        ),
+                    (text) => text.includes("Page unavailable") && text.includes("Retry"),
+                );
+                await tabDialog.evaluate(`(() => {
+                    const btn = Array.from(document.querySelectorAll('[role="dialog"] button')).find((b) => b.textContent?.includes("Retry"));
+                    btn?.click();
+                })()`);
+                const recoveredDialog = await waitFor(
+                    () =>
+                        tabDialog.evaluate<{
+                            mintCount: number;
+                            recoveredLoads: Array<{ search: string }>;
+                        }>("window.__recoveryState"),
+                    (state) => state.recoveredLoads.length === 2,
+                );
+                expect(recoveredDialog.recoveredLoads[1]?.search).toContain("fullscreen");
+                const inlineSrcAfter = await tabDialog.evaluate<string>(
+                    'document.querySelector(\'[data-html-render-frame] iframe\')?.getAttribute("src") ?? ""',
+                );
+                expect(inlineSrcAfter).toBe(inlineSrcBefore);
             });
         },
         30_000,
