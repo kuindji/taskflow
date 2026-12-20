@@ -169,3 +169,31 @@ test("srcset preserves non-ASCII whitespace inside decoded filenames", async () 
         await rm(dir, { recursive: true, force: true });
     }
 });
+
+test("unquoted image attributes preserve literal non-ASCII whitespace in filenames", async () => {
+    const dir = await realpath(await mkdtemp(join(tmpdir(), "html-unquoted-unicode-")));
+    const opts = { forbiddenRoots: [], pageBytesBudget: 25 * 1024 * 1024 };
+    try {
+        for (const space of ["\u00a0", "\u202f"]) {
+            const path = join(dir, `chart${space}2.svg`);
+            await writeFile(path, "<svg/>");
+            for (const attribute of ["src", "srcset"]) {
+                const html = `<img ${attribute}=${path}>`;
+                const result = await inlineLocalImages(html, opts);
+                expect(result.html).toBe(`<img ${attribute}=data:image/svg+xml;base64,PHN2Zy8+>`);
+                expect(result.missing).toEqual([]);
+                expect(
+                    (await inlineLocalImages(html, { ...opts, forbiddenRoots: [dir] })).missing,
+                ).toEqual([path]);
+            }
+            await rm(path);
+            for (const attribute of ["src", "srcset"]) {
+                expect(
+                    (await inlineLocalImages(`<img ${attribute}=${path}>`, opts)).missing,
+                ).toEqual([path]);
+            }
+        }
+    } finally {
+        await rm(dir, { recursive: true, force: true });
+    }
+});

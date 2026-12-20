@@ -57,3 +57,11 @@ Sol 6.2 found decoded non-ASCII whitespace splitting local srcset filenames. Bas
 Changed both srcset token-boundary checks from JavaScript whitespace to HTML ASCII whitespace (tab, LF, FF, CR and space). The regression now inlines both candidates with descriptors intact; deleting each Unicode-named file reports its full decoded name as missing. No plan amendment or owner gate is needed: this corrects parsing within the existing contract.
 
 All 195 backend tests in 17 files pass in separate processes, along with repository typecheck, scoped lint using the config copy, scoped formatting and whitespace checks. Prior snapshot, memory, failed-duplicate and entity-ASCII-separator regressions remain passing. Fresh Sol 6.2 round 4 review required before chaining.
+
+## Round 4 — P2 confirmed and fixed
+
+Base before edits: `a8d062b26824c1ccac9effb2bc96b975d02bd89a`. Parent reproduced literal U+00A0 in an unquoted image URL using a new real-file regression; the old scanner returned unchanged markup instead of a data URI. This is the earlier whitespace bug in attribute tokenization, before the already-correct srcset candidate loop.
+
+Updated the shared attribute regex to use HTML ASCII whitespace and reused it for attribute image extraction, removing the duplicate scanner. Regression covers both unquoted src and srcset with U+00A0 and U+202F; real files inline, forbidden files are reported, and deleted files report complete paths. The new test failed before the fix and passes after it. No interface or plan change.
+
+All 196 backend tests across 17 files pass in separate processes. Repository typecheck, scoped lint with the config copy, scoped formatting, and whitespace checks pass. Earlier confirmed fixes remain passing. Fresh Sol 6.2 round 5 review is pending.

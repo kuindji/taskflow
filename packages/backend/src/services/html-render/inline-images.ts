@@ -35,7 +35,9 @@ const HTML_COMMENT_CONTEXT = new RegExp(
     "gi",
 );
 const isStartTag = (source: string) => /^<(?!plaintext(?=[\s/>]))[a-z]/i.test(source);
-const HTML_TAG_ATTR = /([^\s"'<>/=]+)(?:\s*=\s*("[^"]*(?:"|$)|'[^']*(?:'|$)|[^\s>]*))?/g;
+// HTML attribute delimiters are ASCII whitespace; Unicode spaces belong to names/values.
+const HTML_TAG_ATTR =
+    /([^\t\n\f\r "'<>/=]+)(?:[\t\n\f\r ]*=[\t\n\f\r ]*("[^"]*(?:"|$)|'[^']*(?:'|$)|[^\t\n\f\r >]*))?/dg;
 const PLAIN_TEXT_ATTR = /^(?:title|alt|placeholder|aria-label|aria-description)$/i;
 const blank = (source: string) => source.replace(/[^\r\n]+/g, (run) => " ".repeat(run.length));
 const blankPlainTextAttrs = (tag: string) =>
@@ -63,8 +65,7 @@ const imageAttributeReferences = (html: string) => {
     for (const context of html.matchAll(HTML_COMMENT_CONTEXT)) {
         const tag = context[1] ?? context[0];
         if (!isStartTag(tag)) continue;
-        const attrs = /([^\s"'<>/=]+)(?:\s*=\s*("[^"]*"|'[^']*'|[^\s>]+))?/dg;
-        for (const attr of tag.matchAll(attrs)) {
+        for (const attr of tag.matchAll(HTML_TAG_ATTR)) {
             if (!/^(?:src|srcset)$/i.test(attr[1] ?? "")) continue;
             const span = attr.indices?.[2];
             if (!span) continue;

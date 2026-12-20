@@ -6,7 +6,7 @@ Index: `../2026-12-19-html-render.md`. Spec: `docs/superpowers/specs/2026-12-19-
 
 ## Next step
 
-Finish **Section 2 review round 4** with Sol 6.2. Owner approved ID-only failed-call cleanup and round 2 findings and the round 3 Unicode-filename regression are fixed test-first; no open owner gate. Once review is clear, chain to Section 3 with Sol 6.1 (`gpt-6.1-sol`, `reasoningEffort: "high"`) per `chain.md`.
+Finish **Section 2 review round 5** with Sol 6.2. Owner approved ID-only failed-call cleanup and round 2 findings and the round 3/4 Unicode-filename regressions are fixed test-first; no open owner gate. Once review is clear, chain to Section 3 with Sol 6.1 (`gpt-6.1-sol`, `reasoningEffort: "high"`) per `chain.md`.
 
 The owner approved parser defaults on 2026-12-20: Color.js scoped to HTML rendering; invalid/missing tokens fall back to the matching token from Taskflow's default theme (`DEFAULT_THEME_ID`, currently Catppuccin Mocha, resolved with `deriveTheme`); translucent background composites over its opaque background; other translucent tokens composite over the resolved page background. Existing shared parser behaviour is preserved.
 
@@ -23,7 +23,7 @@ The owner gave the go on 2026-12-20 and named Sol and Neon as implementers (tabl
 | – | Plan | written 2026-12-19 | 56103545, bc8ed101 |
 | – | Plan review | done 2026-12-19 (5 rounds, all folded); owner go 2026-12-20 | – |
 | 1 | Shared contracts and page assets | done; Sol 6.2 Clear, round 4 | `c826c1d2`, `9dc90a02`, `be4fefab`, `991af0c9`, `1c660ea4`, `0e64a508` |
-| 2 | Backend render store, publish, serving | implemented; round 3 fix applied; round 4 pending | `2ac4b659`, `47205255`, `631383e9` |
+| 2 | Backend render store, publish, serving | implemented; round 4 fix applied; round 5 pending | `2ac4b659`, `47205255`, `631383e9` |
 | 3 | MCP endpoint, drivers, live check (gate) | – | – |
 | 4 | Headless Chrome, preview, measurement | – | – |
 | 5 | Desktop | – | – |
@@ -79,3 +79,5 @@ The owner gave the go on 2026-12-20 and named Sol and Neon as implementers (tabl
 - Owner approved round 2 gate. Failed calls now drain only a valid reported render ID; no-ID failures never look up by input. Srcset tokenization uses decoded delimiters with original-markup span mapping. Both regressions observed failing before the fixes, then passing. All 194 tests in 17 files plus repository typecheck, scoped lint/format and whitespace checks pass. Round 3 review pending; Section 3 not launched yet.
 
 - Round 3 P2 independently reproduced and fixed test-first: srcset now uses HTML ASCII whitespace at token boundaries, preserving decoded non-breaking spaces inside filenames. U+00A0/U+202F filenames inline correctly and missing files report their complete paths. All 195 tests in 17 files, repository typecheck, scoped lint/format and whitespace checks pass. Round 4 review pending; no owner gate.
+
+- Round 4 P2 independently reproduced and fixed test-first: the shared attribute scanner now uses HTML ASCII whitespace and is reused by the image extractor. Literal U+00A0/U+202F survive inside unquoted src/srcset paths; present files inline and forbidden/deleted files are reported. All 196 tests in 17 files, repository typecheck, scoped lint/format and whitespace checks pass. Round 5 review pending; no owner gate.
