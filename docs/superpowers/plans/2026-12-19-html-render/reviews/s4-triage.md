@@ -31,3 +31,9 @@ All four round1 findings addressed. User-approved registry stages the generated 
 Sol 6.2 returned Changes required at b9e84322; all prior findings are resolved. Parent independently reproduced the remaining defect with a controlled64-byte PNG and quota sufficient for exactly one copy: staging succeeds, inline save/lookup return null, unstaged control saves successfully. Reproduction: ignored `.superpowers/sdd/s4-headless-chrome/quota-repro.ts`.
 
 Correction: inline Claude/Codex previews pass the verified successful previewId into the image sink, which adopts staged bytes only when their digest matches the incoming PNG. This reuses the existing ownership transfer and avoids a second reservation; failed, unrelated, unknown or mismatched outputs retain ordinary storage behavior and cannot consume a sibling's staged preview. Tests must fail before the fix and prove both driver paths retain their thumbnail near quota. No new product choice is required. Implementation/re-review pending.
+
+## Round 2 fix at cec055ea
+
+Confirmed quota defect fixed test-first. New real-driver regressions failed for Claude and both Codex MCP/dynamic calls with capacity for one staged PNG, then passed using the same staged ID and digest-checked ownership transfer. Registry/sink regression independently failed before the fix. No global digest lookup or duplicate reservation; mismatched data cannot consume another staged preview. Parent's controlled sink reproduction now saves and resolves the PNG at the same capacity where the previous code failed.
+
+All 272 tests across seven affected suites pass, including full Claude/Codex/ACP. Root typecheck, scoped lint, format and whitespace pass. Latest real Claude/Codex checks also pass: PNG attachment and signed GET 200, nine render heights, stored HTML, no prompts/errors. Test sessions and sandbox closed. Round 3 Sol 6.2 review pending; no new owner gate.
