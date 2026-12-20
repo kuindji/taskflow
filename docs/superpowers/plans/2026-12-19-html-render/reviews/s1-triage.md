@@ -48,3 +48,14 @@ scoped lint with worktree ignore removed, format, and diff whitespace check.
 - Both new regression tests failed before the fix and pass afterward. All 16 shared
   tests, repository typecheck, scoped lint, formatting, generator --check and diff
   whitespace checks pass. Fresh round 4 review pending.
+
+## Round 4 — Section 1 complete (`0e64a508`)
+
+- Verdict: **Clear**. No material defects or follow-ups.
+- Verified the final colour code rejects a dangling alpha slash, maps null alpha to
+  zero, and retains the approved fallback and finite-component validation. Previous
+  regression tests pass; no further implementation changes are needed.
+- Reviewer independently verified 232 tests across eight files, repository typecheck,
+  scoped lint and formatting, generated assets and diff whitespace.
+- All confirmed findings from rounds 1–3 are addressed; no owner gate remains.
+  Section 1 is complete and the chain may proceed to Section 2.
