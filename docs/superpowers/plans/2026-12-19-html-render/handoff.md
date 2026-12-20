@@ -6,7 +6,7 @@ Index: `../2026-12-19-html-render.md`. Spec: `docs/superpowers/specs/2026-12-19-
 
 ## Next step
 
-Finish **Section 2 review** with Sol 6.2, triage/fix confirmed findings, then chain to Section 3 with Sol 6.1 (`gpt-6.1-sol`, `reasoningEffort: "high"`). Section 2 implementation is committed; round 1 review is running. Do not start Section 3 before the review clears.
+**OWNER GATE — Section 2 review round 1: Changes required.** All three findings independently confirmed; do not start Section 3. Approve a ledger plan amendment: add `HtmlRenderSource.snapshotHash`, computed from prepared stored bytes, and compare it when deciding whether multiple source-matching candidates are interchangeable. Keep the existing source hash/tail for raw-input matching; differing snapshots produce no match and remain available by reported ID. See `reviews/s2-triage.md`. After approval, Sol 6.1 high updates the plan and fixes all three findings test-first, then obtains a fresh Sol 6.2 review and continues the chain.
 
 The owner approved parser defaults on 2026-12-20: Color.js scoped to HTML rendering; invalid/missing tokens fall back to the matching token from Taskflow's default theme (`DEFAULT_THEME_ID`, currently Catppuccin Mocha, resolved with `deriveTheme`); translucent background composites over its opaque background; other translucent tokens composite over the resolved page background. Existing shared parser behaviour is preserved.
 
@@ -23,7 +23,7 @@ The owner gave the go on 2026-12-20 and named Sol and Neon as implementers (tabl
 | – | Plan | written 2026-12-19 | 56103545, bc8ed101 |
 | – | Plan review | done 2026-12-19 (5 rounds, all folded); owner go 2026-12-20 | – |
 | 1 | Shared contracts and page assets | done; Sol 6.2 Clear, round 4 | `c826c1d2`, `9dc90a02`, `be4fefab`, `991af0c9`, `1c660ea4`, `0e64a508` |
-| 2 | Backend render store, publish, serving | implemented; Sol 6.2 round 1 pending | `2ac4b659`, `47205255`, `631383e9` |
+| 2 | Backend render store, publish, serving | implemented; round 1 Changes required; owner gate | `2ac4b659`, `47205255`, `631383e9` |
 | 3 | MCP endpoint, drivers, live check (gate) | – | – |
 | 4 | Headless Chrome, preview, measurement | – | – |
 | 5 | Desktop | – | – |
@@ -70,4 +70,4 @@ The owner gave the go on 2026-12-20 and named Sol and Neon as implementers (tabl
 - HTML serving uses the shared CSP and charset, with a fullscreen Escape suffix streamed from the verified fd. Download behavior is preserved. Capability is advertised; valid references survive metadata checkpoints, replay, and bounded history pages. End-to-end cases cover kept/checkpoint/dropped transcript items after restart and revocation on session deletion.
 - Added HTML attribute entity-decoder dependencies `character-entities` 2.0.2 and `character-entities-legacy` 3.0.0 to retain ported matching behavior; attribution and MIT licenses recorded.
 - Implementer validation: 188 tests in 17 files pass (one file per process), repository typecheck, scoped lint with the worktree ignore removed, scoped formatting, whitespace checks. Parent independently reran 35 tests in 10 files; all pass.
-- Sol 6.2 review round 1 pending. No push or merge.
+- Sol 6.2 round 1: **Changes required**. Parent reproduced all three findings: changed image snapshots incorrectly interchangeable, skipped srcset/unquoted src, and full-page substring retention (eight 16 MiB entries: heap 2.94 → 130.95 → 2.95 MiB after forget). Source-hash tie-breaking follows the plan literally, so a snapshot-fingerprint amendment needs the owner under the chain strict guidance. Proposed amendment and evidence: `reviews/s2-triage.md`; original review: `reviews/s2-review-1.md`. No fixes after gate identification, no Section 3 launch, push or merge.

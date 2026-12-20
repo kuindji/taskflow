@@ -1,0 +1,17 @@
+# Section 2 review triage
+
+## Round 1 — Changes required; owner gate
+
+Reviewed scope: `6c5e759e..631383e9`. Reviewer: Sol 6.2 (high), T3 delegate. Parent independently reproduced all three findings against the committed implementation; none is dismissed.
+
+1. **P1 confirmed — source equality does not imply snapshot equality.** Published the same path/title/height twice, changing its SVG from red to blue in between. Stored snapshots differ; resolving the newer completion without a reported ID returns the older render. The current implementation follows the section's source-hash tie-break literally. A separate fingerprint of prepared bytes is required to distinguish these candidates. This changes the specified ledger interface/decision rule and therefore triggers the strict plan gate.
+2. **P2 confirmed — srcset and unquoted src skipped.** With a real SVG, both forms return unchanged HTML and an empty missing list. The fix is within the existing src/srcset inlining contract; add test-first coverage for candidates/descriptors, unquoted values, missing/forbidden images and byte budgets.
+3. **P2 confirmed — substring retains full source.** Eight 16 MiB source strings recorded in a fresh ledger: forced-GC Bun heap 2.94 MiB before, 130.95 MiB held, 2.95 MiB after forget. The pinned upstream copies its tail using a utf16le Buffer round trip. This fix restores the intended bounded tail without a contract change.
+
+No production fixes made after the gate was identified. Section 3 must not start.
+
+### Proposed owner decision
+
+Approve adding `snapshotHash: string` to `HtmlRenderSource`, computed from the exact prepared bytes written by publish. Preserve the existing source hash and copied 8,000-character tail for matching raw/truncated input. When several entries match, return the oldest only if all snapshot hashes agree; otherwise return null without consuming any entry. Reported-ID lookup remains authoritative. Add integration tests for same arguments with changed local image bytes (path and inline HTML), including ambiguous no-ID lookup leaving both entries available by ID, plus identical prepared snapshots retaining oldest-first behavior.
+
+On approval, update Section 2's interface/rule and apply all three fixes test-first with Sol 6.1 high; rerun affected checks and request a fresh Sol 6.2 review carrying these findings.
