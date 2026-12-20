@@ -171,6 +171,36 @@ describe("MediaAccess", () => {
         if (error instanceof MediaError) expect(error.code).toBe(code);
     }
 
+    test("render URLs use strict next boundaries, resolve html claims and isolate sessions", async () => {
+        const access = createMediaAccess(deps());
+        const path = store.path(SID, "html", "abc.html");
+        await mkdir(join(store.sessionDir(SID), "html"), { recursive: true });
+        await writeFile(path, "<html>hello");
+        const resource = { kind: "html-render" as const, renderId: "abc" };
+        const first = await access.mint({ kind: "local" }, SID, resource);
+        expect(first.url).toEndWith("/abc.html");
+        expect(Date.parse(first.expiresAt) - START).toBe(90 * 60 * 1000);
+        state.clock += 1000;
+        expect((await access.mint({ kind: "local" }, SID, resource)).url).toBe(first.url);
+        state.clock = START + 1800000 - 1;
+        const before = await access.mint({ kind: "local" }, SID, resource);
+        state.clock++;
+        expect((await access.mint({ kind: "local" }, SID, resource)).url).not.toBe(before.url);
+        const [token, name] = first.url.split("/").slice(3);
+        const resolved = await access.resolve(token, name);
+        expect(resolved?.mimeType).toBe("text/html");
+        await resolved?.media.close();
+        expect(
+            await access
+                .mint({ kind: "local" }, SID, { ...resource, renderId: "missing" })
+                .catch((e: unknown) => e),
+        ).toMatchObject({ message: "Media not-found" });
+        state.sessions.set("other", { cwd: work, owner: "task", closing: false });
+        expect(
+            await access.mint({ kind: "local" }, "other", resource).catch((e: unknown) => e),
+        ).toMatchObject({ message: "Media not-found" });
+    });
+
     test("an injected URL lifetime replaces the default", async () => {
         const path = await writeWork("short.png");
         const minted = await createMediaAccess(deps({ urlTtlMs: 120_000 })).mint(local, SID, {

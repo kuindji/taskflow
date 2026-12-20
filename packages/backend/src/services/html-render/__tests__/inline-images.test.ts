@@ -1,4 +1,5 @@
-import { test, expect } from "bun:test";
+import * as localFile from "../local-file";
+import { test, expect, spyOn } from "bun:test";
 import { mkdtemp, writeFile, symlink, link, rm, realpath } from "fs/promises";
 import { tmpdir } from "os";
 import { join } from "path";
@@ -36,5 +37,24 @@ test("inlines verified local images, leaves text, reports unreadable images", as
         ).toMatchObject({ code: "too_large" });
     } finally {
         await rm(dir, { recursive: true, force: true });
+    }
+});
+
+test("stops reading as soon as inlined bytes exceed the page budget", async () => {
+    const reader = spyOn(localFile, "readLocalFile").mockResolvedValue({
+        ok: true,
+        canonical: "/image.png",
+        bytes: Buffer.from("\x89PNG".repeat(100), "latin1"),
+    });
+    try {
+        expect(
+            await inlineLocalImages('<img src="/one.png"><img src="/two.png">', {
+                forbiddenRoots: [],
+                pageBytesBudget: 100,
+            }).catch((e: unknown) => e),
+        ).toMatchObject({ code: "too_large" });
+        expect(reader).toHaveBeenCalledTimes(1);
+    } finally {
+        reader.mockRestore();
     }
 });

@@ -45,6 +45,12 @@ describe("createMediaStore", () => {
         return path;
     }
 
+    test("HTML area accepts .html and refuses .htm", () => {
+        const htmlStore = createMediaStore(dataDir, "html-name-test");
+        expect(htmlStore.path("s", "html", "abc-1.html")).toEndWith("/html/abc-1.html");
+        expect(() => htmlStore.path("s", "html", "x.htm")).toThrow();
+    });
+
     test("root is <dataDir>/sdk-media/<instanceId>, private, and canonical", async () => {
         expect(store.root).toBe(join(dataDir, "sdk-media", "main"));
         if (process.platform !== "win32") {

@@ -9,6 +9,7 @@ import type {
     TaskWorktree,
 } from "@taskflow/shared";
 import {
+    readHtmlRenderReference,
     isAgentType,
     MEDIA_LIMITS,
     orderProjectsByIds,
@@ -1282,6 +1283,8 @@ export class TaskStore {
                             parseOutputImage,
                         );
                         if (outputImages) base.outputImages = outputImages;
+                        const htmlRender = readHtmlRenderReference(item.htmlRender);
+                        if (htmlRender) base.htmlRender = htmlRender;
                         break;
                     }
                     case "file_change":

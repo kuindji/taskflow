@@ -1,9 +1,15 @@
+// Ported from t3code (MIT): apps/server/src/http.ts at 6e8a3394 (HTML headers and fullscreen escape).
 // Ported from t3code (MIT): apps/server/src/http.ts at 9fee7d719e (asset response
 // headers, byte ranges, weak ETags and the signed asset route), httpConditional.ts
 // (If-None-Match, weak file ETag) and assets/MediaFile.ts (streaming an open fd).
 import { read } from "fs";
 import { promisify } from "util";
-import { matchMediaRoute } from "@taskflow/shared";
+import {
+    HTML_RENDER_PAGE_CSP,
+    HTML_RENDER_ESCAPE_SCRIPT,
+    HTML_RENDER_FULLSCREEN_PARAM,
+    matchMediaRoute,
+} from "@taskflow/shared";
 import type { ApiRouter } from "../router";
 import type { MediaAccess, ResolvedMedia } from "../../services/media/media-access";
 import type { AttachmentStore } from "../../services/media/attachments";
@@ -82,7 +88,11 @@ function mediaHeaders(resolved: ResolvedMedia, fileName: string): Record<string,
     }
     return {
         ...base,
-        "Content-Type": resolved.mimeType,
+        "Content-Type":
+            resolved.mimeType === "text/html" ? "text/html; charset=utf-8" : resolved.mimeType,
+        ...(resolved.mimeType === "text/html"
+            ? { "Content-Security-Policy": HTML_RENDER_PAGE_CSP }
+            : {}),
         // XML types render as documents, so they get the same policy as SVG.
         ...(XML_DOCUMENT_MIME_TYPE_PATTERN.test(resolved.mimeType)
             ? { "Content-Security-Policy": SVG_CONTENT_SECURITY_POLICY }
@@ -141,6 +151,7 @@ function fdStream(
     offset: number,
     length: number,
     finish: () => Promise<void>,
+    suffix?: Uint8Array,
 ): ReadableStream<Uint8Array> {
     let position = offset;
     let remaining = length;
@@ -158,6 +169,7 @@ function fdStream(
                     if (bytesRead > 0) controller.enqueue(chunk.subarray(0, bytesRead));
                     // A file that shrank since it was opened ends early.
                     if (remaining <= 0 || bytesRead === 0) {
+                        if (suffix) controller.enqueue(suffix);
                         await finish();
                         controller.close();
                     }
@@ -184,6 +196,23 @@ async function mediaResponse(
     const { media } = resolved;
     const method = req.method === "HEAD" ? "HEAD" : "GET";
     const headers = mediaHeaders(resolved, fileName);
+
+    if (
+        resolved.mimeType === "text/html" &&
+        !resolved.download &&
+        new URL(req.url).searchParams.has(HTML_RENDER_FULLSCREEN_PARAM)
+    ) {
+        const suffix = Buffer.from(HTML_RENDER_ESCAPE_SCRIPT);
+        headers["Content-Length"] = String(media.size + suffix.byteLength);
+        if (method === "HEAD") {
+            await finish();
+            return new Response(null, { status: 200, headers });
+        }
+        return new Response(fdStream(resolved, 0, media.size, finish, suffix), {
+            status: 200,
+            headers,
+        });
+    }
 
     // Every type carries the validator; audio, video and mobile claims stay `no-store`.
     headers["Last-Modified"] = new Date(media.mtimeMs).toUTCString();

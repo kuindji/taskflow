@@ -95,7 +95,7 @@ export interface MediaAccess {
     resolve(token: string, fileName: string): Promise<ResolvedMedia | null>;
 }
 
-type StoreArea = "tool" | "att";
+type StoreArea = "tool" | "att" | "html";
 
 type MediaClaims = {
     v: 1;
@@ -149,7 +149,7 @@ function isClaimsSource(value: unknown): value is MediaClaims["src"] {
     }
     return (
         value.kind === "store" &&
-        (value.area === "tool" || value.area === "att") &&
+        (value.area === "tool" || value.area === "att" || value.area === "html") &&
         typeof value.file === "string"
     );
 }
@@ -259,8 +259,15 @@ export function createMediaAccess(deps: MediaAccessDeps): MediaAccess {
         sessionId: string,
         resource: Exclude<SdkMediaResource, { kind: "file" }>,
     ): Promise<{ area: StoreArea; file: string; displayName: string; mimeType: string }> => {
-        // Section 2 adds render storage and serving.
-        if (resource.kind === "html-render") throw new MediaError("not-found");
+        if (resource.kind === "html-render") {
+            if (!/^[a-z0-9-]{1,64}$/.test(resource.renderId)) throw new MediaError("not-found");
+            return {
+                area: "html",
+                file: resource.renderId + ".html",
+                displayName: resource.renderId + ".html",
+                mimeType: "text/html",
+            };
+        }
         if (resource.kind === "tool-output") {
             const entry = await deps.toolOutputImage(sessionId, resource.itemId, resource.index);
             if (!entry) throw new MediaError("not-found");
@@ -305,7 +312,11 @@ export function createMediaAccess(deps: MediaAccessDeps): MediaAccess {
             if (context === null) throw new MediaError("not-found");
             if (!allowed) throw new MediaError("forbidden");
 
-            const expiresAt = deps.now() + (deps.urlTtlMs ?? MEDIA_LIMITS.urlTtlMs);
+            const target = deps.now() + (deps.urlTtlMs ?? MEDIA_LIMITS.urlTtlMs);
+            const expiresAt =
+                resource.kind === "html-render"
+                    ? (Math.floor(target / 1_800_000) + 1) * 1_800_000
+                    : target;
             let src: MediaClaims["src"];
             let name: string;
             let media: OpenedMedia | null;
@@ -334,7 +345,8 @@ export function createMediaAccess(deps: MediaAccessDeps): MediaAccess {
                 name = displayName(flavour.basename(requested));
             } else {
                 const entry = await storeEntry(sessionId, resource);
-                if (!isSendableImageMime(entry.mimeType)) throw new MediaError("not-media");
+                if (resource.kind !== "html-render" && !isSendableImageMime(entry.mimeType))
+                    throw new MediaError("not-media");
                 const path = storePathOrNull(sessionId, entry.area, entry.file);
                 if (path === null) throw new MediaError("not-found");
                 media = await openMediaFile(path, { canonical: path }, []);

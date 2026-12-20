@@ -174,7 +174,7 @@ export function createHtmlRenderService(deps: {
 
 ### Task 2.3: Minting, serving, capability, persistence
 
-- [ ] **Step 1: Write failing tests:**
+- [x] **Step 1: Write failing tests:**
   - `media-access` test: minting `{kind:"html-render", renderId}` for a published render → URL ending `/<renderId>.html`; two mints 1 s apart starting exactly on a 30-minute boundary (the harness's `START`) → identical URL; one mint each side of a bucket edge → different URLs; an unknown renderId → "Media not-found"; another session's renderId → not-found; a token whose claims say `area: "html"` resolves.
   - `handlers/session` test: `MSG.MEDIA_URL_CREATE` with `{kind:"html-render", renderId:"abc"}` reaches `mint`; `renderId:"../x"` → "Invalid media request".
   - `media-routes` test: GET the minted URL → 200, `text/html; charset=utf-8`, CSP exactly `HTML_RENDER_PAGE_CSP`, `nosniff`; `?fullscreen` → 200, body = file + `HTML_RENDER_ESCAPE_SCRIPT`, `Content-Length` matches the body, no `ETag`; `?fullscreen` with `Range: bytes=0-9` → 200 full body; `?fullscreen` with the plain response's `If-None-Match` → 200; `HEAD ?fullscreen` → same headers, empty body; a cancelled fullscreen stream releases its slot (the route's existing slot-count assertion); a PNG's headers are unchanged.
@@ -187,10 +187,10 @@ export function createHtmlRenderService(deps: {
     - **checkpoint:** the render's upsert falls in the discarded prefix while a later retained line still references the item (an `item.delta` for it) → the item comes back from the metadata checkpoint with `htmlRender`, and mint + GET work;
     - **dropped:** the render's upsert and everything about it fall in the discarded prefix → the item is gone from the transcript, exactly like a dropped `outputImages` tool item (the existing compaction contract; spec "The transcript item"), and the file stays in `html/` until the session is deleted.
     - Closing the session → the render URL 404s and the `html/` dir is gone.
-- [ ] **Step 2: Run** each file → fails.
-- [ ] **Step 3: Implement** the session-handler, media-access, route, system and task-store changes (and the e2e `boot()` wiring).
-- [ ] **Step 4: Run** the backend tests for touched files → pass; `bun run typecheck` → pass.
-- [ ] **Step 5: Commit** `feat(backend): serve html renders through signed media URLs`.
+- [x] **Step 2: Run** each file → fails.
+- [x] **Step 3: Implement** the session-handler, media-access, route, system and task-store changes (and the e2e `boot()` wiring).
+- [x] **Step 4: Run** the backend tests for touched files → pass; `bun run typecheck` → pass.
+- [x] **Step 5: Commit** `feat(backend): serve html renders through signed media URLs`.
 
 ## Done when
 

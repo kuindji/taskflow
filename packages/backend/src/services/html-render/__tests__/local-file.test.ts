@@ -1,4 +1,5 @@
-import { test, expect } from "bun:test";
+import * as fsp from "fs/promises";
+import { test, expect, spyOn } from "bun:test";
 import { mkdtemp, writeFile, symlink, link, rm, realpath } from "fs/promises";
 import { tmpdir } from "os";
 import { join } from "path";
@@ -38,5 +39,19 @@ test("bounded canonical reader refuses links and protected paths", async () => {
             });
     } finally {
         await rm(dir, { recursive: true, force: true });
+    }
+});
+
+test("refused path syntax performs no filesystem lookup", async () => {
+    const lookup = spyOn(fsp, "realpath");
+    try {
+        for (const path of ["~/x", String.raw`\\host\share\x`, "C:x"])
+            expect(await readLocalFile(path, { forbiddenRoots: [], maxBytes: 10 })).toEqual({
+                ok: false,
+                reason: "not_found",
+            });
+        expect(lookup).not.toHaveBeenCalled();
+    } finally {
+        lookup.mockRestore();
     }
 });

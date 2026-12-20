@@ -37,7 +37,7 @@ export function registerSystemHandlers(deps: SystemHandlerDeps): void {
             backendUid,
             os,
             mobileProtocol,
-            media: { version: 1, attachments: true },
+            media: { version: 1, attachments: true, htmlRender: true },
         };
     });
 }

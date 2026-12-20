@@ -1,3 +1,4 @@
+import { HTML_RENDER_ESCAPE_SCRIPT, HTML_RENDER_PAGE_CSP } from "@taskflow/shared";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdtempSync, readdirSync, realpathSync, statSync } from "fs";
 import { mkdir, rm, writeFile } from "fs/promises";
@@ -34,6 +35,7 @@ describe("media routes", () => {
     let dir: string;
     let work: string;
     let access: MediaAccess;
+    let renderStore: ReturnType<typeof createMediaStore>;
     let apiRouter: ApiRouter;
     let fdsBefore: number;
 
@@ -42,9 +44,10 @@ describe("media routes", () => {
         work = join(dir, "work");
         const dataDir = join(dir, "data");
         await mkdir(work, { recursive: true });
+        renderStore = createMediaStore(dataDir, "main");
         access = createMediaAccess({
             signer: createPayloadSigner("media-route-test-key"),
-            store: createMediaStore(dataDir, "main"),
+            store: renderStore,
             now: () => Date.now(),
             forbiddenRoots: [dataDir],
             sessionContext: async (sessionId) => (sessionId === SID ? { cwd: work } : null),
@@ -91,6 +94,52 @@ describe("media routes", () => {
         if (!response) throw new Error(`No route matched ${path}`);
         return response;
     }
+
+    test("HTML normal/fullscreen/download/HEAD headers and stream cleanup", async () => {
+        const text = "<html>" + "x".repeat(200000) + "</html>";
+        await mkdir(join(renderStore.sessionDir(SID), "html"), { recursive: true });
+        await writeFile(renderStore.path(SID, "html", "abc.html"), text);
+        const resource = { kind: "html-render" as const, renderId: "abc" };
+        const { url } = await access.mint({ kind: "local" }, SID, resource);
+        const plain = await send(url);
+        expect(plain.status).toBe(200);
+        expect(plain.headers.get("content-type")).toBe("text/html; charset=utf-8");
+        expect(plain.headers.get("content-security-policy")).toBe(HTML_RENDER_PAGE_CSP);
+        expect(plain.headers.get("x-content-type-options")).toBe("nosniff");
+        expect(await plain.text()).toBe(text);
+        for (const headers of [
+            new Headers(),
+            new Headers({ Range: "bytes=0-9" }),
+            new Headers({ "If-None-Match": plain.headers.get("etag") ?? "" }),
+        ]) {
+            const response = await send(url + "?fullscreen", { headers });
+            expect(response.status).toBe(200);
+            expect(response.headers.has("etag")).toBe(false);
+            expect(response.headers.has("last-modified")).toBe(false);
+            expect(response.headers.get("content-length")).toBe(
+                String(Buffer.byteLength(text + HTML_RENDER_ESCAPE_SCRIPT)),
+            );
+            expect(await response.text()).toBe(text + HTML_RENDER_ESCAPE_SCRIPT);
+        }
+        const head = await send(url + "?fullscreen", { method: "HEAD" });
+        expect(head.status).toBe(200);
+        expect(head.headers.get("content-length")).toBe(
+            String(Buffer.byteLength(text + HTML_RENDER_ESCAPE_SCRIPT)),
+        );
+        expect(await head.text()).toBe("");
+        const pending: Response[] = [];
+        for (let i = 0; i < MAX_STREAMS; i++) pending.push(await send(url + "?fullscreen"));
+        expect((await send(url + "?fullscreen")).status).toBe(503);
+        for (const r of pending) await r.body?.cancel();
+        const after = await send(url + "?fullscreen");
+        expect(after.status).toBe(200);
+        await after.body?.cancel();
+        const download = await access.mint({ kind: "local" }, SID, resource, { download: true });
+        const response = await send(download.url + "?fullscreen");
+        expect(response.headers.get("content-type")).toBe("application/octet-stream");
+        expect(response.headers.get("content-disposition")).toContain("attachment;");
+        expect(await response.text()).toBe(text);
+    });
 
     test("GET streams the file with the media headers", async () => {
         const bytes = patternBytes(200 * 1024);

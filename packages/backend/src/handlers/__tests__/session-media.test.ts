@@ -137,6 +137,24 @@ describe("MEDIA_URL_CREATE", () => {
         };
     }
 
+    test("render resource reaches mint, traversal is invalid", async () => {
+        const sessionId = await liveSdkSession();
+        const mintSpy = spyOn(mediaAccess, "mint").mockResolvedValue({
+            url: "/abc.html",
+            expiresAt: new Date().toISOString(),
+        });
+        expect(
+            (await mint({ sessionId, resource: { kind: "html-render", renderId: "abc" } })).url,
+        ).toBe("/abc.html");
+        expect(mintSpy).toHaveBeenCalled();
+        expect(
+            await mint({ sessionId, resource: { kind: "html-render", renderId: "../x" } }).catch(
+                (e: unknown) => e,
+            ),
+        ).toMatchObject({ message: "Invalid media request" });
+        mintSpy.mockRestore();
+    });
+
     test("local mints for an image file in the temp dir", async () => {
         const sessionId = await liveSdkSession();
         const result = await mint({ sessionId, resource: { kind: "file", path: imagePath } });

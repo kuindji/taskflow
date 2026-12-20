@@ -67,6 +67,10 @@ function parseMediaResource(value: unknown): SdkMediaResource | null {
             if (!Number.isSafeInteger(index) || index < 0) return null;
             return { kind: "tool-output", itemId, index };
         }
+        case "html-render":
+            return typeof value.renderId === "string" && /^[a-z0-9-]{1,64}$/.test(value.renderId)
+                ? { kind: "html-render", renderId: value.renderId }
+                : null;
         case "attachment":
             return typeof value.attachmentId === "string"
                 ? { kind: "attachment", attachmentId: value.attachmentId }

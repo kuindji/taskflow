@@ -1,3 +1,6 @@
+import { TaskStore } from "../../task-store";
+import { createHtmlRenderService } from "../../html-render/html-render-service";
+import { htmlRenderBaselineTheme } from "../../html-render/baseline-theme";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdir, mkdtemp, readFile, realpath, rm, stat, writeFile } from "fs/promises";
 import { tmpdir } from "os";
@@ -337,6 +340,138 @@ describe("chat media end to end", () => {
         }
         return urls;
     }
+
+    for (const mode of ["kept", "checkpoint", "dropped"] as const)
+        test(`html render ${mode} compaction survives restart and pages, then session deletion revokes URL`, async () => {
+            const { sessionId } = (await router.handle(MSG.SESSION_CREATE, {
+                taskId: task.id,
+                type: "codex",
+                mode: "sdk",
+            })) as SessionCreateResponse;
+            const renders = createHtmlRenderService({
+                store: mediaStore,
+                forbiddenRoots: [dataDir],
+                baselineTheme: htmlRenderBaselineTheme,
+            });
+            const htmlRender = await renders.publish(sessionId, {
+                html: "<!doctype html><p>persistent</p>",
+                title: "T",
+                height: 200,
+            });
+            const file = mediaStore.path(sessionId, "html", htmlRender.renderId + ".html");
+            const bytes = new Uint8Array(await readFile(file));
+            const { callbacks } = h.driver.last();
+            const now = "2026-12-20T10:00:00Z";
+            callbacks.onEvent({ type: "turn.started", turnId: "prefix", startedAt: now });
+            callbacks.onEvent({
+                type: "item.upsert",
+                item: {
+                    id: "prefix",
+                    turnId: "prefix",
+                    kind: "assistant_message",
+                    createdAt: now,
+                    text: "x".repeat(50000),
+                    streaming: false,
+                },
+            });
+            callbacks.onEvent({
+                type: "turn.completed",
+                turnId: "prefix",
+                status: "completed",
+                finishedAt: now,
+            });
+            callbacks.onEvent({ type: "turn.started", turnId: "render-turn", startedAt: now });
+            callbacks.onEvent({
+                type: "item.upsert",
+                item: {
+                    id: "render-item",
+                    turnId: "render-turn",
+                    kind: "tool_call",
+                    createdAt: now,
+                    toolName: "html_render",
+                    status: "completed",
+                    htmlRender,
+                    output: "done",
+                },
+            });
+            callbacks.onEvent({
+                type: "turn.completed",
+                turnId: "render-turn",
+                status: "completed",
+                finishedAt: now,
+            });
+            for (let i = 0; i < 14; i++) {
+                const id = `later-${i}`;
+                callbacks.onEvent({ type: "turn.started", turnId: id, startedAt: now });
+                callbacks.onEvent({
+                    type: "item.upsert",
+                    item: {
+                        id,
+                        turnId: id,
+                        kind: "assistant_message",
+                        createdAt: now,
+                        text: "y".repeat(2048),
+                        streaming: false,
+                    },
+                });
+                callbacks.onEvent({
+                    type: "turn.completed",
+                    turnId: id,
+                    status: "completed",
+                    finishedAt: now,
+                });
+            }
+            await h.queue.drain();
+            const log = join(h.tempDir, "session-logs", `${task.id}--${sessionId}.sdk.jsonl`);
+            const raw = await readFile(log);
+            // A retained delta references the older item in the checkpoint case.
+            const delta =
+                mode === "checkpoint"
+                    ? JSON.stringify({
+                          v: 1,
+                          timestamp: now,
+                          event: {
+                              type: "item.delta",
+                              itemId: "render-item",
+                              turnId: "render-turn",
+                              field: "output",
+                              delta: "tail",
+                          },
+                      }) + "\n"
+                    : "";
+            const compacted = TaskStore.compactSdkLogBuffer(
+                Buffer.concat([raw, Buffer.from(delta)]),
+                mode === "kept" ? 40000 : 16000,
+            );
+            await writeFile(log, compacted);
+            await h.lifecycle.prepareForShutdown();
+            await boot(h.tempDir);
+            const items: SdkTurnItem[] = [];
+            let cursor: string | null = "100000";
+            while (cursor !== null) {
+                const page = await h.sdkManager.getHistoryPage(sessionId, cursor, 4096);
+                items.push(...page.items);
+                cursor = page.nextCursor;
+            }
+            const item = items.find((i) => i.id === "render-item");
+            expect(await exists(file)).toBe(true);
+            const oldUrl = await mint(sessionId, {
+                kind: "html-render",
+                renderId: htmlRender.renderId,
+            });
+            if (mode === "dropped") expect(item).toBeUndefined();
+            else {
+                expect(item?.kind === "tool_call" && item.htmlRender).toEqual(htmlRender);
+                const url = await mint(sessionId, {
+                    kind: "html-render",
+                    renderId: htmlRender.renderId,
+                });
+                expect(await fetchBytes(url.url)).toEqual(bytes);
+            }
+            await router.handle(MSG.SESSION_CLOSE, { sessionId });
+            expect((await send(oldUrl.url)).status).toBe(404);
+            expect(await exists(join(mediaStore.sessionDir(sessionId), "html"))).toBe(false);
+        });
 
     test("every image kind in a history page mints over WS and GET returns its bytes", async () => {
         const { sessionId, expected } = await sessionWithEveryImageKind();

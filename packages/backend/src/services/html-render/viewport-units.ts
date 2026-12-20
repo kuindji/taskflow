@@ -52,6 +52,13 @@ const findInScript = (script: string) => {
             if (found !== undefined) return found;
         }
     }
+    // Direct DOM style assignments are script strings rather than CSS source.
+    for (const match of script.matchAll(
+        /\.style\.[a-z]+\s*=\s*(?:"([^"\r\n]*)"|'([^'\r\n]*)')/gi,
+    )) {
+        const found = VIEWPORT_HEIGHT_UNIT.exec(match[1] ?? match[2] ?? "")?.[0];
+        if (found !== undefined) return found;
+    }
     return undefined;
 };
 
@@ -59,9 +66,7 @@ export const rejectViewportHeight = (html: string): void => {
     for (const [, scriptTag, script, sheet, tag] of html.matchAll(HTML_CSS_SOURCE)) {
         const found =
             script !== undefined
-                ? (findInStyleAttributes(scriptTag ?? "") ??
-                  findInScript(script) ??
-                  VIEWPORT_HEIGHT_UNIT.exec(script)?.[0])
+                ? (findInStyleAttributes(scriptTag ?? "") ?? findInScript(script))
                 : tag !== undefined
                   ? findInStyleAttributes(tag)
                   : findInCss(sheet ?? "");

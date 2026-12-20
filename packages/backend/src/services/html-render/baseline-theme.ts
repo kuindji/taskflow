@@ -15,7 +15,11 @@ export function htmlRenderBaselineTheme(fonts: HtmlRenderFonts = HTML_RENDER_DEF
     const light = bundledThemes.find((t) => t.id === "journal-light");
     if (!dark || !light) throw new Error("Missing built-in HTML render baseline themes");
     return {
-        dark: htmlRenderThemeFromCssVariables(deriveTheme(dark.source).css, "dark", fonts),
-        light: htmlRenderThemeFromCssVariables(deriveTheme(light.source).css, "light", fonts),
+        dark: htmlRenderThemeFromCssVariables({ ...deriveTheme(dark.source).css }, "dark", fonts),
+        light: htmlRenderThemeFromCssVariables(
+            { ...deriveTheme(light.source).css },
+            "light",
+            fonts,
+        ),
     };
 }

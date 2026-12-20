@@ -163,6 +163,9 @@ export async function inlineLocalImages(
 ): Promise<{ html: string; missing: string[] }> {
     const references = findLocalImages(html);
     const dataUris = new Map<string, string>();
+    let size = Buffer.byteLength(html);
+    if (size > opts.pageBytesBudget)
+        throw new HtmlRenderError("too_large", "Prepared page exceeds byte budget");
     for (const path of new Set(references.map((ref) => ref.path))) {
         for (const candidate of filePathCandidatesFor(path)) {
             const file = await readLocalFile(candidate, {
@@ -174,21 +177,20 @@ export async function inlineLocalImages(
                     throw new HtmlRenderError("too_large", "Local image exceeds 10 MiB");
                 continue;
             }
-            if (isImageBytes(file.bytes))
-                dataUris.set(
-                    path,
-                    dataUriPrefix(path) + Buffer.from(file.bytes).toString("base64"),
-                );
+            if (isImageBytes(file.bytes)) {
+                const uri = dataUriPrefix(path) + Buffer.from(file.bytes).toString("base64");
+                for (const ref of references)
+                    if (ref.path === path)
+                        size +=
+                            Buffer.byteLength(uri) -
+                            Buffer.byteLength(html.slice(ref.start, ref.end));
+                if (size > opts.pageBytesBudget)
+                    throw new HtmlRenderError("too_large", "Prepared page exceeds byte budget");
+                dataUris.set(path, uri);
+            }
             break;
         }
     }
-    let size = Buffer.byteLength(html);
-    for (const ref of references) {
-        const uri = dataUris.get(ref.path);
-        if (uri) size += Buffer.byteLength(uri) - Buffer.byteLength(html.slice(ref.start, ref.end));
-    }
-    if (size > opts.pageBytesBudget)
-        throw new HtmlRenderError("too_large", "Prepared page exceeds byte budget");
     const parts: string[] = [];
     let cursor = 0;
     for (const ref of references) {

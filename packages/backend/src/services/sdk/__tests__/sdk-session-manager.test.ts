@@ -1193,7 +1193,89 @@ describe("SdkSessionManager", () => {
         }
     });
 
+    test("htmlRender survives a tight history page and persisted replay", async () => {
+        owners.set("s-html", { taskId: "t1" });
+        const reg = manager.registerLiveSession({
+            sessionId: "s-html",
+            agentType: "codex",
+            handle: new FakeHandle(),
+        });
+        const htmlRender = { renderId: "abc", title: "T", height: 200 };
+        reg.onEvent({ type: "turn.started", turnId: "t-html", startedAt: "2026-12-18T10:00:00Z" });
+        reg.onEvent({
+            type: "item.upsert",
+            item: {
+                id: "html-tool",
+                turnId: "t-html",
+                createdAt: "2026-12-18T10:00:00Z",
+                kind: "tool_call",
+                toolName: "html_render",
+                status: "completed",
+                output: "x".repeat(SDK_MAX_FIELD_BYTES + 1024),
+                htmlRender,
+            },
+        });
+        reg.onEvent({
+            type: "turn.completed",
+            turnId: "t-html",
+            status: "completed",
+            finishedAt: "2026-12-18T10:00:01Z",
+        });
+        expect(
+            (await manager.getHistoryPage("s-html", "1", 16 * 1024)).items.find(
+                (i) => i.id === "html-tool",
+            ),
+        ).toMatchObject({ htmlRender });
+        await queue.drain();
+        const lines = await store.readSdkSessionEvents("t1", "s-html");
+        manager.registerLiveSession({
+            sessionId: "s-html-replay",
+            agentType: "codex",
+            handle: new FakeHandle(),
+            initialRecords: lines,
+        });
+        const sub = await manager.subscribe("c-html", "s-html-replay");
+        expect(sub.kind).toBe("snapshot");
+        if (sub.kind === "snapshot")
+            expect(sub.snapshot.items.find((i) => i.id === "html-tool")).toMatchObject({
+                htmlRender,
+            });
+    });
+    test("invalid htmlRender is excluded from compaction metadata", () => {
+        const line = (event: unknown) =>
+            JSON.stringify({ v: 1, event, timestamp: "2026-12-18T10:00:00Z" });
+        const lines = [
+            line({
+                type: "item.upsert",
+                item: {
+                    id: "bad-html",
+                    turnId: "t",
+                    createdAt: "2026-12-18T10:00:00Z",
+                    kind: "tool_call",
+                    toolName: "html_render",
+                    status: "completed",
+                    htmlRender: { renderId: "../x", title: "T", height: 200 },
+                },
+            }),
+            ...Array.from({ length: 20 }, () =>
+                line({
+                    type: "item.delta",
+                    itemId: "bad-html",
+                    turnId: "t",
+                    field: "output",
+                    delta: "x".repeat(4096),
+                }),
+            ),
+        ];
+        const compacted = TaskStore.compactSdkLogBuffer(
+            Buffer.from(lines.join("\n") + "\n"),
+            16 * 1024,
+        ).toString();
+        expect(compacted).not.toContain('"htmlRender"');
+    });
+
     test("outputImages and generatedImages survive log compaction into metadata checkpoints", async () => {
+        const htmlRender = { renderId: "abc", title: "T", height: 200 };
         const outputImages = [{ index: 0, mimeType: "image/png", sizeBytes: 80 }];
         const generatedImages = [{ path: "/Users/me/.codex/generated_images/fox.png" }];
         const line = (event: Record<string, unknown>) =>
@@ -1210,6 +1292,7 @@ describe("SdkSessionManager", () => {
                     toolName: "mcp__shots__capture",
                     status: "running",
                     outputImages,
+                    htmlRender,
                 },
             }),
             line({
@@ -1279,6 +1362,7 @@ describe("SdkSessionManager", () => {
         if (sub.kind === "snapshot") {
             const tool = sub.snapshot.items.find((i) => i.id === "tool-m");
             expect(tool?.kind === "tool_call" && tool.outputImages).toEqual(outputImages);
+            expect(tool?.kind === "tool_call" && tool.htmlRender).toEqual(htmlRender);
             const answer = sub.snapshot.items.find((i) => i.id === "answer-m");
             expect(answer?.kind === "assistant_message" && answer.generatedImages).toEqual(
                 generatedImages,

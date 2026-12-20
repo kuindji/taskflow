@@ -7,6 +7,10 @@ test("rejects viewport height in styles and script assignments only", () => {
         '<script>el.style.height = "100svh"</script>',
     ])
         expect(() => rejectViewportHeight(s)).toThrow();
-    for (const s of ["<style>a{width:100vw}</style>", "<p>vh 100vh</p>"])
+    for (const s of [
+        "<style>a{width:100vw}</style>",
+        "<p>vh 100vh</p>",
+        '<script>const label = "100vh";</script>',
+    ])
         expect(() => rejectViewportHeight(s)).not.toThrow();
 });
