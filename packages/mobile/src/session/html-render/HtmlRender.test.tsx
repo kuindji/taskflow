@@ -849,6 +849,37 @@ describe("HtmlRenderView", () => {
         expect(view.injected[1]).toContain('"theme":"light"');
     });
 
+    test("a page that reloads itself gets the current theme even when it never changed", () => {
+        const fake = makeFakeCache(
+            { status: "ready", url: "https://machine.ts.net/api/media/tok1", expiresAt: 60_000 },
+            () =>
+                Promise.resolve({
+                    url: "https://machine.ts.net/api/media/tok1",
+                    expiresAt: 60_000,
+                }),
+        );
+        mount(<HtmlRenderView render={RENDER} nested width={358} />, {
+            cache: fake.cache,
+            themeCss: lightCss,
+        });
+        const view = latestWebView();
+        const domReady = () =>
+            act(() => {
+                view.props.onMessage?.({
+                    nativeEvent: {
+                        data: JSON.stringify({ type: "taskflow-html-render-dom-ready" }),
+                    },
+                });
+            });
+        // The first document has the theme in its URL fragment.
+        domReady();
+        expect(view.injected).toHaveLength(0);
+        // The bootstrap strips the fragment, so a reloaded document starts from the baseline.
+        domReady();
+        expect(view.injected).toHaveLength(1);
+        expect(view.injected[0]).toContain('"theme":"light"');
+    });
+
     test("navigation, openWindow, overflow, and open-image messages follow the contract", () => {
         const openedViewer: { items: MediaItem[]; index: number }[] = [];
         const fake = makeFakeCache(

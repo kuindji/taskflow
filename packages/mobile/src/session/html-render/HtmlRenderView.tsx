@@ -137,6 +137,7 @@ function HtmlRenderViewBody(props: {
     const loadTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
     const lastProgressRef = useRef(0);
     const domReadyRef = useRef(false);
+    const firstDocumentKeyRef = useRef<string | null>(null);
     const recoverySeqRef = useRef(0);
     const mountedRef = useRef(true);
 
@@ -250,12 +251,12 @@ function HtmlRenderViewBody(props: {
 
     // The document is usable once it has parsed (DOMContentLoaded) even if a subresource stalls
     // onLoadEnd; whichever comes first hides the spinner and sends a theme changed while loading.
-    const markPageReady = () => {
+    const markPageReady = (reloaded = false) => {
         clearLoadTimer();
         setLoaded(true);
         if (shownThemeKeyRef.current !== null) return;
         shownThemeKeyRef.current = pageThemeKey;
-        if (pageThemeKey !== initialThemeKey) postTheme(webViewRef.current, pageTheme);
+        if (reloaded || pageThemeKey !== initialThemeKey) postTheme(webViewRef.current, pageTheme);
     };
 
     const scrollProps = webViewScrollProps(nested, overflow);
@@ -381,10 +382,13 @@ function HtmlRenderViewBody(props: {
                                 domReadyRef.current = true;
                                 if (recoveringRef.current || erroredKeyRef.current === renderKey)
                                     return;
-                                // Every document sends this once, a reload too: the new document
-                                // starts from the URL's theme, so send the current one again.
+                                // Every document sends this once, a reload too. Only the first
+                                // document of a mount has the theme in its URL: the bootstrap strips
+                                // the fragment, so a reload starts from the baseline theme.
+                                const reloaded = firstDocumentKeyRef.current === renderKey;
+                                firstDocumentKeyRef.current = renderKey;
                                 shownThemeKeyRef.current = null;
-                                markPageReady();
+                                markPageReady(reloaded);
                                 return;
                             }
                             const image = readHtmlRenderImageRequest(message);
