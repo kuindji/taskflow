@@ -367,3 +367,30 @@ describe("bootstrap injection", () => {
         ).toHaveLength(2);
     });
 });
+
+test("non-finite parsed colours fall back to the matching default token", () => {
+    for (const value of ["rgb(255 0 0 / foo)", "rgb(1e999 0 0)", "rgb(foo 0 0)"]) {
+        const theme = htmlRenderThemeFromCssVariables({ ...vars, "--card": value }, "dark");
+        expect(theme.variables["--card"]).toBe(defaults["--card"]);
+    }
+    expect(
+        htmlRenderThemeFromCssVariables({ "--background": "rgb(255 0 0 / foo)" }, "dark").variables[
+            "--background"
+        ],
+    ).toBe(defaults["--background"]);
+});
+
+test("bootstrap skips head and html text inside quoted attributes", () => {
+    for (const attr of [
+        "title='The <head> element'",
+        'title="The <head> element"',
+        "title='<html><head>'",
+        "title='<script><head>'",
+    ]) {
+        const html = `<!doctype html><html><body><p ${attr}>Hello</p></body></html>`;
+        const output = injectHtmlRenderBootstrap(html, baseline);
+        expect(output).toStartWith('<!doctype html><html><head><meta charset="utf-8">');
+        expect(output).toContain(`<p ${attr}>Hello</p>`);
+        expect(output).toContain("</head><body>");
+    }
+});

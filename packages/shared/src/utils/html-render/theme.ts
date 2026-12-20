@@ -24,13 +24,25 @@ const defaultVariables: Readonly<Record<string, string>> = {
     ...deriveTheme(defaultRecord.source).css,
 };
 
+function parsedColor(value: string): Color {
+    const color = new Color(value);
+    const valid = (candidate: Color) =>
+        Number.isFinite(candidate.alpha) &&
+        candidate.coords.every((channel) => channel === null || Number.isFinite(channel));
+    // Color.js can return invalid channels or NaN alpha without throwing.
+    if (!valid(color)) throw new Error("Unreadable HTML render colour");
+    const rgb = color.to("srgb").toGamut();
+    if (!valid(rgb)) throw new Error("Unreadable HTML render colour");
+    return rgb;
+}
+
 /** Convert CSS Color 4 to opaque sRGB; only HTML rendering uses Color.js. */
 function normalizedColor(value: string | undefined, fallback: string, background: string): string {
     let color: Color;
     try {
-        color = new Color(value ?? fallback).to("srgb").toGamut();
+        color = parsedColor(value ?? fallback);
     } catch {
-        color = new Color(fallback).to("srgb").toGamut();
+        color = parsedColor(fallback);
     }
     const hex =
         "#" +
