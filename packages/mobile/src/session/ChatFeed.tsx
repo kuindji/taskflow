@@ -23,8 +23,8 @@ import { TextButton } from "../ui/Button";
 import { TYPE } from "../ui/type";
 import { ApprovalCard } from "./ApprovalCard";
 import { AssistantText } from "./AssistantText";
+import { fullscreenHtmlRender } from "./html-render/fullscreen-render-store";
 import { HtmlRenderRow, htmlRenderRowHeight } from "./html-render/HtmlRenderRow";
-import { HtmlRenderScreen } from "./html-render/HtmlRenderScreen";
 import { PlanCard } from "./PlanCard";
 import { QuestionCard } from "./QuestionCard";
 import { UserTurn } from "./UserTurn";
@@ -90,15 +90,10 @@ export function ChatFeed(props: {
     const listRef = useRef<LegendListRef | null>(null);
     const [atEnd, setAtEnd] = useState(true);
     const [historyFailed, setHistoryFailed] = useState(false);
-    const [expandedRender, setExpandedRender] = useState<{
-        sessionKey: string;
-        render: SdkHtmlRender;
-    } | null>(null);
-    const activeExpandedRender =
-        expandedRender?.sessionKey === sessionKey ? expandedRender.render : null;
     const handleExpandHtmlRender = useCallback(
-        (render: SdkHtmlRender) => setExpandedRender({ sessionKey, render }),
-        [sessionKey],
+        (render: SdkHtmlRender) =>
+            fullscreenHtmlRender.open({ sessionKey, sessionId, transport, render }),
+        [sessionKey, sessionId, transport],
     );
     const focusedRef = useRef<string | null>(null);
 
@@ -225,12 +220,6 @@ export function ChatFeed(props: {
                     </Text>
                 </Pressable>
             )}
-            {activeExpandedRender ? (
-                <HtmlRenderScreen
-                    render={activeExpandedRender}
-                    onClose={() => setExpandedRender(null)}
-                />
-            ) : null}
         </View>
     );
 }

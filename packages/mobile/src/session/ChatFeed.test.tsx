@@ -89,6 +89,9 @@ await mock.module("./PlanCard", () => ({ PlanCard: () => null }));
 await mock.module("./QuestionCard", () => ({ QuestionCard: () => null }));
 await mock.module("./UserTurn", () => ({ UserTurn: () => null }));
 await mock.module("./WorkGroup", () => ({ WorkGroup: () => null }));
+await mock.module("./media/MediaProvider", () => ({
+    MediaProvider: (props: { children?: ReactNode }) => createElement("div", null, props.children),
+}));
 
 const { bundledThemes, deriveTheme } = await import("@taskflow/shared");
 const { SessionMediaContext, useSdkSessionStore } = await import("@taskflow/session-ui/core");
@@ -98,7 +101,15 @@ const { ConnectionContext } = await import("../connection/useConnection");
 type ConnectionContextValue = import("../connection/useConnection").ConnectionContextValue;
 const { buildMobileTheme } = await import("../lib/theme-build");
 const { ThemeProvider } = await import("../theme/ThemeProvider");
+const { fullscreenHtmlRender } = await import("./html-render/fullscreen-render-store");
+const { HtmlRenderFullscreenHost } = await import("./html-render/HtmlRenderFullscreenHost");
 const { ChatFeed } = await import("./ChatFeed");
+
+const dummyTransport: SdkTransport = {
+    sendRequest: () => Promise.reject(new Error("unused in test")),
+    subscribeEvents: () => () => {},
+    onReconnect: () => () => {},
+};
 
 const mobileTheme = buildMobileTheme(bundledThemes[0].source);
 const themeCss = deriveTheme(bundledThemes[0].source).css;
@@ -107,7 +118,7 @@ const connectionValue: ConnectionContextValue = {
     controller: {} as ConnectionContextValue["controller"],
     machines: [],
     backendId: "b",
-    transport: null,
+    transport: dummyTransport,
     refreshArchived: () => Promise.resolve(true),
     reloadData: () => Promise.resolve(),
     setTaskWorkspaceOpen: () => {},
@@ -127,18 +138,13 @@ const cleanups: (() => void)[] = [];
 
 afterEach(() => {
     cleanups.splice(0).forEach((fn) => fn());
+    fullscreenHtmlRender.close();
     document.body.innerHTML = "";
     captured.listProps = null;
     captured.onLayout = null;
     captured.renderRows = false;
     useSdkSessionStore.setState({ sessions: {} });
 });
-
-const dummyTransport: SdkTransport = {
-    sendRequest: () => Promise.reject(new Error("unused in test")),
-    subscribeEvents: () => () => {},
-    onReconnect: () => () => {},
-};
 
 const sessionMedia: SessionMedia = {
     sessionId: "s1",
@@ -263,7 +269,7 @@ describe("ChatFeed html-render sizing", () => {
         );
     });
 
-    test("keeps expanded full-screen modal open when the virtualized render row unmounts", () => {
+    test("keeps expanded full-screen modal open when the virtualized render row or ChatFeed unmounts", () => {
         captured.renderRows = true;
         const render: SdkHtmlRender = {
             renderId: "r-keep",
@@ -279,26 +285,29 @@ describe("ChatFeed html-render sizing", () => {
         const root = createRoot(container);
         cleanups.push(() => act(() => root.unmount()));
 
-        const renderFeed = () => {
+        const renderTree = (showFeed: boolean) => {
             act(() => {
                 root.render(
                     <ConnectionContext.Provider value={connectionValue}>
                         <ThemeProvider theme={mobileTheme}>
                             <SessionMediaContext.Provider value={sessionMedia}>
-                                <ChatFeed
-                                    sessionKey="b:s1"
-                                    sessionId="s1"
-                                    transport={dummyTransport}
-                                    focusRequestId={null}
-                                    registerScroll={() => {}}
-                                />
+                                {showFeed ? (
+                                    <ChatFeed
+                                        sessionKey="b:s1"
+                                        sessionId="s1"
+                                        transport={dummyTransport}
+                                        focusRequestId={null}
+                                        registerScroll={() => {}}
+                                    />
+                                ) : null}
+                                <HtmlRenderFullscreenHost />
                             </SessionMediaContext.Provider>
                         </ThemeProvider>
                     </ConnectionContext.Provider>,
                 );
             });
         };
-        renderFeed();
+        renderTree(true);
 
         const expandBtn = container.querySelector('button[aria-label="Expand Streaming Chart"]');
         expect(expandBtn).not.toBeNull();
@@ -309,8 +318,12 @@ describe("ChatFeed html-render sizing", () => {
 
         // Simulate LegendList unmounting/recycling the row after scrolling away.
         captured.renderRows = false;
-        renderFeed();
+        renderTree(true);
+        expect(container.querySelector('[data-testid="modal"]')).not.toBeNull();
 
+        // Simulate crossing the 700pt layout breakpoint (SessionRoute pop / Split View resize),
+        // which unmounts ChatFeed completely.
+        renderTree(false);
         expect(container.querySelector('[data-testid="modal"]')).not.toBeNull();
 
         const closeBtn = Array.from(container.querySelectorAll("button")).find(

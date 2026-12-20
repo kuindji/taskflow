@@ -18,6 +18,7 @@ import { mediaFileCache } from "./native/media-file-store";
 import { RootNavigator } from "./navigation/RootNavigator";
 import { pendingPairLink } from "./navigation/pending-pair-link";
 import type { RootStackParamList } from "./navigation/types";
+import { HtmlRenderFullscreenHost } from "./session/html-render/HtmlRenderFullscreenHost";
 import { SvgRasteriserHost } from "./session/media/SvgRasteriserHost";
 import { ThemeProvider } from "./theme/ThemeProvider";
 import { mobileThemeById } from "./theme/theme";
@@ -104,6 +105,7 @@ function Navigation(): ReactElement {
                 onReady={links.onReady}>
                 <RootNavigator />
             </NavigationContainer>
+            <HtmlRenderFullscreenHost />
         </AlertProvider>
     );
 }

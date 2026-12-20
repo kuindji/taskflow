@@ -23,3 +23,9 @@
 2. **[P2] Recheck inline overflow when dynamically loaded images finish (`HtmlRenderView.tsx`) — Confirmed.**
    - Verified: `load` events on `<img>` do not bubble, so `window.addEventListener("load", schedule)` does not observe late-loading images inserted into the DOM after initial load.
    - Fix: add `document.addEventListener("load", schedule, true)` (capture phase) in `OVERFLOW_SCRIPT` to route resource `load` events through `schedule`.
+
+## Round 3 (`s6-review-3.md`, head `039cefab`)
+
+1. **[P2] Keep the full-screen preview open across layout changes (`ChatFeed.tsx`, `App.tsx`, `app-connection.ts`) — Confirmed.**
+   - Verified in `RootNavigator.tsx` (`SessionRoute`) and `HomeSplit.tsx`: crossing the 700 pt `isRegularWidth` breakpoint (e.g. rotating an iPhone to landscape or narrowing an iPad Split View) pops `SessionRoute` or unmounts `WorkspacePane`, unmounting `ChatFeed` and dismissing any `HtmlRenderScreen` mounted inside it.
+   - Fix: move full-screen HTML render state into a module store (`fullscreen-render-store.ts`) and host `HtmlRenderScreen` inside `HtmlRenderFullscreenHost` in `App.tsx` above `NavigationContainer` (wrapped in `MediaProvider` so the ref-counted media cache stays warm across the route/pane transition). Close it on machine reset (`resetStores` / transport change) and on `SESSION_EXITED` for that session.

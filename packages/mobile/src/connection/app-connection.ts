@@ -30,6 +30,7 @@ import { loadLastMachineId, saveLastMachineId } from "../native/preferences";
 import { loadSavedMachines, saveSavedMachines } from "../native/secure-store";
 import { createNativeWebSocket } from "../native/websocket";
 import { attachmentDrafts } from "../session/attachment-drafts-store";
+import { fullscreenHtmlRender } from "../session/html-render/fullscreen-render-store";
 import { sessionUi } from "../session/session-ui-store";
 
 const EXCHANGE_DEADLINE_MS = 15_000;
@@ -191,7 +192,9 @@ export function createAppConnection(): AppConnection {
                 store.applyEvent(event);
                 const exited = forgetExitedSdkSession(event, scope.backendId);
                 if (exited !== null) {
-                    attachmentDrafts.disposeSession(makeSdkSessionKey(scope.backendId, exited));
+                    const exitedKey = makeSdkSessionKey(scope.backendId, exited);
+                    attachmentDrafts.disposeSession(exitedKey);
+                    fullscreenHtmlRender.closeForSession(exitedKey);
                 }
                 if (restored) void store.refreshTasks(scope.transport);
                 if (event.type === MSG.SETTINGS_UPDATED) onSettingsUpdated(scope);
@@ -222,6 +225,7 @@ export function createAppConnection(): AppConnection {
             if (previous) useSdkSessionStore.getState().clearBackend(previous.backendId);
             sessionUi.clearAll();
             attachmentDrafts.disposeAll();
+            fullscreenHtmlRender.close();
             eventTap?.reset();
             archiveWanted = false;
             archiveLoader = newArchiveLoader();
