@@ -1,0 +1,7 @@
+**Codex fixed.** With two pending snapshots from the same path, title, and height, a completion carrying `Shown` in `content` and `v2` only in `structuredContent` attaches `v2`. The regression test passed at `986791fe` and failed at the `htmlRender` assertion when I loaded the parent driver in memory. [codex-driver.ts](/Users/kuindji/Projects/taskflow/.worktrees/mobile-companion-app-plan/packages/backend/src/services/sdk/codex-driver.ts:1393) · [Regression test](/Users/kuindji/Projects/taskflow/.worktrees/mobile-companion-app-plan/packages/backend/src/services/sdk/__tests__/codex-driver.test.ts:3693)
+
+**Claude.** Taskflow includes the render ID in the MCP text block, and the saved Claude run shows that JSON reaching the driver’s text output. I found no concrete Claude Agent SDK payload for this tool that carries the ID only in structured output. [MCP response](/Users/kuindji/Projects/taskflow/.worktrees/mobile-companion-app-plan/packages/backend/src/services/mcp/html-tools.ts:64) · [Saved Claude output](/Users/kuindji/Projects/taskflow/.worktrees/mobile-companion-app-plan/.superpowers/sdd/s4-headless-chrome/live/results-1797755145698.json:85)
+
+I found no additional P0 or P1 defect with a concrete sequence independent of the accepted residuals. All 282 selected tests passed at HEAD. The review used repository fixtures and saved evidence, with no new live agent or device runs.
+
+Clear

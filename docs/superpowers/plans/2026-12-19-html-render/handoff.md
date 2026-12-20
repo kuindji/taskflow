@@ -6,7 +6,10 @@ Index: `../2026-12-19-html-render.md`. Spec: `docs/superpowers/specs/2026-12-19-
 
 ## Next step
 
-Run **Section 7** (`s7-verification.md`: whole-feature checks, host/connection matrix, final Sol review, owner gate) with **Opus** (`claudeAgent`, `claude-opus-5-5`), per `chain.md`. Section 6 is complete: Tasks 6.1–6.3 at `c7e39656` (Sol 6.2 rounds 1–9, no open P0/P1), Task 6.4 device checks passed on the simulator, iPhone 15 Pro and iPad Pro over Tailnet (see "Section 6 Task 6.4" below). Open owner checks from 6.4: two-finger pinch on physical devices and iPad Split View (agent-device can't do either); carry them into Section 7's owner gate.
+**Owner gate (Section 7, Task 7.3). The chain stops here.** Section 7 is done: whole-feature checks passed and the final Sol 6.2 review is **Clear** at round 5 (`986791fe`). The owner decides:
+1. Whether to upload a TestFlight build now (`LANG=en_US.UTF-8 bun run --cwd packages/mobile ios:testflight`). Upload only on a yes.
+2. Unverified checks left to the owner: Electron and browser over an **SSH tunnel** (no second machine); **old mobile → new backend** (re-pairing the TestFlight app to a sandbox would replace the owner's pairing); **two-finger pinch** on iPhone and iPad hardware and **iPad narrow Split View** (agent-device can't do either).
+3. Accepted residuals from the final review (`reviews/final-triage.md`): render matching after 64-record/64-completion eviction (ported t3code input matching); iOS self-reload stall without a watchdog.
 
 Section 5 desktop live checks passed in both Vite browser and packaged-style Electron (`file://`) builds (`reviews/s5/*.png`). **SSH tunnel: unverified** (no second machine available; recorded for the owner gate in Section 7). The pinned headless Chrome browser remains available at the path in Section 4 facts.
 Owner scope update (2026-12-20): **Kimi and OpenCode are out of scope for this delivery, OpenCode provisionally**. Their historical live results below are evidence only and no longer gate the chain. Current acceptance covers **Claude, Codex and Antigravity**, whose Section 3 render checks passed live. Preserve existing deferred-agent support/tests. The owner delegated the Antigravity adapter decision to Neon; no further owner choice is needed for that amendment.
@@ -33,7 +36,7 @@ The owner gave the go on 2026-12-20 and named Sol and Neon as implementers (tabl
 | 4 | Headless Chrome, preview, measurement | done; Sol 6.2 **Clear**, round 3 | `d18d9622`, `f8210b38`, `d46206e8`, `b9e84322`, `cec055ea` |
 | 5 | Desktop | done; Sol 6.2 **Clear**, round 6 | `31bd127c`, `2e3075aa`, `c3da2a24`, `3a16847e`, `dded88af`, `ef8a4cfe`, `c977f544` |
 | 6 | Phone and iPad (6.4 by Opus) | done; 6.1–6.3 Sol 6.2 rounds 1–9 (0 P0/P1); 6.4 device checks passed 2026-12-20 (pinch on hardware + iPad Split View left to owner) | `1f474c56`, `b601ddd2`, `d75d4fd2`, `ed578e92`, `abf5cdb3`, `039cefab`, `09b6f7aa`, `06b485b8`, `aaa2f95c`, `1f61f930`, `9590d3e1`, `3de3a879`, `c7e39656` |
-| 7 | Verification and final review (Opus) | – | – |
+| 7 | Verification and final review (Opus) | done 2026-12-20; checks passed (unverified cells listed for the owner); Sol 6.2 final review **Clear**, round 5; owner gate open | `9d560fbd`, `deec767f`, `9544bd3d`, `a7ab4d99`, `219a123c`, `e9c801db`, `986791fe` |
 
 ## Facts for every section
 
@@ -181,3 +184,29 @@ Claude/Codex were each rerun to verify actual render-file presence. All publishe
   - The iPad asked once for its passcode ("Enable UI Automation" for XCTest); the owner entered it.
 - **Owner checks:** two-finger pinch on the scene on the iPhone and iPad; iPad narrow Split View (agent-device can't resize Split View).
 - **Cleanup:** simulator shut down; Mobile Access disabled (`tailscale serve status` = "No serve config"); sandbox backend and Metro stopped; scratch config deleted. The dev app stays installed on both devices and `packages/mobile/ios/build` (2.4 GB, Debug-iphoneos + simulator) is kept for Section 7; delete it at the end of Section 7.
+
+### Section 7 (verification and final review, Opus, 2026-12-20)
+
+- Base `699875b5`. Evidence in `reviews/s7/` (desktop, Electron, restart, iPhone, iPad, compat screenshots). Scripts in ignored `.superpowers/sdd/s7/live/` (`agents.ts` three agents preview + render; `seed.ts` the Section 5 fixture task; `verify-host.ts` Section 5 desktop driver; `desktop-agents.ts` Vite checks, `EXPECT_NONE=1` for compat; `run-tests.sh` every touched test file from the repo root).
+- **Sandbox:** real `HOME`, `SHELL=/bin/bash`, `TASKFLOW_CONFIG_DIR=.superpowers/sdd/s7/live/config`, `TASKFLOW_DEV=1 TASKFLOW_DEV_PORT=47871`, headless Chrome symlinked from the Section 5 sandbox. Vite on 5179 (`VITE_BACKEND_PORT`/`VITE_BACKEND_TOKEN`, backend `TASKFLOW_UI_ORIGINS=http://localhost:5179`). Mobile Access on (Tailscale Serve → 47871), devices paired by typed code.
+- **7.1 Step 1 (agents):** Claude 2.1.353, Codex 0.179.0 and Antigravity 1.6.1 each called `html_preview` then `html_render` with **zero approvals and no errors**; each render measured 237 at all nine widths and stored one `html/<renderId>.html`. Desktop (Vite): the preview thumbnail is in the expanded `html_preview` tool row (TSK-20 tool-image behaviour) and the page frame follows the work group. iPhone: all three pages show after the work group; the thumbnail shows in the expanded `html_preview` row (checked on Codex).
+- **Step 2 (restart):** backend killed and restarted; all three pages show again on desktop (`reviews/s7/restart/`).
+- **Step 3 (delete):** `session:close` on the Antigravity session removed `sdk-media/<instance>/<session>/` including `html/`.
+- **Step 4 (compat), backend/UI at `b89b764d` from `git archive` in the scratchpad** (per-package `node_modules` copied with their relative `@taskflow` links; root `tsconfig.base.json`/`bunfig.toml` needed; set `TASKFLOW_DEV_BRANCH=task-mobile-companion-app-plan` or the archive's backend uses instance `dev-unknown` and sees none of the data):
+  - Old desktop → new backend: render calls are ordinary tool rows, 0 iframes, 0 console errors. **Passed.**
+  - New desktop → old backend (old backend on a copy of the sandbox data, `SystemInfo.media` without `htmlRender`): 0 iframes, 0 console errors. **Passed.**
+  - New mobile → old backend (iPhone dev app over Tailnet; the old backend took over Tailscale Serve): no render row, no crash, nothing in Metro or the backend log. **Passed.**
+  - Old mobile → new backend: **unverified.** The TestFlight app (build 3) on the iPhone hits the sandbox through the same Tailnet name and shows "removed"; re-pairing it would replace the owner's real pairing, so it is left to the owner (same call as chat-media 11.4).
+- **Step 5 (matrix):**
+
+  | Client | Loopback | SSH tunnel | Tailnet |
+  |---|---|---|---|
+  | Electron (packaged-style, `loadFile`) | **passed** (rotate, live theme with `src` unchanged, full screen + Escape, fixture) | **unverified** (no second machine) | – |
+  | Browser build (Vite) | **passed** (same checks) | **unverified** (no second machine) | – |
+  | iPhone 15 Pro | – | – | **passed** (live page, inline rotate 0.40→0.85, full screen, fixture, live theme switch with the final code) |
+  | iPad Pro 12.9" | – | – | **passed** (live page, inline rotate 0.40→3.77, full screen, fixture) |
+
+  Fixture: desktop `http://127.0.0.1`, `http://192.168.1.1` and `ws://127.0.0.1` CSP-blocked, CDN three.js OK, `https://127.0.0.1` not blocked by policy and fails for lack of TLS (known residual). iOS: http blocked, `ws:` throws SecurityError, `https://127.0.0.1` CSP-blocked too, CDN OK.
+- **Step 6:** all 57 test files the feature touched pass one per `bun test` run **from the repo root** (`stdio-bridge.test.ts` spawns `packages/backend/src/index.ts` by a root-relative path); `bun run typecheck`; scoped oxlint (one expected `only-export-components` warning); `bun run html-render:generate -- --check`; `bun fmt --check`; `git diff --check`.
+- **7.2 final review** (Sol 6.2, Mode B over the feature diff; `reviews/final-review-*.md`, triage `reviews/final-triage.md`). Fixes were small, so Opus made them test-first instead of sending them back to Neon (deviation from `s7-verification.md`): `9d560fbd`, `deec767f` (round 1), `9544bd3d`, `a7ab4d99` (round 2), `219a123c`, `e9c801db` (round 3), `986791fe` (round 4). Round 5: **Clear**. Behaviour changes worth knowing: the ledger lets a completed call whose ID an identical page took by input take that identical page (`orIdenticalPage`); ACP and Codex read a render ID from structured MCP output; iOS treats DOMContentLoaded as page-ready (spinner, theme) and sends the theme to every reloaded document.
+- **Cleanup:** sandbox backend, old backend, Vite, Metro and Electron stopped; Mobile Access off (`tailscale serve status` = "No serve config"); sandbox config, scratchpad archive and `packages/mobile/ios/build` (2.4 GB) deleted. The dev app stays on both devices, paired to a sandbox that no longer exists (pair again next time).
