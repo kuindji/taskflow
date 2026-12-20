@@ -1,3 +1,5 @@
+import type { HtmlRenderTakeQuery } from "../html-render/render-ledger";
+import type { SdkHtmlRender } from "@taskflow/shared";
 import type {
     AgentLaunchOptions,
     SdkAgentType,
@@ -87,6 +89,8 @@ export interface SdkDriverStartContext {
     resumeProposedPlans?: SdkResumedProposedPlan[];
     initialNativeSessionId?: string;
     media: SdkMediaSink;
+    mcp: { url: string; authorization: string };
+    htmlRenders: { take(query: HtmlRenderTakeQuery): SdkHtmlRender | null };
     /** Aborted when owner removal or shutdown cancels startup before `start()` resolves. */
     signal?: AbortSignal;
 }

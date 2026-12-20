@@ -1,3 +1,5 @@
+import { createHtmlRenderService } from "./services/html-render/html-render-service";
+import { htmlRenderBaselineTheme } from "./services/html-render/baseline-theme";
 import { runMcpStdioBridge } from "./services/mcp/stdio-bridge";
 import {
     backendHttpOrigin,
@@ -144,6 +146,12 @@ async function main() {
 
     try {
         const mediaStore = createMediaStore(config.dataDir, config.instanceId);
+        const forbiddenRoots = [config.baseDir, config.dataDir, mediaStore.root, "/dev", "/proc"];
+        const htmlRenderService = createHtmlRenderService({
+            store: mediaStore,
+            forbiddenRoots,
+            baselineTheme: htmlRenderBaselineTheme,
+        });
         const store = new TaskStore({
             projectsFile: config.projectsFile,
             tasksDir: config.tasksDir,
@@ -351,6 +359,7 @@ async function main() {
             trayStateTracker,
             sessionQueue,
             isMobileSessionActive: (mobileSessionId) => mobileAuth.isSessionActive(mobileSessionId),
+            htmlRenderService,
             mediaSinkFor: (sessionId) => createToolImageSink(mediaStore, sessionId),
         });
         mobileRefs.sessionLifecycle = sessionLifecycle;
@@ -438,7 +447,7 @@ async function main() {
             store: mediaStore,
             now: () => Date.now(),
             // config.baseDir is the config dir; the data dir moves independently of it.
-            forbiddenRoots: [config.baseDir, config.dataDir, mediaStore.root, "/dev", "/proc"],
+            forbiddenRoots,
             ...mediaHooks,
             toolOutputImage: toolOutputImageLookup(mediaStore),
             attachment: (sessionId, attachmentId) => attachments.lookup(sessionId, attachmentId),
@@ -804,6 +813,7 @@ async function main() {
             mobileAuth,
             connectedMobileSessionIds: () => server.connectedMobileSessionIds(),
             mediaAccess,
+            htmlRenderService,
             attachments,
         });
 

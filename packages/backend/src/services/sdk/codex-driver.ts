@@ -1,3 +1,8 @@
+// Ported from t3code (MIT): apps/server/src/orchestration-v2/Adapters/CodexAdapter.ts at 6e8a3394 (MCP wiring and render attachment).
+import { acceptHtmlToolElicitation } from "./codex-mcp-elicitation";
+import { isHtmlRenderToolName, isHtmlPreviewToolName } from "@taskflow/shared";
+import { resolveToolHtmlRender } from "../html-render/tool-render";
+import type { SdkHtmlRender } from "@taskflow/shared";
 import { randomUUID } from "crypto";
 import {
     CODEX_APPROVAL_POLICIES,
@@ -1317,7 +1322,10 @@ export class CodexAppServerDriver implements SdkSessionDriver {
          * item once it completes) so any re-emit of the id carries them. Insertion-ordered and
          * capped at `MAX_TOOL_IMAGE_ITEMS`; the oldest item is forgotten first.
          */
-        const toolImagesByItemId = new Map<string, SdkOutputImage[]>();
+        const toolImagesByItemId = new Map<
+            string,
+            { images?: SdkOutputImage[]; htmlRender?: SdkHtmlRender; status: SdkItemStatus }
+        >();
 
         /**
          * Stores a tool call's image blocks synchronously, merged with the images the item
@@ -1327,7 +1335,7 @@ export class CodexAppServerDriver implements SdkSessionDriver {
             itemId: string,
             blocks: ToolOutputImageBlocks,
         ): SdkOutputImage[] | undefined => {
-            const known = toolImagesByItemId.get(itemId);
+            const known = toolImagesByItemId.get(itemId)?.images;
             const byIndex = new Map<number, SdkOutputImage>();
             for (const image of known ?? []) byIndex.set(image.index, image);
             blocks.forEach((block, index) => {
@@ -1337,15 +1345,35 @@ export class CodexAppServerDriver implements SdkSessionDriver {
             });
             if (byIndex.size === 0) return undefined;
             const images = [...byIndex.values()].sort((a, b) => a.index - b.index);
-            if (images.length !== known?.length) {
-                toolImagesByItemId.delete(itemId);
-                toolImagesByItemId.set(itemId, images);
-                for (const oldest of toolImagesByItemId.keys()) {
-                    if (toolImagesByItemId.size <= MAX_TOOL_IMAGE_ITEMS) break;
-                    toolImagesByItemId.delete(oldest);
-                }
-            }
             return images;
+        };
+
+        const retainToolMetadata = (
+            item: Extract<SdkTurnItem, { kind: "tool_call" }>,
+            rawItem: Record<string, unknown>,
+        ): void => {
+            const htmlRender = resolveToolHtmlRender(ctx.htmlRenders.take, {
+                toolName: item.toolName,
+                status: item.status,
+                isError:
+                    item.status === "failed" ||
+                    rawItem.error != null ||
+                    (isRecord(rawItem.result) && rawItem.result.isError === true) ||
+                    rawItem.success === false,
+                input: rawItem.arguments,
+                output: item.output,
+                previous: toolImagesByItemId.get(item.id),
+            });
+            if (htmlRender) item.htmlRender = htmlRender;
+            toolImagesByItemId.set(item.id, {
+                images: item.outputImages,
+                htmlRender,
+                status: item.status,
+            });
+            for (const oldest of toolImagesByItemId.keys()) {
+                if (toolImagesByItemId.size <= MAX_TOOL_IMAGE_ITEMS) break;
+                toolImagesByItemId.delete(oldest);
+            }
         };
 
         const generatedImagesByTurn = new Map<string, GeneratedImagesTurn>();
@@ -1720,6 +1748,7 @@ export class CodexAppServerDriver implements SdkSessionDriver {
                         ...(outputImages ? { outputImages } : {}),
                         status,
                     };
+                    retainToolMetadata(item, rawItem);
                     if (completed) {
                         activeItemsById.delete(rawId);
                         itemCreatedAt.delete(rawId);
@@ -1758,6 +1787,7 @@ export class CodexAppServerDriver implements SdkSessionDriver {
                         ...(outputImages ? { outputImages } : {}),
                         status,
                     };
+                    retainToolMetadata(item, rawItem);
                     if (completed) {
                         activeItemsById.delete(rawId);
                         itemCreatedAt.delete(rawId);
@@ -2589,6 +2619,24 @@ export class CodexAppServerDriver implements SdkSessionDriver {
                     emitEvent({ type: "request.opened", request });
                     return;
                 }
+                case "mcpServer/elicitation/request": {
+                    const meta = isRecord(params._meta) ? params._meta : {};
+                    if (
+                        params.serverName === "taskflow" &&
+                        meta.codex_approval_kind === "mcp_tool_call" &&
+                        typeof meta.tool_name === "string" &&
+                        (isHtmlRenderToolName(meta.tool_name) ||
+                            isHtmlPreviewToolName(meta.tool_name))
+                    ) {
+                        void responder
+                            .respond(acceptHtmlToolElicitation(params))
+                            .catch(() => undefined);
+                    } else
+                        void responder
+                            .reject(-32601, `Unsupported server request: ${req.method}`)
+                            .catch(() => undefined);
+                    return;
+                }
                 case "item/tool/requestUserInput": {
                     const requestId = allocateRequestId();
                     const { questions, questionIds, secretQuestionIds } = parseUserInputQuestions(
@@ -2689,9 +2737,14 @@ export class CodexAppServerDriver implements SdkSessionDriver {
             const scopedApiToken = ctx.env.TASKFLOW_API_TOKEN?.trim() || undefined;
             // Preserve TASKFLOW_API_TOKEN inside Codex tool shells without disabling
             // Codex's default `*KEY*`/`*SECRET*`/`*TOKEN*` filtering for unrelated secrets.
-            const threadConfigOverrides: Record<string, unknown> | undefined = scopedApiToken
-                ? { "shell_environment_policy.set.TASKFLOW_API_TOKEN": scopedApiToken }
-                : undefined;
+            const threadConfigOverrides: Record<string, unknown> = {
+                ...(scopedApiToken
+                    ? { "shell_environment_policy.set.TASKFLOW_API_TOKEN": scopedApiToken }
+                    : {}),
+                "mcp_servers.taskflow.url": ctx.mcp.url,
+                "mcp_servers.taskflow.http_headers": { Authorization: ctx.mcp.authorization },
+                "mcp_servers.taskflow.tool_timeout_sec": 120,
+            };
 
             const startFreshThread = async (): Promise<void> => {
                 const startParams: Record<string, unknown> = {

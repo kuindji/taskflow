@@ -17,7 +17,8 @@ test("forwards in order with bearer and compatible Accept; notifications emit no
                 Authorization: "Bearer test",
                 Accept: "application/json, text/event-stream",
             });
-            sent.push(JSON.parse(String(opts?.body)));
+            if (typeof opts?.body !== "string") throw new Error("Expected string request body");
+            sent.push(JSON.parse(opts.body));
             return sent.length === 1
                 ? Response.json({ jsonrpc: "2.0", id: 1, result: {} })
                 : new Response(null, { status: 202 });
@@ -34,7 +35,9 @@ test("forwards in order with bearer and compatible Accept; notifications emit no
         write: (line) => output.push(line),
     });
     expect(sent).toHaveLength(2);
-    expect(output.map((s) => JSON.parse(s))).toEqual([{ jsonrpc: "2.0", id: 1, result: {} }]);
+    expect(output.map((s): unknown => JSON.parse(s))).toEqual([
+        { jsonrpc: "2.0", id: 1, result: {} },
+    ]);
 });
 test("decodes SSE events and converts HTTP/network errors to request errors", async () => {
     for (const mode of ["sse", "http", "network"]) {
@@ -59,7 +62,7 @@ test("decodes SSE events and converts HTTP/network errors to request errors", as
             fetch: fakeFetch,
             write: (s) => output.push(s),
         });
-        const messages = output.map((s) => JSON.parse(s));
+        const messages = output.map((s): unknown => JSON.parse(s));
         if (mode === "sse")
             expect(messages).toEqual([
                 { id: 1, result: {} },
@@ -108,14 +111,14 @@ test("backend bridge subcommand exchanges messages without initializing a backen
             text
                 .trim()
                 .split("\n")
-                .map((s) => JSON.parse(s)),
+                .map((s): unknown => JSON.parse(s)),
         ).toMatchObject([
             { id: 1, result: { serverInfo: { name: "taskflow" } } },
             { id: 2, result: { tools: [] } },
         ]);
         expect(readdirSync(root)).toEqual([]);
     } finally {
-        server.stop(true);
+        await server.stop(true);
         rmSync(root, { recursive: true, force: true });
     }
 }, 10000);

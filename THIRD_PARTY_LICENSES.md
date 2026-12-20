@@ -126,6 +126,14 @@ SOFTWARE.
   - `packages/backend/src/services/html-render/html-attribute.ts` (from `apps/server/src/project/ProjectFaviconResolver.ts`)
 
   - `packages/backend/src/services/html-render/render-ledger.ts` (from `packages/provider-core/src/server/McpProviderSessions.ts`)
+  - `packages/backend/src/services/mcp/json-rpc.ts` (from `apps/server/src/mcp/McpHttpServer.ts`)
+  - `packages/backend/src/services/mcp/html-tools.ts` (from `apps/server/src/mcp/toolkits/html/{tools.ts,handlers.ts}`)
+  - `packages/backend/src/services/mcp/stdio-bridge.ts` (from `apps/server/src/mcp/AcpMcpStdioBridge.ts` and `packages/shared/src/mcpResponsePayloads.ts`)
+  - `packages/backend/src/services/mcp/self-invocation.ts` (from `apps/server/src/cli/acpMcpBridge.ts`)
+  - `packages/backend/src/services/sdk/codex-mcp-elicitation.ts` (from `apps/server/src/provider/CodexMcpElicitation.ts`)
+  - `packages/backend/src/services/sdk/claude-driver.ts` (MCP wiring from `apps/server/src/orchestration-v2/Adapters/ClaudeAdapter.ts`)
+  - `packages/backend/src/services/sdk/codex-driver.ts` (MCP wiring from `apps/server/src/orchestration-v2/Adapters/CodexAdapter.ts`)
+  - `packages/backend/src/services/sdk/acp-driver.ts` (MCP wiring from `packages/provider-acp/src/server/adapter.ts`)
   - `packages/backend/src/services/html-render/tool-render.ts` (from `packages/provider-acp/src/server/adapter.ts`)
   - `packages/backend/src/services/html-render/html-render-service.ts` (from `apps/server/src/htmlRender/HtmlRender.ts`)
 

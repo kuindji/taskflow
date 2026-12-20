@@ -1,3 +1,4 @@
+import { renderCases, checkRenderUpserts } from "./html-render-cases";
 import { afterEach, describe, expect, test } from "bun:test";
 import { mkdtempSync } from "fs";
 import { rm } from "fs/promises";
@@ -340,6 +341,8 @@ function makeStartCtx(overrides: Partial<SdkDriverStartContext> = {}): SdkDriver
         systemPrompt: "Follow Taskflow instructions.",
         skillPath: "/tmp/skill.md",
         media: DISABLED_MEDIA_SINK,
+        mcp: { url: "http://127.0.0.1:4123/api/mcp", authorization: "Bearer mcp-test" },
+        htmlRenders: { take: () => null },
         ...overrides,
     };
 }
@@ -574,6 +577,9 @@ describe("CodexAppServerDriver lifecycle, streaming, approvals & config", () => 
             developerInstructions: "Follow Taskflow instructions.",
             config: {
                 "shell_environment_policy.set.TASKFLOW_API_TOKEN": "scoped-sdk-agent-token",
+                "mcp_servers.taskflow.url": "http://127.0.0.1:4123/api/mcp",
+                "mcp_servers.taskflow.http_headers": { Authorization: "Bearer mcp-test" },
+                "mcp_servers.taskflow.tool_timeout_sec": 120,
             },
         });
         expect(h.spawnOptions.argv.join(" ")).not.toContain("scoped-sdk-agent-token");
@@ -1068,6 +1074,9 @@ describe("CodexAppServerDriver lifecycle, streaming, approvals & config", () => 
             developerInstructions: "Follow Taskflow instructions.",
             config: {
                 "shell_environment_policy.set.TASKFLOW_API_TOKEN": "scoped-sdk-agent-token",
+                "mcp_servers.taskflow.url": "http://127.0.0.1:4123/api/mcp",
+                "mcp_servers.taskflow.http_headers": { Authorization: "Bearer mcp-test" },
+                "mcp_servers.taskflow.tool_timeout_sec": 120,
             },
         });
 
@@ -1128,6 +1137,9 @@ describe("CodexAppServerDriver lifecycle, streaming, approvals & config", () => 
             developerInstructions: "Follow Taskflow instructions.",
             config: {
                 "shell_environment_policy.set.TASKFLOW_API_TOKEN": "scoped-sdk-agent-token",
+                "mcp_servers.taskflow.url": "http://127.0.0.1:4123/api/mcp",
+                "mcp_servers.taskflow.http_headers": { Authorization: "Bearer mcp-test" },
+                "mcp_servers.taskflow.tool_timeout_sec": 120,
             },
         });
         expect(h.requests[2]?.params).toEqual({
@@ -3473,7 +3485,7 @@ describe("CodexAppServerDriver tool-output images", () => {
         return bytes.toString("base64");
     }
 
-    async function startWithMedia(): Promise<{
+    async function startWithMedia(overrides: Partial<SdkDriverStartContext> = {}): Promise<{
         store: MediaStore;
         cb: ReturnType<typeof makeCallbacks>;
         handle: Awaited<ReturnType<CodexAppServerDriver["start"]>>;
@@ -3498,7 +3510,7 @@ describe("CodexAppServerDriver tool-output images", () => {
         });
         const cb = makeCallbacks();
         const handle = await driver.start(
-            makeStartCtx({ media: createToolImageSink(store, "sess-1") }),
+            makeStartCtx({ media: createToolImageSink(store, "sess-1"), ...overrides }),
             cb.callbacks,
         );
         await handle.sendPrompt("Show me a picture");
@@ -3525,6 +3537,70 @@ describe("CodexAppServerDriver tool-output images", () => {
             error: null,
         };
     }
+
+    test("render recovery survives reverse and repeated completed notifications", async () => {
+        const cases = renderCases();
+        const { cb, handle, h } = await startWithMedia({ htmlRenders: cases.htmlRenders });
+        for (const tool of ["html_render", "html_preview"]) {
+            h.sendServerRequest(tool, "mcpServer/elicitation/request", {
+                serverName: "taskflow",
+                mode: "form",
+                _meta: { codex_approval_kind: "mcp_tool_call", tool_name: tool },
+                requestedSchema: {
+                    properties: { decision: { type: "string", enum: ["approve", "deny"] } },
+                    required: ["decision"],
+                },
+            });
+            await Bun.sleep(0);
+            expect(h.serverRequestReplies.at(-1)).toMatchObject({
+                kind: "result",
+                result: { action: "accept", content: { decision: "approve" } },
+            });
+        }
+        h.sendServerRequest("other", "mcpServer/elicitation/request", {
+            serverName: "other",
+            mode: "form",
+            _meta: { codex_approval_kind: "mcp_tool_call", tool_name: "html_render" },
+            requestedSchema: {},
+        });
+        await Bun.sleep(0);
+        expect(h.serverRequestReplies.at(-1)).toMatchObject({ kind: "error", code: -32601 });
+        await checkRenderUpserts(
+            cases,
+            async (id, input, output, failed) => {
+                h.emitNotification("item/completed", {
+                    threadId: "thr-img",
+                    turnId: "turn-img-1",
+                    item: {
+                        type: "mcpToolCall",
+                        id,
+                        server: "taskflow",
+                        tool: "html_render",
+                        arguments: input,
+                        status: failed ? "failed" : "completed",
+                        result: { content: [{ type: "text", text: output }] },
+                        error: failed ? { message: output } : null,
+                    },
+                });
+            },
+            (id) => upsertsFor(cb.events, id).at(-1),
+        );
+        h.emitNotification("item/completed", {
+            threadId: "thr-img",
+            turnId: "turn-img-1",
+            item: {
+                type: "mcpToolCall",
+                id: "b",
+                server: "taskflow",
+                tool: "html_render",
+                arguments: cases.inputs[1],
+                status: "completed",
+                result: { content: [{ type: "image", mimeType: "image/png", data: pngBase64() }] },
+            },
+        });
+        expect(upsertsFor(cb.events, "b").at(-1)).toMatchObject({ htmlRender: cases.renders[1] });
+        await handle.close();
+    });
 
     test("an MCP result image is stored and carried on the completed tool_call and every later upsert", async () => {
         const { store, cb, handle, h } = await startWithMedia();

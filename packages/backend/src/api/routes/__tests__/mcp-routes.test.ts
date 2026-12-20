@@ -71,7 +71,9 @@ test("real listener scopes publishing and enforces MCP principal, origin and loo
     try {
         const res = await request("agent");
         expect(res.status).toBe(200);
-        const data = await res.json();
+        const data = (await res.json()) as {
+            result: { structuredContent: { htmlRender: { renderId: string } } };
+        };
         expect(
             existsSync(
                 store.path(

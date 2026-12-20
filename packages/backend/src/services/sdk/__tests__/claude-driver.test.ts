@@ -1,3 +1,4 @@
+import { renderCases, checkRenderUpserts } from "./html-render-cases";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import type { ChildProcess } from "child_process";
 import { mkdtempSync, realpathSync, writeFileSync } from "fs";
@@ -241,6 +242,8 @@ function makeStartCtx(overrides: Partial<SdkDriverStartContext> = {}): SdkDriver
         systemPrompt: "Follow Taskflow rules.",
         skillPath: "/tmp/skills/SKILL.md",
         media: DISABLED_MEDIA_SINK,
+        mcp: { url: "http://127.0.0.1:4123/api/mcp", authorization: "Bearer mcp-test" },
+        htmlRenders: { take: () => null },
         initialNativeSessionId: "00000000-0000-4000-8000-000000000001",
         ...overrides,
     };
@@ -5805,7 +5808,7 @@ describe("ClaudeSdkDriver tool-output images", () => {
     const toolFiles = async () =>
         (await readdir(join(store.sessionDir("sess-1"), "tool")).catch(() => [])).sort();
 
-    async function startWithImages() {
+    async function startWithImages(overrides: Partial<SdkDriverStartContext> = {}) {
         const { queryFn, getLast } = createFakeQueryFn();
         const driver = new ClaudeSdkDriver({
             queryFn,
@@ -5814,7 +5817,7 @@ describe("ClaudeSdkDriver tool-output images", () => {
         });
         const collector = createEventCollector();
         const handle = await driver.start(
-            makeStartCtx({ media: createToolImageSink(store, "sess-1") }),
+            makeStartCtx({ media: createToolImageSink(store, "sess-1"), ...overrides }),
             collector.callbacks,
         );
         const ctrl = getLast();
@@ -5877,6 +5880,74 @@ describe("ClaudeSdkDriver tool-output images", () => {
         }
         return found;
     };
+
+    test("taskflow MCP config and render recovery survive repeated reverse completions", async () => {
+        const cases = renderCases();
+        const { handle, ctrl, collector } = await startWithImages({
+            htmlRenders: cases.htmlRenders,
+        });
+        expect(ctrl.options?.mcpServers).toMatchObject({
+            taskflow: {
+                type: "http",
+                url: "http://127.0.0.1:4123/api/mcp",
+                headers: { Authorization: "Bearer mcp-test" },
+                timeout: 120000,
+            },
+        });
+        expect(ctrl.options?.allowedTools).toContain("mcp__taskflow__html_render");
+        const setConfig = handle.setConfig;
+        const canUseTool = ctrl.options?.canUseTool;
+        if (!setConfig || !canUseTool)
+            throw new Error("Expected config and tool permission handler");
+        for (const permissionMode of ["default", "plan"] as const) {
+            await setConfig({ permissionMode });
+            for (const tool of ["html_render", "html_preview"]) {
+                const decision = await Promise.race([
+                    canUseTool(
+                        "mcp__taskflow__" + tool,
+                        {},
+                        {
+                            signal: new AbortController().signal,
+                            toolUseID: "approve-test",
+                            requestId: "request-approve-test",
+                        },
+                    ),
+                    Bun.sleep(100).then(() => "pending"),
+                ]);
+                expect(decision).toMatchObject({ behavior: "allow" });
+            }
+        }
+        await checkRenderUpserts(
+            cases,
+            async (id, input, output, failed) => {
+                pushToolUse(
+                    ctrl,
+                    id,
+                    "mcp__taskflow__html_render",
+                    input as Record<string, unknown>,
+                );
+                ctrl.pushMessage({
+                    type: "user",
+                    session_id: "claude-native-1",
+                    parent_tool_use_id: null,
+                    message: {
+                        role: "user",
+                        content: [
+                            {
+                                type: "tool_result",
+                                tool_use_id: id,
+                                content: output,
+                                is_error: failed === true,
+                            },
+                        ],
+                    },
+                } as unknown as SDKMessage);
+                await flushMicrotasks();
+            },
+            (id) => lastUpsert(collector.events, id),
+        );
+        await handle.close();
+    });
 
     test("an MCP tool result with a PNG stores it and completes the tool_call with outputImages", async () => {
         const { handle, ctrl, collector } = await startWithImages();

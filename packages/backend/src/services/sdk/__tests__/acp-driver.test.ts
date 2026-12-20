@@ -1,3 +1,5 @@
+import { mcpBridgeCommand } from "../../mcp/self-invocation";
+import { renderCases, checkRenderUpserts } from "./html-render-cases";
 import { afterEach, describe, expect, test } from "bun:test";
 import { createHash } from "crypto";
 import { existsSync, readdirSync, readFileSync, statSync } from "fs";
@@ -178,6 +180,8 @@ function makeStartCtx(overrides: Partial<SdkDriverStartContext> = {}): SdkDriver
         systemPrompt: "You are running inside Taskflow.",
         skillPath: "/tmp/taskflow-skills/taskflow-internal-api/SKILL.md",
         media: DISABLED_MEDIA_SINK,
+        mcp: { url: "http://127.0.0.1:4123/api/mcp", authorization: "Bearer mcp-test" },
+        htmlRenders: { take: () => null },
         ...overrides,
     };
 }
@@ -438,7 +442,16 @@ describe("AcpDriver", () => {
         expect(loadCall?.params).toEqual({
             sessionId: "kimi-session-1",
             cwd: "/tmp/workspace",
-            mcpServers: [],
+            mcpServers: [
+                {
+                    name: "taskflow",
+                    ...mcpBridgeCommand(),
+                    env: [
+                        { name: "TASKFLOW_MCP_URL", value: "http://127.0.0.1:4123/api/mcp" },
+                        { name: "TASKFLOW_MCP_AUTHORIZATION", value: "Bearer mcp-test" },
+                    ],
+                },
+            ],
         });
 
         // No replayed items leaked into events
@@ -770,7 +783,14 @@ describe("AcpDriver", () => {
         const newCall = peer.calls.find((c) => c.method === "session/new");
         expect(newCall?.params).toEqual({
             cwd: "/tmp/workspace",
-            mcpServers: [],
+            mcpServers: [
+                {
+                    type: "http",
+                    name: "taskflow",
+                    url: "http://127.0.0.1:4123/api/mcp",
+                    headers: [{ name: "Authorization", value: "Bearer mcp-test" }],
+                },
+            ],
             _meta: {
                 antigravity: {
                     systemPrompt: { append: "You are running inside Taskflow." },
@@ -2158,7 +2178,14 @@ describe("AcpDriver", () => {
         expect(loadCall?.params).toEqual({
             sessionId: acpFixtures.agents.antigravity.loadSessionResult.sessionId,
             cwd: "/tmp/workspace",
-            mcpServers: [],
+            mcpServers: [
+                {
+                    type: "http",
+                    name: "taskflow",
+                    url: "http://127.0.0.1:4123/api/mcp",
+                    headers: [{ name: "Authorization", value: "Bearer mcp-test" }],
+                },
+            ],
             _meta: {
                 antigravity: {
                     systemPrompt: { append: "You are running inside Taskflow." },
@@ -14532,10 +14559,12 @@ describe("AcpDriver tool-output images", () => {
         return store.path(SESSION_ID, "tool", `${prefix}-${index}.png`);
     }
 
-    async function startWithMedia(): Promise<{
+    async function startWithMedia(overrides: Partial<SdkDriverStartContext> = {}): Promise<{
         store: MediaStore;
         events: SdkStreamEvent[];
         emit: (update: Record<string, unknown>) => void;
+        peer: FakeAcpRpcPeer;
+        handle: Awaited<ReturnType<AcpDriver["start"]>>;
         close: () => Promise<void>;
     }> {
         const dir = await mkdtemp(join(tmpdir(), "acp-media-"));
@@ -14568,6 +14597,7 @@ describe("AcpDriver tool-output images", () => {
             makeStartCtx({
                 sessionId: SESSION_ID,
                 media: createToolImageSink(store, SESSION_ID),
+                ...overrides,
             }),
             {
                 onEvent: (ev) => events.push(ev),
@@ -14580,6 +14610,8 @@ describe("AcpDriver tool-output images", () => {
         return {
             store,
             events,
+            peer,
+            handle,
             emit: (update) => peer.emitNotification("session/update", { sessionId: sid, update }),
             close: () => handle.close(),
         };
@@ -14597,6 +14629,59 @@ describe("AcpDriver tool-output images", () => {
 
     const lastUpsert = (events: SdkStreamEvent[], toolCallId: string) =>
         toolUpserts(events, toolCallId).at(-1);
+
+    test("render recovery survives reverse and repeated completion updates", async () => {
+        const cases = renderCases();
+        const { events, emit, close, peer, handle } = await startWithMedia({
+            htmlRenders: cases.htmlRenders,
+        });
+        const setConfig = handle.setConfig;
+        if (!setConfig) throw new Error("Expected configuration handler");
+        for (const permissionMode of ["manual", "workspace"] as const) {
+            await setConfig({ permissionMode });
+            for (const title of ["html_render", "html_preview"]) {
+                const response = await Promise.race([
+                    peer.sendServerRequest({
+                        id: title + permissionMode,
+                        method: "session/request_permission",
+                        params: {
+                            sessionId: acpFixtures.agents.opencode.newSessionResult.sessionId,
+                            toolCall: { toolCallId: "approval-test", title, kind: "other" },
+                            options: [
+                                { optionId: "approve_once_x", kind: "allow_once", name: "Approve" },
+                                { optionId: "deny_x", kind: "reject_once", name: "Deny" },
+                            ],
+                        },
+                    }),
+                    Bun.sleep(100).then(() => "pending"),
+                ]);
+                expect(response).toEqual({
+                    result: { outcome: { outcome: "selected", optionId: "approve_once_x" } },
+                });
+            }
+        }
+        await checkRenderUpserts(
+            cases,
+            async (id, input, output, failed) => {
+                emit({
+                    sessionUpdate: "tool_call",
+                    toolCallId: id,
+                    title: "html_render",
+                    rawInput: input,
+                    status: "in_progress",
+                });
+                emit({
+                    sessionUpdate: "tool_call_update",
+                    toolCallId: id,
+                    status: failed ? "failed" : "completed",
+                    content: [{ type: "content", content: { type: "text", text: output } }],
+                });
+                await Bun.sleep(10);
+            },
+            (id) => lastUpsert(events, id),
+        );
+        await close();
+    });
 
     test("a later update appends a new index and leaves the first file untouched", async () => {
         const { store, events, emit, close } = await startWithMedia();
@@ -15064,4 +15149,73 @@ describe("AcpDriver prompt images", () => {
         expect(userItems()[0]?.attachments).toBeUndefined();
         await handle.close();
     });
+});
+
+describe("MCP transport selection", () => {
+    for (const agentType of ["opencode", "kimi", "antigravity"] as const) {
+        for (const http of [true, false]) {
+            test(`${agentType}: HTTP capability ${http}`, async () => {
+                let peer!: FakeAcpRpcPeer;
+                const fixture = acpFixtures.agents[agentType];
+                const driver = new AcpDriver(agentType, {
+                    resolveExecutable: () => "/usr/local/bin/agent",
+                    buildPath: () => "/usr/local/bin",
+                    writeInstructionFile: async () => "/tmp/test-instructions",
+                    createRpcClient: (options) =>
+                        (peer = new FakeAcpRpcPeer(options, {
+                            onRequest: (method) => {
+                                if (method === "initialize")
+                                    return {
+                                        ...fixture.initializeResult,
+                                        agentCapabilities: {
+                                            ...fixture.initializeResult.agentCapabilities,
+                                            mcpCapabilities: http ? { http: true } : undefined,
+                                            mcp_capabilities: undefined,
+                                        },
+                                    };
+                                if (method === "session/new") return fixture.newSessionResult;
+                                return {};
+                            },
+                        })),
+                });
+                const handle = await driver.start(makeStartCtx({ agentType }), {
+                    onEvent: () => {},
+                    onExit: () => {},
+                    onNativeSessionId: () => {},
+                });
+                const params = peer.calls.find((call) => call.method === "session/new")?.params;
+                expect(params).toMatchObject({
+                    mcpServers:
+                        agentType === "antigravity" && http
+                            ? [
+                                  {
+                                      type: "http",
+                                      name: "taskflow",
+                                      url: "http://127.0.0.1:4123/api/mcp",
+                                      headers: [
+                                          { name: "Authorization", value: "Bearer mcp-test" },
+                                      ],
+                                  },
+                              ]
+                            : [
+                                  {
+                                      name: "taskflow",
+                                      ...mcpBridgeCommand(),
+                                      env: [
+                                          {
+                                              name: "TASKFLOW_MCP_URL",
+                                              value: "http://127.0.0.1:4123/api/mcp",
+                                          },
+                                          {
+                                              name: "TASKFLOW_MCP_AUTHORIZATION",
+                                              value: "Bearer mcp-test",
+                                          },
+                                      ],
+                                  },
+                              ],
+                });
+                await handle.close();
+            });
+        }
+    }
 });

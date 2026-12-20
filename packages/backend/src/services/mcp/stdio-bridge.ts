@@ -17,7 +17,11 @@ export async function runMcpStdioBridge(
         if (!line.trim()) continue;
         let request: { id?: unknown } | undefined;
         try {
-            request = JSON.parse(line);
+            const parsed: unknown = JSON.parse(line);
+            request =
+                typeof parsed === "object" && parsed !== null && "id" in parsed
+                    ? { id: parsed.id }
+                    : undefined;
             const response = await io.fetch(io.env.TASKFLOW_MCP_URL ?? "", {
                 method: "POST",
                 headers: {

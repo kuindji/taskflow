@@ -1,3 +1,4 @@
+import type { HtmlRenderService } from "./html-render/html-render-service";
 import {
     MSG,
     backendHttpOrigin,
@@ -164,6 +165,7 @@ interface SessionLifecycleDeps {
     sessionQueue?: KeyedQueue;
     isMobileSessionActive?: (mobileSessionId: string) => boolean;
     /** The tool-image store a driver writes to; none when absent. */
+    htmlRenderService?: HtmlRenderService;
     mediaSinkFor?: (sessionId: string) => SdkMediaSink;
     nativeSessionDiscovery?: {
         acquire: typeof acquireNativeSessionLaunchLock;
@@ -1549,6 +1551,14 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
                             systemPrompt: fullSystemPrompt,
                             skillPath,
                             media: deps.mediaSinkFor?.(sessionId) ?? DISABLED_MEDIA_SINK,
+                            mcp: {
+                                url: `${backendHttpOrigin(getPort())}/api/mcp`,
+                                authorization: `Bearer ${scopedAgentToken}`,
+                            },
+                            htmlRenders: {
+                                take: (query) =>
+                                    deps.htmlRenderService?.ledger.take(sessionId, query) ?? null,
+                            },
                             resumeNativeSessionId: opts.resumeSession?.nativeSessionId,
                             ...(opts.resumeSession
                                 ? isAcpAgent
@@ -1632,6 +1642,7 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
                                         if (!isPublishedGeneration(sessionId, launch.generation)) {
                                             return;
                                         }
+                                        deps.htmlRenderService?.ledger.forget(sessionId);
                                         owners.delete(sessionId);
                                         publishedLiveGenerations.delete(sessionId);
                                     });
@@ -1648,6 +1659,7 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
                                             return;
                                         }
                                         const owner = ownerNow();
+                                        deps.htmlRenderService?.ledger.forget(sessionId);
                                         owners.delete(sessionId);
                                         publishedLiveGenerations.delete(sessionId);
                                         if (!opts.internal) {
@@ -2847,6 +2859,7 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
         if (sdkSessionManager?.has(sessionId)) {
             const wasPublished = publishedLiveGenerations.has(sessionId);
             await sdkSessionManager.stopSession(sessionId);
+            deps.htmlRenderService?.ledger.forget(sessionId);
             publishedLiveGenerations.delete(sessionId);
             owners.delete(sessionId);
             startingOwners.delete(sessionId);
@@ -3227,6 +3240,7 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
             const owner = currentOwnerOf(sessionId) ?? phase1.owner;
             closedOwner = owner;
             wasPublished = publishedLiveGenerations.has(sessionId);
+            deps.htmlRenderService?.ledger.forget(sessionId);
             owners.delete(sessionId);
             startingOwners.delete(sessionId);
             publishedLiveGenerations.delete(sessionId);

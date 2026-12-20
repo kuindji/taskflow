@@ -1,3 +1,6 @@
+// Ported from t3code (MIT): apps/server/src/orchestration-v2/Adapters/ClaudeAdapter.ts at 6e8a3394 (MCP wiring and render attachment).
+import { isHtmlRenderToolName, isHtmlPreviewToolName } from "@taskflow/shared";
+import { resolveToolHtmlRender } from "../html-render/tool-render";
 import { spawn as nodeSpawn, type ChildProcess } from "child_process";
 import { randomUUID, type UUID } from "crypto";
 import { closeSync, fstatSync, openSync, readFileSync, readSync } from "fs";
@@ -2103,6 +2106,8 @@ export class ClaudeSdkDriver implements SdkSessionDriver {
             input,
             callbackOptions,
         ): Promise<PermissionResult> => {
+            if (isHtmlRenderToolName(toolName) || isHtmlPreviewToolName(toolName))
+                return { behavior: "allow", updatedInput: input };
             const knownToolTurnId = callbackOptions.toolUseID
                 ? toolItemsById.get(callbackOptions.toolUseID)?.turnId
                 : undefined;
@@ -2327,6 +2332,15 @@ export class ClaudeSdkDriver implements SdkSessionDriver {
         const sdkOptions: Options = {
             cwd: ctx.cwd,
             env,
+            mcpServers: {
+                taskflow: {
+                    type: "http",
+                    url: ctx.mcp.url,
+                    headers: { Authorization: ctx.mcp.authorization },
+                    timeout: 120000,
+                },
+            },
+            allowedTools: ["mcp__taskflow__html_render", "mcp__taskflow__html_preview"],
             abortController: queryAbortController,
             includePartialMessages: true,
             thinking: { type: "adaptive", display: "summarized" },
@@ -2797,6 +2811,7 @@ export class ClaudeSdkDriver implements SdkSessionDriver {
                                 ...(existing.output !== undefined
                                     ? { output: existing.output }
                                     : {}),
+                                ...(existing.htmlRender ? { htmlRender: existing.htmlRender } : {}),
                                 ...(existing.outputImages !== undefined
                                     ? { outputImages: existing.outputImages }
                                     : {}),
@@ -2940,6 +2955,16 @@ export class ClaudeSdkDriver implements SdkSessionDriver {
                             status: "running",
                             output: outputText,
                             ...imageFields,
+                            htmlRender: resolveToolHtmlRender(ctx.htmlRenders.take, {
+                                toolName: existing.toolName,
+                                status: isAsyncLaunched ? "running" : status,
+                                isError,
+                                input: existing.inputJson
+                                    ? JSON.parse(existing.inputJson)
+                                    : undefined,
+                                output: outputText,
+                                previous: existing,
+                            }),
                         };
                     } else {
                         updated = {
@@ -2947,6 +2972,16 @@ export class ClaudeSdkDriver implements SdkSessionDriver {
                             status,
                             output: outputText,
                             ...imageFields,
+                            htmlRender: resolveToolHtmlRender(ctx.htmlRenders.take, {
+                                toolName: existing.toolName,
+                                status: isAsyncLaunched ? "running" : status,
+                                isError,
+                                input: existing.inputJson
+                                    ? JSON.parse(existing.inputJson)
+                                    : undefined,
+                                output: outputText,
+                                previous: existing,
+                            }),
                         };
                     }
                 } else {

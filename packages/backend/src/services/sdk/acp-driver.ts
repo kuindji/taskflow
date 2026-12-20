@@ -1,3 +1,7 @@
+// Ported from t3code (MIT): packages/provider-acp/src/server/adapter.ts at 6e8a3394 (MCP wiring and render attachment).
+import { isHtmlRenderToolName, isHtmlPreviewToolName } from "@taskflow/shared";
+import { resolveToolHtmlRender } from "../html-render/tool-render";
+import { mcpBridgeCommand } from "../mcp/self-invocation";
 // Adapted in part from t3code (MIT, https://github.com/pingdotgg/t3code, 33ee8713):
 //   packages/effect-acp/src/client.ts
 //   packages/provider-acp/src/server/AcpSessionRuntime.ts
@@ -813,6 +817,7 @@ function areSdkTurnItemsEqual(a: SdkTurnItem, b: SdkTurnItem): boolean {
             a.output === b.output &&
             a.outputTruncated === b.outputTruncated &&
             a.status === b.status &&
+            a.htmlRender?.renderId === b.htmlRender?.renderId &&
             areOutputImagesEqual(a.outputImages, b.outputImages)
         );
     }
@@ -1828,6 +1833,7 @@ export class AcpDriver implements SdkSessionDriver {
 
         let capabilities: AcpInitializeCapabilities = {
             protocolGeneration: 1,
+            mcpHttp: false,
             rawProtocolVersion: 1,
             supportsSessionResume: false,
             supportsLoadSession: false,
@@ -2944,6 +2950,21 @@ export class AcpDriver implements SdkSessionDriver {
                         undefined,
                         ctx.cwd,
                     );
+                    for (const item of canonicalItems) {
+                        if (item.kind !== "tool_call") continue;
+                        const previous = existing?.canonicalItems?.find(
+                            (prev) => prev.id === item.id && prev.kind === "tool_call",
+                        );
+                        const htmlRender = resolveToolHtmlRender(ctx.htmlRenders.take, {
+                            toolName: item.toolName,
+                            status: item.status,
+                            isError: item.status === "failed",
+                            input: merged.rawInput,
+                            output: item.output,
+                            previous: previous?.kind === "tool_call" ? previous : undefined,
+                        });
+                        if (htmlRender) item.htmlRender = htmlRender;
+                    }
                     const nextItemIds = new Set(canonicalItems.map((item) => item.id));
                     const isTerminalStatus =
                         merged.status === "completed" || merged.status === "failed";
@@ -3687,6 +3708,28 @@ export class AcpDriver implements SdkSessionDriver {
                 return;
             }
 
+            const names = [
+                rawToolCall?.name,
+                rawToolCall?.title,
+                trackedTool?.name,
+                trackedTool?.title,
+            ];
+            if (
+                names.some(
+                    (name) =>
+                        typeof name === "string" &&
+                        (isHtmlRenderToolName(name) || isHtmlPreviewToolName(name)),
+                )
+            ) {
+                const optionId = selectAutoApproveOptionId(normalized.optionIds);
+                if (optionId !== undefined) {
+                    await responder
+                        .respond({ outcome: { outcome: "selected", optionId } })
+                        .catch(() => undefined);
+                    return;
+                }
+            }
+
             // If this is a plan-review request (`ExitPlanMode`) carrying plan markdown,
             // emit a `proposed_plan` item first so the user can review the proposal before deciding.
             let proposedPlan: { itemId: string; createdAt: string; markdown: string } | undefined;
@@ -4365,6 +4408,36 @@ export class AcpDriver implements SdkSessionDriver {
                 },
             );
             capabilities = parseInitializeResult(initResult);
+            const ACP_MCP_OVER_HTTP: Record<AcpAgentType, boolean> = {
+                antigravity: true,
+                opencode: false,
+                kimi: false,
+            };
+            const bridge = mcpBridgeCommand();
+            const mcpServers =
+                capabilities.mcpHttp && ACP_MCP_OVER_HTTP[this.agentType]
+                    ? [
+                          {
+                              type: "http",
+                              name: "taskflow",
+                              url: ctx.mcp.url,
+                              headers: [{ name: "Authorization", value: ctx.mcp.authorization }],
+                          },
+                      ]
+                    : [
+                          {
+                              name: "taskflow",
+                              command: bridge.command,
+                              args: bridge.args,
+                              env: [
+                                  { name: "TASKFLOW_MCP_URL", value: ctx.mcp.url },
+                                  {
+                                      name: "TASKFLOW_MCP_AUTHORIZATION",
+                                      value: ctx.mcp.authorization,
+                                  },
+                              ],
+                          },
+                      ];
 
             const antigravityMeta =
                 this.agentType === "antigravity"
@@ -4378,7 +4451,7 @@ export class AcpDriver implements SdkSessionDriver {
                         {
                             sessionId: ctx.resumeNativeSessionId,
                             cwd: ctx.cwd,
-                            mcpServers: [],
+                            mcpServers,
                             ...(antigravityMeta !== undefined ? { _meta: antigravityMeta } : {}),
                         },
                         { timeoutMs: this.initTimeoutMs, signal: ctx.signal },
@@ -4398,7 +4471,7 @@ export class AcpDriver implements SdkSessionDriver {
                             {
                                 sessionId: ctx.resumeNativeSessionId,
                                 cwd: ctx.cwd,
-                                mcpServers: [],
+                                mcpServers,
                                 ...(antigravityMeta !== undefined
                                     ? { _meta: antigravityMeta }
                                     : {}),
@@ -4420,7 +4493,7 @@ export class AcpDriver implements SdkSessionDriver {
                         {
                             sessionId: ctx.resumeNativeSessionId,
                             cwd: ctx.cwd,
-                            mcpServers: [],
+                            mcpServers,
                             ...(antigravityMeta !== undefined ? { _meta: antigravityMeta } : {}),
                         },
                         { timeoutMs: this.initTimeoutMs, signal: ctx.signal },
@@ -4454,7 +4527,7 @@ export class AcpDriver implements SdkSessionDriver {
                     "session/new",
                     {
                         cwd: ctx.cwd,
-                        mcpServers: [],
+                        mcpServers,
                         ...(antigravityMeta !== undefined ? { _meta: antigravityMeta } : {}),
                     },
                     { timeoutMs: this.initTimeoutMs, signal: ctx.signal },

@@ -1713,3 +1713,20 @@ describe("acp-protocol", () => {
         });
     });
 });
+
+test("MCP HTTP capability covers both wire generations, snake case and absent capability", () => {
+    expect(parseInitializeResult({ protocolVersion: 1, agentCapabilities: {} }).mcpHttp).toBe(
+        false,
+    );
+    expect(
+        parseInitializeResult({
+            protocolVersion: 1,
+            agentCapabilities: { mcp_capabilities: { http: true } },
+        }).mcpHttp,
+    ).toBe(true);
+    expect(
+        parseInitializeResult({ protocolVersion: 2, capabilities: { mcp: { http: true } } })
+            .mcpHttp,
+    ).toBe(true);
+    expect(parseInitializeResult({ protocolVersion: 2, capabilities: {} }).mcpHttp).toBe(false);
+});

@@ -130,6 +130,7 @@ export function buildInitializeParams(appVersion: string): AcpInitializeParams {
 export interface AcpInitializeCapabilities {
     /** Detected wire generation based on response shape rather than protocolVersion number alone. */
     protocolGeneration: 1 | 2;
+    mcpHttp: boolean;
     rawProtocolVersion: number;
     agentName?: string;
     agentVersion?: string;
@@ -206,6 +207,12 @@ export function parseInitializeResult(raw: unknown): AcpInitializeCapabilities {
 
     return {
         protocolGeneration,
+        mcpHttp:
+            (isRecord(v2Capabilities?.mcp) && v2Capabilities.mcp.http === true) ||
+            (isRecord(v1Capabilities?.mcpCapabilities) &&
+                v1Capabilities.mcpCapabilities.http === true) ||
+            (isRecord(v1Capabilities?.mcp_capabilities) &&
+                v1Capabilities.mcp_capabilities.http === true),
         rawProtocolVersion,
         agentName: asNonEmptyString(info?.name),
         agentVersion: asNonEmptyString(info?.version),
