@@ -1469,6 +1469,7 @@ function buildCanonicalToolItem(
         ...(inputJson !== undefined ? { inputJson } : {}),
         ...(output !== undefined ? { output } : {}),
         ...(toolCall.outputImages !== undefined ? { outputImages: toolCall.outputImages } : {}),
+        ...(prevTool?.htmlRender ? { htmlRender: prevTool.htmlRender } : {}),
         status,
     };
     return item;

@@ -1,0 +1,10 @@
+# Section 3 review triage
+
+## Round 1 — both findings confirmed and fixed
+
+- **ACP render retention:** Confirmed in `buildCanonicalToolItem`: `prevTool` carried the previous output/input, but omitted `htmlRender`; the content-chunk branch replaced its canonical cache with that rebuilt item. Added a real-driver regression that completes a render, streams a chunk, and repeats completion with summary text. It failed with `htmlRender: undefined` before the fix. The test now covers both text-only chunks and mixed text/image chunks. The shared builder carries the previous reference, so every rebuild preserves it without consuming the ledger again. Focused regression: 1 pass, 2 assertions.
+- **Codex retention budget:** Confirmed in `retainToolMetadata`: each unrelated text call inserted into the map. Added a real-driver regression with an image-bearing item and a render-bearing item, followed by 64 MCP plus 64 dynamic text-only completions, then payload-free repeated completions. It failed because `outputImages` disappeared. The map now skips ordinary calls without retained media; render calls still retain terminal status for the resolver, under the same 64-item cap. Both image and render references survive. Focused regression: 1 pass, 2 assertions.
+
+These repairs do not choose ACP wrapper normalization or resolve authentication. The Task 3.5 owner gate is unchanged. No additional live-agent runs were needed for these deterministic transcript regressions.
+
+Parent validation after both fixes: 104 ACP and 68 Codex tests pass (172 total, each file in its own process); repository typecheck, scoped lint with the worktree ignore removed, formatter and `git diff --check` pass.

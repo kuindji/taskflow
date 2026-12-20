@@ -3602,6 +3602,61 @@ describe("CodexAppServerDriver tool-output images", () => {
         await handle.close();
     });
 
+    test("text-only tool completions do not evict retained image and render references", async () => {
+        const cases = renderCases();
+        const { cb, handle, h } = await startWithMedia({ htmlRenders: cases.htmlRenders });
+        const complete = (item: Record<string, unknown>) =>
+            h.emitNotification("item/completed", {
+                threadId: "thr-img",
+                turnId: "turn-img-1",
+                item,
+            });
+        try {
+            complete(
+                mcpItem("completed", {
+                    content: [{ type: "image", mimeType: "image/png", data: pngBase64() }],
+                }),
+            );
+            const render = {
+                type: "mcpToolCall",
+                id: "retained-render",
+                server: "taskflow",
+                tool: "html_render",
+                arguments: cases.inputs[0],
+                status: "completed",
+                result: { content: [{ type: "text", text: "Shown" }] },
+            };
+            complete(render);
+            for (let n = 0; n < 64; n++) {
+                complete({
+                    type: "mcpToolCall",
+                    id: `text-mcp-${n}`,
+                    server: "other",
+                    tool: "text",
+                    status: "completed",
+                    result: { content: [{ type: "text", text: "Done" }] },
+                });
+                complete({
+                    type: "dynamicToolCall",
+                    id: `text-dynamic-${n}`,
+                    tool: "text",
+                    status: "completed",
+                    contentItems: [{ type: "inputText", text: "Done" }],
+                });
+            }
+            complete(mcpItem("completed", null));
+            complete({ ...render, result: null });
+            expect(upsertsFor(cb.events, "mcp-img-1").at(-1)).toMatchObject({
+                outputImages: [{ index: 0, mimeType: "image/png", sizeBytes: 64 }],
+            });
+            expect(upsertsFor(cb.events, "retained-render").at(-1)).toMatchObject({
+                htmlRender: cases.renders[0],
+            });
+        } finally {
+            await handle.close();
+        }
+    });
+
     test("an MCP result image is stored and carried on the completed tool_call and every later upsert", async () => {
         const { store, cb, handle, h } = await startWithMedia();
         const data = pngBase64();

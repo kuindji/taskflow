@@ -1365,6 +1365,8 @@ export class CodexAppServerDriver implements SdkSessionDriver {
                 previous: toolImagesByItemId.get(item.id),
             });
             if (htmlRender) item.htmlRender = htmlRender;
+            if (!item.outputImages?.length && !htmlRender && !isHtmlRenderToolName(item.toolName))
+                return;
             toolImagesByItemId.set(item.id, {
                 images: item.outputImages,
                 htmlRender,

@@ -14683,6 +14683,45 @@ describe("AcpDriver tool-output images", () => {
         await close();
     });
 
+    test("completed render survives content chunks and a repeated summary completion", async () => {
+        for (const withImage of [false, true]) {
+            const cases = renderCases();
+            const { events, emit, close } = await startWithMedia({
+                htmlRenders: cases.htmlRenders,
+            });
+            try {
+                emit({
+                    sessionUpdate: "tool_call",
+                    toolCallId: "render-chunk",
+                    title: "html_render",
+                    rawInput: cases.inputs[0],
+                    status: "completed",
+                    content: [{ type: "content", content: { type: "text", text: "Shown" } }],
+                });
+                await waitFor(() => lastUpsert(events, "render-chunk")?.htmlRender !== undefined);
+                emit({
+                    sessionUpdate: "tool_call_content_chunk",
+                    toolCallId: "render-chunk",
+                    content: [
+                        { type: "content", content: { type: "text", text: " more" } },
+                        ...(withImage ? [imageContent(pngBase64(9))] : []),
+                    ],
+                });
+                await Bun.sleep(10);
+                emit({
+                    sessionUpdate: "tool_call_update",
+                    toolCallId: "render-chunk",
+                    status: "completed",
+                    content: [{ type: "content", content: { type: "text", text: "Shown again" } }],
+                });
+                await waitFor(() => lastUpsert(events, "render-chunk")?.output === "Shown again");
+                expect(lastUpsert(events, "render-chunk")?.htmlRender).toEqual(cases.renders[0]);
+            } finally {
+                await close();
+            }
+        }
+    });
+
     test("a later update appends a new index and leaves the first file untouched", async () => {
         const { store, events, emit, close } = await startWithMedia();
         const first = pngBase64(1);
