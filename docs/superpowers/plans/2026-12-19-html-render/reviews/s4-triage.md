@@ -12,3 +12,12 @@ Implementation `f8210b38` preserves two confirmed gates for owner decisions; nei
 2. Antigravity preview output: real prompting-mode HTTP call succeeds, has correct screenshot metadata and an offloaded file marker, but no `outputImages`. Offloaded file exists and matches delivered Claude/Codex PNG SHA256. Existing ACP inline-data extraction cannot attach it; requires a defined adapter amendment or explicit deferral. No handshake rejection, so MCP transport fallback is not applicable.
 
 Claude/Codex live preview+render pass with signed PNG GET200, nine heights, no approvals. Antigravity render and tool execution pass with nine heights and no approvals; thumbnail acceptance fails. Full Section4 Sol6.2 review running; consume its completion and triage any additional findings. All test sessions/sandbox stopped. Owner questions are pending; do not chain Section5.
+
+## Round1 verified and owner-resolved continuation
+
+Round1 verdict Changes required at f8210b38. Owner chose support for offloaded previews, an explicit PNG>10MiB tool error, and page preservation without error screenshots where feasible. Plan amendment recorded in Section4. Earlier pending-gate notes are historical.
+
+- Serial measurement finding confirmed against pinned concurrency3. Added failing delayed-font-readiness regression (6.04s timeout), restored3 concurrent tabs, regression passes2.82s. Shared browser process/permit bounds retained.
+- Large PNG finding confirmed against maxImageBytes sink guard. Added failing tool-error boundary regression; service now rejects before staging/returning success; exact10MiB passes, +1 returns requested too_large message.
+- Navigation gate resolved without relaxing access:204 fulfills canceled other main-frame requests and settles original load after CDP acknowledgement. Retained regression now passes; both local-target and other-page-origin paths retain900px original content with zero local requests. Five real-browser tests pass.
+- Antigravity offload transport acceptance remains to implement using server-owned staged PNG/opaque previewId/synchronous verified ACP adoption, per approved plan extension. No provider file-path reads; final live check and Sol6.2 re-review still required.

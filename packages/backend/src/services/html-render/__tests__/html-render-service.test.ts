@@ -348,3 +348,43 @@ test("measurement deadline aborts work and includes waiting for slots; preview i
         await rm(dir, { recursive: true, force: true });
     }
 });
+
+test("oversized preview PNG returns a clear tool error instead of silently losing its thumbnail", async () => {
+    const { htmlPreviewTool } = await import("../../mcp/html-tools");
+    const { MEDIA_LIMITS } = await import("@taskflow/shared");
+    const dir = await mkdtemp(join(tmpdir(), "preview-size-"));
+    const store = createMediaStore(dir, "main");
+    await store.init();
+    let size = MEDIA_LIMITS.maxImageBytes;
+    const service = createHtmlRenderService({
+        store,
+        forbiddenRoots: [],
+        baselineTheme: htmlRenderBaselineTheme,
+        browser: { installed: () => null, executable: async () => "chrome" },
+        slots: createBrowserSlots(2),
+        capture: async () => ({
+            png: new Uint8Array(size),
+            width: 1600,
+            height: 4000,
+            contentHeight: 4000,
+            capturedHeight: 4000,
+            consoleMessages: [],
+        }),
+    });
+    try {
+        expect((await service.preview("s", { html: "<html>ok" })).screenshot.data.length).toBe(
+            MEDIA_LIMITS.maxImageBytes,
+        );
+        size++;
+        const result = await htmlPreviewTool(service).call("s", { html: "<html>ok", width: 1600 });
+        expect(result.isError).toBe(true);
+        expect(result.content).toEqual([
+            {
+                type: "text",
+                text: "Preview PNG exceeds the 10 MiB image limit. Use a smaller width or simplify the page.",
+            },
+        ]);
+    } finally {
+        await rm(dir, { recursive: true, force: true });
+    }
+});

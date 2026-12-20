@@ -3,6 +3,7 @@ import { mkdirSync, writeFileSync, renameSync, unlinkSync } from "fs";
 import { createHash } from "crypto";
 import { dirname } from "path";
 import {
+    MEDIA_LIMITS,
     HTML_RENDER_MEASURE_FONTS,
     HTML_PREVIEW_MIN_WIDTH,
     HTML_PREVIEW_MAX_WIDTH,
@@ -118,6 +119,11 @@ export function createHtmlRenderService(deps: {
                         signal,
                     }),
                 );
+                if (result.png.byteLength > MEDIA_LIMITS.maxImageBytes)
+                    throw new HtmlRenderError(
+                        "too_large",
+                        "Preview PNG exceeds the 10 MiB image limit. Use a smaller width or simplify the page.",
+                    );
                 return {
                     width,
                     contentHeight: result.contentHeight,

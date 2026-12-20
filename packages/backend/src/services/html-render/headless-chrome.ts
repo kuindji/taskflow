@@ -187,6 +187,17 @@ async function withBrowser<T>(
                             );
                         else if (
                             params.resourceType === "Document" &&
+                            params.frameId === page.frameId
+                        )
+                            // A no-content response cancels navigation without replacing the
+                            // already rendered document with Chrome's network-error page.
+                            void send(
+                                "Fetch.fulfillRequest",
+                                { requestId, responseCode: 204 },
+                                sid,
+                            ).then(() => page.loaded?.(), fail);
+                        else if (
+                            params.resourceType === "Document" &&
                             params.frameId !== page.frameId &&
                             !url.startsWith(`${PAGE_ORIGIN}/`)
                         )
@@ -422,13 +433,23 @@ export function measureHtmlHeights(
 ): Promise<[number, number][]> {
     return withBrowser(executable, opts, async (open) => {
         const result: [number, number][] = [];
-        for (const width of HTML_RENDER_MEASURE_WIDTHS) {
-            const page = await open(width);
-            try {
-                result.push([width, await page.load(html)]);
-            } finally {
-                if (!opts.signal.aborted) await page.close();
+        let next = 0;
+        // Match the pinned port's three concurrent tabs in this one browser process.
+        const workers = Array.from({ length: 3 }, async () => {
+            while (next < HTML_RENDER_MEASURE_WIDTHS.length) {
+                const index = next++;
+                const width = HTML_RENDER_MEASURE_WIDTHS[index];
+                const page = await open(width);
+                try {
+                    result[index] = [width, await page.load(html)];
+                } finally {
+                    if (!opts.signal.aborted) await page.close();
+                }
             }
+        });
+        const settled = await Promise.allSettled(workers);
+        for (const worker of settled) {
+            if (worker.status === "rejected") throw worker.reason;
         }
         return result;
     });

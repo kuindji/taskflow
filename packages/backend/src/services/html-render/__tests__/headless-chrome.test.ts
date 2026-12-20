@@ -125,7 +125,7 @@ browserTest(
                     profileRoot,
                 },
             );
-            expect(pinned.contentHeight).toBe(800); // Chrome renders its access-denied page; no original page was fulfilled.
+            expect(pinned.contentHeight).toBeGreaterThanOrEqual(900);
             await expectNoChrome(profileRoot);
         } finally {
             await http.stop(true);
@@ -207,7 +207,6 @@ browserTest(
             expect(requests).toBe(0);
             expect(await readdir(profileRoot)).toEqual([]);
             await expectNoChrome(profileRoot);
-            // Task 4.2 requires the original page to remain; the pinned AccessDenied interception replaces it with Chrome's 800px error page.
             expect(result.contentHeight).toBeGreaterThanOrEqual(900);
         } finally {
             await server.stop(true);
@@ -215,4 +214,31 @@ browserTest(
         }
     },
     30000,
+);
+
+browserTest(
+    "bounded parallel measurement finishes delayed layouts within the publish deadline",
+    async () => {
+        const profileRoot = await mkdtemp(join(tmpdir(), "chrome-delayed-layout-"));
+        try {
+            const pairs = await measureHtmlHeights(
+                executable,
+                `<!doctype html><div style="height:900px"></div><script>Object.defineProperty(document.fonts,'ready',{value:new Promise(resolve=>setTimeout(resolve,700))});</script>`,
+                {
+                    theme: htmlRenderBaselineTheme().dark,
+                    signal: AbortSignal.timeout(6000),
+                    profileRoot,
+                },
+            );
+            expect(pairs.map(([width]) => width)).toEqual([
+                320, 375, 430, 520, 640, 728, 860, 1000, 1144,
+            ]);
+            expect(pairs.every(([, height]) => height >= 900)).toBe(true);
+            expect(await readdir(profileRoot)).toEqual([]);
+            await expectNoChrome(profileRoot);
+        } finally {
+            await rm(profileRoot, { recursive: true, force: true });
+        }
+    },
+    10000,
 );
