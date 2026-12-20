@@ -248,6 +248,16 @@ function HtmlRenderViewBody(props: {
         return clearLoadTimer;
     }, [loadingWebView, renderKey]);
 
+    // The document is usable once it has parsed (DOMContentLoaded) even if a subresource stalls
+    // onLoadEnd; whichever comes first hides the spinner and sends a theme changed while loading.
+    const markPageReady = () => {
+        clearLoadTimer();
+        setLoaded(true);
+        if (shownThemeKeyRef.current !== null) return;
+        shownThemeKeyRef.current = pageThemeKey;
+        if (pageThemeKey !== initialThemeKey) postTheme(webViewRef.current, pageTheme);
+    };
+
     const scrollProps = webViewScrollProps(nested, overflow);
     const unavailable =
         !recovering && (failed || (frozen === null && urlState?.status === "unavailable"));
@@ -352,13 +362,8 @@ function HtmlRenderViewBody(props: {
                             if (event?.nativeEvent?.loading) return;
                             if (recoveringRef.current || erroredKeyRef.current === renderKey)
                                 return;
-                            clearLoadTimer();
                             autoRetriedRef.current = false;
-                            setLoaded(true);
-                            shownThemeKeyRef.current = pageThemeKey;
-                            if (pageThemeKey !== initialThemeKey) {
-                                postTheme(webViewRef.current, pageTheme);
-                            }
+                            markPageReady();
                         }}
                         onError={handleWebViewFailure}
                         onHttpError={handleWebViewFailure}
@@ -374,7 +379,9 @@ function HtmlRenderViewBody(props: {
                             const message = parseMessage(event.nativeEvent.data);
                             if (isDomReadyMessage(message)) {
                                 domReadyRef.current = true;
-                                clearLoadTimer();
+                                if (recoveringRef.current || erroredKeyRef.current === renderKey)
+                                    return;
+                                markPageReady();
                                 return;
                             }
                             const image = readHtmlRenderImageRequest(message);

@@ -776,6 +776,44 @@ describe("HtmlRenderView", () => {
         expect(view.injected[0]).toContain('"theme":"light"');
     });
 
+    test("DOMContentLoaded hides the spinner and applies theme changes while a subresource stalls", () => {
+        const fake = makeFakeCache(
+            { status: "ready", url: "https://machine.ts.net/api/media/tok1", expiresAt: 60_000 },
+            () =>
+                Promise.resolve({
+                    url: "https://machine.ts.net/api/media/tok1",
+                    expiresAt: 60_000,
+                }),
+        );
+        const { container, render } = mount(<HtmlRenderView render={RENDER} nested width={358} />, {
+            cache: fake.cache,
+            themeCss: darkCss,
+        });
+        const view = latestWebView();
+        render(<HtmlRenderView render={RENDER} nested width={358} />, lightCss);
+        expect(view.injected).toHaveLength(0);
+
+        // The document is ready; a stalled image keeps onLoadEnd from firing.
+        act(() => {
+            view.props.onMessage?.({
+                nativeEvent: { data: JSON.stringify({ type: "taskflow-html-render-dom-ready" }) },
+            });
+        });
+        expect(container.querySelector('[data-testid="spinner"]')).toBeNull();
+        expect(view.injected).toHaveLength(1);
+        expect(view.injected[0]).toContain('"theme":"light"');
+
+        render(<HtmlRenderView render={RENDER} nested width={358} />, darkCss);
+        expect(view.injected).toHaveLength(2);
+        expect(view.injected[1]).toContain('"theme":"dark"');
+
+        // The late onLoadEnd re-sends nothing the page already has.
+        act(() => {
+            view.props.onLoadEnd?.({ nativeEvent: { loading: false, navigationType: "other" } });
+        });
+        expect(view.injected).toHaveLength(2);
+    });
+
     test("navigation, openWindow, overflow, and open-image messages follow the contract", () => {
         const openedViewer: { items: MediaItem[]; index: number }[] = [];
         const fake = makeFakeCache(
