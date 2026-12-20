@@ -49,3 +49,7 @@
   - Add a pinned-Chrome regression in `html-render-escape.browser.test.ts` reproducing an interrupted load (pending subresource + `location.reload()` into HTTP 404 -> must show "Page unavailable" + Retry and recover on Retry), while keeping the cross-site 650ms busy-script regression and both 503 GET/HEAD reload regressions.
   - Move `PAGE_READY_METHOD` in `bootstrap.js` to `window.addEventListener("load", ...)` (registered first in `<head>` so it still runs synchronously BEFORE any author `load` handler or 650ms post-`load` script and BEFORE `<iframe onLoad>`, while NEVER firing on an interrupted load or on resize) and also emit `PAGE_UNLOAD_METHOD` (`taskflow/notifications/unload`) on `pagehide` to clear any unconsumed ready flag if a document unloads between `window.load` and `<iframe onLoad>`.
   - Remove the legacy `size-changed` fallback from `HtmlRenderDocument.tsx` so every load (initial and reload) is verified uniformly through `PAGE_READY_METHOD` + `PAGE_UNLOAD_METHOD`.
+
+## Round 6 (`c977f544`, Sol 6.2 high)
+
+- **Verdict:** **Clear** (0 Blocker, 0 Major, 0 Minor). Reviewer independently verified 60 tests across 10 files (including all three pinned-Chrome suites and an additional navigation-from-`load`-handler 404 check for same-site and cross-site frames), asset generator check, repository typecheck, scoped lint (19 TS files, zero diagnostics), scoped formatting, and `git diff --check`.
