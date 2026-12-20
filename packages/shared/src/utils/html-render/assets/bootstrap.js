@@ -41,6 +41,12 @@ function installTheme(sheet) {
                 appearance: data.params.theme,
                 variables: data.params.styles.variables,
             });
+            if (
+                window.parent !== window &&
+                (typeof data.id === "string" || typeof data.id === "number")
+            ) {
+                window.parent.postMessage({ jsonrpc: "2.0", id: data.id, result: {} }, "*");
+            }
         }
     });
 }

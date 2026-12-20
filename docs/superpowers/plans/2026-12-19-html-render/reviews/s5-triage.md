@@ -20,3 +20,11 @@
    - **Fix (test-first):**
      - Add real-browser pinned-Chrome regressions in `html-render-escape.browser.test.ts` reproducing a healthy page (including a post-load resize) calling `location.reload()` into HTTP 404 on both inline and full-screen frames, verifying `"Page unavailable"` + Retry appears and recovers on Retry, plus a healthy reload staying mounted.
      - In `HtmlRenderDocument.tsx`, consume `bridgeSeenForLoadRef` on each completed `load` (so a subsequent reload without a new bootstrap signal fails verification after the grace window), and for any subsequent `load` (`completedLoadCountRef >= 1`) where `bridgeSeenForLoadRef` was set (e.g., by an earlier resize of the previous document), also verify the URL with a `cache: "no-store"` `HEAD` probe (abortable on unmount/reload) checking `res.ok` and `text/html` content-type.
+
+## Round 3 (`3a16847e`, Sol 6.2 high)
+
+1. **Major (P1): HEAD probe can misclassify reloads in both directions under transient 503 (`HtmlRenderDocument.tsx`)**
+   - **Verified:** Confirmed. Because the backend enforces its 32-stream limit independently on GET and HEAD, after a post-load resize a reload whose GET returns 503 while HEAD returns 200 stays stuck without Retry, and a reload whose GET returns 200 while HEAD returns 503 is falsely replaced with "Page unavailable".
+   - **Fix (test-first):**
+     - Add real-browser pinned-Chrome regressions in `html-render-escape.browser.test.ts` reproducing both directions after a dynamic resize: (a) reload GET 503 + HEAD 200 must show "Page unavailable" and recover on Retry; (b) reload GET 200 + HEAD 503 must stay mounted and healthy.
+     - Remove the `HEAD` probe completely from `HtmlRenderDocument.tsx`. Instead, in `packages/shared/src/utils/html-render/assets/bootstrap.js` (and regenerated `assets.generated.ts`), have the `HOST_CONTEXT_CHANGED_METHOD` handler acknowledge messages that carry a JSON-RPC `id` with `{ jsonrpc: "2.0", id, result: {} }`. On every `load`, `HtmlRenderDocument` sends a fresh per-load `id` with `htmlRenderThemeMessage(theme)` and verifies the newly loaded document directly via its own in-document ack (zero extra HTTP requests).

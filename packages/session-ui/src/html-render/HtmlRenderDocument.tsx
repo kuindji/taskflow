@@ -14,13 +14,19 @@ import { openExternalUrl } from "../media/open-external-url";
 import { htmlRenderBridgeAction } from "./html-render-bridge";
 import { useHtmlRenderTheme } from "./use-html-render-theme";
 
-/** Grace window after iframe `load` for bootstrap.js to deliver its initial size-changed postMessage. */
+/** Grace window after iframe `load` for bootstrap.js to acknowledge the per-load theme message. */
 const LOAD_VERIFY_DELAY_MS = 250;
 
 function isBootstrapReadyMessage(data: unknown): boolean {
     if (typeof data !== "object" || data === null) return false;
     const { jsonrpc, method } = data as Record<string, unknown>;
     return jsonrpc === "2.0" && method === SIZE_CHANGED_METHOD;
+}
+
+function isLoadProbeAck(data: unknown, expectedId: string): boolean {
+    if (typeof data !== "object" || data === null) return false;
+    const { jsonrpc, id, result } = data as Record<string, unknown>;
+    return jsonrpc === "2.0" && id === expectedId && typeof result === "object" && result !== null;
 }
 
 interface HtmlRenderDocumentProps {
@@ -56,22 +62,18 @@ export function HtmlRenderDocument({
     );
     const [loaded, setLoaded] = useState(false);
     const [followHeight] = useState(createHtmlRenderHeightFollower);
-    const bridgeSeenForLoadRef = useRef(false);
-    const awaitingBootstrapRef = useRef(false);
+    const initialBootstrapSeenRef = useRef(false);
     const completedLoadCountRef = useRef(0);
+    const loadProbeSeqRef = useRef(0);
+    const pendingProbeIdRef = useRef<string | null>(null);
     const verifyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-    const verifyAbortRef = useRef<AbortController | null>(null);
 
     const clearPendingVerification = () => {
         if (verifyTimerRef.current !== null) {
             clearTimeout(verifyTimerRef.current);
             verifyTimerRef.current = null;
         }
-        if (verifyAbortRef.current !== null) {
-            verifyAbortRef.current.abort();
-            verifyAbortRef.current = null;
-        }
-        awaitingBootstrapRef.current = false;
+        pendingProbeIdRef.current = null;
     };
 
     useEffect(() => {
@@ -129,13 +131,19 @@ export function HtmlRenderDocument({
         if (frame === null) return;
         const onMessage = (event: MessageEvent) => {
             if (event.source !== frame.contentWindow) return;
-            if (isBootstrapReadyMessage(event.data)) {
-                if (awaitingBootstrapRef.current) {
+            const pendingId = pendingProbeIdRef.current;
+            if (pendingId !== null && isLoadProbeAck(event.data, pendingId)) {
+                clearPendingVerification();
+                completedLoadCountRef.current += 1;
+                setLoaded(true);
+                return;
+            }
+            if (completedLoadCountRef.current === 0 && isBootstrapReadyMessage(event.data)) {
+                initialBootstrapSeenRef.current = true;
+                if (pendingId !== null) {
                     clearPendingVerification();
                     completedLoadCountRef.current += 1;
                     setLoaded(true);
-                } else {
-                    bridgeSeenForLoadRef.current = true;
                 }
             }
             handleFrameMessage.current(frame, event);
@@ -174,75 +182,28 @@ export function HtmlRenderDocument({
                 ) {
                     frame.contentWindow?.focus();
                 }
-                // Covers a theme change that landed while the page was loading.
-                frame.contentWindow?.postMessage(htmlRenderThemeMessage(theme), "*");
 
                 clearPendingVerification();
-                const seenBeforeLoad = bridgeSeenForLoadRef.current;
-                bridgeSeenForLoadRef.current = false;
                 const isReload = completedLoadCountRef.current > 0;
+                const probeId = `taskflow-load-${++loadProbeSeqRef.current}`;
+                // Covers a theme change that landed while the page was loading and probes the
+                // active document directly (no extra HTTP request) to detect HTTP 404/503 pages.
+                frame.contentWindow?.postMessage(
+                    { ...htmlRenderThemeMessage(theme), id: probeId },
+                    "*",
+                );
 
-                if (seenBeforeLoad && !isReload) {
+                if (!isReload && initialBootstrapSeenRef.current) {
                     completedLoadCountRef.current += 1;
                     setLoaded(true);
                     return;
                 }
 
-                if (seenBeforeLoad && isReload) {
-                    // On a reload, `seenBeforeLoad` could have come from an earlier resize of the
-                    // prior document; verify the URL directly with an abortable HEAD probe.
-                    const baseUrl = src.split("#", 1)[0] ?? "";
-                    const view = frame.ownerDocument.defaultView ?? window;
-                    let probeUrl: URL | null = null;
-                    try {
-                        const parsed = new URL(baseUrl, view.location.href);
-                        if (parsed.protocol === "http:" || parsed.protocol === "https:") {
-                            probeUrl = parsed;
-                        }
-                    } catch {
-                        probeUrl = null;
-                    }
-                    if (probeUrl === null) {
-                        completedLoadCountRef.current += 1;
-                        setLoaded(true);
-                        return;
-                    }
-                    const controller = new AbortController();
-                    verifyAbortRef.current = controller;
-                    void fetch(probeUrl.href, {
-                        method: "HEAD",
-                        cache: "no-store",
-                        signal: controller.signal,
-                    }).then(
-                        (response) => {
-                            if (controller.signal.aborted) return;
-                            verifyAbortRef.current = null;
-                            const contentType = response.headers.get("content-type");
-                            const htmlOk =
-                                contentType === null || /^text\/html\b/i.test(contentType);
-                            if (!response.ok || !htmlOk) {
-                                onErrorRef.current?.();
-                                return;
-                            }
-                            completedLoadCountRef.current += 1;
-                            setLoaded(true);
-                        },
-                        () => {
-                            if (controller.signal.aborted) return;
-                            verifyAbortRef.current = null;
-                            onErrorRef.current?.();
-                        },
-                    );
-                    return;
-                }
-
-                // Browsers fire `load` (not `error`) for HTTP 404/503 and network error pages; a
-                // real Taskflow render page posts `size-changed` from injected bootstrap.js on each load.
-                awaitingBootstrapRef.current = true;
+                pendingProbeIdRef.current = probeId;
                 verifyTimerRef.current = setTimeout(() => {
                     verifyTimerRef.current = null;
-                    if (awaitingBootstrapRef.current) {
-                        awaitingBootstrapRef.current = false;
+                    if (pendingProbeIdRef.current === probeId) {
+                        pendingProbeIdRef.current = null;
                         onErrorRef.current?.();
                     }
                 }, LOAD_VERIFY_DELAY_MS);

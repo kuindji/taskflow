@@ -343,11 +343,17 @@ function RecoveryHarness({ scenario }: { scenario: string }) {
                           ? count === 1
                               ? "/page/resize-reload-then-404.html"
                               : "/page/recovered-200.html"
-                          : scenario === "reload-200"
-                            ? "/page/reload-always-200.html"
-                            : count === 1
-                              ? "/page/dialog-inline-ok.html"
-                              : "/page/recovered-200.html";
+                          : scenario === "resize-reload-get503-head200"
+                            ? count === 1
+                                ? "/page/resize-reload-get503-head200.html"
+                                : "/page/recovered-200.html"
+                            : scenario === "resize-reload-get200-head503"
+                              ? "/page/resize-reload-get200-head503.html"
+                              : scenario === "reload-200"
+                                ? "/page/reload-always-200.html"
+                                : count === 1
+                                  ? "/page/dialog-inline-ok.html"
+                                  : "/page/recovered-200.html";
             const expiresAt = new Date(Date.now() + 60 * 60_000).toISOString();
             return Promise.resolve({ url, expiresAt } as TRes);
         },
@@ -420,6 +426,7 @@ async function withBrowserHarness(
     let dialog503Served = false;
     let reloadThen404Count = 0;
     let resizeReloadThen404Count = 0;
+    let get503Head200Count = 0;
     const server = Bun.serve({
         hostname: "127.0.0.1",
         port: 0,
@@ -540,6 +547,52 @@ async function withBrowserHarness(
             }
             if (url.pathname === "/page/reload-always-200.html") {
                 return new Response(req.method === "HEAD" ? null : RELOAD_PAGE, {
+                    headers: {
+                        "Access-Control-Allow-Origin": "*",
+                        "Content-Type": "text/html; charset=utf-8",
+                        "Content-Security-Policy": HTML_RENDER_PAGE_CSP,
+                    },
+                });
+            }
+            if (url.pathname === "/page/resize-reload-get503-head200.html") {
+                if (req.method === "HEAD") {
+                    return new Response(null, {
+                        status: 200,
+                        headers: {
+                            "Access-Control-Allow-Origin": "*",
+                            "Content-Type": "text/html; charset=utf-8",
+                        },
+                    });
+                }
+                get503Head200Count += 1;
+                if (get503Head200Count === 2) {
+                    return new Response("Too many media streams", {
+                        status: 503,
+                        headers: {
+                            "Access-Control-Allow-Origin": "*",
+                            "Content-Type": "text/plain; charset=utf-8",
+                        },
+                    });
+                }
+                return new Response(RELOAD_PAGE, {
+                    headers: {
+                        "Access-Control-Allow-Origin": "*",
+                        "Content-Type": "text/html; charset=utf-8",
+                        "Content-Security-Policy": HTML_RENDER_PAGE_CSP,
+                    },
+                });
+            }
+            if (url.pathname === "/page/resize-reload-get200-head503.html") {
+                if (req.method === "HEAD") {
+                    return new Response(null, {
+                        status: 503,
+                        headers: {
+                            "Access-Control-Allow-Origin": "*",
+                            "Content-Type": "text/plain; charset=utf-8",
+                        },
+                    });
+                }
+                return new Response(RELOAD_PAGE, {
                     headers: {
                         "Access-Control-Allow-Origin": "*",
                         "Content-Type": "text/html; charset=utf-8",
@@ -913,6 +966,64 @@ describe("HtmlRenderDocument real browser bridge", () => {
                 );
                 await Bun.sleep(400);
                 expect(await tabHealthy.evaluate<string>("document.body.innerText")).not.toContain(
+                    "Page unavailable",
+                );
+
+                // 4. Post-load resize + reload GET 503 (even when HEAD returns 200) -> Page unavailable + Retry -> recovers.
+                const tabGet503 = await openTab(
+                    "/?mode=recovery&scenario=resize-reload-get503-head200",
+                );
+                await waitFor(
+                    () =>
+                        tabGet503.evaluate<{ reloadPageLoads: number } | null>(
+                            "window.__recoveryState ?? null",
+                        ),
+                    (state) => (state?.reloadPageLoads ?? 0) === 1,
+                );
+                await tabGet503.evaluate(
+                    'document.querySelector("iframe")?.contentWindow?.postMessage("resize-and-reload", "*")',
+                );
+                await waitFor(
+                    () => tabGet503.evaluate<string>("document.body.innerText"),
+                    (text) => text.includes("Page unavailable") && text.includes("Retry"),
+                );
+                await tabGet503.evaluate(`(() => {
+                    const btn = Array.from(document.querySelectorAll("button")).find((b) => b.textContent?.includes("Retry"));
+                    btn?.click();
+                })()`);
+                const recoveredGet503 = await waitFor(
+                    () =>
+                        tabGet503.evaluate<{
+                            mintCount: number;
+                            recoveredLoads: Array<{ search: string }>;
+                        }>("window.__recoveryState"),
+                    (state) => state.recoveredLoads.length >= 1,
+                );
+                expect(recoveredGet503.mintCount).toBe(2);
+
+                // 5. Post-load resize + reload GET 200 (even when HEAD returns 503) -> stays mounted and healthy.
+                const tabHead503 = await openTab(
+                    "/?mode=recovery&scenario=resize-reload-get200-head503",
+                );
+                await waitFor(
+                    () =>
+                        tabHead503.evaluate<{ reloadPageLoads: number } | null>(
+                            "window.__recoveryState ?? null",
+                        ),
+                    (state) => (state?.reloadPageLoads ?? 0) === 1,
+                );
+                await tabHead503.evaluate(
+                    'document.querySelector("iframe")?.contentWindow?.postMessage("resize-and-reload", "*")',
+                );
+                await waitFor(
+                    () =>
+                        tabHead503.evaluate<{ reloadPageLoads: number } | null>(
+                            "window.__recoveryState ?? null",
+                        ),
+                    (state) => (state?.reloadPageLoads ?? 0) === 2,
+                );
+                await Bun.sleep(400);
+                expect(await tabHead503.evaluate<string>("document.body.innerText")).not.toContain(
                     "Page unavailable",
                 );
             });
