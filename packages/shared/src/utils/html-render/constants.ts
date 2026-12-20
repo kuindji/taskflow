@@ -39,5 +39,6 @@ export const SIZE_CHANGED_METHOD = "ui/notifications/size-changed";
 export const KEY_DOWN_METHOD = "taskflow/notifications/keydown";
 export const OPEN_IMAGE_METHOD = "taskflow/notifications/open-image";
 export const PAGE_READY_METHOD = "taskflow/notifications/ready";
+export const PAGE_UNLOAD_METHOD = "taskflow/notifications/unload";
 export const THEME_FRAGMENT_KEY = "theme";
 export const CONTAIN_SCROLL_FRAGMENT_KEY = "contain-scroll";

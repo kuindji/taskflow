@@ -3,7 +3,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from "re
 import {
     HTML_RENDER_CONTAIN_SCROLL_FRAGMENT,
     PAGE_READY_METHOD,
-    SIZE_CHANGED_METHOD,
+    PAGE_UNLOAD_METHOD,
     createHtmlRenderHeightFollower,
     htmlRenderThemeFragment,
     htmlRenderThemeMessage,
@@ -15,19 +15,13 @@ import { openExternalUrl } from "../media/open-external-url";
 import { htmlRenderBridgeAction } from "./html-render-bridge";
 import { useHtmlRenderTheme } from "./use-html-render-theme";
 
-/** Grace window after iframe `load` for an already-enqueued parse-time ready message to arrive. */
+/** Grace window after iframe `load` for an already-enqueued bootstrap ready message to arrive. */
 const LOAD_VERIFY_DELAY_MS = 250;
 
-function isPageReadyMessage(data: unknown): boolean {
+function isNotificationMethod(data: unknown, expected: string): boolean {
     if (typeof data !== "object" || data === null) return false;
     const { jsonrpc, method } = data as Record<string, unknown>;
-    return jsonrpc === "2.0" && method === PAGE_READY_METHOD;
-}
-
-function isLegacySizeMessage(data: unknown): boolean {
-    if (typeof data !== "object" || data === null) return false;
-    const { jsonrpc, method } = data as Record<string, unknown>;
-    return jsonrpc === "2.0" && method === SIZE_CHANGED_METHOD;
+    return jsonrpc === "2.0" && method === expected;
 }
 
 interface HtmlRenderDocumentProps {
@@ -63,9 +57,7 @@ export function HtmlRenderDocument({
     );
     const [loaded, setLoaded] = useState(false);
     const [followHeight] = useState(createHtmlRenderHeightFollower);
-    const usesReadySignalRef = useRef(false);
     const readySeenForLoadRef = useRef(false);
-    const legacySizeSeenForLoadRef = useRef(false);
     const awaitingVerifyRef = useRef(false);
     const verifyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -132,9 +124,8 @@ export function HtmlRenderDocument({
         if (frame === null) return;
         const onMessage = (event: MessageEvent) => {
             if (event.source !== frame.contentWindow) return;
-            // One-shot parse-time ready signal from bootstrap.js (never emitted on resize).
-            if (isPageReadyMessage(event.data)) {
-                usesReadySignalRef.current = true;
+            // One-shot load signal from bootstrap.js (never emitted on resize or interrupted loads).
+            if (isNotificationMethod(event.data, PAGE_READY_METHOD)) {
                 if (awaitingVerifyRef.current) {
                     clearPendingVerification();
                     setLoaded(true);
@@ -143,14 +134,10 @@ export function HtmlRenderDocument({
                 }
                 return;
             }
-            // Fallback for snapshots published before PAGE_READY_METHOD existed.
-            if (!usesReadySignalRef.current && isLegacySizeMessage(event.data)) {
-                if (awaitingVerifyRef.current) {
-                    clearPendingVerification();
-                    setLoaded(true);
-                } else {
-                    legacySizeSeenForLoadRef.current = true;
-                }
+            // Clear any unconsumed ready flag when a document tears down for a replacement navigation.
+            if (isNotificationMethod(event.data, PAGE_UNLOAD_METHOD)) {
+                readySeenForLoadRef.current = false;
+                return;
             }
             handleFrameMessage.current(frame, event);
         };
@@ -194,16 +181,14 @@ export function HtmlRenderDocument({
                 clearPendingVerification();
                 const readySeen = readySeenForLoadRef.current;
                 readySeenForLoadRef.current = false;
-                const legacySizeSeen = legacySizeSeenForLoadRef.current;
-                legacySizeSeenForLoadRef.current = false;
 
-                if (readySeen || (!usesReadySignalRef.current && legacySizeSeen)) {
+                if (readySeen) {
                     setLoaded(true);
                     return;
                 }
 
                 // Browsers fire `load` (not `error`) for HTTP 404/503 and network error pages; a
-                // real Taskflow render page posts its parse-time ready signal before `load`.
+                // real Taskflow render page posts its one-shot ready signal from bootstrap.js on load.
                 awaitingVerifyRef.current = true;
                 verifyTimerRef.current = setTimeout(() => {
                     verifyTimerRef.current = null;

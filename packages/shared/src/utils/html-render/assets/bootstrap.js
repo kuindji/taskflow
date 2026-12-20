@@ -6,6 +6,7 @@ import {
     HOST_CONTEXT_CHANGED_METHOD,
     OPEN_LINK_METHOD,
     PAGE_READY_METHOD,
+    PAGE_UNLOAD_METHOD,
     SIZE_CHANGED_METHOD,
     THEME_FRAGMENT_KEY,
 } from "../constants.ts";
@@ -136,7 +137,12 @@ if (sheet) {
         true,
     );
     if (window.parent !== window) {
-        window.parent.postMessage({ jsonrpc: "2.0", method: PAGE_READY_METHOD }, "*");
+        window.addEventListener("load", () => {
+            window.parent.postMessage({ jsonrpc: "2.0", method: PAGE_READY_METHOD }, "*");
+        });
+        window.addEventListener("pagehide", () => {
+            window.parent.postMessage({ jsonrpc: "2.0", method: PAGE_UNLOAD_METHOD }, "*");
+        });
         if (containScroll) Element.prototype.scrollIntoView = containedScrollIntoView;
         reportHeight();
         listenForImages((message) => window.parent.postMessage(message, "*"));

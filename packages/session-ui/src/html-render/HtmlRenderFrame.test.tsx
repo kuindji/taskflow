@@ -3,7 +3,7 @@ import { act, useLayoutEffect } from "react";
 import { createRoot } from "react-dom/client";
 import {
     MSG,
-    SIZE_CHANGED_METHOD,
+    PAGE_READY_METHOD,
     type MediaUrlCreatePayload,
     type SdkHtmlRender,
     type SdkMediaResource,
@@ -335,7 +335,7 @@ describe("HtmlRenderFrame", () => {
         );
     });
 
-    test("an iframe load without bootstrap size-changed marks Page unavailable, while a bootstrapped load stays healthy", async () => {
+    test("an iframe load without bootstrap ready marks Page unavailable, while a bootstrapped load stays healthy", async () => {
         const { container } = await mountFrame({
             answers: [{ ok: true, url: "/api/media/t1/sales.html" }],
         });
@@ -349,7 +349,7 @@ describe("HtmlRenderFrame", () => {
         expect(container.textContent).toContain("Page unavailable");
         expect(container.querySelector("iframe")).toBeNull();
 
-        // Now verify that delivering a bootstrap size-changed message keeps a loaded frame healthy.
+        // Now verify that delivering a bootstrap ready message keeps a loaded frame healthy.
         const second = await mountFrame({
             answers: [{ ok: true, url: "/api/media/t2/sales.html" }],
         });
@@ -365,8 +365,7 @@ describe("HtmlRenderFrame", () => {
                 new MessageEvent("message", {
                     data: {
                         jsonrpc: "2.0",
-                        method: SIZE_CHANGED_METHOD,
-                        params: { height: 240 },
+                        method: PAGE_READY_METHOD,
                     },
                     source: fakeWindow as unknown as MessageEventSource,
                 }),

@@ -88,17 +88,16 @@ const RELOAD_PAGE =
         BASELINE,
     ) + HTML_RENDER_ESCAPE_SCRIPT;
 
-// Simulates an older stored snapshot published before parse-time ready / load ack existed.
-const LEGACY_RELOAD_PAGE = `<!doctype html><html><head><meta charset="utf-8"><script>
-  document.addEventListener("DOMContentLoaded", () => {
-    parent.postMessage({ jsonrpc: "2.0", method: "ui/notifications/size-changed", params: { height: 180 } }, "*");
-  });
-</script></head><body><div style="height:180px">Legacy OK</div><script>
-  parent.postMessage({ type: "reload-page-loaded" }, "*");
-  window.addEventListener("message", (event) => {
-    if (event.data === "reload-now") location.reload();
-  });
-</script></body></html>`;
+// Simulates an interrupted initial load (pending image, reloads before iframe load fires).
+const INTERRUPTED_LOAD_PAGE = injectHtmlRenderBootstrap(
+    `<!doctype html><html><body><div style="height:180px">Pending image</div>
+      <img src="/page/hang-img.png">
+      <script>
+        setTimeout(() => location.reload(), 80);
+      </script>
+    </body></html>`,
+    BASELINE,
+);
 
 // Schedules a 650ms synchronous JS task right after window.load (longer than LOAD_VERIFY_DELAY_MS).
 const BUSY_AFTER_LOAD_PAGE = injectHtmlRenderBootstrap(
@@ -378,8 +377,10 @@ function RecoveryHarness({ scenario }: { scenario: string }) {
                                 : "/page/recovered-200.html"
                             : scenario === "resize-reload-get200-head503"
                               ? "/page/resize-reload-get200-head503.html"
-                              : scenario === "legacy-reload-200"
-                                ? "/page/legacy-reload-200.html"
+                              : scenario === "interrupted-reload-404"
+                                ? count === 1
+                                    ? "/page/interrupted-reload-404.html"
+                                    : "/page/recovered-200.html"
                                 : scenario === "busy-cross-site-reload"
                                   ? "/page/busy-after-load.html"
                                   : scenario === "reload-200"
@@ -465,6 +466,7 @@ async function withBrowserHarness(
     let reloadThen404Count = 0;
     let resizeReloadThen404Count = 0;
     let get503Head200Count = 0;
+    let interruptedReload404Count = 0;
     const server = Bun.serve({
         hostname: "127.0.0.1",
         port: 0,
@@ -638,12 +640,25 @@ async function withBrowserHarness(
                     },
                 });
             }
-            if (url.pathname === "/page/legacy-reload-200.html") {
-                return new Response(LEGACY_RELOAD_PAGE, {
+            if (url.pathname === "/page/hang-img.png") {
+                return new Promise<Response>(() => {});
+            }
+            if (url.pathname === "/page/interrupted-reload-404.html") {
+                interruptedReload404Count += 1;
+                if (interruptedReload404Count >= 2) {
+                    return new Response("Not Found", {
+                        status: 404,
+                        headers: {
+                            "Access-Control-Allow-Origin": "*",
+                            "Content-Type": "text/plain; charset=utf-8",
+                        },
+                    });
+                }
+                return new Response(INTERRUPTED_LOAD_PAGE, {
                     headers: {
                         "Access-Control-Allow-Origin": "*",
                         "Content-Type": "text/html; charset=utf-8",
-                        "Content-Security-Policy": HTML_RENDER_PAGE_CSP,
+                        "Content-Security-Policy": "sandbox allow-scripts allow-forms",
                     },
                 });
             }
@@ -1083,29 +1098,27 @@ describe("HtmlRenderDocument real browser bridge", () => {
                     "Page unavailable",
                 );
 
-                // 6. Legacy stored snapshot (size-changed only, no ready signal) survives HTTP 200 reload.
-                const tabLegacy = await openTab("/?mode=recovery&scenario=legacy-reload-200");
-                await waitFor(
-                    () =>
-                        tabLegacy.evaluate<{ reloadPageLoads: number } | null>(
-                            "window.__recoveryState ?? null",
-                        ),
-                    (state) => (state?.reloadPageLoads ?? 0) === 1,
-                );
-                await tabLegacy.evaluate(
-                    'document.querySelector("iframe")?.contentWindow?.postMessage("reload-now", "*")',
+                // 6. Interrupted load (pending subresource + reload into HTTP 404) -> Page unavailable + Retry -> recovers.
+                const tabInterrupted = await openTab(
+                    "/?mode=recovery&scenario=interrupted-reload-404",
                 );
                 await waitFor(
+                    () => tabInterrupted.evaluate<string>("document.body.innerText"),
+                    (text) => text.includes("Page unavailable") && text.includes("Retry"),
+                );
+                await tabInterrupted.evaluate(`(() => {
+                    const btn = Array.from(document.querySelectorAll("button")).find((b) => b.textContent?.includes("Retry"));
+                    btn?.click();
+                })()`);
+                const recoveredInterrupted = await waitFor(
                     () =>
-                        tabLegacy.evaluate<{ reloadPageLoads: number } | null>(
-                            "window.__recoveryState ?? null",
-                        ),
-                    (state) => (state?.reloadPageLoads ?? 0) === 2,
+                        tabInterrupted.evaluate<{
+                            mintCount: number;
+                            recoveredLoads: Array<{ search: string }>;
+                        }>("window.__recoveryState"),
+                    (state) => state.recoveredLoads.length >= 1,
                 );
-                await Bun.sleep(400);
-                expect(await tabLegacy.evaluate<string>("document.body.innerText")).not.toContain(
-                    "Page unavailable",
-                );
+                expect(recoveredInterrupted.mintCount).toBe(2);
 
                 // 7. Cross-site iframe running a 650ms busy JS task right after load stays mounted on initial load and reload.
                 const tabBusy = await openTab("/?mode=recovery&scenario=busy-cross-site-reload");
