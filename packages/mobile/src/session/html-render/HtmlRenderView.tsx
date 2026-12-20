@@ -38,6 +38,7 @@ import { webViewScrollProps, type PageOverflow } from "./web-view-scroll";
 
 const FULL_SCREEN_GUTTER = 16;
 const OVERFLOW_MESSAGE_TYPE = "taskflow-html-render-overflow";
+const DOM_READY_MESSAGE_TYPE = "taskflow-html-render-dom-ready";
 const NO_OVERFLOW: PageOverflow = { x: false, y: false };
 const USER_ACTIVATION_WINDOW_MS = 1_000;
 const TAP_MAX_MOVE_PX = 12;
@@ -49,6 +50,8 @@ const ALLOWED_SUBFRAME_URL = /^(?:https?:|data:|blob:|about:)/i;
 
 // react-native-webview on Fabric leaves an unset rate at 0, which UIKit clamps to "fast"; Android crashes on the string.
 const webViewDecelerationRate = Platform.OS === "ios" ? "normal" : undefined;
+
+const DOM_READY_SCRIPT = `(function(){function notify(){if(window.ReactNativeWebView)window.ReactNativeWebView.postMessage(JSON.stringify({type:${JSON.stringify(DOM_READY_MESSAGE_TYPE)}}));}if(document.readyState==="loading"){document.addEventListener("DOMContentLoaded",notify,{once:true});}else{notify();}})();true;`;
 
 const OVERFLOW_SCRIPT = `(function(){var last,raf=0;function report(){raf=0;var d=document.documentElement,b=document.body;var x=Math.max(d.scrollWidth,b?b.scrollWidth:0)>window.innerWidth+1,y=Math.max(d.scrollHeight,b?b.scrollHeight:0)>window.innerHeight+1,o=x+","+y;if(o===last)return;last=o;if(window.ReactNativeWebView)window.ReactNativeWebView.postMessage(JSON.stringify({type:${JSON.stringify(OVERFLOW_MESSAGE_TYPE)},x:x,y:y}));}function schedule(){if(raf)return;if(window.requestAnimationFrame){raf=requestAnimationFrame(report);}else{report();}}report();if(window.ResizeObserver){var r=new ResizeObserver(schedule);r.observe(document.documentElement);if(document.body)r.observe(document.body);}if(window.MutationObserver){var m=new MutationObserver(schedule);m.observe(document.documentElement,{childList:true,subtree:true,attributes:true,characterData:true});}window.addEventListener("resize",schedule);window.addEventListener("load",schedule);document.addEventListener("load",schedule,true);document.addEventListener("input",schedule,true);document.addEventListener("change",schedule,true);document.addEventListener("toggle",schedule,true);document.addEventListener("transitionend",schedule,true);document.addEventListener("animationend",schedule,true);})();true;`;
 
@@ -64,6 +67,14 @@ function parseMessage(data: string): unknown {
     } catch {
         return null;
     }
+}
+
+function isDomReadyMessage(message: unknown): boolean {
+    return (
+        typeof message === "object" &&
+        message !== null &&
+        (message as Record<string, unknown>).type === DOM_READY_MESSAGE_TYPE
+    );
 }
 
 function readOverflowMessage(message: unknown): PageOverflow | null {
@@ -125,6 +136,7 @@ function HtmlRenderViewBody(props: {
     const lastTouchAtRef = useRef(0);
     const loadTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
     const lastProgressRef = useRef(0);
+    const domReadyRef = useRef(false);
     const recoverySeqRef = useRef(0);
     const mountedRef = useRef(true);
 
@@ -227,6 +239,7 @@ function HtmlRenderViewBody(props: {
         source !== null && renderKey !== null && !failed && !recovering && !loaded;
     useEffect(() => {
         lastProgressRef.current = 0;
+        domReadyRef.current = false;
         if (!loadingWebView) {
             clearLoadTimer();
             return;
@@ -322,7 +335,11 @@ function HtmlRenderViewBody(props: {
                         }}
                         onLoadProgress={(event) => {
                             const progress = event.nativeEvent.progress;
-                            if (loadingWebView && progress > lastProgressRef.current) {
+                            if (
+                                loadingWebView &&
+                                !domReadyRef.current &&
+                                progress > lastProgressRef.current
+                            ) {
                                 lastProgressRef.current = progress;
                                 armLoadTimer();
                             }
@@ -347,6 +364,7 @@ function HtmlRenderViewBody(props: {
                         onHttpError={handleWebViewFailure}
                         onContentProcessDidTerminate={handleWebViewFailure}
                         onRenderProcessGone={handleWebViewFailure}
+                        injectedJavaScriptBeforeContentLoaded={DOM_READY_SCRIPT}
                         injectedJavaScript={
                             nested
                                 ? OVERFLOW_SCRIPT + HTML_RENDER_NATIVE_OPEN_IMAGE_SCRIPT
@@ -354,6 +372,11 @@ function HtmlRenderViewBody(props: {
                         }
                         onMessage={(event: WebViewMessageEvent) => {
                             const message = parseMessage(event.nativeEvent.data);
+                            if (isDomReadyMessage(message)) {
+                                domReadyRef.current = true;
+                                clearLoadTimer();
+                                return;
+                            }
                             const image = readHtmlRenderImageRequest(message);
                             if (image !== undefined) {
                                 const touchAt = lastTouchAtRef.current;

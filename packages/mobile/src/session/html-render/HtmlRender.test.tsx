@@ -27,6 +27,7 @@ interface CapturedWebView {
         nestedScrollEnabled?: boolean;
         bounces?: boolean;
         allowsInlineMediaPlayback?: boolean;
+        injectedJavaScriptBeforeContentLoaded?: string;
         injectedJavaScript?: string;
         onLoadEnd?: (event?: {
             nativeEvent?: { loading?: boolean; navigationType?: string };
@@ -606,6 +607,67 @@ describe("HtmlRenderView", () => {
         expect(container.querySelector('[data-testid="spinner"]')).toBeNull();
     });
 
+    test("disarms the load watchdog once DOMContentLoaded reports the main document ready", async () => {
+        const scheduled: (() => void)[] = [];
+        const origSetTimeout = globalThis.setTimeout;
+        const origClearTimeout = globalThis.clearTimeout;
+        const fake = makeFakeCache(
+            { status: "ready", url: "https://machine.ts.net/api/media/tok1", expiresAt: 60_000 },
+            () =>
+                Promise.resolve({
+                    url: "https://machine.ts.net/api/media/tok1",
+                    expiresAt: 60_000,
+                }),
+        );
+
+        try {
+            globalThis.setTimeout = ((fn: () => void, ms?: number) => {
+                if (ms === 20_000) {
+                    scheduled.push(fn);
+                    return scheduled.length as unknown as ReturnType<typeof setTimeout>;
+                }
+                return origSetTimeout(fn, ms);
+            }) as typeof setTimeout;
+            globalThis.clearTimeout = ((id: ReturnType<typeof setTimeout>) => {
+                if (typeof id === "number" && id >= 1 && id <= scheduled.length) {
+                    scheduled[id - 1] = () => {};
+                    return;
+                }
+                origClearTimeout(id);
+            }) as typeof clearTimeout;
+
+            mount(<HtmlRenderView render={RENDER} nested width={358} />, {
+                cache: fake.cache,
+            });
+            const initialMountId = latestWebView().mountId;
+            expect(scheduled).toHaveLength(1);
+            expect(latestWebView().props.injectedJavaScriptBeforeContentLoaded).toContain(
+                "taskflow-html-render-dom-ready",
+            );
+
+            // Main HTML finished parsing while a CDN subresource still stalls onLoadEnd.
+            act(() => {
+                latestWebView().props.onMessage?.({
+                    nativeEvent: {
+                        data: JSON.stringify({ type: "taskflow-html-render-dom-ready" }),
+                    },
+                });
+            });
+
+            // Firing the cleared timer must be a no-op; the usable WebView stays mounted.
+            await act(async () => {
+                scheduled[0]?.();
+                await Promise.resolve();
+            });
+            expect(fake.mintFreshCalls()).toBe(0);
+            expect(state.webViews).toHaveLength(1);
+            expect(latestWebView().mountId).toBe(initialMountId);
+        } finally {
+            globalThis.setTimeout = origSetTimeout;
+            globalThis.clearTimeout = origClearTimeout;
+        }
+    });
+
     test("content-process termination after frozen expiresAt loads the fresh URL", async () => {
         setSystemTime(new Date(10_000));
         const fake = makeFakeCache(
@@ -870,6 +932,16 @@ describe("HtmlRenderView", () => {
         if (!injected) throw new Error("expected injectedJavaScript");
 
         const posted: string[] = [];
+        const frames: FrameRequestCallback[] = [];
+        const flushFrames = async () => {
+            // Drain MutationObserver microtasks, then run any scheduled animation frame callbacks.
+            await Promise.resolve();
+            await Promise.resolve();
+            while (frames.length > 0) {
+                const next = frames.shift();
+                next?.(0);
+            }
+        };
         let docScrollHeight = 300;
         const origScrollHeight = Object.getOwnPropertyDescriptor(
             document.documentElement,
@@ -878,6 +950,8 @@ describe("HtmlRenderView", () => {
         const origInnerHeight = Object.getOwnPropertyDescriptor(window, "innerHeight");
         const origInnerWidth = Object.getOwnPropertyDescriptor(window, "innerWidth");
         const origRnWebView = (window as unknown as Record<string, unknown>).ReactNativeWebView;
+        const origRaf = window.requestAnimationFrame;
+        const origGlobalRaf = globalThis.requestAnimationFrame;
         const origMutationObserver = window.MutationObserver;
         const observers: MutationObserver[] = [];
 
@@ -888,8 +962,16 @@ describe("HtmlRenderView", () => {
                 get: () => docScrollHeight,
                 configurable: true,
             });
+            const stubRaf = (cb: FrameRequestCallback) => {
+                frames.push(cb);
+                return frames.length;
+            };
+            window.requestAnimationFrame = stubRaf;
+            globalThis.requestAnimationFrame = stubRaf;
             (window as unknown as Record<string, unknown>).ReactNativeWebView = {
-                postMessage: (data: string) => posted.push(data),
+                postMessage: (data: string) => {
+                    posted.push(data);
+                },
             };
             window.MutationObserver = class extends origMutationObserver {
                 constructor(callback: MutationCallback) {
@@ -902,84 +984,67 @@ describe("HtmlRenderView", () => {
             const overflowOnly = injected.split("(()=>{")[0] ?? injected;
             new Script(overflowOnly).runInThisContext();
 
-            expect(posted).toEqual([
-                JSON.stringify({ type: "taskflow-html-render-overflow", x: false, y: false }),
-            ]);
-
-            const flush = async () => {
-                // Let MutationObserver microtasks run before awaiting the scheduled animation frame.
-                await new Promise<void>((resolve) => setTimeout(resolve, 0));
-                await new Promise<void>((resolve) =>
-                    window.requestAnimationFrame(() =>
-                        window.requestAnimationFrame(() => resolve()),
-                    ),
-                );
-            };
+            const noOverflow = JSON.stringify({
+                type: "taskflow-html-render-overflow",
+                x: false,
+                y: false,
+            });
+            const yOverflow = JSON.stringify({
+                type: "taskflow-html-render-overflow",
+                x: false,
+                y: true,
+            });
+            expect(posted).toEqual([noOverflow]);
 
             // Simulate revealing an out-of-flow element that grows scrollHeight without resizing html/body.
             docScrollHeight = 640;
             const panel = document.createElement("div");
             panel.style.position = "absolute";
             document.body.appendChild(panel);
-
-            await flush();
-
-            expect(posted).toEqual([
-                JSON.stringify({ type: "taskflow-html-render-overflow", x: false, y: false }),
-                JSON.stringify({ type: "taskflow-html-render-overflow", x: false, y: true }),
-            ]);
+            await flushFrames();
+            expect(posted.at(-1)).toBe(yOverflow);
 
             // Reset back to fitting, then insert an image whose intrinsic size arrives only on non-bubbling `load`.
             docScrollHeight = 300;
             const img = document.createElement("img");
             document.body.appendChild(img);
-            await flush();
-            expect(posted.at(-1)).toBe(
-                JSON.stringify({ type: "taskflow-html-render-overflow", x: false, y: false }),
-            );
+            await flushFrames();
+            expect(posted.at(-1)).toBe(noOverflow);
 
             docScrollHeight = 720;
             img.dispatchEvent(new Event("load", { bubbles: false }));
-            await flush();
-            expect(posted.at(-1)).toBe(
-                JSON.stringify({ type: "taskflow-html-render-overflow", x: false, y: true }),
-            );
+            await flushFrames();
+            expect(posted.at(-1)).toBe(yOverflow);
 
             // Reset back to fitting, then toggle a checkbox whose CSS :checked reveals an out-of-flow panel.
             docScrollHeight = 300;
             const checkbox = document.createElement("input");
             checkbox.type = "checkbox";
             document.body.appendChild(checkbox);
-            await flush();
-            expect(posted.at(-1)).toBe(
-                JSON.stringify({ type: "taskflow-html-render-overflow", x: false, y: false }),
-            );
+            await flushFrames();
+            expect(posted.at(-1)).toBe(noOverflow);
 
             docScrollHeight = 680;
             checkbox.checked = true;
             checkbox.dispatchEvent(new Event("change", { bubbles: true }));
-            await flush();
-            expect(posted.at(-1)).toBe(
-                JSON.stringify({ type: "taskflow-html-render-overflow", x: false, y: true }),
-            );
+            await flushFrames();
+            expect(posted.at(-1)).toBe(yOverflow);
 
             // Reset back to fitting, then finish a CSS transition that reveals an out-of-flow panel.
             docScrollHeight = 300;
             panel.className = "expanded";
-            await flush();
-            expect(posted.at(-1)).toBe(
-                JSON.stringify({ type: "taskflow-html-render-overflow", x: false, y: false }),
-            );
+            await flushFrames();
+            expect(posted.at(-1)).toBe(noOverflow);
 
             docScrollHeight = 760;
             panel.dispatchEvent(new Event("transitionend", { bubbles: true }));
-            await flush();
-            expect(posted.at(-1)).toBe(
-                JSON.stringify({ type: "taskflow-html-render-overflow", x: false, y: true }),
-            );
+            await flushFrames();
+            expect(posted.at(-1)).toBe(yOverflow);
         } finally {
             for (const observer of observers) observer.disconnect();
             window.MutationObserver = origMutationObserver;
+            window.requestAnimationFrame = origRaf;
+            globalThis.requestAnimationFrame = origGlobalRaf;
             if (origScrollHeight) {
                 Object.defineProperty(document.documentElement, "scrollHeight", origScrollHeight);
             } else {

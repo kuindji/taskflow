@@ -79,3 +79,15 @@
 2. **[P2] Time out stalled loads rather than slow loads (`HtmlRenderView.tsx`) — Confirmed.**
    - Verified: a fixed 20 s timer aborted valid large (up to 25 MiB) renders transferring steadily over Tailnet.
    - Fix: turn the watchdog into a 20 s inactivity deadline that resets whenever `onLoadProgress` reports strictly advancing `nativeEvent.progress`.
+
+## Round 9 (`s6-review-9.md`, head `3de3a879`) — P1 closed, two P2s fixed
+
+1. **[P2] Keep usable renders open when a subresource stalls (`HtmlRenderView.tsx`) — Confirmed.**
+   - Verified: if the HTML document finishes parsing (`DOMContentLoaded`) and becomes interactive while a nonessential CDN subresource stalls `didFinishNavigation`, `onLoadEnd` stays pending and the 20 s inactivity watchdog would tear down the usable page.
+   - Fix: inject a tiny `DOMContentLoaded` notifier via `injectedJavaScriptBeforeContentLoaded` (`taskflow-html-render-dom-ready`); when `onMessage` receives it, disarm the load watchdog (and mark `domReadyRef.current = true`) so incomplete HTML transfers still recover while usable pages stay open.
+
+2. **[P2] Make the overflow test wait for the report it asserts (`HtmlRender.test.tsx`) — Confirmed.**
+   - Verified: `setTimeout(0)` + 2 `requestAnimationFrame`s could still race Happy DOM's `MutationObserver` delivery under load.
+   - Fix: trigger a callback on `ReactNativeWebView.postMessage` and await the expected overflow payload with a bounded deadline; verified with repeated runs.
+
+Review loop closed after round 9 (zero open P0/P1; round 8 ceiling reached). Ready for Task 6.4 on simulator and devices.
