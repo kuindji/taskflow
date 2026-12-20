@@ -39,6 +39,9 @@ import { registerMobileRoutes } from "./routes/mobile-routes";
 import { registerMediaRoutes } from "./routes/media-routes";
 import type { MobileAuthService } from "../services/mobile-auth";
 import type { MediaAccess } from "../services/media/media-access";
+import { registerMcpRoutes } from "./routes/mcp-routes";
+import { htmlRenderTool } from "../services/mcp/html-tools";
+import type { HtmlRenderService } from "../services/html-render/html-render-service";
 import type { AttachmentStore } from "../services/media/attachments";
 
 interface ApiRouteDeps {
@@ -84,6 +87,7 @@ interface ApiRouteDeps {
     mediaAccess?: MediaAccess;
     /** Receives `POST /api/media/upload/*`; without it uploads answer 404. */
     attachments?: AttachmentStore;
+    htmlRenderService?: HtmlRenderService;
 }
 
 function registerApiRoutes(deps: ApiRouteDeps): void {
@@ -103,6 +107,8 @@ function registerApiRoutes(deps: ApiRouteDeps): void {
     registerFileRoutes(deps);
     registerMobileRoutes(deps);
     registerMediaRoutes(deps);
+    if (deps.htmlRenderService)
+        registerMcpRoutes(deps.apiRouter, { tools: [htmlRenderTool(deps.htmlRenderService)] });
 }
 
 export { registerApiRoutes };

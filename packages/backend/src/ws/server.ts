@@ -372,7 +372,13 @@ export function createServer(
                 if (apiRouter) {
                     // Task deletion replies after worktree cleanup, and simulator
                     // boot/teardown routes can outlast Bun's 10 s idle timeout.
-                    if (req.method === "DELETE" && /^\/api\/tasks\/[^/]+$/.test(path))
+                    if (
+                        req.method === "POST" &&
+                        path === "/api/mcp" &&
+                        authCtx.principal === "sdk-agent"
+                    )
+                        server.timeout(req, 120);
+                    else if (req.method === "DELETE" && /^\/api\/tasks\/[^/]+$/.test(path))
                         server.timeout(req, TASK_DELETE_TIMEOUT_MS / 1000);
                     else if (req.method === "POST" && path === "/api/sim/tabs")
                         server.timeout(req, 120);

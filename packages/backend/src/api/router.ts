@@ -81,6 +81,9 @@ async function isSdkAgentRouteAllowed(
         return false;
     }
 
+    if (pathname === "/api/mcp")
+        return method === "POST" || method === "GET" || method === "DELETE";
+
     if (method === "GET" && pathname === "/api/cli-help") {
         return true;
     }
