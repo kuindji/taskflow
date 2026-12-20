@@ -31,6 +31,7 @@ interface CapturedWebView {
         onLoadEnd?: (event?: {
             nativeEvent?: { loading?: boolean; navigationType?: string };
         }) => void;
+        onLoadProgress?: (event: { nativeEvent: { progress: number } }) => void;
         onError?: (event: unknown) => void;
         onHttpError?: (event: unknown) => void;
         onContentProcessDidTerminate?: (event: unknown) => void;
@@ -548,19 +549,31 @@ describe("HtmlRenderView", () => {
             });
             expect(container.querySelector('[data-testid="spinner"]')).not.toBeNull();
 
-            // First stalled load times out -> one automatic recovery remounts the WebView.
+            // Meaningful load progress resets the inactivity watchdog so slow Tailnet transfers finish.
+            act(() => {
+                latestWebView().props.onLoadProgress?.({ nativeEvent: { progress: 0.4 } });
+            });
+            expect(scheduled).toHaveLength(2);
+            // The replaced first timer must now be a no-op.
             await act(async () => {
                 scheduled[0]?.();
+                await Promise.resolve();
+            });
+            expect(fake.mintFreshCalls()).toBe(0);
+
+            // First stalled load times out -> one automatic recovery remounts the WebView.
+            await act(async () => {
+                scheduled[1]?.();
                 await Promise.resolve();
             });
             expect(fake.mintFreshCalls()).toBe(1);
             expect(state.webViews).toHaveLength(1);
             expect(latestWebView().mountId).not.toBe(initialMountId);
-            expect(scheduled).toHaveLength(2);
+            expect(scheduled).toHaveLength(3);
 
             // Second consecutive stalled load -> shows Page unavailable.
             await act(async () => {
-                scheduled[1]?.();
+                scheduled[2]?.();
                 await Promise.resolve();
             });
             expect(state.webViews).toHaveLength(0);
@@ -569,6 +582,28 @@ describe("HtmlRenderView", () => {
             globalThis.setTimeout = origSetTimeout;
             globalThis.clearTimeout = origClearTimeout;
         }
+    });
+
+    test("iOS Fabric didFinishNavigation event (loading: false, navigationType: other) completes load", () => {
+        const fake = makeFakeCache(
+            { status: "ready", url: "https://machine.ts.net/api/media/tok1", expiresAt: 60_000 },
+            () =>
+                Promise.resolve({
+                    url: "https://machine.ts.net/api/media/tok1",
+                    expiresAt: 60_000,
+                }),
+        );
+        const { container } = mount(<HtmlRenderView render={RENDER} nested width={358} />, {
+            cache: fake.cache,
+        });
+        expect(container.querySelector('[data-testid="spinner"]')).not.toBeNull();
+
+        act(() => {
+            latestWebView().props.onLoadEnd?.({
+                nativeEvent: { loading: false, navigationType: "other" },
+            });
+        });
+        expect(container.querySelector('[data-testid="spinner"]')).toBeNull();
     });
 
     test("content-process termination after frozen expiresAt loads the fresh URL", async () => {

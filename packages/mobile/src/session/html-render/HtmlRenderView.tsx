@@ -123,6 +123,8 @@ function HtmlRenderViewBody(props: {
     const erroredKeyRef = useRef<string | null>(null);
     const tapCandidateRef = useRef<{ x: number; y: number } | null>(null);
     const lastTouchAtRef = useRef(0);
+    const loadTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+    const lastProgressRef = useRef(0);
     const recoverySeqRef = useRef(0);
     const mountedRef = useRef(true);
 
@@ -203,16 +205,34 @@ function HtmlRenderViewBody(props: {
         handleWebViewFailureRef.current = handleWebViewFailure;
     });
 
+    const clearLoadTimer = () => {
+        if (loadTimerRef.current !== null) {
+            clearTimeout(loadTimerRef.current);
+            loadTimerRef.current = null;
+        }
+    };
+
+    const armLoadTimer = () => {
+        clearLoadTimer();
+        loadTimerRef.current = setTimeout(() => {
+            loadTimerRef.current = null;
+            handleWebViewFailureRef.current();
+        }, LOAD_TIMEOUT_MS);
+    };
+
     // react-native-webview 14.0.1 does not forward WKNavigationDelegate's committed didFailNavigation;
-    // a per-attempt load deadline guarantees a mid-body drop still enters the retry flow.
+    // a per-attempt inactivity deadline (reset on advancing load progress) catches mid-body drops
+    // without cutting off large renders transferring steadily over Tailnet.
     const loadingWebView =
         source !== null && renderKey !== null && !failed && !recovering && !loaded;
     useEffect(() => {
-        if (!loadingWebView) return;
-        const timer = setTimeout(() => {
-            handleWebViewFailureRef.current();
-        }, LOAD_TIMEOUT_MS);
-        return () => clearTimeout(timer);
+        lastProgressRef.current = 0;
+        if (!loadingWebView) {
+            clearLoadTimer();
+            return;
+        }
+        armLoadTimer();
+        return clearLoadTimer;
     }, [loadingWebView, renderKey]);
 
     const scrollProps = webViewScrollProps(nested, overflow);
@@ -300,21 +320,22 @@ function HtmlRenderViewBody(props: {
                             const safeUrl = webLinkUrl(event.nativeEvent.targetUrl);
                             if (safeUrl) void Linking.openURL(safeUrl).catch(() => {});
                         }}
-                        onLoadEnd={(event) => {
-                            const nav = event?.nativeEvent;
-                            // iOS ReactNativeHistoryShim forwards head history.replaceState as
-                            // onLoadingFinish with navigationType "other" while still loading.
-                            if (
-                                nav &&
-                                (nav.loading ||
-                                    ("navigationType" in nav &&
-                                        (nav.navigationType === "other" ||
-                                            nav.navigationType === "backforward")))
-                            ) {
-                                return;
+                        onLoadProgress={(event) => {
+                            const progress = event.nativeEvent.progress;
+                            if (loadingWebView && progress > lastProgressRef.current) {
+                                lastProgressRef.current = progress;
+                                armLoadTimer();
                             }
+                        }}
+                        onLoadEnd={(event) => {
+                            // iOS ReactNativeHistoryShim fires onLoadingFinish for head
+                            // history.replaceState while WKWebView is still loading (loading: true).
+                            // Real Fabric didFinishNavigation emits loading: false (and maps absent
+                            // navigationType to "other").
+                            if (event?.nativeEvent?.loading) return;
                             if (recoveringRef.current || erroredKeyRef.current === renderKey)
                                 return;
+                            clearLoadTimer();
                             autoRetriedRef.current = false;
                             setLoaded(true);
                             shownThemeKeyRef.current = pageThemeKey;

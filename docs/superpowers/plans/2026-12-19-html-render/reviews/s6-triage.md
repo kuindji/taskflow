@@ -68,4 +68,14 @@
 
 2. **[P2] Send only the tapped image across the native bridge (`assets/open-image.js`, `assets/native-open-image.js`, `assets.generated.ts`) — Confirmed.**
    - Verified: `native-open-image.js` forwarded `open-image.js`'s full `params.images` array (every `<img>` on the page plus a second copy of the clicked image), even though `readHtmlRenderImageRequest` reads only `src` and `name`.
-   - Fix: add `{ includeGallery: false }` option to `listenForImages` in `assets/open-image.js`, use it in `assets/native-open-image.js` (also guarding `window.ReactNativeWebView`), and regenerate `assets.generated.ts` via `bun run html-render:generate`.
+   - Fix: add `listenForTappedImage` in `assets/open-image.js`, use it in `assets/native-open-image.js` (also guarding `window.ReactNativeWebView`), and regenerate `assets.generated.ts` via `bun run html-render:generate`.
+
+## Round 8 (`s6-review-8.md`, head `9590d3e1`)
+
+1. **[P1] Recognize successful WebView loads on iOS (`HtmlRenderView.tsx`) — Confirmed.**
+   - Verified in `packages/mobile/node_modules/react-native-webview/apple/RNCWebView.mm:162-177`: Fabric maps a missing `navigationType` on real `didFinishNavigation` (`_onLoadingFinish`) to `"other"`, so checking `navigationType === "other"` ignored every real iOS Fabric load. Real `didFinishNavigation` has `loading: false`, whereas `ReactNativeHistoryShim` during `<head>` `history.replaceState` has `loading: true`.
+   - Fix: gate `onLoadEnd` on `event?.nativeEvent?.loading === true` only (never rejecting `navigationType: "other"` when `loading: false`), and add a Fabric-shape test `{ nativeEvent: { loading: false, navigationType: "other" } }`.
+
+2. **[P2] Time out stalled loads rather than slow loads (`HtmlRenderView.tsx`) — Confirmed.**
+   - Verified: a fixed 20 s timer aborted valid large (up to 25 MiB) renders transferring steadily over Tailnet.
+   - Fix: turn the watchdog into a 20 s inactivity deadline that resets whenever `onLoadProgress` reports strictly advancing `nativeEvent.progress`.
