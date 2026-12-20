@@ -28,7 +28,9 @@ interface CapturedWebView {
         bounces?: boolean;
         allowsInlineMediaPlayback?: boolean;
         injectedJavaScript?: string;
-        onLoadEnd?: () => void;
+        onLoadEnd?: (event?: {
+            nativeEvent?: { loading?: boolean; navigationType?: string };
+        }) => void;
         onError?: (event: unknown) => void;
         onHttpError?: (event: unknown) => void;
         onContentProcessDidTerminate?: (event: unknown) => void;
@@ -537,6 +539,15 @@ describe("HtmlRenderView", () => {
             const initialMountId = latestWebView().mountId;
             expect(scheduled).toHaveLength(1);
 
+            // Bootstrap's head history.replaceState triggers iOS's history shim onLoadEnd
+            // (navigationType: "other", loading: true): must NOT clear the watchdog or mark loaded.
+            act(() => {
+                latestWebView().props.onLoadEnd?.({
+                    nativeEvent: { loading: true, navigationType: "other" },
+                });
+            });
+            expect(container.querySelector('[data-testid="spinner"]')).not.toBeNull();
+
             // First stalled load times out -> one automatic recovery remounts the WebView.
             await act(async () => {
                 scheduled[0]?.();
@@ -861,7 +872,8 @@ describe("HtmlRenderView", () => {
             ]);
 
             const flush = async () => {
-                await Promise.resolve();
+                // Let MutationObserver microtasks run before awaiting the scheduled animation frame.
+                await new Promise<void>((resolve) => setTimeout(resolve, 0));
                 await new Promise<void>((resolve) =>
                     window.requestAnimationFrame(() =>
                         window.requestAnimationFrame(() => resolve()),
@@ -941,6 +953,95 @@ describe("HtmlRenderView", () => {
             }
             if (origInnerHeight) Object.defineProperty(window, "innerHeight", origInnerHeight);
             if (origInnerWidth) Object.defineProperty(window, "innerWidth", origInnerWidth);
+            if (origRnWebView === undefined) {
+                delete (window as unknown as Record<string, unknown>).ReactNativeWebView;
+            } else {
+                (window as unknown as Record<string, unknown>).ReactNativeWebView = origRnWebView;
+            }
+        }
+    });
+
+    test("native open-image script posts only the tapped image src and name without gallery copies", () => {
+        const fake = makeFakeCache(
+            { status: "ready", url: "https://machine.ts.net/api/media/tok1", expiresAt: 60_000 },
+            () =>
+                Promise.resolve({
+                    url: "https://machine.ts.net/api/media/tok1",
+                    expiresAt: 60_000,
+                }),
+        );
+        mount(<HtmlRenderView render={RENDER} nested={false} width={358} />, {
+            cache: fake.cache,
+        });
+
+        const injected = latestWebView().props.injectedJavaScript;
+        if (!injected) throw new Error("expected injectedJavaScript");
+
+        const posted: string[] = [];
+        const listeners: {
+            type: string;
+            fn: EventListenerOrEventListenerObject;
+            capture: boolean;
+        }[] = [];
+        const origAdd = window.addEventListener.bind(window);
+        const origRemove = window.removeEventListener.bind(window);
+        const origRnWebView = (window as unknown as Record<string, unknown>).ReactNativeWebView;
+
+        try {
+            window.addEventListener = ((
+                type: string,
+                fn: EventListenerOrEventListenerObject,
+                opts?: boolean | AddEventListenerOptions,
+            ) => {
+                const capture = typeof opts === "boolean" ? opts : Boolean(opts?.capture);
+                listeners.push({ type, fn, capture });
+                origAdd(type, fn, opts);
+            }) as typeof window.addEventListener;
+            (window as unknown as Record<string, unknown>).ReactNativeWebView = {
+                postMessage: (data: string) => posted.push(data),
+            };
+
+            const tapped = document.createElement("img");
+            tapped.src = "data:image/png;base64,TAPPED";
+            tapped.alt = "tapped.png";
+            const other = document.createElement("img");
+            other.src = "data:image/png;base64,OTHER_HUGE_PAYLOAD";
+            other.alt = "other.png";
+            document.body.appendChild(tapped);
+            document.body.appendChild(other);
+
+            new Script(injected).runInThisContext();
+
+            // Dispatch a trusted click event through capture + bubble listeners as the browser does.
+            const clickEvent = new MouseEvent("click", {
+                bubbles: true,
+                cancelable: true,
+                button: 0,
+            });
+            Object.defineProperty(clickEvent, "isTrusted", { value: true });
+            Object.defineProperty(clickEvent, "composedPath", { value: () => [tapped] });
+            tapped.getAnimations = () => [];
+            for (const entry of [...listeners]) {
+                if (entry.type === "click" && entry.capture && typeof entry.fn === "function") {
+                    entry.fn(clickEvent);
+                }
+            }
+            for (const entry of [...listeners]) {
+                if (entry.type === "click" && !entry.capture && typeof entry.fn === "function") {
+                    entry.fn(clickEvent);
+                }
+            }
+
+            expect(posted).toHaveLength(1);
+            expect(posted[0]).not.toContain("OTHER_HUGE_PAYLOAD");
+            expect(JSON.parse(posted[0] ?? "{}")).toEqual({
+                jsonrpc: "2.0",
+                method: OPEN_IMAGE_METHOD,
+                params: { src: "data:image/png;base64,TAPPED", name: "tapped.png" },
+            });
+        } finally {
+            window.addEventListener = origAdd;
+            for (const entry of listeners) origRemove(entry.type, entry.fn, entry.capture);
             if (origRnWebView === undefined) {
                 delete (window as unknown as Record<string, unknown>).ReactNativeWebView;
             } else {

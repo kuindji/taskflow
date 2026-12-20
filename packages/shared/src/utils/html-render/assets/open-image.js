@@ -32,7 +32,7 @@ function describe(image) {
     return { src: image.currentSrc || image.src, name: image.alt || image.title || "" };
 }
 
-export function listenForImages(post) {
+function listenForImageClick(onClick) {
     window.addEventListener(
         "click",
         (event) => {
@@ -68,25 +68,40 @@ export function listenForImages(post) {
                     )
                         return;
                 }
-
-                const images = [];
-                let index = -1;
-                for (const item of document.images) {
-                    if (item.closest("a[href],button")) continue;
-                    const entry = describe(item);
-                    if (!entry.src) continue;
-                    if (item === image) index = images.length;
-                    images.push(entry);
-                }
-                post({
-                    jsonrpc: "2.0",
-                    method: OPEN_IMAGE_METHOD,
-                    params: { ...clicked, images, index },
-                });
+                onClick(clicked, image);
             };
             window.addEventListener("click", open);
             setTimeout(() => window.removeEventListener("click", open));
         },
         true,
     );
+}
+
+export function listenForTappedImage(post) {
+    listenForImageClick((clicked) => {
+        post({
+            jsonrpc: "2.0",
+            method: OPEN_IMAGE_METHOD,
+            params: clicked,
+        });
+    });
+}
+
+export function listenForImages(post) {
+    listenForImageClick((clicked, image) => {
+        const images = [];
+        let index = -1;
+        for (const item of document.images) {
+            if (item.closest("a[href],button")) continue;
+            const entry = describe(item);
+            if (!entry.src) continue;
+            if (item === image) index = images.length;
+            images.push(entry);
+        }
+        post({
+            jsonrpc: "2.0",
+            method: OPEN_IMAGE_METHOD,
+            params: { ...clicked, images, index },
+        });
+    });
 }

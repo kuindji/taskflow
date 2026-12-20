@@ -300,7 +300,19 @@ function HtmlRenderViewBody(props: {
                             const safeUrl = webLinkUrl(event.nativeEvent.targetUrl);
                             if (safeUrl) void Linking.openURL(safeUrl).catch(() => {});
                         }}
-                        onLoadEnd={() => {
+                        onLoadEnd={(event) => {
+                            const nav = event?.nativeEvent;
+                            // iOS ReactNativeHistoryShim forwards head history.replaceState as
+                            // onLoadingFinish with navigationType "other" while still loading.
+                            if (
+                                nav &&
+                                (nav.loading ||
+                                    ("navigationType" in nav &&
+                                        (nav.navigationType === "other" ||
+                                            nav.navigationType === "backforward")))
+                            ) {
+                                return;
+                            }
                             if (recoveringRef.current || erroredKeyRef.current === renderKey)
                                 return;
                             autoRetriedRef.current = false;

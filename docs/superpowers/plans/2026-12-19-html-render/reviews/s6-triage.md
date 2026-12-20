@@ -59,3 +59,13 @@
 2. **[P2] Recheck inline overflow after CSS transitions (`HtmlRenderView.tsx`) — Confirmed.**
    - Verified: a CSS transition/animation that expands an out-of-flow panel past the viewport finishes after the initial class/style mutation without firing `ResizeObserver` on `html`/`body`.
    - Fix: add capturing `transitionend` and `animationend` listeners on `document` in `OVERFLOW_SCRIPT` routed through `schedule`.
+
+## Round 7 (`s6-review-7.md`, head `1f61f930`)
+
+1. **[P2] Keep the load watchdog armed through history updates (`HtmlRenderView.tsx`) — Confirmed.**
+   - Verified in `packages/mobile/node_modules/react-native-webview/apple/RNCWebViewImpl.m:792-797, 1862-1877`: `ReactNativeHistoryShim` intercepts `history.replaceState` (called by `bootstrap.js` in `<head>`) and invokes `_onLoadingFinish` with `navigationType: "other"` (and `loading: true` while still loading), whereas real `didFinishNavigation` invokes `_onLoadingFinish` with `loading: false` and no `navigationType`.
+   - Fix: ignore `onLoadEnd` events where `nativeEvent.loading === true` or `nativeEvent.navigationType` is `"other"` or `"backforward"` so the watchdog stays armed until real navigation completion.
+
+2. **[P2] Send only the tapped image across the native bridge (`assets/open-image.js`, `assets/native-open-image.js`, `assets.generated.ts`) — Confirmed.**
+   - Verified: `native-open-image.js` forwarded `open-image.js`'s full `params.images` array (every `<img>` on the page plus a second copy of the clicked image), even though `readHtmlRenderImageRequest` reads only `src` and `name`.
+   - Fix: add `{ includeGallery: false }` option to `listenForImages` in `assets/open-image.js`, use it in `assets/native-open-image.js` (also guarding `window.ReactNativeWebView`), and regenerate `assets.generated.ts` via `bun run html-render:generate`.
