@@ -28,6 +28,7 @@ type ReadyMediaUrlState = Extract<MediaUrlState, { status: "ready" }>;
 
 interface MintedMediaUrl {
     url: string;
+    expiresAt: number;
     revision?: string;
     width?: number;
     height?: number;
@@ -107,6 +108,7 @@ function refreshTime(issued: number, expiresAt: number): number {
 function mintedFrom(state: ReadyMediaUrlState): MintedMediaUrl {
     return {
         url: state.url,
+        expiresAt: state.expiresAt,
         ...(state.revision !== undefined ? { revision: state.revision } : {}),
         ...(state.width !== undefined ? { width: state.width } : {}),
         ...(state.height !== undefined ? { height: state.height } : {}),

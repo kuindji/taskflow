@@ -90,3 +90,5 @@ export {
 export { acquireMediaUrlCache } from "./media/shared-media-cache";
 
 export { useMediaItemUrl } from "./media/media-item-url";
+
+export { recoverHtmlRenderUrl, type FrozenHtmlRenderUrl } from "./html-render/recover-url";

@@ -53,7 +53,7 @@ function fakeUrlCache() {
                 await Promise.resolve();
                 const url = `https://host/media/${resource.kind}?rev=${revision}`;
                 state = { status: "ready", url, revision, expiresAt: Infinity };
-                return { url, revision };
+                return { url, revision, expiresAt: Infinity };
             },
         },
     };

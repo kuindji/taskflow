@@ -60,8 +60,9 @@ function harness(options?: { mounted?: string[]; mint?: Promise<{ url: string }>
         whenReady: () => Promise.reject(new Error("unused")),
         mintFresh: async (_sessionId: string, resource: unknown) => {
             mints.push(JSON.stringify(resource));
-            if (options?.mint) return options.mint;
-            return { url: "https://backend/media/clip.mp4?token=fresh" };
+            if (options?.mint)
+                return options.mint.then((value) => ({ ...value, expiresAt: Infinity }));
+            return { url: "https://backend/media/clip.mp4?token=fresh", expiresAt: Infinity };
         },
     } satisfies Pick<MediaUrlCache, "get" | "whenReady" | "mintFresh">;
     const original = (key: string): Original => {
@@ -437,7 +438,7 @@ describe("MediaViewerSession", () => {
             get: () => ({ status: "loading", url: null }) as const,
             whenReady: async (_sessionId: string, resource: unknown) => {
                 asked.push(JSON.stringify(resource));
-                return { url: "https://backend/m?t=1", revision: "r1" };
+                return { url: "https://backend/m?t=1", revision: "r1", expiresAt: Infinity };
             },
             mintFresh: () => Promise.reject(new Error("unused")),
         } satisfies Pick<MediaUrlCache, "get" | "whenReady" | "mintFresh">;

@@ -187,11 +187,11 @@ The page-side fragment keys change from t3code's `t3-theme` / `t3-contain-scroll
 
 ### Task 1.3: URL recovery
 
-- [ ] **Step 1: Write the failing tests:** `media-url-cache.test.ts`: `mintFresh` and `whenReady` results carry the ready state's `expiresAt`. `recover-url.test.ts` (a fake cache): `current` null → `attempt 0` with the minted URL; a new URL → replaced, `attempt` unchanged; the same URL → kept, `attempt + 1`, new `expiresAt`; a rejection → rejects.
-- [ ] **Step 2: Run** → fails.
-- [ ] **Step 3: Implement** `expiresAt`, `recover-url.ts` and the core export; update the listed tests and fakes.
-- [ ] **Step 4: Run** the session-ui file and both mobile files, one per `bun test` run → pass; `bun run typecheck` → passes.
-- [ ] **Step 5: Commit** `feat(session-ui): media URL expiry on minted URLs and html render URL recovery`.
+- [x] **Step 1: Write the failing tests:** `media-url-cache.test.ts`: `mintFresh` and `whenReady` results carry the ready state's `expiresAt`. `recover-url.test.ts` (a fake cache): `current` null → `attempt 0` with the minted URL; a new URL → replaced, `attempt` unchanged; the same URL → kept, `attempt + 1`, new `expiresAt`; a rejection → rejects.
+- [x] **Step 2: Run** → fails.
+- [x] **Step 3: Implement** `expiresAt`, `recover-url.ts` and the core export; update the listed tests and fakes.
+- [x] **Step 4: Run** the session-ui file and both mobile files, one per `bun test` run → pass; `bun run typecheck` → passes.
+- [x] **Step 5: Commit** `feat(session-ui): media URL expiry on minted URLs and html render URL recovery`.
 
 ## Done when
 

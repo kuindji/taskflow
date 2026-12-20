@@ -456,7 +456,11 @@ describe("createMediaUrlCache", () => {
         expect(t.calls[1]?.payload).toEqual({ sessionId: SESSION, resource: r, download: true });
         await t.answer(60 * MINUTE, { revision: "rev" });
         await t.answer();
-        expect(await first).toEqual({ url: `${ORIGIN}/api/media/tok2/a.png`, revision: "rev" });
+        expect(await first).toEqual({
+            url: `${ORIGIN}/api/media/tok2/a.png`,
+            revision: "rev",
+            expiresAt: 4_600_000,
+        });
         expect((await second).url).toBe(`${ORIGIN}/api/media/tok3/a.png`);
         // Never cached.
         expect(t.cache.get(SESSION, r)).toMatchObject({ url: `${ORIGIN}/api/media/tok1/a.png` });
@@ -471,11 +475,16 @@ describe("createMediaUrlCache", () => {
         await t.flush();
         expect(t.calls).toHaveLength(1);
         await t.answer(60 * MINUTE, { revision: "rev" });
-        expect(await pending).toEqual({ url: `${ORIGIN}/api/media/tok1/a.png`, revision: "rev" });
+        expect(await pending).toEqual({
+            url: `${ORIGIN}/api/media/tok1/a.png`,
+            revision: "rev",
+            expiresAt: 4_600_000,
+        });
 
         expect(await t.cache.whenReady(SESSION, r)).toEqual({
             url: `${ORIGIN}/api/media/tok1/a.png`,
             revision: "rev",
+            expiresAt: 4_600_000,
         });
         await t.flush();
         expect(t.calls).toHaveLength(0);
