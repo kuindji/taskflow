@@ -31,3 +31,20 @@ scoped lint with worktree ignore removed, format, and diff whitespace check.
 - Both regression tests failed before the fix and pass after it. All 14 shared tests
   pass; repository typecheck, scoped lint, formatter, generator --check and whitespace
   checks pass. Fresh round 3 review required before starting Section 2.
+
+## Round 3 — colour normalization (`1c660ea4`)
+
+- Dangling-alpha finding confirmed: added regression on a black background with
+  foreground `rgb(0 0 0 /)` (and trailing whitespace). It failed with black instead
+  of default foreground. Fix rejects a slash without an alpha component before
+  Color.js parsing, allowing the approved fallback to run.
+- Missing-alpha finding confirmed: Color.js represents `none` as null. Our finite
+  alpha check rejected it; the regression failed with default card instead of white.
+  CSS Color 4 section 4.4 says missing components behave as zero for rendering and
+  conversion. Fix sets null alpha to zero before validation and conversion.
+- Verified against https://www.w3.org/TR/css-color-4/#rgb-functions and
+  https://www.w3.org/TR/css-color-4/#missing. Fixtures cover RGB/HSL/OKLCH none alpha
+  plus a translucent background resolving to the default opaque background.
+- Both new regression tests failed before the fix and pass afterward. All 16 shared
+  tests, repository typecheck, scoped lint, formatting, generator --check and diff
+  whitespace checks pass. Fresh round 4 review pending.

@@ -25,7 +25,11 @@ const defaultVariables: Readonly<Record<string, string>> = {
 };
 
 function parsedColor(value: string): Color {
+    // Color.js accepts a dangling slash as opaque, but CSS requires an alpha value.
+    if (/\/\s*\)/.test(value)) throw new Error("Missing HTML render alpha value");
     const color = new Color(value);
+    // CSS missing components render as zero, including alpha (CSS Color 4, section 4.4).
+    if (color.alpha === null) color.alpha = 0;
     const valid = (candidate: Color) =>
         Number.isFinite(candidate.alpha) &&
         candidate.coords.every((channel) => channel === null || Number.isFinite(channel));

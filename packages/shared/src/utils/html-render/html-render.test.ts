@@ -394,3 +394,31 @@ test("bootstrap skips head and html text inside quoted attributes", () => {
         expect(output).toContain("</head><body>");
     }
 });
+
+test("a dangling alpha separator uses the default token", () => {
+    for (const foreground of ["rgb(0 0 0 /)", "rgb(0 0 0 /   )"]) {
+        const theme = htmlRenderThemeFromCssVariables(
+            { ...vars, "--foreground": foreground },
+            "dark",
+        );
+        expect(theme.variables["--foreground"]).toBe(defaults["--foreground"]);
+    }
+});
+
+test("missing CSS alpha composites as zero", () => {
+    for (const value of [
+        "rgb(255 0 0 / none)",
+        "hsl(0 100% 50% / none)",
+        "oklch(0.6 0.2 30 / none)",
+    ]) {
+        const theme = htmlRenderThemeFromCssVariables(
+            { ...vars, "--background": "#ffffff", "--card": value },
+            "light",
+        );
+        expect(theme.variables["--card"]).toBe("#ffffff");
+    }
+    expect(
+        htmlRenderThemeFromCssVariables({ "--background": "rgb(255 0 0 / none)" }, "dark")
+            .variables["--background"],
+    ).toBe(defaults["--background"]);
+});
