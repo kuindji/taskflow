@@ -24,6 +24,14 @@ describe("html render references", () => {
             Array.from({ length: 25 }, () => [320, 300]),
             [[0, 300]],
             [[320, NaN]],
+            [
+                [320, 300],
+                [0, 500],
+            ],
+            [
+                [320, 300],
+                [640, NaN],
+            ],
         ])
             expect(readHtmlRenderReference({ ...render, heights })?.heights).toBeUndefined();
         expect(
