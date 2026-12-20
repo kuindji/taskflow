@@ -23,10 +23,14 @@ const captured: {
 
 await mock.module("react-native", () => ({
     ActivityIndicator: () => createElement("div", { "data-testid": "spinner" }),
+    Linking: { openURL: () => Promise.resolve() },
+    Modal: () => null,
+    Platform: { OS: "ios" },
     Pressable: (props: { children?: ReactNode; onPress?: () => void }) =>
         createElement("button", { onClick: props.onPress }, props.children),
     StyleSheet: {
         create: <T extends Record<string, unknown>>(styles: T): T => styles,
+        absoluteFillObject: { position: "absolute", top: 0, right: 0, bottom: 0, left: 0 },
         hairlineWidth: 1,
     },
     Text: (props: { children?: ReactNode }) => createElement("span", null, props.children),
@@ -45,6 +49,18 @@ await mock.module("@legendapp/list/react-native", () => ({
         captured.listProps = props;
         return createElement("div", { "data-testid": "legend-list" });
     },
+}));
+
+await mock.module("react-native-safe-area-context", () => ({
+    useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }),
+}));
+await mock.module("react-native-svg", () => ({
+    default: () => null,
+    Path: () => null,
+}));
+await mock.module("react-native-webview", () => ({
+    default: () => null,
+    WebView: () => null,
 }));
 
 await mock.module("./ApprovalCard", () => ({ ApprovalCard: () => null }));

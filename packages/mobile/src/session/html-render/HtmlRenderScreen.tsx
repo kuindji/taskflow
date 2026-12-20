@@ -1,0 +1,65 @@
+// Ported from t3code (MIT): apps/mobile/src/features/files/AttachmentDocumentBody.tsx at 6e8a3394 (full-screen HTML render modal).
+import type { SdkHtmlRender } from "@taskflow/shared";
+import { useMemo, useState, type ReactElement } from "react";
+import { Modal, StyleSheet, useWindowDimensions, View } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+
+import { useConnection } from "../../connection/useConnection";
+import { mobileHtmlRenderTheme } from "../../lib/html-render-theme";
+import { TextButton } from "../../ui/Button";
+import { NavBar } from "../../ui/NavBar";
+import { HtmlRenderView } from "./HtmlRenderView";
+
+const FULL_SCREEN_GUTTER = 16;
+
+/** Full-screen live HTML render in a native modal with a close button. */
+export function HtmlRenderScreen(props: {
+    render: SdkHtmlRender;
+    onClose: () => void;
+}): ReactElement {
+    const insets = useSafeAreaInsets();
+    const { width: windowWidth } = useWindowDimensions();
+    const [layoutWidth, setLayoutWidth] = useState<number | null>(null);
+    const { themeCss } = useConnection();
+    const pageBackground = useMemo(
+        () => mobileHtmlRenderTheme(themeCss).variables["--background"],
+        [themeCss],
+    );
+    const contentWidth = Math.max(0, (layoutWidth ?? windowWidth) - FULL_SCREEN_GUTTER * 2);
+
+    return (
+        <Modal
+            visible
+            presentationStyle="fullScreen"
+            animationType="slide"
+            onRequestClose={props.onClose}>
+            <View
+                style={[
+                    styles.root,
+                    {
+                        backgroundColor: pageBackground,
+                        paddingTop: insets.top,
+                        paddingBottom: insets.bottom,
+                    },
+                ]}>
+                <NavBar
+                    title={props.render.title}
+                    right={<TextButton label="Close" onPress={props.onClose} />}
+                />
+                <View
+                    style={styles.body}
+                    onLayout={(event) => {
+                        const next = event.nativeEvent.layout.width;
+                        if (next > 0 && next !== layoutWidth) setLayoutWidth(next);
+                    }}>
+                    <HtmlRenderView render={props.render} nested={false} width={contentWidth} />
+                </View>
+            </View>
+        </Modal>
+    );
+}
+
+const styles = StyleSheet.create({
+    root: { flex: 1 },
+    body: { flex: 1 },
+});

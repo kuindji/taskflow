@@ -23,6 +23,7 @@ import { TextButton } from "../ui/Button";
 import { TYPE } from "../ui/type";
 import { ApprovalCard } from "./ApprovalCard";
 import { AssistantText } from "./AssistantText";
+import { HtmlRenderRow, htmlRenderRowHeight } from "./html-render/HtmlRenderRow";
 import { PlanCard } from "./PlanCard";
 import { QuestionCard } from "./QuestionCard";
 import { UserTurn } from "./UserTurn";
@@ -31,9 +32,12 @@ import { WorkGroup } from "./WorkGroup";
 
 const AT_END_SLACK_PX = 120;
 const HTML_RENDER_ROW_HORIZONTAL_PADDING = 16;
-const HTML_RENDER_ROW_CHROME_HEIGHT = 32 + 8;
 
-function renderRow(row: FeedRow, theme: ReturnType<typeof useTheme>): ReactElement {
+function renderRow(
+    row: FeedRow,
+    theme: ReturnType<typeof useTheme>,
+    contentWidth: number,
+): ReactElement {
     switch (row.kind) {
         case "user":
             return <UserTurn row={row} />;
@@ -42,7 +46,7 @@ function renderRow(row: FeedRow, theme: ReturnType<typeof useTheme>): ReactEleme
         case "work":
             return <WorkGroup row={row} />;
         case "html-render":
-            return <View />;
+            return <HtmlRenderRow row={row} width={contentWidth} />;
         case "plan":
             return <PlanCard itemId={row.itemId} approval={row.approval} />;
         case "approval":
@@ -160,11 +164,10 @@ export function ChatFeed(props: {
                 getItemType={(row) => row.kind}
                 getFixedItemSize={(row) =>
                     row.kind === "html-render"
-                        ? htmlRenderFrameHeight(row.render, contentWidth) +
-                          HTML_RENDER_ROW_CHROME_HEIGHT
+                        ? htmlRenderRowHeight(htmlRenderFrameHeight(row.render, contentWidth))
                         : undefined
                 }
-                renderItem={({ item }) => renderRow(item, theme)}
+                renderItem={({ item }) => renderRow(item, theme, contentWidth)}
                 estimatedItemSize={90}
                 initialScrollAtEnd
                 maintainScrollAtEnd

@@ -1,0 +1,312 @@
+// Ported from t3code (MIT): apps/mobile/src/features/threads/HtmlRenderWebView.tsx and apps/mobile/src/lib/webViewDecelerationRate.ts at 6e8a3394 (HtmlRenderView).
+import {
+    HTML_RENDER_NATIVE_OPEN_IMAGE_SCRIPT,
+    htmlRenderFrameHeight,
+    htmlRenderThemeFragment,
+    htmlRenderThemeMessage,
+    readHtmlRenderImageRequest,
+    type HtmlRenderTheme,
+    type SdkHtmlRender,
+    type SdkMediaResource,
+} from "@taskflow/shared";
+import {
+    mediaItemFromDestination,
+    recoverHtmlRenderUrl,
+    useMediaUrl,
+    useSessionMedia,
+    type FrozenHtmlRenderUrl,
+} from "@taskflow/session-ui/core";
+import { useEffect, useMemo, useRef, useState, type ReactElement } from "react";
+import {
+    ActivityIndicator,
+    Linking,
+    Platform,
+    Pressable,
+    StyleSheet,
+    Text,
+    View,
+} from "react-native";
+import { WebView, type WebViewMessageEvent } from "react-native-webview";
+
+import { useConnection } from "../../connection/useConnection";
+import { mobileHtmlRenderTheme } from "../../lib/html-render-theme";
+import { webLinkUrl } from "../../lib/web-link";
+import { useTheme } from "../../theme/useTheme";
+import { TYPE } from "../../ui/type";
+import { webViewScrollProps, type PageOverflow } from "./web-view-scroll";
+
+const FULL_SCREEN_GUTTER = 16;
+const OVERFLOW_MESSAGE_TYPE = "taskflow-html-render-overflow";
+const NO_OVERFLOW: PageOverflow = { x: false, y: false };
+
+// react-native-webview on Fabric leaves an unset rate at 0, which UIKit clamps to "fast"; Android crashes on the string.
+const webViewDecelerationRate = Platform.OS === "ios" ? "normal" : undefined;
+
+const OVERFLOW_SCRIPT = `(function(){var last;function report(){var d=document.documentElement,b=document.body;var x=Math.max(d.scrollWidth,b?b.scrollWidth:0)>window.innerWidth+1,y=Math.max(d.scrollHeight,b?b.scrollHeight:0)>window.innerHeight+1,o=x+","+y;if(o===last)return;last=o;window.ReactNativeWebView.postMessage(JSON.stringify({type:${JSON.stringify(OVERFLOW_MESSAGE_TYPE)},x:x,y:y}));}report();if(window.ResizeObserver){var r=new ResizeObserver(report);r.observe(document.documentElement);if(document.body)r.observe(document.body);}window.addEventListener("resize",report);})();true;`;
+
+function postTheme(view: WebView<object> | null, theme: HtmlRenderTheme): void {
+    view?.injectJavaScript(
+        `window.postMessage(${JSON.stringify(htmlRenderThemeMessage(theme))}, '*'); true;`,
+    );
+}
+
+function parseMessage(data: string): unknown {
+    try {
+        return JSON.parse(data);
+    } catch {
+        return null;
+    }
+}
+
+function readOverflowMessage(message: unknown): PageOverflow | null {
+    if (typeof message !== "object" || message === null) return null;
+    const record = message as Record<string, unknown>;
+    if (
+        record.type === OVERFLOW_MESSAGE_TYPE &&
+        typeof record.x === "boolean" &&
+        typeof record.y === "boolean"
+    ) {
+        return { x: record.x, y: record.y };
+    }
+    return null;
+}
+
+function withoutFragment(url: string): string {
+    return url.split("#", 1)[0] ?? url;
+}
+
+function HtmlRenderViewBody(props: {
+    render: SdkHtmlRender;
+    nested: boolean;
+    width: number;
+}): ReactElement {
+    const { render, nested, width } = props;
+    const { renderId, title } = render;
+    const uiTheme = useTheme();
+    const { themeCss } = useConnection();
+    const media = useSessionMedia();
+
+    const pageTheme = useMemo(() => mobileHtmlRenderTheme(themeCss), [themeCss]);
+    const pageThemeKey = useMemo(() => JSON.stringify(pageTheme), [pageTheme]);
+    const [initialTheme] = useState(() => pageTheme);
+    const initialThemeKey = useMemo(() => JSON.stringify(initialTheme), [initialTheme]);
+
+    const resource = useMemo<SdkMediaResource>(
+        () => ({ kind: "html-render", renderId }),
+        [renderId],
+    );
+    const urlState = useMediaUrl(resource);
+
+    // Freeze the first ready URL so background re-mints never reload the mounted page.
+    const [frozen, setFrozen] = useState<FrozenHtmlRenderUrl | null>(null);
+    if (frozen === null && urlState?.status === "ready") {
+        setFrozen({ url: urlState.url, expiresAt: urlState.expiresAt, attempt: 0 });
+    }
+
+    const [loaded, setLoaded] = useState(false);
+    const [overflow, setOverflow] = useState<PageOverflow>(NO_OVERFLOW);
+    const [failed, setFailed] = useState(false);
+    const [recovering, setRecovering] = useState(false);
+
+    const webViewRef = useRef<WebView<object> | null>(null);
+    const shownThemeKeyRef = useRef<string | null>(null);
+    const autoRetriedRef = useRef(false);
+    const recoveringRef = useRef(false);
+    const erroredKeyRef = useRef<string | null>(null);
+    const recoverySeqRef = useRef(0);
+    const mountedRef = useRef(true);
+
+    useEffect(() => {
+        mountedRef.current = true;
+        return () => {
+            mountedRef.current = false;
+        };
+    }, []);
+
+    useEffect(() => {
+        if (shownThemeKeyRef.current === null || shownThemeKeyRef.current === pageThemeKey) return;
+        shownThemeKeyRef.current = pageThemeKey;
+        postTheme(webViewRef.current, pageTheme);
+    }, [pageTheme, pageThemeKey]);
+
+    const renderKey = frozen ? `${frozen.url}:${frozen.attempt}` : null;
+    const frozenUrl = frozen?.url ?? null;
+    const source = useMemo(
+        () =>
+            frozenUrl !== null
+                ? { uri: `${withoutFragment(frozenUrl)}${htmlRenderThemeFragment(initialTheme)}` }
+                : null,
+        [frozenUrl, initialTheme],
+    );
+
+    const runRecovery = (manual: boolean) => {
+        if (recoveringRef.current) return;
+        const cache = media?.cache;
+        if (!cache || !media) {
+            setFailed(true);
+            return;
+        }
+        recoveringRef.current = true;
+        setRecovering(true);
+        setLoaded(false);
+        setOverflow(NO_OVERFLOW);
+        shownThemeKeyRef.current = null;
+        if (manual) setFailed(false);
+
+        const seq = ++recoverySeqRef.current;
+        void recoverHtmlRenderUrl(cache, media.sessionId, resource, frozen).then(
+            (next) => {
+                if (!mountedRef.current || recoverySeqRef.current !== seq) return;
+                recoveringRef.current = false;
+                erroredKeyRef.current = null;
+                setFrozen(next);
+                setFailed(false);
+                setLoaded(false);
+                setOverflow(NO_OVERFLOW);
+                setRecovering(false);
+            },
+            () => {
+                if (!mountedRef.current || recoverySeqRef.current !== seq) return;
+                recoveringRef.current = false;
+                setFailed(true);
+                setRecovering(false);
+            },
+        );
+    };
+
+    const handleWebViewFailure = () => {
+        if (recoveringRef.current) return;
+        erroredKeyRef.current = renderKey;
+        shownThemeKeyRef.current = null;
+        if (autoRetriedRef.current) {
+            setFailed(true);
+            return;
+        }
+        autoRetriedRef.current = true;
+        runRecovery(false);
+    };
+
+    const scrollProps = webViewScrollProps(nested, overflow);
+    const unavailable =
+        !recovering && (failed || (frozen === null && urlState?.status === "unavailable"));
+    const containerStyle = nested
+        ? { height: htmlRenderFrameHeight(render, width) }
+        : {
+              flex: 1,
+              paddingHorizontal: FULL_SCREEN_GUTTER,
+              backgroundColor: pageTheme.variables["--background"],
+          };
+
+    return (
+        <View style={containerStyle}>
+            {source !== null && renderKey !== null && !failed && !recovering ? (
+                <>
+                    <WebView<object>
+                        key={renderKey}
+                        ref={webViewRef}
+                        source={source}
+                        accessibilityLabel={title}
+                        style={styles.webView}
+                        allowsInlineMediaPlayback
+                        contentInsetAdjustmentBehavior={nested ? "never" : "automatic"}
+                        decelerationRate={webViewDecelerationRate}
+                        overScrollMode={nested ? "never" : "always"}
+                        {...scrollProps}
+                        onShouldStartLoadWithRequest={(request) =>
+                            !request.isTopFrame ||
+                            withoutFragment(request.url) === withoutFragment(source.uri)
+                        }
+                        onOpenWindow={(event) => {
+                            const safeUrl = webLinkUrl(event.nativeEvent.targetUrl);
+                            if (safeUrl) void Linking.openURL(safeUrl).catch(() => {});
+                        }}
+                        onLoadEnd={() => {
+                            if (recoveringRef.current || erroredKeyRef.current === renderKey)
+                                return;
+                            setLoaded(true);
+                            shownThemeKeyRef.current = pageThemeKey;
+                            if (pageThemeKey !== initialThemeKey) {
+                                postTheme(webViewRef.current, pageTheme);
+                            }
+                        }}
+                        onError={handleWebViewFailure}
+                        onHttpError={handleWebViewFailure}
+                        onContentProcessDidTerminate={handleWebViewFailure}
+                        onRenderProcessGone={handleWebViewFailure}
+                        injectedJavaScript={
+                            nested
+                                ? OVERFLOW_SCRIPT + HTML_RENDER_NATIVE_OPEN_IMAGE_SCRIPT
+                                : HTML_RENDER_NATIVE_OPEN_IMAGE_SCRIPT
+                        }
+                        onMessage={(event: WebViewMessageEvent) => {
+                            const message = parseMessage(event.nativeEvent.data);
+                            const image = readHtmlRenderImageRequest(message);
+                            if (image !== undefined) {
+                                const item = mediaItemFromDestination(image.src, {
+                                    name: image.name,
+                                    kind: "image",
+                                });
+                                if (item && item.kind === "image") {
+                                    media?.openViewer([item], 0);
+                                }
+                                return;
+                            }
+                            const nextOverflow = nested ? readOverflowMessage(message) : null;
+                            if (nextOverflow !== null) setOverflow(nextOverflow);
+                        }}
+                    />
+                    {loaded ? null : (
+                        <View pointerEvents="none" style={styles.spinnerOverlay}>
+                            <ActivityIndicator color={uiTheme.mutedForeground} />
+                        </View>
+                    )}
+                </>
+            ) : unavailable ? (
+                <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={`Reload ${title}`}
+                    onPress={() => runRecovery(true)}
+                    style={styles.centered}>
+                    <Text style={[styles.unavailable, { color: uiTheme.mutedForeground }]}>
+                        Page unavailable
+                    </Text>
+                </Pressable>
+            ) : (
+                <View style={styles.centered}>
+                    <ActivityIndicator color={uiTheme.mutedForeground} />
+                </View>
+            )}
+        </View>
+    );
+}
+
+/** Live HTML render in a WebView, inline in the chat feed (`nested`) or full screen. */
+export function HtmlRenderView(props: {
+    render: SdkHtmlRender;
+    nested: boolean;
+    width: number;
+}): ReactElement {
+    return (
+        <HtmlRenderViewBody
+            key={props.render.renderId}
+            render={props.render}
+            nested={props.nested}
+            width={props.width}
+        />
+    );
+}
+
+const styles = StyleSheet.create({
+    webView: { flex: 1, backgroundColor: "transparent" },
+    spinnerOverlay: {
+        position: "absolute",
+        top: 0,
+        right: 0,
+        bottom: 0,
+        left: 0,
+        alignItems: "center",
+        justifyContent: "center",
+    },
+    centered: { flex: 1, alignItems: "center", justifyContent: "center" },
+    unavailable: { fontSize: TYPE.second },
+});

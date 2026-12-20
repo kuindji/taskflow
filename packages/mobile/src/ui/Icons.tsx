@@ -187,6 +187,22 @@ export function PaperclipIcon(props: { color: string; size?: number }): ReactEle
     );
 }
 
+/** Diagonal expand arrows (open an inline HTML render full screen). */
+export function ExpandIcon(props: { color: string; size?: number }): ReactElement {
+    const size = props.size ?? 14;
+    return (
+        <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+            <Path
+                d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"
+                stroke={props.color}
+                strokeWidth={2}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+            />
+        </Svg>
+    );
+}
+
 const styles = StyleSheet.create({
     chevron: {
         borderRightWidth: 1.75,
