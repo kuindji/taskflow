@@ -1,0 +1,40 @@
+import { test, expect } from "bun:test";
+import { mkdtemp, writeFile, symlink, link, rm, realpath } from "fs/promises";
+import { tmpdir } from "os";
+import { join } from "path";
+import { inlineLocalImages } from "../inline-images";
+test("inlines verified local images, leaves text, reports unreadable images", async () => {
+    const dir = await realpath(await mkdtemp(join(tmpdir(), "html-img-")));
+    const opts = { forbiddenRoots: [], pageBytesBudget: 25 * 1024 * 1024 };
+    try {
+        const p = join(dir, "a space.png");
+        await writeFile(p, Buffer.from("\x89PNG", "latin1"));
+        for (const src of [p, p.replace(" ", "%20"), "file://" + p])
+            expect((await inlineLocalImages(`<img src="${src}">`, opts)).html).toContain(
+                "data:image/png;base64,",
+            );
+        expect(
+            (await inlineLocalImages(`<style>a{background:url('${p}')}</style>`, opts)).html,
+        ).toContain("data:image/png;base64,");
+        expect((await inlineLocalImages(`<img alt="${p}">`, opts)).html).toBe(`<img alt="${p}">`);
+        expect(
+            (await inlineLocalImages(`<img src="${p}">`, { ...opts, forbiddenRoots: [dir] }))
+                .missing,
+        ).toEqual([p]);
+        await symlink(p, join(dir, "sym.png"));
+        expect((await inlineLocalImages(`<img src="${dir}/sym.png">`, opts)).missing).toEqual([]);
+        await link(p, join(dir, "hard.png"));
+        expect((await inlineLocalImages(`<img src="${p}">`, opts)).missing).toEqual([p]);
+        await writeFile(join(dir, "text.png"), "secret");
+        for (const path of [join(dir, "text.png"), join(dir, "missing.png")])
+            expect((await inlineLocalImages(`<img src="${path}">`, opts)).missing).toEqual([path]);
+        await writeFile(join(dir, "large.png"), Buffer.alloc(10 * 1024 * 1024 + 1));
+        expect(
+            await inlineLocalImages(`<img src="${dir}/large.png">`, opts).catch(
+                (error: unknown) => error,
+            ),
+        ).toMatchObject({ code: "too_large" });
+    } finally {
+        await rm(dir, { recursive: true, force: true });
+    }
+});

@@ -203,6 +203,7 @@ describe("media routes", () => {
                 mtimeMs: 0,
                 dev: 0,
                 ino: 0,
+                nlink: 1,
                 close: async () => {
                     closes += 1;
                     if (closes > MAX_STREAMS) return;

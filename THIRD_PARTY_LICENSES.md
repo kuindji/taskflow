@@ -120,6 +120,11 @@ SOFTWARE.
   - `packages/shared/src/utils/html-render/assets/open-image.js` (from `packages/shared/src/htmlRender/openImage.js`)
   - `packages/shared/src/utils/html-render/assets/native-open-image.js` (from `packages/shared/src/htmlRender/nativeOpenImage.js`)
 
+  - `packages/backend/src/services/html-render/page-source.ts` (from `apps/server/src/htmlRender/HtmlRender.ts`)
+  - `packages/backend/src/services/html-render/viewport-units.ts` (from `apps/server/src/htmlRender/HtmlRender.ts`)
+  - `packages/backend/src/services/html-render/inline-images.ts` (from `apps/server/src/htmlRender/HtmlRender.ts`)
+  - `packages/backend/src/services/html-render/html-attribute.ts` (from `apps/server/src/project/ProjectFaviconResolver.ts`)
+
 ```text
 MIT License
 
@@ -1412,3 +1417,9 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
+
+## character-entities and character-entities-legacy
+
+- **Source:** https://github.com/wooorm/character-entities and https://github.com/wooorm/character-entities-legacy
+- **Versions:** 2.0.2 and 3.0.0
+- **License:** MIT, Copyright (c) Titus Wormer. Used by backend HTML attribute decoding.

@@ -1,3 +1,4 @@
+import { isHomePath, isRefusedWindowsPath } from "./path-rules";
 // Ported from t3code (MIT): apps/server/src/assets/AssetAccess.ts at 9fee7d719e
 // (media-file mint, token claims and the exact-file fetch checks).
 import {
@@ -164,23 +165,6 @@ function isMediaClaims(value: unknown): value is MediaClaims {
         typeof value.name === "string" &&
         isClaimsSource(value.src)
     );
-}
-
-function isHomePath(path: string, windows: boolean): boolean {
-    return path === "~" || path.startsWith("~/") || (windows && path.startsWith("~\\"));
-}
-
-/**
- * Windows forms that leave the local machine or the plain file namespace:
- * UNC (`\\host\share`, `//host/share`), device and Win32 namespaces (`\\?\`,
- * `\\.\`, `//?/`, `//./`), drive-relative `C:x`, and alternate data streams (a
- * `:` after the drive). Decided by string inspection, so a refused path never
- * reaches the filesystem (and never triggers SMB).
- */
-function isRefusedWindowsPath(path: string): boolean {
-    if (/^[\\/]{2}/.test(path)) return true;
-    if (/^[A-Za-z]:(?![\\/])/.test(path)) return true;
-    return path.replace(/^[A-Za-z]:/, "").includes(":");
 }
 
 /** Path separators and C0/C1 control characters. */

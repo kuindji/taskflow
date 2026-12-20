@@ -13,6 +13,7 @@ export interface OpenedMedia {
     mtimeMs: number;
     dev: number;
     ino: number;
+    nlink: number;
     /** Idempotent. The caller owns the fd and must close it on every path. */
     close(): Promise<void>;
 }
@@ -100,6 +101,7 @@ export async function openMediaFile(
             mtimeMs: info.mtimeMs,
             dev: info.dev,
             ino: info.ino,
+            nlink: info.nlink,
             close: closeOnce,
         };
     } catch {

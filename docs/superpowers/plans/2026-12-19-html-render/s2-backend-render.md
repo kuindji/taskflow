@@ -150,15 +150,15 @@ export function createHtmlRenderService(deps: {
 
 ### Task 2.1: Local file reader, page source, viewport rule, image inlining
 
-- [ ] **Step 1: Write failing tests** in `services/html-render/__tests__/local-file.test.ts`, `page-source.test.ts`, `viewport-units.test.ts`, `inline-images.test.ts`, porting t3code's cases from `HtmlRender.test.ts`:
+- [x] **Step 1: Write failing tests** in `services/html-render/__tests__/local-file.test.ts`, `page-source.test.ts`, `viewport-units.test.ts`, `inline-images.test.ts`, porting t3code's cases from `HtmlRender.test.ts`:
   - `readLocalFile`: a regular file → its bytes; a symlink to a regular file → the target's bytes and canonical path; a hard-linked file (`nlink 2`) → `not_regular`; a file under a forbidden root (directly and through a symlink) → `not_found`; `~/x`, `\\\\host\\share\\x` and `C:x` → `not_found` without touching the filesystem; exactly `maxBytes` → ok, `maxBytes + 1` → `too_large`.
   - `readPageFile`: a `.html` file in a temp dir → its text; a `.txt` → `invalid_request`; a symlink named `x.html` pointing at `y.txt` → `invalid_request`; a symlink to an `.html` file → accepted; a hard link → rejected; exactly 25 MiB → accepted, 25 MiB + 1 byte → `too_large`; `"  <!DOCTYPE html>"` accepted, `"<div>"` rejected; a path with a space works.
   - `rejectViewportHeight`: throws for `height: 100vh` in a `<style>`, a `style="min-height:50dvh"` attribute and `el.style.height = "100svh"` in a script; does not throw for `100vw` or `"vh"` inside text content.
   - `inlineLocalImages`: `<img src="/tmp/x/a.png">` (a real PNG) → `data:image/png;base64,…`; `url('/tmp/x/a.png')` and `file:///tmp/x/a.png` too; `alt="/tmp/x/a.png"` untouched; a `.png` holding text → in `missing`; a missing file → in `missing`; an image under a forbidden root → in `missing`; a hard-linked image → in `missing`; a symlinked image → inlined (the target passes); a path with `%20` resolves the decoded name; a 10 MiB + 1 byte image → `too_large`.
-- [ ] **Step 2: Run** each file with `bun test <file>` → fails.
-- [ ] **Step 3: Implement** `path-rules.ts` (move), `OpenedMedia.nlink`, and the four modules per the Interfaces block.
-- [ ] **Step 4: Run** → passes; the existing `media-access` and `open-media-file` tests still pass.
-- [ ] **Step 5: Commit** `feat(backend): html render local file reader, page source, viewport rule and image inlining`.
+- [x] **Step 2: Run** each file with `bun test <file>` → fails.
+- [x] **Step 3: Implement** `path-rules.ts` (move), `OpenedMedia.nlink`, and the four modules per the Interfaces block.
+- [x] **Step 4: Run** → passes; the existing `media-access` and `open-media-file` tests still pass.
+- [x] **Step 5: Commit** `feat(backend): html render local file reader, page source, viewport rule and image inlining`.
 
 ### Task 2.2: Ledger, render decision, publish, store area
 
