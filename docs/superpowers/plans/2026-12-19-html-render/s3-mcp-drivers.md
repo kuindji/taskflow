@@ -1,6 +1,8 @@
 # Section 3: MCP endpoint, driver wiring, stdio bridge, live agent check
 
-**Implementer:** Neon. **Review:** Sol (Mode A). **Gate:** Task 3.5 (see `chain.md`).
+**Implementer:** per `chain.md` (currently Sol 6.1). **Review:** Sol 6.2. **Gate:** Task 3.5 (see `chain.md`).
+
+**Owner scope update, 2026-12-20:** current delivery acceptance covers Claude, Codex and Antigravity. Kimi and OpenCode are deferred; their existing wiring and regression tests remain, but no further integration work or live acceptance is required for this delivery. Neon is being consulted on the Antigravity wrapper approach; see `handoff.md`.
 
 t3code sources: `apps/server/src/mcp/toolkits/html/{tools.ts,handlers.ts}` (tool schemas, descriptions, annotations, result message), `apps/server/src/mcp/McpHttpServer.ts` (result shaping :993-1066), `apps/server/src/mcp/AcpMcpStdioBridge.ts` + `apps/server/src/cli/acpMcpBridge.ts` (the stdio bridge), provider wiring `apps/server/src/orchestration-v2/Adapters/ClaudeAdapter.ts:3024-3065` (incl. the MCP tool timeout :3027, :3061 and `allowedTools`), `CodexAdapter.ts:1775, 1827-1875` (incl. `tool_timeout_sec`) and its elicitation handling `:7248-7290`, `packages/provider-acp/src/server/adapter.ts:1337-1372` (built-in stdio vs HTTP entry, HTTP opt-in per flavor) and `packages/provider-acp/src/server/AcpSessionRuntime.ts:2309-2327` (transport selection).
 
@@ -155,7 +157,7 @@ export function mcpBridgeCommand(runtime?: { execPath: string; main: string }): 
 
 ### Task 3.5: Live agent check (gate)
 
-Use the dev backend sandbox recipe in `handoff.md` (real `HOME` so agent CLIs stay logged in, `TASKFLOW_CONFIG_DIR=<scratch>`, `TASKFLOW_DEV=1 TASKFLOW_DEV_PORT=<port>`, seeded over the WS API). For **each installed chat agent** (Claude, Codex, OpenCode, Kimi, Antigravity; skip any not installed and say so):
+Use the dev backend sandbox recipe in `handoff.md` (real `HOME` so agent CLIs stay logged in, `TASKFLOW_CONFIG_DIR=<scratch>`, `TASKFLOW_DEV=1 TASKFLOW_DEV_PORT=<port>`, seeded over the WS API). For **each installed in-scope chat agent** (Claude, Codex, Antigravity; skip any not installed and say so; Kimi and OpenCode are deferred by the owner):
 
 - [ ] **Step 1:** Start an SDK session in the agent's default (prompting) permission mode and prompt: "Call the html_render tool with html `<!doctype html><h1>ok</h1>`, title `check`, height 120. Then say done."
 - [ ] **Step 2:** Record in `handoff.md` → "Live agent check": the transport used (HTTP or stdio), whether the agent saw the tool, the exact `toolName` the driver emitted, whether `item.output` contained the `htmlRender` JSON, whether `item.htmlRender` was set, whether any approval prompt appeared, and the render file's presence under `sdk-media/<instance>/<session>/html/`.
@@ -165,4 +167,4 @@ Use the dev backend sandbox recipe in `handoff.md` (real `HOME` so agent CLIs st
 
 ## Done when
 
-Unit tests pass, typecheck and lint (config copy) pass, the live check passed for every installed agent (or the gate stopped the chain), and `handoff.md` has the "Live agent check" table.
+Unit tests pass, typecheck and lint (config copy) pass, the live check passed for every installed in-scope agent (or the gate stopped the chain), and `handoff.md` has the "Live agent check" table.

@@ -6,7 +6,7 @@
 
 ### Task 7.1: Whole-feature checks
 
-- [ ] **Step 1:** From a clean dev sandbox, an agent of each installed family (Claude, Codex, and each ACP agent that passed Section 3's live check) previews and then renders a page. For each, record in `handoff.md`:
+- [ ] **Step 1:** From a clean dev sandbox, each installed in-scope agent (Claude, Codex and Antigravity, per the owner's 2026-12-20 scope update; Kimi/OpenCode deferred) previews and then renders a page. For each, record in `handoff.md`:
   - the preview thumbnail is on its tool row;
   - the page shows after the work group on desktop and on the phone;
   - no approval prompt appeared.

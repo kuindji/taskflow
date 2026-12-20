@@ -28,6 +28,8 @@ Sections 5 and 6 edit no common files (Section 1 owns the shared `SdkSessionMedi
 
 ## Global Constraints
 
+- **Owner scope update (2026-12-20):** current delivery agent acceptance is Claude, Codex and Antigravity. Kimi and OpenCode are deferred (OpenCode for now); preserve their existing driver code/tests, but they do not block this chain. The Antigravity wrapper approach is being resolved with Neon at the owner's request.
+
 - Copy t3code from `6e8a3394` (`https://github.com/pingdotgg/t3code`). Every ported file starts with `// Ported from t3code (MIT): <path> at 6e8a3394 (<what>).` Each section also lists the files it ports in `THIRD_PARTY_LICENSES.md` under a t3code entry for commit `6e8a3394` (the existing entry is pinned to `33ee8713`; Section 1 adds the new entry, later sections append to it), and adds any new third-party package. Section 6 regenerates the phone's `licenses.json`., as TSK-20 did.
 - Product names in copied text: "T3" / "T3 Code" → "Taskflow". The guide texts are otherwise verbatim (Section 1 pins them).
 - Limits (verbatim from the spec): inline `html` 1–512,000 characters; a `path` file ≤ 25 MiB; each image ≤ 10 MiB; page total ≤ 25 MiB; `height` clamped to 80–2,000; client fit ≤ 20,000; `title` 1–200 characters; preview width 240–1,600, default 728; measure widths `[320, 375, 430, 520, 640, 728, 860, 1000, 1144]`; ≤ 24 stored heights; ≤ 2 concurrent browsers; measure timeout 6 s; preview timeout 20 s.
