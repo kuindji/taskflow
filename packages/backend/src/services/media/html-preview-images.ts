@@ -13,6 +13,7 @@ export interface HtmlPreviewImages {
         previewId: string,
         targetName: string,
         availableBytes: number,
+        expectedDigest?: string,
     ): Claim | null;
     forget(sessionId: string): void;
     sweep(): void;
@@ -62,12 +63,17 @@ export function createHtmlPreviewImages(store: MediaStore, now = Date.now): Html
             });
             return id;
         },
-        claim(session, id, targetName, availableBytes) {
+        claim(session, id, targetName, availableBytes, expectedDigest) {
             if (disposed || !PREVIEW_ID.test(id)) return null;
             sweep();
             const entries = sessions.get(session);
             const entry = entries?.get(id);
-            if (!entry || !entries) return null;
+            if (
+                !entry ||
+                !entries ||
+                (expectedDigest !== undefined && entry.digest !== expectedDigest)
+            )
+                return null;
             const writer = store.openCommittedWriter(session);
             if (!writer || entry.size > availableBytes) {
                 writer?.close();

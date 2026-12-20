@@ -171,3 +171,78 @@ test("fence during staged write and during adoption clears output and accounting
     expect(await toolOutputImageLookup(store)("t", "item", 0)).toBeNull();
     adopting.dispose();
 });
+
+test("inline PNG adopts staged ownership at quota and mismatched digest leaves it claimable", async () => {
+    const { store, previews, bytes } = await fixture();
+    const id = previews.stage("s", bytes);
+    assert(id);
+    const rest = store.reserve("s", MEDIA_LIMITS.storeBudgetBytes - bytes.length);
+    assert(rest);
+    try {
+        const sink = createToolImageSink(store, "s", previews);
+        const encoded = bytes.toString("base64");
+        const mismatch = Buffer.from(bytes);
+        mismatch[mismatch.length - 1] = 1;
+        expect(
+            sink.saveToolImage("wrong", 0, mismatch.toString("base64"), "image/png", id),
+        ).toBeNull();
+        expect(
+            sink.saveToolImage("unknown", 0, encoded, "image/png", crypto.randomUUID()),
+        ).toBeNull();
+        expect(
+            createToolImageSink(store, "other", previews).saveToolImage(
+                "cross",
+                0,
+                encoded,
+                "image/png",
+                id,
+            ),
+        ).not.toBeNull();
+        expect(existsSync(store.path("s", "pending", `preview-${id}.png`))).toBe(true);
+        const image = { index: 0, mimeType: "image/png", sizeBytes: bytes.length };
+        expect(sink.saveToolImage("item", 0, encoded, "image/png", id)).toEqual(image);
+        expect(sink.saveToolImage("item", 0, encoded, "image/png", id)).toEqual(image);
+        const entry = await toolOutputImageLookup(store)("s", "item", 0);
+        assert(entry);
+        expect(readFileSync(store.path("s", "tool", entry.name))).toEqual(bytes);
+        expect(existsSync(store.path("s", "pending", `preview-${id}.png`))).toBe(false);
+    } finally {
+        rest.release();
+        previews.dispose();
+    }
+});
+
+test("inline fallback keeps mismatched previews and only index zero PNG may adopt", async () => {
+    const { store, previews, bytes, advance } = await fixture();
+    try {
+        const id = previews.stage("s", bytes);
+        assert(id);
+        const sink = createToolImageSink(store, "s", previews);
+        const mismatch = Buffer.from(bytes);
+        mismatch[mismatch.length - 1] = 1;
+        expect(
+            sink.saveToolImage("mismatch", 0, mismatch.toString("base64"), "image/png", id),
+        ).not.toBeNull();
+        expect(
+            sink.saveToolImage("index-one", 1, bytes.toString("base64"), "image/png", id),
+        ).not.toBeNull();
+        expect(sink.claimHtmlPreviewImage?.("correct", id)).not.toBeNull();
+        const expired = previews.stage("s", bytes);
+        assert(expired);
+        advance();
+        expect(
+            sink.saveToolImage("expired", 0, bytes.toString("base64"), "image/png", expired),
+        ).not.toBeNull();
+        expect(
+            sink.saveToolImage(
+                "unknown",
+                0,
+                bytes.toString("base64"),
+                "image/png",
+                crypto.randomUUID(),
+            ),
+        ).not.toBeNull();
+    } finally {
+        previews.dispose();
+    }
+});

@@ -1,3 +1,4 @@
+import { inlinePreviewFixture } from "./inline-preview-fixture";
 import { renderCases, checkRenderUpserts } from "./html-render-cases";
 import { afterEach, describe, expect, test } from "bun:test";
 import { mkdtempSync } from "fs";
@@ -3485,7 +3486,10 @@ describe("CodexAppServerDriver tool-output images", () => {
         return bytes.toString("base64");
     }
 
-    async function startWithMedia(overrides: Partial<SdkDriverStartContext> = {}): Promise<{
+    async function startWithMedia(
+        overrides: Partial<SdkDriverStartContext> = {},
+        storeOverride?: MediaStore,
+    ): Promise<{
         store: MediaStore;
         cb: ReturnType<typeof makeCallbacks>;
         handle: Awaited<ReturnType<CodexAppServerDriver["start"]>>;
@@ -3493,8 +3497,8 @@ describe("CodexAppServerDriver tool-output images", () => {
     }> {
         const dir = mkdtempSync(join(tmpdir(), "codex-media-"));
         tmpDirs.push(dir);
-        const store = createMediaStore(dir, "test");
-        await store.init();
+        const store = storeOverride ?? createMediaStore(dir, "test");
+        if (!storeOverride) await store.init();
         const rpcFactory = createFakeRpcFactory((method) => {
             if (method === "initialize") return {};
             if (method === "thread/start") return { thread: { id: "thr-img" } };
@@ -3537,6 +3541,89 @@ describe("CodexAppServerDriver tool-output images", () => {
             error: null,
         };
     }
+
+    for (const dynamic of [false, true])
+        test(`inline preview adopts staged PNG at quota (dynamic=${dynamic})`, async () => {
+            const dir = mkdtempSync(join(tmpdir(), "codex-preview-quota-"));
+            tmpDirs.push(dir);
+            const store = createMediaStore(dir, "test");
+            await store.init();
+            const fixture = await inlinePreviewFixture(store);
+            const { cb, handle, h } = await startWithMedia({ media: fixture.media }, store);
+            const complete = (
+                id: string,
+                overrides: Record<string, unknown> = {},
+                completed = true,
+            ) => {
+                h.emitNotification(completed ? "item/completed" : "item/started", {
+                    threadId: "thr-img",
+                    turnId: "turn-img-1",
+                    item: {
+                        type: dynamic ? "dynamicToolCall" : "mcpToolCall",
+                        id,
+                        server: "taskflow",
+                        namespace: "taskflow",
+                        tool: "html_preview",
+                        status: "completed",
+                        result: fixture.result,
+                        contentItems: fixture.result.content.map((block) =>
+                            block.type === "text"
+                                ? { type: "inputText", text: block.text }
+                                : {
+                                      type: "inputImage",
+                                      imageUrl: `data:image/png;base64,${block.data}`,
+                                  },
+                        ),
+                        ...overrides,
+                    },
+                });
+            };
+            try {
+                for (const [i, overrides] of [
+                    { server: "other", namespace: "other" },
+                    { status: "failed" },
+                    { error: { message: "failed" }, success: false },
+                    { result: { ...fixture.result, isError: true }, success: false },
+                ].entries()) {
+                    complete(`rejected-${i}`, overrides);
+                    expect(upsertsFor(cb.events, `rejected-${i}`).at(-1)).not.toHaveProperty(
+                        "outputImages",
+                    );
+                }
+                complete("running", { status: "inProgress" }, false);
+                expect(upsertsFor(cb.events, "running").at(-1)).not.toHaveProperty("outputImages");
+                const wrongContent = fixture.result.content.map((block) =>
+                    block.type === "image" ? { ...block, data: pngBase64(65) } : block,
+                );
+                complete("wrong-digest", {
+                    result: { content: wrongContent },
+                    contentItems: wrongContent.map((block) =>
+                        block.type === "text"
+                            ? { type: "inputText", text: block.text }
+                            : {
+                                  type: "inputImage",
+                                  imageUrl: "data:image/png;base64," + block.data,
+                              },
+                    ),
+                });
+                expect(upsertsFor(cb.events, "wrong-digest").at(-1)).not.toHaveProperty(
+                    "outputImages",
+                );
+                complete("preview");
+                expect(upsertsFor(cb.events, "preview").at(-1)).toMatchObject({
+                    status: "completed",
+                    outputImages: [{ index: 0, mimeType: "image/png", sizeBytes: 64 }],
+                });
+                expect(cb.events.some((e) => e.type === "turn.completed")).toBe(false);
+                complete("preview");
+                complete("preview", { result: null, contentItems: [] });
+                expect(upsertsFor(cb.events, "preview").at(-1)).toHaveProperty("outputImages");
+                await fixture.checkGet("preview");
+            } finally {
+                fixture.dispose();
+                await handle.close();
+            }
+        });
 
     test("render recovery survives reverse and repeated completed notifications", async () => {
         const cases = renderCases();

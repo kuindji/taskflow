@@ -1,3 +1,4 @@
+import { readToolMetadata } from "../html-render/tool-metadata";
 // Ported from t3code (MIT): apps/server/src/orchestration-v2/Adapters/CodexAdapter.ts at 6e8a3394 (MCP wiring and render attachment).
 import { acceptHtmlToolElicitation } from "./codex-mcp-elicitation";
 import { isHtmlRenderToolName, isHtmlPreviewToolName } from "@taskflow/shared";
@@ -1334,19 +1335,42 @@ export class CodexAppServerDriver implements SdkSessionDriver {
         const saveToolOutputImages = (
             itemId: string,
             blocks: ToolOutputImageBlocks,
+            previewId?: string,
         ): SdkOutputImage[] | undefined => {
             const known = toolImagesByItemId.get(itemId)?.images;
             const byIndex = new Map<number, SdkOutputImage>();
             for (const image of known ?? []) byIndex.set(image.index, image);
             blocks.forEach((block, index) => {
                 if (byIndex.has(index)) return;
-                const saved = ctx.media.saveToolImage(itemId, index, block.base64, block.mimeType);
+                const saved = ctx.media.saveToolImage(
+                    itemId,
+                    index,
+                    block.base64,
+                    block.mimeType,
+                    previewId,
+                );
                 if (saved) byIndex.set(index, saved);
             });
             if (byIndex.size === 0) return undefined;
             const images = [...byIndex.values()].sort((a, b) => a.index - b.index);
             return images;
         };
+
+        const successfulPreviewId = (
+            toolName: string,
+            output: string | undefined,
+            status: SdkItemStatus,
+            completed: boolean,
+            rawItem: Record<string, unknown>,
+        ): string | undefined =>
+            completed &&
+            status === "completed" &&
+            rawItem.error == null &&
+            rawItem.success !== false &&
+            !(isRecord(rawItem.result) && rawItem.result.isError === true) &&
+            isHtmlPreviewToolName(toolName)
+                ? asString(readToolMetadata(output)?.previewId)
+                : undefined;
 
         const retainToolMetadata = (
             item: Extract<SdkTurnItem, { kind: "tool_call" }>,
@@ -1738,6 +1762,13 @@ export class CodexAppServerDriver implements SdkSessionDriver {
                     const outputImages = saveToolOutputImages(
                         rawId,
                         extractToolOutputImageBlocks(rawItem.result),
+                        successfulPreviewId(
+                            `${server}/${tool}`,
+                            output,
+                            status,
+                            completed,
+                            rawItem,
+                        ),
                     );
                     const item: SdkTurnItem = {
                         id: rawId,
@@ -1777,6 +1808,7 @@ export class CodexAppServerDriver implements SdkSessionDriver {
                     const outputImages = saveToolOutputImages(
                         rawId,
                         dynamicToolImageBlocks(rawItem.contentItems),
+                        successfulPreviewId(toolName, output, status, completed, rawItem),
                     );
                     const item: SdkTurnItem = {
                         id: rawId,

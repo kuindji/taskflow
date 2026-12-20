@@ -1,3 +1,4 @@
+import { inlinePreviewFixture } from "./inline-preview-fixture";
 import { renderCases, checkRenderUpserts } from "./html-render-cases";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import type { ChildProcess } from "child_process";
@@ -5848,14 +5849,19 @@ describe("ClaudeSdkDriver tool-output images", () => {
         } as unknown as SDKMessage);
     }
 
-    function pushToolResult(ctrl: FakeQueryController, id: string, content: unknown) {
+    function pushToolResult(
+        ctrl: FakeQueryController,
+        id: string,
+        content: unknown,
+        isError = false,
+    ) {
         ctrl.pushMessage({
             type: "user",
             session_id: "claude-native-1",
             parent_tool_use_id: null,
             message: {
                 role: "user",
-                content: [{ type: "tool_result", tool_use_id: id, content }],
+                content: [{ type: "tool_result", tool_use_id: id, content, is_error: isError }],
             },
         } as unknown as SDKMessage);
     }
@@ -5947,6 +5953,61 @@ describe("ClaudeSdkDriver tool-output images", () => {
             (id) => lastUpsert(collector.events, id),
         );
         await handle.close();
+    });
+
+    test("inline preview adopts staged PNG at quota before settlement and retains it", async () => {
+        const fixture = await inlinePreviewFixture(store);
+        const { handle, ctrl, collector } = await startWithImages({ media: fixture.media });
+        try {
+            for (const [id, tool, failed] of [
+                ["unrelated", "mcp__other__html_preview", false],
+                ["failed", "mcp__taskflow__html_preview", true],
+            ] as const) {
+                pushToolUse(ctrl, id, tool, {});
+                pushToolResult(ctrl, id, fixture.result.content, failed);
+                await flushMicrotasks();
+                expect(lastUpsert(collector.events, id)).not.toHaveProperty("outputImages");
+            }
+            for (const [id, content] of [
+                [
+                    "wrong-digest",
+                    fixture.result.content.map((block) =>
+                        block.type === "image" ? { ...block, data: pngBase64(65) } : block,
+                    ),
+                ],
+                [
+                    "unknown-id",
+                    fixture.result.content.map((block) =>
+                        block.type === "text"
+                            ? { ...block, text: JSON.stringify({ previewId: crypto.randomUUID() }) }
+                            : block,
+                    ),
+                ],
+            ] as const) {
+                pushToolUse(ctrl, id, "mcp__taskflow__html_preview", {});
+                pushToolResult(ctrl, id, content);
+                await flushMicrotasks();
+                expect(lastUpsert(collector.events, id)).not.toHaveProperty("outputImages");
+            }
+            pushToolUse(ctrl, "preview", "mcp__taskflow__html_preview", {});
+            pushToolResult(ctrl, "preview", fixture.result.content);
+            await flushMicrotasks();
+            expect(lastUpsert(collector.events, "preview")).toMatchObject({
+                status: "completed",
+                outputImages: [{ index: 0, mimeType: "image/png", sizeBytes: 64 }],
+            });
+            expect(collector.events.some((e) => e.type === "turn.completed")).toBe(false);
+            await fixture.checkGet("preview");
+            pushToolResult(ctrl, "preview", []);
+            await flushMicrotasks();
+            expect(lastUpsert(collector.events, "preview")).toHaveProperty("outputImages");
+            pushSuccessResult(ctrl);
+            await flushMicrotasks();
+            await fixture.checkGet("preview");
+        } finally {
+            fixture.dispose();
+            await handle.close();
+        }
     });
 
     test("an MCP tool result with a PNG stores it and completes the tool_call with outputImages", async () => {

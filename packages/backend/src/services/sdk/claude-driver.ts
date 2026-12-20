@@ -1,3 +1,4 @@
+import { readToolMetadata } from "../html-render/tool-metadata";
 // Ported from t3code (MIT): apps/server/src/orchestration-v2/Adapters/ClaudeAdapter.ts at 6e8a3394 (MCP wiring and render attachment).
 import { isHtmlRenderToolName, isHtmlPreviewToolName } from "@taskflow/shared";
 import { resolveToolHtmlRender } from "../html-render/tool-render";
@@ -472,6 +473,7 @@ function appendToolOutputImages(
     existing: readonly SdkOutputImage[] | undefined,
     blocksSeen: number,
     content: unknown,
+    previewId?: string,
 ): { images: SdkOutputImage[]; blocksSeen: number } {
     const images = existing ? [...existing] : [];
     let seen = blocksSeen;
@@ -480,7 +482,7 @@ function appendToolOutputImages(
         const index = seen;
         seen += 1;
         if (images.some((image) => image.index === index)) continue;
-        const saved = media.saveToolImage(itemId, index, block.base64, block.mimeType);
+        const saved = media.saveToolImage(itemId, index, block.base64, block.mimeType, previewId);
         if (saved) images.push(saved);
     }
     return { images, blocksSeen: seen };
@@ -2923,22 +2925,30 @@ export class ClaudeSdkDriver implements SdkSessionDriver {
                     const resultStatus = structuredResult
                         ? asString(structuredResult.status)
                         : undefined;
+                    const isAsyncLaunched =
+                        !isError &&
+                        (resultStatus === "async_launched" ||
+                            resultStatus === "remote_launched" ||
+                            structuredResult?.isAsync === true);
+                    const previewId =
+                        !isError &&
+                        !isAsyncLaunched &&
+                        structuredResult?.isError !== true &&
+                        isHtmlPreviewToolName(existing.toolName)
+                            ? asString(readToolMetadata(outputText)?.previewId)
+                            : undefined;
                     const merged = appendToolOutputImages(
                         ctx.media,
                         existing.id,
                         existing.outputImages,
                         toolImageBlocksSeen.get(toolUseId) ?? 0,
                         block.content,
+                        previewId,
                     );
                     if (merged.blocksSeen > 0)
                         toolImageBlocksSeen.set(toolUseId, merged.blocksSeen);
                     const imageFields =
                         merged.images.length > 0 ? { outputImages: merged.images } : {};
-                    const isAsyncLaunched =
-                        !isError &&
-                        (resultStatus === "async_launched" ||
-                            resultStatus === "remote_launched" ||
-                            structuredResult?.isAsync === true);
                     const asyncTaskId = structuredResult
                         ? (asString(structuredResult.agentId) ??
                           asString(structuredResult.taskId) ??

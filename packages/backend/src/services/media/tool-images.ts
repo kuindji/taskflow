@@ -119,25 +119,27 @@ export function createToolImageSink(
         return null;
     };
 
+    const claimHtmlPreviewImage = (itemId: string, previewId: string, expectedDigest?: string) => {
+        try {
+            if (!previews || storedEntry(itemId, 0)) return null;
+            const used = itemBytes.get(itemId) ?? storedItemBytes(itemId);
+            const claim = previews.claim(
+                sessionId,
+                previewId,
+                `${itemPrefix(itemId)}-0.png`,
+                MEDIA_LIMITS.maxToolImageBytesPerItem - used,
+                expectedDigest,
+            );
+            if (claim) itemBytes.set(itemId, used + claim.image.sizeBytes);
+            return claim;
+        } catch {
+            previews?.claim(sessionId, previewId, `${itemPrefix(itemId)}-0.png`, 0, expectedDigest);
+            return null;
+        }
+    };
     return {
-        claimHtmlPreviewImage(itemId, previewId) {
-            try {
-                if (!previews || storedEntry(itemId, 0)) return null;
-                const used = itemBytes.get(itemId) ?? storedItemBytes(itemId);
-                const claim = previews.claim(
-                    sessionId,
-                    previewId,
-                    `${itemPrefix(itemId)}-0.png`,
-                    MEDIA_LIMITS.maxToolImageBytesPerItem - used,
-                );
-                if (claim) itemBytes.set(itemId, used + claim.image.sizeBytes);
-                return claim;
-            } catch {
-                previews?.claim(sessionId, previewId, `${itemPrefix(itemId)}-0.png`, 0);
-                return null;
-            }
-        },
-        saveToolImage(itemId, index, base64, claimedMime) {
+        claimHtmlPreviewImage,
+        saveToolImage(itemId, index, base64, claimedMime, previewId) {
             if (!isValidIndex(index)) return null;
             if (claimedMime !== undefined && !isSendableImageMime(claimedMime.toLowerCase())) {
                 return null;
@@ -161,6 +163,12 @@ export function createToolImageSink(
             const mimeType = sniffImageMime(bytes);
             if (mimeType === null) return null;
             if (usedByItem + bytes.length > MEDIA_LIMITS.maxToolImageBytesPerItem) return null;
+
+            if (index === 0 && mimeType === "image/png" && previewId) {
+                const digest = createHash("sha256").update(bytes).digest("hex");
+                const claimed = claimHtmlPreviewImage(itemId, previewId, digest);
+                if (claimed) return claimed.image;
+            }
 
             const stem = `${itemPrefix(itemId)}-${index}`;
             if (

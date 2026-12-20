@@ -39,13 +39,15 @@ export interface SdkMediaSink {
     /**
      * Decodes, sniffs and writes synchronously, so a tool completion is never published
      * after its turn settles. Null when over limits, over the session budget, or not a
-     * sendable image. Saving an index already stored returns the stored entry.
+     * sendable image. Saving an index already stored returns the stored entry. A previewId
+     * lets index zero adopt the matching staged PNG without a second budget reservation.
      */
     saveToolImage(
         itemId: string,
         index: number,
         base64: string,
         claimedMime: string | undefined,
+        previewId?: string,
     ): SdkOutputImage | null;
 }
 
