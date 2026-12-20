@@ -49,3 +49,13 @@
 3. **[P2] Restore automatic recovery after a successful load (`HtmlRenderView.tsx`) — Confirmed.**
    - Verified: `autoRetriedRef` stayed `true` permanently after a recovered WebView finished loading cleanly, preventing automatic recovery on a subsequent content-process termination.
    - Fix: reset `autoRetriedRef.current = false` inside a confirmed clean `onLoadEnd` (where `erroredKeyRef.current !== renderKey && !recoveringRef.current`), keeping the 1-retry limit for consecutive failures.
+
+## Round 6 (`s6-review-6.md`, head `aaa2f95c`)
+
+1. **[P2] Recover when iOS loses the connection mid-load (`HtmlRenderView.tsx`) — Confirmed.**
+   - Verified in `packages/mobile/node_modules/react-native-webview/apple/RNCWebViewImpl.m`: only `didFailProvisionalNavigation` is implemented; `didFailNavigation` is absent, so a dropped connection after HTTP response headers leaves the WebView stuck loading with no `onError` or `onLoadEnd`.
+   - Fix: add a per-attempt load timeout (`LOAD_TIMEOUT_MS = 20_000`, cleared on `onLoadEnd`, failure, recovery, or unmount) that enters the existing `handleWebViewFailure` retry → `"Page unavailable"` flow.
+
+2. **[P2] Recheck inline overflow after CSS transitions (`HtmlRenderView.tsx`) — Confirmed.**
+   - Verified: a CSS transition/animation that expands an out-of-flow panel past the viewport finishes after the initial class/style mutation without firing `ResizeObserver` on `html`/`body`.
+   - Fix: add capturing `transitionend` and `animationend` listeners on `document` in `OVERFLOW_SCRIPT` routed through `schedule`.

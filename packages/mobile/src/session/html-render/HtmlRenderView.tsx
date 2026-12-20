@@ -16,7 +16,7 @@ import {
     useSessionMedia,
     type FrozenHtmlRenderUrl,
 } from "@taskflow/session-ui/core";
-import { useEffect, useMemo, useRef, useState, type ReactElement } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactElement } from "react";
 import {
     ActivityIndicator,
     Linking,
@@ -41,6 +41,7 @@ const OVERFLOW_MESSAGE_TYPE = "taskflow-html-render-overflow";
 const NO_OVERFLOW: PageOverflow = { x: false, y: false };
 const USER_ACTIVATION_WINDOW_MS = 1_000;
 const TAP_MAX_MOVE_PX = 12;
+const LOAD_TIMEOUT_MS = 20_000;
 // Route every scheme through onShouldStartLoadWithRequest; react-native-webview otherwise calls
 // Linking.openURL for any URL failing its default ['http://*', 'https://*'] whitelist.
 const ORIGIN_WHITELIST = ["*"];
@@ -49,7 +50,7 @@ const ALLOWED_SUBFRAME_URL = /^(?:https?:|data:|blob:|about:)/i;
 // react-native-webview on Fabric leaves an unset rate at 0, which UIKit clamps to "fast"; Android crashes on the string.
 const webViewDecelerationRate = Platform.OS === "ios" ? "normal" : undefined;
 
-const OVERFLOW_SCRIPT = `(function(){var last,raf=0;function report(){raf=0;var d=document.documentElement,b=document.body;var x=Math.max(d.scrollWidth,b?b.scrollWidth:0)>window.innerWidth+1,y=Math.max(d.scrollHeight,b?b.scrollHeight:0)>window.innerHeight+1,o=x+","+y;if(o===last)return;last=o;if(window.ReactNativeWebView)window.ReactNativeWebView.postMessage(JSON.stringify({type:${JSON.stringify(OVERFLOW_MESSAGE_TYPE)},x:x,y:y}));}function schedule(){if(raf)return;if(window.requestAnimationFrame){raf=requestAnimationFrame(report);}else{report();}}report();if(window.ResizeObserver){var r=new ResizeObserver(schedule);r.observe(document.documentElement);if(document.body)r.observe(document.body);}if(window.MutationObserver){var m=new MutationObserver(schedule);m.observe(document.documentElement,{childList:true,subtree:true,attributes:true,characterData:true});}window.addEventListener("resize",schedule);window.addEventListener("load",schedule);document.addEventListener("load",schedule,true);document.addEventListener("input",schedule,true);document.addEventListener("change",schedule,true);document.addEventListener("toggle",schedule,true);})();true;`;
+const OVERFLOW_SCRIPT = `(function(){var last,raf=0;function report(){raf=0;var d=document.documentElement,b=document.body;var x=Math.max(d.scrollWidth,b?b.scrollWidth:0)>window.innerWidth+1,y=Math.max(d.scrollHeight,b?b.scrollHeight:0)>window.innerHeight+1,o=x+","+y;if(o===last)return;last=o;if(window.ReactNativeWebView)window.ReactNativeWebView.postMessage(JSON.stringify({type:${JSON.stringify(OVERFLOW_MESSAGE_TYPE)},x:x,y:y}));}function schedule(){if(raf)return;if(window.requestAnimationFrame){raf=requestAnimationFrame(report);}else{report();}}report();if(window.ResizeObserver){var r=new ResizeObserver(schedule);r.observe(document.documentElement);if(document.body)r.observe(document.body);}if(window.MutationObserver){var m=new MutationObserver(schedule);m.observe(document.documentElement,{childList:true,subtree:true,attributes:true,characterData:true});}window.addEventListener("resize",schedule);window.addEventListener("load",schedule);document.addEventListener("load",schedule,true);document.addEventListener("input",schedule,true);document.addEventListener("change",schedule,true);document.addEventListener("toggle",schedule,true);document.addEventListener("transitionend",schedule,true);document.addEventListener("animationend",schedule,true);})();true;`;
 
 function postTheme(view: WebView<object> | null, theme: HtmlRenderTheme): void {
     view?.injectJavaScript(
@@ -196,6 +197,23 @@ function HtmlRenderViewBody(props: {
         autoRetriedRef.current = true;
         runRecovery(false);
     };
+
+    const handleWebViewFailureRef = useRef(handleWebViewFailure);
+    useLayoutEffect(() => {
+        handleWebViewFailureRef.current = handleWebViewFailure;
+    });
+
+    // react-native-webview 14.0.1 does not forward WKNavigationDelegate's committed didFailNavigation;
+    // a per-attempt load deadline guarantees a mid-body drop still enters the retry flow.
+    const loadingWebView =
+        source !== null && renderKey !== null && !failed && !recovering && !loaded;
+    useEffect(() => {
+        if (!loadingWebView) return;
+        const timer = setTimeout(() => {
+            handleWebViewFailureRef.current();
+        }, LOAD_TIMEOUT_MS);
+        return () => clearTimeout(timer);
+    }, [loadingWebView, renderKey]);
 
     const scrollProps = webViewScrollProps(nested, overflow);
     const unavailable =

@@ -502,6 +502,64 @@ describe("HtmlRenderView", () => {
         expect(state.webViews).toHaveLength(1);
     });
 
+    test("stalled load enters the automatic recovery and Page unavailable flow after timeout", async () => {
+        const scheduled: (() => void)[] = [];
+        const origSetTimeout = globalThis.setTimeout;
+        const origClearTimeout = globalThis.clearTimeout;
+        const fake = makeFakeCache(
+            { status: "ready", url: "https://machine.ts.net/api/media/tok1", expiresAt: 60_000 },
+            () =>
+                Promise.resolve({
+                    url: "https://machine.ts.net/api/media/tok1",
+                    expiresAt: 60_000,
+                }),
+        );
+
+        try {
+            globalThis.setTimeout = ((fn: () => void, ms?: number) => {
+                if (ms === 20_000) {
+                    scheduled.push(fn);
+                    return scheduled.length as unknown as ReturnType<typeof setTimeout>;
+                }
+                return origSetTimeout(fn, ms);
+            }) as typeof setTimeout;
+            globalThis.clearTimeout = ((id: ReturnType<typeof setTimeout>) => {
+                if (typeof id === "number" && id >= 1 && id <= scheduled.length) {
+                    scheduled[id - 1] = () => {};
+                    return;
+                }
+                origClearTimeout(id);
+            }) as typeof clearTimeout;
+
+            const { container } = mount(<HtmlRenderView render={RENDER} nested width={358} />, {
+                cache: fake.cache,
+            });
+            const initialMountId = latestWebView().mountId;
+            expect(scheduled).toHaveLength(1);
+
+            // First stalled load times out -> one automatic recovery remounts the WebView.
+            await act(async () => {
+                scheduled[0]?.();
+                await Promise.resolve();
+            });
+            expect(fake.mintFreshCalls()).toBe(1);
+            expect(state.webViews).toHaveLength(1);
+            expect(latestWebView().mountId).not.toBe(initialMountId);
+            expect(scheduled).toHaveLength(2);
+
+            // Second consecutive stalled load -> shows Page unavailable.
+            await act(async () => {
+                scheduled[1]?.();
+                await Promise.resolve();
+            });
+            expect(state.webViews).toHaveLength(0);
+            expect(container.textContent).toContain("Page unavailable");
+        } finally {
+            globalThis.setTimeout = origSetTimeout;
+            globalThis.clearTimeout = origClearTimeout;
+        }
+    });
+
     test("content-process termination after frozen expiresAt loads the fresh URL", async () => {
         setSystemTime(new Date(10_000));
         const fake = makeFakeCache(
@@ -853,6 +911,21 @@ describe("HtmlRenderView", () => {
             docScrollHeight = 680;
             checkbox.checked = true;
             checkbox.dispatchEvent(new Event("change", { bubbles: true }));
+            await flush();
+            expect(posted.at(-1)).toBe(
+                JSON.stringify({ type: "taskflow-html-render-overflow", x: false, y: true }),
+            );
+
+            // Reset back to fitting, then finish a CSS transition that reveals an out-of-flow panel.
+            docScrollHeight = 300;
+            panel.className = "expanded";
+            await flush();
+            expect(posted.at(-1)).toBe(
+                JSON.stringify({ type: "taskflow-html-render-overflow", x: false, y: false }),
+            );
+
+            docScrollHeight = 760;
+            panel.dispatchEvent(new Event("transitionend", { bubbles: true }));
             await flush();
             expect(posted.at(-1)).toBe(
                 JSON.stringify({ type: "taskflow-html-render-overflow", x: false, y: true }),
