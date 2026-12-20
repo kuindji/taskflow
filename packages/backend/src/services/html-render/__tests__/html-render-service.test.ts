@@ -105,3 +105,36 @@ test("publishes bounded immutable snapshots and cleans up every refusal", async 
         await rm(dir, { recursive: true, force: true });
     }
 });
+
+test("equal arguments with different prepared snapshots stay ambiguous until identified", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "html-snapshot-"));
+    const store = createMediaStore(dir, "main");
+    await store.init();
+    const service = createHtmlRenderService({
+        store,
+        forbiddenRoots: [],
+        baselineTheme: htmlRenderBaselineTheme,
+    });
+    const image = join(dir, "chart.svg"),
+        page = join(dir, "page.html");
+    const html = `<!doctype html><img src="${image}">`;
+    try {
+        await writeFile(page, html);
+        for (const source of [{ path: page }, { html }]) {
+            const input = { ...source, title: "T", height: 200 };
+            await writeFile(image, '<svg><rect fill="red"/></svg>');
+            const first = await service.publish("s", input);
+            await writeFile(image, '<svg><rect fill="blue"/></svg>');
+            const second = await service.publish("s", input);
+            expect(service.ledger.take("s", { input })).toBeNull();
+            expect(service.ledger.take("s", { reportedRenderId: second.renderId })).toEqual(second);
+            expect(service.ledger.take("s", { reportedRenderId: first.renderId })).toEqual(first);
+            const third = await service.publish("s", input);
+            const fourth = await service.publish("s", input);
+            expect(service.ledger.take("s", { input })).toEqual(third);
+            expect(service.ledger.take("s", { input })).toEqual(fourth);
+        }
+    } finally {
+        await rm(dir, { recursive: true, force: true });
+    }
+});

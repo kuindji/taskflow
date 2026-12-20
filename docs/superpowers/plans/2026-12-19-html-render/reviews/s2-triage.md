@@ -15,3 +15,13 @@ No production fixes made after the gate was identified. Section 3 must not start
 Approve adding `snapshotHash: string` to `HtmlRenderSource`, computed from the exact prepared bytes written by publish. Preserve the existing source hash and copied 8,000-character tail for matching raw/truncated input. When several entries match, return the oldest only if all snapshot hashes agree; otherwise return null without consuming any entry. Reported-ID lookup remains authoritative. Add integration tests for same arguments with changed local image bytes (path and inline HTML), including ambiguous no-ID lookup leaving both entries available by ID, plus identical prepared snapshots retaining oldest-first behavior.
 
 On approval, update Section 2's interface/rule and apply all three fixes test-first with Sol 6.1 high; rerun affected checks and request a fresh Sol 6.2 review carrying these findings.
+
+## Owner approval and fixes
+
+Owner approved the snapshot fingerprint amendment and all three fixes. Base before edits: `14be29913b01911bac2af71d9fd6d285d1799506`.
+
+- Added required `HtmlRenderSource.snapshotHash`, SHA-256 of prepared stored bytes. Source hash still matches raw input; snapshot hashes control ambiguous candidate equivalence. Updated the approved Section 2 contract. New service regression fails on the old code, then passes for both inline and path sources with changing local images, ID recovery without consumption, and identical snapshots oldest first.
+- Added attribute-aware spans for src/srcset, merged with the ported matcher without overlapping replacements. Preserves descriptors, percent/entity path processing and SVG fragments; only recognized image extensions enter the bounded reader. New regression fails before the fix and passes for quoted srcset, unquoted src, missing/forbidden candidates, byte budget enforcement, and remote/data/text contexts.
+- Copied the bounded tail with upstream's utf16le Buffer round trip. New forced-GC regression retained about 64 MiB on old code and passes with a generous 16 MiB ceiling after the fix.
+- All 191 tests across 17 backend files pass, each file in its own process. Repository typecheck, scoped lint with the worktree ignore removed, scoped formatting, and whitespace checks pass. Parent reproduction now yields no incorrect older-render attachment, and srcset/unquoted src are rewritten.
+- Fresh Sol 6.2 review required before Section 3.

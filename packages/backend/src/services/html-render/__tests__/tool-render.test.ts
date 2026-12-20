@@ -5,7 +5,7 @@ const r = (renderId: string) => ({ renderId, title: "T", height: 200 });
 test("out of order, repeated and failed completions consume only their own render", () => {
     const l = createHtmlRenderLedger();
     for (const id of ["a", "b", "c", "d"])
-        l.record("s", { html: id, title: "T", height: 200 }, r(id));
+        l.record("s", { html: id, title: "T", height: 200, snapshotHash: id }, r(id));
     const take = mock((q: Parameters<typeof l.take>[1]) => l.take("s", q));
     const call = {
         toolName: "html_render",

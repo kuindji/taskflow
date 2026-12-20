@@ -58,3 +58,46 @@ test("stops reading as soon as inlined bytes exceed the page budget", async () =
         reader.mockRestore();
     }
 });
+
+test("inlines srcset candidates and unquoted src, preserving descriptors and budgets", async () => {
+    const dir = await realpath(await mkdtemp(join(tmpdir(), "html-srcset-")));
+    const image = join(dir, "one.svg"),
+        other = join(dir, "two.svg");
+    const opts = { forbiddenRoots: [], pageBytesBudget: 25 * 1024 * 1024 };
+    try {
+        await writeFile(image, "<svg><rect/></svg>");
+        await writeFile(other, "<svg><circle/></svg>");
+        const html = `<picture><source srcset="${image} 320w, ${other} 640w"><img src=${image} srcset='${image} 1x, ${other} 2x'></picture>`;
+        const result = await inlineLocalImages(html, opts);
+        expect(result.missing).toEqual([]);
+        expect(result.html.match(/data:image\/svg\+xml;base64,/g)).toHaveLength(5);
+        for (const descriptor of [" 320w", " 640w", " 1x", " 2x"])
+            expect(result.html).toContain(descriptor);
+        expect(
+            (
+                await inlineLocalImages(`<img srcset="${image} 1x, ${other} 2x">`, {
+                    ...opts,
+                    forbiddenRoots: [dir],
+                })
+            ).missing,
+        ).toEqual([image, other]);
+        const missing = join(dir, "missing.svg");
+        expect((await inlineLocalImages(`<img srcset="${missing} 1x">`, opts)).missing).toEqual([
+            missing,
+        ]);
+        await writeFile(image, "<svg>" + " ".repeat(1024) + "</svg>");
+        expect(
+            await inlineLocalImages(html, {
+                ...opts,
+                pageBytesBudget: Buffer.byteLength(html),
+            }).catch((e: unknown) => e),
+        ).toMatchObject({ code: "too_large" });
+        const remote =
+            '<img srcset="https://example.com/a.svg 1x, data:image/svg+xml;base64,PHN2Zy8+ 2x">';
+        expect((await inlineLocalImages(remote, opts)).html).toBe(remote);
+        const text = `<script>const s = '<img src=${image}>';</script><!-- <img src=${image}> -->`;
+        expect((await inlineLocalImages(text, opts)).html).toBe(text);
+    } finally {
+        await rm(dir, { recursive: true, force: true });
+    }
+});

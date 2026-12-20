@@ -3,6 +3,7 @@ import { createHash } from "crypto";
 import type { SdkHtmlRender } from "@taskflow/shared";
 export interface HtmlRenderSource {
     html: string;
+    snapshotHash: string;
     path?: string;
     title: string;
     height: number;
@@ -18,6 +19,7 @@ export interface HtmlRenderLedger {
 }
 interface Entry {
     hash: string;
+    snapshotHash: string;
     tail: string;
     length: number;
     path?: string;
@@ -42,7 +44,9 @@ export function createHtmlRenderLedger(): HtmlRenderLedger {
                 return;
             state.entries.push({
                 hash: hash(source.html),
-                tail: source.html.slice(-8000),
+                snapshotHash: source.snapshotHash,
+                // Copy the bounded tail; Bun substrings can retain the full source.
+                tail: Buffer.from(source.html.slice(-8000), "utf16le").toString("utf16le"),
                 length: source.html.length,
                 path: source.path,
                 title: source.title,
@@ -84,7 +88,7 @@ export function createHtmlRenderLedger(): HtmlRenderLedger {
                 } else return null;
             }
             const entry = matches[0];
-            if (!entry || matches.some((e) => e.hash !== entry.hash)) return null;
+            if (!entry || matches.some((e) => e.snapshotHash !== entry.snapshotHash)) return null;
             state.entries.splice(state.entries.indexOf(entry), 1);
             state.taken.add(entry.render.renderId);
             if (state.taken.size > 256) {

@@ -43,11 +43,55 @@ const blankPlainTextAttrs = (tag: string) =>
         value && PLAIN_TEXT_ATTR.test(name) ? attr.slice(0, -value.length) + blank(value) : attr,
     );
 
+// Attribute spans include unquoted src and each srcset URL, without its descriptor.
+const imageAttributeReferences = (html: string) => {
+    const references: { start: number; end: number; path: string }[] = [];
+    for (const context of html.matchAll(HTML_COMMENT_CONTEXT)) {
+        const tag = context[1] ?? context[0];
+        if (!isStartTag(tag)) continue;
+        const attrs = /([^\s"'<>/=]+)(?:\s*=\s*("[^"]*"|'[^']*'|[^\s>]+))?/dg;
+        for (const attr of tag.matchAll(attrs)) {
+            if (!/^(?:src|srcset)$/i.test(attr[1] ?? "")) continue;
+            const span = attr.indices?.[2];
+            if (!span) continue;
+            const raw = attr[2] ?? "";
+            const quoted = raw.startsWith('"') || raw.startsWith("'");
+            const value = quoted ? raw.slice(1, -1) : raw;
+            const base = context.index + span[0] + (quoted ? 1 : 0);
+            const add = (start: number, end: number) => {
+                const fragment = value.slice(start, end).match(/\.svg(#.*)$/i);
+                if (fragment?.[1]) end -= fragment[1].length;
+                const path = decodeHtmlAttribute(value.slice(start, end), true);
+                if (!new RegExp(`\\.(?:${IMAGE_EXTENSIONS})$`, "i").test(path)) return;
+                if (/^(?:\/(?![\\/])|[a-z]:[\\/]|file:\/\/\/)/i.test(path) && !isNetworkPath(path))
+                    references.push({ start: base + start, end: base + end, path });
+            };
+            if (attr[1]?.toLowerCase() === "src") {
+                add(0, value.length);
+                continue;
+            }
+            let cursor = 0;
+            while (cursor < value.length) {
+                while (/[\s,]/.test(value.charAt(cursor)) && cursor < value.length) cursor++;
+                const start = cursor;
+                while (cursor < value.length && !/\s/.test(value.charAt(cursor))) cursor++;
+                let end = cursor;
+                while (end > start && value[end - 1] === ",") end--;
+                if (end > start) add(start, end);
+                if (end < cursor) continue;
+                // Skip width/density descriptors to the next candidate.
+                while (cursor < value.length && value[cursor] !== ",") cursor++;
+            }
+        }
+    }
+    return references;
+};
+
 // A path in text content or a text attribute like `title` is visible text, never an image reference.
 const findLocalImages = (html: string) => {
     const contexts = html.matchAll(HTML_COMMENT_CONTEXT);
     let context = contexts.next().value;
-    return Array.from(
+    const matched = Array.from(
         // Blank comments and text attribute values without shifting offsets; keep everything else.
         html
             .replace(HTML_COMMENT_CONTEXT, (source, openTag: string | undefined) =>
@@ -75,6 +119,14 @@ const findLocalImages = (html: string) => {
                 : rawPath;
         return path !== rawPath && isNetworkPath(path) ? [] : [{ start, end, path }];
     });
+    const attributes = imageAttributeReferences(html);
+    // Attribute-aware matches replace overlapping generic quoted-path matches.
+    return [
+        ...matched.filter(
+            (ref) => !attributes.some((attr) => ref.start < attr.end && attr.start < ref.end),
+        ),
+        ...attributes,
+    ].sort((a, b) => a.start - b.start);
 };
 
 // Inside a JS string literal a Windows path's backslashes are escaped.

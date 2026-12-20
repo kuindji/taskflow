@@ -79,8 +79,9 @@ export function inlineLocalImages(
 // HtmlRenderError("too_large").
 
 // render-ledger.ts
-export interface HtmlRenderSource { html: string; path?: string; title: string; height: number }
+export interface HtmlRenderSource { html: string; path?: string; title: string; height: number; snapshotHash: string }
 // html = the page text as received or read, before preparation; title/height as the agent sent them.
+// snapshotHash = SHA-256 of the exact prepared bytes stored by publish (owner-approved, 2026-12-20).
 export interface HtmlRenderTakeQuery { reportedRenderId?: string; input?: unknown }
 export interface HtmlRenderLedger {
     record(sessionId: string, source: HtmlRenderSource, render: SdkHtmlRender): void; // ≤ 64 per session, oldest dropped
@@ -88,13 +89,13 @@ export interface HtmlRenderLedger {
     // t3code takeHtmlRender: reportedRenderId given → the untaken entry with that id, else null
     // (no input matching). Else port matchingPageIndex on `input` (the call's raw arguments):
     // both path and html → null; path → the untaken entries with the same path, title and height
-    // (height may arrive as a numeric string): one → it; several with the same content hash →
+    // (height may arrive as a numeric string): one → it; several with the same snapshotHash →
     // the oldest; several with different content → null (deviation from t3code, which assumes
     // publish-order completion: an ambiguous match shows a plain tool row, never a wrong page);
     // html → path-less entries with the same title and
-    // height whose html hash matches, or whose kept 8,000-character tail ends with the input's
+    // height whose html hash matches, or whose independently copied 8,000-character tail ends with the input's
     // tail after Antigravity's "[Earlier output truncated]\n\n" marker; several matches with the
-    // same hash → the oldest; several different matches → null. A taken entry is removed, and
+    // same snapshotHash → the oldest; several different snapshot hashes → null. A taken entry is removed, and
     // its renderId is remembered as taken (≤ 256 per session) so it is never returned again.
     forget(sessionId: string): void;                                   // on session end/delete
 }
@@ -142,7 +143,7 @@ export function createHtmlRenderService(deps: {
 1. Exactly one of `html` / `path` (else `invalid_request`); `html` 1–512,000 characters; title 1–200 after trim.
 2. Read (`readPageFile` for `path`) → `rejectViewportHeight` → `injectHtmlRenderBootstrap(html, baselineTheme())` → `inlineLocalImages` (missing → `images_missing` with the list).
 3. Write, following `saveToolImage` (`tool-images.ts:151-179`): `renderId` = `crypto.randomUUID()` lowercased; `store.reserve(sessionId, bytes)` (null → `unavailable`, "Media storage is full"); `reservation.openWriter()` (null → `release()`, `unavailable`); create the `html` dir (`0o700`); write `<renderId>.html.part` (`0o600`, or the `.part` name `FILE_NAME` accepts), rename to `<renderId>.html`; `reservation.commit()` false → remove the final file, `unavailable`. On any throw: remove the `.part`, `release()`. Always end the writer.
-4. Only after a successful `commit()`: `ledger.record(sessionId, { html: <source text>, path, title, height }, render)` and return `render = { renderId, title: <trimmed>, height: clampHtmlRenderHeight(height) }`.
+4. Only after a successful `commit()`: `ledger.record(sessionId, { html: <source text>, path, title, height, snapshotHash: <SHA-256 of prepared bytes> }, render)` and return `render = { renderId, title: <trimmed>, height: clampHtmlRenderHeight(height) }`.
 
 `baselineTheme` comes from `services/html-render/baseline-theme.ts` `htmlRenderBaselineTheme()` (Section 3 passes it when it builds the service in `index.ts`): `htmlRenderThemeFromCssVariables(deriveTheme(<the backend's default dark and light theme records>).css, <"dark" | "light">, fonts)`. Use the theme records the backend already knows (`packages/shared/src/themes`); if no default light/dark pair exists, use the first built-in dark and light records and say so in `handoff.md`.
 

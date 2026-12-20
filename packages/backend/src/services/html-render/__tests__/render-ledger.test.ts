@@ -1,7 +1,14 @@
+import { heapStats } from "bun:jsc";
 import { test, expect } from "bun:test";
 import { createHtmlRenderLedger } from "../render-ledger";
 const render = (renderId: string) => ({ renderId, title: "T", height: 200 });
-const source = (html: string, path?: string) => ({ html, path, title: "T", height: 200 });
+const source = (html: string, path?: string) => ({
+    html,
+    path,
+    title: "T",
+    height: 200,
+    snapshotHash: html,
+});
 test("ledger isolates sessions, ids and input; same content oldest first, ambiguous content stays", () => {
     const l = createHtmlRenderLedger();
     const rec = (id: string, html: string, path?: string) =>
@@ -34,4 +41,22 @@ test("ledger isolates sessions, ids and input; same content oldest first, ambigu
     expect(l.take("s", { reportedRenderId: "b0" })).toBeNull();
     l.forget("s");
     expect(l.take("s", { reportedRenderId: "b64" })).toBeNull();
+});
+
+test("ledger tails do not retain full source strings", () => {
+    const ledger = createHtmlRenderLedger();
+    Bun.gc(true);
+    const before = heapStats().heapSize;
+    for (let i = 0; i < 8; i++) {
+        const html = String(i) + "x".repeat(8 * 1024 * 1024);
+        ledger.record(
+            "memory",
+            { html, title: "T", height: 200, snapshotHash: String(i) },
+            render(`memory-${i}`),
+        );
+    }
+    Bun.gc(true);
+    const retained = heapStats().heapSize - before;
+    ledger.forget("memory");
+    expect(retained).toBeLessThan(16 * 1024 * 1024);
 });

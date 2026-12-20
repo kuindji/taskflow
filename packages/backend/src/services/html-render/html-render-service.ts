@@ -1,5 +1,6 @@
 // Ported from t3code (MIT): apps/server/src/htmlRender/HtmlRender.ts at 6e8a3394 (prepare and publish).
 import { mkdirSync, writeFileSync, renameSync, unlinkSync } from "fs";
+import { createHash } from "crypto";
 import { dirname } from "path";
 import {
     HTML_RENDER_MAX_INLINE_CHARS,
@@ -99,7 +100,13 @@ export function createHtmlRenderService(deps: {
             const render = { renderId, title, height: clampHtmlRenderHeight(input.height) };
             ledger.record(
                 sessionId,
-                { html, path: input.path, title: input.title, height: input.height },
+                {
+                    html,
+                    path: input.path,
+                    title: input.title,
+                    height: input.height,
+                    snapshotHash: createHash("sha256").update(bytes).digest("hex"),
+                },
                 render,
             );
             return render;
