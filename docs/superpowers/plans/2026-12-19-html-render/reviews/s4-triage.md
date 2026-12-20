@@ -25,3 +25,9 @@ Round1 verdict Changes required at f8210b38. Owner chose support for offloaded p
 ## Final continuation at b9e84322
 
 All four round1 findings addressed. User-approved registry stages the generated PNG and emits opaque previewId; verified Antigravity claims synchronously into existing tool-image storage, session-bound and digest-deduplicated, without interpreting provider file paths.164 affected tests pass, including109 ACP; root typecheck/scopedlint/format/whitespace pass. All5 parent real-browser tests pass. Final live Claude/Codex/Antigravity prompting HTTP calls each attach PNG served via signedGET200 and nine measured renderheights, no prompts/errors, storedHTMLverified. Allsessionsclosed/sandboxstopped. Re-review round2 at b9e84322 is running; do not chain before consuming verdict.
+
+## Round 2: confirmed inline quota defect
+
+Sol 6.2 returned Changes required at b9e84322; all prior findings are resolved. Parent independently reproduced the remaining defect with a controlled64-byte PNG and quota sufficient for exactly one copy: staging succeeds, inline save/lookup return null, unstaged control saves successfully. Reproduction: ignored `.superpowers/sdd/s4-headless-chrome/quota-repro.ts`.
+
+Correction: inline Claude/Codex previews pass the verified successful previewId into the image sink, which adopts staged bytes only when their digest matches the incoming PNG. This reuses the existing ownership transfer and avoids a second reservation; failed, unrelated, unknown or mismatched outputs retain ordinary storage behavior and cannot consume a sibling's staged preview. Tests must fail before the fix and prove both driver paths retain their thumbnail near quota. No new product choice is required. Implementation/re-review pending.
