@@ -176,6 +176,7 @@ describe("SdkComposer image attachments", () => {
             sessionId: "s1",
             cache: null,
             attachmentsSupported: true,
+            htmlRenderSupported: false,
             openViewer: () => {},
             closeViewer: () => {},
             host: {},

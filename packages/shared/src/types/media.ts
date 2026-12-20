@@ -3,7 +3,8 @@ export type SdkMediaResource =
     /** Absolute, or relative to the session cwd (`SessionRef.cwd`). */
     | { kind: "file"; path: string }
     | { kind: "tool-output"; itemId: string; index: number }
-    | { kind: "attachment"; attachmentId: string };
+    | { kind: "attachment"; attachmentId: string }
+    | { kind: "html-render"; renderId: string };
 
 export interface MediaUrlCreatePayload {
     sessionId: string;
@@ -54,6 +55,8 @@ export interface SdkOutputImage {
 /** A stable cache key for one resource of one session. */
 export function mediaResourceKey(sessionId: string, resource: SdkMediaResource): string {
     switch (resource.kind) {
+        case "html-render":
+            return JSON.stringify([sessionId, resource.kind, resource.renderId]);
         case "file":
             return JSON.stringify([sessionId, resource.kind, resource.path]);
         case "tool-output":

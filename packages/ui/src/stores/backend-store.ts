@@ -287,6 +287,7 @@ export function publishBackendMedia(id: string, info: SystemInfoResponse): void 
         origin,
         readSupported: info.media !== undefined,
         attachmentsSupported: info.media?.attachments === true,
+        htmlRenderSupported: info.media?.htmlRender === true,
     };
     useBackendStore.setState((state) => {
         const prev = state.mediaById[id];
@@ -294,7 +295,8 @@ export function publishBackendMedia(id: string, info: SystemInfoResponse): void 
             prev &&
             prev.origin === next.origin &&
             prev.readSupported === next.readSupported &&
-            prev.attachmentsSupported === next.attachmentsSupported
+            prev.attachmentsSupported === next.attachmentsSupported &&
+            prev.htmlRenderSupported === next.htmlRenderSupported
         ) {
             return state;
         }

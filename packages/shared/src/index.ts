@@ -53,3 +53,5 @@ export * from "./utils/sdk-search-output";
 export * from "./utils/pairing";
 export * from "./utils/pending-kind";
 export * from "./utils/display-status";
+export * from "./types/html-render";
+export * from "./utils/html-render";

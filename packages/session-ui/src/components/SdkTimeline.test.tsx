@@ -24,6 +24,7 @@ const MEDIA: SdkSessionMedia = {
     origin: "http://127.0.0.1:4000",
     readSupported: true,
     attachmentsSupported: true,
+    htmlRenderSupported: false,
 };
 
 const BASE = { turnId: "turn-1", createdAt: "2026-12-18T00:00:00.000Z" };

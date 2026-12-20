@@ -45,6 +45,7 @@ export function MediaProvider(props: {
     const origin = media?.origin ?? "";
     const supported = media?.readSupported ?? false;
     const attachmentsSupported = media?.attachmentsSupported ?? false;
+    const htmlRenderSupported = media?.htmlRenderSupported ?? false;
     const [held, setHeld] = useState<HeldCache | null>(null);
     const [machineSet, setMachineSet] = useState(false);
 
@@ -95,11 +96,12 @@ export function MediaProvider(props: {
             sessionId,
             cache,
             attachmentsSupported,
+            htmlRenderSupported,
             openViewer,
             closeViewer: (items) => mediaViewerSession().close(items),
             host: {},
         }),
-        [sessionId, cache, attachmentsSupported, openViewer],
+        [sessionId, cache, attachmentsSupported, htmlRenderSupported, openViewer],
     );
     const mobile = useMemo<MobileMedia>(() => ({ generation }), [generation]);
 

@@ -152,7 +152,7 @@ The page-side fragment keys change from t3code's `t3-theme` / `t3-contain-scroll
 
 ### Task 1.1: Types and the reference helpers
 
-- [ ] **Step 1: Write the failing tests** in `html-render.test.ts` (and update the exact `SdkSessionMedia` `toEqual` in `packages/ui/src/providers/WebSocketProvider.test.tsx` ~:74-78 to include `htmlRenderSupported`; typecheck doesn't catch it):
+- [x] **Step 1: Write the failing tests** in `html-render.test.ts` (and update the exact `SdkSessionMedia` `toEqual` in `packages/ui/src/providers/WebSocketProvider.test.tsx` ~:74-78 to include `htmlRenderSupported`; typecheck doesn't catch it):
   - `clampHtmlRenderHeight`: `10 → 80`, `5000 → 2000`, `333.6 → 334`.
   - `readHtmlRenderReference`: accepts `{renderId:"abc-1", title:"  Chart ", height:400}` → title `"Chart"`; rejects `renderId:"../x"` and `"A"` (uppercase); title `""` → `"HTML"`; 25 `heights` pairs → `heights` undefined; `[[640,300],[320,500]]` → sorted `[[320,500],[640,300]]`.
   - `htmlRenderFrameHeight` (values computed from t3code's algorithm): `{height:400}` at width 500 → 400; `{height:400, heights:[[320,900],[640,300]]}` at width 500 → 900 and at width 300 → 900 (measured at 728 is 300 ≤ 400, so the cap is 2000); `{height:400, heights:[[320,900],[728,500]]}` at width 320 → 400 (measured at 728 is 500 > 400, so capped at 400); with `contentHeight: 50000` → 20000. Port t3code's own case verbatim (`htmlRender.test.ts:13-30`): heights `[[728,350],[1000,700],[1144,250]]`, height 600, at widths 1143, 1144, 1145, 1300 → 700, 250, 250, 250.
@@ -161,10 +161,10 @@ The page-side fragment keys change from t3code's `t3-theme` / `t3-contain-scroll
   - `isHtmlRenderToolName`: true for the five forms; false for `"mcp__other__html_render"` and `"html_render_x"`.
   - `mediaResourceKey("s1", {kind:"html-render", renderId:"r1"})` → `'["s1","html-render","r1"]'`.
   - Capability producers (one test file each, run separately): desktop `publishBackendMedia` and mobile `setMedia` publish `htmlRenderSupported: true` when `SystemInfo.media.htmlRender` is true, `false` when absent; a reconnect to the **same origin** whose capability changes false → true publishes a new media value (the equality check includes the field).
-- [ ] **Step 2: Run** `bun test packages/shared/src/utils/html-render/html-render.test.ts` → fails (module missing).
-- [ ] **Step 3: Implement** the types, `reference.ts` and the capability field per the Interfaces block.
-- [ ] **Step 4: Run** the test → passes. `bun run typecheck` passes (the new union member must be handled in every `switch` over `SdkMediaResource["kind"]` in the repo; for now each new case throws or returns null with a `// Section 2` comment only where the backend handles it, and clients treat it as unavailable).
-- [ ] **Step 5: Commit** `feat(shared): html render types and reference helpers`.
+- [x] **Step 2: Run** `bun test packages/shared/src/utils/html-render/html-render.test.ts` → fails (module missing).
+- [x] **Step 3: Implement** the types, `reference.ts` and the capability field per the Interfaces block.
+- [x] **Step 4: Run** the test → passes. `bun run typecheck` passes (the new union member must be handled in every `switch` over `SdkMediaResource["kind"]` in the repo; for now each new case throws or returns null with a `// Section 2` comment only where the backend handles it, and clients treat it as unavailable).
+- [x] **Step 5: Commit** `feat(shared): html render types and reference helpers`.
 
 ### Task 1.2: Theme, bootstrap and protocol
 

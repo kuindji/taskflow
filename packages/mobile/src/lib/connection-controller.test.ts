@@ -1326,6 +1326,7 @@ describe("connection controller: media", () => {
             origin: A,
             readSupported: true,
             attachmentsSupported: true,
+            htmlRenderSupported: false,
         });
     });
 
@@ -1339,6 +1340,7 @@ describe("connection controller: media", () => {
             origin: A,
             readSupported: false,
             attachmentsSupported: false,
+            htmlRenderSupported: false,
         });
 
         const h2 = harness(two, { autoHandshake: info({ current: 3, minSupported: 3 }) });
@@ -1381,6 +1383,26 @@ describe("connection controller: media", () => {
         h.handshakes[2]?.resolve(WITH_MEDIA);
         await flush();
         expect(c.getMedia()).toBe(upgraded);
+    });
+
+    test("a same-origin reconnect publishes a changed html-render capability", async () => {
+        const h = harness(two, { autoHandshake: null });
+        const c = createConnectionController(h.deps);
+        await c.init();
+        h.clients[0]?.open();
+        h.handshakes[0]?.resolve(WITH_MEDIA);
+        await flush();
+        const before = c.getMedia();
+        expect(before?.htmlRenderSupported).toBe(false);
+        h.clients[0]?.setStatus("reconnecting");
+        h.clients[0]?.reopen();
+        h.handshakes[1]?.resolve({
+            ...WITH_MEDIA,
+            media: { version: 1, attachments: true, htmlRender: true },
+        });
+        await flush();
+        expect(c.getMedia()?.htmlRenderSupported).toBe(true);
+        expect(c.getMedia()).not.toBe(before);
     });
 
     test("a machine switch clears media until the new machine's handshake", async () => {

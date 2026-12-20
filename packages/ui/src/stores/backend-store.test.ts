@@ -415,7 +415,7 @@ describe("backend store attach", () => {
 
 describe("backend store media record", () => {
     test("a rehandshake with media after an old backend updates the record; detach drops it", async () => {
-        const answer: { media?: { version: 1; attachments: boolean } } = {};
+        const answer: { media?: { version: 1; attachments: boolean; htmlRender?: boolean } } = {};
         const backend = startBackend(() => ({
             protocolVersion: PROTOCOL_VERSION,
             backendUid: "abc123",
@@ -431,6 +431,7 @@ describe("backend store media record", () => {
             origin: backend.origin,
             readSupported: false,
             attachmentsSupported: false,
+            htmlRenderSupported: false,
         });
 
         // The same answer again keeps the record, so chats keep their cache.
@@ -443,7 +444,14 @@ describe("backend store media record", () => {
             origin: backend.origin,
             readSupported: true,
             attachmentsSupported: true,
+            htmlRenderSupported: false,
         });
+
+        const beforeRender = store.getState().mediaById.abc123;
+        answer.media = { version: 1, attachments: true, htmlRender: true };
+        await store.getState().rehandshake("abc123");
+        expect(store.getState().mediaById.abc123?.htmlRenderSupported).toBe(true);
+        expect(store.getState().mediaById.abc123).not.toBe(beforeRender);
 
         await store.getState().detach("abc123");
         expect(store.getState().mediaById.abc123).toBeUndefined();

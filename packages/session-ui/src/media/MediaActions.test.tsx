@@ -79,6 +79,7 @@ const MEDIA: SdkSessionMedia = {
     origin: "http://127.0.0.1:4000",
     readSupported: true,
     attachmentsSupported: false,
+    htmlRenderSupported: false,
 };
 
 function fileItem(path: string): MediaItem {

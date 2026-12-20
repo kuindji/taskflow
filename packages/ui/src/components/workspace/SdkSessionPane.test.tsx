@@ -225,7 +225,12 @@ async function showChatImage(text: string, beforeShow?: () => Promise<string>) {
     useBackendStore.setState((state) => ({
         mediaById: {
             ...state.mediaById,
-            [BACKEND]: { origin: server.origin, readSupported: true, attachmentsSupported: false },
+            [BACKEND]: {
+                origin: server.origin,
+                readSupported: true,
+                attachmentsSupported: false,
+                htmlRenderSupported: false,
+            },
         },
     }));
     const otherOrigin = await beforeShow?.();

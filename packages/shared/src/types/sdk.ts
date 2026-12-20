@@ -1,3 +1,4 @@
+import type { SdkHtmlRender } from "./html-render";
 import type { SdkPendingAttentionKind } from "../utils/pending-kind";
 import type { SdkImageAttachment, SdkOutputImage } from "./media";
 import type { SessionStatus } from "./task";
@@ -87,6 +88,8 @@ export interface SdkFileSearchItem extends SdkTurnItemBase {
 }
 
 export interface SdkToolCallItem extends SdkTurnItemBase {
+    /** Set by the backend when an html_render call completes. */
+    htmlRender?: SdkHtmlRender;
     kind: "tool_call";
     toolName: string;
     inputSummary?: string;

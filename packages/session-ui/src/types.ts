@@ -21,6 +21,7 @@ export interface SdkSessionMedia {
     readSupported: boolean;
     /** The backend takes image uploads with prompts. */
     attachmentsSupported: boolean;
+    htmlRenderSupported: boolean;
 }
 
 export interface SdkSessionHostCallbacks {

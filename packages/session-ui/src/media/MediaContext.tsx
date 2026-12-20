@@ -53,6 +53,7 @@ export function SdkMediaProvider({
     const origin = media?.origin ?? "";
     const readSupported = media?.readSupported ?? false;
     const attachmentsSupported = media?.attachmentsSupported ?? false;
+    const htmlRenderSupported = media?.htmlRenderSupported ?? false;
     const [held, setHeld] = useState<HeldCache | null>(null);
 
     // An effect, not a memo: the cache subscribes to the transport, and StrictMode's second
@@ -99,6 +100,7 @@ export function SdkMediaProvider({
             sessionId,
             cache,
             attachmentsSupported,
+            htmlRenderSupported,
             openViewer,
             closeViewer,
             host: { onOpenFile, onDownloadMedia, onOpenExternalUrl },
@@ -107,6 +109,7 @@ export function SdkMediaProvider({
             cache,
             sessionId,
             attachmentsSupported,
+            htmlRenderSupported,
             openViewer,
             closeViewer,
             onOpenFile,

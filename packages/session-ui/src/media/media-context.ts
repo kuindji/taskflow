@@ -17,6 +17,7 @@ export interface SessionMedia {
     cache: MediaUrlCache | null;
     /** The backend takes image uploads with prompts. */
     attachmentsSupported: boolean;
+    htmlRenderSupported: boolean;
     /**
      * Opens the media viewer on `items[index]`. `fragment` (a link's `#t=…` or an SVG's `#…`,
      * with its `#`) is appended to that item's URL.

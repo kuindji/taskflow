@@ -275,6 +275,8 @@ export function createMediaAccess(deps: MediaAccessDeps): MediaAccess {
         sessionId: string,
         resource: Exclude<SdkMediaResource, { kind: "file" }>,
     ): Promise<{ area: StoreArea; file: string; displayName: string; mimeType: string }> => {
+        // Section 2 adds render storage and serving.
+        if (resource.kind === "html-render") throw new MediaError("not-found");
         if (resource.kind === "tool-output") {
             const entry = await deps.toolOutputImage(sessionId, resource.itemId, resource.index);
             if (!entry) throw new MediaError("not-found");

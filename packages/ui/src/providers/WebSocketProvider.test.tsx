@@ -75,6 +75,7 @@ test("the dev renderer publishes backend ready and its media support when its so
             origin: `http://localhost:${port}`,
             readSupported: true,
             attachmentsSupported: false,
+            htmlRenderSupported: false,
         });
         attachments = true;
         await server.stop(true);

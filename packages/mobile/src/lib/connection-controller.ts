@@ -285,7 +285,8 @@ export function createConnectionController(deps: ConnectionControllerDeps): Conn
                 next &&
                 media.origin === next.origin &&
                 media.readSupported === next.readSupported &&
-                media.attachmentsSupported === next.attachmentsSupported)
+                media.attachmentsSupported === next.attachmentsSupported &&
+                media.htmlRenderSupported === next.htmlRenderSupported)
         ) {
             return;
         }
@@ -354,6 +355,7 @@ export function createConnectionController(deps: ConnectionControllerDeps): Conn
             origin: l.machine.origin,
             readSupported: info.media !== undefined,
             attachmentsSupported: info.media?.attachments === true,
+            htmlRenderSupported: info.media?.htmlRender === true,
         });
         setReadyEpoch(++gateOpenings);
         stopUnreachableTimer(l);
