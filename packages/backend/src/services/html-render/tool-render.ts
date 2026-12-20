@@ -44,14 +44,8 @@ export function resolveToolHtmlRender(
     if (!isHtmlRenderToolName(call.toolName)) return undefined;
     if (call.previous?.htmlRender) return call.previous.htmlRender;
     const reported = reportedRender(call.output, call.rawOutput);
-    if (call.status === "completed" && !call.isError)
-        // An identical call that completed first without its ID may have taken this one's
-        // record by input; the identical page it left is this call's page.
-        return (
-            (reported ? take({ reportedRenderId: reported.renderId }) : null) ??
-            take({ input: call.input }) ??
-            undefined
-        );
+    const query = reported ? { reportedRenderId: reported.renderId } : { input: call.input };
+    if (call.status === "completed" && !call.isError) return take(query) ?? undefined;
     if (
         (call.status === "failed" || call.isError) &&
         call.previous?.status !== "completed" &&

@@ -91,14 +91,25 @@ test("a reported ID that an identical earlier completion took falls back to the 
     expect(resolveToolHtmlRender(take, { ...call, output: "Shown" })).toEqual(r("first"));
     // The first call then reports its own ID, already taken: it gets the identical page left.
     expect(
-        resolveToolHtmlRender(take, { ...call, output: JSON.stringify({ htmlRender: r("first") }) }),
+        resolveToolHtmlRender(take, {
+            ...call,
+            output: JSON.stringify({ htmlRender: r("first") }),
+        }),
     ).toEqual(r("second"));
 });
 
 test("a render ID in an MCP result's structured content is used when the text is a summary", () => {
     const ledger = createHtmlRenderLedger();
-    ledger.record("s", { html: "v1", path: "/p.html", title: "T", height: 200, snapshotHash: "v1" }, r("one"));
-    ledger.record("s", { html: "v2", path: "/p.html", title: "T", height: 200, snapshotHash: "v2" }, r("two"));
+    ledger.record(
+        "s",
+        { html: "v1", path: "/p.html", title: "T", height: 200, snapshotHash: "v1" },
+        r("one"),
+    );
+    ledger.record(
+        "s",
+        { html: "v2", path: "/p.html", title: "T", height: 200, snapshotHash: "v2" },
+        r("two"),
+    );
     const take = (q: Parameters<typeof ledger.take>[1]) => ledger.take("s", q);
     const call = {
         toolName: "taskflow/html_render",
@@ -119,4 +130,28 @@ test("a render ID in an MCP result's structured content is used when the text is
             rawOutput: { result: { structuredContent: { htmlRender: r("one") } } },
         }),
     ).toEqual(r("one"));
+});
+
+test("an evicted render's reported ID never takes another call's page from the same path", () => {
+    const ledger = createHtmlRenderLedger();
+    const page = { path: "/report.html", title: "T", height: 200 };
+    ledger.record("s", { ...page, html: "a", snapshotHash: "a" }, r("a"));
+    for (let i = 0; i < 63; i++)
+        ledger.record(
+            "s",
+            { html: `x${i}`, title: "X", height: 100, snapshotHash: `x${i}` },
+            r(`x${i}`),
+        );
+    ledger.record("s", { ...page, html: "b", snapshotHash: "b" }, r("b"));
+    const take = (q: Parameters<typeof ledger.take>[1]) => ledger.take("s", q);
+    const call = {
+        toolName: "html_render",
+        status: "completed" as const,
+        isError: false,
+        input: page,
+    };
+    expect(
+        resolveToolHtmlRender(take, { ...call, output: JSON.stringify({ htmlRender: r("a") }) }),
+    ).toBeUndefined();
+    expect(resolveToolHtmlRender(take, { ...call, output: "Shown" })).toEqual(r("b"));
 });

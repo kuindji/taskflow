@@ -1,7 +1,9 @@
 import { readToolMetadata } from "../html-render/tool-metadata";
 // Ported from t3code (MIT): apps/server/src/orchestration-v2/Adapters/ClaudeAdapter.ts at 6e8a3394 (MCP wiring and render attachment).
 import {
+    HTML_PREVIEW_TOOL_NAME,
     HTML_RENDER_MCP_SERVER,
+    HTML_RENDER_TOOL_NAME,
     isHtmlRenderToolName,
     isHtmlPreviewToolName,
 } from "@taskflow/shared";
@@ -2346,7 +2348,9 @@ export class ClaudeSdkDriver implements SdkSessionDriver {
                     timeout: 120000,
                 },
             },
-            allowedTools: ["mcp__taskflow__html_render", "mcp__taskflow__html_preview"],
+            allowedTools: [HTML_RENDER_TOOL_NAME, HTML_PREVIEW_TOOL_NAME].map(
+                (tool) => `mcp__${HTML_RENDER_MCP_SERVER}__${tool}`,
+            ),
             abortController: queryAbortController,
             includePartialMessages: true,
             thinking: { type: "adaptive", display: "summarized" },

@@ -9,6 +9,7 @@ import {
     HTML_RENDER_COLUMN_WIDTH,
     HTML_RENDER_TOOL_NAME,
     HTML_PREVIEW_TOOL_NAME,
+    HTML_RENDER_MCP_SERVER,
 } from "./constants";
 function readMeasuredHeights(value: unknown) {
     if (
@@ -119,10 +120,10 @@ export function createHtmlRenderHeightFollower() {
 function isToolName(toolName: string, name: string): boolean {
     return [
         name,
-        `mcp__taskflow__${name}`,
-        `taskflow/${name}`,
-        `taskflow_${name}`,
-        `taskflow.${name}`,
+        `mcp__${HTML_RENDER_MCP_SERVER}__${name}`,
+        `${HTML_RENDER_MCP_SERVER}/${name}`,
+        `${HTML_RENDER_MCP_SERVER}_${name}`,
+        `${HTML_RENDER_MCP_SERVER}.${name}`,
     ].includes(toolName);
 }
 export function isHtmlRenderToolName(toolName: string): boolean {

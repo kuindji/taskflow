@@ -17,6 +17,7 @@ export interface HtmlRenderLedger {
     take(sessionId: string, query: HtmlRenderTakeQuery): SdkHtmlRender | null;
     forget(sessionId: string): void;
 }
+type TakenPage = Pick<Entry, "snapshotHash" | "path" | "title" | "height">;
 interface Entry {
     hash: string;
     snapshotHash: string;
@@ -29,12 +30,14 @@ interface Entry {
 }
 const hash = (s: string) => createHash("sha256").update(s).digest("hex");
 export function createHtmlRenderLedger(): HtmlRenderLedger {
-    const sessions = new Map<string, { entries: Entry[]; taken: Set<string> }>();
+    // `taken` keeps, for an ID an input match consumed, the page that match took: a call that
+    // later reports that ID gets an identical page left, never a different one.
+    const sessions = new Map<string, { entries: Entry[]; taken: Map<string, TakenPage | null> }>();
     return {
         record(s, source, render) {
             let state = sessions.get(s);
             if (!state) {
-                state = { entries: [], taken: new Set() };
+                state = { entries: [], taken: new Map() };
                 sessions.set(s, state);
             }
             if (
@@ -59,9 +62,20 @@ export function createHtmlRenderLedger(): HtmlRenderLedger {
             const state = sessions.get(s);
             if (!state) return null;
             let matches: Entry[];
-            if (query.reportedRenderId !== undefined)
-                matches = state.entries.filter((e) => e.render.renderId === query.reportedRenderId);
-            else {
+            const byInput = query.reportedRenderId === undefined;
+            if (query.reportedRenderId !== undefined) {
+                const id = query.reportedRenderId;
+                matches = state.entries.filter((e) => e.render.renderId === id);
+                const takenBy = state.taken.get(id);
+                if (matches.length === 0 && takenBy)
+                    matches = state.entries.filter(
+                        (e) =>
+                            e.snapshotHash === takenBy.snapshotHash &&
+                            e.path === takenBy.path &&
+                            e.title === takenBy.title &&
+                            e.height === takenBy.height,
+                    );
+            } else {
                 const input = query.input;
                 if (typeof input !== "object" || input === null) return null;
                 const { path, html, title, height } = input as Record<string, unknown>;
@@ -90,9 +104,13 @@ export function createHtmlRenderLedger(): HtmlRenderLedger {
             const entry = matches[0];
             if (!entry || matches.some((e) => e.snapshotHash !== entry.snapshotHash)) return null;
             state.entries.splice(state.entries.indexOf(entry), 1);
-            state.taken.add(entry.render.renderId);
+            const { snapshotHash, path, title, height } = entry;
+            state.taken.set(
+                entry.render.renderId,
+                byInput ? { snapshotHash, path, title, height } : null,
+            );
             if (state.taken.size > 256) {
-                const oldest = state.taken.values().next().value;
+                const oldest = state.taken.keys().next().value;
                 if (oldest !== undefined) state.taken.delete(oldest);
             }
             return entry.render;

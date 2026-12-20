@@ -14984,7 +14984,11 @@ describe("AcpDriver tool-output images", () => {
         const input = { path: "/tmp/page.html", title: "Page", height: 120 };
         const renders = ["v1", "v2"].map((v) => ({ renderId: v, title: "Page", height: 120 }));
         for (const render of renders)
-            ledger.record("session", { html: render.renderId, snapshotHash: render.renderId, ...input }, render);
+            ledger.record(
+                "session",
+                { html: render.renderId, snapshotHash: render.renderId, ...input },
+                render,
+            );
         const { events, emit, close } = await startWithMedia({
             agentType: "antigravity",
             htmlRenders: { take: (query) => ledger.take("session", query) },
