@@ -1,3 +1,4 @@
+import { runMcpStdioBridge } from "./services/mcp/stdio-bridge";
 import {
     backendHttpOrigin,
     BACKEND_RESTART_EXIT_CODE,
@@ -1031,7 +1032,9 @@ async function main() {
     }
 }
 
-main().catch((error: unknown) => {
-    console.error(error);
-    process.exit(1);
-});
+(process.argv.includes("mcp-stdio-bridge") ? runMcpStdioBridge() : main()).catch(
+    (error: unknown) => {
+        console.error(error);
+        process.exit(1);
+    },
+);
