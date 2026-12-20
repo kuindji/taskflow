@@ -6,9 +6,9 @@ Index: `../2026-12-19-html-render.md`. Spec: `docs/superpowers/specs/2026-12-19-
 
 ## Next step
 
-**Consume Section 4 Sol 6.2 review round 3, then chain to Section 5 if Clear.** Final implementation head: `cec055ea`; section base: `a37d050075316d5fa7c339817ef34c61afa691ed`. Reviewer task: `node:delegated-task:command%3Amcp%3A334a2768-d751-47b0-a05e-9d7ade78886e%3Adelegate-task%3A3552ba32-4439-4c2b-a192-18dc608d1f6d`. Read its completion, save `reviews/s4-review-3.md`, and verify/triage any findings. Fix confirmed defects test-first. On Clear, mark Section 4 done and launch **Section 5 with Neon high** on this worktree per `chain.md`.
+Implement **Section 5** (`s5-desktop.md`) with **Neon** (`antigravity`, `gemini-4-neon`, `thought_level: "high"`), per `chain.md`, then review with Sol 6.2 and chain onward. Section 4 is complete and **Clear** after round 3 at `cec055ea`; see `reviews/s4-review-3.md` and `reviews/s4-triage.md`. No open findings or owner gates.
 
-No owner decisions remain. All prior findings, including round 2's duplicate quota reservation, are fixed and verified. Latest affected validation: 272 tests pass, root typecheck/scoped lint/format/whitespace clean. Live checks pass for all three accepted agents; Claude and Codex were rerun after the quota fix. All test sessions and owned sandboxes are closed. Do not chain before consuming the final verdict.
+The reviewer independently verified 308 tests across 12 suites, including all five real-Chrome tests, plus repository typecheck, formatting and whitespace. Live Claude/Codex/Antigravity checks pass; all test sessions and owned sandboxes are closed. The pinned browser is available at the path in Section 4 facts for Section 5's Escape test.
 Owner scope update (2026-12-20): **Kimi and OpenCode are out of scope for this delivery, OpenCode provisionally**. Their historical live results below are evidence only and no longer gate the chain. Current acceptance covers **Claude, Codex and Antigravity**, whose Section 3 render checks passed live. Preserve existing deferred-agent support/tests. The owner delegated the Antigravity adapter decision to Neon; no further owner choice is needed for that amendment.
 
 The earlier deny-only prompt was caused by classifying verified `call_mcp_tool` wrappers as shell commands without an explicit command. One Antigravity-gated decoder now unwraps server/tool/Arguments for transcript and permission paths, maps MCP calls to generic tool items, retains identity/arguments across sparse updates, and auto-approves only decoded `taskflow` HTML calls using the agent's own option IDs. Other MCP calls and shell commands retain normal prompting. Original Section 3 was Clear at round 2 (`921ba5f3`); round 3 cleared the Antigravity follow-up at `29d58e73`. No minimal MCP handshake rejection occurred, so the SDK transport fallback was not needed.
@@ -30,7 +30,7 @@ The owner gave the go on 2026-12-20 and named Sol and Neon as implementers (tabl
 | 1 | Shared contracts and page assets | done; Sol 6.2 Clear, round 4 | `c826c1d2`, `9dc90a02`, `be4fefab`, `991af0c9`, `1c660ea4`, `0e64a508` |
 | 2 | Backend render store, publish, serving | done; Sol 6.2 Clear, round 5 | `2ac4b659`, `47205255`, `631383e9`, `0b36473e`, `8129d871`, `a8d062b2`, `ccaf08a6` |
 | 3 | MCP endpoint, drivers, live check (gate) | done; in-scope live checks pass; Sol 6.2 **Clear**, round 3 | `ec0673a8`, `484155be`, `8c72b9ba`, `1bfb24de`, `921ba5f3`, `29d58e73` |
-| 4 | Headless Chrome, preview, measurement | implemented; quota fixed; Sol 6.2 round 3 pending | `d18d9622`, `f8210b38`, `d46206e8`, `b9e84322`, `cec055ea` |
+| 4 | Headless Chrome, preview, measurement | done; Sol 6.2 **Clear**, round 3 | `d18d9622`, `f8210b38`, `d46206e8`, `b9e84322`, `cec055ea` |
 | 5 | Desktop | – | – |
 | 6 | Phone and iPad (6.4 by Opus) | – | – |
 | 7 | Verification and final review (Opus) | – | – |
@@ -38,7 +38,7 @@ The owner gave the go on 2026-12-20 and named Sol and Neon as implementers (tabl
 ## Facts for every section
 
 - **Worktree is shared** with other sessions on `task/mobile-companion-app-plan`. Stage by explicit path. Never `git add -A`, stash, reset, `checkout .`, rebase, amend others' commits, or push. No commit trailers. The owner said not to merge the branch.
-- **t3code clone** at `6e8a3394`, for read-only use: `/private/tmp/claude-501/-Users-kuindji-Projects-taskflow--worktrees-mobile-companion-app-plan/b364bfd8-5beb-4e65-8eda-098f3816e2d6/scratchpad/t3code`. If it's gone: `git clone --depth 1 https://github.com/pingdotgg/t3code` into your scratchpad and check that `git log -1` is `6e8a3394` (else `git fetch --depth 1 origin 6e8a3394 && git checkout 6e8a3394`).
+- **t3code clone** at `6e8a3394`, for read-only use: `.superpowers/sdd/s4-headless-chrome/t3code` on this worktree. The earlier `/private/tmp` clone disappeared; Section 4 restored and verified this ignored clone. If it's gone: `git clone --depth 1 https://github.com/pingdotgg/t3code` into your scratchpad and check that `git log -1` is `6e8a3394` (else `git fetch --depth 1 origin 6e8a3394 && git checkout 6e8a3394`).
 - **Tests:**
   - UI and mobile tests run from the repo root, one file per `bun test` run (`mock.module` leaks).
   - Backend: `bun test <file>`.
@@ -132,4 +132,4 @@ Claude/Codex were each rerun to verify actual render-file presence. All publishe
 - Round 2 confirmed all earlier fixes but found a duplicate quota reservation for inline previews. Parent independently reproduced it, then `cec055ea` fixed it test-first: successful Claude/Codex previews pass their ID into the sink; exact incoming PNG digest and session-bound ID must match before staged ownership transfers. No duplicate reservation or sibling consumption; raw fallback remains for unknown/mismatched IDs.
 - Latest checks: **272 tests across seven files pass** (Claude 61, Codex 70, ACP 109, registry 8, sink 12, media end-to-end 6, service 6). Root typecheck, scoped lint (nine changed files, 124 rules, zero diagnostics), formatting and whitespace pass. New fixture reuses real service staging and verifies signed PNG GET with room for exactly one copy. Parent's `quota-fixed.ts` also verifies adoption and lookup at one-copy capacity.
 - Latest changed-driver live checks: Claude session `6ec1744e-8a91-4e8a-8cad-6295fca88f3f`, Codex `6cc3760f-7f2d-4d65-a8e4-cf0918338caa`; HTTP, prompting modes, preview PNG attached/signed GET 200, nine render heights, stored HTML, no approvals/errors. Evidence: ignored `live/quota-final-results.log`. Both sessions closed and owned sandbox PID 15053 stopped. Antigravity's prior live pass remains applicable; its claim behavior is unchanged and the full ACP suite passes.
-- Sol 6.2 round 3 is running at `cec055ea`. Consume the verdict before declaring the section done or chaining.
+- Sol 6.2 round 3 returned **Clear** at `cec055ea`, no material findings or follow-ups. Reviewer independently passed 308 tests across 12 suites, including the five real-browser tests, and root typecheck/format/whitespace. Recorded live evidence verified. Section 4 is complete; continue to Section 5.

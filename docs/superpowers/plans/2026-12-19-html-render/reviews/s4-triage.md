@@ -37,3 +37,7 @@ Correction: inline Claude/Codex previews pass the verified successful previewId 
 Confirmed quota defect fixed test-first. New real-driver regressions failed for Claude and both Codex MCP/dynamic calls with capacity for one staged PNG, then passed using the same staged ID and digest-checked ownership transfer. Registry/sink regression independently failed before the fix. No global digest lookup or duplicate reservation; mismatched data cannot consume another staged preview. Parent's controlled sink reproduction now saves and resolves the PNG at the same capacity where the previous code failed.
 
 All 272 tests across seven affected suites pass, including full Claude/Codex/ACP. Root typecheck, scoped lint, format and whitespace pass. Latest real Claude/Codex checks also pass: PNG attachment and signed GET 200, nine render heights, stored HTML, no prompts/errors. Test sessions and sandbox closed. Round 3 Sol 6.2 review pending; no new owner gate.
+
+## Round 3 final verdict
+
+Sol 6.2 high returned **Clear** at `cec055ea`, with no material findings or follow-ups. Independently verified 308 tests across 12 suites, including five real-Chrome tests, plus root typecheck, formatting and whitespace. Reviewer confirmed one-copy quota adoption and mismatch preservation, and verified the recorded live provider results. All previous findings are resolved. Section 4 is complete; proceed to Section 5 under the approved chain.

@@ -106,18 +106,18 @@ export interface HtmlRenderService {
 
 ### Task 4.1: Preview browser install and the proxy
 
-- [ ] **Step 1: Write failing tests:**
+- [x] **Step 1: Write failing tests:**
   - `preview-browser.test.ts` with an injected fetch and a fake zip: a size mismatch or SHA-256 mismatch → no executable installed and an error; a correct archive → `installed()` returns the path; an archive with a `../x` entry, a symlink entry or an entry outside the platform root → install fails and nothing is left in the install dir; two concurrent `executable()` calls download once; an unsupported platform → "not supported".
   - `public-proxy.test.ts` (port t3code's): CONNECT to 127.0.0.1, 10.0.0.1, 192.168.1.1, 169.254.1.1, 100.64.0.1, 198.18.0.1 and the host's own interface address are refused; a public address is attempted (use a stub resolver/connector so the test needs no network).
-- [ ] **Step 2: Run** → fails.
-- [ ] **Step 3: Implement** `preview-browser.ts` and `public-proxy.ts`.
-- [ ] **Step 4: Run** → passes.
-- [ ] **Step 5: Commit** `feat(backend): pinned headless Chrome installer and a public-only SOCKS proxy`.
+- [x] **Step 2: Run** → fails.
+- [x] **Step 3: Implement** `preview-browser.ts` and `public-proxy.ts`.
+- [x] **Step 4: Run** → passes.
+- [x] **Step 5: Commit** `feat(backend): pinned headless Chrome installer and a public-only SOCKS proxy`.
 
 ### Task 4.2: Screenshot, measurement, `html_preview`
 
-- [ ] **Step 1: Spike the CDP transport** (see above) in a scratch script, not committed. Record the result.
-- [ ] **Step 2: Write failing tests** in `headless-chrome.test.ts`, skipped unless `TASKFLOW_TEST_CHROME=<path>` is set (so CI without Chrome stays green), plus a run with the real installed browser on this machine. Fixtures are controlled: a temp dir with `secret.txt`, and a local HTTP server on `127.0.0.1:<random port>` that counts requests.
+- [x] **Step 1: Spike the CDP transport** (see above) in a scratch script, not committed. Record the result.
+- [x] **Step 2: Write failing tests** in `headless-chrome.test.ts`, skipped unless `TASKFLOW_TEST_CHROME=<path>` is set (so CI without Chrome stays green), plus a run with the real installed browser on this machine. Fixtures are controlled: a temp dir with `secret.txt`, and a local HTTP server on `127.0.0.1:<random port>` that counts requests.
   - a page `<div style="height:900px">` at width 728 → `contentHeight` ≥ 900 and a PNG starting with the PNG signature;
   - `console.error("x")` → a captured `{level:"error", text:"x"}`;
   - **positive control:** an inline script that writes into the DOM and a `data:image/png` image both take effect (visible in the measured height or a console line);
@@ -131,11 +131,11 @@ export interface HtmlRenderService {
   - `browser-slots.test.ts`: three `run`s with works that wait → at most 2 run at once, the third starts when one finishes; aborting the queued third → it rejects and its `work` never starts; aborting a running `work` whose cleanup takes 50 ms → the next queued `work` starts only after that cleanup.
   - Non-browser unit tests in `html-render-service.test.ts` (fakes, no Chrome): `publish` with a browser that is not installed → no `heights` and no install attempt; with a measure that only settles on abort and `measureTimeoutMs: 50` → published without `heights`, and the fake saw the abort; a measurement waiting behind two previews times out on `measureTimeoutMs` and never starts; a preview whose install wait never ends answers by `previewDeadlineMs` with the "installing" error; `preview` with a fake capture: a page with a missing image → `missingImages` lists its path; `appearance: "light"` reaches the capture's theme as light, and no `appearance` → dark; no `width` → 728, `width: 100` → 240, `width: 5000` → 1600.
   - `json-rpc.test.ts`: `tools/list` now has both tools, with `html_preview`'s schema and annotations equal to literal values copied from t3code; `html_preview` returns `structuredContent` with `screenshot.{mimeType,width,height}` and no bytes, a text block equal to `JSON.stringify(structuredContent)`, and an image block.
-- [ ] **Step 3: Run** → fails.
-- [ ] **Step 4: Implement** `headless-chrome.ts`, `preview`, the measuring `publish`, and `htmlPreviewTool`.
-- [ ] **Step 5: Run** the tests (with `TASKFLOW_TEST_CHROME` pointing at the installed browser) → pass.
-- [ ] **Step 6: Live check:** in the dev sandbox, for **each installed agent that passed Task 3.5**, in its default (prompting) permission mode, ask it to preview then render a small chart page. Confirm no approval prompt appears for either tool, the preview thumbnail appears on its tool row and the render item carries `heights`. Add an `html_preview` column to `handoff.md` → "Live agent check"; a prompt or failure gets the Task 3.5 Step 3 treatment.
-- [ ] **Step 7: Commit** `feat(backend): html_preview and measured render heights through headless Chrome`.
+- [x] **Step 3: Run** → fails.
+- [x] **Step 4: Implement** `headless-chrome.ts`, `preview`, the measuring `publish`, and `htmlPreviewTool`.
+- [x] **Step 5: Run** the tests (with `TASKFLOW_TEST_CHROME` pointing at the installed browser) → pass.
+- [x] **Step 6: Live check:** in the dev sandbox, for **each installed agent that passed Task 3.5**, in its default (prompting) permission mode, ask it to preview then render a small chart page. Confirm no approval prompt appears for either tool, the preview thumbnail appears on its tool row and the render item carries `heights`. Add an `html_preview` column to `handoff.md` → "Live agent check"; a prompt or failure gets the Task 3.5 Step 3 treatment.
+- [x] **Step 7: Commit** `feat(backend): html_preview and measured render heights through headless Chrome`.
 
 ## Done when
 
