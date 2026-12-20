@@ -88,6 +88,35 @@ const RELOAD_PAGE =
         BASELINE,
     ) + HTML_RENDER_ESCAPE_SCRIPT;
 
+// Simulates an older stored snapshot published before parse-time ready / load ack existed.
+const LEGACY_RELOAD_PAGE = `<!doctype html><html><head><meta charset="utf-8"><script>
+  document.addEventListener("DOMContentLoaded", () => {
+    parent.postMessage({ jsonrpc: "2.0", method: "ui/notifications/size-changed", params: { height: 180 } }, "*");
+  });
+</script></head><body><div style="height:180px">Legacy OK</div><script>
+  parent.postMessage({ type: "reload-page-loaded" }, "*");
+  window.addEventListener("message", (event) => {
+    if (event.data === "reload-now") location.reload();
+  });
+</script></body></html>`;
+
+// Schedules a 650ms synchronous JS task right after window.load (longer than LOAD_VERIFY_DELAY_MS).
+const BUSY_AFTER_LOAD_PAGE = injectHtmlRenderBootstrap(
+    `<!doctype html><html><body><div style="height:180px">Busy OK</div><script>
+      window.addEventListener("load", () => {
+        setTimeout(() => {
+          const until = performance.now() + 650;
+          while (performance.now() < until) {}
+          parent.postMessage({ type: "reload-page-loaded" }, "*");
+        }, 0);
+      });
+      window.addEventListener("message", (event) => {
+        if (event.data === "reload-now") location.reload();
+      });
+    </script></body></html>`,
+    BASELINE,
+);
+
 interface CdpResponse {
     id?: number;
     result?: Record<string, unknown>;
@@ -349,23 +378,32 @@ function RecoveryHarness({ scenario }: { scenario: string }) {
                                 : "/page/recovered-200.html"
                             : scenario === "resize-reload-get200-head503"
                               ? "/page/resize-reload-get200-head503.html"
-                              : scenario === "reload-200"
-                                ? "/page/reload-always-200.html"
-                                : count === 1
-                                  ? "/page/dialog-inline-ok.html"
-                                  : "/page/recovered-200.html";
+                              : scenario === "legacy-reload-200"
+                                ? "/page/legacy-reload-200.html"
+                                : scenario === "busy-cross-site-reload"
+                                  ? "/page/busy-after-load.html"
+                                  : scenario === "reload-200"
+                                    ? "/page/reload-always-200.html"
+                                    : count === 1
+                                      ? "/page/dialog-inline-ok.html"
+                                      : "/page/recovered-200.html";
             const expiresAt = new Date(Date.now() + 60 * 60_000).toISOString();
             return Promise.resolve({ url, expiresAt } as TRes);
         },
         subscribeEvents: () => () => {},
     }));
 
+    const mediaOrigin =
+        scenario === "busy-cross-site-reload"
+            ? "http://localhost:" + location.port
+            : location.origin;
+
     return (
         <SdkMediaProvider
             sessionId="s1"
             transport={transport}
             media={{
-                origin: location.origin,
+                origin: mediaOrigin,
                 readSupported: true,
                 attachmentsSupported: false,
                 htmlRenderSupported: true,
@@ -593,6 +631,24 @@ async function withBrowserHarness(
                     });
                 }
                 return new Response(RELOAD_PAGE, {
+                    headers: {
+                        "Access-Control-Allow-Origin": "*",
+                        "Content-Type": "text/html; charset=utf-8",
+                        "Content-Security-Policy": HTML_RENDER_PAGE_CSP,
+                    },
+                });
+            }
+            if (url.pathname === "/page/legacy-reload-200.html") {
+                return new Response(LEGACY_RELOAD_PAGE, {
+                    headers: {
+                        "Access-Control-Allow-Origin": "*",
+                        "Content-Type": "text/html; charset=utf-8",
+                        "Content-Security-Policy": HTML_RENDER_PAGE_CSP,
+                    },
+                });
+            }
+            if (url.pathname === "/page/busy-after-load.html") {
+                return new Response(BUSY_AFTER_LOAD_PAGE, {
                     headers: {
                         "Access-Control-Allow-Origin": "*",
                         "Content-Type": "text/html; charset=utf-8",
@@ -1024,6 +1080,57 @@ describe("HtmlRenderDocument real browser bridge", () => {
                 );
                 await Bun.sleep(400);
                 expect(await tabHead503.evaluate<string>("document.body.innerText")).not.toContain(
+                    "Page unavailable",
+                );
+
+                // 6. Legacy stored snapshot (size-changed only, no ready signal) survives HTTP 200 reload.
+                const tabLegacy = await openTab("/?mode=recovery&scenario=legacy-reload-200");
+                await waitFor(
+                    () =>
+                        tabLegacy.evaluate<{ reloadPageLoads: number } | null>(
+                            "window.__recoveryState ?? null",
+                        ),
+                    (state) => (state?.reloadPageLoads ?? 0) === 1,
+                );
+                await tabLegacy.evaluate(
+                    'document.querySelector("iframe")?.contentWindow?.postMessage("reload-now", "*")',
+                );
+                await waitFor(
+                    () =>
+                        tabLegacy.evaluate<{ reloadPageLoads: number } | null>(
+                            "window.__recoveryState ?? null",
+                        ),
+                    (state) => (state?.reloadPageLoads ?? 0) === 2,
+                );
+                await Bun.sleep(400);
+                expect(await tabLegacy.evaluate<string>("document.body.innerText")).not.toContain(
+                    "Page unavailable",
+                );
+
+                // 7. Cross-site iframe running a 650ms busy JS task right after load stays mounted on initial load and reload.
+                const tabBusy = await openTab("/?mode=recovery&scenario=busy-cross-site-reload");
+                await waitFor(
+                    () =>
+                        tabBusy.evaluate<{ reloadPageLoads: number } | null>(
+                            "window.__recoveryState ?? null",
+                        ),
+                    (state) => (state?.reloadPageLoads ?? 0) === 1,
+                );
+                expect(await tabBusy.evaluate<string>("document.body.innerText")).not.toContain(
+                    "Page unavailable",
+                );
+                await tabBusy.evaluate(
+                    'document.querySelector("iframe")?.contentWindow?.postMessage("reload-now", "*")',
+                );
+                await waitFor(
+                    () =>
+                        tabBusy.evaluate<{ reloadPageLoads: number } | null>(
+                            "window.__recoveryState ?? null",
+                        ),
+                    (state) => (state?.reloadPageLoads ?? 0) === 2,
+                );
+                await Bun.sleep(400);
+                expect(await tabBusy.evaluate<string>("document.body.innerText")).not.toContain(
                     "Page unavailable",
                 );
             });

@@ -2,6 +2,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import {
     HTML_RENDER_CONTAIN_SCROLL_FRAGMENT,
+    PAGE_READY_METHOD,
     SIZE_CHANGED_METHOD,
     createHtmlRenderHeightFollower,
     htmlRenderThemeFragment,
@@ -14,19 +15,19 @@ import { openExternalUrl } from "../media/open-external-url";
 import { htmlRenderBridgeAction } from "./html-render-bridge";
 import { useHtmlRenderTheme } from "./use-html-render-theme";
 
-/** Grace window after iframe `load` for bootstrap.js to acknowledge the per-load theme message. */
+/** Grace window after iframe `load` for an already-enqueued parse-time ready message to arrive. */
 const LOAD_VERIFY_DELAY_MS = 250;
 
-function isBootstrapReadyMessage(data: unknown): boolean {
+function isPageReadyMessage(data: unknown): boolean {
+    if (typeof data !== "object" || data === null) return false;
+    const { jsonrpc, method } = data as Record<string, unknown>;
+    return jsonrpc === "2.0" && method === PAGE_READY_METHOD;
+}
+
+function isLegacySizeMessage(data: unknown): boolean {
     if (typeof data !== "object" || data === null) return false;
     const { jsonrpc, method } = data as Record<string, unknown>;
     return jsonrpc === "2.0" && method === SIZE_CHANGED_METHOD;
-}
-
-function isLoadProbeAck(data: unknown, expectedId: string): boolean {
-    if (typeof data !== "object" || data === null) return false;
-    const { jsonrpc, id, result } = data as Record<string, unknown>;
-    return jsonrpc === "2.0" && id === expectedId && typeof result === "object" && result !== null;
 }
 
 interface HtmlRenderDocumentProps {
@@ -62,10 +63,10 @@ export function HtmlRenderDocument({
     );
     const [loaded, setLoaded] = useState(false);
     const [followHeight] = useState(createHtmlRenderHeightFollower);
-    const initialBootstrapSeenRef = useRef(false);
-    const completedLoadCountRef = useRef(0);
-    const loadProbeSeqRef = useRef(0);
-    const pendingProbeIdRef = useRef<string | null>(null);
+    const usesReadySignalRef = useRef(false);
+    const readySeenForLoadRef = useRef(false);
+    const legacySizeSeenForLoadRef = useRef(false);
+    const awaitingVerifyRef = useRef(false);
     const verifyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
     const clearPendingVerification = () => {
@@ -73,7 +74,7 @@ export function HtmlRenderDocument({
             clearTimeout(verifyTimerRef.current);
             verifyTimerRef.current = null;
         }
-        pendingProbeIdRef.current = null;
+        awaitingVerifyRef.current = false;
     };
 
     useEffect(() => {
@@ -131,19 +132,24 @@ export function HtmlRenderDocument({
         if (frame === null) return;
         const onMessage = (event: MessageEvent) => {
             if (event.source !== frame.contentWindow) return;
-            const pendingId = pendingProbeIdRef.current;
-            if (pendingId !== null && isLoadProbeAck(event.data, pendingId)) {
-                clearPendingVerification();
-                completedLoadCountRef.current += 1;
-                setLoaded(true);
+            // One-shot parse-time ready signal from bootstrap.js (never emitted on resize).
+            if (isPageReadyMessage(event.data)) {
+                usesReadySignalRef.current = true;
+                if (awaitingVerifyRef.current) {
+                    clearPendingVerification();
+                    setLoaded(true);
+                } else {
+                    readySeenForLoadRef.current = true;
+                }
                 return;
             }
-            if (completedLoadCountRef.current === 0 && isBootstrapReadyMessage(event.data)) {
-                initialBootstrapSeenRef.current = true;
-                if (pendingId !== null) {
+            // Fallback for snapshots published before PAGE_READY_METHOD existed.
+            if (!usesReadySignalRef.current && isLegacySizeMessage(event.data)) {
+                if (awaitingVerifyRef.current) {
                     clearPendingVerification();
-                    completedLoadCountRef.current += 1;
                     setLoaded(true);
+                } else {
+                    legacySizeSeenForLoadRef.current = true;
                 }
             }
             handleFrameMessage.current(frame, event);
@@ -182,28 +188,27 @@ export function HtmlRenderDocument({
                 ) {
                     frame.contentWindow?.focus();
                 }
+                // Covers a theme change that landed while the page was loading.
+                frame.contentWindow?.postMessage(htmlRenderThemeMessage(theme), "*");
 
                 clearPendingVerification();
-                const isReload = completedLoadCountRef.current > 0;
-                const probeId = `taskflow-load-${++loadProbeSeqRef.current}`;
-                // Covers a theme change that landed while the page was loading and probes the
-                // active document directly (no extra HTTP request) to detect HTTP 404/503 pages.
-                frame.contentWindow?.postMessage(
-                    { ...htmlRenderThemeMessage(theme), id: probeId },
-                    "*",
-                );
+                const readySeen = readySeenForLoadRef.current;
+                readySeenForLoadRef.current = false;
+                const legacySizeSeen = legacySizeSeenForLoadRef.current;
+                legacySizeSeenForLoadRef.current = false;
 
-                if (!isReload && initialBootstrapSeenRef.current) {
-                    completedLoadCountRef.current += 1;
+                if (readySeen || (!usesReadySignalRef.current && legacySizeSeen)) {
                     setLoaded(true);
                     return;
                 }
 
-                pendingProbeIdRef.current = probeId;
+                // Browsers fire `load` (not `error`) for HTTP 404/503 and network error pages; a
+                // real Taskflow render page posts its parse-time ready signal before `load`.
+                awaitingVerifyRef.current = true;
                 verifyTimerRef.current = setTimeout(() => {
                     verifyTimerRef.current = null;
-                    if (pendingProbeIdRef.current === probeId) {
-                        pendingProbeIdRef.current = null;
+                    if (awaitingVerifyRef.current) {
+                        awaitingVerifyRef.current = false;
                         onErrorRef.current?.();
                     }
                 }, LOAD_VERIFY_DELAY_MS);

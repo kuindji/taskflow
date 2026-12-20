@@ -5,6 +5,7 @@ import {
     CONTAIN_SCROLL_FRAGMENT_KEY,
     HOST_CONTEXT_CHANGED_METHOD,
     OPEN_LINK_METHOD,
+    PAGE_READY_METHOD,
     SIZE_CHANGED_METHOD,
     THEME_FRAGMENT_KEY,
 } from "../constants.ts";
@@ -41,12 +42,6 @@ function installTheme(sheet) {
                 appearance: data.params.theme,
                 variables: data.params.styles.variables,
             });
-            if (
-                window.parent !== window &&
-                (typeof data.id === "string" || typeof data.id === "number")
-            ) {
-                window.parent.postMessage({ jsonrpc: "2.0", id: data.id, result: {} }, "*");
-            }
         }
     });
 }
@@ -141,6 +136,7 @@ if (sheet) {
         true,
     );
     if (window.parent !== window) {
+        window.parent.postMessage({ jsonrpc: "2.0", method: PAGE_READY_METHOD }, "*");
         if (containScroll) Element.prototype.scrollIntoView = containedScrollIntoView;
         reportHeight();
         listenForImages((message) => window.parent.postMessage(message, "*"));
