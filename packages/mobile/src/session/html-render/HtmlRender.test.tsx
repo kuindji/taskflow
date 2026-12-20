@@ -119,7 +119,7 @@ await mock.module("react-native-svg", () => ({
     Path: () => createElement("path", null),
 }));
 
-const { useEffect, useImperativeHandle, useLayoutEffect, useRef } = await import("react");
+const { useEffect, useImperativeHandle, useLayoutEffect, useRef, useState } = await import("react");
 
 await mock.module("react-native-webview", () => {
     function MockWebView({
@@ -183,6 +183,7 @@ type ConnectionContextValue = import("../../connection/useConnection").Connectio
 const { buildMobileTheme } = await import("../../lib/theme-build");
 const { ThemeProvider } = await import("../../theme/ThemeProvider");
 const { HtmlRenderRow } = await import("./HtmlRenderRow");
+const { HtmlRenderScreen } = await import("./HtmlRenderScreen");
 const { HtmlRenderView } = await import("./HtmlRenderView");
 
 const darkSource =
@@ -341,7 +342,18 @@ describe("HtmlRenderRow and HtmlRenderScreen", () => {
                     expiresAt: 10_000,
                 }),
         );
-        const { container } = mount(<HtmlRenderRow row={ROW} width={358} />, {
+        function Harness() {
+            const [expanded, setExpanded] = useState<SdkHtmlRender | null>(null);
+            return (
+                <>
+                    <HtmlRenderRow row={ROW} width={358} onExpand={setExpanded} />
+                    {expanded ? (
+                        <HtmlRenderScreen render={expanded} onClose={() => setExpanded(null)} />
+                    ) : null}
+                </>
+            );
+        }
+        const { container } = mount(<Harness />, {
             cache: fake.cache,
         });
 
@@ -709,6 +721,22 @@ describe("HtmlRenderView", () => {
                 JSON.stringify({ type: "taskflow-html-render-overflow", x: false, y: false }),
                 JSON.stringify({ type: "taskflow-html-render-overflow", x: false, y: true }),
             ]);
+
+            // Reset back to fitting, then insert an image whose intrinsic size arrives only on non-bubbling `load`.
+            docScrollHeight = 300;
+            const img = document.createElement("img");
+            document.body.appendChild(img);
+            await new Promise((resolve) => setTimeout(resolve, 40));
+            expect(posted.at(-1)).toBe(
+                JSON.stringify({ type: "taskflow-html-render-overflow", x: false, y: false }),
+            );
+
+            docScrollHeight = 720;
+            img.dispatchEvent(new Event("load", { bubbles: false }));
+            await new Promise((resolve) => setTimeout(resolve, 40));
+            expect(posted.at(-1)).toBe(
+                JSON.stringify({ type: "taskflow-html-render-overflow", x: false, y: true }),
+            );
         } finally {
             for (const observer of observers) observer.disconnect();
             window.MutationObserver = origMutationObserver;

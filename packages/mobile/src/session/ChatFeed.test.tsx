@@ -11,23 +11,35 @@ interface CapturedLegendListProps {
     extraData?: unknown;
     getItemType?: (item: FeedRow, index: number) => string;
     getFixedItemSize?: (item: FeedRow, index: number, type: string) => number | undefined;
+    renderItem?: (info: { item: FeedRow; index: number }) => ReactNode;
 }
 
 const captured: {
     listProps: CapturedLegendListProps | null;
     onLayout: ((event: { nativeEvent: { layout: { width: number } } }) => void) | null;
+    renderRows: boolean;
 } = {
     listProps: null,
     onLayout: null,
+    renderRows: false,
 };
 
 await mock.module("react-native", () => ({
     ActivityIndicator: () => createElement("div", { "data-testid": "spinner" }),
     Linking: { openURL: () => Promise.resolve() },
-    Modal: () => null,
+    Modal: (props: { visible?: boolean; children?: ReactNode }) =>
+        props.visible ? createElement("div", { "data-testid": "modal" }, props.children) : null,
     Platform: { OS: "ios" },
-    Pressable: (props: { children?: ReactNode; onPress?: () => void }) =>
-        createElement("button", { onClick: props.onPress }, props.children),
+    Pressable: (props: {
+        children?: ReactNode;
+        onPress?: () => void;
+        accessibilityLabel?: string;
+    }) =>
+        createElement(
+            "button",
+            { type: "button", "aria-label": props.accessibilityLabel, onClick: props.onPress },
+            props.children,
+        ),
     StyleSheet: {
         create: <T extends Record<string, unknown>>(styles: T): T => styles,
         absoluteFillObject: { position: "absolute", top: 0, right: 0, bottom: 0, left: 0 },
@@ -47,7 +59,15 @@ await mock.module("react-native", () => ({
 await mock.module("@legendapp/list/react-native", () => ({
     LegendList: (props: CapturedLegendListProps) => {
         captured.listProps = props;
-        return createElement("div", { "data-testid": "legend-list" });
+        return createElement(
+            "div",
+            { "data-testid": "legend-list" },
+            captured.renderRows && props.renderItem
+                ? props.data.map((item, index) =>
+                      createElement("div", { key: item.id }, props.renderItem?.({ item, index })),
+                  )
+                : null,
+        );
     },
 }));
 
@@ -70,15 +90,38 @@ await mock.module("./QuestionCard", () => ({ QuestionCard: () => null }));
 await mock.module("./UserTurn", () => ({ UserTurn: () => null }));
 await mock.module("./WorkGroup", () => ({ WorkGroup: () => null }));
 
-const { bundledThemes } = await import("@taskflow/shared");
+const { bundledThemes, deriveTheme } = await import("@taskflow/shared");
 const { SessionMediaContext, useSdkSessionStore } = await import("@taskflow/session-ui/core");
 type SdkTransport = import("@taskflow/session-ui/core").SdkTransport;
 type SessionMedia = import("@taskflow/session-ui/core").SessionMedia;
+const { ConnectionContext } = await import("../connection/useConnection");
+type ConnectionContextValue = import("../connection/useConnection").ConnectionContextValue;
 const { buildMobileTheme } = await import("../lib/theme-build");
 const { ThemeProvider } = await import("../theme/ThemeProvider");
 const { ChatFeed } = await import("./ChatFeed");
 
 const mobileTheme = buildMobileTheme(bundledThemes[0].source);
+const themeCss = deriveTheme(bundledThemes[0].source).css;
+const connectionValue: ConnectionContextValue = {
+    state: { kind: "no-machines" },
+    controller: {} as ConnectionContextValue["controller"],
+    machines: [],
+    backendId: "b",
+    transport: null,
+    refreshArchived: () => Promise.resolve(true),
+    reloadData: () => Promise.resolve(),
+    setTaskWorkspaceOpen: () => {},
+    setEventTap: () => {},
+    readyEpoch: 1,
+    media: {
+        origin: "https://machine.ts.net",
+        readSupported: true,
+        attachmentsSupported: false,
+        htmlRenderSupported: true,
+    },
+    themeCss,
+    resetKey: 0,
+};
 
 const cleanups: (() => void)[] = [];
 
@@ -87,6 +130,7 @@ afterEach(() => {
     document.body.innerHTML = "";
     captured.listProps = null;
     captured.onLayout = null;
+    captured.renderRows = false;
     useSdkSessionStore.setState({ sessions: {} });
 });
 
@@ -217,5 +261,65 @@ describe("ChatFeed html-render sizing", () => {
         expect(resizedProps.getFixedItemSize(measuredRow, 3, "html-render")).toBe(
             32 + htmlRenderFrameHeight(measuredRender, 728) + 8,
         );
+    });
+
+    test("keeps expanded full-screen modal open when the virtualized render row unmounts", () => {
+        captured.renderRows = true;
+        const render: SdkHtmlRender = {
+            renderId: "r-keep",
+            title: "Streaming Chart",
+            height: 320,
+        };
+        useSdkSessionStore.setState({
+            sessions: { "b:s1": sdkState([renderCall("tc1", render)]) },
+        });
+
+        const container = document.createElement("div");
+        document.body.appendChild(container);
+        const root = createRoot(container);
+        cleanups.push(() => act(() => root.unmount()));
+
+        const renderFeed = () => {
+            act(() => {
+                root.render(
+                    <ConnectionContext.Provider value={connectionValue}>
+                        <ThemeProvider theme={mobileTheme}>
+                            <SessionMediaContext.Provider value={sessionMedia}>
+                                <ChatFeed
+                                    sessionKey="b:s1"
+                                    sessionId="s1"
+                                    transport={dummyTransport}
+                                    focusRequestId={null}
+                                    registerScroll={() => {}}
+                                />
+                            </SessionMediaContext.Provider>
+                        </ThemeProvider>
+                    </ConnectionContext.Provider>,
+                );
+            });
+        };
+        renderFeed();
+
+        const expandBtn = container.querySelector('button[aria-label="Expand Streaming Chart"]');
+        expect(expandBtn).not.toBeNull();
+        act(() => {
+            expandBtn?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+        });
+        expect(container.querySelector('[data-testid="modal"]')).not.toBeNull();
+
+        // Simulate LegendList unmounting/recycling the row after scrolling away.
+        captured.renderRows = false;
+        renderFeed();
+
+        expect(container.querySelector('[data-testid="modal"]')).not.toBeNull();
+
+        const closeBtn = Array.from(container.querySelectorAll("button")).find(
+            (btn) => btn.textContent === "Close",
+        );
+        expect(closeBtn).toBeDefined();
+        act(() => {
+            closeBtn?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+        });
+        expect(container.querySelector('[data-testid="modal"]')).toBeNull();
     });
 });

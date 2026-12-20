@@ -13,3 +13,13 @@
 3. **[P2] Recheck inline overflow when page content changes (`HtmlRenderView.tsx`) — Confirmed.**
    - Verified in `OVERFLOW_SCRIPT`: only `ResizeObserver` on `documentElement`/`body` and `window.resize` triggered `report()`. Out-of-flow content (such as an absolutely positioned panel revealed below the fold) increases `scrollHeight` without changing `documentElement`/`body` box dimensions, leaving `scrollEnabled` false.
    - Fix: add a `MutationObserver` on `document.documentElement` (`childList`, `subtree`, `attributes`, `characterData`) plus `window.load` coalesced through `requestAnimationFrame` (falling back to immediate `report()` when `requestAnimationFrame` is absent) so scroll extents are rechecked whenever page content changes.
+
+## Round 2 (`s6-review-2.md`, head `abf5cdb3`)
+
+1. **[P2] Keep the full-screen render outside the virtualized row (`HtmlRenderRow.tsx`, `ChatFeed.tsx`) — Confirmed.**
+   - Verified: `HtmlRenderRow` held local `expanded` state and mounted `HtmlRenderScreen` inside the LegendList row. If streaming output scrolls the row out of LegendList's buffered window and recycles/unmounts it, the open full-screen modal unmounts unexpectedly.
+   - Fix: lift `expandedRender` state to `ChatFeed` (outside `<LegendList>`), pass `onExpand={setExpandedRender}` to `HtmlRenderRow`, and mount `<HtmlRenderScreen>` as a sibling of `<LegendList>` (resetting if `sessionKey` changes).
+
+2. **[P2] Recheck inline overflow when dynamically loaded images finish (`HtmlRenderView.tsx`) — Confirmed.**
+   - Verified: `load` events on `<img>` do not bubble, so `window.addEventListener("load", schedule)` does not observe late-loading images inserted into the DOM after initial load.
+   - Fix: add `document.addEventListener("load", schedule, true)` (capture phase) in `OVERFLOW_SCRIPT` to route resource `load` events through `schedule`.

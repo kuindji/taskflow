@@ -1,5 +1,5 @@
 import { LegendList, type LegendListRef } from "@legendapp/list/react-native";
-import { htmlRenderFrameHeight } from "@taskflow/shared";
+import { htmlRenderFrameHeight, type SdkHtmlRender } from "@taskflow/shared";
 import {
     isSessionRunning,
     useSdkSessionStore,
@@ -24,6 +24,7 @@ import { TYPE } from "../ui/type";
 import { ApprovalCard } from "./ApprovalCard";
 import { AssistantText } from "./AssistantText";
 import { HtmlRenderRow, htmlRenderRowHeight } from "./html-render/HtmlRenderRow";
+import { HtmlRenderScreen } from "./html-render/HtmlRenderScreen";
 import { PlanCard } from "./PlanCard";
 import { QuestionCard } from "./QuestionCard";
 import { UserTurn } from "./UserTurn";
@@ -37,6 +38,7 @@ function renderRow(
     row: FeedRow,
     theme: ReturnType<typeof useTheme>,
     contentWidth: number,
+    onExpandHtmlRender: (render: SdkHtmlRender) => void,
 ): ReactElement {
     switch (row.kind) {
         case "user":
@@ -46,7 +48,7 @@ function renderRow(
         case "work":
             return <WorkGroup row={row} />;
         case "html-render":
-            return <HtmlRenderRow row={row} width={contentWidth} />;
+            return <HtmlRenderRow row={row} width={contentWidth} onExpand={onExpandHtmlRender} />;
         case "plan":
             return <PlanCard itemId={row.itemId} approval={row.approval} />;
         case "approval":
@@ -88,6 +90,16 @@ export function ChatFeed(props: {
     const listRef = useRef<LegendListRef | null>(null);
     const [atEnd, setAtEnd] = useState(true);
     const [historyFailed, setHistoryFailed] = useState(false);
+    const [expandedRender, setExpandedRender] = useState<{
+        sessionKey: string;
+        render: SdkHtmlRender;
+    } | null>(null);
+    const activeExpandedRender =
+        expandedRender?.sessionKey === sessionKey ? expandedRender.render : null;
+    const handleExpandHtmlRender = useCallback(
+        (render: SdkHtmlRender) => setExpandedRender({ sessionKey, render }),
+        [sessionKey],
+    );
     const focusedRef = useRef<string | null>(null);
 
     const rows = useMemo(
@@ -167,7 +179,9 @@ export function ChatFeed(props: {
                         ? htmlRenderRowHeight(htmlRenderFrameHeight(row.render, contentWidth))
                         : undefined
                 }
-                renderItem={({ item }) => renderRow(item, theme, contentWidth)}
+                renderItem={({ item }) =>
+                    renderRow(item, theme, contentWidth, handleExpandHtmlRender)
+                }
                 estimatedItemSize={90}
                 initialScrollAtEnd
                 maintainScrollAtEnd
@@ -211,6 +225,12 @@ export function ChatFeed(props: {
                     </Text>
                 </Pressable>
             )}
+            {activeExpandedRender ? (
+                <HtmlRenderScreen
+                    render={activeExpandedRender}
+                    onClose={() => setExpandedRender(null)}
+                />
+            ) : null}
         </View>
     );
 }

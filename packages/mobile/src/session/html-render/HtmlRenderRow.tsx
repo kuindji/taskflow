@@ -1,12 +1,12 @@
 // Ported from t3code (MIT): apps/mobile/src/features/threads/HtmlRenderWebView.tsx at 6e8a3394 (HtmlRenderRow, htmlRenderRowHeight).
-import { memo, useState, type ReactElement } from "react";
+import type { SdkHtmlRender } from "@taskflow/shared";
+import { memo, type ReactElement } from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 
 import { sameHtmlRenderRow, type FeedRow } from "../../lib/feed-rows";
 import { useTheme } from "../../theme/useTheme";
 import { ExpandIcon } from "../../ui/Icons";
 import { TYPE } from "../../ui/type";
-import { HtmlRenderScreen } from "./HtmlRenderScreen";
 import { HtmlRenderView } from "./HtmlRenderView";
 
 const HEADER_HEIGHT = 32;
@@ -22,9 +22,9 @@ export const HtmlRenderRow = memo(
     function HtmlRenderRow(props: {
         row: Extract<FeedRow, { kind: "html-render" }>;
         width: number;
+        onExpand: (render: SdkHtmlRender) => void;
     }): ReactElement {
         const theme = useTheme();
-        const [expanded, setExpanded] = useState(false);
         const { render } = props.row;
 
         return (
@@ -39,7 +39,7 @@ export const HtmlRenderRow = memo(
                         accessibilityRole="button"
                         accessibilityLabel={`Expand ${render.title}`}
                         hitSlop={8}
-                        onPress={() => setExpanded(true)}
+                        onPress={() => props.onExpand(render)}
                         style={[
                             styles.expandButton,
                             { backgroundColor: theme.card, borderColor: theme.hairline },
@@ -48,13 +48,10 @@ export const HtmlRenderRow = memo(
                     </Pressable>
                 </View>
                 <HtmlRenderView render={render} nested width={props.width} />
-                {expanded ? (
-                    <HtmlRenderScreen render={render} onClose={() => setExpanded(false)} />
-                ) : null}
             </View>
         );
     },
-    (a, b) => sameHtmlRenderRow(a.row, b.row) && a.width === b.width,
+    (a, b) => sameHtmlRenderRow(a.row, b.row) && a.width === b.width && a.onExpand === b.onExpand,
 );
 
 const styles = StyleSheet.create({
