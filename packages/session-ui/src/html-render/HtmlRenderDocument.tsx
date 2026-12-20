@@ -56,9 +56,23 @@ export function HtmlRenderDocument({
     );
     const [loaded, setLoaded] = useState(false);
     const [followHeight] = useState(createHtmlRenderHeightFollower);
-    const bridgeSeenRef = useRef(false);
-    const loadFiredRef = useRef(false);
+    const bridgeSeenForLoadRef = useRef(false);
+    const awaitingBootstrapRef = useRef(false);
+    const completedLoadCountRef = useRef(0);
     const verifyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+    const verifyAbortRef = useRef<AbortController | null>(null);
+
+    const clearPendingVerification = () => {
+        if (verifyTimerRef.current !== null) {
+            clearTimeout(verifyTimerRef.current);
+            verifyTimerRef.current = null;
+        }
+        if (verifyAbortRef.current !== null) {
+            verifyAbortRef.current.abort();
+            verifyAbortRef.current = null;
+        }
+        awaitingBootstrapRef.current = false;
+    };
 
     useEffect(() => {
         frameRef.current?.contentWindow?.postMessage(htmlRenderThemeMessage(theme), "*");
@@ -116,31 +130,26 @@ export function HtmlRenderDocument({
         const onMessage = (event: MessageEvent) => {
             if (event.source !== frame.contentWindow) return;
             if (isBootstrapReadyMessage(event.data)) {
-                bridgeSeenRef.current = true;
-                if (verifyTimerRef.current !== null) {
-                    clearTimeout(verifyTimerRef.current);
-                    verifyTimerRef.current = null;
+                if (awaitingBootstrapRef.current) {
+                    clearPendingVerification();
+                    completedLoadCountRef.current += 1;
+                    setLoaded(true);
+                } else {
+                    bridgeSeenForLoadRef.current = true;
                 }
-                if (loadFiredRef.current) setLoaded(true);
             }
             handleFrameMessage.current(frame, event);
         };
         // React does not bind non-bubbling `error` directly on `<iframe>`, so listen on the element.
         const onFrameError = () => {
-            if (verifyTimerRef.current !== null) {
-                clearTimeout(verifyTimerRef.current);
-                verifyTimerRef.current = null;
-            }
+            clearPendingVerification();
             onErrorRef.current?.();
         };
         const view = frame.ownerDocument.defaultView ?? window;
         view.addEventListener("message", onMessage);
         frame.addEventListener("error", onFrameError);
         return () => {
-            if (verifyTimerRef.current !== null) {
-                clearTimeout(verifyTimerRef.current);
-                verifyTimerRef.current = null;
-            }
+            clearPendingVerification();
             view.removeEventListener("message", onMessage);
             frame.removeEventListener("error", onFrameError);
         };
@@ -157,7 +166,6 @@ export function HtmlRenderDocument({
             allow="fullscreen"
             loading={onUnhandledEscape === undefined ? "lazy" : "eager"}
             onLoad={(event) => {
-                loadFiredRef.current = true;
                 const frame = event.currentTarget;
                 // A navigation can leave the frame element focused while keys still go to the old document.
                 if (
@@ -168,16 +176,75 @@ export function HtmlRenderDocument({
                 }
                 // Covers a theme change that landed while the page was loading.
                 frame.contentWindow?.postMessage(htmlRenderThemeMessage(theme), "*");
-                if (bridgeSeenRef.current) {
+
+                clearPendingVerification();
+                const seenBeforeLoad = bridgeSeenForLoadRef.current;
+                bridgeSeenForLoadRef.current = false;
+                const isReload = completedLoadCountRef.current > 0;
+
+                if (seenBeforeLoad && !isReload) {
+                    completedLoadCountRef.current += 1;
                     setLoaded(true);
                     return;
                 }
+
+                if (seenBeforeLoad && isReload) {
+                    // On a reload, `seenBeforeLoad` could have come from an earlier resize of the
+                    // prior document; verify the URL directly with an abortable HEAD probe.
+                    const baseUrl = src.split("#", 1)[0] ?? "";
+                    const view = frame.ownerDocument.defaultView ?? window;
+                    let probeUrl: URL | null = null;
+                    try {
+                        const parsed = new URL(baseUrl, view.location.href);
+                        if (parsed.protocol === "http:" || parsed.protocol === "https:") {
+                            probeUrl = parsed;
+                        }
+                    } catch {
+                        probeUrl = null;
+                    }
+                    if (probeUrl === null) {
+                        completedLoadCountRef.current += 1;
+                        setLoaded(true);
+                        return;
+                    }
+                    const controller = new AbortController();
+                    verifyAbortRef.current = controller;
+                    void fetch(probeUrl.href, {
+                        method: "HEAD",
+                        cache: "no-store",
+                        signal: controller.signal,
+                    }).then(
+                        (response) => {
+                            if (controller.signal.aborted) return;
+                            verifyAbortRef.current = null;
+                            const contentType = response.headers.get("content-type");
+                            const htmlOk =
+                                contentType === null || /^text\/html\b/i.test(contentType);
+                            if (!response.ok || !htmlOk) {
+                                onErrorRef.current?.();
+                                return;
+                            }
+                            completedLoadCountRef.current += 1;
+                            setLoaded(true);
+                        },
+                        () => {
+                            if (controller.signal.aborted) return;
+                            verifyAbortRef.current = null;
+                            onErrorRef.current?.();
+                        },
+                    );
+                    return;
+                }
+
                 // Browsers fire `load` (not `error`) for HTTP 404/503 and network error pages; a
-                // real Taskflow render page always posts `size-changed` from injected bootstrap.js.
-                if (verifyTimerRef.current !== null) clearTimeout(verifyTimerRef.current);
+                // real Taskflow render page posts `size-changed` from injected bootstrap.js on each load.
+                awaitingBootstrapRef.current = true;
                 verifyTimerRef.current = setTimeout(() => {
                     verifyTimerRef.current = null;
-                    if (!bridgeSeenRef.current) onErrorRef.current?.();
+                    if (awaitingBootstrapRef.current) {
+                        awaitingBootstrapRef.current = false;
+                        onErrorRef.current?.();
+                    }
                 }, LOAD_VERIFY_DELAY_MS);
             }}
             // Match the blank document's scheme to avoid dark-mode white flashes, then follow the app after load.

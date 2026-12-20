@@ -72,6 +72,22 @@ const RECOVERED_PAGE =
         BASELINE,
     ) + HTML_RENDER_ESCAPE_SCRIPT;
 
+const RELOAD_PAGE =
+    injectHtmlRenderBootstrap(
+        `<!doctype html><html><body><div id="box" style="height:180px">Initial OK</div><script>
+      parent.postMessage({ type: "reload-page-loaded" }, "*");
+      window.addEventListener("message", (event) => {
+        if (event.data === "resize-and-reload") {
+          document.getElementById("box").style.height = "260px";
+          setTimeout(() => location.reload(), 60);
+        } else if (event.data === "reload-now") {
+          location.reload();
+        }
+      });
+    </script></body></html>`,
+        BASELINE,
+    ) + HTML_RENDER_ESCAPE_SCRIPT;
+
 interface CdpResponse {
     id?: number;
     result?: Record<string, unknown>;
@@ -183,6 +199,7 @@ declare global {
         __recoveryState?: {
             mintCount: number;
             recoveredLoads: Array<{ search: string }>;
+            reloadPageLoads: number;
         };
     }
 }
@@ -294,10 +311,13 @@ function ScrollHarness() {
 
 function RecoveryHarness({ scenario }: { scenario: string }) {
     useEffect(() => {
-        window.__recoveryState = { mintCount: 0, recoveredLoads: [] };
+        window.__recoveryState = { mintCount: 0, recoveredLoads: [], reloadPageLoads: 0 };
         const onMessage = (event: MessageEvent) => {
             if (event.data?.type === "recovered-loaded" && window.__recoveryState) {
                 window.__recoveryState.recoveredLoads.push({ search: String(event.data.search ?? "") });
+            }
+            if (event.data?.type === "reload-page-loaded" && window.__recoveryState) {
+                window.__recoveryState.reloadPageLoads += 1;
             }
         };
         window.addEventListener("message", onMessage);
@@ -315,13 +335,20 @@ function RecoveryHarness({ scenario }: { scenario: string }) {
                         : "/page/recovered-200.html"
                     : scenario === "503"
                       ? "/page/transient-503.html"
-                      : count === 1
-                        ? "/page/dialog-inline-ok.html"
-                        : "/page/recovered-200.html";
-            const expiresAt =
-                scenario === "dialog-503" && count === 1
-                    ? new Date(Date.now() + 60 * 60_000).toISOString()
-                    : new Date(Date.now() + 60 * 60_000).toISOString();
+                      : scenario === "reload-404"
+                        ? count === 1
+                            ? "/page/reload-then-404.html"
+                            : "/page/recovered-200.html"
+                        : scenario === "resize-reload-404"
+                          ? count === 1
+                              ? "/page/resize-reload-then-404.html"
+                              : "/page/recovered-200.html"
+                          : scenario === "reload-200"
+                            ? "/page/reload-always-200.html"
+                            : count === 1
+                              ? "/page/dialog-inline-ok.html"
+                              : "/page/recovered-200.html";
+            const expiresAt = new Date(Date.now() + 60 * 60_000).toISOString();
             return Promise.resolve({ url, expiresAt } as TRes);
         },
         subscribeEvents: () => () => {},
@@ -391,6 +418,8 @@ async function withBrowserHarness(
     const hostJs = await buildHostBundle();
     let transient503Served = false;
     let dialog503Served = false;
+    let reloadThen404Count = 0;
+    let resizeReloadThen404Count = 0;
     const server = Bun.serve({
         hostname: "127.0.0.1",
         port: 0,
@@ -466,6 +495,53 @@ async function withBrowserHarness(
             if (url.pathname === "/page/recovered-200.html") {
                 return new Response(RECOVERED_PAGE, {
                     headers: {
+                        "Content-Type": "text/html; charset=utf-8",
+                        "Content-Security-Policy": HTML_RENDER_PAGE_CSP,
+                    },
+                });
+            }
+            if (url.pathname === "/page/reload-then-404.html") {
+                if (req.method === "GET") reloadThen404Count += 1;
+                if (reloadThen404Count >= 2) {
+                    return new Response(req.method === "HEAD" ? null : "Not Found", {
+                        status: 404,
+                        headers: {
+                            "Access-Control-Allow-Origin": "*",
+                            "Content-Type": "text/plain; charset=utf-8",
+                        },
+                    });
+                }
+                return new Response(req.method === "HEAD" ? null : RELOAD_PAGE, {
+                    headers: {
+                        "Access-Control-Allow-Origin": "*",
+                        "Content-Type": "text/html; charset=utf-8",
+                        "Content-Security-Policy": HTML_RENDER_PAGE_CSP,
+                    },
+                });
+            }
+            if (url.pathname === "/page/resize-reload-then-404.html") {
+                if (req.method === "GET") resizeReloadThen404Count += 1;
+                if (resizeReloadThen404Count >= 2) {
+                    return new Response(req.method === "HEAD" ? null : "Not Found", {
+                        status: 404,
+                        headers: {
+                            "Access-Control-Allow-Origin": "*",
+                            "Content-Type": "text/plain; charset=utf-8",
+                        },
+                    });
+                }
+                return new Response(req.method === "HEAD" ? null : RELOAD_PAGE, {
+                    headers: {
+                        "Access-Control-Allow-Origin": "*",
+                        "Content-Type": "text/html; charset=utf-8",
+                        "Content-Security-Policy": HTML_RENDER_PAGE_CSP,
+                    },
+                });
+            }
+            if (url.pathname === "/page/reload-always-200.html") {
+                return new Response(req.method === "HEAD" ? null : RELOAD_PAGE, {
+                    headers: {
+                        "Access-Control-Allow-Origin": "*",
                         "Content-Type": "text/html; charset=utf-8",
                         "Content-Security-Policy": HTML_RENDER_PAGE_CSP,
                     },
@@ -747,6 +823,98 @@ describe("HtmlRenderDocument real browser bridge", () => {
                     'document.querySelector(\'[data-html-render-frame] iframe\')?.getAttribute("src") ?? ""',
                 );
                 expect(inlineSrcAfter).toBe(inlineSrcBefore);
+            });
+        },
+        30_000,
+    );
+
+    browserTest(
+        "reloading a loaded iframe into HTTP 404 (with or without a prior resize) shows Page unavailable and recovers on Retry, while healthy reloads stay mounted",
+        async () => {
+            await withBrowserHarness(async ({ openTab }) => {
+                // 1. Plain location.reload() into HTTP 404 -> Page unavailable + Retry -> recovers.
+                const tabReload = await openTab("/?mode=recovery&scenario=reload-404");
+                await waitFor(
+                    () =>
+                        tabReload.evaluate<{ reloadPageLoads: number } | null>(
+                            "window.__recoveryState ?? null",
+                        ),
+                    (state) => (state?.reloadPageLoads ?? 0) === 1,
+                );
+                await tabReload.evaluate(
+                    'document.querySelector("iframe")?.contentWindow?.postMessage("reload-now", "*")',
+                );
+                await waitFor(
+                    () => tabReload.evaluate<string>("document.body.innerText"),
+                    (text) => text.includes("Page unavailable") && text.includes("Retry"),
+                );
+                await tabReload.evaluate(`(() => {
+                    const btn = Array.from(document.querySelectorAll("button")).find((b) => b.textContent?.includes("Retry"));
+                    btn?.click();
+                })()`);
+                const recoveredReload = await waitFor(
+                    () =>
+                        tabReload.evaluate<{
+                            mintCount: number;
+                            recoveredLoads: Array<{ search: string }>;
+                        }>("window.__recoveryState"),
+                    (state) => state.recoveredLoads.length >= 1,
+                );
+                expect(recoveredReload.mintCount).toBe(2);
+
+                // 2. Post-load dynamic resize followed by location.reload() into HTTP 404 -> Page unavailable + Retry -> recovers.
+                const tabResizeReload = await openTab("/?mode=recovery&scenario=resize-reload-404");
+                await waitFor(
+                    () =>
+                        tabResizeReload.evaluate<{ reloadPageLoads: number } | null>(
+                            "window.__recoveryState ?? null",
+                        ),
+                    (state) => (state?.reloadPageLoads ?? 0) === 1,
+                );
+                await tabResizeReload.evaluate(
+                    'document.querySelector("iframe")?.contentWindow?.postMessage("resize-and-reload", "*")',
+                );
+                await waitFor(
+                    () => tabResizeReload.evaluate<string>("document.body.innerText"),
+                    (text) => text.includes("Page unavailable") && text.includes("Retry"),
+                );
+                await tabResizeReload.evaluate(`(() => {
+                    const btn = Array.from(document.querySelectorAll("button")).find((b) => b.textContent?.includes("Retry"));
+                    btn?.click();
+                })()`);
+                const recoveredResizeReload = await waitFor(
+                    () =>
+                        tabResizeReload.evaluate<{
+                            mintCount: number;
+                            recoveredLoads: Array<{ search: string }>;
+                        }>("window.__recoveryState"),
+                    (state) => state.recoveredLoads.length >= 1,
+                );
+                expect(recoveredResizeReload.mintCount).toBe(2);
+
+                // 3. Healthy location.reload() stays mounted and never shows Page unavailable.
+                const tabHealthy = await openTab("/?mode=recovery&scenario=reload-200");
+                await waitFor(
+                    () =>
+                        tabHealthy.evaluate<{ reloadPageLoads: number } | null>(
+                            "window.__recoveryState ?? null",
+                        ),
+                    (state) => (state?.reloadPageLoads ?? 0) === 1,
+                );
+                await tabHealthy.evaluate(
+                    'document.querySelector("iframe")?.contentWindow?.postMessage("reload-now", "*")',
+                );
+                await waitFor(
+                    () =>
+                        tabHealthy.evaluate<{ reloadPageLoads: number } | null>(
+                            "window.__recoveryState ?? null",
+                        ),
+                    (state) => (state?.reloadPageLoads ?? 0) === 2,
+                );
+                await Bun.sleep(400);
+                expect(await tabHealthy.evaluate<string>("document.body.innerText")).not.toContain(
+                    "Page unavailable",
+                );
             });
         },
         30_000,

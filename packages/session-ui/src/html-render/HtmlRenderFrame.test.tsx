@@ -371,10 +371,17 @@ describe("HtmlRenderFrame", () => {
                     source: fakeWindow as unknown as MessageEventSource,
                 }),
             );
-            secondFrame.dispatchEvent(new Event("load"));
             await Bun.sleep(320);
         });
         expect(second.container.textContent).not.toContain("Page unavailable");
         expect(second.container.querySelector("iframe")).toBe(secondFrame);
+
+        // A subsequent reload without a new bootstrap message marks Page unavailable.
+        await act(async () => {
+            secondFrame.dispatchEvent(new Event("load"));
+            await Bun.sleep(320);
+        });
+        expect(second.container.textContent).toContain("Page unavailable");
+        expect(second.container.querySelector("iframe")).toBeNull();
     });
 });

@@ -12,3 +12,11 @@
    - **Verified:** Confirmed. Adding `// Ported from t3code (MIT): apps/web/src/components/files/BrowserDocumentFrame.browser.test.tsx at 6e8a3394 (HTML render Escape and contain-scroll browser tests).` at line 1.
 3. **Minor (P2): `handoff.md` Section 5 status and live-check record**
    - **Verified:** Expected before final handoff; will update `handoff.md` with Section 5 status, commits, Vite + Electron live-check outcomes, CSP residual, and `"SSH tunnel: unverified"` upon clearing review.
+
+## Round 2 (`c3da2a24`, Sol 6.2 high)
+
+1. **Major (P1): Reloading an iframe after an initial healthy load skips verification (`HtmlRenderDocument.tsx`)**
+   - **Verified:** Confirmed. `bridgeSeenRef` stayed `true` for the component lifetime, so a subsequent `location.reload()` that hit HTTP 404 (e.g. after signed URL expiry) fired `load` and skipped verification, even after a dynamic resize in between.
+   - **Fix (test-first):**
+     - Add real-browser pinned-Chrome regressions in `html-render-escape.browser.test.ts` reproducing a healthy page (including a post-load resize) calling `location.reload()` into HTTP 404 on both inline and full-screen frames, verifying `"Page unavailable"` + Retry appears and recovers on Retry, plus a healthy reload staying mounted.
+     - In `HtmlRenderDocument.tsx`, consume `bridgeSeenForLoadRef` on each completed `load` (so a subsequent reload without a new bootstrap signal fails verification after the grace window), and for any subsequent `load` (`completedLoadCountRef >= 1`) where `bridgeSeenForLoadRef` was set (e.g., by an earlier resize of the previous document), also verify the URL with a `cache: "no-store"` `HEAD` probe (abortable on unmount/reload) checking `res.ok` and `text/html` content-type.
