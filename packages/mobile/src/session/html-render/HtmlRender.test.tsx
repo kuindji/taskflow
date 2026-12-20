@@ -52,6 +52,7 @@ const state = {
     webViews: [] as CapturedWebView[],
     modal: null as CapturedModal | null,
     openedUrls: [] as string[],
+    touchEndHandlers: [] as (() => void)[],
 };
 
 await mock.module("react-native", () => ({
@@ -101,9 +102,14 @@ await mock.module("react-native", () => ({
         children?: ReactNode;
         style?: unknown;
         onLayout?: (event: { nativeEvent: { layout: { width: number } } }) => void;
+        onTouchStart?: () => void;
+        onTouchEnd?: () => void;
     }) => {
         if (state.modal?.visible && state.modal.rootStyle === undefined && props.style) {
             state.modal.rootStyle = props.style;
+        }
+        if (props.onTouchEnd) {
+            state.touchEndHandlers.push(props.onTouchEnd);
         }
         return createElement("div", null, props.children);
     },
@@ -324,6 +330,7 @@ afterEach(() => {
     state.webViews.length = 0;
     state.modal = null;
     state.openedUrls.length = 0;
+    state.touchEndHandlers.length = 0;
 });
 
 function latestWebView(index = state.webViews.length - 1): CapturedWebView {
@@ -626,36 +633,47 @@ describe("HtmlRenderView", () => {
         expect(latestWebView().props.scrollEnabled).toBe(true);
         expect(latestWebView().props.nestedScrollEnabled).toBe(true);
 
-        // Open-image message opens the viewer for data:image/* only.
+        // Open-image message without a prior native touch is ignored (prevents unsolicited popups).
+        setSystemTime(new Date(10_000));
+        const sendOpenImage = (src: string, name: string) =>
+            view.props.onMessage?.({
+                nativeEvent: {
+                    data: JSON.stringify({
+                        jsonrpc: "2.0",
+                        method: OPEN_IMAGE_METHOD,
+                        params: { src, name },
+                    }),
+                },
+            });
         act(() => {
-            view.props.onMessage?.({
-                nativeEvent: {
-                    data: JSON.stringify({
-                        jsonrpc: "2.0",
-                        method: OPEN_IMAGE_METHOD,
-                        params: {
-                            src: "data:image/png;base64,iVBORw0KGgo=",
-                            name: "plot.png",
-                        },
-                    }),
-                },
-            });
-            view.props.onMessage?.({
-                nativeEvent: {
-                    data: JSON.stringify({
-                        jsonrpc: "2.0",
-                        method: OPEN_IMAGE_METHOD,
-                        params: {
-                            src: "https://evil.test/pic.png",
-                            name: "remote.png",
-                        },
-                    }),
-                },
-            });
+            sendOpenImage("data:image/png;base64,iVBORw0KGgo=", "unsolicited.png");
+        });
+        expect(openedViewer).toHaveLength(0);
+
+        // After a native touch on the WebView container, a data:image/* request opens the viewer once.
+        const touchEnd = state.touchEndHandlers.at(-1);
+        expect(touchEnd).toBeDefined();
+        act(() => {
+            touchEnd?.();
+            sendOpenImage("data:image/png;base64,iVBORw0KGgo=", "plot.png");
+            // A second message without another tap is consumed and ignored.
+            sendOpenImage("data:image/png;base64,iVBORw0KGgo=", "second.png");
         });
         expect(openedViewer).toHaveLength(1);
         expect(openedViewer[0]?.items[0]?.kind).toBe("image");
         expect(openedViewer[0]?.items[0]?.name).toBe("plot.png");
+
+        // Stale touch (> 1000ms ago) and non-data:image/* URIs are ignored.
+        act(() => {
+            touchEnd?.();
+        });
+        setSystemTime(new Date(12_000));
+        act(() => {
+            sendOpenImage("data:image/png;base64,iVBORw0KGgo=", "stale.png");
+            touchEnd?.();
+            sendOpenImage("https://evil.test/pic.png", "remote.png");
+        });
+        expect(openedViewer).toHaveLength(1);
     });
 
     test("overflow script rechecks scroll extents when out-of-flow DOM content changes", async () => {

@@ -29,3 +29,9 @@
 1. **[P2] Keep the full-screen preview open across layout changes (`ChatFeed.tsx`, `App.tsx`, `app-connection.ts`) — Confirmed.**
    - Verified in `RootNavigator.tsx` (`SessionRoute`) and `HomeSplit.tsx`: crossing the 700 pt `isRegularWidth` breakpoint (e.g. rotating an iPhone to landscape or narrowing an iPad Split View) pops `SessionRoute` or unmounts `WorkspacePane`, unmounting `ChatFeed` and dismissing any `HtmlRenderScreen` mounted inside it.
    - Fix: move full-screen HTML render state into a module store (`fullscreen-render-store.ts`) and host `HtmlRenderScreen` inside `HtmlRenderFullscreenHost` in `App.tsx` above `NavigationContainer` (wrapped in `MediaProvider` so the ref-counted media cache stays warm across the route/pane transition). Close it on machine reset (`resetStores` / transport change) and on `SESSION_EXITED` for that session.
+
+## Round 4 (`s6-review-4.md`, head `09b6f7aa`)
+
+1. **[P2] Require a user tap before opening the native image viewer (`HtmlRenderView.tsx`) — Confirmed.**
+   - Verified: `HtmlRenderView`'s `onMessage` accepted any `open-image` JSON-RPC message with a `data:image/*` URI and immediately called `media?.openViewer([item], 0)`, allowing page JS to forge an image viewer popup on load or from a timer without user interaction (and replace an already-open viewer).
+   - Fix: gate `open-image` handling on native user activation recorded via passive `onTouchStart` / `onTouchEnd` listeners on `HtmlRenderView`'s container `View` (within a 1000 ms window, consumed on use so one tap can open at most one viewer and unsolicited/stale messages are ignored). Record a check in `handoff.md` for Task 6.4 to verify an image tap inside a render opens the native viewer on iOS.

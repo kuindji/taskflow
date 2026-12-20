@@ -38,6 +38,7 @@ import { webViewScrollProps, type PageOverflow } from "./web-view-scroll";
 const FULL_SCREEN_GUTTER = 16;
 const OVERFLOW_MESSAGE_TYPE = "taskflow-html-render-overflow";
 const NO_OVERFLOW: PageOverflow = { x: false, y: false };
+const USER_ACTIVATION_WINDOW_MS = 1_000;
 // Route every scheme through onShouldStartLoadWithRequest; react-native-webview otherwise calls
 // Linking.openURL for any URL failing its default ['http://*', 'https://*'] whitelist.
 const ORIGIN_WHITELIST = ["*"];
@@ -117,6 +118,7 @@ function HtmlRenderViewBody(props: {
     const autoRetriedRef = useRef(false);
     const recoveringRef = useRef(false);
     const erroredKeyRef = useRef<string | null>(null);
+    const lastTouchAtRef = useRef(0);
     const recoverySeqRef = useRef(0);
     const mountedRef = useRef(true);
 
@@ -155,6 +157,7 @@ function HtmlRenderViewBody(props: {
         setLoaded(false);
         setOverflow(NO_OVERFLOW);
         shownThemeKeyRef.current = null;
+        lastTouchAtRef.current = 0;
         if (manual) setFailed(false);
 
         const seq = ++recoverySeqRef.current;
@@ -201,8 +204,12 @@ function HtmlRenderViewBody(props: {
               backgroundColor: pageTheme.variables["--background"],
           };
 
+    const recordTouch = () => {
+        lastTouchAtRef.current = Date.now();
+    };
+
     return (
-        <View style={containerStyle}>
+        <View style={containerStyle} onTouchStart={recordTouch} onTouchEnd={recordTouch}>
             {source !== null && renderKey !== null && !failed && !recovering ? (
                 <>
                     <WebView<object>
@@ -248,6 +255,12 @@ function HtmlRenderViewBody(props: {
                             const message = parseMessage(event.nativeEvent.data);
                             const image = readHtmlRenderImageRequest(message);
                             if (image !== undefined) {
+                                const touchAt = lastTouchAtRef.current;
+                                const age = Date.now() - touchAt;
+                                if (touchAt === 0 || age < 0 || age > USER_ACTIVATION_WINDOW_MS) {
+                                    return;
+                                }
+                                lastTouchAtRef.current = 0;
                                 const item = mediaItemFromDestination(image.src, {
                                     name: image.name,
                                     kind: "image",
