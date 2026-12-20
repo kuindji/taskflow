@@ -6,7 +6,13 @@ Index: `../2026-12-19-html-render.md`. Spec: `docs/superpowers/specs/2026-12-19-
 
 ## Next step
 
-Implement **Section 4** (`s4-headless-chrome.md`) with **Sol 6.1** (`gpt-6.1-sol`, `reasoningEffort: "high"`), per `chain.md`, then review with Sol 6.2 and chain onward. Section 3 is complete and **Clear** after round 3 at `29d58e73`. All in-scope live checks (Claude, Codex, Antigravity) passed; no open findings or owner gates. Neon's Antigravity wrapper contract is implemented and verified.
+**Section 4 is implemented but paused at owner gates; do not launch Section 5.** Commits `d18d9622` and `f8210b38`; base `a37d050075316d5fa7c339817ef34c61afa691ed`. Task 4.1 Sol 6.2 checkpoint is **Clear**. Full Section 4 Sol 6.2 review is running (task `node:delegated-task:command%3Amcp%3A334a2768-d751-47b0-a05e-9d7ade78886e%3Adelegate-task%3Ae61c9d16-415e-43e6-924a-a8140c4b4b6a`); consume completion, verify/triage any findings, and fix confirmed in-scope defects test-first. No approval for the full section yet.
+
+Owner questions, asked on 2026-12-20 and unanswered:
+1. **Antigravity preview thumbnail:** both tools succeed without prompts and renders carry nine heights, but Antigravity offloads the PNG to a local `file://` path, emitting text instead of an inline image. Existing ACP image extraction does not attach it. Extend the plan with a concrete offloaded-image adapter contract, or defer Antigravity thumbnails? Do not invent file-reading/identity policy; no driver changes were made.
+2. **Main-frame navigation semantics:** the exact pinned `Fetch.failRequest(AccessDenied)` behavior blocks the navigation (zero loopback requests), but Chrome replaces the page with an 800px error page. Section 4 requires the original 900px page to remain. Accept the pinned error-page semantics, or amend the implementation plan to preserve the original page? A real-browser failing regression is deliberately retained.
+
+These are plan gaps, not MCP handshake failures: the SDK transport/stdio fallback would not address the observed behavior. Follow `chain.md`'s unspecified-design gate; after the owner resolves the contracts, implement only those amendments, rerun checks/live tests and Sol 6.2 review, then chain onward when clear.
 Owner scope update (2026-12-20): **Kimi and OpenCode are out of scope for this delivery, OpenCode provisionally**. Their historical live results below are evidence only and no longer gate the chain. Current acceptance covers **Claude, Codex and Antigravity**, all now passed live. Preserve existing deferred-agent support/tests. The owner delegated the Antigravity adapter decision to Neon; no further owner choice is needed for that amendment.
 
 The earlier deny-only prompt was caused by classifying verified `call_mcp_tool` wrappers as shell commands without an explicit command. One Antigravity-gated decoder now unwraps server/tool/Arguments for transcript and permission paths, maps MCP calls to generic tool items, retains identity/arguments across sparse updates, and auto-approves only decoded `taskflow` HTML calls using the agent's own option IDs. Other MCP calls and shell commands retain normal prompting. Original Section 3 was Clear at round 2 (`921ba5f3`); round 3 cleared the Antigravity follow-up at `29d58e73`. No minimal MCP handshake rejection occurred, so the SDK transport fallback was not needed.
@@ -28,7 +34,7 @@ The owner gave the go on 2026-12-20 and named Sol and Neon as implementers (tabl
 | 1 | Shared contracts and page assets | done; Sol 6.2 Clear, round 4 | `c826c1d2`, `9dc90a02`, `be4fefab`, `991af0c9`, `1c660ea4`, `0e64a508` |
 | 2 | Backend render store, publish, serving | done; Sol 6.2 Clear, round 5 | `2ac4b659`, `47205255`, `631383e9`, `0b36473e`, `8129d871`, `a8d062b2`, `ccaf08a6` |
 | 3 | MCP endpoint, drivers, live check (gate) | done; in-scope live checks pass; Sol 6.2 **Clear**, round 3 | `ec0673a8`, `484155be`, `8c72b9ba`, `1bfb24de`, `921ba5f3`, `29d58e73` |
-| 4 | Headless Chrome, preview, measurement | – | – |
+| 4 | Headless Chrome, preview, measurement | implemented; owner gates, full Sol 6.2 review pending | `d18d9622`, `f8210b38` |
 | 5 | Desktop | – | – |
 | 6 | Phone and iPad (6.4 by Opus) | – | – |
 | 7 | Verification and final review (Opus) | – | – |
@@ -97,13 +103,13 @@ The owner gave the go on 2026-12-20 and named Sol and Neon as implementers (tabl
 
 Real HOME, isolated `TASKFLOW_CONFIG_DIR`, `TASKFLOW_DEV=1`, loopback port 47841; sessions created/subscribed/prompted over WS. `SHELL=/bin/bash` was set only for the sandbox process because the user's zsh startup hung before listener initialization; user shell configuration was not changed. All test sessions were closed. Sandbox files/logs live in ignored `.superpowers/sdd/s3-mcp-drivers/live/`; no credentials are copied into tracked evidence.
 
-| Agent | Transport | Saw/called tool | Emitted toolName | Output has render JSON | item.htmlRender | Approval | Stored HTML verified before session close |
-|---|---|---|---|---|---|---|---|
-| Claude 2.1.353 | HTTP | yes | `mcp__taskflow__html_render` | yes | yes | none | `a985955f-7e81-4d30-96da-18d71027775f.html` |
-| Codex 0.179.0 | HTTP | yes | `taskflow/html_render` | yes | yes | none | `70fb25d0-32a3-404a-b075-70bdab25e409.html` |
-| OpenCode 2.0.29 | stdio | yes, nested | `execute` | yes | **no** | none | `5dbfe21f-e14c-423a-b8ef-04ded11bec40.html` |
-| Kimi 0.29.2 | stdio configured | not reached | none | not reached | not reached | authentication required at session/new | none |
-| Antigravity 1.6.1 | HTTP | yes | `taskflow/html_render` (decoded `call_mcp_tool`) | yes | yes | none | `91c083b7-fa2f-4f4a-9099-7a5e73beaeba.html` |
+| Agent | Transport | Saw/called tool | Emitted toolName | Output has render JSON | item.htmlRender | Approval | Stored HTML verified before session close | html_preview (Section 4) |
+|---|---|---|---|---|---|---|---|---|
+| Claude 2.1.353 | HTTP | yes | `mcp__taskflow__html_render` | yes | yes | none | `a985955f-7e81-4d30-96da-18d71027775f.html` | PASS: attached PNG, signed GET 200, no prompt |
+| Codex 0.179.0 | HTTP | yes | `taskflow/html_render` | yes | yes | none | `70fb25d0-32a3-404a-b075-70bdab25e409.html` | PASS: attached PNG, signed GET 200, no prompt |
+| OpenCode 2.0.29 | stdio | yes, nested | `execute` | yes | **no** | none | `5dbfe21f-e14c-423a-b8ef-04ded11bec40.html` | deferred |
+| Kimi 0.29.2 | stdio configured | not reached | none | not reached | not reached | authentication required at session/new | none | deferred |
+| Antigravity 1.6.1 | HTTP | yes | `taskflow/html_render` (decoded `call_mcp_tool`) | yes | yes | none | `91c083b7-fa2f-4f4a-9099-7a5e73beaeba.html` | GATE: success, PNG offloaded, no thumbnail; no prompt |
 
 Claude/Codex were each rerun to verify actual render-file presence. All published check pages had title `check`, height 120 and source `<!doctype html><h1>ok</h1>`. OpenCode/Antigravity wire evidence was captured by a scratch-only prototype wrapper around the JSON-RPC dispatch method; production code has no debug capture. The transport is usable for OpenCode and Antigravity (the latter discovered/read the tool schema); changing the MCP server library would not define the missing transcript/permission wrapper behavior.
 
@@ -115,3 +121,16 @@ Claude/Codex were each rerun to verify actual render-file presence. All publishe
 - Live session `3bc24a6a-9b3c-43b6-a709-72602fcaace0`: Antigravity 1.6.1, HTTP, manual permission mode. Called `taskflow/html_render`, completed with JSON output and `item.htmlRender` `{ renderId: "91c083b7-fa2f-4f4a-9099-7a5e73beaeba", title: "check", height: 120 }`; stored file verified before session close; no approval or error events. This directly verifies the post-approval completion shape and closes the prior Antigravity live gate. Log: ignored `.superpowers/sdd/s3-mcp-drivers/live/agy-fixed-results.log`.
 - Used the same isolated sandbox with real HOME and process-only `SHELL=/bin/bash`; test session closed and sandbox backend stopped. No edits to user shell settings, no other Taskflow processes stopped.
 - Sol 6.2 high follow-up review round 3: **Clear** at `29d58e73`, no material findings. Reviewer independently reran all 132 ACP protocol/driver tests and checked whitespace; all passed. Reviewer also inspected the saved Antigravity live evidence. See `reviews/s3-review-3.md` and `reviews/s3-triage.md`. Section 3 is complete for the owner's accepted agent scope; chain proceeds to Section 4. No push or merge.
+
+### Section 4 (implementation complete; acceptance gated)
+
+- Base `a37d050075316d5fa7c339817ef34c61afa691ed`; installer/proxy/ZIP Task 4.1 committed `d18d9622`, preview/capture/measurement Task 4.2 committed `f8210b38`. No push, merge, or Section 5 launch.
+- Chrome pinned to `158.0.8127.88`. Real mac-arm64 archive is 105,060,087 bytes and matches SHA-256 `69320f6869c4defbbdac8b8fa83aef65dc63975e83bbd06899b75dbea5c464b3`. Installed by the new installer at `.superpowers/sdd/s4-headless-chrome/live/config/tools/chrome-headless-shell/mac-arm64/158.0.8127.88/chrome-headless-shell` (ignored sandbox, not the user's normal config).
+- **CDP transport: pipe.** Bun 1.5 `node:child_process.spawn` passes fds 3/4. Parent's byte round-trip and real NUL-delimited `Browser.getVersion` exchange returned `HeadlessChrome/158.0.8127.88`; process/profile cleaned up. No port fallback needed.
+- Restored pinned upstream clone at `.superpowers/sdd/s4-headless-chrome/t3code`, verified `6e8a33948e2caf4963a86deb9288781371fac866`; earlier temporary clone vanished. All port headers/attribution retain the pin.
+- Task 4.1: observed failing tests first, then **24 tests pass**. Root typecheck/scoped lint/format/whitespace pass. Sol 6.2 independently confirmed all checks and compiled Bun ZIP extraction: **Clear** (`reviews/s4-task41-review.md`).
+- Task 4.2: observed failing tests first; implementer reports **23 pass, 1 fail** across affected files run individually. Root typecheck, scoped lint with ignore removed, format and whitespace pass. Parent independently reran real Chrome: **3 pass, 1 fail, 51 assertions**. Rendering, console, inline-script/data-image controls, nine widths, CSP/proxy/file/path refusals and success/error/abort process/profile cleanup pass. The retained navigation assertion expects >=900 but gets800, with zero server requests; acceptance is not green.
+- Live sandbox: real HOME, process-only `SHELL=/bin/bash`, isolated `TASKFLOW_CONFIG_DIR` above, ephemeral port65262. Claude2.1.353 session `b499c293-c747-47bf-bf9d-ca567a72adf6`, Codex0.179.0 `11bdfd2a-8a9c-4516-a59b-e2bc7d5c77f0`, Antigravity1.6.1 `cd9abb81-4b22-4a5c-b54b-5ac98a28a3f8`; default prompting modes, HTTP. All three previewed/rendered the same small chart, no approval or error events, and attached renders with nine width/height pairs (all height256).
+- Claude/Codex preview items have `outputImages`, and their signed tool-output URLs returned200 image/png with valid PNG signatures (2694bytes). Antigravity output contains `[Resource offloaded to file:///Users/kuindji/.gemini/antigravity-cli/brain/df8766c5-5b28-4097-80e5-df90b71f2edb/.system_generated/steps/5/media_0.png]` but no `outputImages`. That local PNG exists and its SHA-256 equals both delivered previews (`bc3b403fbcac3b21b93615577febeafe58d8ceef4bacf0de6824c77506fd006b`). This proves generation, not transcript-thumbnail display. No desktop/phone visual acceptance claimed.
+- Raw live evidence and preview PNGs: ignored `.superpowers/sdd/s4-headless-chrome/live/`; parent browser run: `browser-parent.log` alongside it. All live agent sessions closed and owned sandbox PID56114 stopped; installed Taskflow and other sessions untouched.
+- Full Section 4 Sol 6.2 review pending. Resolve owner questions under Next step; do not declare the section done or continue the chain while acceptance is gated.
