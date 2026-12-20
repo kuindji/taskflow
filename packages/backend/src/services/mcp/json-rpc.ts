@@ -1,4 +1,5 @@
 // Ported from t3code (MIT): apps/server/src/mcp/McpHttpServer.ts at 6e8a3394 (JSON result shaping).
+import { HTML_RENDER_MCP_SERVER } from "@taskflow/shared";
 import appPackage from "../../../../../electron/package.json";
 export interface McpToolResult {
     content: ({ type: "text"; text: string } | { type: "image"; data: string; mimeType: string })[];
@@ -57,7 +58,7 @@ export async function handleMcpPost(
                     protocolVersion:
                         params.protocolVersion === "2025-03-26" ? "2025-03-26" : "2025-06-18",
                     capabilities: { tools: {} },
-                    serverInfo: { name: "taskflow", version: appPackage.version },
+                    serverInfo: { name: HTML_RENDER_MCP_SERVER, version: appPackage.version },
                 });
             case "ping":
                 return result({});

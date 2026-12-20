@@ -13,6 +13,7 @@ import { ApiRouter } from "../../../api/router";
 import { registerMediaRoutes } from "../../../api/routes/media-routes";
 import { mcpBridgeCommand } from "../../mcp/self-invocation";
 import { renderCases, checkRenderUpserts } from "./html-render-cases";
+import { createHtmlRenderLedger } from "../../html-render/render-ledger";
 import { afterEach, describe, expect, test } from "bun:test";
 import { createHash } from "crypto";
 import { existsSync, readdirSync, readFileSync, statSync } from "fs";
@@ -14973,6 +14974,35 @@ describe("AcpDriver tool-output images", () => {
             });
             expect(lastUpsert(events, "mcp-error")?.htmlRender).toBeUndefined();
             expect(cases.htmlRenders.take({ input: cases.inputs[0] })).toEqual(cases.renders[0]);
+        } finally {
+            await close();
+        }
+    });
+
+    test("Antigravity summary completions use the render ID in structured MCP output", async () => {
+        const ledger = createHtmlRenderLedger();
+        const input = { path: "/tmp/page.html", title: "Page", height: 120 };
+        const renders = ["v1", "v2"].map((v) => ({ renderId: v, title: "Page", height: 120 }));
+        for (const render of renders)
+            ledger.record("session", { html: render.renderId, snapshotHash: render.renderId, ...input }, render);
+        const { events, emit, close } = await startWithMedia({
+            agentType: "antigravity",
+            htmlRenders: { take: (query) => ledger.take("session", query) },
+        });
+        try {
+            emit({
+                sessionUpdate: "tool_call",
+                toolCallId: "summary",
+                name: "call_mcp_tool",
+                title: "MCP Tool html_render",
+                kind: "execute",
+                rawInput: { ServerName: "taskflow", ToolName: "html_render", Arguments: input },
+                status: "completed",
+                content: [{ type: "content", content: { type: "text", text: "Shown" } }],
+                rawOutput: { Result: { structuredContent: { htmlRender: renders[1] } } },
+            });
+            await waitFor(() => lastUpsert(events, "summary")?.status === "completed");
+            expect(lastUpsert(events, "summary")?.htmlRender).toEqual(renders[1]);
         } finally {
             await close();
         }

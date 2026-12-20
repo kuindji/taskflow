@@ -2,7 +2,11 @@ import { readToolMetadata } from "../html-render/tool-metadata";
 import { PREVIEW_ID } from "../media/html-preview-images";
 import { isMcpRawOutputError, type AcpProtocolAgentType } from "./acp-protocol";
 // Ported from t3code (MIT): packages/provider-acp/src/server/adapter.ts at 6e8a3394 (MCP wiring and render attachment).
-import { isHtmlRenderToolName, isHtmlPreviewToolName } from "@taskflow/shared";
+import {
+    HTML_RENDER_MCP_SERVER,
+    isHtmlRenderToolName,
+    isHtmlPreviewToolName,
+} from "@taskflow/shared";
 import { resolveToolHtmlRender } from "../html-render/tool-render";
 import { mcpBridgeCommand } from "../mcp/self-invocation";
 // Adapted in part from t3code (MIT, https://github.com/pingdotgg/t3code, 33ee8713):
@@ -800,7 +804,7 @@ function claimHtmlPreviewImage(
 ): AcpNormalizedToolCall {
     if (
         agentType !== "antigravity" ||
-        call.mcpTool?.server !== "taskflow" ||
+        call.mcpTool?.server !== HTML_RENDER_MCP_SERVER ||
         call.mcpTool.tool !== "html_preview" ||
         call.status !== "completed" ||
         isMcpRawOutputError(call.rawOutput) ||
@@ -3014,6 +3018,7 @@ export class AcpDriver implements SdkSessionDriver {
                                     isMcpRawOutputError(merged.rawOutput)),
                             input: merged.rawInput,
                             output: item.output,
+                            rawOutput: merged.rawOutput,
                             previous: previous?.kind === "tool_call" ? previous : undefined,
                         });
                         if (htmlRender) item.htmlRender = htmlRender;
@@ -3771,7 +3776,7 @@ export class AcpDriver implements SdkSessionDriver {
             const candidateName = normalized.toolName ?? rawToolCall?.title ?? trackedTool?.title;
             const autoHtml =
                 this.agentType === "antigravity"
-                    ? normalized.mcpTool?.server === "taskflow" &&
+                    ? normalized.mcpTool?.server === HTML_RENDER_MCP_SERVER &&
                       (normalized.mcpTool.tool === "html_render" ||
                           normalized.mcpTool.tool === "html_preview")
                     : typeof candidateName === "string" &&
@@ -4480,14 +4485,14 @@ export class AcpDriver implements SdkSessionDriver {
                     ? [
                           {
                               type: "http",
-                              name: "taskflow",
+                              name: HTML_RENDER_MCP_SERVER,
                               url: ctx.mcp.url,
                               headers: [{ name: "Authorization", value: ctx.mcp.authorization }],
                           },
                       ]
                     : [
                           {
-                              name: "taskflow",
+                              name: HTML_RENDER_MCP_SERVER,
                               command: bridge.command,
                               args: bridge.args,
                               env: [

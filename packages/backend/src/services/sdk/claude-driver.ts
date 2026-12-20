@@ -1,6 +1,10 @@
 import { readToolMetadata } from "../html-render/tool-metadata";
 // Ported from t3code (MIT): apps/server/src/orchestration-v2/Adapters/ClaudeAdapter.ts at 6e8a3394 (MCP wiring and render attachment).
-import { isHtmlRenderToolName, isHtmlPreviewToolName } from "@taskflow/shared";
+import {
+    HTML_RENDER_MCP_SERVER,
+    isHtmlRenderToolName,
+    isHtmlPreviewToolName,
+} from "@taskflow/shared";
 import { resolveToolHtmlRender } from "../html-render/tool-render";
 import { spawn as nodeSpawn, type ChildProcess } from "child_process";
 import { randomUUID, type UUID } from "crypto";
@@ -2335,7 +2339,7 @@ export class ClaudeSdkDriver implements SdkSessionDriver {
             cwd: ctx.cwd,
             env,
             mcpServers: {
-                taskflow: {
+                [HTML_RENDER_MCP_SERVER]: {
                     type: "http",
                     url: ctx.mcp.url,
                     headers: { Authorization: ctx.mcp.authorization },

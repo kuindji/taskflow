@@ -74,3 +74,49 @@ test("failed calls without a reported ID never consume an input match", () => {
         }),
     ).toEqual(r("success"));
 });
+
+test("a reported ID that an identical earlier completion took falls back to the input", () => {
+    const ledger = createHtmlRenderLedger();
+    const source = { html: "same", title: "T", height: 200, snapshotHash: "same" };
+    ledger.record("s", source, r("first"));
+    ledger.record("s", source, r("second"));
+    const take = (q: Parameters<typeof ledger.take>[1]) => ledger.take("s", q);
+    const call = {
+        toolName: "html_render",
+        status: "completed" as const,
+        isError: false,
+        input: { html: "same", title: "T", height: 200 },
+    };
+    // The second call completes first and its result was dropped, so it matches by input.
+    expect(resolveToolHtmlRender(take, { ...call, output: "Shown" })).toEqual(r("first"));
+    // The first call then reports its own ID, already taken: it gets the identical page left.
+    expect(
+        resolveToolHtmlRender(take, { ...call, output: JSON.stringify({ htmlRender: r("first") }) }),
+    ).toEqual(r("second"));
+});
+
+test("a render ID in an MCP result's structured content is used when the text is a summary", () => {
+    const ledger = createHtmlRenderLedger();
+    ledger.record("s", { html: "v1", path: "/p.html", title: "T", height: 200, snapshotHash: "v1" }, r("one"));
+    ledger.record("s", { html: "v2", path: "/p.html", title: "T", height: 200, snapshotHash: "v2" }, r("two"));
+    const take = (q: Parameters<typeof ledger.take>[1]) => ledger.take("s", q);
+    const call = {
+        toolName: "taskflow/html_render",
+        status: "completed" as const,
+        isError: false,
+        input: { path: "/p.html", title: "T", height: 200 },
+        output: "Shown to the reader above your reply.",
+    };
+    expect(
+        resolveToolHtmlRender(take, {
+            ...call,
+            rawOutput: { Result: { structuredContent: { htmlRender: r("two") } } },
+        }),
+    ).toEqual(r("two"));
+    expect(
+        resolveToolHtmlRender(take, {
+            ...call,
+            rawOutput: { result: { structuredContent: { htmlRender: r("one") } } },
+        }),
+    ).toEqual(r("one"));
+});

@@ -1,7 +1,11 @@
 import { readToolMetadata } from "../html-render/tool-metadata";
 // Ported from t3code (MIT): apps/server/src/orchestration-v2/Adapters/CodexAdapter.ts at 6e8a3394 (MCP wiring and render attachment).
 import { acceptHtmlToolElicitation } from "./codex-mcp-elicitation";
-import { isHtmlRenderToolName, isHtmlPreviewToolName } from "@taskflow/shared";
+import {
+    HTML_RENDER_MCP_SERVER,
+    isHtmlRenderToolName,
+    isHtmlPreviewToolName,
+} from "@taskflow/shared";
 import { resolveToolHtmlRender } from "../html-render/tool-render";
 import type { SdkHtmlRender } from "@taskflow/shared";
 import { randomUUID } from "crypto";
@@ -2656,7 +2660,7 @@ export class CodexAppServerDriver implements SdkSessionDriver {
                 case "mcpServer/elicitation/request": {
                     const meta = isRecord(params._meta) ? params._meta : {};
                     if (
-                        params.serverName === "taskflow" &&
+                        params.serverName === HTML_RENDER_MCP_SERVER &&
                         meta.codex_approval_kind === "mcp_tool_call" &&
                         typeof meta.tool_name === "string" &&
                         (isHtmlRenderToolName(meta.tool_name) ||
@@ -2775,9 +2779,11 @@ export class CodexAppServerDriver implements SdkSessionDriver {
                 ...(scopedApiToken
                     ? { "shell_environment_policy.set.TASKFLOW_API_TOKEN": scopedApiToken }
                     : {}),
-                "mcp_servers.taskflow.url": ctx.mcp.url,
-                "mcp_servers.taskflow.http_headers": { Authorization: ctx.mcp.authorization },
-                "mcp_servers.taskflow.tool_timeout_sec": 120,
+                [`mcp_servers.${HTML_RENDER_MCP_SERVER}.url`]: ctx.mcp.url,
+                [`mcp_servers.${HTML_RENDER_MCP_SERVER}.http_headers`]: {
+                    Authorization: ctx.mcp.authorization,
+                },
+                [`mcp_servers.${HTML_RENDER_MCP_SERVER}.tool_timeout_sec`]: 120,
             };
 
             const startFreshThread = async (): Promise<void> => {
