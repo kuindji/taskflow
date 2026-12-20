@@ -10,3 +10,7 @@ export class HtmlRenderError extends Error {
         this.name = "HtmlRenderError";
     }
 }
+
+export function htmlRenderFailure(cause: unknown): Error {
+    return cause instanceof Error ? cause : new HtmlRenderError("unavailable", String(cause));
+}

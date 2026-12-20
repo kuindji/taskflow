@@ -1,11 +1,28 @@
 import { expect, test } from "bun:test";
 import { handleMcpPost } from "../json-rpc";
-import { htmlRenderTool } from "../html-tools";
+import { htmlRenderTool, htmlPreviewTool } from "../html-tools";
 import { HtmlRenderError } from "../../html-render/errors";
 import { createHtmlRenderLedger } from "../../html-render/render-ledger";
 import { HTML_RENDER_LAYOUT_GUIDE, HTML_RENDER_THEME_GUIDE } from "@taskflow/shared";
 const render = { renderId: "page-1", title: "test", height: 120 };
-const tools = [htmlRenderTool({ ledger: createHtmlRenderLedger(), publish: async () => render })];
+const preview = {
+    width: 728,
+    contentHeight: 900,
+    capturedHeight: 900,
+    consoleMessages: [],
+    screenshot: {
+        mimeType: "image/png" as const,
+        data: new Uint8Array([137, 80]),
+        width: 728,
+        height: 900,
+    },
+};
+const service = {
+    ledger: createHtmlRenderLedger(),
+    publish: async () => render,
+    preview: async () => preview,
+};
+const tools = [htmlRenderTool(service), htmlPreviewTool(service)];
 const run = (body: unknown) => handleMcpPost(body, { sessionId: "session", tools });
 test("initialize negotiates versions and advertises taskflow", async () => {
     expect(
@@ -62,6 +79,39 @@ test("lists the exact ported schema, annotation and guide description", async ()
                         },
                         description: `Show a finished HTML page (chart, diagram, mockup) inline in this thread, above your final reply. Do not announce or restate the page. Frame fits height to 20000px. On mobile, content past the given height scrolls. ${HTML_RENDER_LAYOUT_GUIDE} ${HTML_RENDER_THEME_GUIDE}`,
                     },
+                    {
+                        name: "html_preview",
+                        description:
+                            "Check HTML before html_render. Returns PNG, contentHeight, and console output. Self-contained: inline <style> and <script>. Local images as absolute paths are inlined. Remote URLs load as-is. Theme and layout rules are in html_render.",
+                        inputSchema: {
+                            type: "object",
+                            properties: {
+                                path: {
+                                    type: "string",
+                                    description:
+                                        "Absolute path to a full HTML document, not a fragment.",
+                                },
+                                html: { type: "string", minLength: 1, maxLength: 512000 },
+                                width: {
+                                    type: "integer",
+                                    description:
+                                        "CSS pixels, 240 to 1600. Default 728. Use about 390 for phones.",
+                                },
+                                appearance: {
+                                    type: "string",
+                                    enum: ["dark", "light"],
+                                    description: "Override viewer mode.",
+                                },
+                            },
+                        },
+                        annotations: {
+                            title: "Preview HTML",
+                            readOnlyHint: true,
+                            destructiveHint: false,
+                            idempotentHint: true,
+                            openWorldHint: true,
+                        },
+                    },
                 ],
             },
         },
@@ -98,6 +148,7 @@ test("call preserves structured result and exact text", async () => {
 test("tool reports missing images as a tool error", async () => {
     const tool = htmlRenderTool({
         ledger: createHtmlRenderLedger(),
+        preview: async () => preview,
         publish: async () => {
             throw new HtmlRenderError("images_missing", "Missing images", ["/a.png"]);
         },
@@ -130,4 +181,17 @@ test("notifications, batches and protocol errors", async () => {
     expect(
         await run({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "other" } }),
     ).toMatchObject({ json: { error: { code: -32602 } } });
+});
+
+test("preview returns byte-free structured metadata, JSON text and image", async () => {
+    const tool = htmlPreviewTool(service);
+    const result = await tool.call("s", { html: "<html>ok" });
+    const metadata = { ...preview, screenshot: { mimeType: "image/png", width: 728, height: 900 } };
+    expect(result).toEqual({
+        structuredContent: metadata,
+        content: [
+            { type: "text", text: JSON.stringify(metadata) },
+            { type: "image", data: "iVA=", mimeType: "image/png" },
+        ],
+    });
 });

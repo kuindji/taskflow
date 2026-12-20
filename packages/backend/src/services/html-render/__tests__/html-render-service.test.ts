@@ -1,3 +1,4 @@
+import { createBrowserSlots } from "../browser-slots";
 import { test, expect } from "bun:test";
 import { mkdtemp, readFile, writeFile, rm, readdir, mkdir } from "fs/promises";
 import { tmpdir } from "os";
@@ -14,6 +15,13 @@ test("publishes bounded immutable snapshots and cleans up every refusal", async 
         store,
         forbiddenRoots: [],
         baselineTheme: htmlRenderBaselineTheme,
+        browser: {
+            installed: () => null,
+            executable: async () => {
+                throw new Error("No Chrome in this fixture");
+            },
+        },
+        slots: createBrowserSlots(2),
     });
     const input = { html: "<!doctype html><p>hi</p>", title: "T", height: 5000 };
     try {
@@ -47,6 +55,13 @@ test("publishes bounded immutable snapshots and cleans up every refusal", async 
                 store: full,
                 forbiddenRoots: [],
                 baselineTheme: htmlRenderBaselineTheme,
+                browser: {
+                    installed: () => null,
+                    executable: async () => {
+                        throw new Error("No Chrome in this fixture");
+                    },
+                },
+                slots: createBrowserSlots(2),
             })
                 .publish("full", input)
                 .catch((e: unknown) => e),
@@ -72,6 +87,13 @@ test("publishes bounded immutable snapshots and cleans up every refusal", async 
             store: deleting,
             forbiddenRoots: [],
             baselineTheme: htmlRenderBaselineTheme,
+            browser: {
+                installed: () => null,
+                executable: async () => {
+                    throw new Error("No Chrome in this fixture");
+                },
+            },
+            slots: createBrowserSlots(2),
         });
         expect(await race.publish("race", input).catch((e: unknown) => e)).toMatchObject({
             code: "unavailable",
@@ -115,6 +137,13 @@ test("equal arguments with different prepared snapshots stay ambiguous until ide
         store,
         forbiddenRoots: [],
         baselineTheme: htmlRenderBaselineTheme,
+        browser: {
+            installed: () => null,
+            executable: async () => {
+                throw new Error("No Chrome in this fixture");
+            },
+        },
+        slots: createBrowserSlots(2),
     });
     const image = join(dir, "chart.svg"),
         page = join(dir, "page.html");
@@ -148,6 +177,13 @@ test("failed duplicate before publish preserves a successful sibling for inline 
         store,
         forbiddenRoots: [],
         baselineTheme: htmlRenderBaselineTheme,
+        browser: {
+            installed: () => null,
+            executable: async () => {
+                throw new Error("No Chrome in this fixture");
+            },
+        },
+        slots: createBrowserSlots(2),
     });
     const image = join(dir, "a.svg"),
         page = join(dir, "page.html");
@@ -181,6 +217,133 @@ test("failed duplicate before publish preserves a successful sibling for inline 
                 }),
             ).toEqual(success);
         }
+    } finally {
+        await rm(dir, { recursive: true, force: true });
+    }
+});
+
+test("preview clamps width, selects theme, reports missing images and publish measures only installed browsers", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "preview-service-"));
+    const store = createMediaStore(dir, "main");
+    await store.init();
+    let installs = 0;
+    let installed: string | null = null;
+    const seen: { width: number; appearance: string }[] = [];
+    const service = createHtmlRenderService({
+        store,
+        forbiddenRoots: [],
+        baselineTheme: htmlRenderBaselineTheme,
+        browser: {
+            installed: () => installed,
+            executable: async () => {
+                installs++;
+                return "chrome";
+            },
+        },
+        slots: createBrowserSlots(2),
+        capture: async (_exe, _html, opts) => {
+            seen.push({ width: opts.width, appearance: opts.theme.appearance });
+            return {
+                png: new Uint8Array([1]),
+                width: opts.width,
+                height: 100,
+                contentHeight: 100,
+                capturedHeight: 100,
+                consoleMessages: [],
+            };
+        },
+        measure: async () => [
+            [320, 900],
+            [728, 500],
+        ],
+    });
+    try {
+        expect(
+            (await service.publish("s", { html: "<html>ok", title: "ok", height: 100 })).heights,
+        ).toBeUndefined();
+        expect(installs).toBe(0);
+        const preview = await service.preview("s", {
+            html: '<html><img src="/missing-image.png">',
+        });
+        expect(preview.missingImages).toEqual(["/missing-image.png"]);
+        await service.preview("s", { html: "<html>ok", width: 100, appearance: "light" });
+        await service.preview("s", { html: "<html>ok", width: 5000 });
+        expect(seen).toEqual([
+            { width: 728, appearance: "dark" },
+            { width: 240, appearance: "light" },
+            { width: 1600, appearance: "dark" },
+        ]);
+        installed = "chrome";
+        expect(
+            (await service.publish("s", { html: "<html>ok", title: "ok", height: 100 })).heights,
+        ).toEqual([
+            [320, 900],
+            [728, 500],
+        ]);
+    } finally {
+        await rm(dir, { recursive: true, force: true });
+    }
+});
+test("measurement deadline aborts work and includes waiting for slots; preview install deadline answers", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "preview-deadline-"));
+    const store = createMediaStore(dir, "main");
+    await store.init();
+    const slots = createBrowserSlots(2);
+    let measured = false,
+        aborted = false;
+    const base = {
+        store,
+        forbiddenRoots: [],
+        baselineTheme: htmlRenderBaselineTheme,
+        slots,
+        browser: { installed: () => "chrome", executable: async () => "chrome" },
+        measureTimeoutMs: 50,
+        previewDeadlineMs: 50,
+    };
+    try {
+        const service = createHtmlRenderService({
+            ...base,
+            measure: async (_e, _h, opts) => {
+                measured = true;
+                await new Promise<void>((resolve) =>
+                    opts.signal.addEventListener(
+                        "abort",
+                        () => {
+                            aborted = true;
+                            resolve();
+                        },
+                        { once: true },
+                    ),
+                );
+                throw opts.signal.reason;
+            },
+        });
+        expect(
+            (await service.publish("s", { html: "<html>ok", title: "ok", height: 100 })).heights,
+        ).toBeUndefined();
+        expect(aborted).toBe(true);
+        measured = false;
+        const releases: (() => void)[] = [];
+        const hold = () =>
+            slots.run(
+                new AbortController().signal,
+                () => new Promise<void>((r) => releases.push(r)),
+            );
+        const a = hold(),
+            b = hold();
+        await service.publish("s", { html: "<html>ok", title: "ok", height: 100 });
+        expect(measured).toBe(false);
+        for (const release of releases) release();
+        await Promise.all([a, b]);
+        const blocked = createHtmlRenderService({
+            ...base,
+            browser: { installed: () => null, executable: () => new Promise(() => {}) },
+        });
+        const error: unknown = await blocked
+            .preview("s", { html: "<html>ok" })
+            .catch((error: unknown) => error);
+        expect(error).toMatchObject({ code: "unavailable" });
+        expect(error instanceof Error && error.message.includes("installing")).toBe(true);
     } finally {
         await rm(dir, { recursive: true, force: true });
     }

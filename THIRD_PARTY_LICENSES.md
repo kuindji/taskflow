@@ -106,6 +106,7 @@ SOFTWARE.
 - **Source:** https://github.com/pingdotgg/t3code
 - **Commit:** `6e8a33948e2caf4963a86deb9288781371fac866`
 - **Adapted files:**
+  - `packages/backend/src/services/html-render/headless-chrome.ts` (from `apps/server/src/htmlRender/headlessChrome.ts`)
   - `packages/shared/src/utils/html-render/constants.ts` (from `packages/shared/src/htmlRender.ts`)
   - `packages/shared/src/utils/html-render/reference.ts` (from `packages/shared/src/htmlRender.ts`)
   - `packages/shared/src/utils/html-render/theme.ts` (from `packages/shared/src/htmlRender.ts`)

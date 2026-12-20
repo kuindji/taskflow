@@ -40,7 +40,7 @@ import { registerMediaRoutes } from "./routes/media-routes";
 import type { MobileAuthService } from "../services/mobile-auth";
 import type { MediaAccess } from "../services/media/media-access";
 import { registerMcpRoutes } from "./routes/mcp-routes";
-import { htmlRenderTool } from "../services/mcp/html-tools";
+import { htmlRenderTool, htmlPreviewTool } from "../services/mcp/html-tools";
 import type { HtmlRenderService } from "../services/html-render/html-render-service";
 import type { AttachmentStore } from "../services/media/attachments";
 
@@ -108,7 +108,12 @@ function registerApiRoutes(deps: ApiRouteDeps): void {
     registerMobileRoutes(deps);
     registerMediaRoutes(deps);
     if (deps.htmlRenderService)
-        registerMcpRoutes(deps.apiRouter, { tools: [htmlRenderTool(deps.htmlRenderService)] });
+        registerMcpRoutes(deps.apiRouter, {
+            tools: [
+                htmlRenderTool(deps.htmlRenderService),
+                htmlPreviewTool(deps.htmlRenderService),
+            ],
+        });
 }
 
 export { registerApiRoutes };

@@ -1,3 +1,4 @@
+import { createBrowserSlots } from "../../html-render/browser-slots";
 import { TaskStore } from "../../task-store";
 import { createHtmlRenderService } from "../../html-render/html-render-service";
 import { htmlRenderBaselineTheme } from "../../html-render/baseline-theme";
@@ -352,6 +353,13 @@ describe("chat media end to end", () => {
                 store: mediaStore,
                 forbiddenRoots: [dataDir],
                 baselineTheme: htmlRenderBaselineTheme,
+                browser: {
+                    installed: () => null,
+                    executable: async () => {
+                        throw new Error("No Chrome in this fixture");
+                    },
+                },
+                slots: createBrowserSlots(2),
             });
             const htmlRender = await renders.publish(sessionId, {
                 html: "<!doctype html><p>persistent</p>",

@@ -1,3 +1,4 @@
+import { createBrowserSlots } from "../../../services/html-render/browser-slots";
 import { expect, test } from "bun:test";
 import { mkdtempSync, existsSync, rmSync } from "fs";
 import { join } from "path";
@@ -58,6 +59,13 @@ test("real listener scopes publishing and enforces MCP principal, origin and loo
                 store,
                 forbiddenRoots: [],
                 baselineTheme: htmlRenderBaselineTheme,
+                browser: {
+                    installed: () => null,
+                    executable: async () => {
+                        throw new Error("No Chrome in this fixture");
+                    },
+                },
+                slots: createBrowserSlots(2),
             }),
         ),
     ]);

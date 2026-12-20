@@ -1,3 +1,5 @@
+import { createPreviewBrowser } from "./services/html-render/preview-browser";
+import { createBrowserSlots } from "./services/html-render/browser-slots";
 import { createHtmlRenderService } from "./services/html-render/html-render-service";
 import { htmlRenderBaselineTheme } from "./services/html-render/baseline-theme";
 import { runMcpStdioBridge } from "./services/mcp/stdio-bridge";
@@ -151,6 +153,8 @@ async function main() {
             store: mediaStore,
             forbiddenRoots,
             baselineTheme: htmlRenderBaselineTheme,
+            browser: createPreviewBrowser({ baseDir: config.baseDir }),
+            slots: createBrowserSlots(2),
         });
         const store = new TaskStore({
             projectsFile: config.projectsFile,

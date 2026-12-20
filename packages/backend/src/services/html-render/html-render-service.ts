@@ -3,6 +3,10 @@ import { mkdirSync, writeFileSync, renameSync, unlinkSync } from "fs";
 import { createHash } from "crypto";
 import { dirname } from "path";
 import {
+    HTML_RENDER_MEASURE_FONTS,
+    HTML_PREVIEW_MIN_WIDTH,
+    HTML_PREVIEW_MAX_WIDTH,
+    HTML_RENDER_COLUMN_WIDTH,
     HTML_RENDER_MAX_INLINE_CHARS,
     HTML_RENDER_MAX_TITLE_LENGTH,
     HTML_RENDER_MAX_PAGE_BYTES,
@@ -14,10 +18,27 @@ import {
 } from "@taskflow/shared";
 import type { MediaStore } from "../media/media-store";
 import { createHtmlRenderLedger, type HtmlRenderLedger } from "./render-ledger";
-import { HtmlRenderError } from "./errors";
+import { HtmlRenderError, htmlRenderFailure } from "./errors";
 import { readPageFile } from "./page-source";
 import { rejectViewportHeight } from "./viewport-units";
 import { inlineLocalImages } from "./inline-images";
+import type { PreviewBrowser } from "./preview-browser";
+import type { BrowserSlots } from "./browser-slots";
+import { captureHtmlScreenshot, measureHtmlHeights } from "./headless-chrome";
+export interface HtmlRenderPreviewInput {
+    html?: string;
+    path?: string;
+    width?: number;
+    appearance?: "dark" | "light";
+}
+export interface HtmlRenderPreviewResult {
+    width: number;
+    contentHeight: number;
+    capturedHeight: number;
+    consoleMessages: { level: "log" | "info" | "warning" | "error"; text: string }[];
+    missingImages?: string[];
+    screenshot: { mimeType: "image/png"; data: Uint8Array; width: number; height: number };
+}
 export interface HtmlRenderPublishInput {
     html?: string;
     path?: string;
@@ -26,6 +47,7 @@ export interface HtmlRenderPublishInput {
 }
 export interface HtmlRenderService {
     publish(sessionId: string, input: HtmlRenderPublishInput): Promise<SdkHtmlRender>;
+    preview(sessionId: string, input: HtmlRenderPreviewInput): Promise<HtmlRenderPreviewResult>;
     readonly ledger: HtmlRenderLedger;
 }
 function remove(path: string): void {
@@ -36,41 +58,118 @@ function remove(path: string): void {
     }
 }
 export function createHtmlRenderService(deps: {
+    browser: PreviewBrowser;
+    slots: BrowserSlots;
+    capture?: typeof captureHtmlScreenshot;
+    measure?: typeof measureHtmlHeights;
+    measureTimeoutMs?: number;
+    previewDeadlineMs?: number;
     store: MediaStore;
     forbiddenRoots: readonly string[];
     baselineTheme: (fonts?: HtmlRenderFonts) => { dark: HtmlRenderTheme; light: HtmlRenderTheme };
 }): HtmlRenderService {
     const ledger = createHtmlRenderLedger();
+    async function prepare(input: HtmlRenderPreviewInput) {
+        if (
+            (input.html === undefined) === (input.path === undefined) ||
+            (input.html !== undefined &&
+                (input.html.length < 1 || input.html.length > HTML_RENDER_MAX_INLINE_CHARS))
+        )
+            throw new HtmlRenderError("invalid_request", "Provide exactly one page source");
+        const html = input.html ?? (await readPageFile(input.path ?? "", deps.forbiddenRoots));
+        rejectViewportHeight(html);
+        const prepared = await inlineLocalImages(
+            injectHtmlRenderBootstrap(html, deps.baselineTheme()),
+            {
+                forbiddenRoots: deps.forbiddenRoots,
+                pageBytesBudget: HTML_RENDER_MAX_PAGE_BYTES,
+            },
+        );
+        return { html, prepared };
+    }
     return {
         ledger,
+        async preview(_sessionId, input) {
+            const controller = new AbortController();
+            const timer = setTimeout(
+                () =>
+                    controller.abort(
+                        new HtmlRenderError(
+                            "unavailable",
+                            "Taskflow is installing its headless browser or waiting to preview. Try again in a minute.",
+                        ),
+                    ),
+                deps.previewDeadlineMs ?? 90_000,
+            );
+            try {
+                const { prepared } = await prepare(input);
+                const executable = await abortable(
+                    deps.browser.executable(controller.signal),
+                    controller.signal,
+                );
+                const width = Math.max(
+                    HTML_PREVIEW_MIN_WIDTH,
+                    Math.min(HTML_PREVIEW_MAX_WIDTH, input.width ?? HTML_RENDER_COLUMN_WIDTH),
+                );
+                const result = await deps.slots.run(controller.signal, (signal) =>
+                    (deps.capture ?? captureHtmlScreenshot)(executable, prepared.html, {
+                        width,
+                        theme: deps.baselineTheme()[input.appearance ?? "dark"],
+                        signal,
+                    }),
+                );
+                return {
+                    width,
+                    contentHeight: result.contentHeight,
+                    capturedHeight: result.capturedHeight,
+                    consoleMessages: result.consoleMessages,
+                    ...(prepared.missing.length ? { missingImages: prepared.missing } : {}),
+                    screenshot: {
+                        mimeType: "image/png",
+                        data: result.png,
+                        width: result.width,
+                        height: result.height,
+                    },
+                };
+            } finally {
+                clearTimeout(timer);
+            }
+        },
         async publish(sessionId, input) {
             const title = input.title.trim();
-            if (
-                (input.html === undefined) === (input.path === undefined) ||
-                (input.html !== undefined &&
-                    (input.html.length < 1 || input.html.length > HTML_RENDER_MAX_INLINE_CHARS)) ||
-                title.length < 1 ||
-                title.length > HTML_RENDER_MAX_TITLE_LENGTH
-            )
-                throw new HtmlRenderError(
-                    "invalid_request",
-                    "Provide exactly one page source and a title of 1–200 characters",
-                );
-            const html = input.html ?? (await readPageFile(input.path ?? "", deps.forbiddenRoots));
-            rejectViewportHeight(html);
-            const prepared = await inlineLocalImages(
-                injectHtmlRenderBootstrap(html, deps.baselineTheme()),
-                {
-                    forbiddenRoots: deps.forbiddenRoots,
-                    pageBytesBudget: HTML_RENDER_MAX_PAGE_BYTES,
-                },
-            );
+            if (title.length < 1 || title.length > HTML_RENDER_MAX_TITLE_LENGTH)
+                throw new HtmlRenderError("invalid_request", "Provide a title of 1–200 characters");
+            const { html, prepared } = await prepare(input);
             if (prepared.missing.length)
                 throw new HtmlRenderError(
                     "images_missing",
                     "Local images could not be read",
                     prepared.missing,
                 );
+            let heights: [number, number][] | undefined;
+            const executable = deps.browser.installed();
+            if (executable) {
+                const controller = new AbortController();
+                const timer = setTimeout(
+                    () =>
+                        controller.abort(
+                            new HtmlRenderError("unavailable", "Height measurement timed out"),
+                        ),
+                    deps.measureTimeoutMs ?? 6000,
+                );
+                try {
+                    heights = await deps.slots.run(controller.signal, (signal) =>
+                        (deps.measure ?? measureHtmlHeights)(executable, prepared.html, {
+                            theme: deps.baselineTheme(HTML_RENDER_MEASURE_FONTS).dark,
+                            signal,
+                        }),
+                    );
+                } catch (error) {
+                    console.warn("HTML height measurement failed", error);
+                } finally {
+                    clearTimeout(timer);
+                }
+            }
             const bytes = Buffer.from(prepared.html);
             const renderId = crypto.randomUUID().toLowerCase();
             const reservation = deps.store.reserve(sessionId, bytes.length);
@@ -97,7 +196,12 @@ export function createHtmlRenderService(deps: {
             } finally {
                 endWriter();
             }
-            const render = { renderId, title, height: clampHtmlRenderHeight(input.height) };
+            const render: SdkHtmlRender = {
+                renderId,
+                title,
+                height: clampHtmlRenderHeight(input.height),
+                ...(heights ? { heights } : {}),
+            };
             ledger.record(
                 sessionId,
                 {
@@ -112,4 +216,13 @@ export function createHtmlRenderService(deps: {
             return render;
         },
     };
+}
+
+function abortable<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
+    return new Promise((resolve, reject) => {
+        const abort = () => reject(htmlRenderFailure(signal.reason));
+        signal.addEventListener("abort", abort, { once: true });
+        if (signal.aborted) abort();
+        promise.then(resolve, reject).finally(() => signal.removeEventListener("abort", abort));
+    });
 }
