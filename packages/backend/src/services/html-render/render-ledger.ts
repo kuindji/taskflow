@@ -10,6 +10,8 @@ export interface HtmlRenderSource {
 }
 export interface HtmlRenderTakeQuery {
     reportedRenderId?: string;
+    /** A completed call may take the identical page left when an input match took its ID. */
+    orIdenticalPage?: boolean;
     input?: unknown;
 }
 export interface HtmlRenderLedger {
@@ -67,7 +69,7 @@ export function createHtmlRenderLedger(): HtmlRenderLedger {
                 const id = query.reportedRenderId;
                 matches = state.entries.filter((e) => e.render.renderId === id);
                 const takenBy = state.taken.get(id);
-                if (matches.length === 0 && takenBy)
+                if (matches.length === 0 && takenBy && query.orIdenticalPage)
                     matches = state.entries.filter(
                         (e) =>
                             e.snapshotHash === takenBy.snapshotHash &&

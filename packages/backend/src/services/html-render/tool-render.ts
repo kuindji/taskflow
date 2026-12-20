@@ -44,7 +44,9 @@ export function resolveToolHtmlRender(
     if (!isHtmlRenderToolName(call.toolName)) return undefined;
     if (call.previous?.htmlRender) return call.previous.htmlRender;
     const reported = reportedRender(call.output, call.rawOutput);
-    const query = reported ? { reportedRenderId: reported.renderId } : { input: call.input };
+    const query = reported
+        ? { reportedRenderId: reported.renderId, orIdenticalPage: true }
+        : { input: call.input };
     if (call.status === "completed" && !call.isError) return take(query) ?? undefined;
     if (
         (call.status === "failed" || call.isError) &&

@@ -155,3 +155,26 @@ test("an evicted render's reported ID never takes another call's page from the s
     ).toBeUndefined();
     expect(resolveToolHtmlRender(take, { ...call, output: "Shown" })).toEqual(r("b"));
 });
+
+test("a failed call whose ID an identical page took never discards a sibling's page", () => {
+    const ledger = createHtmlRenderLedger();
+    const source = { html: "same", title: "T", height: 200, snapshotHash: "same" };
+    for (const id of ["a", "c", "b"]) ledger.record("s", source, r(id));
+    const take = (q: Parameters<typeof ledger.take>[1]) => ledger.take("s", q);
+    const call = {
+        toolName: "html_render",
+        status: "completed" as const,
+        isError: false,
+        input: { html: "same", title: "T", height: 200 },
+    };
+    expect(resolveToolHtmlRender(take, { ...call, output: "Shown" })).toEqual(r("a"));
+    resolveToolHtmlRender(take, {
+        ...call,
+        status: "failed",
+        isError: true,
+        output: JSON.stringify({ htmlRender: r("a") }),
+    });
+    expect(
+        resolveToolHtmlRender(take, { ...call, output: JSON.stringify({ htmlRender: r("c") }) }),
+    ).toEqual(r("c"));
+});
