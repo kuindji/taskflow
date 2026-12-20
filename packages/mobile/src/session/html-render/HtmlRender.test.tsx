@@ -47,12 +47,26 @@ interface CapturedModal {
     rootStyle?: unknown;
 }
 
+interface MockTouchEvent {
+    nativeEvent: {
+        touches: { pageX: number; pageY: number }[];
+        changedTouches: { pageX: number; pageY: number }[];
+    };
+}
+
+interface TouchHandlers {
+    onTouchStart?: (event: MockTouchEvent) => void;
+    onTouchMove?: (event: MockTouchEvent) => void;
+    onTouchEnd?: (event: MockTouchEvent) => void;
+    onTouchCancel?: (event: MockTouchEvent) => void;
+}
+
 const state = {
     mountCounter: 0,
     webViews: [] as CapturedWebView[],
     modal: null as CapturedModal | null,
     openedUrls: [] as string[],
-    touchEndHandlers: [] as (() => void)[],
+    touchHandlers: [] as TouchHandlers[],
 };
 
 await mock.module("react-native", () => ({
@@ -102,14 +116,21 @@ await mock.module("react-native", () => ({
         children?: ReactNode;
         style?: unknown;
         onLayout?: (event: { nativeEvent: { layout: { width: number } } }) => void;
-        onTouchStart?: () => void;
-        onTouchEnd?: () => void;
+        onTouchStart?: (event: MockTouchEvent) => void;
+        onTouchMove?: (event: MockTouchEvent) => void;
+        onTouchEnd?: (event: MockTouchEvent) => void;
+        onTouchCancel?: (event: MockTouchEvent) => void;
     }) => {
         if (state.modal?.visible && state.modal.rootStyle === undefined && props.style) {
             state.modal.rootStyle = props.style;
         }
-        if (props.onTouchEnd) {
-            state.touchEndHandlers.push(props.onTouchEnd);
+        if (props.onTouchStart || props.onTouchEnd) {
+            state.touchHandlers.push({
+                onTouchStart: props.onTouchStart,
+                onTouchMove: props.onTouchMove,
+                onTouchEnd: props.onTouchEnd,
+                onTouchCancel: props.onTouchCancel,
+            });
         }
         return createElement("div", null, props.children);
     },
@@ -330,7 +351,7 @@ afterEach(() => {
     state.webViews.length = 0;
     state.modal = null;
     state.openedUrls.length = 0;
-    state.touchEndHandlers.length = 0;
+    state.touchHandlers.length = 0;
 });
 
 function latestWebView(index = state.webViews.length - 1): CapturedWebView {
@@ -507,6 +528,20 @@ describe("HtmlRenderView", () => {
         expect(latestWebView().props.source.uri).toContain(
             "https://machine.ts.net/api/media/fresh#theme=",
         );
+
+        // Once the recovered page loads cleanly, a subsequent content-process termination
+        // automatically recovers again instead of immediately showing "Page unavailable".
+        act(() => {
+            latestWebView().props.onLoadEnd?.();
+        });
+        const recoveredMountId = latestWebView().mountId;
+        await act(async () => {
+            latestWebView().props.onContentProcessDidTerminate?.({});
+            await Promise.resolve();
+        });
+        expect(fake.mintFreshCalls()).toBe(2);
+        expect(state.webViews).toHaveLength(1);
+        expect(latestWebView().mountId).not.toBe(recoveredMountId);
     });
 
     test("live theme changes after onLoadEnd inject host-context-changed without changing source.uri", () => {
@@ -650,27 +685,67 @@ describe("HtmlRenderView", () => {
         });
         expect(openedViewer).toHaveLength(0);
 
-        // After a native touch on the WebView container, a data:image/* request opens the viewer once.
-        const touchEnd = state.touchEndHandlers.at(-1);
-        expect(touchEnd).toBeDefined();
+        // After a native touch on the WebView container, only a completed single-finger tap
+        // authorizes opening the viewer (touch-down, drag, cancel, and multitouch do not).
+        const touch = state.touchHandlers.at(-1);
+        expect(touch?.onTouchStart).toBeDefined();
+        expect(touch?.onTouchEnd).toBeDefined();
+        const pt = (pageX: number, pageY: number) => ({ pageX, pageY });
+        const completeTap = () => {
+            touch?.onTouchStart?.({
+                nativeEvent: { touches: [pt(100, 100)], changedTouches: [pt(100, 100)] },
+            });
+            touch?.onTouchEnd?.({
+                nativeEvent: { touches: [], changedTouches: [pt(102, 101)] },
+            });
+        };
+
+        // Touch-down alone does not authorize.
         act(() => {
-            touchEnd?.();
+            touch?.onTouchStart?.({
+                nativeEvent: { touches: [pt(100, 100)], changedTouches: [pt(100, 100)] },
+            });
+            sendOpenImage("data:image/png;base64,iVBORw0KGgo=", "down-only.png");
+            // Dragging past tap slop cancels the tap.
+            touch?.onTouchMove?.({
+                nativeEvent: { touches: [pt(100, 140)], changedTouches: [pt(100, 140)] },
+            });
+            touch?.onTouchEnd?.({
+                nativeEvent: { touches: [], changedTouches: [pt(100, 140)] },
+            });
+            sendOpenImage("data:image/png;base64,iVBORw0KGgo=", "drag.png");
+            // Multitouch pinch cancels the tap.
+            touch?.onTouchStart?.({
+                nativeEvent: {
+                    touches: [pt(100, 100), pt(150, 100)],
+                    changedTouches: [pt(150, 100)],
+                },
+            });
+            touch?.onTouchEnd?.({
+                nativeEvent: { touches: [], changedTouches: [pt(100, 100)] },
+            });
+            sendOpenImage("data:image/png;base64,iVBORw0KGgo=", "pinch.png");
+        });
+        expect(openedViewer).toHaveLength(0);
+
+        // Completed single-finger tap opens the viewer once, then consumes authorization.
+        act(() => {
+            completeTap();
             sendOpenImage("data:image/png;base64,iVBORw0KGgo=", "plot.png");
-            // A second message without another tap is consumed and ignored.
             sendOpenImage("data:image/png;base64,iVBORw0KGgo=", "second.png");
         });
         expect(openedViewer).toHaveLength(1);
         expect(openedViewer[0]?.items[0]?.kind).toBe("image");
         expect(openedViewer[0]?.items[0]?.name).toBe("plot.png");
 
-        // Stale touch (> 1000ms ago) and non-data:image/* URIs are ignored.
+        // Stale tap (> 1000ms ago) and non-data:image/* URIs are ignored.
         act(() => {
-            touchEnd?.();
+            completeTap();
         });
         setSystemTime(new Date(12_000));
         act(() => {
             sendOpenImage("data:image/png;base64,iVBORw0KGgo=", "stale.png");
-            touchEnd?.();
+            completeTap();
             sendOpenImage("https://evil.test/pic.png", "remote.png");
         });
         expect(openedViewer).toHaveLength(1);
@@ -727,13 +802,22 @@ describe("HtmlRenderView", () => {
                 JSON.stringify({ type: "taskflow-html-render-overflow", x: false, y: false }),
             ]);
 
+            const flush = async () => {
+                await Promise.resolve();
+                await new Promise<void>((resolve) =>
+                    window.requestAnimationFrame(() =>
+                        window.requestAnimationFrame(() => resolve()),
+                    ),
+                );
+            };
+
             // Simulate revealing an out-of-flow element that grows scrollHeight without resizing html/body.
             docScrollHeight = 640;
             const panel = document.createElement("div");
             panel.style.position = "absolute";
             document.body.appendChild(panel);
 
-            await new Promise((resolve) => setTimeout(resolve, 40));
+            await flush();
 
             expect(posted).toEqual([
                 JSON.stringify({ type: "taskflow-html-render-overflow", x: false, y: false }),
@@ -744,14 +828,32 @@ describe("HtmlRenderView", () => {
             docScrollHeight = 300;
             const img = document.createElement("img");
             document.body.appendChild(img);
-            await new Promise((resolve) => setTimeout(resolve, 40));
+            await flush();
             expect(posted.at(-1)).toBe(
                 JSON.stringify({ type: "taskflow-html-render-overflow", x: false, y: false }),
             );
 
             docScrollHeight = 720;
             img.dispatchEvent(new Event("load", { bubbles: false }));
-            await new Promise((resolve) => setTimeout(resolve, 40));
+            await flush();
+            expect(posted.at(-1)).toBe(
+                JSON.stringify({ type: "taskflow-html-render-overflow", x: false, y: true }),
+            );
+
+            // Reset back to fitting, then toggle a checkbox whose CSS :checked reveals an out-of-flow panel.
+            docScrollHeight = 300;
+            const checkbox = document.createElement("input");
+            checkbox.type = "checkbox";
+            document.body.appendChild(checkbox);
+            await flush();
+            expect(posted.at(-1)).toBe(
+                JSON.stringify({ type: "taskflow-html-render-overflow", x: false, y: false }),
+            );
+
+            docScrollHeight = 680;
+            checkbox.checked = true;
+            checkbox.dispatchEvent(new Event("change", { bubbles: true }));
+            await flush();
             expect(posted.at(-1)).toBe(
                 JSON.stringify({ type: "taskflow-html-render-overflow", x: false, y: true }),
             );

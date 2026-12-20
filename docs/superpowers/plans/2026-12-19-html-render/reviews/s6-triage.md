@@ -35,3 +35,17 @@
 1. **[P2] Require a user tap before opening the native image viewer (`HtmlRenderView.tsx`) — Confirmed.**
    - Verified: `HtmlRenderView`'s `onMessage` accepted any `open-image` JSON-RPC message with a `data:image/*` URI and immediately called `media?.openViewer([item], 0)`, allowing page JS to forge an image viewer popup on load or from a timer without user interaction (and replace an already-open viewer).
    - Fix: gate `open-image` handling on native user activation recorded via passive `onTouchStart` / `onTouchEnd` listeners on `HtmlRenderView`'s container `View` (within a 1000 ms window, consumed on use so one tap can open at most one viewer and unsolicited/stale messages are ignored). Record a check in `handoff.md` for Task 6.4 to verify an image tap inside a render opens the native viewer on iOS.
+
+## Round 5 (`s6-review-5.md`, head `06b485b8`)
+
+1. **[P2] Require a completed tap before opening the image viewer (`HtmlRenderView.tsx`) — Confirmed.**
+   - Verified: recording activation on both `onTouchStart` and `onTouchEnd` allowed drags/scrolls/pinches to arm the viewer and allowed touch-up to re-arm after touch-down was consumed.
+   - Fix: track a single-finger tap candidate across `onTouchStart` / `onTouchMove` / `onTouchCancel` / `onTouchEnd` (≤ 12 pt movement, single touch only; cleared on move > 12 pt, cancel, or multitouch) and arm `lastTapAtRef` only on a completed tap in `onTouchEnd`.
+
+2. **[P2] Recheck inline overflow after form controls change (`HtmlRenderView.tsx`) — Confirmed.**
+   - Verified: CSS `:checked` (and `<details>` toggle) can reveal out-of-flow content without triggering DOM attribute mutations, box resizes, or `load`.
+   - Fix: add capturing `input`, `change`, and `toggle` listeners on `document` in `OVERFLOW_SCRIPT` routed through `schedule`.
+
+3. **[P2] Restore automatic recovery after a successful load (`HtmlRenderView.tsx`) — Confirmed.**
+   - Verified: `autoRetriedRef` stayed `true` permanently after a recovered WebView finished loading cleanly, preventing automatic recovery on a subsequent content-process termination.
+   - Fix: reset `autoRetriedRef.current = false` inside a confirmed clean `onLoadEnd` (where `erroredKeyRef.current !== renderKey && !recoveringRef.current`), keeping the 1-retry limit for consecutive failures.

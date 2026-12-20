@@ -25,6 +25,7 @@ import {
     StyleSheet,
     Text,
     View,
+    type GestureResponderEvent,
 } from "react-native";
 import { WebView, type WebViewMessageEvent } from "react-native-webview";
 
@@ -39,6 +40,7 @@ const FULL_SCREEN_GUTTER = 16;
 const OVERFLOW_MESSAGE_TYPE = "taskflow-html-render-overflow";
 const NO_OVERFLOW: PageOverflow = { x: false, y: false };
 const USER_ACTIVATION_WINDOW_MS = 1_000;
+const TAP_MAX_MOVE_PX = 12;
 // Route every scheme through onShouldStartLoadWithRequest; react-native-webview otherwise calls
 // Linking.openURL for any URL failing its default ['http://*', 'https://*'] whitelist.
 const ORIGIN_WHITELIST = ["*"];
@@ -47,7 +49,7 @@ const ALLOWED_SUBFRAME_URL = /^(?:https?:|data:|blob:|about:)/i;
 // react-native-webview on Fabric leaves an unset rate at 0, which UIKit clamps to "fast"; Android crashes on the string.
 const webViewDecelerationRate = Platform.OS === "ios" ? "normal" : undefined;
 
-const OVERFLOW_SCRIPT = `(function(){var last,raf=0;function report(){raf=0;var d=document.documentElement,b=document.body;var x=Math.max(d.scrollWidth,b?b.scrollWidth:0)>window.innerWidth+1,y=Math.max(d.scrollHeight,b?b.scrollHeight:0)>window.innerHeight+1,o=x+","+y;if(o===last)return;last=o;if(window.ReactNativeWebView)window.ReactNativeWebView.postMessage(JSON.stringify({type:${JSON.stringify(OVERFLOW_MESSAGE_TYPE)},x:x,y:y}));}function schedule(){if(raf)return;if(window.requestAnimationFrame){raf=requestAnimationFrame(report);}else{report();}}report();if(window.ResizeObserver){var r=new ResizeObserver(schedule);r.observe(document.documentElement);if(document.body)r.observe(document.body);}if(window.MutationObserver){var m=new MutationObserver(schedule);m.observe(document.documentElement,{childList:true,subtree:true,attributes:true,characterData:true});}window.addEventListener("resize",schedule);window.addEventListener("load",schedule);document.addEventListener("load",schedule,true);})();true;`;
+const OVERFLOW_SCRIPT = `(function(){var last,raf=0;function report(){raf=0;var d=document.documentElement,b=document.body;var x=Math.max(d.scrollWidth,b?b.scrollWidth:0)>window.innerWidth+1,y=Math.max(d.scrollHeight,b?b.scrollHeight:0)>window.innerHeight+1,o=x+","+y;if(o===last)return;last=o;if(window.ReactNativeWebView)window.ReactNativeWebView.postMessage(JSON.stringify({type:${JSON.stringify(OVERFLOW_MESSAGE_TYPE)},x:x,y:y}));}function schedule(){if(raf)return;if(window.requestAnimationFrame){raf=requestAnimationFrame(report);}else{report();}}report();if(window.ResizeObserver){var r=new ResizeObserver(schedule);r.observe(document.documentElement);if(document.body)r.observe(document.body);}if(window.MutationObserver){var m=new MutationObserver(schedule);m.observe(document.documentElement,{childList:true,subtree:true,attributes:true,characterData:true});}window.addEventListener("resize",schedule);window.addEventListener("load",schedule);document.addEventListener("load",schedule,true);document.addEventListener("input",schedule,true);document.addEventListener("change",schedule,true);document.addEventListener("toggle",schedule,true);})();true;`;
 
 function postTheme(view: WebView<object> | null, theme: HtmlRenderTheme): void {
     view?.injectJavaScript(
@@ -118,6 +120,7 @@ function HtmlRenderViewBody(props: {
     const autoRetriedRef = useRef(false);
     const recoveringRef = useRef(false);
     const erroredKeyRef = useRef<string | null>(null);
+    const tapCandidateRef = useRef<{ x: number; y: number } | null>(null);
     const lastTouchAtRef = useRef(0);
     const recoverySeqRef = useRef(0);
     const mountedRef = useRef(true);
@@ -157,6 +160,7 @@ function HtmlRenderViewBody(props: {
         setLoaded(false);
         setOverflow(NO_OVERFLOW);
         shownThemeKeyRef.current = null;
+        tapCandidateRef.current = null;
         lastTouchAtRef.current = 0;
         if (manual) setFailed(false);
 
@@ -204,12 +208,57 @@ function HtmlRenderViewBody(props: {
               backgroundColor: pageTheme.variables["--background"],
           };
 
-    const recordTouch = () => {
-        lastTouchAtRef.current = Date.now();
+    const handleTouchStart = (event: GestureResponderEvent) => {
+        const { touches } = event.nativeEvent;
+        if (touches.length === 1 && touches[0]) {
+            tapCandidateRef.current = { x: touches[0].pageX, y: touches[0].pageY };
+        } else {
+            tapCandidateRef.current = null;
+            lastTouchAtRef.current = 0;
+        }
+    };
+
+    const handleTouchMove = (event: GestureResponderEvent) => {
+        const candidate = tapCandidateRef.current;
+        if (candidate === null) return;
+        const { touches } = event.nativeEvent;
+        if (
+            touches.length !== 1 ||
+            !touches[0] ||
+            Math.hypot(touches[0].pageX - candidate.x, touches[0].pageY - candidate.y) >
+                TAP_MAX_MOVE_PX
+        ) {
+            tapCandidateRef.current = null;
+        }
+    };
+
+    const handleTouchCancel = () => {
+        tapCandidateRef.current = null;
+    };
+
+    const handleTouchEnd = (event: GestureResponderEvent) => {
+        const candidate = tapCandidateRef.current;
+        tapCandidateRef.current = null;
+        if (candidate === null) return;
+        const { touches, changedTouches } = event.nativeEvent;
+        const end = changedTouches[0];
+        if (
+            touches.length === 0 &&
+            changedTouches.length === 1 &&
+            end &&
+            Math.hypot(end.pageX - candidate.x, end.pageY - candidate.y) <= TAP_MAX_MOVE_PX
+        ) {
+            lastTouchAtRef.current = Date.now();
+        }
     };
 
     return (
-        <View style={containerStyle} onTouchStart={recordTouch} onTouchEnd={recordTouch}>
+        <View
+            style={containerStyle}
+            onTouchStart={handleTouchStart}
+            onTouchMove={handleTouchMove}
+            onTouchCancel={handleTouchCancel}
+            onTouchEnd={handleTouchEnd}>
             {source !== null && renderKey !== null && !failed && !recovering ? (
                 <>
                     <WebView<object>
@@ -236,6 +285,7 @@ function HtmlRenderViewBody(props: {
                         onLoadEnd={() => {
                             if (recoveringRef.current || erroredKeyRef.current === renderKey)
                                 return;
+                            autoRetriedRef.current = false;
                             setLoaded(true);
                             shownThemeKeyRef.current = pageThemeKey;
                             if (pageThemeKey !== initialThemeKey) {
