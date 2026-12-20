@@ -106,10 +106,20 @@ export function htmlRenderThemeFromCssVariables(
 // Maps Taskflow names → t3code's guide names: --background, --foreground, --card(+-foreground),
 // --popover(+-foreground), --primary(+-foreground), --secondary(+-foreground), --muted(+-foreground),
 // --accent(+-foreground), --destructive(+-foreground), --warning(+-foreground),
-// --success(+-foreground), --info(+-foreground), --border, --ring, --chart-1..--chart-5 from the
-// theme, --chart-6 and the -surface / --code-background values derived as t3code derives them,
-// --radius "0.625rem", --font-sans/--font-mono from fonts. Colours normalised to #rrggbb.
-// Then t3code's 3:1 contrast push for --accent and --chart-1 against --background.
+// --success(+-foreground), --info(+-foreground), --border, --input, --ring, --chart-1..--chart-5 from
+// the theme; colours normalised to opaque #rrggbb (translucent values composited over --background).
+// Then apply t3code's 3:1 contrast push (`graphicColorOn`) for --accent and --chart-1 against
+// --background. Derived tokens (owner decision 2026-12-20, using `mixColors` & `contrastRatio`
+// from `themes/color-utils.ts` on the normalised #rrggbb values):
+//   --accent-surface            = mixColors(accent, background, 0.15)      (contrast-pushed accent)
+//   --accent-surface-foreground = foreground
+//   --destructive-surface       = mixColors(destructive, background, 0.14)
+//   --warning-surface           = mixColors(warning, background, 0.14)
+//   --code-background           = contrastRatio(card, background) < 1.05
+//                                   ? mixColors(foreground, background, 0.06) : card
+//   --code-foreground           = contrastRatio(card, background) < 1.05 ? foreground : cardForeground
+//   --chart-6                   = appearance === "light" ? "#65a30d" : "#a3e635" (t3code FIXED_COLORS)
+// Plus --radius "0.625rem" and --font-sans / --font-mono from fonts (default HTML_RENDER_DEFAULT_FONTS).
 export function htmlRenderThemeFragment(theme: HtmlRenderTheme): string;   // "#theme=<encoded JSON>"
 export function htmlRenderThemeMessage(theme: HtmlRenderTheme): object;    // ui/notifications/host-context-changed
 
@@ -159,7 +169,7 @@ The page-side fragment keys change from t3code's `t3-theme` / `t3-contain-scroll
 ### Task 1.2: Theme, bootstrap and protocol
 
 - [ ] **Step 1: Write the failing tests:**
-  - `htmlRenderThemeFromCssVariables({"--background":"#000000","--foreground":"#ffffff","--accent":"#111111", …all CssVariables keys…}, "dark")` → `variables["--background"] === "#000000"`, has every name in a **literal list written in the test** (copied from t3code's theme guide, not parsed from the constant), and `--accent` is no longer `#111111` (contrast push).
+  - `htmlRenderThemeFromCssVariables({"--background":"#000000","--foreground":"#ffffff","--accent":"#111111", …all CssVariables keys…}, "dark")` → `variables["--background"] === "#000000"`, has every name in a **literal list written in the test** (copied from t3code's theme guide, not parsed from the constant), and `--accent` is no longer `#111111` (contrast push); `--accent-surface`, `--destructive-surface`, `--warning-surface` match the `mixColors` formulas, `--chart-6` is `#a3e635` (dark) / `#65a30d` (light), and `--code-background` keeps `--card` when `contrastRatio(card, background) >= 1.05` but lifts `mixColors(foreground, background, 0.06)` when flat (e.g. `#282828` card on `#282828` background with `#ebdbb2` foreground → `#343330`).
   - `HTML_RENDER_THEME_GUIDE` and `HTML_RENDER_LAYOUT_GUIDE` equal literal strings in the test, copied from t3code `htmlRender.ts:280-294` with only "T3" → "Taskflow" changed (so the guide text can't drift).
   - An `hsl(…)` and an `oklch(…)` input normalise to `#rrggbb`.
   - `injectHtmlRenderBootstrap`: inserts after `<head>`; with no `<head>` inserts after `<html>`; with a `<!-- <head> -->` comment and a `<script>"<head>"</script>` it never lands inside them; adds `<meta charset>` only when absent in the first 4 KB; output contains `id="taskflow-theme"` and both the dark `:root` block and `prefers-color-scheme: light`. Port t3code's injection cases from `htmlRender.test.ts`.
