@@ -144,6 +144,12 @@ SOFTWARE.
   - `packages/backend/src/services/html-render/html-render-service.ts` (from `apps/server/src/htmlRender/HtmlRender.ts`)
 
   - `packages/backend/src/api/routes/media-routes.ts` (from `apps/server/src/http.ts`, HTML headers and fullscreen escape)
+  - `packages/session-ui/src/html-render/html-render-bridge.ts` (from `apps/web/src/components/files/BrowserDocumentFrame.tsx`)
+  - `packages/session-ui/src/html-render/use-html-render-theme.ts` (from `apps/web/src/hooks/useHtmlRenderTheme.ts`)
+  - `packages/session-ui/src/html-render/HtmlRenderDocument.tsx` (from `apps/web/src/components/files/BrowserDocumentFrame.tsx`)
+  - `packages/session-ui/src/html-render/HtmlRenderFrame.tsx` (from `apps/web/src/components/chat/HtmlRenderFrame.tsx`)
+  - `packages/session-ui/src/html-render/HtmlRenderDialog.tsx` (from `apps/web/src/components/chat/HtmlRenderDialog.tsx`)
+  - `packages/session-ui/src/html-render/html-render-escape.browser.test.ts` (from `apps/web/src/components/files/BrowserDocumentFrame.browser.test.tsx`)
 
 ```text
 MIT License

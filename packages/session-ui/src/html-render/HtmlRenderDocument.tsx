@@ -91,6 +91,11 @@ export function HtmlRenderDocument({
         };
     });
 
+    const onErrorRef = useRef(onError);
+    useLayoutEffect(() => {
+        onErrorRef.current = onError;
+    });
+
     // Attach at commit because a fast page may post its initial height before passive effects run.
     useLayoutEffect(() => {
         const frame = frameRef.current;
@@ -98,9 +103,17 @@ export function HtmlRenderDocument({
         const onMessage = (event: MessageEvent) => {
             if (event.source === frame.contentWindow) handleFrameMessage.current(frame, event);
         };
+        // React does not bind non-bubbling `error` directly on `<iframe>`, so listen on the element.
+        const onFrameError = () => {
+            onErrorRef.current?.();
+        };
         const view = frame.ownerDocument.defaultView ?? window;
         view.addEventListener("message", onMessage);
-        return () => view.removeEventListener("message", onMessage);
+        frame.addEventListener("error", onFrameError);
+        return () => {
+            view.removeEventListener("message", onMessage);
+            frame.removeEventListener("error", onFrameError);
+        };
     }, [frameRef]);
 
     return (
@@ -113,7 +126,6 @@ export function HtmlRenderDocument({
             // Lets a page's video or image viewer take the screen.
             allow="fullscreen"
             loading={onUnhandledEscape === undefined ? "lazy" : "eager"}
-            onError={onError}
             onLoad={(event) => {
                 setLoaded(true);
                 const frame = event.currentTarget;

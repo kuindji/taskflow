@@ -53,7 +53,7 @@ function seed(items: SdkTurnItem[]) {
     });
 }
 
-async function mount(items: SdkTurnItem[]) {
+async function mount(items: SdkTurnItem[], mediaOverride?: Partial<SdkSessionMedia>) {
     seed(items);
     const mints: MediaUrlCreatePayload[] = [];
     const viewer: { items: MediaItem[]; index: number }[] = [];
@@ -78,7 +78,7 @@ async function mount(items: SdkTurnItem[]) {
             <SdkMediaProvider
                 sessionId="s1"
                 transport={transport}
-                media={MEDIA}
+                media={{ ...MEDIA, ...mediaOverride }}
                 openViewer={(galleryItems, index) => viewer.push({ items: galleryItems, index })}>
                 <SdkTimeline sessionKey={SESSION_KEY} />
             </SdkMediaProvider>,
@@ -253,5 +253,58 @@ describe("SdkTimeline media", () => {
         click(images[0]);
         expect(viewer[1]?.items).toHaveLength(2);
         expect(viewer[1]?.index).toBe(0);
+    });
+
+    test("completed html renders appear after the collapsed work group, not inside it", async () => {
+        const fetchSettings = (
+            window as unknown as {
+                happyDOM?: {
+                    settings?: {
+                        fetch?: {
+                            interceptor: {
+                                beforeAsyncRequest?: (opts: {
+                                    window: { Response: typeof Response };
+                                }) => Promise<Response>;
+                            } | null;
+                        };
+                    };
+                };
+            }
+        ).happyDOM?.settings?.fetch;
+        if (fetchSettings) {
+            fetchSettings.interceptor = {
+                beforeAsyncRequest: async ({ window: win }) =>
+                    new win.Response("<!doctype html>", {
+                        status: 200,
+                        headers: { "Content-Type": "text/html" },
+                    }),
+            };
+        }
+        cleanups.push(() => {
+            if (fetchSettings) fetchSettings.interceptor = null;
+        });
+
+        const { container } = await mount(
+            [
+                { ...BASE, id: "u1", kind: "user_message", text: "render a chart" },
+                {
+                    ...BASE,
+                    id: "tc1",
+                    kind: "tool_call",
+                    toolName: "taskflow/html_render",
+                    status: "completed",
+                    htmlRender: { renderId: "r-chart", title: "Revenue Chart", height: 300 },
+                },
+            ],
+            { htmlRenderSupported: true },
+        );
+
+        const toggle = container.querySelector<HTMLButtonElement>("button[aria-expanded=false]");
+        expect(toggle).not.toBeNull();
+        const collapsedCard = toggle?.closest("div");
+        const iframe = container.querySelector<HTMLIFrameElement>('iframe[title="Revenue Chart"]');
+        expect(iframe).not.toBeNull();
+        // The render frame is a sibling after the collapsed card, never nested inside it.
+        expect(collapsedCard?.contains(iframe)).toBe(false);
     });
 });

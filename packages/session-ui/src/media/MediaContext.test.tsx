@@ -1,8 +1,14 @@
 import { afterEach, describe, expect, setSystemTime, test } from "bun:test";
-import { act, useLayoutEffect, type ReactNode } from "react";
+import { act, useLayoutEffect, useState, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { MSG, type MediaUrlCreatePayload, type SdkMediaResource } from "@taskflow/shared";
+import {
+    KEY_DOWN_METHOD,
+    MSG,
+    type MediaUrlCreatePayload,
+    type SdkMediaResource,
+} from "@taskflow/shared";
 import type { SdkSessionMedia, SdkTransport } from "../types";
+import { HtmlRenderDialog } from "../html-render/HtmlRenderDialog";
 import { ChatAudio } from "./ChatAudio";
 import { ChatVideo } from "./ChatVideo";
 import { useMediaUrl, useSessionMedia, type SessionMedia } from "./media-context";
@@ -229,6 +235,153 @@ describe("SdkMediaProvider", () => {
         expect(dialog()).not.toBeNull();
         await act(async () => captured.media?.closeViewer(shown));
         expect(dialog()).toBeNull();
+    });
+
+    test("viewerOpen tracks the built-in lightbox and stays false with openViewerOverride", async () => {
+        const { transport } = fakeTransport();
+        const { render } = mount();
+        const captured: { media: SessionMedia | null } = { media: null };
+        function Capture() {
+            const media = useSessionMedia();
+            useLayoutEffect(() => {
+                captured.media = media;
+            });
+            return null;
+        }
+        await render(
+            <SdkMediaProvider sessionId="s1" transport={transport} media={MEDIA}>
+                <Capture />
+            </SdkMediaProvider>,
+        );
+        expect(captured.media?.viewerOpen).toBe(false);
+
+        const shown = [localMediaItem("blob:a", "a.png", "image/png")];
+        await act(async () => captured.media?.openViewer(shown, 0));
+        expect(captured.media?.viewerOpen).toBe(true);
+
+        await act(async () => captured.media?.closeViewer(shown));
+        expect(captured.media?.viewerOpen).toBe(false);
+
+        // With an openViewerOverride, viewerOpen stays false.
+        let overrideCalls = 0;
+        await render(
+            <SdkMediaProvider
+                sessionId="s1"
+                transport={transport}
+                media={MEDIA}
+                openViewer={() => {
+                    overrideCalls += 1;
+                }}>
+                <Capture />
+            </SdkMediaProvider>,
+        );
+        await act(async () => captured.media?.openViewer(shown, 0));
+        expect(overrideCalls).toBe(1);
+        expect(captured.media?.viewerOpen).toBe(false);
+    });
+
+    test("HtmlRenderDialog ignores Escape from its iframe while the image lightbox is open", async () => {
+        const fetchSettings = (
+            window as unknown as {
+                happyDOM?: {
+                    settings?: {
+                        fetch?: {
+                            interceptor: {
+                                beforeAsyncRequest?: (opts: {
+                                    window: { Response: typeof Response };
+                                }) => Promise<Response>;
+                            } | null;
+                        };
+                    };
+                };
+            }
+        ).happyDOM?.settings?.fetch;
+        if (fetchSettings) {
+            fetchSettings.interceptor = {
+                beforeAsyncRequest: async ({ window: win }) =>
+                    new win.Response("<!doctype html>", {
+                        status: 200,
+                        headers: { "Content-Type": "text/html" },
+                    }),
+            };
+        }
+        cleanups.push(() => {
+            if (fetchSettings) fetchSettings.interceptor = null;
+        });
+
+        const { transport } = fakeTransport();
+        const { render } = mount();
+        const captured: { media: SessionMedia | null } = { media: null };
+        let dialogOpen = true;
+
+        function Harness() {
+            const media = useSessionMedia();
+            const [open, setOpen] = useState(true);
+            useLayoutEffect(() => {
+                captured.media = media;
+                dialogOpen = open;
+            });
+            return open ? (
+                <HtmlRenderDialog
+                    src="http://127.0.0.1:4000/api/media/t1/report.html?fullscreen="
+                    render={{ renderId: "r1", title: "Report", height: 300 }}
+                    onClose={() => setOpen(false)}
+                />
+            ) : null;
+        }
+
+        await render(
+            <SdkMediaProvider sessionId="s1" transport={transport} media={MEDIA}>
+                <Harness />
+            </SdkMediaProvider>,
+        );
+
+        const iframe = document.querySelector<HTMLIFrameElement>('iframe[title="Report"]');
+        if (!iframe) throw new Error("expected dialog iframe");
+        const fakeContentWindow = { postMessage: () => {}, focus: () => {} };
+        Object.defineProperty(iframe, "contentWindow", {
+            value: fakeContentWindow,
+            configurable: true,
+        });
+
+        // Open lightbox over the dialog -> viewerOpen becomes true.
+        const imgItem = [localMediaItem("data:image/png;base64,AAAA", "chart.png", "image/png")];
+        await act(async () => captured.media?.openViewer(imgItem, 0));
+        expect(captured.media?.viewerOpen).toBe(true);
+
+        // Focus iframe and send Escape message from iframe while lightbox is open.
+        iframe.focus();
+        await act(async () => {
+            window.dispatchEvent(
+                new MessageEvent("message", {
+                    data: {
+                        jsonrpc: "2.0",
+                        method: KEY_DOWN_METHOD,
+                        params: { key: "Escape", code: "Escape" },
+                    },
+                    source: fakeContentWindow as unknown as MessageEventSource,
+                }),
+            );
+        });
+        expect(dialogOpen).toBe(true);
+
+        // Close lightbox -> viewerOpen becomes false, then Escape closes the dialog.
+        await act(async () => captured.media?.closeViewer(imgItem));
+        expect(captured.media?.viewerOpen).toBe(false);
+        iframe.focus();
+        await act(async () => {
+            window.dispatchEvent(
+                new MessageEvent("message", {
+                    data: {
+                        jsonrpc: "2.0",
+                        method: KEY_DOWN_METHOD,
+                        params: { key: "Escape", code: "Escape" },
+                    },
+                    source: fakeContentWindow as unknown as MessageEventSource,
+                }),
+            );
+        });
+        expect(dialogOpen).toBe(false);
     });
 });
 

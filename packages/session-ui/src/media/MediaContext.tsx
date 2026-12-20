@@ -92,6 +92,7 @@ export function SdkMediaProvider({
     }, []);
     const openViewer = openViewerOverride ?? openLightbox;
 
+    const viewerOpen = viewer !== null && !openViewerOverride;
     const onOpenFile = host?.onOpenFile;
     const onDownloadMedia = host?.onDownloadMedia;
     const onOpenExternalUrl = host?.onOpenExternalUrl;
@@ -101,6 +102,7 @@ export function SdkMediaProvider({
             cache,
             attachmentsSupported,
             htmlRenderSupported,
+            viewerOpen,
             openViewer,
             closeViewer,
             host: { onOpenFile, onDownloadMedia, onOpenExternalUrl },
@@ -110,6 +112,7 @@ export function SdkMediaProvider({
             sessionId,
             attachmentsSupported,
             htmlRenderSupported,
+            viewerOpen,
             openViewer,
             closeViewer,
             onOpenFile,

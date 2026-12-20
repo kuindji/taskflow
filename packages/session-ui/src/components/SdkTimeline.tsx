@@ -23,7 +23,13 @@ import { ChatImage } from "../media/ChatImage";
 import { ChatThumbnail, PendingThumbnail } from "../media/ChatThumbnail";
 import { collageCellFrame } from "../media/lone-image-frame";
 import { mediaItemFromFilePath, messageMediaItems, type MediaItem } from "../media/media-items";
-import { collectWorkGroupMedia, type WorkGroupMedia } from "../media/work-group-media";
+import {
+    collectWorkGroupMedia,
+    collectWorkGroupRenders,
+    type WorkGroupMedia,
+    type WorkGroupRender,
+} from "../media/work-group-media";
+import { HtmlRenderFrame } from "../html-render/HtmlRenderFrame";
 
 const AUTO_FOLLOW_THRESHOLD_PX = 32;
 
@@ -243,6 +249,13 @@ const WorkLogGroupRow = memo(function WorkLogGroupRow({
         return { viewed: media.viewed, gallery };
     }, [mediaKey]);
 
+    const rendersKey = useSdkSessionStore((state) =>
+        JSON.stringify(
+            collectWorkGroupRenders(itemIds, state.sessions[sessionKey]?.itemsById ?? {}),
+        ),
+    );
+    const groupRenders = useMemo(() => JSON.parse(rendersKey) as WorkGroupRender[], [rendersKey]);
+
     const isActivelyRunning =
         groupSummary.active || (isTrailing && isSessionWorking && !hasFollowingAssistant);
     const { stepCount } = groupSummary;
@@ -317,6 +330,17 @@ const WorkLogGroupRow = memo(function WorkLogGroupRow({
                 ) : null}
             </div>
             <ViewedImagesStrip viewed={groupMedia.viewed} />
+            {groupRenders.length > 0 ? (
+                <div className="mt-2 flex flex-col gap-2" data-html-renders="">
+                    {groupRenders.map(({ itemId, render }) => (
+                        <HtmlRenderFrame
+                            key={`${itemId}:${render.renderId}`}
+                            itemId={itemId}
+                            render={render}
+                        />
+                    ))}
+                </div>
+            ) : null}
         </WorkLogBlock>
     );
 });
