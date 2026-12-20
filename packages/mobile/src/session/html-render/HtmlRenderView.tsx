@@ -38,11 +38,15 @@ import { webViewScrollProps, type PageOverflow } from "./web-view-scroll";
 const FULL_SCREEN_GUTTER = 16;
 const OVERFLOW_MESSAGE_TYPE = "taskflow-html-render-overflow";
 const NO_OVERFLOW: PageOverflow = { x: false, y: false };
+// Route every scheme through onShouldStartLoadWithRequest; react-native-webview otherwise calls
+// Linking.openURL for any URL failing its default ['http://*', 'https://*'] whitelist.
+const ORIGIN_WHITELIST = ["*"];
+const ALLOWED_SUBFRAME_URL = /^(?:https?:|data:|blob:|about:)/i;
 
 // react-native-webview on Fabric leaves an unset rate at 0, which UIKit clamps to "fast"; Android crashes on the string.
 const webViewDecelerationRate = Platform.OS === "ios" ? "normal" : undefined;
 
-const OVERFLOW_SCRIPT = `(function(){var last;function report(){var d=document.documentElement,b=document.body;var x=Math.max(d.scrollWidth,b?b.scrollWidth:0)>window.innerWidth+1,y=Math.max(d.scrollHeight,b?b.scrollHeight:0)>window.innerHeight+1,o=x+","+y;if(o===last)return;last=o;window.ReactNativeWebView.postMessage(JSON.stringify({type:${JSON.stringify(OVERFLOW_MESSAGE_TYPE)},x:x,y:y}));}report();if(window.ResizeObserver){var r=new ResizeObserver(report);r.observe(document.documentElement);if(document.body)r.observe(document.body);}window.addEventListener("resize",report);})();true;`;
+const OVERFLOW_SCRIPT = `(function(){var last,raf=0;function report(){raf=0;var d=document.documentElement,b=document.body;var x=Math.max(d.scrollWidth,b?b.scrollWidth:0)>window.innerWidth+1,y=Math.max(d.scrollHeight,b?b.scrollHeight:0)>window.innerHeight+1,o=x+","+y;if(o===last)return;last=o;if(window.ReactNativeWebView)window.ReactNativeWebView.postMessage(JSON.stringify({type:${JSON.stringify(OVERFLOW_MESSAGE_TYPE)},x:x,y:y}));}function schedule(){if(raf)return;if(window.requestAnimationFrame){raf=requestAnimationFrame(report);}else{report();}}report();if(window.ResizeObserver){var r=new ResizeObserver(schedule);r.observe(document.documentElement);if(document.body)r.observe(document.body);}if(window.MutationObserver){var m=new MutationObserver(schedule);m.observe(document.documentElement,{childList:true,subtree:true,attributes:true,characterData:true});}window.addEventListener("resize",schedule);window.addEventListener("load",schedule);})();true;`;
 
 function postTheme(view: WebView<object> | null, theme: HtmlRenderTheme): void {
     view?.injectJavaScript(
@@ -212,9 +216,11 @@ function HtmlRenderViewBody(props: {
                         decelerationRate={webViewDecelerationRate}
                         overScrollMode={nested ? "never" : "always"}
                         {...scrollProps}
+                        originWhitelist={ORIGIN_WHITELIST}
                         onShouldStartLoadWithRequest={(request) =>
-                            !request.isTopFrame ||
-                            withoutFragment(request.url) === withoutFragment(source.uri)
+                            !request.isTopFrame
+                                ? ALLOWED_SUBFRAME_URL.test(request.url)
+                                : withoutFragment(request.url) === withoutFragment(source.uri)
                         }
                         onOpenWindow={(event) => {
                             const safeUrl = webLinkUrl(event.nativeEvent.targetUrl);

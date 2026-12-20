@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, mock, setSystemTime, test } from "bun:test";
+import { Script } from "node:vm";
 import type { ReactNode, Ref } from "react";
 import {
     bundledThemes,
@@ -21,6 +22,7 @@ interface CapturedWebView {
     mountId: number;
     props: {
         source: { uri: string };
+        originWhitelist?: string[];
         scrollEnabled?: boolean;
         nestedScrollEnabled?: boolean;
         bounces?: boolean;
@@ -40,7 +42,9 @@ interface CapturedWebView {
 interface CapturedModal {
     visible?: boolean;
     presentationStyle?: string;
+    supportedOrientations?: readonly string[];
     onRequestClose?: () => void;
+    rootStyle?: unknown;
 }
 
 const state = {
@@ -53,6 +57,7 @@ const state = {
 await mock.module("react-native", () => ({
     ActivityIndicator: () => createElement("div", { "data-testid": "spinner" }),
     Linking: {
+        canOpenURL: () => Promise.resolve(true),
         openURL: (url: string) => {
             state.openedUrls.push(url);
             return Promise.resolve();
@@ -62,6 +67,7 @@ await mock.module("react-native", () => ({
         state.modal = {
             visible: props.visible,
             presentationStyle: props.presentationStyle,
+            supportedOrientations: props.supportedOrientations,
             onRequestClose: props.onRequestClose,
         };
         return props.visible
@@ -93,13 +99,19 @@ await mock.module("react-native", () => ({
     Text: (props: { children?: ReactNode }) => createElement("span", null, props.children),
     View: (props: {
         children?: ReactNode;
+        style?: unknown;
         onLayout?: (event: { nativeEvent: { layout: { width: number } } }) => void;
-    }) => createElement("div", null, props.children),
+    }) => {
+        if (state.modal?.visible && state.modal.rootStyle === undefined && props.style) {
+            state.modal.rootStyle = props.style;
+        }
+        return createElement("div", null, props.children);
+    },
     useWindowDimensions: () => ({ width: 390, height: 844, scale: 3, fontScale: 1 }),
 }));
 
 await mock.module("react-native-safe-area-context", () => ({
-    useSafeAreaInsets: () => ({ top: 44, bottom: 34, left: 0, right: 0 }),
+    useSafeAreaInsets: () => ({ top: 44, bottom: 34, left: 59, right: 59 }),
 }));
 
 await mock.module("react-native-svg", () => ({
@@ -345,6 +357,15 @@ describe("HtmlRenderRow and HtmlRenderScreen", () => {
 
         expect(container.querySelector('[data-testid="modal"]')).not.toBeNull();
         expect(state.modal?.presentationStyle).toBe("fullScreen");
+        expect(state.modal?.supportedOrientations).toEqual([
+            "portrait",
+            "portrait-upside-down",
+            "landscape",
+            "landscape-left",
+            "landscape-right",
+        ]);
+        expect(JSON.stringify(state.modal?.rootStyle)).toContain('"paddingLeft":59');
+        expect(JSON.stringify(state.modal?.rootStyle)).toContain('"paddingRight":59');
         expect(state.webViews).toHaveLength(2);
         expect(latestWebView().props.bounces).toBe(true);
         expect(latestWebView().props.scrollEnabled).toBe(true);
@@ -555,6 +576,10 @@ describe("HtmlRenderView", () => {
         if (!shouldStart) throw new Error("expected onShouldStartLoadWithRequest");
 
         expect(shouldStart({ url: "https://evil.test", isTopFrame: true })).toBe(false);
+        expect(shouldStart({ url: "taskflow://pair?code=123", isTopFrame: true })).toBe(false);
+        expect(shouldStart({ url: "taskflow://pair?code=123", isTopFrame: false })).toBe(false);
+        expect(shouldStart({ url: "tel:1234567", isTopFrame: true })).toBe(false);
+        expect(shouldStart({ url: "file:///etc/passwd", isTopFrame: false })).toBe(false);
         expect(
             shouldStart({
                 url: "https://machine.ts.net/api/media/tok1#section-2",
@@ -562,6 +587,10 @@ describe("HtmlRenderView", () => {
             }),
         ).toBe(true);
         expect(shouldStart({ url: "https://cdn.example/embed", isTopFrame: false })).toBe(true);
+        expect(shouldStart({ url: "about:blank", isTopFrame: false })).toBe(true);
+        // Route all schemes through onShouldStartLoadWithRequest so react-native-webview never
+        // auto-calls Linking.openURL for non-whitelisted schemes.
+        expect(view.props.originWhitelist).toEqual(["*"]);
 
         // onOpenWindow allows web links and ignores non-http(s) schemes.
         view.props.onOpenWindow?.({ nativeEvent: { targetUrl: "https://example.com/docs" } });
@@ -615,5 +644,87 @@ describe("HtmlRenderView", () => {
         expect(openedViewer).toHaveLength(1);
         expect(openedViewer[0]?.items[0]?.kind).toBe("image");
         expect(openedViewer[0]?.items[0]?.name).toBe("plot.png");
+    });
+
+    test("overflow script rechecks scroll extents when out-of-flow DOM content changes", async () => {
+        const fake = makeFakeCache(
+            { status: "ready", url: "https://machine.ts.net/api/media/tok1", expiresAt: 60_000 },
+            () =>
+                Promise.resolve({
+                    url: "https://machine.ts.net/api/media/tok1",
+                    expiresAt: 60_000,
+                }),
+        );
+        mount(<HtmlRenderView render={RENDER} nested width={358} />, { cache: fake.cache });
+
+        const injected = latestWebView().props.injectedJavaScript;
+        if (!injected) throw new Error("expected injectedJavaScript");
+
+        const posted: string[] = [];
+        let docScrollHeight = 300;
+        const origScrollHeight = Object.getOwnPropertyDescriptor(
+            document.documentElement,
+            "scrollHeight",
+        );
+        const origInnerHeight = Object.getOwnPropertyDescriptor(window, "innerHeight");
+        const origInnerWidth = Object.getOwnPropertyDescriptor(window, "innerWidth");
+        const origRnWebView = (window as unknown as Record<string, unknown>).ReactNativeWebView;
+        const origMutationObserver = window.MutationObserver;
+        const observers: MutationObserver[] = [];
+
+        try {
+            Object.defineProperty(window, "innerWidth", { value: 358, configurable: true });
+            Object.defineProperty(window, "innerHeight", { value: 360, configurable: true });
+            Object.defineProperty(document.documentElement, "scrollHeight", {
+                get: () => docScrollHeight,
+                configurable: true,
+            });
+            (window as unknown as Record<string, unknown>).ReactNativeWebView = {
+                postMessage: (data: string) => posted.push(data),
+            };
+            window.MutationObserver = class extends origMutationObserver {
+                constructor(callback: MutationCallback) {
+                    super(callback);
+                    observers.push(this);
+                }
+            };
+
+            // Execute the overflow script in the happy-dom window.
+            const overflowOnly = injected.split("(()=>{")[0] ?? injected;
+            new Script(overflowOnly).runInThisContext();
+
+            expect(posted).toEqual([
+                JSON.stringify({ type: "taskflow-html-render-overflow", x: false, y: false }),
+            ]);
+
+            // Simulate revealing an out-of-flow element that grows scrollHeight without resizing html/body.
+            docScrollHeight = 640;
+            const panel = document.createElement("div");
+            panel.style.position = "absolute";
+            document.body.appendChild(panel);
+
+            await new Promise((resolve) => setTimeout(resolve, 40));
+
+            expect(posted).toEqual([
+                JSON.stringify({ type: "taskflow-html-render-overflow", x: false, y: false }),
+                JSON.stringify({ type: "taskflow-html-render-overflow", x: false, y: true }),
+            ]);
+        } finally {
+            for (const observer of observers) observer.disconnect();
+            window.MutationObserver = origMutationObserver;
+            if (origScrollHeight) {
+                Object.defineProperty(document.documentElement, "scrollHeight", origScrollHeight);
+            } else {
+                delete (document.documentElement as unknown as Record<string, unknown>)
+                    .scrollHeight;
+            }
+            if (origInnerHeight) Object.defineProperty(window, "innerHeight", origInnerHeight);
+            if (origInnerWidth) Object.defineProperty(window, "innerWidth", origInnerWidth);
+            if (origRnWebView === undefined) {
+                delete (window as unknown as Record<string, unknown>).ReactNativeWebView;
+            } else {
+                (window as unknown as Record<string, unknown>).ReactNativeWebView = origRnWebView;
+            }
+        }
     });
 });

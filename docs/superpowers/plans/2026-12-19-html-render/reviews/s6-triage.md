@@ -1,0 +1,15 @@
+# Section 6 Review Triage
+
+## Round 1 (`s6-review-1.md`, head `ed578e92`)
+
+1. **[P2] Block non-web URLs before WebView hands them to iOS (`HtmlRenderView.tsx`) — Confirmed.**
+   - Verified in `packages/mobile/node_modules/react-native-webview/lib/WebViewShared.js`: `createOnShouldStartLoadWithRequest` checks `originWhitelist` (`['http://*', 'https://*']` by default) *before* calling `onShouldStartLoadWithRequest`, and calls `Linking.canOpenURL` → `Linking.openURL` for any URL that fails the whitelist. A non-HTTP(S) navigation (e.g. `taskflow://pair`, `tel:`, `mailto:`) therefore bypassed `onShouldStartLoadWithRequest` and `webLinkUrl`.
+   - Fix: pass `originWhitelist={["*"]}` so every navigation routes through `onShouldStartLoadWithRequest` without automatic `Linking.openURL`, allow top-frame loads only for the same URL ignoring the fragment, and restrict subframes to safe web/inline schemes (`/^(?:https?:|data:|blob:|about:)/i`). Record this deliberate deviation from `s6-mobile.md`'s default-`originWhitelist` note in `handoff.md` (required to meet the spec's Anti-goal and Security rule).
+
+2. **[P2] Let full-screen renders rotate on iPhone (`HtmlRenderScreen.tsx`) — Confirmed.**
+   - Verified in `packages/mobile/ios/Taskflow/Info.plist`: the app supports portrait, portrait-upside-down, landscape-left, and landscape-right, while React Native's `Modal` defaults to portrait on iPhone when `supportedOrientations` is omitted. `HtmlRenderScreen` also applied only top/bottom safe-area insets.
+   - Fix: pass `supportedOrientations={["portrait", "portrait-upside-down", "landscape", "landscape-left", "landscape-right"]}` to `Modal` and apply `paddingLeft: insets.left` and `paddingRight: insets.right` on the full-screen root view (and account for horizontal insets in the initial width fallback before `onLayout`).
+
+3. **[P2] Recheck inline overflow when page content changes (`HtmlRenderView.tsx`) — Confirmed.**
+   - Verified in `OVERFLOW_SCRIPT`: only `ResizeObserver` on `documentElement`/`body` and `window.resize` triggered `report()`. Out-of-flow content (such as an absolutely positioned panel revealed below the fold) increases `scrollHeight` without changing `documentElement`/`body` box dimensions, leaving `scrollEnabled` false.
+   - Fix: add a `MutationObserver` on `document.documentElement` (`childList`, `subtree`, `attributes`, `characterData`) plus `window.load` coalesced through `requestAnimationFrame` (falling back to immediate `report()` when `requestAnimationFrame` is absent) so scroll extents are rechecked whenever page content changes.
