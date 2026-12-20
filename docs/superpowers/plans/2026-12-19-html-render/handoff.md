@@ -6,7 +6,7 @@ Index: `../2026-12-19-html-render.md`. Spec: `docs/superpowers/specs/2026-12-19-
 
 ## Next step
 
-Section 1 implementation is complete; **Sol 6.2 completion review is running** (T3 delegate, round 3). Collect it, verify findings in `reviews/s1-triage.md`, fix confirmed findings, then record the verdict and chain to **Section 2** with Sol 6.1 (high reasoning). Do not start Section 2 until the review is complete.
+Section 1 implementation is complete; **Sol 6.2 completion review is running** (T3 delegate, round 4). Collect it, verify findings in `reviews/s1-triage.md`, fix confirmed findings, then record the verdict and chain to **Section 2** with Sol 6.1 (high reasoning). Do not start Section 2 until the review is complete.
 
 The owner approved parser defaults on 2026-12-20: Color.js scoped to HTML rendering; invalid/missing tokens fall back to the matching token from Taskflow's default theme (`DEFAULT_THEME_ID`, currently Catppuccin Mocha, resolved with `deriveTheme`); translucent background composites over its opaque background; other translucent tokens composite over the resolved page background. Existing shared parser behaviour is preserved.
 
@@ -22,7 +22,7 @@ The owner gave the go on 2026-12-20 and named Sol and Neon as implementers (tabl
 | – | Brainstorm, spec | done, owner-approved 2026-12-19 | c15ba37b, 123b2f32 |
 | – | Plan | written 2026-12-19 | 56103545, bc8ed101 |
 | – | Plan review | done 2026-12-19 (5 rounds, all folded); owner go 2026-12-20 | – |
-| 1 | Shared contracts and page assets | implemented; completion review running | `c826c1d2`, `9dc90a02`, `be4fefab`, `991af0c9`, `1c660ea4` |
+| 1 | Shared contracts and page assets | implemented; completion review running | `c826c1d2`, `9dc90a02`, `be4fefab`, `991af0c9`, `1c660ea4`, `0e64a508` |
 | 2 | Backend render store, publish, serving | – | – |
 | 3 | MCP endpoint, drivers, live check (gate) | – | – |
 | 4 | Headless Chrome, preview, measurement | – | – |
@@ -58,4 +58,4 @@ The owner gave the go on 2026-12-20 and named Sol and Neon as implementers (tabl
 - t3code clone verified at `6e8a33948e2caf4963a86deb9288781371fac866`; attribution entry added for that commit.
 - Validation: repository typecheck and lint with worktree ignore removed pass. 249 tests in 13 changed test files pass, one file per run. The shared test was rerun after adding two mixed invalid-height fixtures.
 - Sol 6.2 review: **Clear with non-blocking follow-ups**; no blockers/majors. Reviewer independently passed 124 tests. The single minor mixed-height-fixture follow-up is addressed. See `reviews/s1-review-1.md` and `reviews/s1-triage.md`. Review used a T3 delegate under current orchestration rules. Reviewer confirmed the parser owner gate.
-- The owner resolved the parser gate. Round 2 confirmed two defects (invalid colour output and head-like text inside quoted attributes); fixed test-first in `1c660ea4`. All 14 shared tests, typecheck, scoped lint, generator check, format and whitespace checks pass. Fresh round 3 review pending; Section 2 not launched yet. No push.
+- The owner resolved the parser gate. Round 2 confirmed two defects (invalid colour output and head-like text inside quoted attributes); fixed test-first in `1c660ea4`. All 14 shared tests, typecheck, scoped lint, generator check, format and whitespace checks pass. Round 3 cleared bootstrap but confirmed dangling and `none` alpha defects; fixed test-first in `0e64a508`. All 16 shared tests, typecheck, scoped lint, generator check, format and whitespace pass. Fresh round 4 review pending; Section 2 not launched yet. No push.
