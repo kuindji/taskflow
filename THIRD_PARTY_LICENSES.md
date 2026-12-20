@@ -150,6 +150,12 @@ SOFTWARE.
   - `packages/session-ui/src/html-render/HtmlRenderFrame.tsx` (from `apps/web/src/components/chat/HtmlRenderFrame.tsx`)
   - `packages/session-ui/src/html-render/HtmlRenderDialog.tsx` (from `apps/web/src/components/chat/HtmlRenderDialog.tsx`)
   - `packages/session-ui/src/html-render/html-render-escape.browser.test.ts` (from `apps/web/src/components/files/BrowserDocumentFrame.browser.test.tsx`)
+  - `packages/mobile/src/lib/html-render-theme.ts` (from `apps/mobile/src/lib/htmlRenderTheme.ts`)
+  - `packages/mobile/src/session/html-render/web-view-scroll.ts` (from `apps/mobile/src/features/threads/HtmlRenderWebView.tsx`)
+  - `packages/mobile/src/session/html-render/HtmlRenderView.tsx` (from `apps/mobile/src/features/threads/HtmlRenderWebView.tsx` and `apps/mobile/src/lib/webViewDecelerationRate.ts`)
+  - `packages/mobile/src/session/html-render/HtmlRenderRow.tsx` (from `apps/mobile/src/features/threads/HtmlRenderWebView.tsx`)
+  - `packages/mobile/src/session/html-render/HtmlRenderScreen.tsx` (from `apps/mobile/src/features/files/AttachmentDocumentBody.tsx`)
+  - `packages/mobile/src/session/ChatFeed.tsx` (`getFixedItemSize` and `getItemType` from `apps/mobile/src/features/threads/ThreadFeed.tsx`)
 
 ```text
 MIT License
