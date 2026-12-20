@@ -101,3 +101,43 @@ test("inlines srcset candidates and unquoted src, preserving descriptors and bud
         await rm(dir, { recursive: true, force: true });
     }
 });
+
+test("srcset tokenization decodes entity separators and preserves raw markup spans", async () => {
+    const dir = await realpath(await mkdtemp(join(tmpdir(), "html-entity-srcset-")));
+    const image = join(dir, "a&b.svg"),
+        other = join(dir, "other.svg");
+    const opts = { forbiddenRoots: [], pageBytesBudget: 25 * 1024 * 1024 };
+    try {
+        await writeFile(image, "<svg/>");
+        await writeFile(other, "<svg/>");
+        const encoded = image.replace("&", "&amp;");
+        for (const value of [
+            `${encoded}&#32;1x, ${other}&#32;2x`,
+            `${encoded} 1x&#44; ${other} 2x`,
+            `${encoded}&#x20;320w&comma; ${other}&Tab;640w`,
+            `${encoded}&comma; ${other}`,
+        ]) {
+            const result = await inlineLocalImages(`<img srcset="${value}">`, opts);
+            expect(result.missing).toEqual([]);
+            expect(result.html.match(/data:image/g)).toHaveLength(2);
+            const replaced = value
+                .replace(encoded, "data:image/svg+xml;base64,PHN2Zy8+")
+                .replace(other, "data:image/svg+xml;base64,PHN2Zy8+");
+            expect(result.html).toBe(`<img srcset="${replaced}">`);
+        }
+        const missing = join(dir, "missing.svg");
+        expect((await inlineLocalImages(`<img srcset="${missing}&#32;1x">`, opts)).missing).toEqual(
+            [missing],
+        );
+        expect(
+            (
+                await inlineLocalImages(`<img srcset="${encoded}&#32;1x">`, {
+                    ...opts,
+                    forbiddenRoots: [dir],
+                })
+            ).missing,
+        ).toEqual([image]);
+    } finally {
+        await rm(dir, { recursive: true, force: true });
+    }
+});

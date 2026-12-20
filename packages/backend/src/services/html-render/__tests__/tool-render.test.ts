@@ -38,6 +38,7 @@ test("out of order, repeated and failed completions consume only their own rende
             ...call,
             status: "failed",
             input: { ...call.input, html: "d" },
+            output: JSON.stringify({ htmlRender: r("d") }),
         }),
     ).toBeUndefined();
     expect(l.take("s", { reportedRenderId: "d" })).toBeNull();
@@ -45,4 +46,31 @@ test("out of order, repeated and failed completions consume only their own rende
     resolveToolHtmlRender(take, { ...call, status: "failed", previous: { status: "failed" } });
     resolveToolHtmlRender(take, { ...call, toolName: "other" });
     expect(take).not.toHaveBeenCalled();
+});
+
+test("failed calls without a reported ID never consume an input match", () => {
+    const ledger = createHtmlRenderLedger();
+    ledger.record(
+        "s",
+        { html: "same", title: "T", height: 200, snapshotHash: "same" },
+        r("success"),
+    );
+    const take = mock((q: Parameters<typeof ledger.take>[1]) => ledger.take("s", q));
+    const call = {
+        toolName: "html_render",
+        status: "failed" as const,
+        isError: true,
+        input: { html: "same", title: "T", height: 200 },
+        output: "images_missing",
+    };
+    expect(resolveToolHtmlRender(take, call)).toBeUndefined();
+    expect(take).not.toHaveBeenCalled();
+    expect(
+        resolveToolHtmlRender(take, {
+            ...call,
+            status: "completed",
+            isError: false,
+            output: JSON.stringify({ htmlRender: r("success") }),
+        }),
+    ).toEqual(r("success"));
 });

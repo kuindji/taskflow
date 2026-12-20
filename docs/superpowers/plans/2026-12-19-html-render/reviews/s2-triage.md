@@ -40,3 +40,12 @@ No production changes made after detecting the gate.
 Amend completion rule 4: for failed/isError calls whose previous status is not completed/failed, drain only when a valid reported render ID is present, via take({ reportedRenderId }); when no valid ID is reported, do not call take. Never drain failures by input. Preserve existing attached references and repeated terminal behavior. Unidentified failed publishes remain bounded by the ledger's 64-entry/session cap and session cleanup.
 
 After approval, apply this rule and fix entity-aware srcset tokenization test-first with Sol 6.1 high. Regression cases: successful publish plus duplicate pre-publish failure arriving first for inline/path input; failed no-ID calls make no ledger lookup; failed ID calls drain only that ID; repeated terminal events still do not drain again; encoded spacing/comma forms inline both candidates with original separators/descriptors preserved and existing byte/read refusals unchanged. Rerun affected checks and obtain fresh Sol 6.2 review before chaining.
+
+## Round 2 owner approval and fixes
+
+Owner approved ID-only failure cleanup and both fixes. Base before edits: `adca1024e21b2a8706c88257a0695fb514ac84b1`.
+
+- Amended completion rule 4 and its tests. Failed/no-ID calls never invoke take; failed calls with a valid reported ID drain only that ID. Attached references and repeated terminal handling retain their previous behavior. New resolver regression and real publisher regression (both path/inline duplicate failure before a successful completion) fail before the change and pass after it.
+- Entity references are decoded before srcset tokenization. The existing attribute decoder now optionally reports each reference's raw span; the matcher uses that to map decoded URL boundaries back to original markup without decoding twice. Numeric/hex/named spaces, tabs and commas work; raw descriptors/separators are preserved, including entity syntax. New regression also checks encoded ampersands in paths and missing/forbidden candidates. It fails before the fix and passes after it.
+- All 194 tests across 17 backend files pass in separate processes. Repository typecheck, scoped lint with the worktree ignore removed, scoped formatting, and whitespace checks pass. Parent reproduction confirms the successful page survives both duplicate failures, and literal/entity-space/entity-comma forms each inline 2/2 candidates.
+- Fresh Sol 6.2 round 3 review required before Section 3.

@@ -31,27 +31,44 @@ const HTML_C1_REPLACEMENTS: Readonly<Partial<Record<number, number>>> = {
     0x9f: 0x0178,
 };
 
-export function decodeHtmlAttribute(value: string, html: boolean): string {
+export function decodeHtmlAttribute(
+    value: string,
+    html: boolean,
+    onReference?: (start: number, end: number, decoded: string) => void,
+): string {
+    const decode = (
+        reference: string,
+        name?: string,
+        terminator?: string,
+        decimal?: string,
+        hex?: string,
+    ): string => {
+        if (name !== undefined) {
+            // Attribute legacy references require a terminator or a non-alphanumeric boundary.
+            const decoded =
+                terminator === ";"
+                    ? Object.hasOwn(characterEntities, name)
+                    : terminator === "" && html && characterEntitiesLegacy.includes(name);
+            return decoded ? (characterEntities[name] ?? reference) : reference;
+        }
+        const codePoint = hex === undefined ? Number(decimal) : Number.parseInt(hex, 16);
+        if (codePoint === 0 || codePoint > 0x10ffff || (codePoint >= 0xd800 && codePoint <= 0xdfff))
+            return "\uFFFD";
+        return String.fromCodePoint(HTML_C1_REPLACEMENTS[codePoint] ?? codePoint);
+    };
     return value.replace(
         /&(?:([a-z][a-z\d]*)([;=]?)|#(?:(\d+)|x([a-f\d]+));?)/gi,
-        (reference, name?: string, terminator?: string, decimal?: string, hex?: string) => {
-            if (name !== undefined) {
-                // HTML attributes, unlike JSX, decode legacy names without `;` unless `=` or an alphanumeric follows.
-                const decoded =
-                    terminator === ";"
-                        ? Object.hasOwn(characterEntities, name)
-                        : terminator === "" && html && characterEntitiesLegacy.includes(name);
-                return decoded ? characterEntities[name] : reference;
-            }
-            const codePoint = hex === undefined ? Number(decimal) : Number.parseInt(hex, 16);
-            if (
-                codePoint === 0 ||
-                codePoint > 0x10ffff ||
-                (codePoint >= 0xd800 && codePoint <= 0xdfff)
-            ) {
-                return "\uFFFD";
-            }
-            return String.fromCodePoint(HTML_C1_REPLACEMENTS[codePoint] ?? codePoint);
+        (
+            reference: string,
+            name: string | undefined,
+            terminator: string | undefined,
+            decimal: string | undefined,
+            hex: string | undefined,
+            offset: number,
+        ) => {
+            const decoded = decode(reference, name, terminator, decimal, hex);
+            onReference?.(offset, offset + reference.length, decoded);
+            return decoded;
         },
     );
 }

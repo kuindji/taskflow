@@ -4,6 +4,7 @@ import { tmpdir } from "os";
 import { join } from "path";
 import { createMediaStore } from "../../media/media-store";
 import { createHtmlRenderService } from "../html-render-service";
+import { resolveToolHtmlRender } from "../tool-render";
 import { htmlRenderBaselineTheme } from "../baseline-theme";
 test("publishes bounded immutable snapshots and cleans up every refusal", async () => {
     const dir = await mkdtemp(join(tmpdir(), "html-service-"));
@@ -133,6 +134,52 @@ test("equal arguments with different prepared snapshots stay ambiguous until ide
             const fourth = await service.publish("s", input);
             expect(service.ledger.take("s", { input })).toEqual(third);
             expect(service.ledger.take("s", { input })).toEqual(fourth);
+        }
+    } finally {
+        await rm(dir, { recursive: true, force: true });
+    }
+});
+
+test("failed duplicate before publish preserves a successful sibling for inline and path inputs", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "html-failed-duplicate-"));
+    const store = createMediaStore(dir, "main");
+    await store.init();
+    const service = createHtmlRenderService({
+        store,
+        forbiddenRoots: [],
+        baselineTheme: htmlRenderBaselineTheme,
+    });
+    const image = join(dir, "a.svg"),
+        page = join(dir, "page.html");
+    const html = `<!doctype html><img src="${image}">`;
+    await writeFile(page, html);
+    try {
+        for (const source of [{ html }, { path: page }]) {
+            const input = { ...source, title: "T", height: 200 };
+            await writeFile(image, "<svg/>");
+            const success = await service.publish("s", input);
+            await rm(image);
+            expect(await service.publish("s", input).catch((e: unknown) => e)).toMatchObject({
+                code: "images_missing",
+            });
+            const take = (q: Parameters<typeof service.ledger.take>[1]) =>
+                service.ledger.take("s", q);
+            resolveToolHtmlRender(take, {
+                toolName: "html_render",
+                status: "failed",
+                isError: true,
+                input,
+                output: "images_missing",
+            });
+            expect(
+                resolveToolHtmlRender(take, {
+                    toolName: "html_render",
+                    status: "completed",
+                    isError: false,
+                    input,
+                    output: JSON.stringify({ htmlRender: success }),
+                }),
+            ).toEqual(success);
         }
     } finally {
         await rm(dir, { recursive: true, force: true });

@@ -43,6 +43,20 @@ const blankPlainTextAttrs = (tag: string) =>
         value && PLAIN_TEXT_ATTR.test(name) ? attr.slice(0, -value.length) + blank(value) : attr,
     );
 
+// Map decoded UTF-16 boundaries to raw markup so entities remain intact outside URLs.
+const decodedAttribute = (raw: string) => {
+    const offsets: number[] = [];
+    let cursor = 0;
+    const value = decodeHtmlAttribute(raw, true, (start, end, decoded) => {
+        while (cursor < start) offsets.push(cursor++);
+        for (let i = 0; i < decoded.length; i++) offsets.push(start);
+        cursor = end;
+    });
+    while (cursor < raw.length) offsets.push(cursor++);
+    offsets.push(raw.length);
+    return { value, offsets };
+};
+
 // Attribute spans include unquoted src and each srcset URL, without its descriptor.
 const imageAttributeReferences = (html: string) => {
     const references: { start: number; end: number; path: string }[] = [];
@@ -56,15 +70,19 @@ const imageAttributeReferences = (html: string) => {
             if (!span) continue;
             const raw = attr[2] ?? "";
             const quoted = raw.startsWith('"') || raw.startsWith("'");
-            const value = quoted ? raw.slice(1, -1) : raw;
+            const { value, offsets } = decodedAttribute(quoted ? raw.slice(1, -1) : raw);
             const base = context.index + span[0] + (quoted ? 1 : 0);
             const add = (start: number, end: number) => {
                 const fragment = value.slice(start, end).match(/\.svg(#.*)$/i);
                 if (fragment?.[1]) end -= fragment[1].length;
-                const path = decodeHtmlAttribute(value.slice(start, end), true);
+                const path = value.slice(start, end);
                 if (!new RegExp(`\\.(?:${IMAGE_EXTENSIONS})$`, "i").test(path)) return;
                 if (/^(?:\/(?![\\/])|[a-z]:[\\/]|file:\/\/\/)/i.test(path) && !isNetworkPath(path))
-                    references.push({ start: base + start, end: base + end, path });
+                    references.push({
+                        start: base + (offsets[start] ?? 0),
+                        end: base + (offsets[end] ?? 0),
+                        path,
+                    });
             };
             if (attr[1]?.toLowerCase() === "src") {
                 add(0, value.length);

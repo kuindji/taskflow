@@ -121,9 +121,10 @@ export function resolveToolHtmlRender(
 //    in output). reported → take({ reportedRenderId }) ?? undefined (an id the ledger doesn't hold,
 //    or one another item already took, shows a plain tool row). No reported →
 //    take({ input }) ?? undefined.
-// 4. failed or isError, and previous is not already completed/failed → take({ reportedRenderId?,
-//    input }) and discard it (the server may have published before the agent lost the result);
-//    return undefined.
+// 4. failed or isError, and previous is not already completed/failed: when a valid reported
+//    render ID is present, take({ reportedRenderId }) and discard it. Without a reported ID,
+//    do not take anything (input matching could consume a successful sibling). Return undefined.
+//    Owner-approved amendment, 2026-12-20.
 // 5. running → undefined.
 
 // html-render-service.ts
@@ -165,7 +166,7 @@ export function createHtmlRenderService(deps: {
 
 - [x] **Step 1: Write failing tests:**
   - `render-ledger.test.ts`: record r1 (html A), r2 (html B); `take(s, {reportedRenderId:"r2"})` → r2; `take(s, {reportedRenderId:"r9"})` → null and r1 is still there; `take(s, {input:{html:B, title, height}})` after r2 was taken → null; `take(s, {input:{html:A, title, height:String(height)}})` → r1; two records of the same html → taken oldest first; two different pages with the same title and height and an input matching neither → null; a path record matches `{path, title, height}` only; two records of the **same path** with different content and the same title/height → `take({input:{path,…}})` is null and both stay recorded (each still resolves by its reported id); two records of the same path with identical content → oldest first; `{path, html}` → null; an Antigravity-truncated input (`"[Earlier output truncated]\n\n" + last 500 chars of A`) → r1; another session's ids are never returned; the 65th record drops the oldest.
-  - `tool-render.test.ts` (**Review Focus 2**): two renders r1 (html A), r2 (html B); the completion for B arrives first with output `"done"` (no JSON) and its input → r2, then A's → r1; a completion whose output names r1 → r1; a repeated completion of an item whose `previous.htmlRender` is r1 → r1 with no ledger call (assert via a spy `take`), while r2 stays untaken; a failed call drains its own entry and returns undefined; a failed call whose previous status was already `failed` takes nothing; a non-render tool never calls `take`; an output naming an unknown but valid renderId → undefined, and no other entry is taken; item A takes r1 by its reported id, then a different item B whose output reports r1 → undefined.
+  - `tool-render.test.ts` (**Review Focus 2**): two renders r1 (html A), r2 (html B); the completion for B arrives first with output `"done"` (no JSON) and its input → r2, then A's → r1; a completion whose output names r1 → r1; a repeated completion of an item whose `previous.htmlRender` is r1 → r1 with no ledger call (assert via a spy `take`), while r2 stays untaken; a failed call with a reported ID drains only that entry and returns undefined; a failed call without an ID never looks up or consumes an input match; a failed call whose previous status was already `failed` takes nothing; a non-render tool never calls `take`; an output naming an unknown but valid renderId → undefined, and no other entry is taken; item A takes r1 by its reported id, then a different item B whose output reports r1 → undefined.
   - `html-render-service.test.ts` (a temp `MediaStore`): inline `html` of exactly 512,000 characters → accepted, 512,001 → `invalid_request`; a page whose inlined images push the prepared bytes past 25 MiB (each image under 10 MiB) → `too_large`, no file; publish `{html:"<!doctype html><p>hi</p>", title:"T", height:5000}` → `height 2000`, a file `html/<renderId>.html` containing `taskflow-theme` and `<p>hi</p>`, no `.part` left, ledger has it; both `html` and `path` → `invalid_request`; title `"   "` → `invalid_request`; missing image → `images_missing` with the path and no file left behind; a store over budget → `unavailable`, no file; **deletion during publish**: a store wrapper whose `openWriter` triggers `store.remove(sessionId)` before the write → `unavailable`, no file, nothing in the ledger; **snapshot**: publish from `path` with an inlined image, then change the page file and delete the image → the stored file's bytes are unchanged.
   - `media-store` test: a name `abc-1.html` in area `html` is accepted; `x.htm` is not.
 - [x] **Step 2: Run** each file → fails.

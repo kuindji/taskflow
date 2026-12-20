@@ -54,8 +54,9 @@ export function resolveToolHtmlRender(
     if (
         (call.status === "failed" || call.isError) &&
         call.previous?.status !== "completed" &&
-        call.previous?.status !== "failed"
+        call.previous?.status !== "failed" &&
+        reported !== null
     )
-        take(query);
+        take({ reportedRenderId: reported.renderId });
     return undefined;
 }
