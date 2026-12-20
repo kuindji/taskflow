@@ -1,4 +1,4 @@
-import { DEFAULT_THEME_ID } from "@taskflow/shared";
+import { DEFAULT_THEME_ID, deriveTheme } from "@taskflow/shared";
 import {
     useEffect,
     useMemo,
@@ -32,13 +32,12 @@ export function ConnectionProvider(props: { children: ReactNode }): ReactElement
         return () => controller.dispose();
     }, [controller]);
 
-    const theme = useMemo(
-        () =>
-            buildMobileTheme(
-                pickThemeRecord(snapshot.themeId ?? DEFAULT_THEME_ID, snapshot.themeRecords).source,
-            ),
+    const themeSource = useMemo(
+        () => pickThemeRecord(snapshot.themeId ?? DEFAULT_THEME_ID, snapshot.themeRecords).source,
         [snapshot.themeId, snapshot.themeRecords],
     );
+    const theme = useMemo(() => buildMobileTheme(themeSource), [themeSource]);
+    const themeCss = useMemo(() => deriveTheme(themeSource).css, [themeSource]);
 
     const value = useMemo<ConnectionContextValue>(
         () => ({
@@ -54,8 +53,19 @@ export function ConnectionProvider(props: { children: ReactNode }): ReactElement
             resetKey: snapshot.resetKey,
             readyEpoch,
             media,
+            themeCss,
         }),
-        [state, controller, machines, snapshot.scope, snapshot.resetKey, app, readyEpoch, media],
+        [
+            state,
+            controller,
+            machines,
+            snapshot.scope,
+            snapshot.resetKey,
+            app,
+            readyEpoch,
+            media,
+            themeCss,
+        ],
     );
 
     return (

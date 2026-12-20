@@ -1,3 +1,4 @@
+import type { CssVariables } from "@taskflow/shared";
 import type { SdkSessionMedia, SdkTransport } from "@taskflow/session-ui/core";
 import { createContext, useContext } from "react";
 
@@ -25,6 +26,8 @@ export interface ConnectionContextValue {
     readyEpoch: number;
     /** Chat media facts from the last accepted handshake; null until then. */
     media: SdkSessionMedia | null;
+    /** Resolved CSS variables of the connected machine's theme, including machine overrides. */
+    themeCss: CssVariables;
     /** Bumped on every machine switch, remove or revoke: key the navigator on it. */
     resetKey: number;
 }
