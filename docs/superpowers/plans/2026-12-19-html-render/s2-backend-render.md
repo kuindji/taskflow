@@ -162,15 +162,15 @@ export function createHtmlRenderService(deps: {
 
 ### Task 2.2: Ledger, render decision, publish, store area
 
-- [ ] **Step 1: Write failing tests:**
+- [x] **Step 1: Write failing tests:**
   - `render-ledger.test.ts`: record r1 (html A), r2 (html B); `take(s, {reportedRenderId:"r2"})` → r2; `take(s, {reportedRenderId:"r9"})` → null and r1 is still there; `take(s, {input:{html:B, title, height}})` after r2 was taken → null; `take(s, {input:{html:A, title, height:String(height)}})` → r1; two records of the same html → taken oldest first; two different pages with the same title and height and an input matching neither → null; a path record matches `{path, title, height}` only; two records of the **same path** with different content and the same title/height → `take({input:{path,…}})` is null and both stay recorded (each still resolves by its reported id); two records of the same path with identical content → oldest first; `{path, html}` → null; an Antigravity-truncated input (`"[Earlier output truncated]\n\n" + last 500 chars of A`) → r1; another session's ids are never returned; the 65th record drops the oldest.
   - `tool-render.test.ts` (**Review Focus 2**): two renders r1 (html A), r2 (html B); the completion for B arrives first with output `"done"` (no JSON) and its input → r2, then A's → r1; a completion whose output names r1 → r1; a repeated completion of an item whose `previous.htmlRender` is r1 → r1 with no ledger call (assert via a spy `take`), while r2 stays untaken; a failed call drains its own entry and returns undefined; a failed call whose previous status was already `failed` takes nothing; a non-render tool never calls `take`; an output naming an unknown but valid renderId → undefined, and no other entry is taken; item A takes r1 by its reported id, then a different item B whose output reports r1 → undefined.
   - `html-render-service.test.ts` (a temp `MediaStore`): inline `html` of exactly 512,000 characters → accepted, 512,001 → `invalid_request`; a page whose inlined images push the prepared bytes past 25 MiB (each image under 10 MiB) → `too_large`, no file; publish `{html:"<!doctype html><p>hi</p>", title:"T", height:5000}` → `height 2000`, a file `html/<renderId>.html` containing `taskflow-theme` and `<p>hi</p>`, no `.part` left, ledger has it; both `html` and `path` → `invalid_request`; title `"   "` → `invalid_request`; missing image → `images_missing` with the path and no file left behind; a store over budget → `unavailable`, no file; **deletion during publish**: a store wrapper whose `openWriter` triggers `store.remove(sessionId)` before the write → `unavailable`, no file, nothing in the ledger; **snapshot**: publish from `path` with an inlined image, then change the page file and delete the image → the stored file's bytes are unchanged.
   - `media-store` test: a name `abc-1.html` in area `html` is accepted; `x.htm` is not.
-- [ ] **Step 2: Run** each file → fails.
-- [ ] **Step 3: Implement** `render-ledger.ts`, `tool-render.ts`, `html-render-service.ts`, `baseline-theme.ts` and the store change. Don't touch `index.ts` (Section 3 builds the service there).
-- [ ] **Step 4: Run** → passes.
-- [ ] **Step 5: Commit** `feat(backend): html render publish into the media store, with a per-session ledger`.
+- [x] **Step 2: Run** each file → fails.
+- [x] **Step 3: Implement** `render-ledger.ts`, `tool-render.ts`, `html-render-service.ts`, `baseline-theme.ts` and the store change. Don't touch `index.ts` (Section 3 builds the service there).
+- [x] **Step 4: Run** → passes.
+- [x] **Step 5: Commit** `feat(backend): html render publish into the media store, with a per-session ledger`.
 
 ### Task 2.3: Minting, serving, capability, persistence
 

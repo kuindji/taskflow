@@ -1,0 +1,100 @@
+// Ported from t3code (MIT): packages/provider-core/src/server/McpProviderSessions.ts at 6e8a3394 (render ledger and input matching).
+import { createHash } from "crypto";
+import type { SdkHtmlRender } from "@taskflow/shared";
+export interface HtmlRenderSource {
+    html: string;
+    path?: string;
+    title: string;
+    height: number;
+}
+export interface HtmlRenderTakeQuery {
+    reportedRenderId?: string;
+    input?: unknown;
+}
+export interface HtmlRenderLedger {
+    record(sessionId: string, source: HtmlRenderSource, render: SdkHtmlRender): void;
+    take(sessionId: string, query: HtmlRenderTakeQuery): SdkHtmlRender | null;
+    forget(sessionId: string): void;
+}
+interface Entry {
+    hash: string;
+    tail: string;
+    length: number;
+    path?: string;
+    title: string;
+    height: number;
+    render: SdkHtmlRender;
+}
+const hash = (s: string) => createHash("sha256").update(s).digest("hex");
+export function createHtmlRenderLedger(): HtmlRenderLedger {
+    const sessions = new Map<string, { entries: Entry[]; taken: Set<string> }>();
+    return {
+        record(s, source, render) {
+            let state = sessions.get(s);
+            if (!state) {
+                state = { entries: [], taken: new Set() };
+                sessions.set(s, state);
+            }
+            if (
+                state.taken.has(render.renderId) ||
+                state.entries.some((e) => e.render.renderId === render.renderId)
+            )
+                return;
+            state.entries.push({
+                hash: hash(source.html),
+                tail: source.html.slice(-8000),
+                length: source.html.length,
+                path: source.path,
+                title: source.title,
+                height: source.height,
+                render,
+            });
+            if (state.entries.length > 64) state.entries.shift();
+        },
+        take(s, query) {
+            const state = sessions.get(s);
+            if (!state) return null;
+            let matches: Entry[];
+            if (query.reportedRenderId !== undefined)
+                matches = state.entries.filter((e) => e.render.renderId === query.reportedRenderId);
+            else {
+                const input = query.input;
+                if (typeof input !== "object" || input === null) return null;
+                const { path, html, title, height } = input as Record<string, unknown>;
+                if (path != null && html != null) return null;
+                const h =
+                    typeof height === "string" && height.trim() !== "" ? Number(height) : height;
+                const frame = state.entries.filter((e) => e.title === title && e.height === h);
+                if (typeof path === "string" && path.length > 0)
+                    matches = frame.filter((e) => e.path === path);
+                else if (typeof html === "string" && html.length > 0) {
+                    const digest = hash(html);
+                    const tail = html.startsWith("[Earlier output truncated]\n\n")
+                        ? html.slice(28)
+                        : undefined;
+                    matches = frame.filter(
+                        (e) =>
+                            e.path === undefined &&
+                            (e.hash === digest ||
+                                (tail !== undefined &&
+                                    tail.length > 0 &&
+                                    tail.length < e.length &&
+                                    e.tail.endsWith(tail))),
+                    );
+                } else return null;
+            }
+            const entry = matches[0];
+            if (!entry || matches.some((e) => e.hash !== entry.hash)) return null;
+            state.entries.splice(state.entries.indexOf(entry), 1);
+            state.taken.add(entry.render.renderId);
+            if (state.taken.size > 256) {
+                const oldest = state.taken.values().next().value;
+                if (oldest !== undefined) state.taken.delete(oldest);
+            }
+            return entry.render;
+        },
+        forget(s) {
+            sessions.delete(s);
+        },
+    };
+}

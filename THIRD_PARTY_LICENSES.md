@@ -125,6 +125,10 @@ SOFTWARE.
   - `packages/backend/src/services/html-render/inline-images.ts` (from `apps/server/src/htmlRender/HtmlRender.ts`)
   - `packages/backend/src/services/html-render/html-attribute.ts` (from `apps/server/src/project/ProjectFaviconResolver.ts`)
 
+  - `packages/backend/src/services/html-render/render-ledger.ts` (from `packages/provider-core/src/server/McpProviderSessions.ts`)
+  - `packages/backend/src/services/html-render/tool-render.ts` (from `packages/provider-acp/src/server/adapter.ts`)
+  - `packages/backend/src/services/html-render/html-render-service.ts` (from `apps/server/src/htmlRender/HtmlRender.ts`)
+
 ```text
 MIT License
 

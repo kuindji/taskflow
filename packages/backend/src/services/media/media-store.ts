@@ -3,11 +3,11 @@ import { chmodSync, mkdirSync, realpathSync } from "fs";
 import { lstat, readdir, rm, stat, unlink } from "fs/promises";
 import { join } from "path";
 
-type MediaArea = "tool" | "att" | "pending";
+type MediaArea = "tool" | "att" | "pending" | "html";
 
-const AREAS: readonly MediaArea[] = ["tool", "att", "pending"];
+const AREAS: readonly MediaArea[] = ["tool", "att", "pending", "html"];
 const SESSION_ID = /^[A-Za-z0-9-]{1,128}$/;
-const FILE_NAME = /^[A-Za-z0-9-]+\.(png|jpg|gif|webp|json|part)$/;
+const FILE_NAME = /^[A-Za-z0-9-]+\.(png|jpg|gif|webp|json|part|html)$/;
 const SESSION_BUDGET_BYTES = MEDIA_LIMITS.storeBudgetBytes;
 const INSTANCE_BUDGET_BYTES = 5 * 1024 * 1024 * 1024;
 
