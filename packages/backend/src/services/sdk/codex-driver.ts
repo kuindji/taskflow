@@ -1390,6 +1390,7 @@ export class CodexAppServerDriver implements SdkSessionDriver {
                     rawItem.success === false,
                 input: rawItem.arguments,
                 output: item.output,
+                rawOutput: rawItem.result,
                 previous: toolImagesByItemId.get(item.id),
             });
             if (htmlRender) item.htmlRender = htmlRender;

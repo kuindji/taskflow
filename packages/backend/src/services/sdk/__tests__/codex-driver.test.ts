@@ -1,5 +1,6 @@
 import { inlinePreviewFixture } from "./inline-preview-fixture";
 import { renderCases, checkRenderUpserts } from "./html-render-cases";
+import { createHtmlRenderLedger } from "../../html-render/render-ledger";
 import { afterEach, describe, expect, test } from "bun:test";
 import { mkdtempSync } from "fs";
 import { rm } from "fs/promises";
@@ -3687,6 +3688,44 @@ describe("CodexAppServerDriver tool-output images", () => {
         });
         expect(upsertsFor(cb.events, "b").at(-1)).toMatchObject({ htmlRender: cases.renders[1] });
         await handle.close();
+    });
+
+    test("a summary completion uses the render ID in the MCP result's structured content", async () => {
+        const ledger = createHtmlRenderLedger();
+        const input = { path: "/tmp/report.html", title: "Report", height: 120 };
+        const renders = ["v1", "v2"].map((v) => ({ renderId: v, title: "Report", height: 120 }));
+        for (const render of renders)
+            ledger.record(
+                "session",
+                { html: render.renderId, snapshotHash: render.renderId, ...input },
+                render,
+            );
+        const { cb, handle, h } = await startWithMedia({
+            htmlRenders: { take: (query) => ledger.take("session", query) },
+        });
+        try {
+            h.emitNotification("item/completed", {
+                threadId: "thr-img",
+                turnId: "turn-img-1",
+                item: {
+                    type: "mcpToolCall",
+                    id: "summary-render",
+                    server: "taskflow",
+                    tool: "html_render",
+                    arguments: input,
+                    status: "completed",
+                    result: {
+                        content: [{ type: "text", text: "Shown" }],
+                        structuredContent: { htmlRender: renders[1] },
+                    },
+                },
+            });
+            expect(upsertsFor(cb.events, "summary-render").at(-1)).toMatchObject({
+                htmlRender: renders[1],
+            });
+        } finally {
+            await handle.close();
+        }
     });
 
     test("text-only tool completions do not evict retained image and render references", async () => {
