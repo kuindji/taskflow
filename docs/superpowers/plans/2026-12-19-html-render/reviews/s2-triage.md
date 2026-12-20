@@ -25,3 +25,18 @@ Owner approved the snapshot fingerprint amendment and all three fixes. Base befo
 - Copied the bounded tail with upstream's utf16le Buffer round trip. New forced-GC regression retained about 64 MiB on old code and passes with a generous 16 MiB ceiling after the fix.
 - All 191 tests across 17 backend files pass, each file in its own process. Repository typecheck, scoped lint with the worktree ignore removed, scoped formatting, and whitespace checks pass. Parent reproduction now yields no incorrect older-render attachment, and srcset/unquoted src are rewritten.
 - Fresh Sol 6.2 review required before Section 3.
+
+## Round 2 — Changes required; failure-drain owner gate
+
+Scope through `0b36473e`. Reviewer Sol 6.2 independently verified the prior snapshot and memory fixes. Parent reproduced both new findings against the committed code:
+
+1. **P1 confirmed — failed duplicate consumes a successful sibling.** For both inline and path inputs, publish once, remove its SVG, and repeat the same arguments: second publish returns images_missing. Delivering its failed completion without an ID consumes the first record through input fallback. The first successful completion then returns undefined even with its correct structured render ID. Section 2 completion rule 4 explicitly prescribes this fallback; changing it triggers the chain's plan gate.
+2. **P2 confirmed — entity-encoded srcset separators.** Two real SVG candidates with literal separators inline twice. Replacing descriptor spaces with `&#32;` inlines zero; replacing the candidate comma with `&#44;` inlines one. All three return missing: []. Decode delimiters before parsing candidates while mapping replacement spans back to original markup. This is within the existing image inlining contract.
+
+No production changes made after detecting the gate.
+
+### Proposed owner decision
+
+Amend completion rule 4: for failed/isError calls whose previous status is not completed/failed, drain only when a valid reported render ID is present, via take({ reportedRenderId }); when no valid ID is reported, do not call take. Never drain failures by input. Preserve existing attached references and repeated terminal behavior. Unidentified failed publishes remain bounded by the ledger's 64-entry/session cap and session cleanup.
+
+After approval, apply this rule and fix entity-aware srcset tokenization test-first with Sol 6.1 high. Regression cases: successful publish plus duplicate pre-publish failure arriving first for inline/path input; failed no-ID calls make no ledger lookup; failed ID calls drain only that ID; repeated terminal events still do not drain again; encoded spacing/comma forms inline both candidates with original separators/descriptors preserved and existing byte/read refusals unchanged. Rerun affected checks and obtain fresh Sol 6.2 review before chaining.
