@@ -814,6 +814,41 @@ describe("HtmlRenderView", () => {
         expect(view.injected).toHaveLength(2);
     });
 
+    test("a page that reloads itself gets the theme switched after its first load", () => {
+        const fake = makeFakeCache(
+            { status: "ready", url: "https://machine.ts.net/api/media/tok1", expiresAt: 60_000 },
+            () =>
+                Promise.resolve({
+                    url: "https://machine.ts.net/api/media/tok1",
+                    expiresAt: 60_000,
+                }),
+        );
+        const { render } = mount(<HtmlRenderView render={RENDER} nested width={358} />, {
+            cache: fake.cache,
+            themeCss: darkCss,
+        });
+        const view = latestWebView();
+        const domReady = () =>
+            act(() => {
+                view.props.onMessage?.({
+                    nativeEvent: {
+                        data: JSON.stringify({ type: "taskflow-html-render-dom-ready" }),
+                    },
+                });
+            });
+        domReady();
+        act(() => {
+            view.props.onLoadEnd?.({ nativeEvent: { loading: false, navigationType: "other" } });
+        });
+        render(<HtmlRenderView render={RENDER} nested width={358} />, lightCss);
+        expect(view.injected).toHaveLength(1);
+
+        // location.reload(): the new document starts from the URL's dark fragment.
+        domReady();
+        expect(view.injected).toHaveLength(2);
+        expect(view.injected[1]).toContain('"theme":"light"');
+    });
+
     test("navigation, openWindow, overflow, and open-image messages follow the contract", () => {
         const openedViewer: { items: MediaItem[]; index: number }[] = [];
         const fake = makeFakeCache(

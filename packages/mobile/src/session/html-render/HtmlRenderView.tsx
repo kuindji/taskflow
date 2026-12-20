@@ -381,6 +381,9 @@ function HtmlRenderViewBody(props: {
                                 domReadyRef.current = true;
                                 if (recoveringRef.current || erroredKeyRef.current === renderKey)
                                     return;
+                                // Every document sends this once, a reload too: the new document
+                                // starts from the URL's theme, so send the current one again.
+                                shownThemeKeyRef.current = null;
                                 markPageReady();
                                 return;
                             }
