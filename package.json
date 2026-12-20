@@ -41,7 +41,8 @@
         "release:mac-all": "bun run build:backend:bin:mac-all && bun run build:ui && bun run build:electron && cd electron && bun run publish:mac-all",
         "open": "bun run electron/scripts/open-packaged.mjs",
         "open:dev": "bun run dev:electron",
-        "rebuild:packaged": "bun run package"
+        "rebuild:packaged": "bun run package",
+        "html-render:generate": "bun scripts/generate-html-render.ts"
     },
     "devDependencies": {
         "@types/bun": "^1.3.10",

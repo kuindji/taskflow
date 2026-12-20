@@ -1,6 +1,6 @@
 # Section 1: Shared contracts and page assets
 
-**Implementer:** Neon. **Review:** Sol (Mode A, see `chain.md`).
+**Implementer:** Sol 6.1. **Review:** Sol 6.2 (see `chain.md`).
 
 t3code sources (relative to a clone at `6e8a3394`): `packages/shared/src/htmlRender.ts` (614 lines), `packages/shared/src/htmlRender/{bootstrap.js,base.css,escape.js,scrollIntoView.js,openImage.js,nativeOpenImage.js,protocol.ts}`, `scripts/generate-html-render.ts`, tests `packages/shared/src/htmlRender.test.ts`. **Not ported:** `shortcuts.js`, `filePreviewScroll.js`, the `t3/notifications/shortcuts` message, `htmlRenderFileName`, `FILE_PREVIEW_*`, `readHtmlRenderKeyDown`'s shortcut forwarding (only Escape is forwarded), and `htmlRenderReferencesEqual` unless a later section imports it.
 
@@ -168,7 +168,9 @@ The page-side fragment keys change from t3code's `t3-theme` / `t3-contain-scroll
 
 ### Task 1.2: Theme, bootstrap and protocol
 
-- [ ] **Step 1: Write the failing tests:**
+**Owner-approved defaults (2026-12-20):** use Color.js only within HTML-render theme normalisation; preserve the existing shared parser. Unreadable or missing colour tokens use the corresponding token from Taskflow's default theme (`DEFAULT_THEME_ID`, resolved with `deriveTheme`). Composite a translucent page background over that default theme's opaque background; composite other translucent tokens over the resolved page background.
+
+- [x] **Step 1: Write the failing tests:**
   - `htmlRenderThemeFromCssVariables({"--background":"#000000","--foreground":"#ffffff","--accent":"#111111", …all CssVariables keys…}, "dark")` → `variables["--background"] === "#000000"`, has every name in a **literal list written in the test** (copied from t3code's theme guide, not parsed from the constant), and `--accent` is no longer `#111111` (contrast push); `--accent-surface`, `--destructive-surface`, `--warning-surface` match the `mixColors` formulas, `--chart-6` is `#a3e635` (dark) / `#65a30d` (light), and `--code-background` keeps `--card` when `contrastRatio(card, background) >= 1.05` but lifts `mixColors(foreground, background, 0.06)` when flat (e.g. `#282828` card on `#282828` background with `#ebdbb2` foreground → `#343330`).
   - `HTML_RENDER_THEME_GUIDE` and `HTML_RENDER_LAYOUT_GUIDE` equal literal strings in the test, copied from t3code `htmlRender.ts:280-294` with only "T3" → "Taskflow" changed (so the guide text can't drift).
   - An `hsl(…)` and an `oklch(…)` input normalise to `#rrggbb`.
@@ -178,10 +180,10 @@ The page-side fragment keys change from t3code's `t3-theme` / `t3-contain-scroll
   - `readHtmlRenderEscape({jsonrpc:"2.0", method:"taskflow/notifications/keydown", params:{key:"Escape", code:"Escape"}})` → true; without `code` → false; any other key → false.
   - `htmlRenderThemeMessage(theme)` has `method: "ui/notifications/host-context-changed"` and carries every variable.
   - The generated bootstrap asset contains `"taskflow-theme"` and no `t3-` string.
-- [ ] **Step 2: Run** → fails.
-- [ ] **Step 3: Port** `bootstrap.js`, `base.css`, `escape.js`, `scroll-into-view.js`, `open-image.js`, `native-open-image.js` into `assets/`, apply the key and method renames above, write `scripts/generate-html-render.ts`, run `bun run html-render:generate`, and implement `theme.ts`, `bootstrap.ts`, `protocol.ts`.
-- [ ] **Step 4: Run** the tests → pass; `bun run html-render:generate --check` → exit 0.
-- [ ] **Step 5: Commit** `feat(shared): html render page assets, theme mapping and bridge protocol`.
+- [x] **Step 2: Run** → fails.
+- [x] **Step 3: Port** `bootstrap.js`, `base.css`, `escape.js`, `scroll-into-view.js`, `open-image.js`, `native-open-image.js` into `assets/`, apply the key and method renames above, write `scripts/generate-html-render.ts`, run `bun run html-render:generate`, and implement `theme.ts`, `bootstrap.ts`, `protocol.ts`.
+- [x] **Step 4: Run** the tests → pass; `bun run html-render:generate --check` → exit 0.
+- [x] **Step 5: Commit** `feat(shared): html render page assets, theme mapping and bridge protocol`.
 
 ### Task 1.3: URL recovery
 

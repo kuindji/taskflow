@@ -108,6 +108,17 @@ SOFTWARE.
 - **Adapted files:**
   - `packages/shared/src/utils/html-render/constants.ts` (from `packages/shared/src/htmlRender.ts`)
   - `packages/shared/src/utils/html-render/reference.ts` (from `packages/shared/src/htmlRender.ts`)
+  - `packages/shared/src/utils/html-render/theme.ts` (from `packages/shared/src/htmlRender.ts`)
+  - `packages/shared/src/utils/html-render/bootstrap.ts` (from `packages/shared/src/htmlRender.ts`)
+  - `packages/shared/src/utils/html-render/protocol.ts` (from `packages/shared/src/htmlRender.ts and htmlRender/protocol.ts`)
+  - `packages/shared/src/utils/html-render/assets.generated.ts` (from `packages/shared/src/htmlRender/assets.generated.ts`)
+  - `scripts/generate-html-render.ts` (from `scripts/generate-html-render.ts`)
+  - `packages/shared/src/utils/html-render/assets/bootstrap.js` (from `packages/shared/src/htmlRender/bootstrap.js`)
+  - `packages/shared/src/utils/html-render/assets/base.css` (from `packages/shared/src/htmlRender/base.css`)
+  - `packages/shared/src/utils/html-render/assets/escape.js` (from `packages/shared/src/htmlRender/escape.js`)
+  - `packages/shared/src/utils/html-render/assets/scroll-into-view.js` (from `packages/shared/src/htmlRender/scrollIntoView.js`)
+  - `packages/shared/src/utils/html-render/assets/open-image.js` (from `packages/shared/src/htmlRender/openImage.js`)
+  - `packages/shared/src/utils/html-render/assets/native-open-image.js` (from `packages/shared/src/htmlRender/nativeOpenImage.js`)
 
 ```text
 MIT License
@@ -1370,4 +1381,34 @@ Apache License
    WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
    See the License for the specific language governing permissions and
    limitations under the License.
+```
+
+## Color.js
+
+- **Package:** `colorjs.io@0.7.1`
+- **Source:** https://github.com/color-js/color.js
+- **Use:** CSS Color 4 parsing in HTML-render theme normalisation.
+
+```text
+MIT License
+
+Copyright (c) 2021 Lea Verou, Chris Lilley
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
 ```

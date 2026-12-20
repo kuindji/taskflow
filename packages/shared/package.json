@@ -18,6 +18,7 @@
         "typescript": "^5.7.0"
     },
     "dependencies": {
+        "colorjs.io": "^0.7.1",
         "github-slugger": "^2.0.0",
         "yaml": "^2.7.0"
     }

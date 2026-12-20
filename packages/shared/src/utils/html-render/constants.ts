@@ -32,3 +32,11 @@ export const HTML_RENDER_LAYOUT_GUIDE = [
     "A box that needs its own background gets 16px padding and var(--radius) corners. Give charts fixed pixel heights.",
     "Let content set height; vh or height:100% on html/body is rejected or loops.",
 ].join(" ");
+
+export const HOST_CONTEXT_CHANGED_METHOD = "ui/notifications/host-context-changed";
+export const OPEN_LINK_METHOD = "ui/open-link";
+export const SIZE_CHANGED_METHOD = "ui/notifications/size-changed";
+export const KEY_DOWN_METHOD = "taskflow/notifications/keydown";
+export const OPEN_IMAGE_METHOD = "taskflow/notifications/open-image";
+export const THEME_FRAGMENT_KEY = "theme";
+export const CONTAIN_SCROLL_FRAGMENT_KEY = "contain-scroll";
