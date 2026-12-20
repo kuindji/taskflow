@@ -1,18 +1,22 @@
 # Chain protocol: live pages in chat
 
-One step per fresh session, so each keeps a small context. The chain runs as T3 Code threads on this worktree. Sol (`gpt-6.2-sol`, Codex CLI) only reviews.
+One step per fresh session, so each keeps a small context. The chain runs as T3 Code threads on this worktree. Reviews are by Sol 6.2 (`gpt-6.2-sol`, Codex CLI).
 
-## Implementers (owner, 2026-12-19)
+## Implementers (owner, 2026-12-20)
+
+The owner named Sol and Neon as implementers. Sol 6.1 takes the shared contracts and the backend, Neon the two clients. Device steps and the final verification stay on Opus (owner, 2026-12-19).
 
 | Step | Implementer | `modelSelection` |
 |---|---|---|
-| Plan review rounds | Opus (Claude) | `{ instanceId: "claudeAgent", model: "claude-opus-5-5" }` |
-| Sections 1–5, Section 6 Tasks 6.1–6.3, review fixes | Neon | `{ instanceId: "antigravity", model: "gemini-4-neon", options: { thought_level: "high" } }` |
-| Section 6 Task 6.4, Section 7 | Opus (Claude) | as plan review |
+| Sections 1–4, and fixes for their reviews | Sol 6.1 | `{ instanceId: "codex", model: "gpt-6.1-sol", options: { reasoningEffort: "high" } }` |
+| Section 5, Section 6 Tasks 6.1–6.3, and fixes for their reviews | Neon | `{ instanceId: "antigravity", model: "gemini-4-neon", options: { thought_level: "high" } }` |
+| Section 6 Task 6.4, Section 7 | Opus (Claude) | `{ instanceId: "claudeAgent", model: "claude-opus-5-5" }` |
 
-**Opus route (owner, 2026-12-19):** Opus steps run on Claude, not through AGY (AGY's Opus limits are too low to be worth using). From plan review round 3 on, the reviewer is Neon instead of Sol, at the owner's request; Opus verifies the reviewer's findings before folding them. The owner may switch the reviewer back; follow the latest note in `handoff.md`. AGY's Opus tops out at `thought_level: high`.
+Pass `reasoningEffort: "high"` for Sol 6.1 every time: T3's default for it is `low`.
 
-Neon gets strict guidance: do only the section's tasks, make no design decisions, stop and write the question in `handoff.md` when the plan doesn't decide something. The owner may change this table; follow the latest note in `handoff.md`.
+**Strict guidance for Sol 6.1 and Neon:** do only the section's tasks, follow the plan's code and names exactly, and make no design decisions. When the plan doesn't decide something, stop and write the question in `handoff.md` (it becomes a gate). The reviewer is always Sol 6.2, which is a different model from the implementer even for Sections 1–4. The owner may change this table; follow the latest note in `handoff.md`.
+
+**History:** plan review rounds 1–2 were by Sol 6.2 and rounds 3–5 by Neon, with Opus verifying every finding. Opus steps run on Claude, not through AGY (AGY's Opus limits are too low).
 
 ## Every session
 

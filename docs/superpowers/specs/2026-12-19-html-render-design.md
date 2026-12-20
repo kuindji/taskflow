@@ -35,7 +35,7 @@ The 3D previews the owner has seen are web pages with a WebGL viewer (three.js o
 
 ## Anti-goals (a failure even if it works)
 
-- A page can reach Taskflow: read the backend API, the owner's tokens, other sessions or the local network through the client. Pages run in an opaque-origin sandbox, served with `Content-Security-Policy: sandbox allow-scripts allow-forms allow-popups allow-downloads`, never `allow-same-origin`.
+- A page can reach Taskflow: read the backend API, the owner's tokens, other sessions or the local network through the client. Pages run in an opaque-origin sandbox, served with `Content-Security-Policy: sandbox allow-scripts allow-forms allow-popups allow-downloads; default-src https: data: blob: 'unsafe-inline' 'unsafe-eval'; form-action https:`, never `allow-same-origin`. The fetch directives keep a page off `http:`/`ws:` hosts (LAN, loopback, Tailnet IPs) while CDN `https:` assets load (owner, 2026-12-20); `https:` hosts on the LAN with valid certificates stay reachable.
 - `html_preview`'s headless browser reaches the local network or local files. As in t3code, it loads the page from an intercepted URL and sends all traffic through an in-process SOCKS5 proxy that refuses private, loopback, link-local, CGNAT and own addresses.
 - A page hijacks the chat: it scrolls the transcript, steals keyboard shortcuts, or navigates the app. The desktop bridge accepts messages only from the frame's own window, acts on keys only while the frame has focus (and forwards only Escape), and acts on links and images only with user activation. The phone allows no top-frame navigation away from the page.
 - A tool row that permanently hides the page inside the collapsed "Worked through N steps" group.

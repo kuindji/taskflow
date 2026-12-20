@@ -6,11 +6,7 @@ Index: `../2026-12-19-html-render.md`. Spec: `docs/superpowers/specs/2026-12-19-
 
 ## Next step
 
-**Waiting for the owner's go.** Plan review finished 2026-12-19 after five rounds (Sol rounds 1–2, Neon rounds 3–5; Opus verified every finding): 7 blockers, 25 majors and 15 minors confirmed and folded, the counts falling each round (round 5: 0 B, 1 M, 6 m). Reports and triages in `reviews/`. No confirmed blocker or major is open. When the owner says go, start **Section 1** per `chain.md`.
-
-**Owner decisions waiting for plan approval** (from round 1; the plan assumes the first option):
-1. Page CSP gains fetch directives (`default-src https: data: blob: 'unsafe-inline' 'unsafe-eval'; form-action https:`) so a page can't reach `http:`/`ws:` hosts (LAN, loopback, Tailnet IPs) through the client. Alternative: keep t3code's sandbox-only header and narrow the spec's anti-goal. On a yes, also update the spec's Anti-goals and Serving lines to the new header.
-2. Spec line 40 now says Escape needs only frame focus (as t3code); links and images still need user activation.
+**Section 1** (Sol 6.1), per `chain.md`. The owner gave the go on 2026-12-20 and named Sol and Neon as implementers (table in `chain.md`). Both plan-approval decisions were confirmed with the plan's defaults: the page CSP with fetch directives (now in the spec's Anti-goals and the index) and Escape needing only frame focus.
 
 ## Status
 
@@ -18,7 +14,7 @@ Index: `../2026-12-19-html-render.md`. Spec: `docs/superpowers/specs/2026-12-19-
 |---|---|---|---|
 | – | Brainstorm, spec | done, owner-approved 2026-12-19 | c15ba37b, 123b2f32 |
 | – | Plan | written 2026-12-19 | 56103545, bc8ed101 |
-| – | Plan review | done 2026-12-19 (5 rounds, all folded); waiting for the owner's go | – |
+| – | Plan review | done 2026-12-19 (5 rounds, all folded); owner go 2026-12-20 | – |
 | 1 | Shared contracts and page assets | – | – |
 | 2 | Backend render store, publish, serving | – | – |
 | 3 | MCP endpoint, drivers, live check (gate) | – | – |

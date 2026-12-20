@@ -65,7 +65,7 @@ export const HTML_PREVIEW_MAX_WIDTH = 1600;
 export const HTML_RENDER_FULLSCREEN_PARAM = "fullscreen";
 export const HTML_RENDER_PAGE_CSP =
     "sandbox allow-scripts allow-forms allow-popups allow-downloads; default-src https: data: blob: 'unsafe-inline' 'unsafe-eval'; form-action https:";
-    // index Global Constraints (B3, pending owner confirmation)
+    // index Global Constraints (B3, owner-confirmed 2026-12-20)
 export const HTML_RENDER_THEME_GUIDE: string;   // t3code htmlRender.ts:280-286, verbatim (5 strings joined by " ")
 export const HTML_RENDER_LAYOUT_GUIDE: string;  // t3code htmlRender.ts:288-294, "T3 adds" → "Taskflow adds"
 
