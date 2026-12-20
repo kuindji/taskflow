@@ -8,3 +8,9 @@
 These repairs do not choose ACP wrapper normalization or resolve authentication. The Task 3.5 owner gate is unchanged. No additional live-agent runs were needed for these deterministic transcript regressions.
 
 Parent validation after both fixes: 104 ACP and 68 Codex tests pass (172 total, each file in its own process); repository typecheck, scoped lint with the worktree ignore removed, formatter and `git diff --check` pass.
+
+## Round 2 — implemented scope Clear; acceptance still gated
+
+Sol 6.2 independently verified both repairs and found no new material Level 1 defects. Reviewer ran 265 fixture tests, including all three driver suites, and checked whitespace; all passed. No new findings to triage. Review artifact: `s3-review-2.md` at `921ba5f3`.
+
+This clears the implemented scope only. Section 3's live acceptance is incomplete for OpenCode/Antigravity wrapper handling and Kimi authentication; those documented owner gates remain open. Stop the chain; do not start Section 4 until the owner/planner supplies the missing rules and the outstanding live checks pass.
