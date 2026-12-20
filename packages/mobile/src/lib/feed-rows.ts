@@ -1,5 +1,6 @@
 import type {
     SdkAssistantMessageItem,
+    SdkHtmlRender,
     SdkPendingApprovalRequest,
     SdkPendingRequest,
     SdkPendingUserInputRequest,
@@ -9,6 +10,7 @@ import type {
 import {
     buildTimelineSegments,
     collectWorkGroupMedia,
+    collectWorkGroupRenders,
     matchPlanApprovalsToItems,
     messageMediaItems,
     summarizeWorkGroup,
@@ -37,6 +39,13 @@ type AssistantRow = {
     generatedImages: SdkAssistantMessageItem["generatedImages"];
 };
 
+type HtmlRenderRow = {
+    kind: "html-render";
+    id: string;
+    itemId: string;
+    render: SdkHtmlRender;
+};
+
 export type FeedRow =
     | UserRow
     | AssistantRow
@@ -47,6 +56,7 @@ export type FeedRow =
           preview: string;
           count: number;
       }
+    | HtmlRenderRow
     | { kind: "plan"; id: string; itemId: string; approval: SdkPendingApprovalRequest | null }
     | { kind: "error"; id: string; message: string }
     | { kind: "approval"; id: string; request: SdkPendingApprovalRequest }
@@ -57,7 +67,11 @@ function byCreatedAt(a: SdkPendingRequest, b: SdkPendingRequest): number {
 }
 
 /** Store state → the rows the chat feed draws, in order. Row ids are stable across renders. */
-export function buildFeedRows(state: SdkSessionState, sessionWorking: boolean): FeedRow[] {
+export function buildFeedRows(
+    state: SdkSessionState,
+    sessionWorking: boolean,
+    options: { htmlRenderSupported: boolean },
+): FeedRow[] {
     const { itemOrder, itemsById, pendingRequests } = state;
     const segments = buildTimelineSegments(
         itemOrder,
@@ -89,6 +103,19 @@ export function buildFeedRows(state: SdkSessionState, sessionWorking: boolean): 
                 preview: summary.preview || "Thinking…",
                 count: summary.stepIds.length,
             });
+            if (options.htmlRenderSupported) {
+                for (const { itemId, render } of collectWorkGroupRenders(
+                    segment.itemIds,
+                    itemsById,
+                )) {
+                    rows.push({
+                        kind: "html-render",
+                        id: `html-render:${itemId}`,
+                        itemId,
+                        render,
+                    });
+                }
+            }
             continue;
         }
         const item = itemsById[segment.itemId];
@@ -167,6 +194,24 @@ export function sameAssistantRow(a: AssistantRow, b: AssistantRow): boolean {
         a.truncated === b.truncated &&
         a.generatedImages === b.generatedImages
     );
+}
+
+function sameHtmlRender(a: SdkHtmlRender, b: SdkHtmlRender): boolean {
+    if (a === b) return true;
+    if (a.renderId !== b.renderId || a.title !== b.title || a.height !== b.height) return false;
+    if (a.heights === b.heights) return true;
+    if (!a.heights || !b.heights || a.heights.length !== b.heights.length) return false;
+    for (let i = 0; i < a.heights.length; i++) {
+        const left = a.heights[i];
+        const right = b.heights[i];
+        if (!left || !right || left[0] !== right[0] || left[1] !== right[1]) return false;
+    }
+    return true;
+}
+
+/** `HtmlRenderRow`'s memo comparison: equal rows draw the same live page. */
+export function sameHtmlRenderRow(a: HtmlRenderRow, b: HtmlRenderRow): boolean {
+    return a.id === b.id && a.itemId === b.itemId && sameHtmlRender(a.render, b.render);
 }
 
 /**

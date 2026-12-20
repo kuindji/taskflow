@@ -1,0 +1,205 @@
+import { afterEach, describe, expect, mock, test } from "bun:test";
+import type { ReactNode } from "react";
+import { htmlRenderFrameHeight, type SdkHtmlRender, type SdkTurnItem } from "@taskflow/shared";
+
+import { act, createElement, createRoot } from "../lib/test-react";
+import type { FeedRow } from "../lib/feed-rows";
+import { sdkState } from "../lib/session-test-fixtures";
+
+interface CapturedLegendListProps {
+    data: FeedRow[];
+    extraData?: unknown;
+    getItemType?: (item: FeedRow, index: number) => string;
+    getFixedItemSize?: (item: FeedRow, index: number, type: string) => number | undefined;
+}
+
+const captured: {
+    listProps: CapturedLegendListProps | null;
+    onLayout: ((event: { nativeEvent: { layout: { width: number } } }) => void) | null;
+} = {
+    listProps: null,
+    onLayout: null,
+};
+
+await mock.module("react-native", () => ({
+    ActivityIndicator: () => createElement("div", { "data-testid": "spinner" }),
+    Pressable: (props: { children?: ReactNode; onPress?: () => void }) =>
+        createElement("button", { onClick: props.onPress }, props.children),
+    StyleSheet: {
+        create: <T extends Record<string, unknown>>(styles: T): T => styles,
+        hairlineWidth: 1,
+    },
+    Text: (props: { children?: ReactNode }) => createElement("span", null, props.children),
+    View: (props: {
+        children?: ReactNode;
+        onLayout?: (event: { nativeEvent: { layout: { width: number } } }) => void;
+    }) => {
+        if (props.onLayout) captured.onLayout = props.onLayout;
+        return createElement("div", null, props.children);
+    },
+    useWindowDimensions: () => ({ width: 422, height: 844, scale: 3, fontScale: 1 }),
+}));
+
+await mock.module("@legendapp/list/react-native", () => ({
+    LegendList: (props: CapturedLegendListProps) => {
+        captured.listProps = props;
+        return createElement("div", { "data-testid": "legend-list" });
+    },
+}));
+
+await mock.module("./ApprovalCard", () => ({ ApprovalCard: () => null }));
+await mock.module("./AssistantText", () => ({ AssistantText: () => null }));
+await mock.module("./PlanCard", () => ({ PlanCard: () => null }));
+await mock.module("./QuestionCard", () => ({ QuestionCard: () => null }));
+await mock.module("./UserTurn", () => ({ UserTurn: () => null }));
+await mock.module("./WorkGroup", () => ({ WorkGroup: () => null }));
+
+const { bundledThemes } = await import("@taskflow/shared");
+const { SessionMediaContext, useSdkSessionStore } = await import("@taskflow/session-ui/core");
+type SdkTransport = import("@taskflow/session-ui/core").SdkTransport;
+type SessionMedia = import("@taskflow/session-ui/core").SessionMedia;
+const { buildMobileTheme } = await import("../lib/theme-build");
+const { ThemeProvider } = await import("../theme/ThemeProvider");
+const { ChatFeed } = await import("./ChatFeed");
+
+const mobileTheme = buildMobileTheme(bundledThemes[0].source);
+
+const cleanups: (() => void)[] = [];
+
+afterEach(() => {
+    cleanups.splice(0).forEach((fn) => fn());
+    document.body.innerHTML = "";
+    captured.listProps = null;
+    captured.onLayout = null;
+    useSdkSessionStore.setState({ sessions: {} });
+});
+
+const dummyTransport: SdkTransport = {
+    sendRequest: () => Promise.reject(new Error("unused in test")),
+    subscribeEvents: () => () => {},
+    onReconnect: () => () => {},
+};
+
+const sessionMedia: SessionMedia = {
+    sessionId: "s1",
+    cache: null,
+    attachmentsSupported: false,
+    htmlRenderSupported: true,
+    openViewer: () => {},
+    closeViewer: () => {},
+    host: {},
+};
+
+function renderCall(id: string, htmlRender: SdkHtmlRender): SdkTurnItem {
+    return {
+        id,
+        turnId: "t1",
+        createdAt: "2026-01-01T00:00:00Z",
+        kind: "tool_call",
+        toolName: "taskflow/html_render",
+        status: "completed",
+        htmlRender,
+    };
+}
+
+function requireRow(rows: readonly FeedRow[], predicate: (row: FeedRow) => boolean): FeedRow {
+    const found = rows.find(predicate);
+    if (!found) throw new Error("expected matching row");
+    return found;
+}
+
+describe("ChatFeed html-render sizing", () => {
+    test("computes fixed height for html-render rows and updates extraData on width change", () => {
+        const plainRender: SdkHtmlRender = {
+            renderId: "r-plain",
+            title: "Plain",
+            height: 400,
+        };
+        const measuredRender: SdkHtmlRender = {
+            renderId: "r-measured",
+            title: "Measured",
+            height: 600,
+            heights: [
+                [320, 520],
+                [430, 460],
+                [728, 300],
+            ],
+        };
+        const items: SdkTurnItem[] = [
+            {
+                id: "a1",
+                turnId: "t1",
+                createdAt: "2026-01-01T00:00:00Z",
+                kind: "assistant_message",
+                text: "hi",
+                streaming: false,
+            },
+            renderCall("tc1", plainRender),
+            renderCall("tc2", measuredRender),
+        ];
+        useSdkSessionStore.setState({ sessions: { "b:s1": sdkState(items) } });
+
+        const container = document.createElement("div");
+        document.body.appendChild(container);
+        const root = createRoot(container);
+        cleanups.push(() => act(() => root.unmount()));
+
+        act(() => {
+            root.render(
+                <ThemeProvider theme={mobileTheme}>
+                    <SessionMediaContext.Provider value={sessionMedia}>
+                        <ChatFeed
+                            sessionKey="b:s1"
+                            sessionId="s1"
+                            transport={dummyTransport}
+                            focusRequestId={null}
+                            registerScroll={() => {}}
+                        />
+                    </SessionMediaContext.Provider>
+                </ThemeProvider>,
+            );
+        });
+
+        const initialProps = captured.listProps;
+        if (!initialProps) throw new Error("expected LegendList to render");
+        const { getItemType, getFixedItemSize } = initialProps;
+        if (!getItemType || !getFixedItemSize) {
+            throw new Error("expected getItemType and getFixedItemSize");
+        }
+
+        // Window width 422 minus 16pt horizontal padding on each side = 390pt content width.
+        expect(initialProps.extraData).toBe(390);
+
+        const rows = initialProps.data;
+        const assistantRow = requireRow(rows, (r) => r.kind === "assistant");
+        const workRow = requireRow(rows, (r) => r.kind === "work");
+        const plainRow = requireRow(rows, (r) => r.id === "html-render:tc1");
+        const measuredRow = requireRow(rows, (r) => r.id === "html-render:tc2");
+
+        expect(getItemType(assistantRow, 0)).toBe("assistant");
+        expect(getItemType(plainRow, 2)).toBe("html-render");
+        expect(getFixedItemSize(assistantRow, 0, "assistant")).toBeUndefined();
+        expect(getFixedItemSize(workRow, 1, "work")).toBeUndefined();
+        expect(getFixedItemSize(plainRow, 2, "html-render")).toBe(440);
+        expect(getFixedItemSize(measuredRow, 3, "html-render")).toBe(
+            32 + htmlRenderFrameHeight(measuredRender, 390) + 8,
+        );
+
+        const initialRowIds = rows.map((r) => r.id);
+        const onLayout = captured.onLayout;
+        if (!onLayout) throw new Error("expected outer View onLayout handler");
+
+        // Simulate rotation / Split View resize to 760pt container (728pt content width) with same row ids.
+        act(() => {
+            onLayout({ nativeEvent: { layout: { width: 760 } } });
+        });
+
+        const resizedProps = captured.listProps;
+        if (!resizedProps?.getFixedItemSize) throw new Error("expected updated LegendList props");
+        expect(resizedProps.data.map((r) => r.id)).toEqual(initialRowIds);
+        expect(resizedProps.extraData).toBe(728);
+        expect(resizedProps.getFixedItemSize(measuredRow, 3, "html-render")).toBe(
+            32 + htmlRenderFrameHeight(measuredRender, 728) + 8,
+        );
+    });
+});

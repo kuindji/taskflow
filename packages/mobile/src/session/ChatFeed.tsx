@@ -1,7 +1,20 @@
 import { LegendList, type LegendListRef } from "@legendapp/list/react-native";
-import { isSessionRunning, useSdkSessionStore, type SdkTransport } from "@taskflow/session-ui/core";
+import { htmlRenderFrameHeight } from "@taskflow/shared";
+import {
+    isSessionRunning,
+    useSdkSessionStore,
+    useSessionMedia,
+    type SdkTransport,
+} from "@taskflow/session-ui/core";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement } from "react";
-import { ActivityIndicator, Pressable, StyleSheet, Text, View } from "react-native";
+import {
+    ActivityIndicator,
+    Pressable,
+    StyleSheet,
+    Text,
+    useWindowDimensions,
+    View,
+} from "react-native";
 
 import { buildFeedRows, rowIndexForRequest, type FeedRow } from "../lib/feed-rows";
 import { requestToFocus } from "../lib/session-nav";
@@ -17,6 +30,8 @@ import { sessionUi } from "./session-ui-store";
 import { WorkGroup } from "./WorkGroup";
 
 const AT_END_SLACK_PX = 120;
+const HTML_RENDER_ROW_HORIZONTAL_PADDING = 16;
+const HTML_RENDER_ROW_CHROME_HEIGHT = 32 + 8;
 
 function renderRow(row: FeedRow, theme: ReturnType<typeof useTheme>): ReactElement {
     switch (row.kind) {
@@ -26,6 +41,8 @@ function renderRow(row: FeedRow, theme: ReturnType<typeof useTheme>): ReactEleme
             return <AssistantText row={row} />;
         case "work":
             return <WorkGroup row={row} />;
+        case "html-render":
+            return <View />;
         case "plan":
             return <PlanCard itemId={row.itemId} approval={row.approval} />;
         case "approval":
@@ -53,6 +70,14 @@ export function ChatFeed(props: {
     registerScroll: (scroll: ((requestId: string, offsetY: number) => void) | null) => void;
 }): ReactElement {
     const theme = useTheme();
+    const { width: windowWidth } = useWindowDimensions();
+    const [layoutWidth, setLayoutWidth] = useState<number | null>(null);
+    const contentWidth = Math.max(
+        0,
+        (layoutWidth ?? windowWidth) - HTML_RENDER_ROW_HORIZONTAL_PADDING * 2,
+    );
+    const sessionMedia = useSessionMedia();
+    const htmlRenderSupported = sessionMedia?.htmlRenderSupported ?? false;
     const { sessionKey, sessionId, transport } = props;
     const state = useSdkSessionStore((s) => s.sessions[sessionKey]);
     const working = isSessionRunning(state?.snapshotMeta);
@@ -61,7 +86,10 @@ export function ChatFeed(props: {
     const [historyFailed, setHistoryFailed] = useState(false);
     const focusedRef = useRef<string | null>(null);
 
-    const rows = useMemo(() => (state ? buildFeedRows(state, working) : []), [state, working]);
+    const rows = useMemo(
+        () => (state ? buildFeedRows(state, working, { htmlRenderSupported }) : []),
+        [state, working, htmlRenderSupported],
+    );
     const rowsRef = useRef(rows);
     useEffect(() => {
         rowsRef.current = rows;
@@ -118,11 +146,24 @@ export function ChatFeed(props: {
     };
 
     return (
-        <View style={styles.fill}>
+        <View
+            style={styles.fill}
+            onLayout={(event) => {
+                const nextWidth = event.nativeEvent.layout.width;
+                if (nextWidth > 0 && nextWidth !== layoutWidth) setLayoutWidth(nextWidth);
+            }}>
             <LegendList
                 ref={listRef}
                 data={rows}
+                extraData={contentWidth}
                 keyExtractor={(row) => row.id}
+                getItemType={(row) => row.kind}
+                getFixedItemSize={(row) =>
+                    row.kind === "html-render"
+                        ? htmlRenderFrameHeight(row.render, contentWidth) +
+                          HTML_RENDER_ROW_CHROME_HEIGHT
+                        : undefined
+                }
                 renderItem={({ item }) => renderRow(item, theme)}
                 estimatedItemSize={90}
                 initialScrollAtEnd

@@ -76,6 +76,7 @@ export { collageCellFrame, fitImageBox, loneImageFrameSize } from "./media/lone-
 
 export {
     collectWorkGroupMedia,
+    collectWorkGroupRenders,
     viewedImageItem,
     type WorkGroupMedia,
 } from "./media/work-group-media";

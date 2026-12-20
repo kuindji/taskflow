@@ -1,16 +1,20 @@
 import { describe, expect, test } from "bun:test";
-import type { SdkPendingRequest, SdkTurnItem } from "@taskflow/shared";
+import type { SdkHtmlRender, SdkPendingRequest, SdkTurnItem } from "@taskflow/shared";
 
 import {
     buildFeedRows,
     parseWorkGroupMedia,
     rowIndexForRequest,
     sameAssistantRow,
+    sameHtmlRenderRow,
     sameUserRow,
     workGroupMediaKey,
     type FeedRow,
 } from "./feed-rows";
 import { sdkState } from "./session-test-fixtures";
+
+const SUPPORTED = { htmlRenderSupported: true };
+const UNSUPPORTED = { htmlRenderSupported: false };
 
 const base = { turnId: "t1", createdAt: "2026-01-01T00:00:00Z" };
 const assistant = (
@@ -71,7 +75,7 @@ const question: SdkPendingRequest = {
 describe("buildFeedRows", () => {
     test("maps assistant, work group, assistant", () => {
         const state = sdkState([assistant("a1"), command("c1"), fileChange("f1"), assistant("a2")]);
-        const rows = buildFeedRows(state, false);
+        const rows = buildFeedRows(state, false, SUPPORTED);
         expect(rows.map((r) => r.kind)).toEqual(["assistant", "work", "assistant"]);
         const work = rows[1];
         expect(work?.kind === "work" && work.count).toBe(2);
@@ -85,7 +89,7 @@ describe("buildFeedRows", () => {
             text: "secret",
             streaming: true,
         };
-        const rows = buildFeedRows(sdkState([command("c1"), thinking]), true);
+        const rows = buildFeedRows(sdkState([command("c1"), thinking]), true, SUPPORTED);
         expect(rows).toHaveLength(1);
         const work = rows[0];
         expect(work?.kind === "work" && work.itemIds).toEqual(["c1"]);
@@ -100,30 +104,39 @@ describe("buildFeedRows", () => {
             text: "secret",
             streaming: false,
         };
-        const rows = buildFeedRows(sdkState([thought, assistant("a1")]), false);
+        const rows = buildFeedRows(sdkState([thought, assistant("a1")]), false, SUPPORTED);
         expect(rows.map((r) => r.kind)).toEqual(["assistant"]);
     });
     test("a plan approval with its plan item lands on the plan row", () => {
-        const rows = buildFeedRows(sdkState([plan("p1")], [planApproval("p1")]), false);
+        const rows = buildFeedRows(sdkState([plan("p1")], [planApproval("p1")]), false, SUPPORTED);
         expect(rows).toHaveLength(1);
         const row = rows[0];
         expect(row?.kind === "plan" && row.approval?.requestId).toBe("ra");
     });
     test("a plan approval whose item isn't loaded becomes an approval row", () => {
-        const rows = buildFeedRows(sdkState([assistant("a1")], [planApproval("missing")]), false);
+        const rows = buildFeedRows(
+            sdkState([assistant("a1")], [planApproval("missing")]),
+            false,
+            SUPPORTED,
+        );
         expect(rows.map((r) => r.kind)).toEqual(["assistant", "approval"]);
     });
     test("a user_input request becomes a question row after the timeline", () => {
-        const rows = buildFeedRows(sdkState([assistant("a1")], [question]), false);
+        const rows = buildFeedRows(sdkState([assistant("a1")], [question]), false, SUPPORTED);
         expect(rows.map((r) => r.kind)).toEqual(["assistant", "question"]);
     });
     test("pending rows follow createdAt order", () => {
-        const rows = buildFeedRows(sdkState([], [question, planApproval("missing")]), false);
+        const rows = buildFeedRows(
+            sdkState([], [question, planApproval("missing")]),
+            false,
+            SUPPORTED,
+        );
         expect(rows.map((r) => r.id)).toEqual(["ra", "rq"]);
     });
     test("ids are stable across two calls on equal input", () => {
         const items = [assistant("a1"), command("c1"), plan("p1")];
-        const ids = (s: ReturnType<typeof sdkState>) => buildFeedRows(s, true).map((r) => r.id);
+        const ids = (s: ReturnType<typeof sdkState>) =>
+            buildFeedRows(s, true, SUPPORTED).map((r) => r.id);
         expect(ids(sdkState(items, [question]))).toEqual(ids(sdkState(items, [question])));
         expect(ids(sdkState(items, [question]))).toEqual(["a1", "work:c1", "p1", "rq"]);
     });
@@ -134,6 +147,7 @@ describe("buildFeedRows", () => {
                 { ...base, id: "u1", kind: "user_message", text: "hi", textTruncated: true },
             ]),
             false,
+            SUPPORTED,
         );
         expect(rows[0]?.kind === "assistant" && rows[0].truncated).toBe(true);
         expect(rows[1]?.kind === "user" && rows[1].truncated).toBe(true);
@@ -142,6 +156,7 @@ describe("buildFeedRows", () => {
         const rows = buildFeedRows(
             sdkState([{ ...base, id: "e1", kind: "error", message: "bad" }]),
             false,
+            SUPPORTED,
         );
         expect(rows).toEqual([{ kind: "error", id: "e1", message: "bad" }]);
     });
@@ -153,12 +168,12 @@ describe("media on rows", () => {
         over: Partial<Extract<SdkTurnItem, { kind: "user_message" }>> = {},
     ): SdkTurnItem => ({ ...base, id: "u1", kind: "user_message", text: "look", ...over });
     const userRow = (item: SdkTurnItem): Extract<FeedRow, { kind: "user" }> => {
-        const row = buildFeedRows(sdkState([item]), false)[0];
+        const row = buildFeedRows(sdkState([item]), false, SUPPORTED)[0];
         if (row?.kind !== "user") throw new Error("expected a user row");
         return row;
     };
     const assistantRow = (item: SdkTurnItem): Extract<FeedRow, { kind: "assistant" }> => {
-        const row = buildFeedRows(sdkState([item]), false)[0];
+        const row = buildFeedRows(sdkState([item]), false, SUPPORTED)[0];
         if (row?.kind !== "assistant") throw new Error("expected an assistant row");
         return row;
     };
@@ -214,7 +229,7 @@ describe("media on rows", () => {
         };
         const pending: SdkTurnItem = { ...read, id: "r2", path: "/w/next.png", status: "running" };
         const state = sdkState([tool, read, pending]);
-        const row = buildFeedRows(state, false)[0];
+        const row = buildFeedRows(state, false, SUPPORTED)[0];
         if (row?.kind !== "work") throw new Error("expected a work row");
         const key = workGroupMediaKey(row.itemIds, state.itemsById);
         expect(workGroupMediaKey(row.itemIds, { ...state.itemsById })).toBe(key);
@@ -250,15 +265,162 @@ describe("viewed image rows", () => {
 
 describe("rowIndexForRequest", () => {
     test("finds a standalone request row by its request id", () => {
-        const rows = buildFeedRows(sdkState([assistant("a1")], [planApproval("missing")]), false);
+        const rows = buildFeedRows(
+            sdkState([assistant("a1")], [planApproval("missing")]),
+            false,
+            SUPPORTED,
+        );
         expect(rowIndexForRequest(rows, "ra")).toBe(1);
     });
     test("finds the plan row that carries a linked approval", () => {
-        const rows = buildFeedRows(sdkState([plan("p1")], [planApproval("p1")]), false);
+        const rows = buildFeedRows(sdkState([plan("p1")], [planApproval("p1")]), false, SUPPORTED);
         expect(rows[0]?.id).toBe("p1");
         expect(rowIndexForRequest(rows, "ra")).toBe(0);
     });
     test("is -1 when no row holds the request", () => {
-        expect(rowIndexForRequest(buildFeedRows(sdkState([assistant("a1")]), false), "x")).toBe(-1);
+        expect(
+            rowIndexForRequest(buildFeedRows(sdkState([assistant("a1")]), false, SUPPORTED), "x"),
+        ).toBe(-1);
+    });
+});
+
+describe("html-render rows", () => {
+    const htmlTool = (
+        id: string,
+        status: "running" | "completed" | "failed",
+        htmlRender?: SdkHtmlRender,
+    ): SdkTurnItem => ({
+        ...base,
+        id,
+        kind: "tool_call",
+        toolName: "taskflow/html_render",
+        status,
+        ...(htmlRender ? { htmlRender } : {}),
+    });
+
+    const renderA: SdkHtmlRender = { renderId: "r-a", title: "Chart A", height: 320 };
+    const renderB: SdkHtmlRender = {
+        renderId: "r-b",
+        title: "Chart B",
+        height: 480,
+        heights: [
+            [320, 500],
+            [728, 360],
+        ],
+    };
+
+    test("emits [work, html-render] with id html-render:<itemId> for a completed render", () => {
+        const rows = buildFeedRows(
+            sdkState([htmlTool("tc1", "completed", renderA)]),
+            false,
+            SUPPORTED,
+        );
+        expect(rows.map((r) => r.kind)).toEqual(["work", "html-render"]);
+        expect(rows[1]).toEqual({
+            kind: "html-render",
+            id: "html-render:tc1",
+            itemId: "tc1",
+            render: renderA,
+        });
+    });
+
+    test("omits html-render rows while the tool call is still running", () => {
+        const rows = buildFeedRows(
+            sdkState([htmlTool("tc1", "running", renderA)]),
+            true,
+            SUPPORTED,
+        );
+        expect(rows.map((r) => r.kind)).toEqual(["work"]);
+    });
+
+    test("emits two html-render rows in item order after their work group", () => {
+        const rows = buildFeedRows(
+            sdkState([
+                command("c1"),
+                htmlTool("tc1", "completed", renderA),
+                htmlTool("tc2", "completed", renderB),
+                assistant("a1"),
+            ]),
+            false,
+            SUPPORTED,
+        );
+        expect(rows.map((r) => r.id)).toEqual([
+            "work:c1",
+            "html-render:tc1",
+            "html-render:tc2",
+            "a1",
+        ]);
+    });
+
+    test("emits no html-render rows when htmlRenderSupported is false", () => {
+        const rows = buildFeedRows(
+            sdkState([htmlTool("tc1", "completed", renderA), assistant("a1")]),
+            false,
+            UNSUPPORTED,
+        );
+        expect(rows.map((r) => r.kind)).toEqual(["work", "assistant"]);
+    });
+
+    test("keeps html-render row ids stable across a rebuild with a new streaming chunk", () => {
+        const before = buildFeedRows(
+            sdkState([
+                htmlTool("tc1", "completed", renderA),
+                assistant("a1", { text: "Hel", streaming: true }),
+            ]),
+            true,
+            SUPPORTED,
+        );
+        const after = buildFeedRows(
+            sdkState([
+                htmlTool("tc1", "completed", renderA),
+                assistant("a1", { text: "Hello world", streaming: true }),
+            ]),
+            true,
+            SUPPORTED,
+        );
+        expect(after.map((r) => r.id)).toEqual(before.map((r) => r.id));
+    });
+
+    test("sameHtmlRenderRow compares identity and render fields including measured heights", () => {
+        const first = buildFeedRows(
+            sdkState([htmlTool("tc1", "completed", renderB)]),
+            false,
+            SUPPORTED,
+        )[1];
+        const copy = buildFeedRows(
+            sdkState([
+                htmlTool("tc1", "completed", {
+                    ...renderB,
+                    heights: [
+                        [320, 500],
+                        [728, 360],
+                    ],
+                }),
+            ]),
+            false,
+            SUPPORTED,
+        )[1];
+        const changedHeight = buildFeedRows(
+            sdkState([
+                htmlTool("tc1", "completed", {
+                    ...renderB,
+                    heights: [
+                        [320, 520],
+                        [728, 360],
+                    ],
+                }),
+            ]),
+            false,
+            SUPPORTED,
+        )[1];
+        if (
+            first?.kind !== "html-render" ||
+            copy?.kind !== "html-render" ||
+            changedHeight?.kind !== "html-render"
+        ) {
+            throw new Error("expected html-render rows");
+        }
+        expect(sameHtmlRenderRow(first, copy)).toBe(true);
+        expect(sameHtmlRenderRow(first, changedHeight)).toBe(false);
     });
 });
