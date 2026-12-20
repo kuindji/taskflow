@@ -1730,3 +1730,63 @@ test("MCP HTTP capability covers both wire generations, snake case and absent ca
     ).toBe(true);
     expect(parseInitializeResult({ protocolVersion: 2, capabilities: {} }).mcpHttp).toBe(false);
 });
+
+describe("Antigravity proxied MCP", () => {
+    const args = { html: "<!doctype html><h1>ok</h1>", title: "check", height: 120 };
+    const wrapper = {
+        toolCallId: "mcp-1",
+        name: "call_mcp_tool",
+        title: "MCP Tool html_render",
+        kind: "execute",
+        rawInput: { ServerName: "taskflow", ToolName: "html_render", Arguments: args },
+    };
+    const options = [
+        { optionId: "agy_allow_once_42", kind: "allow_once" },
+        { optionId: "deny", kind: "reject_once" },
+    ];
+    test("normalizes verified wrappers for transcript and permission with exact opaque choices", () => {
+        const update = normalizeSessionUpdate(
+            { sessionId: "s", update: { ...wrapper, sessionUpdate: "tool_call" } },
+            { agentType: "antigravity" },
+        );
+        expect(update).toMatchObject({
+            update: {
+                toolCall: {
+                    name: "taskflow/html_render",
+                    kind: "other",
+                    rawInput: args,
+                    mcpTool: { server: "taskflow", tool: "html_render" },
+                },
+            },
+        });
+        const request = normalizePermissionRequest(
+            { sessionId: "s", toolCall: wrapper, options },
+            "r",
+            undefined,
+            { agentType: "antigravity" },
+        );
+        expect(request).toMatchObject({
+            requestKind: "tool",
+            toolKind: "other",
+            toolName: "taskflow/html_render",
+            hasExplicitCommand: false,
+        });
+        expect(request.optionIds.get("allow_once")).toBe("agy_allow_once_42");
+    });
+    test("does not trust command titles, foreign direct tools or mismatched wrapper titles", () => {
+        for (const toolCall of [
+            { ...wrapper, rawInput: { ...wrapper.rawInput, CommandLine: "echo hi" } },
+            { ...wrapper, name: "other" },
+            { ...wrapper, title: "MCP Tool other" },
+        ]) {
+            expect(
+                normalizePermissionRequest({ toolCall, options }, "r", undefined, {
+                    agentType: "antigravity",
+                }).requestKind,
+            ).toBe("command");
+        }
+        expect(normalizePermissionRequest({ toolCall: wrapper, options }, "r").requestKind).toBe(
+            "command",
+        );
+    });
+});

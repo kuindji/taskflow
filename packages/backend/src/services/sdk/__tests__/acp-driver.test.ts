@@ -14573,7 +14573,8 @@ describe("AcpDriver tool-output images", () => {
         await store.init();
         let peer!: FakeAcpRpcPeer;
         const events: SdkStreamEvent[] = [];
-        const driver = new AcpDriver("opencode", {
+        const agentType = overrides.agentType === "antigravity" ? "antigravity" : "opencode";
+        const driver = new AcpDriver(agentType, {
             resolveExecutable: () => "/usr/local/bin/opencode",
             buildPath: () => "/usr/local/bin",
             writeInstructionFile: async () => "/tmp/taskflow/index.js",
@@ -14581,10 +14582,10 @@ describe("AcpDriver tool-output images", () => {
                 peer = new FakeAcpRpcPeer(options, {
                     onRequest: (method) => {
                         if (method === "initialize") {
-                            return acpFixtures.agents.opencode.initializeResult;
+                            return acpFixtures.agents[agentType].initializeResult;
                         }
                         if (method === "session/new") {
-                            return acpFixtures.agents.opencode.newSessionResult;
+                            return acpFixtures.agents[agentType].newSessionResult;
                         }
                         if (method === "session/prompt") return new Promise(() => {});
                         return {};
@@ -14606,7 +14607,7 @@ describe("AcpDriver tool-output images", () => {
             },
         );
         await handle.sendPrompt("Take screenshots");
-        const sid = acpFixtures.agents.opencode.newSessionResult.sessionId;
+        const sid = acpFixtures.agents[agentType].newSessionResult.sessionId;
         return {
             store,
             events,
@@ -14629,6 +14630,166 @@ describe("AcpDriver tool-output images", () => {
 
     const lastUpsert = (events: SdkStreamEvent[], toolCallId: string) =>
         toolUpserts(events, toolCallId).at(-1);
+
+    test("Antigravity wrappers auto-approve HTML calls and retain unwrapped render inputs", async () => {
+        const cases = renderCases();
+        const { events, emit, close, peer, handle } = await startWithMedia({
+            agentType: "antigravity",
+            htmlRenders: cases.htmlRenders,
+        });
+        const sid = acpFixtures.agents.antigravity.newSessionResult.sessionId;
+        const wrapper = (id: string, tool: string, input: unknown) => ({
+            toolCallId: id,
+            name: "call_mcp_tool",
+            title: `MCP Tool ${tool}`,
+            kind: "execute",
+            rawInput: { ServerName: "taskflow", ToolName: tool, Arguments: input },
+        });
+        try {
+            for (const permissionMode of ["manual", "workspace", "bypassPermissions"]) {
+                await handle.setConfig?.({ permissionMode });
+                for (const tool of ["html_render", "html_preview"]) {
+                    const reply = await Promise.race([
+                        peer.sendServerRequest({
+                            id: `${tool}-${permissionMode}`,
+                            method: "session/request_permission",
+                            params: {
+                                sessionId: sid,
+                                toolCall: wrapper("approval", tool, cases.inputs[0]),
+                                options: [
+                                    { optionId: "agy_allow_once_42", kind: "allow_once" },
+                                    { optionId: "deny", kind: "reject_once" },
+                                ],
+                            },
+                        }),
+                        Bun.sleep(100).then(() => "pending"),
+                    ]);
+                    expect(reply).toEqual({
+                        result: { outcome: { outcome: "selected", optionId: "agy_allow_once_42" } },
+                    });
+                }
+            }
+            expect(events.some((e) => e.type === "request.opened")).toBe(false);
+            emit({
+                sessionUpdate: "tool_call",
+                ...wrapper("render", "html_render", cases.inputs[0]),
+                status: "in_progress",
+            });
+            emit({
+                sessionUpdate: "tool_call_update",
+                toolCallId: "render",
+                name: "call_mcp_tool",
+                kind: "execute",
+                rawInput: {},
+                status: "completed",
+                content: [{ type: "content", content: { type: "text", text: "Shown" } }],
+            });
+            await waitFor(() => lastUpsert(events, "render")?.status === "completed");
+            expect(lastUpsert(events, "render")).toMatchObject({
+                toolName: "taskflow/html_render",
+                inputJson: JSON.stringify(cases.inputs[0]),
+                htmlRender: cases.renders[0],
+            });
+            emit({
+                sessionUpdate: "tool_call_content_chunk",
+                toolCallId: "render",
+                content: { type: "content", content: { type: "text", text: " more" } },
+            });
+            emit({ sessionUpdate: "tool_call_update", toolCallId: "render", status: "completed" });
+            await Bun.sleep(10);
+            expect(lastUpsert(events, "render")?.htmlRender).toEqual(cases.renders[0]);
+        } finally {
+            await close();
+        }
+    });
+
+    test("Antigravity unrelated MCP calls and shell titles retain manual permission prompts", async () => {
+        const { events, peer, close } = await startWithMedia({ agentType: "antigravity" });
+        const sid = acpFixtures.agents.antigravity.newSessionResult.sessionId;
+        try {
+            const calls = [
+                {
+                    name: "call_mcp_tool",
+                    title: "MCP Tool html_render",
+                    kind: "execute",
+                    rawInput: { ServerName: "other", ToolName: "html_render", Arguments: {} },
+                },
+                {
+                    name: "call_mcp_tool",
+                    title: "MCP Tool other_tool",
+                    kind: "execute",
+                    rawInput: { ServerName: "taskflow", ToolName: "other_tool", Arguments: {} },
+                },
+                {
+                    name: "run_command",
+                    title: "html_render",
+                    kind: "execute",
+                    rawInput: { CommandLine: "echo hi" },
+                },
+            ];
+            for (const [index, call] of calls.entries()) {
+                void peer.sendServerRequest({
+                    id: `unrelated-${index}`,
+                    method: "session/request_permission",
+                    params: {
+                        sessionId: sid,
+                        toolCall: { toolCallId: `unrelated-${index}`, ...call },
+                        options: [
+                            { optionId: "allow", kind: "allow_once" },
+                            { optionId: "deny", kind: "reject_once" },
+                        ],
+                    },
+                });
+                await waitFor(
+                    () => events.filter((e) => e.type === "request.opened").length === index + 1,
+                );
+                const event = events.filter((e) => e.type === "request.opened").at(-1);
+                expect(event).toMatchObject({
+                    request: {
+                        requestKind: index < 2 ? "tool" : "command",
+                        options: ["allow_once", "deny"],
+                    },
+                });
+            }
+        } finally {
+            await close();
+        }
+    });
+
+    test("Antigravity completed MCP errors never consume a matching successful render", async () => {
+        const cases = renderCases();
+        const { events, emit, close } = await startWithMedia({
+            agentType: "antigravity",
+            htmlRenders: cases.htmlRenders,
+        });
+        try {
+            emit({
+                sessionUpdate: "tool_call",
+                toolCallId: "mcp-error",
+                name: "call_mcp_tool",
+                title: "MCP Tool html_render",
+                kind: "execute",
+                rawInput: {
+                    ServerName: "taskflow",
+                    ToolName: "html_render",
+                    Arguments: cases.inputs[0],
+                },
+                status: "completed",
+                rawOutput: {
+                    result: { isError: true, content: [{ type: "text", text: "Failed" }] },
+                },
+            });
+            await waitFor(() => lastUpsert(events, "mcp-error") !== undefined);
+            expect(lastUpsert(events, "mcp-error")).toMatchObject({
+                toolName: "taskflow/html_render",
+                output: "Failed",
+            });
+            expect(lastUpsert(events, "mcp-error")?.htmlRender).toBeUndefined();
+            expect(cases.htmlRenders.take({ input: cases.inputs[0] })).toEqual(cases.renders[0]);
+        } finally {
+            await close();
+        }
+    });
 
     test("render recovery survives reverse and repeated completion updates", async () => {
         const cases = renderCases();

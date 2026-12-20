@@ -168,3 +168,8 @@ Use the dev backend sandbox recipe in `handoff.md` (real `HOME` so agent CLIs st
 ## Done when
 
 Unit tests pass, typecheck and lint (config copy) pass, the live check passed for every installed in-scope agent (or the gate stopped the chain), and `handoff.md` has the "Live agent check" table.
+
+
+## Antigravity amendment (Neon consultation, 2026-12-20)
+
+The owner delegated the missing adapter decision to Neon. Apply the concrete contract in `reviews/s3-antigravity-neon.md`, sections 2–5: one Antigravity-gated decoder in `acp-protocol.ts` shared by transcript/permission normalization; verify wrapper identity and reject explicit shell commands; unwrap server/tool/Arguments, mark verified MCP calls `other`, preserve identity/arguments on sparse updates, recover structured results and MCP error flags, and auto-approve only decoded `taskflow` HTML tools using advertised option IDs. Retain existing unrelated-tool policy and reference retention. Add protocol negative cases and real-driver permission/render regressions first. Then run the targeted live Antigravity check, required checks and Sol 6.2 review. Kimi/OpenCode remain deferred. The consultation supplies the adapter decision; no further owner choice is needed for this amendment.

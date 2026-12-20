@@ -1,3 +1,4 @@
+import { isMcpRawOutputError, type AcpProtocolAgentType } from "./acp-protocol";
 // Ported from t3code (MIT): packages/provider-acp/src/server/adapter.ts at 6e8a3394 (MCP wiring and render attachment).
 import { isHtmlRenderToolName, isHtmlPreviewToolName } from "@taskflow/shared";
 import { resolveToolHtmlRender } from "../html-render/tool-render";
@@ -93,7 +94,7 @@ import {
 
 import { isPathInsideWorkspace, mergeAcpChangedPaths } from "./workspace-guard";
 
-export type AcpAgentType = "opencode" | "kimi" | "antigravity";
+export type AcpAgentType = AcpProtocolAgentType;
 
 const DEFAULT_INIT_TIMEOUT_MS = 20_000;
 const DEFAULT_INTERRUPT_TIMEOUT_MS = 10_000;
@@ -1485,19 +1486,29 @@ function mergeAcpToolCall(
     for (const loc of next.locations) {
         if (!locations.includes(loc)) locations.push(loc);
     }
-    const mergedKind = next.kind ?? previous.kind;
-    const mergedRawInput = next.rawInput !== undefined ? next.rawInput : previous.rawInput;
+    const preserveTrackedMcp =
+        previous.mcpTool &&
+        !next.mcpTool &&
+        !next.explicitCommand &&
+        (!next.name || next.name === "call_mcp_tool");
+    const mcpTool = next.mcpTool ?? (preserveTrackedMcp ? previous.mcpTool : undefined);
+    const mergedKind = preserveTrackedMcp ? previous.kind : (next.kind ?? previous.kind);
+    const mergedName = preserveTrackedMcp ? previous.name : (next.name ?? previous.name);
+    const emptyInput = isRecord(next.rawInput) && Object.keys(next.rawInput).length === 0;
+    const mergedRawInput =
+        next.rawInput !== undefined && !(mcpTool && emptyInput) ? next.rawInput : previous.rawInput;
     const mergedExplicitCommand = next.explicitCommand ?? previous.explicitCommand;
     const mergedCwd = next.cwd ?? previous.cwd;
     const rawDiffs = next.diffs.length > 0 ? next.diffs : previous.diffs;
     return {
         toolCallId: next.toolCallId,
-        name: next.name ?? previous.name,
+        name: mergedName,
+        ...(mcpTool ? { mcpTool } : {}),
         title: next.title ?? previous.title,
         kind: mergedKind,
         status: next.status ?? previous.status,
         ...(mergedExplicitCommand !== undefined ? { explicitCommand: mergedExplicitCommand } : {}),
-        command: mergedExplicitCommand ?? next.command ?? previous.command,
+        command: mcpTool ? undefined : (mergedExplicitCommand ?? next.command ?? previous.command),
         ...(mergedCwd !== undefined ? { cwd: mergedCwd } : {}),
         outputText: next.outputText ?? previous.outputText,
         // Raw `images` are consumed by `recordToolImages`; only the accumulated state carries forward.
@@ -2563,7 +2574,10 @@ export class AcpDriver implements SdkSessionDriver {
         };
 
         const handleSessionUpdateNotification = (params: unknown): void => {
-            const normalized = normalizeSessionUpdate(params, { workspaceRoot: ctx.cwd });
+            const normalized = normalizeSessionUpdate(params, {
+                workspaceRoot: ctx.cwd,
+                agentType: this.agentType,
+            });
             if (!normalized) return;
             if (acpSessionId && normalized.sessionId !== acpSessionId) return;
 
@@ -2959,7 +2973,10 @@ export class AcpDriver implements SdkSessionDriver {
                         const htmlRender = resolveToolHtmlRender(ctx.htmlRenders.take, {
                             toolName: item.toolName,
                             status: item.status,
-                            isError: item.status === "failed",
+                            isError:
+                                item.status === "failed" ||
+                                (merged.mcpTool !== undefined &&
+                                    isMcpRawOutputError(merged.rawOutput)),
                             input: merged.rawInput,
                             output: item.output,
                             previous: previous?.kind === "tool_call" ? previous : undefined,
@@ -3709,18 +3726,19 @@ export class AcpDriver implements SdkSessionDriver {
                 return;
             }
 
-            const names = [
-                rawToolCall?.name,
-                rawToolCall?.title,
-                trackedTool?.name,
-                trackedTool?.title,
-            ];
+            const candidateName = normalized.toolName ?? rawToolCall?.title ?? trackedTool?.title;
+            const autoHtml =
+                this.agentType === "antigravity"
+                    ? normalized.mcpTool?.server === "taskflow" &&
+                      (normalized.mcpTool.tool === "html_render" ||
+                          normalized.mcpTool.tool === "html_preview")
+                    : typeof candidateName === "string" &&
+                      (isHtmlRenderToolName(candidateName) || isHtmlPreviewToolName(candidateName));
             if (
-                names.some(
-                    (name) =>
-                        typeof name === "string" &&
-                        (isHtmlRenderToolName(name) || isHtmlPreviewToolName(name)),
-                )
+                normalized.requestKind === "tool" &&
+                !normalized.hasExplicitCommand &&
+                !normalized.userInput &&
+                autoHtml
             ) {
                 const optionId = selectAutoApproveOptionId(normalized.optionIds);
                 if (optionId !== undefined) {

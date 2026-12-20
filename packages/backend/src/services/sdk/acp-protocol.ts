@@ -624,7 +624,43 @@ export function markExplicitDiffOperation(diff: AcpNormalizedToolDiff): void {
 /** A raster image block of tool output, as `extractToolOutputImageBlocks` reads it. */
 type AcpToolImageBlock = ReturnType<typeof extractToolOutputImageBlocks>[number];
 
+export type AcpProtocolAgentType = "opencode" | "kimi" | "antigravity";
+interface AcpMcpToolIdentity {
+    server: string;
+    tool: string;
+    arguments?: Record<string, unknown>;
+}
+function decodeAntigravityMcpToolCall(
+    raw: Record<string, unknown>,
+): AcpMcpToolIdentity | undefined {
+    const input =
+        isRecord(raw.rawInput) && Object.keys(raw.rawInput).length
+            ? raw.rawInput
+            : isRecord(raw.args)
+              ? raw.args
+              : undefined;
+    if (!input || extractExplicitCommandFromRawInput(input) !== undefined) return undefined;
+    const server = asNonEmptyString(input.ServerName),
+        tool = asNonEmptyString(input.ToolName);
+    if (!server || !tool) return undefined;
+    const name = asNonEmptyString(raw.name);
+    const titleMatch = asNonEmptyString(raw.title)?.match(/^MCP Tool ([A-Za-z0-9_.-]+)\??$/);
+    if (name ? name !== "call_mcp_tool" : titleMatch?.[1] !== tool) return undefined;
+    if (titleMatch && titleMatch[1] !== tool) return undefined;
+    return { server, tool, ...(isRecord(input.Arguments) ? { arguments: input.Arguments } : {}) };
+}
+export function isMcpRawOutputError(raw: unknown, depth = 0): boolean {
+    if (!isRecord(raw) || depth > 3) return false;
+    return (
+        raw.isError === true ||
+        raw.is_error === true ||
+        (isRecord(raw.error) && asNonEmptyString(raw.error.message) !== undefined) ||
+        isMcpRawOutputError(raw.result ?? raw.Result, depth + 1)
+    );
+}
+
 export interface AcpNormalizedToolCall {
+    mcpTool?: { server: string; tool: string };
     toolCallId: string;
     name?: string;
     title?: string;
@@ -1326,7 +1362,9 @@ function extractToolCallContentAndDiffs(
     };
 }
 
-function extractRawOutputText(rawOutput: unknown): string | undefined {
+function extractRawOutputText(rawOutput: unknown, depth = 0): string | undefined {
+    if (depth > 3) return undefined;
+    if (Array.isArray(rawOutput)) return extractContentBlocksText(rawOutput) || undefined;
     if (typeof rawOutput === "string" && rawOutput.length > 0) {
         return rawOutput;
     }
@@ -1337,7 +1375,12 @@ function extractRawOutputText(rawOutput: unknown): string | undefined {
             return val;
         }
     }
-    return undefined;
+    const content = Array.isArray(rawOutput.content)
+        ? extractContentBlocksText(rawOutput.content)
+        : undefined;
+    if (content) return content;
+    if (isRecord(rawOutput.structuredContent)) return JSON.stringify(rawOutput.structuredContent);
+    return extractRawOutputText(rawOutput.result ?? rawOutput.Result, depth + 1);
 }
 
 function normalizePatchPathKey(rawPath: string): string {
@@ -1490,23 +1533,28 @@ export function normalizeToolCallPayload(
     raw: Record<string, unknown>,
     fallbackToolCallId?: string,
     workspaceRoot?: string,
+    agentType?: AcpProtocolAgentType,
 ): AcpNormalizedToolCall | null {
     const toolCallId = asNonEmptyString(raw.toolCallId) ?? fallbackToolCallId;
     if (!toolCallId) return null;
 
-    const name = asNonEmptyString(raw.name);
+    const mcpTool = agentType === "antigravity" ? decodeAntigravityMcpToolCall(raw) : undefined;
+    const input = mcpTool ? mcpTool.arguments : raw.rawInput;
+    const name = mcpTool ? `${mcpTool.server}/${mcpTool.tool}` : asNonEmptyString(raw.name);
     const title = asNonEmptyString(raw.title);
-    const kind = asNonEmptyString(raw.kind);
+    const kind = mcpTool ? "other" : asNonEmptyString(raw.kind);
     const status = normalizeToolStatus(raw.status);
-    const explicitCommand = extractExplicitCommandFromRawInput(raw.rawInput);
-    const command = explicitCommand ?? extractCommandFromRawInput(undefined, title, kind);
-    const cwd = extractCwdFromRawInput(raw.rawInput);
+    const explicitCommand = mcpTool ? undefined : extractExplicitCommandFromRawInput(raw.rawInput);
+    const command = mcpTool
+        ? undefined
+        : (explicitCommand ?? extractCommandFromRawInput(undefined, title, kind));
+    const cwd = mcpTool ? undefined : extractCwdFromRawInput(raw.rawInput);
     const {
         outputText: contentOutput,
         diffs: rawDiffs,
         images,
     } = extractToolCallContentAndDiffs(raw.content, workspaceRoot);
-    const diffs = resolveDiffOperationsFromRawInput(rawDiffs, raw.rawInput, kind, workspaceRoot);
+    const diffs = resolveDiffOperationsFromRawInput(rawDiffs, input, kind, workspaceRoot);
     const outputText = contentOutput ?? extractRawOutputText(raw.rawOutput);
 
     const locations: string[] = [];
@@ -1527,7 +1575,7 @@ export function normalizeToolCallPayload(
         kind,
         locations: raw.locations,
         content: raw.content,
-        rawInput: raw.rawInput,
+        rawInput: input,
     });
 
     return {
@@ -1544,7 +1592,8 @@ export function normalizeToolCallPayload(
         ...(images.length > 0 ? { images } : {}),
         locations,
         changedPaths,
-        ...(raw.rawInput !== undefined ? { rawInput: raw.rawInput } : {}),
+        ...(input !== undefined ? { rawInput: input } : {}),
+        ...(mcpTool ? { mcpTool: { server: mcpTool.server, tool: mcpTool.tool } } : {}),
         ...(raw.rawOutput !== undefined ? { rawOutput: raw.rawOutput } : {}),
     };
 }
@@ -1689,7 +1738,7 @@ function extractErrorMessage(raw: unknown): string | undefined {
  */
 export function normalizeSessionUpdate(
     params: unknown,
-    opts?: { workspaceRoot?: string },
+    opts?: { workspaceRoot?: string; agentType?: AcpProtocolAgentType },
 ): AcpNormalizedSessionUpdate | null {
     if (!isRecord(params)) return null;
     const sessionId = asNonEmptyString(params.sessionId);
@@ -1757,7 +1806,12 @@ export function normalizeSessionUpdate(
             };
         }
         case "tool_call": {
-            const toolCall = normalizeToolCallPayload(rawUpdate, undefined, opts?.workspaceRoot);
+            const toolCall = normalizeToolCallPayload(
+                rawUpdate,
+                undefined,
+                opts?.workspaceRoot,
+                opts?.agentType,
+            );
             if (!toolCall) return null;
             return {
                 sessionId,
@@ -1772,7 +1826,12 @@ export function normalizeSessionUpdate(
             };
         }
         case "tool_call_update": {
-            const toolCall = normalizeToolCallPayload(rawUpdate, undefined, opts?.workspaceRoot);
+            const toolCall = normalizeToolCallPayload(
+                rawUpdate,
+                undefined,
+                opts?.workspaceRoot,
+                opts?.agentType,
+            );
             if (!toolCall) return null;
             return {
                 sessionId,
@@ -1996,6 +2055,8 @@ export interface AcpPermissionUserInput {
 }
 
 export interface AcpNormalizedPermissionRequest {
+    toolName?: string;
+    mcpTool?: { server: string; tool: string };
     sessionId: string;
     toolCallId: string;
     toolKind: string;
@@ -2045,7 +2106,7 @@ export function normalizePermissionRequest(
     fallbackRequestId: string,
     trackedToolCall?: AcpNormalizedToolCall,
     opts?: {
-        agentType?: "opencode" | "kimi" | "antigravity";
+        agentType?: AcpProtocolAgentType;
         preferTrackedCommand?: boolean;
         preferTrackedCwd?: boolean;
         workspaceRoot?: string;
@@ -2063,7 +2124,12 @@ export function normalizePermissionRequest(
     }
 
     const parsedToolCall = rawToolCall
-        ? normalizeToolCallPayload(rawToolCall, fallbackRequestId)
+        ? normalizeToolCallPayload(
+              rawToolCall,
+              fallbackRequestId,
+              opts?.workspaceRoot,
+              opts?.agentType,
+          )
         : null;
 
     const toolCallId =
@@ -2071,10 +2137,25 @@ export function normalizePermissionRequest(
         (subject?.type === "command" ? asNonEmptyString(subject.toolCallId) : undefined) ??
         fallbackRequestId;
 
-    const toolKind =
+    const inheritedTrackedMcp =
+        trackedToolCall?.mcpTool &&
+        !parsedToolCall?.mcpTool &&
+        subject?.type !== "command" &&
+        !parsedToolCall?.explicitCommand &&
+        (!parsedToolCall?.name || parsedToolCall.name === "call_mcp_tool");
+    const mcpTool =
         subject?.type === "command"
-            ? "execute"
-            : (parsedToolCall?.kind ?? trackedToolCall?.kind ?? "other");
+            ? undefined
+            : (parsedToolCall?.mcpTool ??
+              (inheritedTrackedMcp ? trackedToolCall?.mcpTool : undefined));
+    const toolName = mcpTool
+        ? `${mcpTool.server}/${mcpTool.tool}`
+        : (parsedToolCall?.name ?? trackedToolCall?.name);
+    const toolKind = mcpTool
+        ? "other"
+        : subject?.type === "command"
+          ? "execute"
+          : (parsedToolCall?.kind ?? trackedToolCall?.kind ?? "other");
 
     const subjectCmd =
         subject?.type === "command"
@@ -2087,14 +2168,16 @@ export function normalizePermissionRequest(
         parsedToolCall?.explicitCommand ??
         extractExplicitCommandFromRawInput(parsedToolCall?.rawInput);
     const requestExplicitCmd = subjectCmd ?? parsedExplicitCmd;
-    const hasExplicitCommand = requestExplicitCmd !== undefined || trackedExplicitCmd !== undefined;
-    const command =
-        (opts?.preferTrackedCommand
-            ? (trackedExplicitCmd ?? requestExplicitCmd)
-            : (requestExplicitCmd ?? trackedExplicitCmd)) ??
-        (opts?.preferTrackedCommand
-            ? (trackedToolCall?.command ?? parsedToolCall?.command)
-            : (parsedToolCall?.command ?? trackedToolCall?.command));
+    const hasExplicitCommand =
+        !mcpTool && (requestExplicitCmd !== undefined || trackedExplicitCmd !== undefined);
+    const command = mcpTool
+        ? undefined
+        : ((opts?.preferTrackedCommand
+              ? (trackedExplicitCmd ?? requestExplicitCmd)
+              : (requestExplicitCmd ?? trackedExplicitCmd)) ??
+          (opts?.preferTrackedCommand
+              ? (trackedToolCall?.command ?? parsedToolCall?.command)
+              : (parsedToolCall?.command ?? trackedToolCall?.command)));
 
     const subjectCwd = subject?.type === "command" ? extractCwdFromObject(subject) : undefined;
     const trackedCwd = trackedToolCall?.cwd ?? extractCwdFromRawInput(trackedToolCall?.rawInput);
@@ -2292,7 +2375,8 @@ export function normalizePermissionRequest(
     const baseDetail =
         asNonEmptyString(params.description) ??
         (command && command !== title ? command : undefined) ??
-        (parsedToolCall?.outputText?.trim() || undefined);
+        (parsedToolCall?.outputText?.trim() || undefined) ??
+        (mcpTool ? toolName : undefined);
 
     let detail: string | undefined;
     if (baseDetail && targetPathsDetail) {
@@ -2428,6 +2512,8 @@ export function normalizePermissionRequest(
 
     return {
         sessionId,
+        ...(mcpTool ? { mcpTool } : {}),
+        ...(toolName ? { toolName } : {}),
         toolCallId,
         toolKind,
         requestKind: isPlanReview ? "plan" : mapToolKindToApprovalKind(toolKind),
