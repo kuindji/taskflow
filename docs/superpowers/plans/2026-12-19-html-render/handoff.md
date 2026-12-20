@@ -6,7 +6,7 @@ Index: `../2026-12-19-html-render.md`. Spec: `docs/superpowers/specs/2026-12-19-
 
 ## Next step
 
-Implement **Section 2** (`s2-backend-render.md`) with **Sol 6.1** (`gpt-6.1-sol`, `reasoningEffort: "high"`), per `chain.md`, then review with Sol 6.2 and chain to Section 3. Section 1 is complete and **Clear** after round 4; no open findings or owner gates.
+Finish **Section 2 review** with Sol 6.2, triage/fix confirmed findings, then chain to Section 3 with Sol 6.1 (`gpt-6.1-sol`, `reasoningEffort: "high"`). Section 2 implementation is committed; round 1 review is running. Do not start Section 3 before the review clears.
 
 The owner approved parser defaults on 2026-12-20: Color.js scoped to HTML rendering; invalid/missing tokens fall back to the matching token from Taskflow's default theme (`DEFAULT_THEME_ID`, currently Catppuccin Mocha, resolved with `deriveTheme`); translucent background composites over its opaque background; other translucent tokens composite over the resolved page background. Existing shared parser behaviour is preserved.
 
@@ -23,7 +23,7 @@ The owner gave the go on 2026-12-20 and named Sol and Neon as implementers (tabl
 | – | Plan | written 2026-12-19 | 56103545, bc8ed101 |
 | – | Plan review | done 2026-12-19 (5 rounds, all folded); owner go 2026-12-20 | – |
 | 1 | Shared contracts and page assets | done; Sol 6.2 Clear, round 4 | `c826c1d2`, `9dc90a02`, `be4fefab`, `991af0c9`, `1c660ea4`, `0e64a508` |
-| 2 | Backend render store, publish, serving | – | – |
+| 2 | Backend render store, publish, serving | implemented; Sol 6.2 round 1 pending | `2ac4b659`, `47205255`, `631383e9` |
 | 3 | MCP endpoint, drivers, live check (gate) | – | – |
 | 4 | Headless Chrome, preview, measurement | – | – |
 | 5 | Desktop | – | – |
@@ -60,3 +60,14 @@ The owner gave the go on 2026-12-20 and named Sol and Neon as implementers (tabl
 - Sol 6.2 final verdict: **Clear**, round 4 at `0e64a508`. No material defects or follow-ups. Reviewer independently verified 232 tests across eight files plus repository typecheck, scoped lint/format, generator and whitespace checks. See `reviews/s1-review-4.md` and `reviews/s1-triage.md`.
 - All confirmed review findings were fixed test-first: mixed-height fixture (`9dc90a02`), invalid parsed colour outputs and quoted-attribute injection (`1c660ea4`), dangling and CSS `none` alpha (`0e64a508`). All 16 shared tests and required checks pass. Reviews used T3 delegates under current orchestration rules.
 - Owner parser gate resolved; no open findings. No push or merge. Chain proceeds to Section 2 on this worktree.
+
+### Section 2
+
+- Base: `6c5e759e852a56514d5a0ec85f7d1d682ec77e0a`. Implementation by Sol 6.1 with high reasoning, three task commits above.
+- Added the shared bounded local reader, canonical page validation, viewport-height rule, local image inlining, per-session ledger, driver-neutral completion resolver, and atomic publish into the existing budgeted `html` media area. Section 3 still owns service wiring in `index.ts`; Section 4 adds measurement.
+- Baseline themes: no backend default dark/light pair exists; used the first bundled dark/light records, **Ayu Dark (`ayu`) / Journal Light (`journal-light`)**, through `deriveTheme` and `htmlRenderThemeFromCssVariables`.
+- Exact render expiry: `(floor((now + (urlTtlMs ?? MEDIA_LIMITS.urlTtlMs)) / 1_800_000) + 1) * 1_800_000`. Default TTL is 60 minutes, yielding an actual lifetime **strictly greater than 60 and at most 90 minutes**. Same principal/session/resource/download claims in one bucket yield the same URL; no per-mint randomness.
+- HTML serving uses the shared CSP and charset, with a fullscreen Escape suffix streamed from the verified fd. Download behavior is preserved. Capability is advertised; valid references survive metadata checkpoints, replay, and bounded history pages. End-to-end cases cover kept/checkpoint/dropped transcript items after restart and revocation on session deletion.
+- Added HTML attribute entity-decoder dependencies `character-entities` 2.0.2 and `character-entities-legacy` 3.0.0 to retain ported matching behavior; attribution and MIT licenses recorded.
+- Implementer validation: 188 tests in 17 files pass (one file per process), repository typecheck, scoped lint with the worktree ignore removed, scoped formatting, whitespace checks. Parent independently reran 35 tests in 10 files; all pass.
+- Sol 6.2 review round 1 pending. No push or merge.
