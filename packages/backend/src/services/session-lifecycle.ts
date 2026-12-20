@@ -1643,6 +1643,7 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
                                             return;
                                         }
                                         deps.htmlRenderService?.ledger.forget(sessionId);
+                                        deps.htmlRenderService?.previewImages?.forget(sessionId);
                                         owners.delete(sessionId);
                                         publishedLiveGenerations.delete(sessionId);
                                     });
@@ -1660,6 +1661,7 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
                                         }
                                         const owner = ownerNow();
                                         deps.htmlRenderService?.ledger.forget(sessionId);
+                                        deps.htmlRenderService?.previewImages?.forget(sessionId);
                                         owners.delete(sessionId);
                                         publishedLiveGenerations.delete(sessionId);
                                         if (!opts.internal) {
@@ -2860,6 +2862,7 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
             const wasPublished = publishedLiveGenerations.has(sessionId);
             await sdkSessionManager.stopSession(sessionId);
             deps.htmlRenderService?.ledger.forget(sessionId);
+            deps.htmlRenderService?.previewImages?.forget(sessionId);
             publishedLiveGenerations.delete(sessionId);
             owners.delete(sessionId);
             startingOwners.delete(sessionId);
@@ -3241,6 +3244,7 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
             closedOwner = owner;
             wasPublished = publishedLiveGenerations.has(sessionId);
             deps.htmlRenderService?.ledger.forget(sessionId);
+            deps.htmlRenderService?.previewImages?.forget(sessionId);
             owners.delete(sessionId);
             startingOwners.delete(sessionId);
             publishedLiveGenerations.delete(sessionId);

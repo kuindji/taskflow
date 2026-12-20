@@ -17,6 +17,7 @@ import {
     type HtmlRenderFonts,
     type HtmlRenderTheme,
 } from "@taskflow/shared";
+import { createHtmlPreviewImages, type HtmlPreviewImages } from "../media/html-preview-images";
 import type { MediaStore } from "../media/media-store";
 import { createHtmlRenderLedger, type HtmlRenderLedger } from "./render-ledger";
 import { HtmlRenderError, htmlRenderFailure } from "./errors";
@@ -33,6 +34,7 @@ export interface HtmlRenderPreviewInput {
     appearance?: "dark" | "light";
 }
 export interface HtmlRenderPreviewResult {
+    previewId?: string;
     width: number;
     contentHeight: number;
     capturedHeight: number;
@@ -50,6 +52,7 @@ export interface HtmlRenderService {
     publish(sessionId: string, input: HtmlRenderPublishInput): Promise<SdkHtmlRender>;
     preview(sessionId: string, input: HtmlRenderPreviewInput): Promise<HtmlRenderPreviewResult>;
     readonly ledger: HtmlRenderLedger;
+    readonly previewImages?: HtmlPreviewImages;
 }
 function remove(path: string): void {
     try {
@@ -70,6 +73,7 @@ export function createHtmlRenderService(deps: {
     baselineTheme: (fonts?: HtmlRenderFonts) => { dark: HtmlRenderTheme; light: HtmlRenderTheme };
 }): HtmlRenderService {
     const ledger = createHtmlRenderLedger();
+    const previewImages = createHtmlPreviewImages(deps.store);
     async function prepare(input: HtmlRenderPreviewInput) {
         if (
             (input.html === undefined) === (input.path === undefined) ||
@@ -90,7 +94,8 @@ export function createHtmlRenderService(deps: {
     }
     return {
         ledger,
-        async preview(_sessionId, input) {
+        previewImages,
+        async preview(sessionId, input) {
             const controller = new AbortController();
             const timer = setTimeout(
                 () =>
@@ -124,7 +129,11 @@ export function createHtmlRenderService(deps: {
                         "too_large",
                         "Preview PNG exceeds the 10 MiB image limit. Use a smaller width or simplify the page.",
                     );
+                const previewId = previewImages.stage(sessionId, result.png);
+                if (!previewId)
+                    throw new HtmlRenderError("unavailable", "Media storage is unavailable");
                 return {
+                    previewId,
                     width,
                     contentHeight: result.contentHeight,
                     capturedHeight: result.capturedHeight,

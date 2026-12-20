@@ -364,7 +364,8 @@ async function main() {
             sessionQueue,
             isMobileSessionActive: (mobileSessionId) => mobileAuth.isSessionActive(mobileSessionId),
             htmlRenderService,
-            mediaSinkFor: (sessionId) => createToolImageSink(mediaStore, sessionId),
+            mediaSinkFor: (sessionId) =>
+                createToolImageSink(mediaStore, sessionId, htmlRenderService.previewImages),
         });
         mobileRefs.sessionLifecycle = sessionLifecycle;
         // The attachment store needs the manager (uploadTarget), so it is built after it.
@@ -968,6 +969,7 @@ async function main() {
             } catch (error) {
                 console.error("Failed to persist interrupted sessions during shutdown:", error);
             }
+            htmlRenderService.previewImages?.dispose();
             connectivityService.shutdown();
             schedulerService.shutdown();
             clearInterval(attachmentSweep);

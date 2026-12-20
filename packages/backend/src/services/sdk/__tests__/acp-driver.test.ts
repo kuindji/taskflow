@@ -1,3 +1,16 @@
+import { ok as assert } from "assert";
+import {
+    createHtmlRenderService,
+    type HtmlRenderService,
+} from "../../html-render/html-render-service";
+import { createBrowserSlots } from "../../html-render/browser-slots";
+import { htmlRenderBaselineTheme } from "../../html-render/baseline-theme";
+import { type HtmlPreviewImages } from "../../media/html-preview-images";
+import { createMediaAccess } from "../../media/media-access";
+import { createPayloadSigner } from "../../media/payload-signer";
+import { toolOutputImageLookup } from "../../media/tool-images";
+import { ApiRouter } from "../../../api/router";
+import { registerMediaRoutes } from "../../../api/routes/media-routes";
 import { mcpBridgeCommand } from "../../mcp/self-invocation";
 import { renderCases, checkRenderUpserts } from "./html-render-cases";
 import { afterEach, describe, expect, test } from "bun:test";
@@ -14561,6 +14574,8 @@ describe("AcpDriver tool-output images", () => {
 
     async function startWithMedia(overrides: Partial<SdkDriverStartContext> = {}): Promise<{
         store: MediaStore;
+        previews: HtmlPreviewImages;
+        previewService: HtmlRenderService;
         events: SdkStreamEvent[];
         emit: (update: Record<string, unknown>) => void;
         peer: FakeAcpRpcPeer;
@@ -14571,6 +14586,23 @@ describe("AcpDriver tool-output images", () => {
         tmpDirs.push(dir);
         const store = createMediaStore(dir, "test");
         await store.init();
+        const previewService = createHtmlRenderService({
+            store,
+            forbiddenRoots: [],
+            slots: createBrowserSlots(2),
+            baselineTheme: htmlRenderBaselineTheme,
+            browser: { installed: () => "fixture", executable: async () => "fixture" },
+            capture: async (_exe, html, options) => ({
+                png: Buffer.from(pngBase64(html.includes("<p>second</p>") ? 43 : 42), "base64"),
+                width: options.width,
+                height: 900,
+                contentHeight: 900,
+                capturedHeight: 900,
+                consoleMessages: [],
+            }),
+        });
+        const previews = previewService.previewImages;
+        assert(previews);
         let peer!: FakeAcpRpcPeer;
         const events: SdkStreamEvent[] = [];
         const agentType = overrides.agentType === "antigravity" ? "antigravity" : "opencode";
@@ -14597,7 +14629,7 @@ describe("AcpDriver tool-output images", () => {
         const handle = await driver.start(
             makeStartCtx({
                 sessionId: SESSION_ID,
-                media: createToolImageSink(store, SESSION_ID),
+                media: createToolImageSink(store, SESSION_ID, previews),
                 ...overrides,
             }),
             {
@@ -14610,11 +14642,16 @@ describe("AcpDriver tool-output images", () => {
         const sid = acpFixtures.agents[agentType].newSessionResult.sessionId;
         return {
             store,
+            previews,
+            previewService,
             events,
             peer,
             handle,
             emit: (update) => peer.emitNotification("session/update", { sessionId: sid, update }),
-            close: () => handle.close(),
+            close: async () => {
+                previews.dispose();
+                await handle.close();
+            },
         };
     }
 
@@ -14631,6 +14668,156 @@ describe("AcpDriver tool-output images", () => {
     const lastUpsert = (events: SdkStreamEvent[], toolCallId: string) =>
         toolUpserts(events, toolCallId).at(-1);
 
+    test("Antigravity offloaded preview metadata adopts exact server PNG and serves signed GET; sparse/repeated/inline delivery dedups", async () => {
+        const { store, previewService, events, emit, close } = await startWithMedia({
+            agentType: "antigravity",
+        });
+        const bytes = Buffer.from(pngBase64(42), "base64");
+        const preview = await previewService.preview(SESSION_ID, { html: "<p>first</p>" });
+        const secondPreview = await previewService.preview(SESSION_ID, { html: "<p>second</p>" });
+        const previewId = preview.previewId;
+        assert(previewId);
+        const otherId = secondPreview.previewId;
+        assert(otherId);
+        expect(previewId).toMatch(/^[a-f0-9-]{36}$/);
+        const wrapper = (id: string) => ({
+            toolCallId: id,
+            name: "call_mcp_tool",
+            kind: "execute",
+            rawInput: {
+                ServerName: "taskflow",
+                ToolName: "html_preview",
+                Arguments: { html: "<p>hello</p>" },
+            },
+        });
+        const markerDir = await mkdtemp(join(tmpdir(), "preview-offload-secret-"));
+        tmpDirs.push(markerDir);
+        const secret = join(markerDir, "secret.png");
+        const marker = join(markerDir, "symlink.png");
+        await writeFile(secret, Buffer.from(pngBase64(99), "base64"));
+        await symlink(secret, marker);
+        const text = (id: string) =>
+            JSON.stringify({ width: 480, contentHeight: 900, previewId: id }) +
+            `\nImage output saved to: ${marker}`;
+        try {
+            emit({ sessionUpdate: "tool_call", ...wrapper("a"), status: "in_progress" });
+            emit({ sessionUpdate: "tool_call", ...wrapper("b"), status: "in_progress" });
+            emit({
+                sessionUpdate: "tool_call_update",
+                toolCallId: "b",
+                status: "completed",
+                content: [{ type: "content", content: { type: "text", text: text(otherId) } }],
+            });
+            emit({ sessionUpdate: "tool_call_update", toolCallId: "a", status: "completed" });
+            emit({
+                sessionUpdate: "tool_call_content_chunk",
+                toolCallId: "a",
+                content: [{ type: "content", content: { type: "text", text: text(previewId) } }],
+            });
+            await waitFor(() => !!lastUpsert(events, "a")?.outputImages?.length);
+            emit({ sessionUpdate: "tool_call_update", toolCallId: "a", status: "completed" });
+            emit({
+                sessionUpdate: "tool_call_content_chunk",
+                toolCallId: "a",
+                content: [imageContent(bytes.toString("base64"))],
+            });
+            await Bun.sleep(10);
+            const item = lastUpsert(events, "a");
+            assert(item);
+            expect(item.outputImages).toEqual([
+                { index: 0, mimeType: "image/png", sizeBytes: bytes.length },
+            ]);
+            const other = lastUpsert(events, "b");
+            assert(other);
+            expect(other.outputImages).toHaveLength(1);
+            const otherFile = await toolOutputImageLookup(store)(SESSION_ID, other.id, 0);
+            assert(otherFile);
+            expect(readFileSync(store.path(SESSION_ID, "tool", otherFile.name))).toEqual(
+                Buffer.from(pngBase64(43), "base64"),
+            );
+            const access = createMediaAccess({
+                store,
+                signer: createPayloadSigner("preview-test"),
+                now: Date.now,
+                forbiddenRoots: [],
+                sessionContext: async () => ({ cwd: null }),
+                mobileEligible: async () => true,
+                mobilePairingActive: () => true,
+                attachment: async () => null,
+                toolOutputImage: toolOutputImageLookup(store),
+            });
+            const api = new ApiRouter();
+            registerMediaRoutes({ apiRouter: api, mediaAccess: access });
+            const url = await access.mint({ kind: "local" }, SESSION_ID, {
+                kind: "tool-output",
+                itemId: item.id,
+                index: 0,
+            });
+            const response = await api.handle(new Request(`http://localhost${url.url}`));
+            expect(response?.status).toBe(200);
+            assert(response);
+            expect(Buffer.from(await response.arrayBuffer())).toEqual(bytes);
+        } finally {
+            await close();
+        }
+    });
+    test("offload claims require decoded taskflow/html_preview terminal success and valid same-session ID", async () => {
+        const { previews, events, emit, close } = await startWithMedia({
+            agentType: "antigravity",
+        });
+        try {
+            for (const [index, scenario] of [
+                { server: "other" },
+                { tool: "html_render" },
+                { status: "in_progress" },
+                { status: "failed" },
+                { error: true },
+                { id: "../../secret.png" },
+                { id: crypto.randomUUID() },
+                { cross: true },
+                { spoof: true },
+                { malformed: true },
+            ].entries()) {
+                const id = `no-${index}`;
+                const previewId = previews.stage(
+                    scenario.cross ? "other" : SESSION_ID,
+                    Buffer.from(pngBase64(index), "base64"),
+                );
+                assert(previewId);
+                emit({
+                    sessionUpdate: "tool_call",
+                    toolCallId: id,
+                    name: scenario.spoof ? "taskflow/html_preview" : "call_mcp_tool",
+                    kind: "execute",
+                    rawInput: scenario.spoof
+                        ? {}
+                        : {
+                              ServerName: scenario.server ?? "taskflow",
+                              ToolName: scenario.tool ?? "html_preview",
+                              Arguments: {},
+                          },
+                    status: scenario.status ?? "completed",
+                    rawOutput: scenario.error ? { isError: true } : undefined,
+                    content: [
+                        {
+                            type: "content",
+                            content: {
+                                type: "text",
+                                text: scenario.malformed
+                                    ? '{"previewId":'
+                                    : JSON.stringify({ previewId: scenario.id ?? previewId }),
+                            },
+                        },
+                    ],
+                });
+            }
+            await Bun.sleep(20);
+            for (let index = 0; index < 10; index++)
+                expect(lastUpsert(events, `no-${index}`)?.outputImages).toBeUndefined();
+        } finally {
+            await close();
+        }
+    });
     test("Antigravity wrappers auto-approve HTML calls and retain unwrapped render inputs", async () => {
         const cases = renderCases();
         const { events, emit, close, peer, handle } = await startWithMedia({

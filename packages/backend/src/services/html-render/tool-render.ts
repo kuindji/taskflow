@@ -6,35 +6,12 @@ import {
     type SdkItemStatus,
 } from "@taskflow/shared";
 import type { HtmlRenderTakeQuery } from "./render-ledger";
+import { readToolMetadata } from "./tool-metadata";
 function reportedRender(output: string | undefined): SdkHtmlRender | null {
-    if (!output) return null;
-    const start = output.indexOf("{");
-    if (start < 0) return null;
-    // Parse the first balanced JSON object, allowing surrounding provider text.
-    let depth = 0,
-        quoted = false,
-        escaped = false;
-    for (let i = start; i < output.length; i++) {
-        const ch = output[i];
-        if (quoted) {
-            if (escaped) escaped = false;
-            else if (ch === "\\") escaped = true;
-            else if (ch === '"') quoted = false;
-        } else if (ch === '"') quoted = true;
-        else if (ch === "{") depth++;
-        else if (ch === "}" && --depth === 0) {
-            try {
-                const value: unknown = JSON.parse(output.slice(start, i + 1));
-                return typeof value === "object" && value !== null && "htmlRender" in value
-                    ? readHtmlRenderReference(value.htmlRender)
-                    : null;
-            } catch {
-                return null;
-            }
-        }
-    }
-    return null;
+    const metadata = readToolMetadata(output);
+    return metadata ? readHtmlRenderReference(metadata.htmlRender) : null;
 }
+
 export function resolveToolHtmlRender(
     take: (query: HtmlRenderTakeQuery) => SdkHtmlRender | null,
     call: {

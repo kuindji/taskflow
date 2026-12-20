@@ -1,9 +1,10 @@
 // Block shapes and limits ported from t3code (MIT): packages/shared/src/toolOutput.ts at 9fee7d719e
 // (`readToolOutputImage`, `toolOutputImageBlocks`).
 import { createHash } from "crypto";
-import { lstatSync, mkdirSync, renameSync, unlinkSync, writeFileSync } from "fs";
+import { lstatSync } from "fs";
 import { lstat } from "fs/promises";
-import { dirname } from "path";
+import { writeStoredBytes } from "./stored-bytes";
+import type { HtmlPreviewImages } from "./html-preview-images";
 import {
     fileMediaMimeType,
     isSendableImageMime,
@@ -84,16 +85,12 @@ function storedNames(itemId: string, index: number): string[] {
     return Object.values(IMAGE_EXTENSIONS).map((ext) => `${prefix}-${index}.${ext}`);
 }
 
-function removeQuietly(path: string): void {
-    try {
-        unlinkSync(path);
-    } catch {
-        // Already gone.
-    }
-}
-
 /** The session's tool-image writer. Synchronous: see `SdkMediaSink`. */
-export function createToolImageSink(store: MediaStore, sessionId: string): SdkMediaSink {
+export function createToolImageSink(
+    store: MediaStore,
+    sessionId: string,
+    previews?: HtmlPreviewImages,
+): SdkMediaSink {
     /** Bytes stored per item, for the per-item cap: seeded from disk on first sight, then kept here. */
     const itemBytes = new Map<string, number>();
 
@@ -123,6 +120,23 @@ export function createToolImageSink(store: MediaStore, sessionId: string): SdkMe
     };
 
     return {
+        claimHtmlPreviewImage(itemId, previewId) {
+            try {
+                if (!previews || storedEntry(itemId, 0)) return null;
+                const used = itemBytes.get(itemId) ?? storedItemBytes(itemId);
+                const claim = previews.claim(
+                    sessionId,
+                    previewId,
+                    `${itemPrefix(itemId)}-0.png`,
+                    MEDIA_LIMITS.maxToolImageBytesPerItem - used,
+                );
+                if (claim) itemBytes.set(itemId, used + claim.image.sizeBytes);
+                return claim;
+            } catch {
+                previews?.claim(sessionId, previewId, `${itemPrefix(itemId)}-0.png`, 0);
+                return null;
+            }
+        },
         saveToolImage(itemId, index, base64, claimedMime) {
             if (!isValidIndex(index)) return null;
             if (claimedMime !== undefined && !isSendableImageMime(claimedMime.toLowerCase())) {
@@ -148,35 +162,11 @@ export function createToolImageSink(store: MediaStore, sessionId: string): SdkMe
             if (mimeType === null) return null;
             if (usedByItem + bytes.length > MEDIA_LIMITS.maxToolImageBytesPerItem) return null;
 
-            const reservation = store.reserve(sessionId, bytes.length);
-            if (!reservation) return null;
-            const endWriter = reservation.openWriter();
-            if (!endWriter) {
-                reservation.release();
-                return null;
-            }
             const stem = `${itemPrefix(itemId)}-${index}`;
-            const partPath = store.path(sessionId, "tool", `${stem}.part`);
-            const finalPath = store.path(
-                sessionId,
-                "tool",
-                `${stem}.${IMAGE_EXTENSIONS[mimeType]}`,
-            );
-            try {
-                mkdirSync(dirname(finalPath), { recursive: true, mode: 0o700 });
-                writeFileSync(partPath, bytes, { mode: 0o600 });
-                renameSync(partPath, finalPath);
-                if (!reservation.commit()) {
-                    removeQuietly(finalPath);
-                    return null;
-                }
-            } catch {
-                removeQuietly(partPath);
-                reservation.release();
+            if (
+                !writeStoredBytes(store, sessionId, "tool", stem, IMAGE_EXTENSIONS[mimeType], bytes)
+            )
                 return null;
-            } finally {
-                endWriter();
-            }
             itemBytes.set(itemId, usedByItem + bytes.length);
             return { index, mimeType, sizeBytes: bytes.length };
         },

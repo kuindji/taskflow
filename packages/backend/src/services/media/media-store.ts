@@ -43,6 +43,8 @@ export interface MediaStore {
     init(): Promise<void>;
     /** Synchronous: null when the session is fenced or a budget would be exceeded. */
     reserve(sessionId: string, bytes: number): Reservation | null;
+    /** Fenced writer guard for moving bytes already committed to this session. */
+    openCommittedWriter(sessionId: string): { signal: AbortSignal; close(): void } | null;
     /** Gives back committed bytes whose files were deleted; clamped at zero. */
     releaseCommitted(sessionId: string, bytes: number): void;
     /** New reservations refused; unused ones cancelled; active writers aborted. No-op for an id that cannot name a store. */
@@ -196,7 +198,10 @@ export function createMediaStore(dataDir: string, instanceId: string): MediaStor
                     const areaDir = join(root, sessionId, area);
                     for (const name of await readdirOrEmpty(areaDir)) {
                         const file = join(areaDir, name);
-                        if (name.endsWith(".part")) {
+                        if (
+                            name.endsWith(".part") ||
+                            (area === "pending" && /^preview-[a-f0-9-]{36}\.png$/.test(name))
+                        ) {
                             await unlink(file).catch((error: unknown) => {
                                 if (!isMissing(error)) throw error;
                             });
@@ -261,6 +266,29 @@ export function createMediaStore(dataDir: string, instanceId: string): MediaStor
                 },
                 release() {
                     settle(ledger, state);
+                },
+            };
+        },
+        openCommittedWriter(sessionId) {
+            assertSessionId(sessionId);
+            if (fenced.has(sessionId)) return null;
+            const ledger = ledgerOf(sessionId);
+            const state: ReservationState = {
+                bytes: 0,
+                settled: false,
+                writers: 1,
+                controller: new AbortController(),
+            };
+            ledger.reservations.add(state);
+            ledger.writers += 1;
+            let closed = false;
+            return {
+                signal: state.controller.signal,
+                close() {
+                    if (closed) return;
+                    closed = true;
+                    settle(ledger, state);
+                    endWriter(ledger, state);
                 },
             };
         },

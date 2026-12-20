@@ -32,6 +32,10 @@ export type SdkResumedProposedPlan =
 
 /** Where a driver stores the images a tool returned. One per session. */
 export interface SdkMediaSink {
+    claimHtmlPreviewImage?(
+        itemId: string,
+        previewId: string,
+    ): { image: SdkOutputImage; digest: string } | null;
     /**
      * Decodes, sniffs and writes synchronously, so a tool completion is never published
      * after its turn settles. Null when over limits, over the session budget, or not a

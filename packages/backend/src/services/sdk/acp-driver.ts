@@ -1,3 +1,5 @@
+import { readToolMetadata } from "../html-render/tool-metadata";
+import { PREVIEW_ID } from "../media/html-preview-images";
 import { isMcpRawOutputError, type AcpProtocolAgentType } from "./acp-protocol";
 // Ported from t3code (MIT): packages/provider-acp/src/server/adapter.ts at 6e8a3394 (MCP wiring and render attachment).
 import { isHtmlRenderToolName, isHtmlPreviewToolName } from "@taskflow/shared";
@@ -787,6 +789,28 @@ export function recordToolImages(
         imageKeys: keys,
         ...(outputImages.length > 0 ? { outputImages } : {}),
     };
+}
+
+/** Correlates only server-owned PNGs, never provider offload file paths. */
+function claimHtmlPreviewImage(
+    call: AcpNormalizedToolCall,
+    itemId: string,
+    media: SdkMediaSink,
+    agentType: string,
+): AcpNormalizedToolCall {
+    if (
+        agentType !== "antigravity" ||
+        call.mcpTool?.server !== "taskflow" ||
+        call.mcpTool.tool !== "html_preview" ||
+        call.status !== "completed" ||
+        isMcpRawOutputError(call.rawOutput) ||
+        call.outputImages?.length
+    )
+        return call;
+    const id = readToolMetadata(call.outputText)?.previewId;
+    if (typeof id !== "string" || !PREVIEW_ID.test(id)) return call;
+    const claimed = media.claimHtmlPreviewImage?.(itemId, id);
+    return claimed ? { ...call, outputImages: [claimed.image], imageKeys: [claimed.digest] } : call;
 }
 
 function areSdkTurnItemsEqual(a: SdkTurnItem, b: SdkTurnItem): boolean {
@@ -2031,6 +2055,11 @@ export class AcpDriver implements SdkSessionDriver {
 
         /** `ctx.media` behind a synchronous teardown guard: nothing is written once close, force-stop, exit or launch cancellation has begun. */
         const media: SdkMediaSink = {
+            claimHtmlPreviewImage: (itemId, previewId) => {
+                if (closing || closed || forceStopping || exitNotified || ctx.signal?.aborted)
+                    return null;
+                return ctx.media.claimHtmlPreviewImage?.(itemId, previewId) ?? null;
+            },
             saveToolImage: (itemId, index, base64, claimedMime) => {
                 if (closing || closed || forceStopping || exitNotified || ctx.signal?.aborted) {
                     return null;
@@ -2949,11 +2978,17 @@ export class AcpDriver implements SdkSessionDriver {
                     }
                     const itemId =
                         existing?.itemId ?? `${turn.turnId}:tool:${update.toolCall.toolCallId}`;
-                    const merged = recordToolImages(
+                    const withInlineImages = recordToolImages(
                         mergeAcpToolCall(existing?.acpToolCall, update.toolCall, ctx.cwd),
                         update.toolCall.images,
                         itemId,
                         media,
+                    );
+                    const merged = claimHtmlPreviewImage(
+                        withInlineImages,
+                        itemId,
+                        media,
+                        ctx.agentType,
                     );
                     const createdAt = existing?.createdAt ?? new Date().toISOString();
                     const canonicalItems = buildCanonicalToolItems(
@@ -3454,13 +3489,20 @@ export class AcpDriver implements SdkSessionDriver {
                         existing.itemId,
                         media,
                     );
-                    const imagesChanged = withImages !== existing.acpToolCall;
-                    const mergedAcp: AcpNormalizedToolCall = {
+                    let imagesChanged = withImages !== existing.acpToolCall;
+                    const beforePreviewClaim: AcpNormalizedToolCall = {
                         ...withImages,
                         ...(appendedOutput !== undefined ? { outputText: appendedOutput } : {}),
                         diffs: mergedDiffs,
                         changedPaths: mergedPaths,
                     };
+                    const mergedAcp = claimHtmlPreviewImage(
+                        beforePreviewClaim,
+                        existing.itemId,
+                        media,
+                        ctx.agentType,
+                    );
+                    imagesChanged ||= mergedAcp !== beforePreviewClaim;
                     const prevItemsById = new Map<string, SdkTurnItem>();
                     for (const prev of existing.canonicalItems) {
                         prevItemsById.set(prev.id, prev);
