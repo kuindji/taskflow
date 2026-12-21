@@ -6,7 +6,7 @@ import {
 } from "@taskflow/session-ui/core";
 import { MSG, supportsSdkMode, type SdkAgentType } from "@taskflow/shared";
 import { useCallback, useEffect, useMemo, useState, type ReactElement } from "react";
-import { Alert, StyleSheet, View } from "react-native";
+import { StyleSheet, View } from "react-native";
 
 import { useConnection } from "../connection/useConnection";
 import { useSocketStatus } from "../connection/useSocketStatus";
@@ -23,6 +23,7 @@ import { RADIUS } from "../ui/tokens";
 import { TYPE } from "../ui/type";
 import { ChatFeed } from "./ChatFeed";
 import { CliSessionCard } from "./CliSessionCard";
+import { confirmAndCloseSession } from "./close-session";
 import { Composer } from "./Composer";
 import { KeyboardAvoider } from "./KeyboardAvoider";
 import { MediaProvider } from "./media/MediaProvider";
@@ -108,6 +109,7 @@ function SessionConversation(props: {
     topInsetReady: boolean;
     /** Subscribes again after the first subscription failed. */
     onRetry?: () => void;
+    onCloseSession?: (onConfirm?: () => void) => void;
     footer?: ReactElement;
 }): ReactElement {
     const theme = useTheme();
@@ -135,17 +137,14 @@ function SessionConversation(props: {
                             topInsetReady={props.topInsetReady}
                             registerScroll={registerScroll}
                         />
-                        <View
-                            style={[styles.bottomDock, { backgroundColor: theme.background }]}>
+                        <View style={[styles.bottomDock, { backgroundColor: theme.background }]}>
                             <BottomGradientSkirt />
                             {error ? (
                                 <Banner
                                     tone="error"
                                     text={error}
                                     onRetry={
-                                        sdk?.connectionState === "error"
-                                            ? props.onRetry
-                                            : undefined
+                                        sdk?.connectionState === "error" ? props.onRetry : undefined
                                     }
                                 />
                             ) : null}
@@ -168,6 +167,7 @@ function SessionConversation(props: {
                                     transport={transport}
                                     projectId={props.projectId}
                                     account={props.account}
+                                    onCloseSession={props.onCloseSession}
                                 />
                             )}
                         </View>
@@ -321,26 +321,19 @@ export function SessionScreen(props: {
         }
     };
 
-    const close = () => {
+    const close = (onConfirm?: () => void) => {
         if (!transport) return;
-        Alert.alert(
-            `Close ${ref?.label ?? "this session"}?`,
-            "The transcript is removed from this machine.",
-            [
-                { text: "Cancel", style: "cancel" },
-                {
-                    text: "Close session",
-                    style: "destructive",
-                    onPress: () => {
-                        setResumeError(null);
-                        transport
-                            .sendRequest(MSG.SESSION_CLOSE, { sessionId })
-                            .then(() => refreshTasks(transport))
-                            .catch((error: unknown) => setResumeError(errorMessage(error)));
-                    },
-                },
-            ],
-        );
+        setResumeError(null);
+        confirmAndCloseSession({
+            transport,
+            sessionId,
+            label: ref?.label ?? "",
+            interrupted: ref?.state === "interrupted",
+            refreshTasks,
+            onConfirm,
+            onClosed: props.onGone,
+            onError: view === "transcript" ? setResumeError : undefined,
+        });
     };
 
     if (!initialLoaded || !transport || !sessionKey || (view === "gone" && !seen && !graceOver)) {
@@ -402,7 +395,7 @@ export function SessionScreen(props: {
                                 resuming={resuming}
                                 error={resumeError}
                                 onResume={() => void resume()}
-                                onClose={close}
+                                onClose={() => close()}
                             />
                         }
                     />
@@ -423,6 +416,7 @@ export function SessionScreen(props: {
                     topInset={topInset}
                     topInsetReady={topInsetReady}
                     onRetry={retrySubscribe}
+                    onCloseSession={close}
                 />
             );
             break;

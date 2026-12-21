@@ -16,7 +16,7 @@ const SWIPE_DISMISS_DY = -24;
 
 /**
  * One alert at the top of the screen, under the safe area: a frosted pill with a pulsing warning
- * dot (a muted ring for an exit). It hides after 5 s or on a swipe up; a tap opens it.
+ * dot. It hides after 5 s or on a swipe up; a tap opens the session.
  */
 export function AlertBanner(props: {
     alert: MobileAlert;
@@ -65,7 +65,6 @@ export function AlertBanner(props: {
         [offset, onDismiss, alertId],
     );
 
-    const exited = props.alert.kind === "exited";
     return (
         <Animated.View
             pointerEvents="box-none"
@@ -83,10 +82,10 @@ export function AlertBanner(props: {
                     <Pressable
                         accessibilityRole="button"
                         accessibilityLabel={props.alert.text}
-                        accessibilityHint={exited ? "Opens the workspace" : "Opens the session"}
+                        accessibilityHint="Opens the session"
                         onPress={props.onPress}
                         style={({ pressed }) => [styles.card, pressed && styles.pressed]}>
-                        <StatusDot status={exited ? "idle" : "attention"} size={8} />
+                        <StatusDot status="attention" size={8} />
                         <AppText
                             weight="medium"
                             numberOfLines={2}

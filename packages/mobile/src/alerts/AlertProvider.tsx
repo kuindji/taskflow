@@ -19,12 +19,8 @@ function schedule(run: () => void, delayMs: number): () => void {
     return () => clearTimeout(timer);
 }
 
-function buzz(alert: MobileAlert): void {
-    const done =
-        alert.kind === "exited"
-            ? Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light)
-            : Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning);
-    done.catch(() => {});
+function buzz(): void {
+    Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning).catch(() => {});
 }
 
 interface BannerState {
@@ -34,8 +30,8 @@ interface BannerState {
 
 /**
  * Raises a banner with a haptic while the app is open, when a session on the machine needs the
- * owner (a request opens, a turn ends waiting) or exits. It owns the alert detector, which sees
- * every live event before the store applies it, and replaces it on a machine switch.
+ * owner (a request opens, a turn ends waiting). It owns the alert detector, which sees every live
+ * event before the store applies it, and replaces it on a machine switch.
  */
 export function AlertProvider(props: {
     navigationRef: NavigationContainerRefWithCurrent<RootStackParamList>;
@@ -56,7 +52,7 @@ export function AlertProvider(props: {
         const create = (): AlertDetector =>
             createAlertDetector({
                 emit: (alert) => {
-                    buzz(alert);
+                    buzz();
                     setBanner((prev) => ({ alert, more: prev ? prev.more + 1 : 0 }));
                 },
                 getState: useMobileStore.getState,
@@ -105,28 +101,19 @@ export function AlertProvider(props: {
         // New Task or New Session holds a submission it can't drop; it stays on top.
         if (workspaceTarget.isSheetBusy()) return;
         const sections = buildSidebar(useMobileStore.getState());
-        // The desktop may have moved the session since the alert (into a subtask, it's hidden);
-        // an exit keeps its workspace.
-        const currentWorkspaceId =
-            alert.target === "session"
-                ? workspaceOfSession(sections, alert.sessionId)
-                : alert.workspaceId;
+        // The desktop may have moved the session since the alert (into a subtask, it's hidden).
+        const currentWorkspaceId = workspaceOfSession(sections, alert.sessionId);
         if (currentWorkspaceId === null || findWorkspace(sections, currentWorkspaceId) === null) {
-            Alert.alert(
-                "Nothing to open",
-                alert.target === "session"
-                    ? "That session is no longer in the sidebar."
-                    : "That workspace is no longer in the sidebar.",
-            );
+            Alert.alert("Nothing to open", "That session is no longer in the sidebar.");
             return;
         }
         const target = {
             workspaceId: currentWorkspaceId,
-            sessionId: alert.target === "session" ? alert.sessionId : null,
+            sessionId: alert.sessionId,
             requestId: alert.requestId,
         };
         // An iPhone opens the session as a screen; everything else is the sidebar's selection.
-        if (alert.target === "session" && !regularRef.current) {
+        if (!regularRef.current) {
             workspaceTarget.post({ ...target, reveal: false });
             openSession(navigationRef, alert.sessionId, alert.requestId ?? undefined);
             return;

@@ -15,6 +15,7 @@ export function TabBar(props: {
     pills: readonly PillModel[];
     activeSessionId: string | null;
     onSelectTab: (sessionId: string) => void;
+    onCloseTab?: (pill: PillModel) => void;
     onNewSession: () => void;
 }): ReactElement {
     const theme = useTheme();
@@ -27,6 +28,8 @@ export function TabBar(props: {
                 contentContainerStyle={styles.scroll}>
                 {props.pills.map((pill) => {
                     const selected = pill.sessionId === props.activeSessionId;
+                    const canClose = pill.mode === "sdk" && props.onCloseTab !== undefined;
+                    const showCloseButton = selected && canClose;
                     const labelColor = selected ? theme.cardForeground : theme.mutedForeground;
                     return (
                         <Pressable
@@ -35,8 +38,10 @@ export function TabBar(props: {
                             accessibilityLabel={tabAccessibilityLabel(pill)}
                             accessibilityState={{ selected }}
                             onPress={() => props.onSelectTab(pill.sessionId)}
+                            onLongPress={canClose ? () => props.onCloseTab?.(pill) : undefined}
                             style={({ pressed }) => [
                                 styles.tab,
+                                showCloseButton && styles.tabWithClose,
                                 selected && { backgroundColor: theme.card },
                                 pressed && styles.pressed,
                             ]}>
@@ -78,6 +83,19 @@ export function TabBar(props: {
                                 </AppText>
                             </View>
                             <PendingCountBadge count={pill.pending} />
+                            {showCloseButton ? (
+                                <Pressable
+                                    accessibilityRole="button"
+                                    accessibilityLabel={`Close ${pill.label || pill.type}`}
+                                    hitSlop={6}
+                                    onPress={() => props.onCloseTab?.(pill)}
+                                    style={({ pressed }) => [
+                                        styles.closeTabBtn,
+                                        pressed && styles.pressed,
+                                    ]}>
+                                    <PenIcon name="close" color={theme.mutedForeground} size={13} />
+                                </Pressable>
+                            ) : null}
                         </Pressable>
                     );
                 })}
@@ -114,6 +132,16 @@ const styles = StyleSheet.create({
         paddingHorizontal: 12,
         borderRadius: RADIUS.pill,
         backgroundColor: "transparent",
+    },
+    tabWithClose: {
+        paddingRight: 6,
+    },
+    closeTabBtn: {
+        width: 24,
+        height: 24,
+        borderRadius: 12,
+        alignItems: "center",
+        justifyContent: "center",
     },
     tabType: { fontSize: 13.5, lineHeight: 18 },
     modeTag: {

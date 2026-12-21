@@ -30,6 +30,7 @@ export interface SessionOptionsSheetProps {
     error: string | null;
     onRetryModels: () => void;
     onSetConfig: (patch: MobileConfigPatch) => void;
+    onCloseSession?: () => void;
     onClose: () => void;
 }
 
@@ -47,6 +48,7 @@ export function SessionOptionsSheet(props: SessionOptionsSheetProps): ReactEleme
         error,
         onRetryModels,
         onSetConfig,
+        onCloseSession,
         onClose,
     } = props;
 
@@ -83,14 +85,7 @@ export function SessionOptionsSheet(props: SessionOptionsSheetProps): ReactEleme
                     ]}>
                     <SheetHeader
                         title="Session options"
-                        right={
-                            <Button
-                                size="sm"
-                                variant="subtle"
-                                label="Done"
-                                onPress={onClose}
-                            />
-                        }
+                        right={<Button size="sm" variant="subtle" label="Done" onPress={onClose} />}
                     />
 
                     <ScrollView
@@ -134,9 +129,7 @@ export function SessionOptionsSheet(props: SessionOptionsSheetProps): ReactEleme
                                     ) : null}
                                 </View>
                                 {modelOptions.length > 0 ? (
-                                    <View
-                                        accessibilityRole="radiogroup"
-                                        accessibilityLabel="Model">
+                                    <View accessibilityRole="radiogroup" accessibilityLabel="Model">
                                         <ListSection>
                                             {modelOptions.map((opt) => {
                                                 const active = config?.model === opt.value;
@@ -160,9 +153,7 @@ export function SessionOptionsSheet(props: SessionOptionsSheetProps): ReactEleme
                                                             disabled && styles.dim,
                                                         ]}>
                                                         <AppText
-                                                            weight={
-                                                                active ? "semibold" : "regular"
-                                                            }
+                                                            weight={active ? "semibold" : "regular"}
                                                             numberOfLines={1}
                                                             style={[
                                                                 styles.modelLabel,
@@ -201,10 +192,7 @@ export function SessionOptionsSheet(props: SessionOptionsSheetProps): ReactEleme
                             <View style={styles.section}>
                                 <AppText
                                     weight="semibold"
-                                    style={[
-                                        styles.sectionTitle,
-                                        { color: theme.mutedForeground },
-                                    ]}>
+                                    style={[styles.sectionTitle, { color: theme.mutedForeground }]}>
                                     Effort
                                 </AppText>
                                 <View
@@ -255,10 +243,7 @@ export function SessionOptionsSheet(props: SessionOptionsSheetProps): ReactEleme
                             <View style={styles.section}>
                                 <AppText
                                     weight="semibold"
-                                    style={[
-                                        styles.sectionTitle,
-                                        { color: theme.mutedForeground },
-                                    ]}>
+                                    style={[styles.sectionTitle, { color: theme.mutedForeground }]}>
                                     Permissions
                                 </AppText>
                                 <View
@@ -329,6 +314,17 @@ export function SessionOptionsSheet(props: SessionOptionsSheetProps): ReactEleme
                                 </AppText>
                             </View>
                         ) : null}
+
+                        {onCloseSession ? (
+                            <View
+                                style={[styles.dangerSection, { borderTopColor: theme.hairline }]}>
+                                <Button
+                                    variant="danger"
+                                    label="Close session"
+                                    onPress={onCloseSession}
+                                />
+                            </View>
+                        ) : null}
                     </ScrollView>
                 </View>
             </View>
@@ -388,5 +384,9 @@ const styles = StyleSheet.create({
         borderRadius: RADIUS.md,
     },
     error: { flex: 1, fontSize: TYPE.caption, lineHeight: 18 },
+    dangerSection: {
+        borderTopWidth: StyleSheet.hairlineWidth,
+        paddingTop: 14,
+    },
     dim: { opacity: 0.5 },
 });

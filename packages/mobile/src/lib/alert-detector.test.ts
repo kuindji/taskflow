@@ -193,7 +193,6 @@ describe("alert detector", () => {
                 workspaceId: "t1",
                 text: "claude in Fix login needs approval",
                 requestId: "r1",
-                target: "session",
             },
         ]);
     });
@@ -269,7 +268,6 @@ describe("alert detector", () => {
             kind: "waiting",
             text: "claude in Fix login is waiting for you",
             requestId: null,
-            target: "session",
         });
     });
 
@@ -413,41 +411,18 @@ describe("alert detector", () => {
             expect(alerts.map((a) => a.kind)).toEqual(["waiting"]);
         });
 
-        test("an exit still emits exited", () => {
+        test("an exit does not emit an alert", () => {
             send(exited("c1"));
-            expect(alerts).toHaveLength(1);
-            expect(alerts[0]).toMatchObject({ kind: "exited", text: "codex in Fix login exited" });
+            expect(alerts).toEqual([]);
         });
     });
 
-    test("an exit of a known session opens its workspace; an unknown id emits nothing", () => {
+    test("session exits do not emit alerts", () => {
         send(exited("nope"));
+        send(exited("s1"));
+        send({ type: MSG.TASK_UPDATED, payload: task("t1", "Fix login", []) });
+        send(exited("s1"));
         expect(alerts).toEqual([]);
-        send(exited("s1"));
-        expect(alerts).toEqual([
-            {
-                id: "a1",
-                kind: "exited",
-                sessionId: "s1",
-                workspaceId: "t1",
-                text: "claude in Fix login exited",
-                requestId: null,
-                target: "workspace",
-            },
-        ]);
-    });
-
-    test("an explicit close (TASK_UPDATED drops the session, then SESSION_EXITED) still names the task", () => {
-        send({ type: MSG.TASK_UPDATED, payload: task("t1", "Fix login", []) });
-        send(exited("s1"));
-        expect(alerts.map((a) => a.text)).toEqual(["claude in Fix login exited"]);
-    });
-
-    test("an exit's owner memory is forgotten once handled", () => {
-        send({ type: MSG.TASK_UPDATED, payload: task("t1", "Fix login", []) });
-        send(exited("s1"));
-        send(exited("s1"));
-        expect(alerts).toHaveLength(1);
     });
 
     describe("a pending waiting timer is dropped", () => {
@@ -462,10 +437,10 @@ describe("alert detector", () => {
             expect(alerts).toEqual([]);
         });
 
-        test("when the session exits (only exited is emitted)", () => {
+        test("when the session exits (nothing is emitted)", () => {
             send(exited("s1"));
             scheduler.advance(ATTENTION_SETTLE_MS);
-            expect(alerts.map((a) => a.kind)).toEqual(["exited"]);
+            expect(alerts).toEqual([]);
         });
 
         test("when the app leaves the foreground and comes back", () => {

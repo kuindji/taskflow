@@ -11,12 +11,14 @@ import { RevokedScreen } from "../connection/RevokedScreen";
 import { useConnection } from "../connection/useConnection";
 import { isRegularWidth } from "../lib/layout";
 import { findSessionContext } from "../lib/session-lookup";
+import { confirmAndCloseSession } from "../session/close-session";
 import { SessionScreen } from "../session/SessionScreen";
 import { LicenseScreen, LicensesScreen } from "../settings/LicensesScreen";
 import { ArchivedScreen } from "../sidebar/ArchivedScreen";
 import { StatusDot } from "../sidebar/StatusDot";
 import { useTheme } from "../theme/useTheme";
 import { AppText } from "../ui/AppText";
+import { GlassIconButton } from "../ui/GlassSurface";
 import { NavBar } from "../ui/NavBar";
 import { PenIcon } from "../ui/PenIcon";
 import { agentPenIconName } from "../ui/pen-icon-names";
@@ -78,10 +80,12 @@ function HomeRoute({ navigation }: RootScreenProps<"Home">): ReactElement {
 
 function SessionRoute({ navigation, route }: RootScreenProps<"Session">): ReactElement {
     const theme = useTheme();
+    const { transport } = useConnection();
     const { sessionId, requestId } = route.params;
     const projects = useMobileStore((s) => s.projects);
     const tasks = useMobileStore((s) => s.tasks);
     const status = useMobileStore((s) => s.sessionStatuses[sessionId] ?? "idle");
+    const refreshTasks = useMobileStore((s) => s.refreshTasks);
     const [headerHeight, setHeaderHeight] = useState(0);
     const context = useMemo(
         () => findSessionContext(projects, tasks, sessionId),
@@ -104,11 +108,7 @@ function SessionRoute({ navigation, route }: RootScreenProps<"Session">): ReactE
 
     const subtitle = context ? (
         <View style={styles.subtitleRow}>
-            <StatusDot
-                status={status}
-                interrupted={context.ref.state === "interrupted"}
-                size={7}
-            />
+            <StatusDot status={status} interrupted={context.ref.state === "interrupted"} size={7} />
             <PenIcon
                 name={agentPenIconName(context.ref.type)}
                 color={theme.mutedForeground}
@@ -144,6 +144,27 @@ function SessionRoute({ navigation, route }: RootScreenProps<"Session">): ReactE
                     title={context?.ref.label ?? "Session"}
                     subtitle={subtitle}
                     onBack={() => navigation.goBack()}
+                    right={
+                        transport && context?.ref.mode === "sdk" ? (
+                            <GlassIconButton
+                                icon="close"
+                                color={theme.mutedForeground}
+                                accessibilityLabel="Close session"
+                                onPress={() =>
+                                    confirmAndCloseSession({
+                                        transport,
+                                        sessionId,
+                                        label: context.ref.label,
+                                        interrupted: context.ref.state === "interrupted",
+                                        refreshTasks,
+                                        onClosed: () => {
+                                            if (navigation.canGoBack()) navigation.goBack();
+                                        },
+                                    })
+                                }
+                            />
+                        ) : null
+                    }
                 />
             </View>
         </SafeAreaView>

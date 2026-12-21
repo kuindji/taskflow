@@ -1,7 +1,10 @@
+import { useMobileStore } from "@taskflow/mobile-core";
 import { useEffect, useState, type ReactElement } from "react";
 import { StyleSheet, View } from "react-native";
 
+import { useConnection } from "../connection/useConnection";
 import type { WorkspaceModel } from "../lib/sidebar-model";
+import { confirmAndCloseSession } from "../session/close-session";
 import { SessionScreen } from "../session/SessionScreen";
 import { FailedWorktreeRecoveryBox } from "../sidebar/FailedWorktreeRecoveryBox";
 import { useTheme } from "../theme/useTheme";
@@ -27,6 +30,8 @@ export function WorkspacePane(props: {
     obscured: boolean;
 }): ReactElement {
     const theme = useTheme();
+    const { transport } = useConnection();
+    const refreshTasks = useMobileStore((s) => s.refreshTasks);
     const { workspace } = props;
     const [paneHeaderHeight, setPaneHeaderHeight] = useState(0);
 
@@ -78,6 +83,18 @@ export function WorkspacePane(props: {
                     pills={workspace.pills}
                     activeSessionId={props.activeSessionId}
                     onSelectTab={props.onSelectTab}
+                    onCloseTab={
+                        transport
+                            ? (pill) =>
+                                  confirmAndCloseSession({
+                                      transport,
+                                      sessionId: pill.sessionId,
+                                      label: pill.label || pill.type,
+                                      interrupted: pill.state === "interrupted",
+                                      refreshTasks,
+                                  })
+                            : undefined
+                    }
                     onNewSession={props.onNewSession}
                 />
             </GradientEdgeHeader>

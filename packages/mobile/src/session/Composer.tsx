@@ -72,11 +72,12 @@ export function Composer(props: {
     transport: SdkTransport;
     projectId?: string;
     account?: string;
+    onCloseSession?: (onConfirm?: () => void) => void;
 }): ReactElement {
     const theme = useTheme();
     const insets = useSafeAreaInsets();
     const keyboardVisible = useKeyboardVisible();
-    const { sessionKey, sessionId, transport, projectId, account } = props;
+    const { sessionKey, sessionId, transport, projectId, account, onCloseSession } = props;
     const { backendId, media } = useConnection();
     const meta = useSdkSessionStore((s) => s.sessions[sessionKey]?.snapshotMeta);
     const [optionsOpen, setOptionsOpen] = useState(false);
@@ -184,7 +185,8 @@ export function Composer(props: {
         modelsLoading ||
         modelsError ||
         effortOptions.length > 0 ||
-        permissionOptions.length > 0;
+        permissionOptions.length > 0 ||
+        onCloseSession !== undefined;
 
     const canSend = canSendComposer({ text: draft, drafts, preparing, sending, closed });
 
@@ -494,6 +496,11 @@ export function Composer(props: {
                     error={optionsError}
                     onRetryModels={retryModels}
                     onSetConfig={handleSetConfig}
+                    onCloseSession={
+                        onCloseSession
+                            ? () => onCloseSession(() => setOptionsOpen(false))
+                            : undefined
+                    }
                     onClose={() => setOptionsOpen(false)}
                 />
             ) : null}

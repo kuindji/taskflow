@@ -13,7 +13,7 @@ import {
 import { taskWorkspaceTitle } from "./session-lookup";
 import { PROJECT_WORKSPACE_PREFIX } from "./sidebar-model";
 
-export type AlertKind = SdkPendingAttentionKind | "waiting" | "exited";
+export type AlertKind = SdkPendingAttentionKind | "waiting";
 
 export interface MobileAlert {
     id: string;
@@ -23,8 +23,6 @@ export interface MobileAlert {
     text: string;
     /** The request that opened, for request alerts; the tap focuses its card while it's pending. */
     requestId: string | null;
-    /** Exited alerts open the workspace: the session is gone. */
-    target: "session" | "workspace";
 }
 
 export interface AlertDetector {
@@ -110,7 +108,6 @@ const SUFFIX: Record<AlertKind, string> = {
     question: "has a question",
     plan: "has a plan ready",
     waiting: "is waiting for you",
-    exited: "exited",
 };
 
 function isAttentionKind(value: unknown): value is SdkPendingAttentionKind {
@@ -131,8 +128,6 @@ export function createAlertDetector(deps: {
     let disposed = false;
     let indexSource: OwnerSource | null = null;
     let index: OwnerIndex = { visible: new Map(), hidden: new Set() };
-    /** The last visible owner of each session, for labelling an exit after an explicit close. */
-    const lastVisibleOwner = new Map<string, Owner>();
     /** CLI statuses from agent hooks only (no `source: "activity"`). */
     const hookStatusBySession = new Map<string, SessionStatus>();
     /**
@@ -175,13 +170,6 @@ export function createAlertDetector(deps: {
         return index;
     };
 
-    const remember = (current: OwnerIndex) => {
-        for (const [sessionId, owner] of current.visible) lastVisibleOwner.set(sessionId, owner);
-        for (const sessionId of current.hidden) {
-            if (!current.visible.has(sessionId)) lastVisibleOwner.delete(sessionId);
-        }
-    };
-
     const cancelSettle = (sessionId: string) => {
         const cancel = settleTimers.get(sessionId);
         if (!cancel) return;
@@ -207,7 +195,6 @@ export function createAlertDetector(deps: {
             workspaceId: owner.workspaceId,
             text: `${owner.type} in ${owner.title} ${SUFFIX[kind]}`,
             requestId,
-            target: kind === "exited" ? "workspace" : "session",
         });
     };
 
@@ -281,7 +268,6 @@ export function createAlertDetector(deps: {
         handle(event, before) {
             if (disposed) return;
             const current = indexFor(before);
-            remember(current);
             switch (event.type) {
                 case MSG.SDK_PENDING_REQUESTS_CHANGED: {
                     const payload = event.payload as SdkPendingRequestsChangedEvent | null;
@@ -337,11 +323,6 @@ export function createAlertDetector(deps: {
                     dropAwaiting(sessionId);
                     hookStatusBySession.delete(sessionId);
                     snapshotWorking.delete(sessionId);
-                    const owner = current.hidden.has(sessionId)
-                        ? undefined
-                        : (current.visible.get(sessionId) ?? lastVisibleOwner.get(sessionId));
-                    lastVisibleOwner.delete(sessionId);
-                    if (owner && deps.isForeground()) emit("exited", sessionId, owner, null);
                     return;
                 }
                 default:
@@ -362,7 +343,6 @@ export function createAlertDetector(deps: {
             if (disposed || awaitingOwner.size === 0) return;
             const state = deps.getState();
             const current = indexFor(state);
-            remember(current);
             for (const [sessionId, entry] of [...awaitingOwner]) {
                 if (current.hidden.has(sessionId)) {
                     dropAwaiting(sessionId);
@@ -380,7 +360,6 @@ export function createAlertDetector(deps: {
             disposed = true;
             cancelAll();
             dropAllAwaiting();
-            lastVisibleOwner.clear();
             hookStatusBySession.clear();
             snapshotWorking.clear();
         },
