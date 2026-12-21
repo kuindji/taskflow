@@ -189,13 +189,26 @@ export function GlassPillButton({
                 disabled={disabled}
                 hitSlop={{ top: 4, bottom: 4, left: 4, right: 4 }}
                 onPress={onPress}
-                style={({ pressed }) => [styles.pillButtonPress, pressed && styles.dimmed]}>
-                <AppText
-                    weight="semibold"
-                    numberOfLines={1}
-                    style={[styles.pillButtonLabel, { color: labelColor }]}>
-                    {label}
-                </AppText>
+                style={({ pressed }) => [
+                    styles.pillButtonPress,
+                    pressed && !disabled && { backgroundColor: theme.selected },
+                ]}>
+                {({ pressed }) => (
+                    <AppText
+                        weight="semibold"
+                        numberOfLines={1}
+                        style={[
+                            styles.pillButtonLabel,
+                            {
+                                color:
+                                    pressed && !disabled
+                                        ? theme.selectedForeground
+                                        : labelColor,
+                            },
+                        ]}>
+                        {label}
+                    </AppText>
+                )}
             </Pressable>
         </GlassSurface>
     );
