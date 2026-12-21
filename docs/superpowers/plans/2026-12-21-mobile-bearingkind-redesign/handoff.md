@@ -1,0 +1,35 @@
+# Handoff: Mobile App BearingKind Redesign
+
+Index: `../2026-12-21-mobile-bearingkind-redesign.md`
+Spec: `../../specs/2026-12-21-mobile-bearingkind-redesign-design.md`
+
+## Status
+
+| # | Section | Status |
+|---|---|---|
+| – | Visual Previews (v1 + v2 owner-approved) | done 2026-12-21 |
+| – | Spec & Plan | done 2026-12-21 |
+| – | Plan Review (`gpt-6.2-sol`) | done 2026-12-21: R1–R4 (all verified findings folded; 0 blockers remaining) |
+| 1 | Rubik fonts, tokens & Pen icons | pending |
+| 2 | Glass chrome, gradient headers & TaskTray dropdown | pending |
+| 3 | Sidebar & iPad two-pane workspace | pending |
+| 4 | Chat, capsule composer & modal sheets | pending |
+| 5 | Connection, archive, edge states & on-device verify | pending |
+
+## Critical Session-to-Session Facts
+
+- **Branch:** `task/mobile-companion-app-plan` (work directly on this branch; no new branches/worktrees without approval).
+- **Worktree `bun install` quirk:** `packages/ui/package.json` references `@kuindji/pen-icons` via a `file:` path that resolves to `.worktrees/@kuindji/pen-icons/dist-pack/pen-icons.tgz`. Before running `bun install` (Section 2), create `ln -s /Users/kuindji/Projects/@kuindji /Users/kuindji/Projects/taskflow/.worktrees/@kuindji`, install, then remove the symlink.
+- **UI tests isolation:** run UI test files from repo root one file at a time (`bun test packages/mobile/src/session/ChatFeed.test.tsx`, `bun test packages/mobile/src/session/html-render/HtmlRender.test.tsx`) because `mock.module` leaks across files.
+- **Rubik & `StrongRenderer.m`:** Static `.ttf` PostScript names are `Rubik-Regular`, `Rubik-Medium`, `Rubik-SemiBold`, `Rubik-Bold`. Omit `fontWeight` on RN `<Text>` when specifying a named cut; in `markdown-style.ts`, pass `strong: { fontFamily: FONT_SANS.semibold, fontWeight: "normal" }` so `StrongRenderer.m` skips synthetic bold override.
+- **PenIcon on RN 0.88:** Use `parse` + `SvgAst` with a module-level AST cache, preserving root `<svg viewBox="0 0 24 24">` in a dedicated mobile transform (`svgMobile`). Never pass `transform: undefined` on `View` styles. Put `agentPenIconName` in plain `.ts` (`pen-icon-names.ts`) for `react-refresh`.
+- **Dropdowns inside `NewTaskSheet`:** Never nest a React Native `<Modal>` inside `NewTaskSheet`'s `pageSheet` `<Modal>`. Use `<DropdownHost>` inside the sheet root `View` (outside `ScrollView`), dismiss keyboard + settle before measuring host-relative coords.
+- **Floating headers & flex-flow bottom docks:** `NavBar` stays in-flow by default (`floating = false`) until each screen opts in; in `SessionConversation`, mount `<BottomGradientSkirt />` once above the entire bottom banner-and-dock stack (`error`/`actionError`/`reconnecting` banners + `Composer` or `TranscriptBar`) inside `KeyboardAvoider` (`ChatFeed` uses `paddingBottom: BOTTOM_SKIRT_HEIGHT + 12` and `"Jump to latest"` at `bottom: BOTTOM_SKIRT_HEIGHT + 10`). Pass `topInset` + `topInsetReady` into `ChatFeed` so one-shot alert focus waits for header measurement; gate `SidebarScreen`'s `revealRequest` scroll on `headerHeight > 0` with `viewPosition: 0, viewOffset: headerHeight + 8`; keep `TranscriptLoadFailed` pinned above `SessionConversation` with `topInset` clearance; keep `UnreachableNotice`/`loadErrorStrip` at full opacity (using `destructiveTintForeground`) in `SidebarScreen`'s `ListHeaderComponent` (dim cached rows only); apply the measured floating-header padding contract to `ArchivedScreen` (items, retry strip, empty state) and `LicensesScreen`'s search bar (`paddingTop: headerHeight + 8`).
+- **`Button` backward compatibility:** Keep `"default"` as an alias for `"surface"` in Section 2 so `ApprovalCard.tsx` stays type-safe until Section 4.
+- **Native dev client rebuild:** Use `bun --cwd packages/mobile run ios:device -- --udid <device-id>` (e.g. `00008130-001E1D611ABA001C`) or `bun --cwd packages/mobile run ios:sim` (not `ios-build.ts`).
+- **Exact `44 pt` sidebar rail:** project chevron column `0..44` (folded `StatusDot` sits inside this leading column so project name stays at `44 pt`), task cards `32 + 12 = 44 pt`, `ExpandedWorkspace` owns zero horizontal padding (`TaskCard` gives `32 + 12 = 44 pt`, `ProjectRow` gives `0 + 44 = 44 pt`).
+- **Zero card borders:** No left-side colored rails and no borders on any content/media/attention/composer/HTML cards.
+
+## Next Session Start
+
+Read `../2026-12-21-mobile-bearingkind-redesign.md` and the next pending section file (`01-fonts-tokens-pen-icons.md` first). Keep changes strictly scoped to that section, update the status table above when done, and verify tests, typecheck, lint (0 warnings), and native rebuilds where specified.
