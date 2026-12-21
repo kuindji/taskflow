@@ -9,7 +9,7 @@ import {
     useRef,
     useState,
 } from "react";
-import type { ComponentPropsWithoutRef, MouseEvent, ReactNode } from "react";
+import type { ComponentPropsWithoutRef, CSSProperties, MouseEvent, ReactNode } from "react";
 import Markdown from "react-markdown";
 import type { Components, Options, UrlTransform } from "react-markdown";
 import {
@@ -21,7 +21,6 @@ import remarkGfm from "remark-gfm";
 import remarkMath from "remark-math";
 import rehypeKatex from "rehype-katex";
 import "katex/dist/katex.min.css";
-import oneDark from "react-syntax-highlighter/dist/esm/styles/prism/one-dark";
 import { SyntaxHighlighter } from "./prism-highlighter";
 import { handleMarkdownFragmentClick, rehypeHeadingIds } from "./markdownFragments";
 import { splitMarkdownBlocks } from "./markdownStreamBlocks";
@@ -106,12 +105,65 @@ function parseFileLinkTarget(href: string): { path: string; line?: number } {
     return { path: decodedPath, line };
 }
 
-const CODE_BLOCK_CUSTOM_STYLE = {
+const CODE_BLOCK_CUSTOM_STYLE: CSSProperties = {
     margin: 0,
-    borderRadius: "0.5rem",
+    borderRadius: 0,
+    background: "transparent",
     fontSize: "0.8125rem",
     lineHeight: "1.5",
     padding: "0.75rem",
+};
+
+/** Theme-derived Prism style map using the active Taskflow theme's contrast-checked ANSI vars. */
+const SDK_PRISM_THEME: Record<string, CSSProperties> = {
+    'code[class*="language-"]': {
+        color: "var(--foreground)",
+        background: "transparent",
+        fontFamily: "var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace)",
+        textAlign: "left",
+        whiteSpace: "pre",
+        wordSpacing: "normal",
+        wordBreak: "normal",
+        lineHeight: 1.5,
+        tabSize: 2,
+    },
+    'pre[class*="language-"]': {
+        color: "var(--foreground)",
+        background: "transparent",
+        margin: 0,
+        overflow: "auto",
+    },
+    comment: { color: "var(--ansi-comment, var(--muted-foreground))", fontStyle: "italic" },
+    prolog: { color: "var(--ansi-comment, var(--muted-foreground))" },
+    cdata: { color: "var(--ansi-comment, var(--muted-foreground))" },
+    doctype: { color: "var(--foreground)" },
+    punctuation: { color: "var(--foreground)" },
+    entity: { color: "var(--foreground)" },
+    keyword: { color: "var(--ansi-magenta, var(--accent))" },
+    atrule: { color: "var(--ansi-magenta, var(--accent))" },
+    "class-name": { color: "var(--ansi-yellow, var(--warning))" },
+    "attr-name": { color: "var(--ansi-yellow, var(--warning))" },
+    boolean: { color: "var(--ansi-yellow, var(--warning))" },
+    constant: { color: "var(--ansi-yellow, var(--warning))" },
+    number: { color: "var(--ansi-yellow, var(--warning))" },
+    string: { color: "var(--ansi-green, var(--success))" },
+    char: { color: "var(--ansi-green, var(--success))" },
+    selector: { color: "var(--ansi-green, var(--success))" },
+    builtin: { color: "var(--ansi-green, var(--success))" },
+    inserted: { color: "var(--ansi-green, var(--success))" },
+    "attr-value": { color: "var(--ansi-green, var(--success))" },
+    function: { color: "var(--ansi-blue, var(--accent))" },
+    variable: { color: "var(--ansi-blue, var(--accent))" },
+    operator: { color: "var(--ansi-cyan, var(--accent))" },
+    url: { color: "var(--ansi-cyan, var(--accent))" },
+    regex: { color: "var(--ansi-cyan, var(--accent))" },
+    property: { color: "var(--ansi-red, var(--destructive))" },
+    tag: { color: "var(--ansi-red, var(--destructive))" },
+    symbol: { color: "var(--ansi-red, var(--destructive))" },
+    deleted: { color: "var(--ansi-red, var(--destructive))" },
+    important: { color: "var(--ansi-red, var(--destructive))", fontWeight: "bold" },
+    bold: { fontWeight: "bold" },
+    italic: { fontStyle: "italic" },
 };
 
 function extractPlainText(node: ReactNode): string {
@@ -157,8 +209,8 @@ function FencedCodeBlock({ code, language }: { code: string; language?: string }
     }, [code]);
 
     return (
-        <div className="border-border/70 bg-card relative my-2 overflow-hidden rounded-lg border">
-            <div className="border-border/60 bg-secondary/40 flex items-center justify-between border-b px-3 py-1 text-xs">
+        <div className="border-border/70 relative my-2 overflow-hidden rounded-lg border bg-[color-mix(in_srgb,var(--card)_96%,var(--foreground))]">
+            <div className="border-border/60 flex items-center justify-between border-b bg-[color-mix(in_srgb,var(--card)_91%,var(--foreground))] px-3 py-1 text-xs">
                 <span className="text-muted-foreground font-mono">{language || "code"}</span>
                 <button
                     type="button"
@@ -171,7 +223,7 @@ function FencedCodeBlock({ code, language }: { code: string; language?: string }
             <div className="overflow-x-auto">
                 <SyntaxHighlighter
                     language={language}
-                    style={oneDark}
+                    style={SDK_PRISM_THEME}
                     PreTag="div"
                     customStyle={CODE_BLOCK_CUSTOM_STYLE}>
                     {code}
@@ -351,7 +403,7 @@ const markdownComponents: Components = {
             return <FencedCodeBlock code={rawCode} language={language} />;
         }
         return (
-            <pre className="bg-card border-border/70 my-2 overflow-x-auto rounded-lg border p-3 font-mono text-xs">
+            <pre className="border-border/70 my-2 overflow-x-auto rounded-lg border bg-[color-mix(in_srgb,var(--card)_96%,var(--foreground))] p-3 font-mono text-xs">
                 {children}
             </pre>
         );
@@ -361,7 +413,7 @@ const markdownComponents: Components = {
             <code
                 {...props}
                 className={cn(
-                    "bg-secondary/80 text-foreground rounded px-1 py-0.5 font-mono text-[0.85em] break-words",
+                    "rounded border border-[color-mix(in_srgb,var(--ansi-cyan,var(--accent))_22%,transparent)] bg-[color-mix(in_srgb,var(--ansi-cyan,var(--accent))_12%,var(--card))] px-1 py-0.5 font-mono text-[0.85em] text-[var(--ansi-cyan,var(--accent))] break-words",
                     className,
                 )}>
                 {children}
@@ -401,7 +453,7 @@ const markdownComponents: Components = {
         return (
             <blockquote
                 {...props}
-                className="border-accent/60 text-muted-foreground my-2 border-l-2 pl-3 italic">
+                className="text-foreground/85 my-2 rounded-r-md border-l-2 border-[var(--ansi-magenta,var(--accent))] bg-[color-mix(in_srgb,var(--ansi-magenta,var(--accent))_7%,transparent)] py-1.5 pr-3 pl-3">
                 {children}
             </blockquote>
         );
@@ -429,14 +481,18 @@ const markdownComponents: Components = {
     },
     h1({ children, ...props }: ComponentPropsWithoutRef<"h1">) {
         return (
-            <h1 {...props} className="mt-3 mb-1.5 text-base font-semibold first:mt-0">
+            <h1
+                {...props}
+                className="mt-3 mb-1.5 text-base font-semibold text-[var(--ansi-accent,var(--accent))] first:mt-0">
                 {children}
             </h1>
         );
     },
     h2({ children, ...props }: ComponentPropsWithoutRef<"h2">) {
         return (
-            <h2 {...props} className="mt-3 mb-1.5 text-sm font-semibold first:mt-0">
+            <h2
+                {...props}
+                className="mt-3 mb-1.5 text-sm font-semibold text-[var(--ansi-accent,var(--accent))] first:mt-0">
                 {children}
             </h2>
         );

@@ -88,6 +88,7 @@ export function htmlRenderThemeFromCssVariables(
         if (
             name === "--background" ||
             name.startsWith("--sidebar-") ||
+            name.startsWith("--ansi-") ||
             ["--island-base", "--dialog-shell", "--window-shell-fullscreen"].includes(name)
         )
             continue;

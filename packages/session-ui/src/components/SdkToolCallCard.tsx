@@ -202,9 +202,13 @@ export const SdkToolCallCard = memo(function SdkToolCallCard({
                 <WorkLogRow
                     icon={<StatusGlyph status={item.status} />}
                     label={
-                        <span className="font-mono text-xs">
-                            <span className="text-muted-foreground mr-1">$</span>
-                            <span className="text-foreground">{item.command || "Command"}</span>
+                        <span className="inline-flex min-w-0 items-center gap-1.5 font-mono text-xs">
+                            <span className="shrink-0 rounded border border-[color-mix(in_srgb,var(--ansi-yellow,var(--warning))_28%,transparent)] bg-[color-mix(in_srgb,var(--ansi-yellow,var(--warning))_14%,var(--card))] px-1.5 py-0.5 text-[11px] font-semibold text-[var(--ansi-yellow,var(--warning))]">
+                                $
+                            </span>
+                            <span className="text-foreground truncate">
+                                {item.command || "Command"}
+                            </span>
                         </span>
                     }
                     trailing={
@@ -245,12 +249,21 @@ export const SdkToolCallCard = memo(function SdkToolCallCard({
                       : item.operation === "rename"
                         ? "Renamed"
                         : "Edited";
+            const isDelete = item.operation === "delete";
             return (
                 <WorkLogRow
                     icon={<StatusGlyph status={item.status} />}
                     label={
-                        <span className="inline-flex min-w-0 items-baseline gap-1.5 text-xs">
-                            <span className="text-muted-foreground shrink-0">{opLabel}</span>
+                        <span className="inline-flex min-w-0 items-center gap-1.5 text-xs">
+                            <span
+                                className={cn(
+                                    "shrink-0 rounded border px-1.5 py-0.5 font-mono text-[11px] font-semibold",
+                                    isDelete
+                                        ? "border-[color-mix(in_srgb,var(--ansi-red,var(--destructive))_28%,transparent)] bg-[color-mix(in_srgb,var(--ansi-red,var(--destructive))_14%,var(--card))] text-[var(--ansi-red,var(--destructive))]"
+                                        : "border-[color-mix(in_srgb,var(--ansi-green,var(--success))_28%,transparent)] bg-[color-mix(in_srgb,var(--ansi-green,var(--success))_14%,var(--card))] text-[var(--ansi-green,var(--success))]",
+                                )}>
+                                {opLabel}
+                            </span>
                             <span className="text-foreground truncate font-mono">
                                 {displayPath}
                             </span>
@@ -349,8 +362,10 @@ export const SdkToolCallCard = memo(function SdkToolCallCard({
                 <WorkLogRow
                     icon={<StatusGlyph status={item.status} />}
                     label={
-                        <span className="inline-flex min-w-0 items-baseline gap-1.5 text-xs">
-                            <span className="text-muted-foreground shrink-0">Read</span>
+                        <span className="inline-flex min-w-0 items-center gap-1.5 text-xs">
+                            <span className="shrink-0 rounded border border-[color-mix(in_srgb,var(--ansi-cyan,var(--accent))_28%,transparent)] bg-[color-mix(in_srgb,var(--ansi-cyan,var(--accent))_14%,var(--card))] px-1.5 py-0.5 font-mono text-[11px] font-semibold text-[var(--ansi-cyan,var(--accent))]">
+                                Read
+                            </span>
                             <span className="text-foreground truncate font-mono">
                                 {displayPath}
                             </span>
@@ -411,8 +426,10 @@ export const SdkToolCallCard = memo(function SdkToolCallCard({
                 <WorkLogRow
                     icon={<StatusGlyph status={item.status} />}
                     label={
-                        <span className="inline-flex min-w-0 items-baseline gap-1.5 text-xs">
-                            <span className="text-muted-foreground shrink-0">Search</span>
+                        <span className="inline-flex min-w-0 items-center gap-1.5 text-xs">
+                            <span className="shrink-0 rounded border border-[color-mix(in_srgb,var(--ansi-blue,var(--accent))_28%,transparent)] bg-[color-mix(in_srgb,var(--ansi-blue,var(--accent))_14%,var(--card))] px-1.5 py-0.5 font-mono text-[11px] font-semibold text-[var(--ansi-blue,var(--accent))]">
+                                Search
+                            </span>
                             <span className="text-foreground truncate font-mono">
                                 {item.pattern ?? item.query}
                             </span>
@@ -464,8 +481,8 @@ export const SdkToolCallCard = memo(function SdkToolCallCard({
                 <WorkLogRow
                     icon={<StatusGlyph status={item.status} />}
                     label={
-                        <span className="inline-flex min-w-0 items-baseline gap-1.5 text-xs">
-                            <span className="text-foreground shrink-0 font-medium">
+                        <span className="inline-flex min-w-0 items-center gap-1.5 text-xs">
+                            <span className="shrink-0 rounded border border-[color-mix(in_srgb,var(--ansi-magenta,var(--accent))_28%,transparent)] bg-[color-mix(in_srgb,var(--ansi-magenta,var(--accent))_14%,var(--card))] px-1.5 py-0.5 font-mono text-[11px] font-semibold text-[var(--ansi-magenta,var(--accent))]">
                                 {item.toolName}
                             </span>
                             {item.inputSummary ? (

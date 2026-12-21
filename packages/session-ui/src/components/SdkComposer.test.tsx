@@ -102,7 +102,7 @@ describe("SdkComposer session options", () => {
 
     test("options stay behind one button until it is opened", async () => {
         const { button, patches } = renderComposer("default");
-        expect(document.querySelector("select")).toBeNull();
+        expect(document.querySelector("[role='radiogroup']")).toBeNull();
         expect(button.textContent).not.toContain("Default");
         expect(button.getAttribute("aria-label")).toBe("Session options (permissions: Default)");
 
@@ -110,21 +110,96 @@ describe("SdkComposer session options", () => {
             button.click();
             await Promise.resolve();
         });
-        const permission = document.querySelector<HTMLSelectElement>(
-            "select[aria-label='Permission mode']",
+        const permissionGroup = document.querySelector<HTMLElement>(
+            "[role='radiogroup'][aria-label='Permission mode']",
         );
-        expect(document.querySelector("select[aria-label='Model']")).not.toBeNull();
-        if (!permission) throw new Error("no permission select");
-        act(() => {
-            permission.value = "plan";
-            permission.dispatchEvent(new Event("change", { bubbles: true }));
+        expect(document.querySelector("[role='radiogroup'][aria-label='Model']")).not.toBeNull();
+        if (!permissionGroup) throw new Error("no permission radiogroup");
+        const planRadio = Array.from(
+            permissionGroup.querySelectorAll<HTMLButtonElement>("[role='radio']"),
+        ).find((el) => el.textContent?.trim() === "Plan");
+        if (!planRadio) throw new Error("no Plan radio");
+        await act(async () => {
+            planRadio.click();
+            await Promise.resolve();
         });
         expect(patches).toEqual([{ permissionMode: "plan" }]);
     });
 
-    test("Plan mode shows on the closed button", () => {
+    test("Plan mode shows on the closed button and marks capsule as plan mode", () => {
         const { button } = renderComposer("plan");
         expect(button.textContent).toContain("Plan");
+        expect(document.querySelector("[data-sdk-composer]")?.getAttribute("data-plan-mode")).toBe(
+            "true",
+        );
+    });
+
+    test("capsule smart-swaps Send and Stop cleanly while keeping Send available when typing", () => {
+        const sent: string[] = [];
+        const container = document.createElement("div");
+        document.body.appendChild(container);
+        root = createRoot(container);
+
+        // Running with empty draft: Stop replaces Send.
+        act(() => {
+            root?.render(
+                <SdkComposer
+                    isRunning
+                    activeTurnId="t1"
+                    value=""
+                    onValueChange={() => {}}
+                    onSendPrompt={(text) => {
+                        sent.push(text);
+                    }}
+                    onInterrupt={() => {}}
+                />,
+            );
+        });
+        expect(container.querySelector("button[aria-label='Interrupt']")).not.toBeNull();
+        expect(container.querySelector("button[aria-label='Send']")).toBeNull();
+
+        // Running with draft text: both Stop and Send are available (matching Enter).
+        act(() => {
+            root?.render(
+                <SdkComposer
+                    isRunning
+                    activeTurnId="t1"
+                    value="Follow-up"
+                    onValueChange={() => {}}
+                    onSendPrompt={(text) => {
+                        sent.push(text);
+                    }}
+                    onInterrupt={() => {}}
+                />,
+            );
+        });
+        expect(container.querySelector("button[aria-label='Interrupt']")).not.toBeNull();
+        const sendBtn = container.querySelector<HTMLButtonElement>("button[aria-label='Send']");
+        expect(sendBtn).not.toBeNull();
+        act(() => {
+            sendBtn?.click();
+        });
+        expect(sent).toEqual(["Follow-up"]);
+    });
+
+    test("multiline input switches capsule radius state", () => {
+        const container = document.createElement("div");
+        document.body.appendChild(container);
+        root = createRoot(container);
+        act(() => {
+            root?.render(
+                <SdkComposer
+                    isRunning={false}
+                    value={"Line 1\nLine 2"}
+                    onValueChange={() => {}}
+                    onSendPrompt={() => {}}
+                    onInterrupt={() => {}}
+                />,
+            );
+        });
+        expect(container.querySelector("[data-sdk-composer]")?.getAttribute("data-multiline")).toBe(
+            "true",
+        );
     });
 });
 
@@ -265,9 +340,7 @@ describe("SdkComposer image attachments", () => {
     }
 
     function sendButton(container: HTMLElement): HTMLButtonElement {
-        const button = Array.from(container.querySelectorAll("button")).find(
-            (b) => b.textContent === "Send",
-        );
+        const button = container.querySelector<HTMLButtonElement>("button[aria-label='Send']");
         if (!button) throw new Error("no send button");
         return button;
     }

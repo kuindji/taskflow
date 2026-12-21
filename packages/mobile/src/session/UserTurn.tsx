@@ -125,10 +125,17 @@ export const UserTurn = memo(
                     </MessageMediaContext.Provider>
                 ) : null}
                 {hasText ? (
-                    <View style={[styles.bubble, { backgroundColor: theme.secondary }]}>
+                    <View
+                        style={[
+                            styles.bubble,
+                            {
+                                backgroundColor: theme.userBubble,
+                                borderColor: theme.userBubbleBorder,
+                            },
+                        ]}>
                         <Text
                             selectable
-                            style={[styles.text, { color: theme.secondaryForeground }]}>
+                            style={[styles.text, { color: theme.userBubbleForeground }]}>
                             {row.text}
                         </Text>
                         {row.truncated ? (
@@ -152,7 +159,14 @@ export const UserTurn = memo(
 
 const styles = StyleSheet.create({
     wrap: { paddingHorizontal: 16, paddingVertical: 6, alignItems: "flex-end", gap: 6 },
-    bubble: { maxWidth: "85%", borderRadius: 18, paddingHorizontal: 14, paddingVertical: 10 },
+    bubble: {
+        maxWidth: "85%",
+        borderRadius: 18,
+        borderBottomRightRadius: 6,
+        borderWidth: StyleSheet.hairlineWidth,
+        paddingHorizontal: 14,
+        paddingVertical: 10,
+    },
     text: { fontSize: TYPE.body, lineHeight: 23 },
     load: { minHeight: 44, justifyContent: "center" },
     loadLabel: { fontSize: TYPE.caption, fontWeight: "600" },

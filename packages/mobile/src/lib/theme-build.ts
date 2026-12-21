@@ -1,6 +1,8 @@
 import {
     contrastRatio,
     deriveTheme,
+    ensureContrast,
+    ensureSelfTintedContrast,
     mixColors,
     parseCssColor,
     type AnsiColors,
@@ -35,6 +37,26 @@ export interface MobileTheme {
     warningTint: string;
     destructiveTint: string;
     infoTint: string;
+    /** Contrast-checked ANSI chromatic tokens for chat badges, inline code, and cards. */
+    ansiRed: string;
+    ansiGreen: string;
+    ansiYellow: string;
+    ansiBlue: string;
+    ansiMagenta: string;
+    ansiCyan: string;
+    /** Contrast-checked theme accent for headings and small chromatic text. */
+    chatAccent: string;
+    /** Theme-tinted user message balloon colours. */
+    userBubble: string;
+    userBubbleBorder: string;
+    userBubbleForeground: string;
+    /** Semantic card accents and tints for plans and questions. */
+    planAccent: string;
+    planTint: string;
+    planBorder: string;
+    questionAccent: string;
+    questionTint: string;
+    questionBorder: string;
     /** For code tokens and command output. */
     ansi: AnsiColors;
 }
@@ -48,7 +70,6 @@ const CARD_MIN_CONTRAST = 1.05;
 /** A card further than this reads as a different theme (a light theme whose black is black). */
 const CARD_MAX_CONTRAST = 1.25;
 const CARD_LIFT = 0.06;
-const CONTRAST_STEP = 0.1;
 
 /** `#rrggbb` for a readable colour, composited over `base` when it is translucent. */
 function normalise(value: string | undefined, base: string): string | null {
@@ -56,30 +77,14 @@ function normalise(value: string | undefined, base: string): string | null {
     return value !== undefined && color ? mixColors(value, base, color.a) : null;
 }
 
-function passes(color: string, surfaces: string[], floor: number): boolean {
-    return surfaces.every((surface) => contrastRatio(color, surface) >= floor);
-}
-
-function minContrast(color: string, surfaces: string[]): number {
-    return Math.min(...surfaces.map((surface) => contrastRatio(color, surface)));
-}
-
-/**
- * Returns `color` when it meets `floor` on every surface. Otherwise mixes it toward `toward`, or
- * toward black or white when `toward` fails too, in 10% steps, and stops at the first that passes.
- */
-function ensureContrast(color: string, surfaces: string[], floor: number, toward: string): string {
-    if (passes(color, surfaces, floor)) return color;
-    const target = passes(toward, surfaces, floor)
-        ? toward
-        : minContrast(BLACK, surfaces) > minContrast(WHITE, surfaces)
-          ? BLACK
-          : WHITE;
-    for (let step = 1; step <= 10; step++) {
-        const candidate = mixColors(target, color, step * CONTRAST_STEP);
-        if (passes(candidate, surfaces, floor)) return candidate;
-    }
-    return target;
+/** Ensures a chromatic token meets 4.5:1 on background, card, and its own soft tint. */
+function legibleChatColor(
+    raw: string,
+    background: string,
+    card: string,
+    foreground: string,
+): string {
+    return ensureSelfTintedContrast(raw, [background, card], card, 0.14, TEXT_FLOOR, foreground);
 }
 
 export function buildMobileTheme(source: ThemeSource): MobileTheme {
@@ -127,6 +132,55 @@ export function buildMobileTheme(source: ThemeSource): MobileTheme {
     for (const name of Object.keys(ansi) as (keyof AnsiColors)[]) {
         ansi[name] = normalise(ansi[name], background) ?? foreground;
     }
+
+    const ansiRed = legibleChatColor(token("--ansi-red", ansi.red), background, card, foreground);
+    const ansiGreen = legibleChatColor(
+        token("--ansi-green", ansi.green),
+        background,
+        card,
+        foreground,
+    );
+    const ansiYellow = legibleChatColor(
+        token("--ansi-yellow", ansi.yellow),
+        background,
+        card,
+        foreground,
+    );
+    const ansiBlue = legibleChatColor(
+        token("--ansi-blue", ansi.blue),
+        background,
+        card,
+        foreground,
+    );
+    const ansiMagenta = legibleChatColor(
+        token("--ansi-magenta", ansi.magenta),
+        background,
+        card,
+        foreground,
+    );
+    const ansiCyan = legibleChatColor(
+        token("--ansi-cyan", ansi.cyan),
+        background,
+        card,
+        foreground,
+    );
+    const chatAccent = legibleChatColor(
+        token("--ansi-accent", accent),
+        background,
+        card,
+        foreground,
+    );
+
+    const userBubble = mixColors(accent, background, 0.13);
+    const userBubbleBorder = mixColors(accent, border, 0.35);
+    const userBubbleForeground = ensureContrast(foreground, [userBubble], TEXT_FLOOR, foreground);
+
+    const planAccent = ansiMagenta;
+    const planTint = mixColors(planAccent, card, 0.08);
+    const planBorder = mixColors(planAccent, border, 0.4);
+    const questionAccent = ansiCyan;
+    const questionTint = mixColors(questionAccent, card, 0.08);
+    const questionBorder = mixColors(questionAccent, border, 0.4);
 
     return {
         background,
@@ -182,6 +236,22 @@ export function buildMobileTheme(source: ThemeSource): MobileTheme {
         warningTint: mixColors(warning, background, 0.14),
         destructiveTint: mixColors(destructive, background, 0.14),
         infoTint: mixColors(info, background, 0.12),
+        ansiRed,
+        ansiGreen,
+        ansiYellow,
+        ansiBlue,
+        ansiMagenta,
+        ansiCyan,
+        chatAccent,
+        userBubble,
+        userBubbleBorder,
+        userBubbleForeground,
+        planAccent,
+        planTint,
+        planBorder,
+        questionAccent,
+        questionTint,
+        questionBorder,
         ansi,
     };
 }

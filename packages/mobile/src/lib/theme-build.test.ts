@@ -9,7 +9,7 @@ import {
 
 import { buildMobileTheme, type MobileTheme } from "./theme-build";
 
-function expectLegible(theme: MobileTheme) {
+function expectLegible(theme: MobileTheme, checkSelfTints = false) {
     expect(contrastRatio(theme.foreground, theme.background)).toBeGreaterThanOrEqual(4.5);
     expect(contrastRatio(theme.cardForeground, theme.card)).toBeGreaterThanOrEqual(4.5);
     expect(contrastRatio(theme.mutedForeground, theme.background)).toBeGreaterThanOrEqual(3);
@@ -21,6 +21,28 @@ function expectLegible(theme: MobileTheme) {
     expect(contrastRatio(theme.destructiveForeground, theme.destructive)).toBeGreaterThanOrEqual(
         4.5,
     );
+    expect(contrastRatio(theme.userBubbleForeground, theme.userBubble)).toBeGreaterThanOrEqual(4.5);
+    for (const color of [
+        theme.ansiRed,
+        theme.ansiGreen,
+        theme.ansiYellow,
+        theme.ansiBlue,
+        theme.ansiMagenta,
+        theme.ansiCyan,
+        theme.chatAccent,
+    ]) {
+        expect(contrastRatio(color, theme.background)).toBeGreaterThanOrEqual(4.5);
+        expect(contrastRatio(color, theme.card)).toBeGreaterThanOrEqual(4.5);
+        if (checkSelfTints) {
+            expect(contrastRatio(color, mixColors(color, theme.card, 0.14))).toBeGreaterThanOrEqual(
+                4.5,
+            );
+        }
+    }
+    if (checkSelfTints) {
+        expect(contrastRatio(theme.planAccent, theme.planTint)).toBeGreaterThanOrEqual(4.5);
+        expect(contrastRatio(theme.questionAccent, theme.questionTint)).toBeGreaterThanOrEqual(4.5);
+    }
     expect(theme.selected).toBe(mixColors(theme.accent, theme.background, 0.15));
 }
 
@@ -59,7 +81,7 @@ function bundled(id: string): ThemeSource {
 describe("buildMobileTheme", () => {
     for (const { id, source } of bundledThemes) {
         test(`${id} is legible`, () => {
-            expectLegible(buildMobileTheme(source));
+            expectLegible(buildMobileTheme(source), true);
         });
     }
 

@@ -133,3 +133,93 @@ export function isLightColor(value: string): boolean {
     const color = parseCssColor(value);
     return color !== null && relativeLuminance(color) > LIGHT_LUMINANCE_THRESHOLD;
 }
+
+const CONTRAST_BLACK = "#000000";
+const CONTRAST_WHITE = "#ffffff";
+const CONTRAST_STEPS = 20;
+
+function passesAllContrast(color: string, surfaces: readonly string[], floor: number): boolean {
+    return surfaces.every((surface) => contrastRatio(color, surface) >= floor);
+}
+
+function minContrastOver(color: string, surfaces: readonly string[]): number {
+    return Math.min(...surfaces.map((surface) => contrastRatio(color, surface)));
+}
+
+/**
+ * Returns `color` when it meets `floor` on every parseable surface. Otherwise mixes it toward
+ * `toward`, or toward black/white when `toward` fails too, stopping at the first pass.
+ * Non-parseable inputs are returned unchanged.
+ */
+export function ensureContrast(
+    color: string,
+    surfaces: readonly string[],
+    floor: number,
+    toward: string,
+    steps = 10,
+): string {
+    if (parseCssColor(color) === null) return color;
+    const valid = surfaces.filter((surface) => parseCssColor(surface) !== null);
+    if (valid.length === 0 || passesAllContrast(color, valid, floor)) return color;
+    const target =
+        parseCssColor(toward) !== null && passesAllContrast(toward, valid, floor)
+            ? toward
+            : minContrastOver(CONTRAST_BLACK, valid) > minContrastOver(CONTRAST_WHITE, valid)
+              ? CONTRAST_BLACK
+              : CONTRAST_WHITE;
+    for (let step = 1; step <= steps; step++) {
+        const candidate = mixColors(target, color, step / steps);
+        if (passesAllContrast(candidate, valid, floor)) return candidate;
+    }
+    return target;
+}
+
+/**
+ * Ensures `color` meets `floor` on `baseSurfaces` AND on its own soft tint
+ * `mixColors(candidate, tintAnchor, tintAlpha)`. Falls back to `ensureContrast` over
+ * `baseSurfaces` if even black/white cannot clear the self-tinted surface (e.g. mid-grey `#777`).
+ */
+export function ensureSelfTintedContrast(
+    color: string,
+    baseSurfaces: readonly string[],
+    tintAnchor: string,
+    tintAlpha: number,
+    floor: number,
+    toward: string,
+): string {
+    if (parseCssColor(color) === null) return color;
+    const validBase = baseSurfaces.filter((surface) => parseCssColor(surface) !== null);
+    const hasAnchor = parseCssColor(tintAnchor) !== null;
+    if (validBase.length === 0 && !hasAnchor) return color;
+
+    const passesSelf = (candidate: string): boolean => {
+        const surfaces = hasAnchor
+            ? [...validBase, mixColors(candidate, tintAnchor, tintAlpha)]
+            : validBase;
+        return passesAllContrast(candidate, surfaces, floor);
+    };
+
+    if (passesSelf(color)) return color;
+
+    const target =
+        parseCssColor(toward) !== null && passesSelf(toward)
+            ? toward
+            : passesSelf(CONTRAST_BLACK) && !passesSelf(CONTRAST_WHITE)
+              ? CONTRAST_BLACK
+              : passesSelf(CONTRAST_WHITE) && !passesSelf(CONTRAST_BLACK)
+                ? CONTRAST_WHITE
+                : minContrastOver(CONTRAST_BLACK, validBase) >
+                    minContrastOver(CONTRAST_WHITE, validBase)
+                  ? CONTRAST_BLACK
+                  : CONTRAST_WHITE;
+
+    if (!passesSelf(target)) {
+        return ensureContrast(color, validBase, floor, toward, CONTRAST_STEPS);
+    }
+
+    for (let step = 1; step <= CONTRAST_STEPS; step++) {
+        const candidate = mixColors(target, color, step / CONTRAST_STEPS);
+        if (passesSelf(candidate)) return candidate;
+    }
+    return target;
+}

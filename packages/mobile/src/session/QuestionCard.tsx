@@ -86,8 +86,15 @@ export const QuestionCard = memo(function QuestionCard(props: {
     return (
         <View
             accessibilityLabel="Agent input request"
-            style={[styles.card, { backgroundColor: theme.card, borderColor: theme.accent }]}>
-            <Text style={[styles.kicker, { color: theme.accent }]}>
+            style={[
+                styles.card,
+                {
+                    backgroundColor: theme.questionTint,
+                    borderColor: theme.questionBorder,
+                    borderLeftColor: theme.questionAccent,
+                },
+            ]}>
+            <Text style={[styles.kicker, { color: theme.questionAccent }]}>
                 {request.questions.length > 1
                     ? `has ${request.questions.length} questions`
                     : "has a question"}
@@ -128,13 +135,15 @@ export const QuestionCard = memo(function QuestionCard(props: {
                                     style={[
                                         styles.option,
                                         {
-                                            borderColor: selected ? theme.accent : theme.hairline,
+                                            borderColor: selected
+                                                ? theme.questionAccent
+                                                : theme.hairline,
                                             backgroundColor: selected
-                                                ? theme.selected
+                                                ? theme.questionTint
                                                 : theme.background,
                                         },
                                     ]}>
-                                    <Text style={[styles.mark, { color: theme.accent }]}>
+                                    <Text style={[styles.mark, { color: theme.questionAccent }]}>
                                         {selected ? (question.multiSelect ? "✓" : "●") : "○"}
                                     </Text>
                                     <View style={styles.optionText}>
@@ -217,8 +226,9 @@ const styles = StyleSheet.create({
         marginHorizontal: 16,
         marginVertical: 6,
         padding: 14,
-        borderRadius: 18,
+        borderRadius: 16,
         borderWidth: 1,
+        borderLeftWidth: 3,
         gap: 10,
     },
     kicker: { fontSize: TYPE.caption, fontWeight: "700" },

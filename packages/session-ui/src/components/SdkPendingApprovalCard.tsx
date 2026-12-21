@@ -109,12 +109,12 @@ export const SdkPendingApprovalCard = memo(function SdkPendingApprovalCard({
         <section
             aria-label={request.title}
             className={cn(
-                "border-warning/40 bg-card rounded-xl border p-3.5 shadow-sm",
+                "rounded-xl border border-[color-mix(in_srgb,var(--ansi-yellow,var(--warning))_34%,var(--border))] border-l-[3px] border-l-[var(--ansi-yellow,var(--warning))] bg-[color-mix(in_srgb,var(--ansi-yellow,var(--warning))_6%,var(--card))] p-3.5 shadow-sm",
                 className,
             )}>
             <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex min-w-0 items-center gap-2">
-                    <span className="bg-warning/15 text-warning shrink-0 rounded-md px-2 py-0.5 text-xs font-medium">
+                    <span className="shrink-0 rounded-md bg-[color-mix(in_srgb,var(--ansi-yellow,var(--warning))_14%,var(--card))] px-2 py-0.5 text-xs font-semibold text-[var(--ansi-yellow,var(--warning))]">
                         {REQUEST_KIND_LABELS[request.requestKind]}
                     </span>
                     <h4 className="text-foreground m-0 truncate text-sm font-medium">
@@ -183,7 +183,7 @@ export const SdkPendingApprovalCard = memo(function SdkPendingApprovalCard({
                                 "focus-visible:ring-ring inline-flex min-h-[44px] flex-1 items-center justify-center rounded-lg px-3.5 py-2 text-sm font-medium transition-colors focus-visible:ring-2 focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-50",
                                 isDeny
                                     ? "border-border bg-secondary/60 text-foreground hover:bg-destructive/15 hover:text-destructive border"
-                                    : "bg-accent text-accent-foreground hover:bg-accent/90",
+                                    : "bg-success text-success-foreground hover:bg-success/90",
                             )}>
                             {DECISION_LABELS[decision]}
                         </button>

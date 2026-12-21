@@ -1,7 +1,17 @@
 import type { ThemeSource, ResolvedTheme, CssVariables, XtermTheme } from "../types/theme";
-import { contrastRatio, darken, hexToRgba, isLightColor, parseCssColor } from "./color-utils";
+import {
+    contrastRatio,
+    darken,
+    ensureContrast,
+    ensureSelfTintedContrast,
+    hexToRgba,
+    isLightColor,
+    mixColors,
+    parseCssColor,
+} from "./color-utils";
 
 const READABLE_FILL_TEXT_FLOOR = 4.5;
+const BADGE_TINT_ALPHA = 0.14;
 
 function readableForeground(fill: string, preferred: string): string {
     if (
@@ -18,11 +28,46 @@ function readableForeground(fill: string, preferred: string): string {
 export function deriveTheme(source: ThemeSource): ResolvedTheme {
     const { colors } = source;
     const { ansi } = colors;
+    const overrides = source.overrides;
+
+    const effectiveBg = overrides?.["--background"] ?? colors.background;
+    const effectiveFg = overrides?.["--foreground"] ?? colors.foreground;
+    const effectiveAccent = overrides?.["--accent"] ?? ansi.blue;
+    const bgIsLight = isLightColor(effectiveBg);
+    // Keep `--card` readable on imported themes whose `ansi.black` flips polarity against background.
+    const defaultCard =
+        parseCssColor(ansi.black) !== null && isLightColor(ansi.black) !== bgIsLight
+            ? mixColors(colors.foreground, colors.background, 0.04)
+            : ansi.black;
+    const effectiveCard = overrides?.["--card"] ?? defaultCard;
+    const effectiveMutedFg = overrides?.["--muted-foreground"] ?? ansi.brightBlack;
+
+    const samePolarityCard =
+        parseCssColor(effectiveCard) !== null && isLightColor(effectiveCard) === bgIsLight
+            ? effectiveCard
+            : null;
+    const baseSurfaces = samePolarityCard ? [effectiveBg, samePolarityCard] : [effectiveBg];
+    const tintAnchor = samePolarityCard ?? effectiveBg;
+    // Include the subtle 4% lifted code-block / work-group surface used on top of `bg-card`.
+    const liftedSurface =
+        parseCssColor(tintAnchor) !== null && parseCssColor(effectiveFg) !== null
+            ? mixColors(effectiveFg, tintAnchor, 0.04)
+            : null;
+    const contrastSurfaces = liftedSurface ? [...baseSurfaces, liftedSurface] : baseSurfaces;
+    const legibleAnsi = (raw: string) =>
+        ensureSelfTintedContrast(
+            raw,
+            contrastSurfaces,
+            tintAnchor,
+            BADGE_TINT_ALPHA,
+            READABLE_FILL_TEXT_FLOOR,
+            effectiveFg,
+        );
 
     const derived: CssVariables = {
         "--background": colors.background,
         "--foreground": colors.foreground,
-        "--card": ansi.black,
+        "--card": defaultCard,
         "--card-foreground": colors.foreground,
         "--popover": colors.selection,
         "--popover-foreground": colors.foreground,
@@ -37,7 +82,7 @@ export function deriveTheme(source: ThemeSource): ResolvedTheme {
         "--destructive": ansi.red,
         "--destructive-foreground": readableForeground(ansi.red, colors.background),
         "--success": ansi.green,
-        "--success-foreground": colors.background,
+        "--success-foreground": readableForeground(ansi.green, colors.background),
         "--warning": ansi.yellow,
         "--warning-foreground": colors.background,
         "--info": ansi.blue,
@@ -53,6 +98,20 @@ export function deriveTheme(source: ThemeSource): ResolvedTheme {
         "--chart-3": ansi.yellow,
         "--chart-4": ansi.red,
         "--chart-5": ansi.magenta,
+        "--ansi-red": legibleAnsi(ansi.red),
+        "--ansi-green": legibleAnsi(ansi.green),
+        "--ansi-yellow": legibleAnsi(ansi.yellow),
+        "--ansi-blue": legibleAnsi(ansi.blue),
+        "--ansi-magenta": legibleAnsi(ansi.magenta),
+        "--ansi-cyan": legibleAnsi(ansi.cyan),
+        "--ansi-accent": legibleAnsi(effectiveAccent),
+        "--ansi-comment": ensureContrast(
+            effectiveMutedFg,
+            contrastSurfaces,
+            READABLE_FILL_TEXT_FLOOR,
+            effectiveFg,
+            20,
+        ),
         "--sidebar-background": colors.background,
         "--sidebar-foreground": colors.foreground,
         "--sidebar-primary": colors.foreground,
@@ -63,12 +122,15 @@ export function deriveTheme(source: ThemeSource): ResolvedTheme {
         "--sidebar-ring": ansi.blue,
     };
 
-    const css: CssVariables = source.overrides ? { ...derived, ...source.overrides } : derived;
-    if (source.overrides?.["--destructive-foreground"] === undefined) {
+    const css: CssVariables = overrides ? { ...derived, ...overrides } : derived;
+    if (overrides?.["--destructive-foreground"] === undefined) {
         css["--destructive-foreground"] = readableForeground(
             css["--destructive"],
             css["--background"],
         );
+    }
+    if (overrides?.["--success-foreground"] === undefined) {
+        css["--success-foreground"] = readableForeground(css["--success"], css["--background"]);
     }
 
     const xterm: XtermTheme = {

@@ -77,6 +77,14 @@ export interface CssVariables {
     "--chart-3": string;
     "--chart-4": string;
     "--chart-5": string;
+    "--ansi-red": string;
+    "--ansi-green": string;
+    "--ansi-yellow": string;
+    "--ansi-blue": string;
+    "--ansi-magenta": string;
+    "--ansi-cyan": string;
+    "--ansi-accent": string;
+    "--ansi-comment": string;
     "--sidebar-background": string;
     "--sidebar-foreground": string;
     "--sidebar-primary": string;

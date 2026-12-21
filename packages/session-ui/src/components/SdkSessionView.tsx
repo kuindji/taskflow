@@ -304,7 +304,7 @@ export const SdkSessionView = memo(function SdkSessionView({
         return (
             <div
                 className={cn(
-                    "bg-background text-muted-foreground flex h-full min-h-0 flex-1 items-center justify-center p-4 text-sm",
+                    "bg-card text-muted-foreground flex h-full min-h-0 flex-1 items-center justify-center p-4 text-sm",
                     className,
                 )}>
                 {readOnly ? "Loading transcript…" : "Connecting to session…"}
@@ -316,7 +316,7 @@ export const SdkSessionView = memo(function SdkSessionView({
         return (
             <div
                 className={cn(
-                    "bg-background flex h-full min-h-0 flex-1 flex-col items-center justify-center gap-3 p-4 text-center",
+                    "bg-card flex h-full min-h-0 flex-1 flex-col items-center justify-center gap-3 p-4 text-center",
                     className,
                 )}>
                 <div className="text-destructive text-sm font-medium">
@@ -349,7 +349,7 @@ export const SdkSessionView = memo(function SdkSessionView({
                 data-sdk-chat-pane=""
                 tabIndex={-1}
                 className={cn(
-                    "bg-background flex h-full min-h-0 min-w-0 flex-1 flex-col outline-none",
+                    "bg-card flex h-full min-h-0 min-w-0 flex-1 flex-col outline-none",
                     className,
                 )}>
                 <SdkTimeline
@@ -391,7 +391,7 @@ export const SdkSessionView = memo(function SdkSessionView({
                 {dockRequests.length > 0 ? (
                     <div
                         data-testid="sdk-pending-requests-dock"
-                        className="border-border/70 bg-background/95 max-h-[45vh] overflow-y-auto border-t px-3 py-2.5 sm:px-4">
+                        className="border-border/70 bg-card/95 max-h-[45vh] overflow-y-auto border-t px-3 py-2.5 sm:px-4">
                         <div className="mx-auto flex w-full max-w-3xl flex-col gap-2.5">
                             {dockRequests.map((req) =>
                                 req.kind === "approval" ? (

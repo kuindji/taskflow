@@ -91,10 +91,10 @@ export const SdkProposedPlanCard = memo(function SdkProposedPlanCard({
 
     const statusBadgeClass =
         item.status === "approved"
-            ? "bg-success/15 text-success"
+            ? "bg-[color-mix(in_srgb,var(--ansi-green,var(--success))_14%,var(--card))] text-[var(--ansi-green,var(--success))]"
             : item.status === "rejected"
-              ? "bg-destructive/15 text-destructive"
-              : "bg-secondary text-secondary-foreground";
+              ? "bg-[color-mix(in_srgb,var(--ansi-red,var(--destructive))_14%,var(--card))] text-[var(--ansi-red,var(--destructive))]"
+              : "bg-[color-mix(in_srgb,var(--ansi-magenta,var(--accent))_14%,var(--card))] text-[var(--ansi-magenta,var(--accent))]";
 
     const statusLabel =
         item.status === "approved"
@@ -124,7 +124,7 @@ export const SdkProposedPlanCard = memo(function SdkProposedPlanCard({
         <section
             aria-label={title}
             className={cn(
-                "border-border/80 bg-card/70 rounded-2xl border p-4 shadow-sm",
+                "rounded-xl border border-[color-mix(in_srgb,var(--ansi-magenta,var(--accent))_32%,var(--border))] border-l-[3px] border-l-[var(--ansi-magenta,var(--accent))] bg-[color-mix(in_srgb,var(--ansi-magenta,var(--accent))_6%,var(--card))] p-4 shadow-sm",
                 className,
             )}>
             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -265,7 +265,7 @@ export const SdkProposedPlanCard = memo(function SdkProposedPlanCard({
                                             "allow_once",
                                         )
                                     }
-                                    className="bg-accent text-accent-foreground hover:bg-accent/90 focus-visible:ring-ring inline-flex min-h-[44px] flex-1 items-center justify-center rounded-lg px-4 py-2 text-sm font-medium transition-colors focus-visible:ring-2 focus-visible:outline-none disabled:opacity-50">
+                                    className="bg-success text-success-foreground hover:bg-success/90 focus-visible:ring-ring inline-flex min-h-[44px] flex-1 items-center justify-center rounded-lg px-4 py-2 text-sm font-medium transition-colors focus-visible:ring-2 focus-visible:outline-none disabled:opacity-50">
                                     Approve &amp; implement
                                 </button>
                             ) : null}

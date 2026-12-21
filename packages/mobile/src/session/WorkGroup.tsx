@@ -99,7 +99,11 @@ export const WorkGroup = memo(
         const more = row.count - 1;
         return (
             <MessageMediaContext.Provider value={groupMedia}>
-                <View style={[styles.wrap, { borderLeftColor: theme.border }]}>
+                <View
+                    style={[
+                        styles.wrap,
+                        { backgroundColor: theme.card, borderColor: theme.hairline },
+                    ]}>
                     <Pressable
                         accessibilityRole="button"
                         accessibilityState={{ expanded: open, disabled: !hasSteps }}
@@ -111,12 +115,10 @@ export const WorkGroup = memo(
                         disabled={!hasSteps}
                         onPress={() => sessionUi.setWorkOpen(sessionKey, row.id, !open)}
                         style={styles.toggle}>
-                        {hasSteps ? (
-                            <ChevronIcon color={theme.mutedForeground} rotated={open} />
-                        ) : null}
+                        {hasSteps ? <ChevronIcon color={theme.accent} rotated={open} /> : null}
                         <Text
                             numberOfLines={1}
-                            style={[styles.preview, { color: theme.mutedForeground }]}>
+                            style={[styles.preview, { color: theme.cardForeground }]}>
                             {row.preview}
                         </Text>
                         {more > 0 ? (
@@ -126,7 +128,7 @@ export const WorkGroup = memo(
                         ) : null}
                     </Pressable>
                     {open ? (
-                        <View style={styles.items}>
+                        <View style={[styles.items, { borderTopColor: theme.hairline }]}>
                             {row.itemIds.map((id) => (
                                 <WorkItemRow key={id} itemId={id} />
                             ))}
@@ -145,11 +147,17 @@ export const WorkGroup = memo(
 );
 
 const styles = StyleSheet.create({
-    wrap: { marginLeft: 20, marginRight: 16, paddingLeft: 12, borderLeftWidth: 2 },
+    wrap: {
+        marginHorizontal: 16,
+        marginVertical: 4,
+        paddingHorizontal: 12,
+        borderRadius: 14,
+        borderWidth: StyleSheet.hairlineWidth,
+    },
     toggle: { flexDirection: "row", alignItems: "center", gap: 8, minHeight: 44 },
-    preview: { flex: 1, minWidth: 0, fontSize: TYPE.caption },
+    preview: { flex: 1, minWidth: 0, fontSize: TYPE.caption, fontWeight: "500" },
     more: { fontSize: TYPE.caption },
-    items: { paddingBottom: 6 },
+    items: { borderTopWidth: StyleSheet.hairlineWidth, paddingTop: 4, paddingBottom: 6 },
     viewed: { gap: VIEWED_GAP, paddingBottom: 6 },
     viewedRow: { flexDirection: "row", gap: VIEWED_GAP },
 });

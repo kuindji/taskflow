@@ -221,7 +221,7 @@ const WorkLogGroupRow = memo(function WorkLogGroupRow({
 }) {
     const [userExpanded, setUserExpanded] = useState(false);
 
-    // Scalars only: a fresh array from the selector would never compare equal.
+    // Scalars only: a fresh array or nested object from the selector would never compare equal.
     const groupSummary = useSdkSessionStore(
         useShallow((state) => {
             const summary = summarizeWorkGroup(
@@ -232,6 +232,12 @@ const WorkLogGroupRow = memo(function WorkLogGroupRow({
                 active: summary.active,
                 preview: summary.preview,
                 stepCount: summary.stepIds.length,
+                readCount: summary.counts.reads,
+                editCount: summary.counts.edits,
+                commandCount: summary.counts.commands,
+                searchCount: summary.counts.searches,
+                toolCount: summary.counts.tools,
+                todoCount: summary.counts.todos,
             };
         }),
     );
@@ -275,10 +281,11 @@ const WorkLogGroupRow = memo(function WorkLogGroupRow({
 
     return (
         <WorkLogBlock layout="standalone">
-            <div className="border-border/60 bg-card/40 rounded-xl border px-2 py-1">
+            <div className="border-border/70 rounded-xl border bg-[color-mix(in_srgb,var(--card)_96%,var(--foreground))] px-2 py-1">
                 <WorkLogButton
                     aria-expanded={stepCount > 0 ? expanded : undefined}
                     disabled={stepCount === 0}
+                    wrapLabel
                     onClick={() => setUserExpanded(!expanded)}
                     icon={
                         isActivelyRunning ? (
@@ -293,11 +300,52 @@ const WorkLogGroupRow = memo(function WorkLogGroupRow({
                         )
                     }
                     label={
-                        <span className="inline-flex min-w-0 items-baseline gap-2 text-xs">
-                            <span className="text-foreground font-medium">{headerTitle}</span>
-                            {preview ? (
-                                <span className="text-muted-foreground truncate font-mono">
-                                    {preview}
+                        <span className="flex min-w-0 flex-col gap-1 text-xs">
+                            <span className="flex min-w-0 items-baseline gap-2">
+                                <span className="text-foreground shrink-0 font-medium">
+                                    {headerTitle}
+                                </span>
+                                {preview ? (
+                                    <span className="text-muted-foreground min-w-0 truncate font-mono">
+                                        {preview}
+                                    </span>
+                                ) : null}
+                            </span>
+                            {stepCount > 0 ? (
+                                <span className="flex flex-wrap items-center gap-1 font-mono text-[11px]">
+                                    {groupSummary.readCount > 0 ? (
+                                        <span className="rounded-full bg-[color-mix(in_srgb,var(--ansi-cyan,var(--accent))_14%,var(--card))] px-1.5 py-0.5 text-[var(--ansi-cyan,var(--accent))]">
+                                            {groupSummary.readCount} read
+                                        </span>
+                                    ) : null}
+                                    {groupSummary.searchCount > 0 ? (
+                                        <span className="rounded-full bg-[color-mix(in_srgb,var(--ansi-blue,var(--accent))_14%,var(--card))] px-1.5 py-0.5 text-[var(--ansi-blue,var(--accent))]">
+                                            {groupSummary.searchCount} search
+                                        </span>
+                                    ) : null}
+                                    {groupSummary.editCount > 0 ? (
+                                        <span className="rounded-full bg-[color-mix(in_srgb,var(--ansi-green,var(--success))_14%,var(--card))] px-1.5 py-0.5 text-[var(--ansi-green,var(--success))]">
+                                            {groupSummary.editCount} edit
+                                        </span>
+                                    ) : null}
+                                    {groupSummary.commandCount > 0 ? (
+                                        <span className="rounded-full bg-[color-mix(in_srgb,var(--ansi-yellow,var(--warning))_14%,var(--card))] px-1.5 py-0.5 text-[var(--ansi-yellow,var(--warning))]">
+                                            {groupSummary.commandCount} cmd
+                                        </span>
+                                    ) : null}
+                                    {groupSummary.toolCount > 0 ? (
+                                        <span className="rounded-full bg-[color-mix(in_srgb,var(--ansi-magenta,var(--accent))_14%,var(--card))] px-1.5 py-0.5 text-[var(--ansi-magenta,var(--accent))]">
+                                            {groupSummary.toolCount} tool
+                                        </span>
+                                    ) : null}
+                                    {groupSummary.todoCount > 0 ? (
+                                        <span className="rounded-full bg-[color-mix(in_srgb,var(--ansi-accent,var(--accent))_14%,var(--card))] px-1.5 py-0.5 text-[var(--ansi-accent,var(--accent))]">
+                                            {groupSummary.todoCount}{" "}
+                                            {groupSummary.todoCount === 1
+                                                ? "checklist"
+                                                : "checklists"}
+                                        </span>
+                                    ) : null}
                                 </span>
                             ) : null}
                         </span>
@@ -399,7 +447,7 @@ const TimelineItemLeafRow = memo(function TimelineItemLeafRow({
                         <UserMessageMedia attachments={item.attachments} gallery={gallery} />
                     ) : null}
                     {hasText ? (
-                        <div className="bg-secondary/90 text-foreground border-border/70 max-w-[85%] rounded-2xl border px-3.5 py-2.5 text-sm leading-relaxed break-words whitespace-pre-wrap select-text">
+                        <div className="text-foreground max-w-[85%] rounded-2xl rounded-br-[5px] border border-[color-mix(in_srgb,var(--accent)_30%,var(--border))] bg-[color-mix(in_srgb,var(--accent)_13%,var(--card))] px-3.5 py-2.5 text-sm leading-relaxed break-words whitespace-pre-wrap shadow-xs select-text">
                             <div>{item.text}</div>
                             {item.textTruncated && onLoadDetail ? (
                                 <button
@@ -516,6 +564,19 @@ function TimelineTailScroller({
             scroller.scrollTop = scroller.scrollHeight;
         }
     }, [lastSequence, itemCount, scrollerRef, pinnedRef]);
+
+    // Keep a pinned timeline anchored to the bottom when composer autogrow shrinks the viewport.
+    useLayoutEffect(() => {
+        const scroller = scrollerRef.current;
+        if (!scroller || typeof ResizeObserver === "undefined") return undefined;
+        const observer = new ResizeObserver(() => {
+            if (pinnedRef.current) {
+                scroller.scrollTop = scroller.scrollHeight;
+            }
+        });
+        observer.observe(scroller);
+        return () => observer.disconnect();
+    }, [scrollerRef, pinnedRef]);
 
     return null;
 }

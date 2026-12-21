@@ -1,4 +1,4 @@
-import type { SdkToolCallItem } from "@taskflow/shared";
+import { mixColors, type SdkToolCallItem } from "@taskflow/shared";
 import { messageMediaItems, useSdkSessionStore, viewedImageItem } from "@taskflow/session-ui/core";
 import { memo, useMemo, type ReactElement } from "react";
 import { StyleSheet, Text, View } from "react-native";
@@ -73,10 +73,12 @@ export const WorkItemRow = memo(function WorkItemRow(props: {
     const item = useSdkSessionStore((state) => state.sessions[sessionKey]?.itemsById[props.itemId]);
     if (!item) return null;
 
-    const line = (kind: string, text: string, suffix?: string) => (
+    const line = (kind: string, text: string, accent: string, suffix?: string) => (
         <View style={styles.line}>
-            <Text style={[styles.kind, { color: theme.mutedForeground }]}>{kind}</Text>
-            <Text selectable style={[styles.code, { color: theme.foreground }]}>
+            <View style={[styles.badge, { backgroundColor: mixColors(accent, theme.card, 0.14) }]}>
+                <Text style={[styles.kind, { color: accent }]}>{kind}</Text>
+            </View>
+            <Text selectable style={[styles.code, { color: theme.cardForeground }]}>
                 {text}
             </Text>
             {suffix ? (
@@ -97,7 +99,7 @@ export const WorkItemRow = memo(function WorkItemRow(props: {
                       : `exit ${item.exitCode}`;
             return (
                 <View>
-                    {line("run", `$ ${item.command}`, exit)}
+                    {line("run", `$ ${item.command}`, theme.ansiYellow, exit)}
                     <CommandOutput
                         itemId={item.id}
                         output={item.output}
@@ -108,18 +110,22 @@ export const WorkItemRow = memo(function WorkItemRow(props: {
             );
         }
         case "file_change":
-            return line(item.operation, item.path);
+            return line(
+                item.operation,
+                item.path,
+                item.operation === "delete" ? theme.ansiRed : theme.ansiGreen,
+            );
         case "file_read":
             return (
                 <View>
-                    {line("read", item.path)}
+                    {line("read", item.path, theme.ansiCyan)}
                     {item.status === "failed" ? null : (
                         <ViewedImage path={item.path} pending={item.status === "running"} />
                     )}
                 </View>
             );
         case "file_search":
-            return line("search", item.pattern ?? item.query);
+            return line("search", item.pattern ?? item.query, theme.ansiBlue);
         case "tool_call":
             return (
                 <View>
@@ -128,6 +134,7 @@ export const WorkItemRow = memo(function WorkItemRow(props: {
                         item.inputSummary
                             ? `${item.toolName}: ${item.inputSummary}`
                             : item.toolName,
+                        theme.ansiMagenta,
                     )}
                     {item.outputImages?.length ? (
                         <OutputImages itemId={item.id} images={item.outputImages} />
@@ -139,7 +146,15 @@ export const WorkItemRow = memo(function WorkItemRow(props: {
                 <View>
                     {item.items.map((entry, index) => (
                         <View key={entry.id ?? index}>
-                            {line(TODO_LABELS[entry.status], entry.text)}
+                            {line(
+                                TODO_LABELS[entry.status],
+                                entry.text,
+                                entry.status === "completed"
+                                    ? theme.ansiGreen
+                                    : entry.status === "in_progress"
+                                      ? theme.accent
+                                      : theme.mutedForeground,
+                            )}
                         </View>
                     ))}
                 </View>
@@ -150,11 +165,18 @@ export const WorkItemRow = memo(function WorkItemRow(props: {
 });
 
 const styles = StyleSheet.create({
-    line: { flexDirection: "row", alignItems: "baseline", gap: 8, paddingVertical: 5 },
-    kind: { width: 46, fontSize: TYPE.caption },
+    line: { flexDirection: "row", alignItems: "center", gap: 8, paddingVertical: 5 },
+    badge: {
+        minWidth: 48,
+        paddingHorizontal: 6,
+        paddingVertical: 2,
+        borderRadius: 6,
+        alignItems: "center",
+    },
+    kind: { fontFamily: FONT_CODE, fontSize: 11, fontWeight: "600" },
     code: { flex: 1, minWidth: 0, fontFamily: FONT_CODE, fontSize: 12.5 },
     suffix: { fontSize: TYPE.caption },
-    media: { paddingLeft: 54, paddingBottom: 6 },
+    media: { paddingLeft: 56, paddingBottom: 6 },
     thumbnails: { flexDirection: "row", flexWrap: "wrap", gap: 6 },
     pending: { borderRadius: 10 },
 });

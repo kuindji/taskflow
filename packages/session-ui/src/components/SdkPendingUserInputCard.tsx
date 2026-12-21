@@ -91,9 +91,12 @@ export const SdkPendingUserInputCard = memo(function SdkPendingUserInputCard({
         <form
             onSubmit={handleSubmit}
             aria-label="Agent input request"
-            className={cn("border-accent/40 bg-card rounded-xl border p-3.5 shadow-sm", className)}>
+            className={cn(
+                "rounded-xl border border-[color-mix(in_srgb,var(--ansi-cyan,var(--accent))_34%,var(--border))] border-l-[3px] border-l-[var(--ansi-cyan,var(--accent))] bg-[color-mix(in_srgb,var(--ansi-cyan,var(--accent))_6%,var(--card))] p-3.5 shadow-sm",
+                className,
+            )}>
             <div className="mb-3 flex items-center justify-between gap-2">
-                <span className="bg-accent/15 text-accent rounded-md px-2 py-0.5 text-xs font-medium">
+                <span className="rounded-md bg-[color-mix(in_srgb,var(--ansi-cyan,var(--accent))_14%,var(--card))] px-2 py-0.5 text-xs font-semibold text-[var(--ansi-cyan,var(--accent))]">
                     Input requested
                 </span>
                 {request.questions.length > 1 ? (
@@ -146,8 +149,8 @@ export const SdkPendingUserInputCard = memo(function SdkPendingUserInputCard({
                                                 className={cn(
                                                     "focus-visible:ring-ring flex min-h-[44px] w-full items-start gap-2.5 rounded-lg border px-3 py-2 text-left transition-colors focus-visible:ring-2 focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-50",
                                                     isSelected
-                                                        ? "border-accent bg-accent/10 text-foreground"
-                                                        : "border-border/70 bg-secondary/30 text-foreground/85 hover:bg-secondary/60",
+                                                        ? "border-[var(--ansi-cyan,var(--accent))] bg-[color-mix(in_srgb,var(--ansi-cyan,var(--accent))_12%,var(--card))] text-foreground"
+                                                        : "border-border/70 bg-background/60 text-foreground/85 hover:bg-secondary/50",
                                                 )}>
                                                 <span
                                                     aria-hidden="true"
@@ -157,7 +160,7 @@ export const SdkPendingUserInputCard = memo(function SdkPendingUserInputCard({
                                                             ? "rounded"
                                                             : "rounded-full",
                                                         isSelected
-                                                            ? "border-accent bg-accent text-accent-foreground"
+                                                            ? "border-[var(--ansi-cyan,var(--accent))] bg-[var(--ansi-cyan,var(--accent))] text-background"
                                                             : "border-muted-foreground/60",
                                                     )}>
                                                     {isSelected

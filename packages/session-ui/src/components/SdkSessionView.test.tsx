@@ -352,14 +352,18 @@ describe("SdkSessionView", () => {
         expect(workLogBtn?.getAttribute("aria-expanded")).toBe("true");
 
         // 4. Composer setConfig selector (behind the session-options button) sends MSG.SDK_SESSION_SET_CONFIG.
-        expect(document.querySelector("select[aria-label='Model']")).toBeNull();
+        expect(document.querySelector("[role='radiogroup'][aria-label='Model']")).toBeNull();
         await openSessionOptions(container);
-        const modelSelect = document.querySelector<HTMLSelectElement>("select[aria-label='Model']");
-        expect(modelSelect).toBeTruthy();
+        const modelGroup = document.querySelector<HTMLElement>(
+            "[role='radiogroup'][aria-label='Model']",
+        );
+        expect(modelGroup).toBeTruthy();
+        const sonnetRadio = Array.from(
+            modelGroup?.querySelectorAll<HTMLButtonElement>("[role='radio']") ?? [],
+        ).find((el) => el.textContent?.includes("Sonnet 4.6"));
+        expect(sonnetRadio).toBeTruthy();
         await act(async () => {
-            if (!modelSelect) return;
-            modelSelect.value = "claude-sonnet-4-6";
-            modelSelect.dispatchEvent(new Event("change", { bubbles: true }));
+            sonnetRadio?.click();
             await Promise.resolve();
         });
         expect(fake.requests.find((r) => r.type === MSG.SDK_SESSION_SET_CONFIG)?.payload).toEqual({
@@ -368,10 +372,10 @@ describe("SdkSessionView", () => {
         });
 
         // 5. Interrupt -> Force Stop escalation after delay.
-        const interruptBtn = Array.from(container.querySelectorAll("button")).find(
-            (b) => b.textContent?.trim() === "Interrupt",
+        const interruptBtn = container.querySelector<HTMLButtonElement>(
+            "button[aria-label='Interrupt']",
         );
-        expect(interruptBtn).toBeDefined();
+        expect(interruptBtn).toBeTruthy();
         act(() => {
             interruptBtn?.click();
         });
@@ -383,10 +387,10 @@ describe("SdkSessionView", () => {
         await act(async () => {
             await new Promise((resolve) => setTimeout(resolve, 25));
         });
-        const forceStopBtn = Array.from(container.querySelectorAll("button")).find(
-            (b) => b.textContent?.trim() === "Force Stop",
+        const forceStopBtn = container.querySelector<HTMLButtonElement>(
+            "button[aria-label='Force Stop']",
         );
-        expect(forceStopBtn).toBeDefined();
+        expect(forceStopBtn).toBeTruthy();
         act(() => {
             forceStopBtn?.click();
         });
@@ -533,9 +537,7 @@ describe("SdkSessionView", () => {
             setter?.call(textarea, "Keep my draft");
             textarea.dispatchEvent(new Event("input", { bubbles: true }));
         });
-        const sendBtn = Array.from(container.querySelectorAll("button")).find(
-            (b) => b.textContent?.trim() === "Send",
-        );
+        const sendBtn = container.querySelector<HTMLButtonElement>("button[aria-label='Send']");
         await act(async () => {
             sendBtn?.click();
             await Promise.resolve();
@@ -648,16 +650,18 @@ describe("SdkSessionView", () => {
         const errBanner = container.querySelector("[data-testid='sdk-session-error']");
         expect(errBanner?.textContent).toContain("Rate limit exceeded on provider");
 
-        // 3. Unset effort starts at "" default placeholder and selecting the first option ("medium") fires setConfig.
+        // 3. Unset effort starts unselected and selecting the first option ("medium") fires setConfig.
         await openSessionOptions(container);
-        const effortSelect = document.querySelector<HTMLSelectElement>(
-            "select[aria-label='Effort']",
+        const effortGroup = document.querySelector<HTMLElement>(
+            "[role='radiogroup'][aria-label='Effort']",
         );
-        expect(effortSelect?.value).toBe("");
+        expect(effortGroup?.querySelector("[role='radio'][aria-checked='true']")).toBeNull();
+        const mediumRadio = Array.from(
+            effortGroup?.querySelectorAll<HTMLButtonElement>("[role='radio']") ?? [],
+        ).find((el) => el.textContent?.trim() === "Medium");
+        expect(mediumRadio).toBeTruthy();
         await act(async () => {
-            if (!effortSelect) return;
-            effortSelect.value = "medium";
-            effortSelect.dispatchEvent(new Event("change", { bubbles: true }));
+            mediumRadio?.click();
             await Promise.resolve();
         });
         expect(fake.requests.find((r) => r.type === MSG.SDK_SESSION_SET_CONFIG)?.payload).toEqual({
@@ -953,9 +957,7 @@ describe("SdkSessionView", () => {
         act(() => {
             if (textarea1) setTextarea(textarea1, "First message");
         });
-        const sendBtn1 = Array.from(container.querySelectorAll("button")).find(
-            (b) => b.textContent?.trim() === "Send",
-        );
+        const sendBtn1 = container.querySelector<HTMLButtonElement>("button[aria-label='Send']");
         act(() => {
             sendBtn1?.click();
         });

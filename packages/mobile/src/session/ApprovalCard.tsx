@@ -65,7 +65,11 @@ export const ApprovalCard = memo(function ApprovalCard(props: {
             accessibilityLabel={request.title}
             style={[
                 styles.card,
-                { backgroundColor: theme.warningTint, borderColor: theme.warning },
+                {
+                    backgroundColor: theme.warningTint,
+                    borderColor: theme.warning,
+                    borderLeftColor: theme.warning,
+                },
             ]}>
             <Text style={[styles.kicker, { color: theme.warning }]}>
                 {REQUEST_KIND_LABELS[request.requestKind]}
@@ -119,8 +123,9 @@ const styles = StyleSheet.create({
         marginHorizontal: 16,
         marginVertical: 6,
         padding: 14,
-        borderRadius: 18,
+        borderRadius: 16,
         borderWidth: 1,
+        borderLeftWidth: 3,
         gap: 8,
     },
     kicker: { fontSize: TYPE.caption, fontWeight: "700" },

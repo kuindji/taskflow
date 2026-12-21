@@ -86,6 +86,7 @@ describe("summarizeWorkGroup", () => {
             stepIds: ["f1"],
             active: false,
             preview: "Read a.ts",
+            counts: { reads: 1, edits: 0, commands: 0, searches: 0, tools: 0, todos: 0 },
         });
     });
 
@@ -95,6 +96,7 @@ describe("summarizeWorkGroup", () => {
             stepIds: ["c1"],
             active: true,
             preview: "Thinking…",
+            counts: { reads: 0, edits: 0, commands: 1, searches: 0, tools: 0, todos: 0 },
         });
     });
 
@@ -103,6 +105,7 @@ describe("summarizeWorkGroup", () => {
         expect(summarizeWorkGroup(["f1", "c1"], byId(items))).toMatchObject({
             active: true,
             preview: "Running command",
+            counts: { reads: 1, edits: 0, commands: 1, searches: 0, tools: 0, todos: 0 },
         });
     });
 
@@ -111,6 +114,7 @@ describe("summarizeWorkGroup", () => {
             stepIds: [],
             active: false,
             preview: "",
+            counts: { reads: 0, edits: 0, commands: 0, searches: 0, tools: 0, todos: 0 },
         });
     });
 });

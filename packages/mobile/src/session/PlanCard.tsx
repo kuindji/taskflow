@@ -55,13 +55,21 @@ export const PlanCard = memo(function PlanCard(props: {
               : "Plan";
     const statusColor =
         item.status === "approved"
-            ? theme.success
+            ? theme.ansiGreen
             : item.status === "rejected"
-              ? theme.destructive
-              : theme.accent;
+              ? theme.ansiRed
+              : theme.planAccent;
 
     return (
-        <View style={[styles.card, { borderColor: theme.border, backgroundColor: theme.card }]}>
+        <View
+            style={[
+                styles.card,
+                {
+                    borderColor: theme.planBorder,
+                    borderLeftColor: theme.planAccent,
+                    backgroundColor: theme.planTint,
+                },
+            ]}>
             <Text style={[styles.kicker, { color: statusColor }]}>{statusLabel}</Text>
             <View style={collapsed ? styles.collapsed : undefined}>
                 <ThemedMarkdown markdown={item.markdown} streaming={item.streaming} />
@@ -165,8 +173,9 @@ const styles = StyleSheet.create({
         marginHorizontal: 16,
         marginVertical: 6,
         padding: 14,
-        borderRadius: 18,
+        borderRadius: 16,
         borderWidth: 1,
+        borderLeftWidth: 3,
         gap: 6,
     },
     kicker: { fontSize: TYPE.caption, fontWeight: "700" },

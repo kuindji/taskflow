@@ -277,17 +277,34 @@ export function Composer(props: {
                 onRetry={(id) => session?.drafts.retry(id)}
             />
             <View
-                style={[styles.box, { backgroundColor: theme.card, borderColor: theme.hairline }]}>
+                style={[
+                    styles.box,
+                    planActive
+                        ? { backgroundColor: theme.planTint, borderColor: theme.planBorder }
+                        : { backgroundColor: theme.card, borderColor: theme.hairline },
+                ]}>
                 {permission ? (
                     <Pressable
                         accessibilityRole="button"
                         accessibilityLabel={`Session options, permissions: ${currentLabel}`}
                         hitSlop={6}
                         onPress={pickPermission}
-                        style={styles.options}>
-                        <SlidersIcon color={theme.mutedForeground} fill={theme.card} />
+                        style={[
+                            styles.options,
+                            planActive && {
+                                backgroundColor: theme.planTint,
+                                borderColor: theme.planBorder,
+                                borderWidth: StyleSheet.hairlineWidth,
+                                borderRadius: 16,
+                                paddingHorizontal: 8,
+                            },
+                        ]}>
+                        <SlidersIcon
+                            color={planActive ? theme.planAccent : theme.mutedForeground}
+                            fill={planActive ? theme.planTint : theme.card}
+                        />
                         {planActive ? (
-                            <Text style={[styles.optionsLabel, { color: theme.foreground }]}>
+                            <Text style={[styles.optionsLabel, { color: theme.planAccent }]}>
                                 {currentLabel}
                             </Text>
                         ) : null}
@@ -335,8 +352,8 @@ export function Composer(props: {
                                       borderColor: theme.destructive,
                                   }
                                 : {
-                                      backgroundColor: theme.background,
-                                      borderColor: theme.hairline,
+                                      backgroundColor: theme.warningTint,
+                                      borderColor: theme.warning,
                                   },
                             (mode === "interrupting" ||
                                 mode === "stopping" ||
@@ -350,7 +367,7 @@ export function Composer(props: {
                                     color:
                                         mode === "force-stop"
                                             ? theme.destructiveForeground
-                                            : theme.foreground,
+                                            : theme.warning,
                                 },
                             ]}>
                             {stopLabel}

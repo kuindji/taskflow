@@ -85,12 +85,22 @@ export function describeWorkItemPreview(item: SdkTurnItem | undefined): string {
     }
 }
 
+export interface WorkGroupCounts {
+    reads: number;
+    edits: number;
+    commands: number;
+    searches: number;
+    tools: number;
+    todos: number;
+}
+
 export interface WorkGroupSummary {
     /** The steps a work group lists: everything but reasoning, whose text the chat never shows. */
     stepIds: string[];
     active: boolean;
     /** The collapsed group's status line: its live item, else its last step. */
     preview: string;
+    counts: WorkGroupCounts;
 }
 
 export function summarizeWorkGroup(
@@ -98,18 +108,49 @@ export function summarizeWorkGroup(
     itemsById: Readonly<Record<string, SdkTurnItem | undefined>>,
 ): WorkGroupSummary {
     const stepIds: string[] = [];
+    const counts: WorkGroupCounts = {
+        reads: 0,
+        edits: 0,
+        commands: 0,
+        searches: 0,
+        tools: 0,
+        todos: 0,
+    };
     let activeItem: SdkTurnItem | undefined;
     for (const id of itemIds) {
         const item = itemsById[id];
         if (!item) continue;
         if (isItemActive(item)) activeItem = item;
-        if (item.kind !== "reasoning") stepIds.push(id);
+        if (item.kind !== "reasoning") {
+            stepIds.push(id);
+            switch (item.kind) {
+                case "file_read":
+                    counts.reads += 1;
+                    break;
+                case "file_change":
+                    counts.edits += 1;
+                    break;
+                case "command_execution":
+                    counts.commands += 1;
+                    break;
+                case "file_search":
+                    counts.searches += 1;
+                    break;
+                case "tool_call":
+                    counts.tools += 1;
+                    break;
+                case "todo_list":
+                    counts.todos += 1;
+                    break;
+            }
+        }
     }
     const lastStep = itemsById[stepIds[stepIds.length - 1] ?? ""];
     return {
         stepIds,
         active: activeItem !== undefined,
         preview: describeWorkItemPreview(activeItem ?? lastStep),
+        counts,
     };
 }
 
