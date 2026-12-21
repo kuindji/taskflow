@@ -1,4 +1,4 @@
-// Ported from t3code (MIT): apps/mobile/src/features/threads/HtmlRenderWebView.tsx at 6e8a3394 (HtmlRenderRow, htmlRenderRowHeight).
+// Ported from t3code (MIT): apps/mobile/src/features/threads/HtmlRenderWebView.tsx at 6e8a3394 (HtmlRenderRow).
 import type { SdkHtmlRender } from "@taskflow/shared";
 import { memo, type ReactElement } from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
@@ -7,15 +7,12 @@ import { sameHtmlRenderRow, type FeedRow } from "../../lib/feed-rows";
 import { useTheme } from "../../theme/useTheme";
 import { ExpandIcon } from "../../ui/Icons";
 import { TYPE } from "../../ui/type";
+import {
+    HTML_RENDER_HEADER_HEIGHT,
+    HTML_RENDER_ROW_BOTTOM_MARGIN,
+    HTML_RENDER_ROW_HORIZONTAL_PADDING,
+} from "./html-render-metrics";
 import { HtmlRenderView } from "./HtmlRenderView";
-
-const HEADER_HEIGHT = 32;
-const ROW_BOTTOM_MARGIN = 8;
-const ROW_HORIZONTAL_PADDING = 16;
-
-export function htmlRenderRowHeight(frameHeight: number): number {
-    return HEADER_HEIGHT + frameHeight + ROW_BOTTOM_MARGIN;
-}
 
 /** Feed row for a completed `html_render` tool call: header with title + expand button, then inline WebView. */
 export const HtmlRenderRow = memo(
@@ -55,9 +52,12 @@ export const HtmlRenderRow = memo(
 );
 
 const styles = StyleSheet.create({
-    row: { paddingHorizontal: ROW_HORIZONTAL_PADDING, marginBottom: ROW_BOTTOM_MARGIN },
+    row: {
+        paddingHorizontal: HTML_RENDER_ROW_HORIZONTAL_PADDING,
+        marginBottom: HTML_RENDER_ROW_BOTTOM_MARGIN,
+    },
     header: {
-        height: HEADER_HEIGHT,
+        height: HTML_RENDER_HEADER_HEIGHT,
         flexDirection: "row",
         alignItems: "center",
         justifyContent: "space-between",

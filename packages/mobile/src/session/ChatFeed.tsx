@@ -25,7 +25,11 @@ import { TYPE } from "../ui/type";
 import { ApprovalCard } from "./ApprovalCard";
 import { AssistantText } from "./AssistantText";
 import { fullscreenHtmlRender } from "./html-render/fullscreen-render-store";
-import { HtmlRenderRow, htmlRenderRowHeight } from "./html-render/HtmlRenderRow";
+import {
+    HTML_RENDER_ROW_HORIZONTAL_PADDING,
+    htmlRenderRowHeight,
+} from "./html-render/html-render-metrics";
+import { HtmlRenderRow } from "./html-render/HtmlRenderRow";
 import { PlanCard } from "./PlanCard";
 import { QuestionCard } from "./QuestionCard";
 import { UserTurn } from "./UserTurn";
@@ -33,7 +37,6 @@ import { sessionUi } from "./session-ui-store";
 import { ToolImagesGroup, WorkGroup } from "./WorkGroup";
 
 const AT_END_SLACK_PX = 120;
-const HTML_RENDER_ROW_HORIZONTAL_PADDING = 16;
 
 function renderRow(
     row: FeedRow,

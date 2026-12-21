@@ -3,6 +3,7 @@ import {
     deriveTheme,
     ensureContrast,
     ensureSelfTintedContrast,
+    isLightColor,
     mixColors,
     parseCssColor,
     type AnsiColors,
@@ -12,10 +13,12 @@ import {
 
 /** Resolved React Native colours for one Taskflow theme. Every value is `#rrggbb`. */
 export interface MobileTheme {
+    isLight: boolean;
     background: string;
     foreground: string;
     card: string;
     cardForeground: string;
+    subtleSurface: string;
     secondary: string;
     secondaryForeground: string;
     muted: string;
@@ -25,6 +28,7 @@ export interface MobileTheme {
     primary: string;
     primaryForeground: string;
     success: string;
+    successForeground: string;
     warning: string;
     info: string;
     destructive: string;
@@ -34,9 +38,33 @@ export interface MobileTheme {
     hairline: string;
     /** `accent` at 15% over the background: the active task or workspace. */
     selected: string;
+    selectedForeground: string;
     warningTint: string;
     destructiveTint: string;
+    destructiveTintForeground: string;
     infoTint: string;
+    /** Matte fallback and rim tokens for frosted glass buttons and dropdown popovers. */
+    glassFallbackFill: string;
+    glassFallbackForeground: string;
+    glassRim: string;
+    dropdownSurface: string;
+    /** Git badge and standalone behind-count pill pairings. */
+    gitBadgeFill: string;
+    gitAddText: string;
+    gitDelText: string;
+    gitBehindText: string;
+    behindPillFill: string;
+    behindPillText: string;
+    /** Agent pill fill/text/border pairings for Claude, Codex (and other SDK agents), and Shell. */
+    agentClaudeFill: string;
+    agentClaudeText: string;
+    agentClaudeBorder: string;
+    agentCodexFill: string;
+    agentCodexText: string;
+    agentCodexBorder: string;
+    agentShellFill: string;
+    agentShellText: string;
+    agentShellBorder: string;
     /** Contrast-checked ANSI chromatic tokens for chat badges, inline code, and cards. */
     ansiRed: string;
     ansiGreen: string;
@@ -117,8 +145,10 @@ export function buildMobileTheme(source: ThemeSource): MobileTheme {
     }
 
     const secondary = token("--secondary", card);
+    const muted = token("--muted", secondary);
     const accent = token("--accent", foreground);
     const primary = token("--primary", foreground);
+    const success = token("--success", foreground);
     const warning = ensureContrast(
         token("--warning", foreground),
         [background],
@@ -128,6 +158,7 @@ export function buildMobileTheme(source: ThemeSource): MobileTheme {
     const info = token("--info", accent);
     const destructive = token("--destructive", foreground);
     const border = token("--border", secondary);
+    const isLight = isLightColor(background);
     const ansi: AnsiColors = { ...source.colors.ansi };
     for (const name of Object.keys(ansi) as (keyof AnsiColors)[]) {
         ansi[name] = normalise(ansi[name], background) ?? foreground;
@@ -171,6 +202,57 @@ export function buildMobileTheme(source: ThemeSource): MobileTheme {
         foreground,
     );
 
+    const subtleSurface = mixColors(foreground, background, 0.04);
+    const selected = mixColors(accent, background, 0.15);
+    const selectedForeground = ensureContrast(foreground, [selected], TEXT_FLOOR, foreground);
+    const warningTint = mixColors(warning, background, 0.14);
+    const destructiveTint = mixColors(destructive, background, 0.14);
+    const destructiveTintForeground = ensureContrast(
+        foreground,
+        [destructiveTint],
+        TEXT_FLOOR,
+        foreground,
+    );
+    const infoTint = mixColors(info, background, 0.12);
+    const successForeground = ensureContrast(
+        token("--success-foreground", background, success),
+        [success],
+        TEXT_FLOOR,
+        background,
+    );
+
+    const glassFallbackFill = isLight
+        ? mixColors(WHITE, card, 0.7)
+        : mixColors(foreground, card, 0.08);
+    const dropdownSurface = isLight
+        ? mixColors(WHITE, card, 0.8)
+        : mixColors(foreground, card, 0.06);
+    const glassFallbackForeground = ensureContrast(
+        foreground,
+        [glassFallbackFill, dropdownSurface],
+        TEXT_FLOOR,
+        foreground,
+    );
+    const glassRim = isLight ? mixColors(BLACK, border, 0.14) : mixColors(WHITE, card, 0.14);
+
+    const gitBadgeFill = mixColors(muted, background, 0.68);
+    const gitAddText = ensureContrast(ansiGreen, [gitBadgeFill], TEXT_FLOOR, foreground);
+    const gitDelText = ensureContrast(ansiRed, [gitBadgeFill], TEXT_FLOOR, foreground);
+    const gitBehindText = ensureContrast(info, [gitBadgeFill], TEXT_FLOOR, foreground);
+    const behindPillFill = infoTint;
+    const behindPillText = ensureContrast(info, [behindPillFill], TEXT_FLOOR, foreground);
+
+    const agentPillAlpha = isLight ? 0.14 : 0.16;
+    const agentClaudeFill = mixColors(warning, background, agentPillAlpha);
+    const agentClaudeText = ensureContrast(ansiYellow, [agentClaudeFill], TEXT_FLOOR, foreground);
+    const agentClaudeBorder = mixColors(warning, border, 0.35);
+    const agentCodexFill = mixColors(success, background, agentPillAlpha);
+    const agentCodexText = ensureContrast(ansiGreen, [agentCodexFill], TEXT_FLOOR, foreground);
+    const agentCodexBorder = mixColors(success, border, 0.35);
+    const agentShellFill = mixColors(info, background, agentPillAlpha);
+    const agentShellText = ensureContrast(ansiBlue, [agentShellFill], TEXT_FLOOR, foreground);
+    const agentShellBorder = mixColors(info, border, 0.35);
+
     const userBubble = mixColors(accent, background, 0.13);
     const userBubbleBorder = mixColors(accent, border, 0.35);
     const userBubbleForeground = ensureContrast(foreground, [userBubble], TEXT_FLOOR, foreground);
@@ -183,6 +265,7 @@ export function buildMobileTheme(source: ThemeSource): MobileTheme {
     const questionBorder = mixColors(questionAccent, border, 0.4);
 
     return {
+        isLight,
         background,
         foreground,
         card,
@@ -192,6 +275,7 @@ export function buildMobileTheme(source: ThemeSource): MobileTheme {
             TEXT_FLOOR,
             foreground,
         ),
+        subtleSurface,
         secondary,
         secondaryForeground: ensureContrast(
             token("--secondary-foreground", foreground, secondary),
@@ -199,7 +283,7 @@ export function buildMobileTheme(source: ThemeSource): MobileTheme {
             TEXT_FLOOR,
             foreground,
         ),
-        muted: token("--muted", secondary),
+        muted,
         mutedForeground: ensureContrast(
             token("--muted-foreground", foreground),
             [background, card],
@@ -220,7 +304,8 @@ export function buildMobileTheme(source: ThemeSource): MobileTheme {
             TEXT_FLOOR,
             background,
         ),
-        success: token("--success", foreground),
+        success,
+        successForeground,
         warning,
         info,
         destructive,
@@ -232,10 +317,31 @@ export function buildMobileTheme(source: ThemeSource): MobileTheme {
         ),
         border,
         hairline: mixColors(border, background, 0.8),
-        selected: mixColors(accent, background, 0.15),
-        warningTint: mixColors(warning, background, 0.14),
-        destructiveTint: mixColors(destructive, background, 0.14),
-        infoTint: mixColors(info, background, 0.12),
+        selected,
+        selectedForeground,
+        warningTint,
+        destructiveTint,
+        destructiveTintForeground,
+        infoTint,
+        glassFallbackFill,
+        glassFallbackForeground,
+        glassRim,
+        dropdownSurface,
+        gitBadgeFill,
+        gitAddText,
+        gitDelText,
+        gitBehindText,
+        behindPillFill,
+        behindPillText,
+        agentClaudeFill,
+        agentClaudeText,
+        agentClaudeBorder,
+        agentCodexFill,
+        agentCodexText,
+        agentCodexBorder,
+        agentShellFill,
+        agentShellText,
+        agentShellBorder,
         ansiRed,
         ansiGreen,
         ansiYellow,

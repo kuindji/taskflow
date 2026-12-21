@@ -181,6 +181,12 @@ function adaptedEntries(): RawEntry[] {
             license: "OFL-1.1",
             text: readFileSync(join(APP_DIR, "assets/fonts/OFL.txt"), "utf8").trim(),
         },
+        {
+            name: "Rubik",
+            version: "2.300",
+            license: "OFL-1.1",
+            text: readFileSync(join(APP_DIR, "assets/fonts/Rubik-OFL.txt"), "utf8").trim(),
+        },
     ];
 }
 

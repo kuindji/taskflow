@@ -60,6 +60,10 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
                 fonts: [
                     "./assets/fonts/JetBrainsMono-Regular.ttf",
                     "./assets/fonts/JetBrainsMono-Bold.ttf",
+                    "./assets/fonts/Rubik-Regular.ttf",
+                    "./assets/fonts/Rubik-Medium.ttf",
+                    "./assets/fonts/Rubik-SemiBold.ttf",
+                    "./assets/fonts/Rubik-Bold.ttf",
                 ],
             },
         ],

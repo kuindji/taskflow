@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import {
     bundledThemes,
     contrastRatio,
+    isLightColor,
     mixColors,
     type AnsiColors,
     type ThemeSource,
@@ -10,6 +11,8 @@ import {
 import { buildMobileTheme, type MobileTheme } from "./theme-build";
 
 function expectLegible(theme: MobileTheme, checkSelfTints = false) {
+    expect(theme.isLight).toBe(isLightColor(theme.background));
+    expect(theme.subtleSurface).toBe(mixColors(theme.foreground, theme.background, 0.04));
     expect(contrastRatio(theme.foreground, theme.background)).toBeGreaterThanOrEqual(4.5);
     expect(contrastRatio(theme.cardForeground, theme.card)).toBeGreaterThanOrEqual(4.5);
     expect(contrastRatio(theme.mutedForeground, theme.background)).toBeGreaterThanOrEqual(3);
@@ -18,9 +21,27 @@ function expectLegible(theme: MobileTheme, checkSelfTints = false) {
     expect(contrastRatio(theme.secondaryForeground, theme.secondary)).toBeGreaterThanOrEqual(4.5);
     expect(contrastRatio(theme.primaryForeground, theme.primary)).toBeGreaterThanOrEqual(4.5);
     expect(contrastRatio(theme.accentForeground, theme.accent)).toBeGreaterThanOrEqual(4.5);
+    expect(contrastRatio(theme.successForeground, theme.success)).toBeGreaterThanOrEqual(4.5);
     expect(contrastRatio(theme.destructiveForeground, theme.destructive)).toBeGreaterThanOrEqual(
         4.5,
     );
+    expect(contrastRatio(theme.selectedForeground, theme.selected)).toBeGreaterThanOrEqual(4.5);
+    expect(
+        contrastRatio(theme.destructiveTintForeground, theme.destructiveTint),
+    ).toBeGreaterThanOrEqual(4.5);
+    expect(
+        contrastRatio(theme.glassFallbackForeground, theme.glassFallbackFill),
+    ).toBeGreaterThanOrEqual(4.5);
+    expect(
+        contrastRatio(theme.glassFallbackForeground, theme.dropdownSurface),
+    ).toBeGreaterThanOrEqual(4.5);
+    expect(contrastRatio(theme.gitAddText, theme.gitBadgeFill)).toBeGreaterThanOrEqual(4.5);
+    expect(contrastRatio(theme.gitDelText, theme.gitBadgeFill)).toBeGreaterThanOrEqual(4.5);
+    expect(contrastRatio(theme.gitBehindText, theme.gitBadgeFill)).toBeGreaterThanOrEqual(4.5);
+    expect(contrastRatio(theme.behindPillText, theme.behindPillFill)).toBeGreaterThanOrEqual(4.5);
+    expect(contrastRatio(theme.agentClaudeText, theme.agentClaudeFill)).toBeGreaterThanOrEqual(4.5);
+    expect(contrastRatio(theme.agentCodexText, theme.agentCodexFill)).toBeGreaterThanOrEqual(4.5);
+    expect(contrastRatio(theme.agentShellText, theme.agentShellFill)).toBeGreaterThanOrEqual(4.5);
     expect(contrastRatio(theme.userBubbleForeground, theme.userBubble)).toBeGreaterThanOrEqual(4.5);
     for (const color of [
         theme.ansiRed,
@@ -167,6 +188,14 @@ describe("buildMobileTheme", () => {
         expect(theme.infoTint).toBe(mixColors(theme.info, theme.background, 0.12));
         expect(theme.destructiveTint).toBe(mixColors(theme.destructive, theme.background, 0.14));
         expect(theme.hairline).toBe(mixColors(theme.border, theme.background, 0.8));
+        expect(theme.gitBadgeFill).toBe(mixColors(theme.muted, theme.background, 0.68));
+        expect(theme.behindPillFill).toBe(theme.infoTint);
+    });
+
+    test("classifies bundled dark and light themes via isLight", () => {
+        expect(buildMobileTheme(bundled("catppuccin-mocha")).isLight).toBe(false);
+        expect(buildMobileTheme(bundled("journal-dark")).isLight).toBe(false);
+        expect(buildMobileTheme(bundled("journal-light")).isLight).toBe(true);
     });
 
     test("Baby Sleep, Journal Dark, and Journal Light preserve source palettes and ANSI contrast", () => {

@@ -148,6 +148,8 @@ await mock.module("react-native-safe-area-context", () => ({
 await mock.module("react-native-svg", () => ({
     default: (props: { children?: ReactNode }) => createElement("svg", null, props.children),
     Path: () => createElement("path", null),
+    parse: () => null,
+    SvgAst: () => createElement("svg", null),
 }));
 
 const { useEffect, useImperativeHandle, useLayoutEffect, useRef, useState } = await import("react");

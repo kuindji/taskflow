@@ -2,7 +2,7 @@
 
 This document lists third-party open-source code adapted into Taskflow and distributed with the application.
 
-The mobile app shows the t3code and JetBrains Mono entries below, plus the license of every package in its production dependency closure, under Machines → Open source licenses. Regenerate that list (`packages/mobile/src/generated/licenses.json`) with `bun packages/mobile/scripts/gen-licenses.ts` after changing the app's dependencies or this file.
+The mobile app shows the t3code, JetBrains Mono, and Rubik entries below, plus the license of every package in its production dependency closure, under Machines → Open source licenses. Regenerate that list (`packages/mobile/src/generated/licenses.json`) with `bun packages/mobile/scripts/gen-licenses.ts` after changing the app's dependencies or this file.
 
 ---
 
@@ -235,6 +235,20 @@ subject to the following conditions:
   - `packages/mobile/assets/fonts/JetBrainsMono-Bold.ttf`
 
 Copyright 2020 The JetBrains Mono Project Authors (https://github.com/JetBrains/JetBrainsMono)
+
+---
+
+## Rubik
+
+- **Source:** https://github.com/googlefonts/rubik (version 2.300, via `@expo-google-fonts/rubik`)
+- **License:** SIL Open Font License 1.1, full text in `packages/mobile/assets/fonts/Rubik-OFL.txt`
+- **Bundled files:**
+  - `packages/mobile/assets/fonts/Rubik-Regular.ttf`
+  - `packages/mobile/assets/fonts/Rubik-Medium.ttf`
+  - `packages/mobile/assets/fonts/Rubik-SemiBold.ttf`
+  - `packages/mobile/assets/fonts/Rubik-Bold.ttf`
+
+Copyright 2015 The Rubik Project Authors (https://github.com/googlefonts/rubik)
 
 ---
 

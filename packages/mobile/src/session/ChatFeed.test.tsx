@@ -77,6 +77,8 @@ await mock.module("react-native-safe-area-context", () => ({
 await mock.module("react-native-svg", () => ({
     default: () => null,
     Path: () => null,
+    parse: () => null,
+    SvgAst: () => null,
 }));
 await mock.module("react-native-webview", () => ({
     default: () => null,
