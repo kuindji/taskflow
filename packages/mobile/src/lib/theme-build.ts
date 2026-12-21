@@ -21,6 +21,7 @@ export interface MobileTheme {
     subtleSurface: string;
     secondary: string;
     secondaryForeground: string;
+    secondaryMutedForeground: string;
     muted: string;
     mutedForeground: string;
     accent: string;
@@ -48,6 +49,8 @@ export interface MobileTheme {
     glassFallbackForeground: string;
     glassRim: string;
     dropdownSurface: string;
+    dropdownForeground: string;
+    dropdownMutedForeground: string;
     /** Git badge and standalone behind-count pill pairings. */
     gitBadgeFill: string;
     gitAddText: string;
@@ -76,15 +79,12 @@ export interface MobileTheme {
     chatAccent: string;
     /** Theme-tinted user message balloon colours. */
     userBubble: string;
-    userBubbleBorder: string;
     userBubbleForeground: string;
     /** Semantic card accents and tints for plans and questions. */
     planAccent: string;
     planTint: string;
-    planBorder: string;
     questionAccent: string;
     questionTint: string;
-    questionBorder: string;
     /** For code tokens and command output. */
     ansi: AnsiColors;
 }
@@ -221,6 +221,25 @@ export function buildMobileTheme(source: ThemeSource): MobileTheme {
         background,
     );
 
+    const secondaryForeground = ensureContrast(
+        token("--secondary-foreground", foreground, secondary),
+        [secondary],
+        TEXT_FLOOR,
+        foreground,
+    );
+    const mutedForeground = ensureContrast(
+        token("--muted-foreground", foreground),
+        [background, card],
+        SECONDARY_TEXT_FLOOR,
+        foreground,
+    );
+    const secondaryMutedForeground = ensureContrast(
+        mutedForeground,
+        [secondary],
+        TEXT_FLOOR,
+        secondaryForeground,
+    );
+
     const glassFallbackFill = isLight
         ? mixColors(WHITE, card, 0.7)
         : mixColors(foreground, card, 0.08);
@@ -229,9 +248,21 @@ export function buildMobileTheme(source: ThemeSource): MobileTheme {
         : mixColors(foreground, card, 0.06);
     const glassFallbackForeground = ensureContrast(
         foreground,
-        [glassFallbackFill, dropdownSurface],
+        [glassFallbackFill],
         TEXT_FLOOR,
         foreground,
+    );
+    const dropdownForeground = ensureContrast(
+        foreground,
+        [dropdownSurface],
+        TEXT_FLOOR,
+        foreground,
+    );
+    const dropdownMutedForeground = ensureContrast(
+        mutedForeground,
+        [dropdownSurface],
+        TEXT_FLOOR,
+        dropdownForeground,
     );
     const glassRim = isLight ? mixColors(BLACK, border, 0.14) : mixColors(WHITE, card, 0.14);
 
@@ -254,15 +285,12 @@ export function buildMobileTheme(source: ThemeSource): MobileTheme {
     const agentShellBorder = mixColors(info, border, 0.35);
 
     const userBubble = mixColors(accent, background, 0.13);
-    const userBubbleBorder = mixColors(accent, border, 0.35);
     const userBubbleForeground = ensureContrast(foreground, [userBubble], TEXT_FLOOR, foreground);
 
     const planAccent = ansiMagenta;
     const planTint = mixColors(planAccent, card, 0.08);
-    const planBorder = mixColors(planAccent, border, 0.4);
     const questionAccent = ansiCyan;
     const questionTint = mixColors(questionAccent, card, 0.08);
-    const questionBorder = mixColors(questionAccent, border, 0.4);
 
     return {
         isLight,
@@ -277,19 +305,10 @@ export function buildMobileTheme(source: ThemeSource): MobileTheme {
         ),
         subtleSurface,
         secondary,
-        secondaryForeground: ensureContrast(
-            token("--secondary-foreground", foreground, secondary),
-            [secondary],
-            TEXT_FLOOR,
-            foreground,
-        ),
+        secondaryForeground,
+        secondaryMutedForeground,
         muted,
-        mutedForeground: ensureContrast(
-            token("--muted-foreground", foreground),
-            [background, card],
-            SECONDARY_TEXT_FLOOR,
-            foreground,
-        ),
+        mutedForeground,
         accent,
         accentForeground: ensureContrast(
             token("--accent-foreground", background, accent),
@@ -327,6 +346,8 @@ export function buildMobileTheme(source: ThemeSource): MobileTheme {
         glassFallbackForeground,
         glassRim,
         dropdownSurface,
+        dropdownForeground,
+        dropdownMutedForeground,
         gitBadgeFill,
         gitAddText,
         gitDelText,
@@ -350,14 +371,11 @@ export function buildMobileTheme(source: ThemeSource): MobileTheme {
         ansiCyan,
         chatAccent,
         userBubble,
-        userBubbleBorder,
         userBubbleForeground,
         planAccent,
         planTint,
-        planBorder,
         questionAccent,
         questionTint,
-        questionBorder,
         ansi,
     };
 }

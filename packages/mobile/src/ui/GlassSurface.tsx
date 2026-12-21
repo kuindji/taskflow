@@ -28,6 +28,8 @@ export interface GlassSurfaceProps {
     surface?: GlassFallbackSurface;
     /** Optional override so a compound control or test pins one resolved mode. */
     glassEnabled?: boolean;
+    /** Omit the subtle hairline rim on the matte fallback (e.g. borderless floating banners). */
+    borderless?: boolean;
     pointerEvents?: ViewProps["pointerEvents"];
     style?: StyleProp<ViewStyle>;
     children?: ReactNode;
@@ -42,6 +44,7 @@ export interface GlassSurfaceProps {
 export function GlassSurface({
     surface = "control",
     glassEnabled: glassEnabledOverride,
+    borderless = false,
     pointerEvents,
     style,
     children,
@@ -68,9 +71,10 @@ export function GlassSurface({
             pointerEvents={pointerEvents}
             style={[
                 styles.fallback,
+                !borderless && styles.fallbackBorder,
                 {
                     backgroundColor: fallback.backgroundColor,
-                    borderColor: fallback.borderColor,
+                    ...(borderless ? null : { borderColor: fallback.borderColor }),
                 },
                 style,
             ]}>
@@ -214,6 +218,8 @@ export function GlassPillGroup({ style, children }: GlassPillGroupProps): ReactE
 const styles = StyleSheet.create({
     fallback: {
         overflow: "hidden",
+    },
+    fallbackBorder: {
         borderWidth: StyleSheet.hairlineWidth,
     },
     fill: {

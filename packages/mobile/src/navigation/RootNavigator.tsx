@@ -130,20 +130,22 @@ function SessionRoute({ navigation, route }: RootScreenProps<"Session">): ReactE
         <SafeAreaView
             edges={["left", "right"]}
             style={[styles.fill, { backgroundColor: theme.background }]}>
-            <SessionScreen
-                sessionId={sessionId}
-                focusRequestId={requestId ?? null}
-                topInset={headerHeight}
-                topInsetReady={headerHeight > 0}
-                onGone={() => navigation.goBack()}
-            />
-            <NavBar
-                floating
-                onMeasuredHeight={setHeaderHeight}
-                title={context?.ref.label ?? "Session"}
-                subtitle={subtitle}
-                onBack={() => navigation.goBack()}
-            />
+            <View style={styles.fill}>
+                <SessionScreen
+                    sessionId={sessionId}
+                    focusRequestId={requestId ?? null}
+                    topInset={headerHeight}
+                    topInsetReady={headerHeight > 0}
+                    onGone={() => navigation.goBack()}
+                />
+                <NavBar
+                    floating
+                    onMeasuredHeight={setHeaderHeight}
+                    title={context?.ref.label ?? "Session"}
+                    subtitle={subtitle}
+                    onBack={() => navigation.goBack()}
+                />
+            </View>
         </SafeAreaView>
     );
 }

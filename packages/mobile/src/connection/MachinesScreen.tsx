@@ -69,9 +69,10 @@ export function MachinesScreen(props: {
             edges={["left", "right"]}
             style={[styles.screen, { backgroundColor: theme.background }]}>
             <AmbientGlow />
-            <ScrollView
-                contentContainerStyle={[styles.content, { paddingTop: headerHeight + 8 }]}
-                scrollIndicatorInsets={{ top: headerHeight }}>
+            <View style={styles.screen}>
+                <ScrollView
+                    contentContainerStyle={[styles.content, { paddingTop: headerHeight + 8 }]}
+                    scrollIndicatorInsets={{ top: headerHeight }}>
                 {machines.length > 0 ? (
                     <ListSection
                         title="Paired machines"
@@ -186,20 +187,21 @@ export function MachinesScreen(props: {
                     </Pressable>
                 </ListSection>
             </ScrollView>
-            <NavBar
-                floating
-                onMeasuredHeight={setHeaderHeight}
-                title="Machines"
-                onBack={props.onBack}
-                right={
-                    machines.length > 0 ? (
-                        <GlassPillButton
-                            label={editing ? "Done" : "Edit"}
-                            onPress={() => setEditing((e) => !e)}
-                        />
-                    ) : null
-                }
-            />
+                <NavBar
+                    floating
+                    onMeasuredHeight={setHeaderHeight}
+                    title="Machines"
+                    onBack={props.onBack}
+                    right={
+                        machines.length > 0 ? (
+                            <GlassPillButton
+                                label={editing ? "Done" : "Edit"}
+                                onPress={() => setEditing((e) => !e)}
+                            />
+                        ) : null
+                    }
+                />
+            </View>
         </SafeAreaView>
     );
 }

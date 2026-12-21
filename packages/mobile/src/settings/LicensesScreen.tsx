@@ -37,12 +37,14 @@ export function LicenseScreen(props: { entryKey: string; onBack: () => void }): 
                 edges={["left", "right"]}
                 style={[styles.screen, { backgroundColor: theme.background }]}>
                 <AmbientGlow />
-                <NavBar
-                    floating
-                    onMeasuredHeight={setHeaderHeight}
-                    title="License"
-                    onBack={props.onBack}
-                />
+                <View style={styles.screen}>
+                    <NavBar
+                        floating
+                        onMeasuredHeight={setHeaderHeight}
+                        title="License"
+                        onBack={props.onBack}
+                    />
+                </View>
             </SafeAreaView>
         );
     }
@@ -52,32 +54,39 @@ export function LicenseScreen(props: { entryKey: string; onBack: () => void }): 
             edges={["left", "right"]}
             style={[styles.screen, { backgroundColor: theme.background }]}>
             <AmbientGlow />
-            <ScrollView
-                contentContainerStyle={[styles.textPad, { paddingTop: headerHeight + 8 }]}
-                scrollIndicatorInsets={{ top: headerHeight }}>
-                <View style={styles.detailMeta}>
-                    <AppText mono style={[styles.detailVersion, { color: theme.mutedForeground }]}>
-                        {entry.version}
-                    </AppText>
-                    <View style={[styles.licensePill, { backgroundColor: theme.secondary }]}>
+            <View style={styles.screen}>
+                <ScrollView
+                    contentContainerStyle={[styles.textPad, { paddingTop: headerHeight + 8 }]}
+                    scrollIndicatorInsets={{ top: headerHeight }}>
+                    <View style={styles.detailMeta}>
                         <AppText
-                            weight="medium"
-                            style={[styles.licensePillText, { color: theme.secondaryForeground }]}>
-                            {entry.license}
+                            mono
+                            style={[styles.detailVersion, { color: theme.mutedForeground }]}>
+                            {entry.version}
                         </AppText>
+                        <View style={[styles.licensePill, { backgroundColor: theme.secondary }]}>
+                            <AppText
+                                weight="medium"
+                                style={[
+                                    styles.licensePillText,
+                                    { color: theme.secondaryForeground },
+                                ]}>
+                                {entry.license}
+                            </AppText>
+                        </View>
                     </View>
-                </View>
-                <AppText mono selectable style={[styles.code, { color: theme.foreground }]}>
-                    {text ??
-                        `This package ships no license file. Its package.json says ${entry.license}.`}
-                </AppText>
-            </ScrollView>
-            <NavBar
-                floating
-                onMeasuredHeight={setHeaderHeight}
-                title={entry.name}
-                onBack={props.onBack}
-            />
+                    <AppText mono selectable style={[styles.code, { color: theme.foreground }]}>
+                        {text ??
+                            `This package ships no license file. Its package.json says ${entry.license}.`}
+                    </AppText>
+                </ScrollView>
+                <NavBar
+                    floating
+                    onMeasuredHeight={setHeaderHeight}
+                    title={entry.name}
+                    onBack={props.onBack}
+                />
+            </View>
         </SafeAreaView>
     );
 }
@@ -105,7 +114,8 @@ export function LicensesScreen(props: {
             edges={["left", "right"]}
             style={[styles.screen, { backgroundColor: theme.background }]}>
             <AmbientGlow />
-            <View style={[styles.searchContainer, { paddingTop: headerHeight + 8 }]}>
+            <View style={styles.screen}>
+                <View style={[styles.searchContainer, { paddingTop: headerHeight + 8 }]}>
                 <View style={[styles.searchPill, { backgroundColor: theme.secondary }]}>
                     <PenIcon name="search" color={theme.mutedForeground} size={16} />
                     <TextInput
@@ -194,12 +204,13 @@ export function LicensesScreen(props: {
                     );
                 }}
             />
-            <NavBar
-                floating
-                onMeasuredHeight={setHeaderHeight}
-                title="Open source licenses"
-                onBack={props.onBack}
-            />
+                <NavBar
+                    floating
+                    onMeasuredHeight={setHeaderHeight}
+                    title="Open source licenses"
+                    onBack={props.onBack}
+                />
+            </View>
         </SafeAreaView>
     );
 }

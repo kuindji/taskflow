@@ -47,7 +47,6 @@ export function ProjectRow(props: {
                         folded ? `Show ${section.name} tasks` : `Hide ${section.name} tasks`
                     }
                     accessibilityState={{ expanded: !folded }}
-                    hitSlop={{ top: 4, bottom: 4, left: 0, right: 0 }}
                     onPress={props.onToggleFold}
                     style={styles.chevronBtn}>
                     <PenIcon
@@ -123,14 +122,14 @@ const styles = StyleSheet.create({
     card: {
         marginLeft: SIDEBAR_RAIL.projectInset,
         marginRight: 10,
-        marginTop: 6,
-        marginBottom: 2,
+        marginTop: 2,
+        marginBottom: 0,
         borderRadius: 16,
     },
     head: { flexDirection: "row", alignItems: "center" },
     chevronBtn: {
         width: SIDEBAR_RAIL.chevronWidth,
-        minHeight: 36,
+        minHeight: 44,
         alignItems: "center",
         justifyContent: "center",
     },
@@ -141,9 +140,9 @@ const styles = StyleSheet.create({
     hit: {
         flex: 1,
         minWidth: 0,
-        minHeight: 36,
+        minHeight: 44,
         justifyContent: "center",
-        paddingVertical: 8,
+        paddingVertical: 10,
         paddingRight: 12,
     },
     line: { flexDirection: "row", alignItems: "center", gap: 6 },

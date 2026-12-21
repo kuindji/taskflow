@@ -39,7 +39,7 @@ export interface GitBadgeModel {
     deletions: number;
 }
 
-export type ProjectGitBadgeMode = "hidden" | "behind" | "diff" | "combined";
+type ProjectGitBadgeMode = "hidden" | "behind" | "diff" | "combined";
 
 /** Resolves the 4 desktop ProjectGroup git badge display modes for a project checkout. */
 export function projectGitBadgeMode(git: GitBadgeModel | null): ProjectGitBadgeMode {

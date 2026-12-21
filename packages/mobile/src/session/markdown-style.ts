@@ -36,7 +36,8 @@ export function buildMarkdownStyle(theme: MobileTheme, regularWidth: boolean): M
         blockquote: {
             ...body,
             color: theme.cardForeground,
-            borderColor: theme.planAccent,
+            borderWidth: 0,
+            borderColor: "transparent",
             backgroundColor: theme.planTint,
         },
         link: { color: theme.accent },

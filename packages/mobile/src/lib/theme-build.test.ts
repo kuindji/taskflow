@@ -19,6 +19,9 @@ function expectLegible(theme: MobileTheme, checkSelfTints = false) {
     expect(contrastRatio(theme.mutedForeground, theme.card)).toBeGreaterThanOrEqual(3);
     expect(contrastRatio(theme.warning, theme.background)).toBeGreaterThanOrEqual(3);
     expect(contrastRatio(theme.secondaryForeground, theme.secondary)).toBeGreaterThanOrEqual(4.5);
+    expect(contrastRatio(theme.secondaryMutedForeground, theme.secondary)).toBeGreaterThanOrEqual(
+        4.5,
+    );
     expect(contrastRatio(theme.primaryForeground, theme.primary)).toBeGreaterThanOrEqual(4.5);
     expect(contrastRatio(theme.accentForeground, theme.accent)).toBeGreaterThanOrEqual(4.5);
     expect(contrastRatio(theme.successForeground, theme.success)).toBeGreaterThanOrEqual(4.5);
@@ -33,7 +36,10 @@ function expectLegible(theme: MobileTheme, checkSelfTints = false) {
         contrastRatio(theme.glassFallbackForeground, theme.glassFallbackFill),
     ).toBeGreaterThanOrEqual(4.5);
     expect(
-        contrastRatio(theme.glassFallbackForeground, theme.dropdownSurface),
+        contrastRatio(theme.dropdownForeground, theme.dropdownSurface),
+    ).toBeGreaterThanOrEqual(4.5);
+    expect(
+        contrastRatio(theme.dropdownMutedForeground, theme.dropdownSurface),
     ).toBeGreaterThanOrEqual(4.5);
     expect(contrastRatio(theme.gitAddText, theme.gitBadgeFill)).toBeGreaterThanOrEqual(4.5);
     expect(contrastRatio(theme.gitDelText, theme.gitBadgeFill)).toBeGreaterThanOrEqual(4.5);
@@ -114,19 +120,21 @@ describe("buildMobileTheme", () => {
     });
 
     test("an imported grey-on-grey theme is legible", () => {
-        expectLegible(
-            buildMobileTheme(
-                imported({
-                    background: "#777777",
-                    foreground: "#888888",
-                    cursor: "#888888",
-                    cursorText: "#777777",
-                    selection: "#808080",
-                    selectionText: "#888888",
-                    ansi: ansiOf("#808080"),
-                }),
-            ),
-        );
+        for (const grey of ["#757575", "#767676", "#777777"]) {
+            expectLegible(
+                buildMobileTheme(
+                    imported({
+                        background: grey,
+                        foreground: "#888888",
+                        cursor: "#888888",
+                        cursorText: grey,
+                        selection: "#808080",
+                        selectionText: "#888888",
+                        ansi: ansiOf("#808080"),
+                    }),
+                ),
+            );
+        }
     });
 
     test("a light theme whose black is black keeps its card near the background", () => {

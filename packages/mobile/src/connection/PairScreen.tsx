@@ -112,7 +112,8 @@ export function PairScreen(props: {
             edges={["left", "right"]}
             style={[styles.screen, { backgroundColor: theme.background }]}>
             <AmbientGlow />
-            <KeyboardAvoidingView behavior="padding" style={styles.screen}>
+            <View style={styles.screen}>
+                <KeyboardAvoidingView behavior="padding" style={styles.screen}>
                 <ScrollView
                     contentContainerStyle={[styles.body, { paddingTop: headerHeight + 8 }]}
                     scrollIndicatorInsets={{ top: headerHeight }}
@@ -344,12 +345,13 @@ export function PairScreen(props: {
                     ) : null}
                 </ScrollView>
             </KeyboardAvoidingView>
-            <NavBar
-                floating
-                onMeasuredHeight={setHeaderHeight}
-                title="Pair a machine"
-                onBack={props.onBack}
-            />
+                <NavBar
+                    floating
+                    onMeasuredHeight={setHeaderHeight}
+                    title="Pair a machine"
+                    onBack={props.onBack}
+                />
+            </View>
         </SafeAreaView>
     );
 }

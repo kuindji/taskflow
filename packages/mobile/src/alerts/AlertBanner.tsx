@@ -76,7 +76,7 @@ export function AlertBanner(props: {
                         shadowOpacity: theme.isLight ? 0.14 : 0.36,
                     },
                 ]}>
-                <GlassSurface style={styles.glass}>
+                <GlassSurface borderless style={styles.glass}>
                     <Pressable
                         accessibilityRole="button"
                         accessibilityLabel={props.alert.text}

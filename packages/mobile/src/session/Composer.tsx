@@ -340,7 +340,7 @@ export function Composer(props: {
                             }
                             accessibilityState={{ disabled: closed }}
                             disabled={closed}
-                            hitSlop={6}
+                            hitSlop={8}
                             onPress={openOptions}
                             style={[
                                 styles.options,
@@ -369,7 +369,7 @@ export function Composer(props: {
                         <Pressable
                             accessibilityRole="button"
                             accessibilityLabel="Attach photos"
-                            hitSlop={6}
+                            hitSlop={8}
                             onPress={() => void attach()}
                             style={styles.attach}>
                             <PenIcon name="photo-add" color={theme.mutedForeground} size={18} />
@@ -403,6 +403,7 @@ export function Composer(props: {
                             accessibilityRole="button"
                             accessibilityLabel={stopLabel}
                             disabled={isStopping || !subscriptionCurrent}
+                            hitSlop={{ top: 4, bottom: 4, left: 2, right: 2 }}
                             onPress={() => void pressStop()}
                             style={[
                                 styles.stop,
@@ -427,6 +428,7 @@ export function Composer(props: {
                         accessibilityLabel="Send"
                         accessibilityState={{ disabled: !canSend }}
                         disabled={!canSend}
+                        hitSlop={4}
                         onPress={() => void send()}
                         style={[
                             styles.send,

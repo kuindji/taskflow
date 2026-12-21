@@ -175,6 +175,14 @@ describe("GlassSurface, GlassIconButton, and GlassPillGroup", () => {
         expect(serialized).toContain(darkTheme.glassRim);
     });
 
+    test("omits hairline border on matte fallback when borderless is true", async () => {
+        await mount(<GlassSurface glassEnabled={false} borderless />, darkTheme);
+        const serialized = JSON.stringify(captured.fallbackViews);
+        expect(serialized).toContain(darkTheme.glassFallbackFill);
+        expect(serialized).not.toContain(darkTheme.glassRim);
+        expect(serialized).not.toContain("borderWidth");
+    });
+
     test("GlassPillGroup shares one outer surface without double-wrapping child GlassIconButtons", async () => {
         const { container } = await mount(
             <GlassPillGroup>

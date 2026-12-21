@@ -138,7 +138,8 @@ export function ArchivedScreen(props: { onBack: () => void }): ReactElement {
             edges={["left", "right"]}
             style={[styles.screen, { backgroundColor: theme.background }]}>
             <AmbientGlow />
-            <LegendList
+            <View style={styles.screen}>
+                <LegendList
                 data={items}
                 keyExtractor={(item) => item.task.id}
                 renderItem={renderItem}
@@ -212,12 +213,13 @@ export function ArchivedScreen(props: { onBack: () => void }): ReactElement {
                     )
                 }
             />
-            <NavBar
-                floating
-                onMeasuredHeight={setHeaderHeight}
-                title="Archived"
-                onBack={props.onBack}
-            />
+                <NavBar
+                    floating
+                    onMeasuredHeight={setHeaderHeight}
+                    title="Archived"
+                    onBack={props.onBack}
+                />
+            </View>
         </SafeAreaView>
     );
 }

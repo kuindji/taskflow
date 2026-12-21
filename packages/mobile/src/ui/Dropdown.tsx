@@ -9,6 +9,7 @@ import {
     type ReactNode,
 } from "react";
 import {
+    AccessibilityInfo,
     Keyboard,
     Pressable,
     ScrollView,
@@ -74,6 +75,18 @@ function measureViewInWindow(view: DropdownViewRef | null): Promise<DropdownRect
     });
 }
 
+function focusAccessibilityNode(target: DropdownViewRef | null): void {
+    if (!target) return;
+    if (typeof AccessibilityInfo?.sendAccessibilityEvent !== "function") {
+        return;
+    }
+    try {
+        AccessibilityInfo.sendAccessibilityEvent(target, "focus");
+    } catch {
+        // Non-native test environments may omit host accessibility handlers.
+    }
+}
+
 function codeWellColumnWidth(options: readonly DropdownOption[]): number {
     let longest = 0;
     for (const option of options) {
@@ -105,6 +118,9 @@ export function DropdownHost({ safeInsets, style, children }: DropdownHostProps)
     const hostSizeRef = useRef<DropdownSize>({ width: 0, height: 0 });
     const keyboardVisibleRef = useRef(false);
     const pendingRef = useRef<PendingOpen | null>(null);
+    const inFlightRef = useRef<{ id: string; request: OpenDropdownRequest } | null>(null);
+    const activeRef = useRef<ActiveDropdown | null>(null);
+    const initialOptionRef = useRef<DropdownViewRef | null>(null);
     const tokenRef = useRef(0);
     const mountedRef = useRef(true);
     const insetsRef = useRef<Partial<DropdownSafeInsets>>(resolvedInsets);
@@ -123,18 +139,33 @@ export function DropdownHost({ safeInsets, style, children }: DropdownHostProps)
         }
     }, []);
 
-    const dismiss = useCallback(() => {
-        cancelPending();
-        setActive(null);
-    }, [cancelPending]);
+    const dismiss = useCallback(
+        (options?: { restoreFocus?: boolean }) => {
+            const previousAnchor = activeRef.current?.request.anchorRef.current ?? null;
+            tokenRef.current += 1;
+            inFlightRef.current = null;
+            cancelPending();
+            activeRef.current = null;
+            setActive(null);
+            if (options?.restoreFocus && previousAnchor) {
+                focusAccessibilityNode(previousAnchor);
+            }
+        },
+        [cancelPending],
+    );
 
     const mountDropdown = useCallback(async (request: OpenDropdownRequest, token: number) => {
+        if (!mountedRef.current || tokenRef.current !== token) return;
+        inFlightRef.current = { id: request.id, request };
         const [triggerRect, hostRect] = await Promise.all([
             measureViewInWindow(request.anchorRef.current),
             measureViewInWindow(hostRef.current),
         ]);
         if (!mountedRef.current || tokenRef.current !== token) return;
-        if (!triggerRect || !hostRect) return;
+        const latestRequest =
+            inFlightRef.current?.id === request.id ? inFlightRef.current.request : request;
+        inFlightRef.current = null;
+        if (!triggerRect || !hostRect || latestRequest.options.length === 0) return;
 
         const anchor = toHostRelativeRect(triggerRect, hostRect);
         if (!anchor) return;
@@ -143,7 +174,7 @@ export function DropdownHost({ safeInsets, style, children }: DropdownHostProps)
             width: hostSizeRef.current.width > 0 ? hostSizeRef.current.width : hostRect.width,
             height: hostSizeRef.current.height > 0 ? hostSizeRef.current.height : hostRect.height,
         };
-        const dividerCount = request.options.reduce(
+        const dividerCount = latestRequest.options.reduce(
             (sum, option, index) => sum + (index > 0 && option.dividerBefore ? 1 : 0),
             0,
         );
@@ -151,13 +182,15 @@ export function DropdownHost({ safeInsets, style, children }: DropdownHostProps)
             anchor,
             hostSize,
             safeInsets: insetsRef.current,
-            itemCount: request.options.length,
+            itemCount: latestRequest.options.length,
             dividerCount,
-            maxHeight: request.maxHeight,
+            maxHeight: latestRequest.maxHeight,
         });
         if (!placement) return;
 
-        setActive({ request, placement });
+        const next: ActiveDropdown = { request: latestRequest, placement };
+        activeRef.current = next;
+        setActive(next);
     }, []);
 
     useEffect(() => {
@@ -166,6 +199,8 @@ export function DropdownHost({ safeInsets, style, children }: DropdownHostProps)
         if (typeof keyboard?.addListener !== "function") {
             return () => {
                 mountedRef.current = false;
+                tokenRef.current += 1;
+                inFlightRef.current = null;
                 cancelPending();
             };
         }
@@ -190,12 +225,23 @@ export function DropdownHost({ safeInsets, style, children }: DropdownHostProps)
         const subDidHide = keyboard.addListener("keyboardDidHide", onHide);
         return () => {
             mountedRef.current = false;
+            tokenRef.current += 1;
+            inFlightRef.current = null;
             cancelPending();
             subWillShow.remove();
             subDidShow.remove();
             subDidHide.remove();
         };
     }, [cancelPending, mountDropdown]);
+
+    const activeId = active?.request.id ?? null;
+    useEffect(() => {
+        if (!activeId) return;
+        const target = initialOptionRef.current;
+        if (target) {
+            focusAccessibilityNode(target);
+        }
+    }, [activeId]);
 
     const handleHostLayout = useCallback(
         (event: LayoutChangeEvent) => {
@@ -215,11 +261,17 @@ export function DropdownHost({ safeInsets, style, children }: DropdownHostProps)
 
     const toggle = useCallback(
         (request: OpenDropdownRequest) => {
-            if (active?.request.id === request.id) {
-                dismiss();
+            const ownsOpenOrPending =
+                activeRef.current?.request.id === request.id ||
+                pendingRef.current?.request.id === request.id ||
+                inFlightRef.current?.id === request.id;
+            if (ownsOpenOrPending) {
+                dismiss({ restoreFocus: true });
                 return;
             }
             cancelPending();
+            inFlightRef.current = null;
+            activeRef.current = null;
             setActive(null);
 
             if (request.options.length === 0) return;
@@ -243,16 +295,22 @@ export function DropdownHost({ safeInsets, style, children }: DropdownHostProps)
 
             void mountDropdown(request, token);
         },
-        [active?.request.id, cancelPending, dismiss, mountDropdown],
+        [cancelPending, dismiss, mountDropdown],
     );
 
     const refresh = useCallback((request: OpenDropdownRequest) => {
         if (pendingRef.current?.request.id === request.id) {
             pendingRef.current = { ...pendingRef.current, request };
         }
+        if (inFlightRef.current?.id === request.id) {
+            inFlightRef.current = { id: request.id, request };
+        }
         setActive((prev) => {
             if (!prev || prev.request.id !== request.id) return prev;
-            if (request.options.length === 0) return null;
+            if (request.options.length === 0) {
+                activeRef.current = null;
+                return null;
+            }
             if (
                 prev.request.value === request.value &&
                 prev.request.options === request.options &&
@@ -261,16 +319,25 @@ export function DropdownHost({ safeInsets, style, children }: DropdownHostProps)
             ) {
                 return prev;
             }
-            return { ...prev, request };
+            const next = { ...prev, request };
+            activeRef.current = next;
+            return next;
         });
     }, []);
 
     const dismissIfOwned = useCallback(
         (id: string) => {
-            if (pendingRef.current?.request.id === id) {
+            const ownsPending = pendingRef.current?.request.id === id;
+            const ownsInFlight = inFlightRef.current?.id === id;
+            if (ownsPending || ownsInFlight) {
+                tokenRef.current += 1;
+                inFlightRef.current = null;
                 cancelPending();
             }
-            setActive((prev) => (prev?.request.id === id ? null : prev));
+            if (activeRef.current?.request.id === id) {
+                activeRef.current = null;
+                setActive(null);
+            }
         },
         [cancelPending],
     );
@@ -286,20 +353,35 @@ export function DropdownHost({ safeInsets, style, children }: DropdownHostProps)
     );
 
     const handleSelectOption = useCallback(
-        (option: DropdownOption, onSelect: (value: string) => void) => {
+        (option: DropdownOption, ownerId: string, onSelect: (value: string) => void) => {
             if (option.disabled) return;
+            if (activeRef.current?.request.id !== ownerId) return;
+            const previousAnchor = activeRef.current.request.anchorRef.current;
             try {
                 void Haptics.selectionAsync().catch(() => {});
             } catch {
                 // Haptics may be unavailable in non-native environments.
             }
+            tokenRef.current += 1;
+            inFlightRef.current = null;
+            cancelPending();
+            activeRef.current = null;
             setActive(null);
             onSelect(option.value);
+            focusAccessibilityNode(previousAnchor);
         },
-        [],
+        [cancelPending],
     );
 
     const wellWidth = active ? codeWellColumnWidth(active.request.options) : 0;
+    const focusIndex = active
+        ? Math.max(
+              0,
+              active.request.options.findIndex(
+                  (option) => option.value === active.request.value && !option.disabled,
+              ),
+          )
+        : -1;
 
     return (
         <View
@@ -307,15 +389,20 @@ export function DropdownHost({ safeInsets, style, children }: DropdownHostProps)
             collapsable={false}
             onLayout={handleHostLayout}
             style={[styles.host, style]}>
-            <DropdownHostContext.Provider value={contextValue}>
-                {children}
-            </DropdownHostContext.Provider>
+            <View
+                style={styles.host}
+                accessibilityElementsHidden={active !== null}
+                importantForAccessibility={active !== null ? "no-hide-descendants" : "auto"}>
+                <DropdownHostContext.Provider value={contextValue}>
+                    {children}
+                </DropdownHostContext.Provider>
+            </View>
             {active ? (
-                <View pointerEvents="box-none" style={styles.overlayLayer}>
+                <View pointerEvents="box-none" accessibilityViewIsModal style={styles.overlayLayer}>
                     <Pressable
                         accessibilityRole="button"
                         accessibilityLabel="Dismiss menu"
-                        onPress={dismiss}
+                        onPress={() => dismiss({ restoreFocus: true })}
                         style={StyleSheet.absoluteFill}
                     />
                     <View
@@ -339,9 +426,13 @@ export function DropdownHost({ safeInsets, style, children }: DropdownHostProps)
                                     const selected = option.value === active.request.value;
                                     const iconColor =
                                         option.iconColor ??
-                                        (selected ? theme.accent : theme.mutedForeground);
+                                        (selected ? theme.accent : theme.dropdownMutedForeground);
+                                    const isInitialFocusTarget = index === focusIndex;
                                     return (
-                                        <View key={option.value}>
+                                        <View
+                                            key={option.value}
+                                            ref={isInitialFocusTarget ? initialOptionRef : undefined}
+                                            collapsable={false}>
                                             {index > 0 && option.dividerBefore ? (
                                                 <View
                                                     style={[
@@ -361,6 +452,7 @@ export function DropdownHost({ safeInsets, style, children }: DropdownHostProps)
                                                 onPress={() =>
                                                     handleSelectOption(
                                                         option,
+                                                        active.request.id,
                                                         active.request.onSelect,
                                                     )
                                                 }
@@ -397,7 +489,7 @@ export function DropdownHost({ safeInsets, style, children }: DropdownHostProps)
                                                                 {
                                                                     color: selected
                                                                         ? theme.accentForeground
-                                                                        : theme.mutedForeground,
+                                                                        : theme.secondaryMutedForeground,
                                                                 },
                                                             ]}>
                                                             {option.codeWell}
@@ -420,7 +512,7 @@ export function DropdownHost({ safeInsets, style, children }: DropdownHostProps)
                                                         {
                                                             color: selected
                                                                 ? theme.selectedForeground
-                                                                : theme.glassFallbackForeground,
+                                                                : theme.dropdownForeground,
                                                         },
                                                     ]}>
                                                     {option.label}
@@ -431,7 +523,11 @@ export function DropdownHost({ safeInsets, style, children }: DropdownHostProps)
                                                         numberOfLines={1}
                                                         style={[
                                                             styles.optionMeta,
-                                                            { color: theme.mutedForeground },
+                                                            {
+                                                                color: selected
+                                                                    ? theme.selectedForeground
+                                                                    : theme.dropdownMutedForeground,
+                                                            },
                                                         ]}>
                                                         {option.meta}
                                                     </AppText>
@@ -484,11 +580,11 @@ export function Dropdown<T extends string = string>({
     style,
 }: DropdownProps<T>): ReactElement {
     const theme = useTheme();
-    const host = useDropdownHost();
+    const { openId, toggle, refresh, dismissIfOwned } = useDropdownHost();
     const id = useId();
     const triggerRef = useRef<DropdownViewRef | null>(null);
     const onSelectRef = useRef(onSelect);
-    const isOpen = host.openId === id;
+    const isOpen = openId === id;
 
     useEffect(() => {
         onSelectRef.current = onSelect;
@@ -516,18 +612,24 @@ export function Dropdown<T extends string = string>({
     );
 
     useEffect(() => {
-        host.refresh(request);
-    }, [host, request]);
+        refresh(request);
+    }, [refresh, request]);
+
+    useEffect(() => {
+        if (disabled) {
+            dismissIfOwned(id);
+        }
+    }, [disabled, dismissIfOwned, id]);
 
     useEffect(() => {
         return () => {
-            host.dismissIfOwned(id);
+            dismissIfOwned(id);
         };
-    }, [host, id]);
+    }, [dismissIfOwned, id]);
 
     const handlePress = () => {
         if (disabled) return;
-        host.toggle(request);
+        toggle(request);
     };
 
     return (
@@ -558,7 +660,7 @@ export function Dropdown<T extends string = string>({
                             style={[
                                 styles.codeWell,
                                 {
-                                    backgroundColor: isOpen ? theme.selected : theme.card,
+                                    backgroundColor: isOpen ? theme.accent : theme.card,
                                 },
                             ]}>
                             <AppText
@@ -568,7 +670,9 @@ export function Dropdown<T extends string = string>({
                                 style={[
                                     styles.codeWellText,
                                     {
-                                        color: isOpen ? theme.accent : theme.mutedForeground,
+                                        color: isOpen
+                                            ? theme.accentForeground
+                                            : theme.mutedForeground,
                                     },
                                 ]}>
                                 {selectedOption.codeWell}
@@ -578,7 +682,7 @@ export function Dropdown<T extends string = string>({
                         <View style={styles.leadingIconSlot}>
                             <PenIcon
                                 name={selectedOption.icon}
-                                color={selectedOption.iconColor ?? theme.foreground}
+                                color={selectedOption.iconColor ?? theme.secondaryForeground}
                                 size={16}
                             />
                         </View>
@@ -589,7 +693,9 @@ export function Dropdown<T extends string = string>({
                         style={[
                             styles.triggerValue,
                             {
-                                color: selectedOption ? theme.foreground : theme.mutedForeground,
+                                color: selectedOption
+                                    ? theme.secondaryForeground
+                                    : theme.secondaryMutedForeground,
                             },
                         ]}>
                         {selectedOption ? selectedOption.label : placeholder}
@@ -598,7 +704,7 @@ export function Dropdown<T extends string = string>({
                         <AppText
                             mono
                             numberOfLines={1}
-                            style={[styles.triggerMeta, { color: theme.mutedForeground }]}>
+                            style={[styles.triggerMeta, { color: theme.secondaryMutedForeground }]}>
                             {selectedOption.meta}
                         </AppText>
                     ) : null}
@@ -606,7 +712,7 @@ export function Dropdown<T extends string = string>({
                         name="chevron"
                         size={14}
                         turn={isOpen ? "up" : "down"}
-                        color={isOpen ? theme.accent : theme.mutedForeground}
+                        color={isOpen ? theme.accent : theme.secondaryMutedForeground}
                     />
                 </Pressable>
             </View>
