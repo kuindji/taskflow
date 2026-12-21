@@ -14,6 +14,7 @@ import { AppText } from "../ui/AppText";
 import { Button } from "../ui/Button";
 import { AmbientGlow } from "../ui/Chrome";
 import { Field } from "../ui/Field";
+import { resolveGlassFallback, useGlassState } from "../ui/glass-surface-model";
 import { GlassSurface } from "../ui/GlassSurface";
 import { NavBar } from "../ui/NavBar";
 import { PenIcon } from "../ui/PenIcon";
@@ -38,6 +39,8 @@ export function PairScreen(props: {
     onLicenses?: () => void;
 }): ReactElement {
     const theme = useTheme();
+    const { reduceTransparency } = useGlassState();
+    const statusPillPalette = resolveGlassFallback(theme, reduceTransparency, "control");
     const { controller } = useConnection();
     const linked = props.initial?.origin && props.initial.code ? props.initial : null;
     const [mode, setMode] = useState<Mode>(
@@ -285,7 +288,7 @@ export function PairScreen(props: {
                                         weight="medium"
                                         style={[
                                             styles.hint,
-                                            { color: theme.glassFallbackForeground },
+                                            { color: statusPillPalette.foregroundColor },
                                         ]}>
                                         {busy
                                             ? "Pairing…"

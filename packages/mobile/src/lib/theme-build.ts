@@ -18,6 +18,7 @@ export interface MobileTheme {
     foreground: string;
     card: string;
     cardForeground: string;
+    cardMutedForeground: string;
     subtleSurface: string;
     secondary: string;
     secondaryForeground: string;
@@ -47,6 +48,7 @@ export interface MobileTheme {
     /** Matte fallback and rim tokens for frosted glass buttons and dropdown popovers. */
     glassFallbackFill: string;
     glassFallbackForeground: string;
+    glassFallbackMutedForeground: string;
     glassRim: string;
     dropdownSurface: string;
     dropdownForeground: string;
@@ -221,6 +223,12 @@ export function buildMobileTheme(source: ThemeSource): MobileTheme {
         background,
     );
 
+    const cardForeground = ensureContrast(
+        token("--card-foreground", foreground, card),
+        [card],
+        TEXT_FLOOR,
+        foreground,
+    );
     const secondaryForeground = ensureContrast(
         token("--secondary-foreground", foreground, secondary),
         [secondary],
@@ -232,6 +240,12 @@ export function buildMobileTheme(source: ThemeSource): MobileTheme {
         [background, card],
         SECONDARY_TEXT_FLOOR,
         foreground,
+    );
+    const cardMutedForeground = ensureContrast(
+        mutedForeground,
+        [card],
+        TEXT_FLOOR,
+        cardForeground,
     );
     const secondaryMutedForeground = ensureContrast(
         mutedForeground,
@@ -251,6 +265,12 @@ export function buildMobileTheme(source: ThemeSource): MobileTheme {
         [glassFallbackFill],
         TEXT_FLOOR,
         foreground,
+    );
+    const glassFallbackMutedForeground = ensureContrast(
+        mutedForeground,
+        [glassFallbackFill],
+        TEXT_FLOOR,
+        glassFallbackForeground,
     );
     const dropdownForeground = ensureContrast(
         foreground,
@@ -297,12 +317,8 @@ export function buildMobileTheme(source: ThemeSource): MobileTheme {
         background,
         foreground,
         card,
-        cardForeground: ensureContrast(
-            token("--card-foreground", foreground, card),
-            [card],
-            TEXT_FLOOR,
-            foreground,
-        ),
+        cardForeground,
+        cardMutedForeground,
         subtleSurface,
         secondary,
         secondaryForeground,
@@ -344,6 +360,7 @@ export function buildMobileTheme(source: ThemeSource): MobileTheme {
         infoTint,
         glassFallbackFill,
         glassFallbackForeground,
+        glassFallbackMutedForeground,
         glassRim,
         dropdownSurface,
         dropdownForeground,

@@ -107,7 +107,7 @@ function buildWorkChips(
         chips.push({
             key: "todos",
             label: `${counts.todos} ${counts.todos === 1 ? "checklist" : "checklists"}`,
-            color: theme.mutedForeground,
+            color: theme.secondaryMutedForeground,
             fill: theme.secondary,
         });
     }

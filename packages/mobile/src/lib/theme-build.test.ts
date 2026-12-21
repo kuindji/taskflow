@@ -15,6 +15,7 @@ function expectLegible(theme: MobileTheme, checkSelfTints = false) {
     expect(theme.subtleSurface).toBe(mixColors(theme.foreground, theme.background, 0.04));
     expect(contrastRatio(theme.foreground, theme.background)).toBeGreaterThanOrEqual(4.5);
     expect(contrastRatio(theme.cardForeground, theme.card)).toBeGreaterThanOrEqual(4.5);
+    expect(contrastRatio(theme.cardMutedForeground, theme.card)).toBeGreaterThanOrEqual(4.5);
     expect(contrastRatio(theme.mutedForeground, theme.background)).toBeGreaterThanOrEqual(3);
     expect(contrastRatio(theme.mutedForeground, theme.card)).toBeGreaterThanOrEqual(3);
     expect(contrastRatio(theme.warning, theme.background)).toBeGreaterThanOrEqual(3);
@@ -34,6 +35,9 @@ function expectLegible(theme: MobileTheme, checkSelfTints = false) {
     ).toBeGreaterThanOrEqual(4.5);
     expect(
         contrastRatio(theme.glassFallbackForeground, theme.glassFallbackFill),
+    ).toBeGreaterThanOrEqual(4.5);
+    expect(
+        contrastRatio(theme.glassFallbackMutedForeground, theme.glassFallbackFill),
     ).toBeGreaterThanOrEqual(4.5);
     expect(
         contrastRatio(theme.dropdownForeground, theme.dropdownSurface),

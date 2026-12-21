@@ -24,6 +24,7 @@ export interface DropdownOption<T extends string = string> {
 export interface OpenDropdownRequest {
     readonly id: string;
     readonly anchorRef: { readonly current: DropdownViewRef | null };
+    readonly focusRef: { readonly current: DropdownViewRef | null };
     readonly value: string | null;
     readonly options: readonly DropdownOption[];
     readonly onSelect: (value: string) => void;

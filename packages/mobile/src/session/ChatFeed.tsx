@@ -22,6 +22,7 @@ import { useTheme } from "../theme/useTheme";
 import { AppText } from "../ui/AppText";
 import { TextButton } from "../ui/Button";
 import { BOTTOM_SKIRT_HEIGHT } from "../ui/Chrome";
+import { resolveGlassFallback, useGlassState } from "../ui/glass-surface-model";
 import { GlassSurface } from "../ui/GlassSurface";
 import { RADIUS } from "../ui/tokens";
 import { TYPE } from "../ui/type";
@@ -98,6 +99,8 @@ export function ChatFeed(props: {
     registerScroll: (scroll: ((requestId: string, offsetY: number) => void) | null) => void;
 }): ReactElement {
     const theme = useTheme();
+    const { reduceTransparency } = useGlassState();
+    const jumpPalette = resolveGlassFallback(theme, reduceTransparency, "control");
     const topInset = props.topInset ?? 0;
     const topInsetReady = props.topInsetReady ?? true;
     const topInsetRef = useRef(topInset);
@@ -259,7 +262,7 @@ export function ChatFeed(props: {
                                 weight="semibold"
                                 style={[
                                     styles.jumpLabel,
-                                    { color: theme.glassFallbackForeground },
+                                    { color: jumpPalette.foregroundColor },
                                 ]}>
                                 Jump to latest
                             </AppText>

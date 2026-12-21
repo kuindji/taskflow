@@ -6,6 +6,7 @@ import type { MobileAlert } from "../lib/alert-detector";
 import { StatusDot } from "../sidebar/StatusDot";
 import { useTheme } from "../theme/useTheme";
 import { AppText } from "../ui/AppText";
+import { resolveGlassFallback, useGlassState } from "../ui/glass-surface-model";
 import { GlassSurface } from "../ui/GlassSurface";
 import { RADIUS } from "../ui/tokens";
 import { TYPE } from "../ui/type";
@@ -26,6 +27,8 @@ export function AlertBanner(props: {
     onDismiss: (alertId: string) => void;
 }): ReactElement {
     const theme = useTheme();
+    const { reduceTransparency } = useGlassState();
+    const glassPalette = resolveGlassFallback(theme, reduceTransparency, "control");
     const insets = useSafeAreaInsets();
     const [offset] = useState(() => new Animated.Value(-120));
     const { onDismiss } = props;
@@ -87,13 +90,13 @@ export function AlertBanner(props: {
                         <AppText
                             weight="medium"
                             numberOfLines={2}
-                            style={[styles.text, { color: theme.glassFallbackForeground }]}>
+                            style={[styles.text, { color: glassPalette.foregroundColor }]}>
                             {props.alert.text}
                         </AppText>
                         {props.more > 0 ? (
                             <AppText
                                 weight="medium"
-                                style={[styles.more, { color: theme.mutedForeground }]}>
+                                style={[styles.more, { color: glassPalette.mutedForegroundColor }]}>
                                 +{props.more}
                             </AppText>
                         ) : null}

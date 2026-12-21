@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, mock, test } from "bun:test";
 import type { ReactNode } from "react";
-import { bundledThemes } from "@taskflow/shared";
+import { bundledThemes, contrastRatio, type AnsiColors } from "@taskflow/shared";
 
 import { act, createElement, createRoot } from "../lib/test-react";
 import { buildMobileTheme } from "../lib/theme-build";
@@ -133,23 +133,77 @@ describe("glass-surface-model helpers", () => {
         unsubscribe();
     });
 
-    test("resolveGlassFallback returns translucent tokens normally and solid card under Reduce Transparency", () => {
+    test("resolveGlassFallback returns matched fill and foreground tokens normally and under Reduce Transparency", () => {
         expect(resolveGlassFallback(darkTheme, false, "control")).toEqual({
             backgroundColor: darkTheme.glassFallbackFill,
             borderColor: darkTheme.glassRim,
+            foregroundColor: darkTheme.glassFallbackForeground,
+            mutedForegroundColor: darkTheme.glassFallbackMutedForeground,
         });
         expect(resolveGlassFallback(darkTheme, false, "dropdown")).toEqual({
             backgroundColor: darkTheme.dropdownSurface,
             borderColor: darkTheme.glassRim,
+            foregroundColor: darkTheme.dropdownForeground,
+            mutedForegroundColor: darkTheme.dropdownMutedForeground,
         });
         expect(resolveGlassFallback(darkTheme, true, "control")).toEqual({
             backgroundColor: darkTheme.card,
             borderColor: darkTheme.glassRim,
+            foregroundColor: darkTheme.cardForeground,
+            mutedForegroundColor: darkTheme.cardMutedForeground,
         });
         expect(resolveGlassFallback(lightTheme, true, "dropdown")).toEqual({
             backgroundColor: lightTheme.card,
             borderColor: lightTheme.glassRim,
+            foregroundColor: lightTheme.cardForeground,
+            mutedForegroundColor: lightTheme.cardMutedForeground,
         });
+
+        const greyAnsi: AnsiColors = {
+            black: "#808080",
+            red: "#808080",
+            green: "#808080",
+            yellow: "#808080",
+            blue: "#808080",
+            magenta: "#808080",
+            cyan: "#808080",
+            white: "#808080",
+            brightBlack: "#808080",
+            brightRed: "#808080",
+            brightGreen: "#808080",
+            brightYellow: "#808080",
+            brightBlue: "#808080",
+            brightMagenta: "#808080",
+            brightCyan: "#808080",
+            brightWhite: "#808080",
+        };
+        for (const grey of ["#757575", "#767676"]) {
+            const greyTheme = buildMobileTheme({
+                version: 1,
+                name: "Grey",
+                origin: "imported",
+                colors: {
+                    background: grey,
+                    foreground: "#888888",
+                    cursor: "#888888",
+                    cursorText: grey,
+                    selection: "#808080",
+                    selectionText: "#888888",
+                    ansi: greyAnsi,
+                },
+            });
+            for (const reduceTransparency of [false, true]) {
+                for (const surface of ["control", "dropdown"] as const) {
+                    const palette = resolveGlassFallback(greyTheme, reduceTransparency, surface);
+                    expect(
+                        contrastRatio(palette.foregroundColor, palette.backgroundColor),
+                    ).toBeGreaterThanOrEqual(4.5);
+                    expect(
+                        contrastRatio(palette.mutedForegroundColor, palette.backgroundColor),
+                    ).toBeGreaterThanOrEqual(4.5);
+                }
+            }
+        }
     });
 });
 

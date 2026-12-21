@@ -340,36 +340,36 @@ export function Composer(props: {
                             }
                             accessibilityState={{ disabled: closed }}
                             disabled={closed}
-                            hitSlop={8}
                             onPress={openOptions}
-                            style={[
-                                styles.options,
-                                planActive && {
-                                    backgroundColor: planPillFill,
-                                    borderRadius: RADIUS.pill,
-                                    paddingHorizontal: 10,
-                                },
-                                closed && styles.dim,
-                            ]}>
-                            <PenIcon
-                                name="settings"
-                                color={planActive ? theme.planAccent : theme.mutedForeground}
-                                size={18}
-                            />
-                            {planActive && currentPermissionLabel ? (
-                                <AppText
-                                    weight="semibold"
-                                    style={[styles.optionsLabel, { color: theme.planAccent }]}>
-                                    {currentPermissionLabel}
-                                </AppText>
-                            ) : null}
+                            style={[styles.options, closed && styles.dim]}>
+                            <View
+                                style={[
+                                    styles.optionsInner,
+                                    planActive && {
+                                        backgroundColor: planPillFill,
+                                        borderRadius: RADIUS.pill,
+                                        paddingHorizontal: 10,
+                                    },
+                                ]}>
+                                <PenIcon
+                                    name="settings"
+                                    color={planActive ? theme.planAccent : theme.mutedForeground}
+                                    size={18}
+                                />
+                                {planActive && currentPermissionLabel ? (
+                                    <AppText
+                                        weight="semibold"
+                                        style={[styles.optionsLabel, { color: theme.planAccent }]}>
+                                        {currentPermissionLabel}
+                                    </AppText>
+                                ) : null}
+                            </View>
                         </Pressable>
                     ) : null}
                     {attachEnabled ? (
                         <Pressable
                             accessibilityRole="button"
                             accessibilityLabel="Attach photos"
-                            hitSlop={8}
                             onPress={() => void attach()}
                             style={styles.attach}>
                             <PenIcon name="photo-add" color={theme.mutedForeground} size={18} />
@@ -403,7 +403,7 @@ export function Composer(props: {
                             accessibilityRole="button"
                             accessibilityLabel={stopLabel}
                             disabled={isStopping || !subscriptionCurrent}
-                            hitSlop={{ top: 4, bottom: 4, left: 2, right: 2 }}
+                            hitSlop={{ top: 4, bottom: 4, left: 0, right: 0 }}
                             onPress={() => void pressStop()}
                             style={[
                                 styles.stop,
@@ -428,19 +428,16 @@ export function Composer(props: {
                         accessibilityLabel="Send"
                         accessibilityState={{ disabled: !canSend }}
                         disabled={!canSend}
-                        hitSlop={4}
                         onPress={() => void send()}
-                        style={[
-                            styles.send,
-                            { backgroundColor: theme.accent },
-                            !canSend && styles.dim,
-                        ]}>
-                        <PenIcon
-                            name="arrow"
-                            turn="up"
-                            color={theme.accentForeground}
-                            size={17}
-                        />
+                        style={[styles.sendHit, !canSend && styles.dim]}>
+                        <View style={[styles.send, { backgroundColor: theme.accent }]}>
+                            <PenIcon
+                                name="arrow"
+                                turn="up"
+                                color={theme.accentForeground}
+                                size={17}
+                            />
+                        </View>
                     </Pressable>
                 </View>
             </View>
@@ -480,45 +477,53 @@ const styles = StyleSheet.create({
     },
     whisperText: { fontSize: TYPE.xs, lineHeight: 16 },
     capsule: {
-        paddingLeft: 12,
-        paddingRight: 6,
-        paddingVertical: 6,
+        paddingHorizontal: 4,
+        paddingVertical: 4,
         shadowRadius: 10,
         shadowOffset: { width: 0, height: 3 },
     },
     attachmentsWrap: {
-        paddingTop: 2,
-        paddingRight: 6,
+        paddingTop: 4,
+        paddingHorizontal: 8,
     },
     boxRow: {
         flexDirection: "row",
         alignItems: "flex-end",
-        gap: 6,
+        gap: 2,
     },
     options: {
-        minHeight: 36,
+        minWidth: 44,
+        minHeight: 44,
+        alignItems: "center",
+        justifyContent: "center",
+    },
+    optionsInner: {
+        minHeight: 34,
         flexDirection: "row",
         alignItems: "center",
+        justifyContent: "center",
         gap: 5,
-        paddingHorizontal: 6,
     },
     attach: {
-        minHeight: 36,
+        width: 44,
+        height: 44,
+        alignItems: "center",
         justifyContent: "center",
-        paddingHorizontal: 5,
     },
     optionsLabel: { fontSize: TYPE.caption },
     input: {
         flex: 1,
-        minHeight: 36,
+        minHeight: 44,
         maxHeight: MAX_LINES * LINE_HEIGHT,
         fontSize: TYPE.md,
         lineHeight: LINE_HEIGHT,
-        paddingTop: 7,
-        paddingBottom: 7,
+        paddingHorizontal: 4,
+        paddingTop: 11,
+        paddingBottom: 11,
     },
     stop: {
         minHeight: 36,
+        marginBottom: 4,
         paddingHorizontal: 12,
         borderRadius: RADIUS.pill,
         flexDirection: "row",
@@ -526,6 +531,12 @@ const styles = StyleSheet.create({
         gap: 5,
     },
     stopLabel: { fontSize: TYPE.caption },
+    sendHit: {
+        width: 44,
+        height: 44,
+        alignItems: "center",
+        justifyContent: "center",
+    },
     send: {
         width: 36,
         height: 36,

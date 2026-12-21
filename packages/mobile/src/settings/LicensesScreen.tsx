@@ -117,18 +117,18 @@ export function LicensesScreen(props: {
             <View style={styles.screen}>
                 <View style={[styles.searchContainer, { paddingTop: headerHeight + 8 }]}>
                 <View style={[styles.searchPill, { backgroundColor: theme.secondary }]}>
-                    <PenIcon name="search" color={theme.mutedForeground} size={16} />
+                    <PenIcon name="search" color={theme.secondaryMutedForeground} size={16} />
                     <TextInput
                         accessibilityLabel="Search licenses"
                         placeholder="Search"
-                        placeholderTextColor={theme.mutedForeground}
+                        placeholderTextColor={theme.secondaryMutedForeground}
                         autoCapitalize="none"
                         autoCorrect={false}
                         value={query}
                         onChangeText={setQuery}
                         style={[
                             styles.searchInput,
-                            { color: theme.foreground, fontFamily: FONT_SANS.regular },
+                            { color: theme.secondaryForeground, fontFamily: FONT_SANS.regular },
                         ]}
                     />
                     {query.length > 0 ? (
@@ -138,7 +138,7 @@ export function LicensesScreen(props: {
                             hitSlop={8}
                             onPress={() => setQuery("")}
                             style={({ pressed }) => [styles.clearBtn, pressed && styles.pressed]}>
-                            <PenIcon name="close" color={theme.mutedForeground} size={14} />
+                            <PenIcon name="close" color={theme.secondaryMutedForeground} size={14} />
                         </Pressable>
                     ) : null}
                 </View>

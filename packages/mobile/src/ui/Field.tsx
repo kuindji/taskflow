@@ -40,12 +40,12 @@ export function Field({
                 accessibilityLabel={label}
                 autoCorrect={false}
                 spellCheck={false}
-                placeholderTextColor={theme.mutedForeground}
+                placeholderTextColor={theme.secondaryMutedForeground}
                 {...input}
                 style={[
                     styles.input,
                     {
-                        color: theme.foreground,
+                        color: theme.secondaryForeground,
                         backgroundColor: theme.secondary,
                         fontFamily: code ? FONT_CODE : FONT_SANS.regular,
                     },

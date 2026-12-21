@@ -11,6 +11,8 @@ export type GlassFallbackSurface = "control" | "dropdown";
 export interface GlassFallbackPalette {
     readonly backgroundColor: string;
     readonly borderColor: string;
+    readonly foregroundColor: string;
+    readonly mutedForegroundColor: string;
 }
 
 /**
@@ -82,11 +84,23 @@ export function resolveGlassFallback(
         return {
             backgroundColor: theme.card,
             borderColor: theme.glassRim,
+            foregroundColor: theme.cardForeground,
+            mutedForegroundColor: theme.cardMutedForeground,
+        };
+    }
+    if (surface === "dropdown") {
+        return {
+            backgroundColor: theme.dropdownSurface,
+            borderColor: theme.glassRim,
+            foregroundColor: theme.dropdownForeground,
+            mutedForegroundColor: theme.dropdownMutedForeground,
         };
     }
     return {
-        backgroundColor: surface === "dropdown" ? theme.dropdownSurface : theme.glassFallbackFill,
+        backgroundColor: theme.glassFallbackFill,
         borderColor: theme.glassRim,
+        foregroundColor: theme.glassFallbackForeground,
+        mutedForegroundColor: theme.glassFallbackMutedForeground,
     };
 }
 

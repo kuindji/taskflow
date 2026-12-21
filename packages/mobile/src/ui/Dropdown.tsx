@@ -42,6 +42,7 @@ import {
     type DropdownViewRef,
     type OpenDropdownRequest,
 } from "./dropdown-context";
+import { resolveGlassFallback, useGlassState } from "./glass-surface-model";
 import { GlassSurface } from "./GlassSurface";
 import { PenIcon } from "./PenIcon";
 import { CONTROL_HEIGHT, RADIUS } from "./tokens";
@@ -57,7 +58,8 @@ interface ActiveDropdown {
 interface PendingOpen {
     readonly token: number;
     readonly request: OpenDropdownRequest;
-    readonly timer: ReturnType<typeof setTimeout>;
+    timer: ReturnType<typeof setTimeout> | null;
+    frameId: number | null;
 }
 
 function measureViewInWindow(view: DropdownViewRef | null): Promise<DropdownRect | null> {
@@ -112,6 +114,8 @@ export interface DropdownHostProps {
  */
 export function DropdownHost({ safeInsets, style, children }: DropdownHostProps): ReactElement {
     const theme = useTheme();
+    const { reduceTransparency } = useGlassState();
+    const popoverPalette = resolveGlassFallback(theme, reduceTransparency, "dropdown");
     const contextInsets = useSafeAreaInsets();
     const resolvedInsets = safeInsets ?? contextInsets;
     const hostRef = useRef<DropdownViewRef | null>(null);
@@ -121,6 +125,7 @@ export function DropdownHost({ safeInsets, style, children }: DropdownHostProps)
     const inFlightRef = useRef<{ id: string; request: OpenDropdownRequest } | null>(null);
     const activeRef = useRef<ActiveDropdown | null>(null);
     const initialOptionRef = useRef<DropdownViewRef | null>(null);
+    const pendingFocusRestoreRef = useRef<DropdownViewRef | null>(null);
     const tokenRef = useRef(0);
     const mountedRef = useRef(true);
     const insetsRef = useRef<Partial<DropdownSafeInsets>>(resolvedInsets);
@@ -134,22 +139,29 @@ export function DropdownHost({ safeInsets, style, children }: DropdownHostProps)
     const cancelPending = useCallback(() => {
         const pending = pendingRef.current;
         if (pending) {
-            clearTimeout(pending.timer);
+            if (pending.timer !== null) {
+                clearTimeout(pending.timer);
+                pending.timer = null;
+            }
+            if (pending.frameId !== null && typeof cancelAnimationFrame === "function") {
+                cancelAnimationFrame(pending.frameId);
+                pending.frameId = null;
+            }
             pendingRef.current = null;
         }
     }, []);
 
     const dismiss = useCallback(
         (options?: { restoreFocus?: boolean }) => {
-            const previousAnchor = activeRef.current?.request.anchorRef.current ?? null;
+            const previousFocusTarget = activeRef.current?.request.focusRef.current ?? null;
             tokenRef.current += 1;
             inFlightRef.current = null;
             cancelPending();
             activeRef.current = null;
-            setActive(null);
-            if (options?.restoreFocus && previousAnchor) {
-                focusAccessibilityNode(previousAnchor);
+            if (options?.restoreFocus && previousFocusTarget) {
+                pendingFocusRestoreRef.current = previousFocusTarget;
             }
+            setActive(null);
         },
         [cancelPending],
     );
@@ -211,12 +223,17 @@ export function DropdownHost({ safeInsets, style, children }: DropdownHostProps)
         const onHide = () => {
             keyboardVisibleRef.current = false;
             const pending = pendingRef.current;
-            if (!pending) return;
-            clearTimeout(pending.timer);
-            pendingRef.current = null;
-            const { request, token } = pending;
-            requestAnimationFrame(() => {
-                void mountDropdown(request, token);
+            if (!pending || pending.frameId !== null) return;
+            if (pending.timer !== null) {
+                clearTimeout(pending.timer);
+                pending.timer = null;
+            }
+            const { token } = pending;
+            pending.frameId = requestAnimationFrame(() => {
+                const current = pendingRef.current;
+                if (!current || current.token !== token) return;
+                pendingRef.current = null;
+                void mountDropdown(current.request, token);
             });
         };
 
@@ -236,10 +253,18 @@ export function DropdownHost({ safeInsets, style, children }: DropdownHostProps)
 
     const activeId = active?.request.id ?? null;
     useEffect(() => {
-        if (!activeId) return;
-        const target = initialOptionRef.current;
-        if (target) {
-            focusAccessibilityNode(target);
+        if (activeId) {
+            pendingFocusRestoreRef.current = null;
+            const target = initialOptionRef.current;
+            if (target) {
+                focusAccessibilityNode(target);
+            }
+            return;
+        }
+        const restoreTarget = pendingFocusRestoreRef.current;
+        if (restoreTarget) {
+            pendingFocusRestoreRef.current = null;
+            focusAccessibilityNode(restoreTarget);
         }
     }, [activeId]);
 
@@ -289,7 +314,7 @@ export function DropdownHost({ safeInsets, style, children }: DropdownHostProps)
                     pendingRef.current = null;
                     void mountDropdown(current.request, token);
                 }, KEYBOARD_SETTLE_FALLBACK_MS);
-                pendingRef.current = { token, request, timer };
+                pendingRef.current = { token, request, timer, frameId: null };
                 return;
             }
 
@@ -356,7 +381,7 @@ export function DropdownHost({ safeInsets, style, children }: DropdownHostProps)
         (option: DropdownOption, ownerId: string, onSelect: (value: string) => void) => {
             if (option.disabled) return;
             if (activeRef.current?.request.id !== ownerId) return;
-            const previousAnchor = activeRef.current.request.anchorRef.current;
+            const previousFocusTarget = activeRef.current.request.focusRef.current;
             try {
                 void Haptics.selectionAsync().catch(() => {});
             } catch {
@@ -366,9 +391,9 @@ export function DropdownHost({ safeInsets, style, children }: DropdownHostProps)
             inFlightRef.current = null;
             cancelPending();
             activeRef.current = null;
+            pendingFocusRestoreRef.current = previousFocusTarget;
             setActive(null);
             onSelect(option.value);
-            focusAccessibilityNode(previousAnchor);
         },
         [cancelPending],
     );
@@ -426,13 +451,12 @@ export function DropdownHost({ safeInsets, style, children }: DropdownHostProps)
                                     const selected = option.value === active.request.value;
                                     const iconColor =
                                         option.iconColor ??
-                                        (selected ? theme.accent : theme.dropdownMutedForeground);
+                                        (selected
+                                            ? theme.accent
+                                            : popoverPalette.mutedForegroundColor);
                                     const isInitialFocusTarget = index === focusIndex;
                                     return (
-                                        <View
-                                            key={option.value}
-                                            ref={isInitialFocusTarget ? initialOptionRef : undefined}
-                                            collapsable={false}>
+                                        <View key={option.value}>
                                             {index > 0 && option.dividerBefore ? (
                                                 <View
                                                     style={[
@@ -442,6 +466,11 @@ export function DropdownHost({ safeInsets, style, children }: DropdownHostProps)
                                                 />
                                             ) : null}
                                             <Pressable
+                                                ref={
+                                                    isInitialFocusTarget
+                                                        ? initialOptionRef
+                                                        : undefined
+                                                }
                                                 accessibilityRole="button"
                                                 accessibilityLabel={option.label}
                                                 accessibilityState={{
@@ -512,7 +541,7 @@ export function DropdownHost({ safeInsets, style, children }: DropdownHostProps)
                                                         {
                                                             color: selected
                                                                 ? theme.selectedForeground
-                                                                : theme.dropdownForeground,
+                                                                : popoverPalette.foregroundColor,
                                                         },
                                                     ]}>
                                                     {option.label}
@@ -526,7 +555,7 @@ export function DropdownHost({ safeInsets, style, children }: DropdownHostProps)
                                                             {
                                                                 color: selected
                                                                     ? theme.selectedForeground
-                                                                    : theme.dropdownMutedForeground,
+                                                                    : popoverPalette.mutedForegroundColor,
                                                             },
                                                         ]}>
                                                         {option.meta}
@@ -583,6 +612,7 @@ export function Dropdown<T extends string = string>({
     const { openId, toggle, refresh, dismissIfOwned } = useDropdownHost();
     const id = useId();
     const triggerRef = useRef<DropdownViewRef | null>(null);
+    const triggerButtonRef = useRef<DropdownViewRef | null>(null);
     const onSelectRef = useRef(onSelect);
     const isOpen = openId === id;
 
@@ -603,6 +633,7 @@ export function Dropdown<T extends string = string>({
         () => ({
             id,
             anchorRef: triggerRef,
+            focusRef: triggerButtonRef,
             value,
             options,
             onSelect: stableOnSelect,
@@ -641,6 +672,7 @@ export function Dropdown<T extends string = string>({
             ) : null}
             <View ref={triggerRef} collapsable={false}>
                 <Pressable
+                    ref={triggerButtonRef}
                     accessibilityRole="button"
                     accessibilityLabel={accessibilityLabel ?? label ?? placeholder}
                     accessibilityValue={{ text: selectedOption?.label ?? placeholder }}

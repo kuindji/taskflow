@@ -10,13 +10,21 @@ interface MeasureCall {
     isHost: boolean;
 }
 
+interface FocusRecord {
+    readonly targetLabel: string | null;
+    readonly targetRole: string | null;
+    readonly eventType: string;
+    readonly backgroundHiddenAtFocusTime: boolean;
+}
+
 const state = {
     deferMeasures: false,
     pendingMeasures: [] as MeasureCall[],
     layoutHandler: null as
         | ((event: { nativeEvent: { layout: { width: number; height: number } } }) => void)
         | null,
-    focusedEvents: [] as string[],
+    keyboardListeners: new Map<string, Set<() => void>>(),
+    focusedEvents: [] as FocusRecord[],
 };
 
 await mock.module("react-native", () => {
@@ -41,6 +49,8 @@ await mock.module("react-native", () => {
             }
         }, [isHost, onLayout]);
         useImperativeHandle(ref, () => ({
+            __role: "view",
+            __label: null,
             measureInWindow: (cb: (x: number, y: number, width: number, height: number) => void) => {
                 if (state.deferMeasures) {
                     state.pendingMeasures.push({ callback: cb, isHost });
@@ -64,40 +74,72 @@ await mock.module("react-native", () => {
         );
     });
 
+    const Pressable = forwardRef(function MockPressable(
+        props: {
+            children?: ReactNode;
+            onPress?: () => void;
+            disabled?: boolean;
+            accessibilityRole?: string;
+            accessibilityLabel?: string;
+            accessibilityState?: { expanded?: boolean; selected?: boolean; disabled?: boolean };
+        },
+        ref,
+    ) {
+        useImperativeHandle(ref, () => ({
+            __role: props.accessibilityRole ?? "button",
+            __label: props.accessibilityLabel ?? null,
+        }));
+        return createElement(
+            "button",
+            {
+                type: "button",
+                disabled: props.disabled,
+                "aria-label": props.accessibilityLabel,
+                "aria-expanded": props.accessibilityState?.expanded ? "true" : "false",
+                "aria-selected": props.accessibilityState?.selected ? "true" : undefined,
+                onClick: () => {
+                    if (!props.disabled) props.onPress?.();
+                },
+            },
+            props.children,
+        );
+    });
+
     return {
         AccessibilityInfo: {
             isReduceTransparencyEnabled: () => Promise.resolve(false),
             addEventListener: () => ({ remove: () => {} }),
-            sendAccessibilityEvent: (_handle: unknown, eventType: string) => {
-                state.focusedEvents.push(eventType);
+            sendAccessibilityEvent: (
+                handle: { __role?: string; __label?: string | null } | null,
+                eventType: string,
+            ) => {
+                state.focusedEvents.push({
+                    targetLabel: handle?.__label ?? null,
+                    targetRole: handle?.__role ?? null,
+                    eventType,
+                    backgroundHiddenAtFocusTime:
+                        document.querySelector('[data-a11y-hidden="true"]') !== null,
+                });
             },
         },
         Keyboard: {
-            addListener: () => ({ remove: () => {} }),
+            addListener: (event: string, cb: () => void) => {
+                let set = state.keyboardListeners.get(event);
+                if (!set) {
+                    set = new Set();
+                    state.keyboardListeners.set(event, set);
+                }
+                set.add(cb);
+                return {
+                    remove: () => {
+                        set?.delete(cb);
+                    },
+                };
+            },
             dismiss: () => {},
         },
         Platform: { OS: "ios", Version: "18.4" },
-        Pressable: (props: {
-            children?: ReactNode;
-            onPress?: () => void;
-            disabled?: boolean;
-            accessibilityLabel?: string;
-            accessibilityState?: { expanded?: boolean; selected?: boolean; disabled?: boolean };
-        }) =>
-            createElement(
-                "button",
-                {
-                    type: "button",
-                    disabled: props.disabled,
-                    "aria-label": props.accessibilityLabel,
-                    "aria-expanded": props.accessibilityState?.expanded ? "true" : "false",
-                    "aria-selected": props.accessibilityState?.selected ? "true" : undefined,
-                    onClick: () => {
-                        if (!props.disabled) props.onPress?.();
-                    },
-                },
-                props.children,
-            ),
+        Pressable,
         ScrollView: (props: { children?: ReactNode }) => createElement("div", null, props.children),
         StyleSheet: {
             absoluteFill: { position: "absolute", top: 0, right: 0, bottom: 0, left: 0 },
@@ -143,8 +185,15 @@ afterEach(() => {
     state.deferMeasures = false;
     state.pendingMeasures.length = 0;
     state.layoutHandler = null;
+    state.keyboardListeners.clear();
     state.focusedEvents.length = 0;
 });
+
+function emitKeyboard(event: string): void {
+    const set = state.keyboardListeners.get(event);
+    if (!set) return;
+    for (const cb of [...set]) cb();
+}
 
 async function flushMicrotasks(): Promise<void> {
     await act(async () => {
@@ -181,8 +230,13 @@ const OPTIONS = [
     { value: "flr", label: "TheFloorr", codeWell: "FLR", meta: "(master)" },
 ] as const;
 
+const UPDATED_OPTIONS = [
+    { value: "tf", label: "Taskflow Fresh", codeWell: "TF", meta: "(main)" },
+    { value: "jrn", label: "Journal", codeWell: "JRN", meta: "(main)" },
+] as const;
+
 describe("Dropdown and DropdownHost", () => {
-    test("stays open after clicking trigger, hides background for VoiceOver, and selects an option", async () => {
+    test("stays open, focuses accessible option Pressable, and restores focus to trigger Pressable after close commits", async () => {
         let selectedValue = "tf";
         function Harness() {
             const [value, setValue] = useState("tf");
@@ -214,13 +268,21 @@ describe("Dropdown and DropdownHost", () => {
 
         // Popover stays mounted (regression check for cleanup firing on context openId change).
         expect(trigger?.getAttribute("aria-expanded")).toBe("true");
-        const modalOverlay = container.querySelector('[data-a11y-modal="true"]');
-        expect(modalOverlay).not.toBeNull();
+        expect(container.querySelector('[data-a11y-modal="true"]')).not.toBeNull();
         expect(container.querySelector('[data-a11y-hidden="true"]')).not.toBeNull();
+
+        // Opening focuses the selected option Pressable while background is hidden.
+        expect(state.focusedEvents).toEqual([
+            {
+                targetLabel: "Taskflow",
+                targetRole: "button",
+                eventType: "focus",
+                backgroundHiddenAtFocusTime: true,
+            },
+        ]);
 
         const secondOption = container.querySelector('button[aria-label="TheFloorr"]');
         expect(secondOption).not.toBeNull();
-        expect(state.focusedEvents).toEqual(["focus"]);
 
         await act(async () => {
             secondOption?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
@@ -230,7 +292,21 @@ describe("Dropdown and DropdownHost", () => {
         expect(selectedValue).toBe("flr");
         expect(container.querySelector('[data-a11y-modal="true"]')).toBeNull();
         expect(trigger?.getAttribute("aria-expanded")).toBe("false");
-        expect(state.focusedEvents).toEqual(["focus", "focus"]);
+        // Restoring focus targets the trigger Pressable AFTER the form is exposed again.
+        expect(state.focusedEvents).toEqual([
+            {
+                targetLabel: "Taskflow",
+                targetRole: "button",
+                eventType: "focus",
+                backgroundHiddenAtFocusTime: true,
+            },
+            {
+                targetLabel: "Project",
+                targetRole: "button",
+                eventType: "focus",
+                backgroundHiddenAtFocusTime: false,
+            },
+        ]);
     });
 
     test("host resize during an in-flight measurement cancels the pending open", async () => {
@@ -241,7 +317,6 @@ describe("Dropdown and DropdownHost", () => {
             </DropdownHost>,
         );
 
-        // Record initial layout size, then trigger open (measurement stays deferred).
         act(() => {
             state.layoutHandler?.({ nativeEvent: { layout: { width: 390, height: 720 } } });
         });
@@ -252,7 +327,6 @@ describe("Dropdown and DropdownHost", () => {
         });
         expect(state.pendingMeasures).toHaveLength(2);
 
-        // Resize the host while measurement is still in flight.
         act(() => {
             state.layoutHandler?.({ nativeEvent: { layout: { width: 720, height: 390 } } });
         });
@@ -310,5 +384,101 @@ describe("Dropdown and DropdownHost", () => {
         });
 
         expect(container.querySelector('[data-a11y-modal="true"]')).toBeNull();
+    });
+
+    test("keyboard-hide animation frame respects disabling and refreshes options before mounting", async () => {
+        const queuedFrames: Map<number, FrameRequestCallback> = new Map();
+        let nextFrameId = 1;
+        const origRaf = globalThis.requestAnimationFrame;
+        const origCancelRaf = globalThis.cancelAnimationFrame;
+        globalThis.requestAnimationFrame = (cb: FrameRequestCallback) => {
+            const id = nextFrameId++;
+            queuedFrames.set(id, cb);
+            return id;
+        };
+        globalThis.cancelAnimationFrame = (id: number | null | undefined) => {
+            if (typeof id === "number") queuedFrames.delete(id);
+        };
+        cleanups.push(() => {
+            globalThis.requestAnimationFrame = origRaf;
+            globalThis.cancelAnimationFrame = origCancelRaf;
+        });
+
+        function renderTree(
+            disabled: boolean,
+            options: readonly { value: string; label: string; codeWell?: string; meta?: string }[],
+        ) {
+            return (
+                <ThemeProvider theme={deusTheme}>
+                    <DropdownHost>
+                        <Dropdown
+                            label="Project"
+                            value="tf"
+                            options={options}
+                            disabled={disabled}
+                            onSelect={() => {}}
+                        />
+                    </DropdownHost>
+                </ThemeProvider>
+            );
+        }
+
+        const container = document.createElement("div");
+        document.body.appendChild(container);
+        const root = createRoot(container);
+        await act(async () => {
+            root.render(renderTree(false, OPTIONS));
+            await Promise.resolve();
+        });
+        cleanups.push(() => act(() => root.unmount()));
+
+        // Case A: keyboard visible -> tap open -> keyboardDidHide -> disable before rAF fires.
+        emitKeyboard("keyboardDidShow");
+        const trigger = container.querySelector('button[aria-label="Project"]');
+        await act(async () => {
+            trigger?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+            await Promise.resolve();
+        });
+        emitKeyboard("keyboardDidHide");
+        expect(queuedFrames.size).toBe(1);
+
+        await act(async () => {
+            root.render(renderTree(true, UPDATED_OPTIONS));
+            await Promise.resolve();
+        });
+        // Disabling cancelled the pending rAF.
+        expect(queuedFrames.size).toBe(0);
+        expect(container.querySelector('[data-a11y-modal="true"]')).toBeNull();
+
+        // Case B: re-enable, keyboard visible -> tap open -> keyboardDidHide -> update options before rAF fires.
+        await act(async () => {
+            root.render(renderTree(false, OPTIONS));
+            await Promise.resolve();
+        });
+        emitKeyboard("keyboardDidShow");
+        await act(async () => {
+            trigger?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+            await Promise.resolve();
+        });
+        emitKeyboard("keyboardDidHide");
+        expect(queuedFrames.size).toBe(1);
+
+        await act(async () => {
+            root.render(renderTree(false, UPDATED_OPTIONS));
+            await Promise.resolve();
+        });
+
+        // Flush rAF: menu must mount with the refreshed UPDATED_OPTIONS, not stale OPTIONS.
+        await act(async () => {
+            for (const cb of [...queuedFrames.values()]) cb(16);
+            queuedFrames.clear();
+            await Promise.resolve();
+        });
+        await flushMicrotasks();
+
+        expect(container.querySelector('[data-a11y-modal="true"]')).not.toBeNull();
+        expect(container.querySelector('button[aria-label="Taskflow Fresh"]')).not.toBeNull();
+        expect(container.querySelector('button[aria-label="Journal"]')).not.toBeNull();
+        expect(container.querySelector('button[aria-label="TheFloorr"]')).toBeNull();
     });
 });
