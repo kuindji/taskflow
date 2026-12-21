@@ -1,7 +1,8 @@
 import { useEffect, type ReactElement } from "react";
-import { StyleSheet, Text, View } from "react-native";
+import { StyleSheet, View } from "react-native";
 
 import { useTheme } from "../theme/useTheme";
+import { AppText } from "../ui/AppText";
 import { TYPE } from "../ui/type";
 
 const POP_AFTER_MS = 1500;
@@ -18,14 +19,14 @@ export function SessionGone(props: { onGone?: () => void; topInset?: number }): 
     }, [onGone]);
     return (
         <View style={[styles.center, topInset > 0 && { paddingTop: topInset + 24 }]}>
-            <Text style={[styles.text, { color: theme.mutedForeground }]}>
+            <AppText style={[styles.text, { color: theme.mutedForeground }]}>
                 This session has ended.
-            </Text>
+            </AppText>
         </View>
     );
 }
 
 const styles = StyleSheet.create({
     center: { flex: 1, alignItems: "center", justifyContent: "center", padding: 24 },
-    text: { fontSize: TYPE.second },
+    text: { fontSize: TYPE.second, lineHeight: 22 },
 });

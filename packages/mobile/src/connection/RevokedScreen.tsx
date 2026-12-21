@@ -13,10 +13,17 @@ export function RevokedScreen(props: {
     const label = props.machine.label;
     return (
         <CenterState
+            icon="warning"
+            tone="danger"
             title={`${label} removed this ${deviceKind()}`}
             body={`Someone revoked this device in Taskflow's Mobile Access settings. Pair it again from ${label}, or switch to another machine.`}>
-            <Button variant="primary" label="Pair again" onPress={props.onPairAgain} />
-            <Button label="Switch machine" onPress={props.onSwitch} />
+            <Button variant="primary" icon="qr" label="Pair again" onPress={props.onPairAgain} />
+            <Button
+                variant="secondary"
+                icon="monitor"
+                label="Switch machine"
+                onPress={props.onSwitch}
+            />
         </CenterState>
     );
 }

@@ -2,15 +2,18 @@ import { LegendList } from "@legendapp/list/react-native";
 import { useMobileStore } from "@taskflow/mobile-core";
 import type { Task } from "@taskflow/shared";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement } from "react";
-import { RefreshControl, StyleSheet, Text, View } from "react-native";
+import { RefreshControl, StyleSheet, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 
 import { useConnection } from "../connection/useConnection";
 import { buildArchivedList } from "../lib/sidebar-model";
-import { FONT_CODE } from "../theme/ThemeProvider";
 import { useTheme } from "../theme/useTheme";
+import { AppText } from "../ui/AppText";
 import { Button } from "../ui/Button";
+import { AmbientGlow } from "../ui/Chrome";
 import { NavBar } from "../ui/NavBar";
+import { PenIcon } from "../ui/PenIcon";
+import { RADIUS, SPACING } from "../ui/tokens";
 import { TYPE } from "../ui/type";
 
 interface ArchivedItem {
@@ -32,6 +35,7 @@ export function ArchivedScreen(props: { onBack: () => void }): ReactElement {
     const archivedTasks = useMobileStore((s) => s.archivedTasks);
     const [loading, setLoading] = useState(false);
     const [loadFailed, setLoadFailed] = useState(false);
+    const [headerHeight, setHeaderHeight] = useState(0);
     const requestSeqRef = useRef(0);
 
     const waitingForConnection =
@@ -82,37 +86,46 @@ export function ArchivedScreen(props: { onBack: () => void }): ReactElement {
                     : "";
             const archivedOn = formatArchivedDate(task.archivedAt);
             return (
-                <View
-                    style={[
-                        styles.card,
-                        { backgroundColor: theme.card, borderColor: theme.hairline },
-                    ]}>
+                <View style={[styles.card, { backgroundColor: theme.card }]}>
                     <View style={styles.metaRow}>
-                        <Text
+                        <AppText
+                            weight="semibold"
                             numberOfLines={1}
-                            style={[styles.project, { color: theme.mutedForeground }]}>
+                            style={[styles.project, { color: theme.accent }]}>
                             {projectName}
-                        </Text>
+                        </AppText>
                         {archivedOn ? (
-                            <Text style={[styles.date, { color: theme.mutedForeground }]}>
+                            <AppText style={[styles.date, { color: theme.mutedForeground }]}>
                                 {archivedOn}
-                            </Text>
+                            </AppText>
                         ) : null}
                     </View>
-                    <Text style={[styles.title, { color: theme.cardForeground }]}>{title}</Text>
+                    <AppText
+                        weight="semibold"
+                        style={[styles.title, { color: theme.cardForeground }]}>
+                        {title}
+                    </AppText>
                     {desc ? (
-                        <Text
+                        <AppText
                             numberOfLines={2}
                             style={[styles.desc, { color: theme.mutedForeground }]}>
                             {desc}
-                        </Text>
+                        </AppText>
                     ) : null}
                     {task.worktree.branch ? (
-                        <Text
-                            numberOfLines={1}
-                            style={[styles.branch, { color: theme.mutedForeground }]}>
-                            {task.worktree.branch}
-                        </Text>
+                        <View style={[styles.branchPill, { backgroundColor: theme.gitBadgeFill }]}>
+                            <PenIcon
+                                name="git-branch"
+                                color={theme.mutedForeground}
+                                size={12}
+                            />
+                            <AppText
+                                mono
+                                numberOfLines={1}
+                                style={[styles.branch, { color: theme.mutedForeground }]}>
+                                {task.worktree.branch}
+                            </AppText>
+                        </View>
                     ) : null}
                 </View>
             );
@@ -121,36 +134,49 @@ export function ArchivedScreen(props: { onBack: () => void }): ReactElement {
     );
 
     return (
-        <SafeAreaView style={[styles.screen, { backgroundColor: theme.background }]}>
-            <NavBar title="Archived" onBack={props.onBack} />
+        <SafeAreaView
+            edges={["left", "right"]}
+            style={[styles.screen, { backgroundColor: theme.background }]}>
+            <AmbientGlow />
             <LegendList
                 data={items}
                 keyExtractor={(item) => item.task.id}
                 renderItem={renderItem}
-                estimatedItemSize={96}
-                contentContainerStyle={styles.content}
+                estimatedItemSize={108}
+                contentContainerStyle={[styles.content, { paddingTop: headerHeight + 8 }]}
+                scrollIndicatorInsets={{ top: headerHeight }}
                 refreshControl={
                     <RefreshControl
                         refreshing={loading}
                         onRefresh={() => void refresh()}
                         tintColor={theme.mutedForeground}
+                        progressViewOffset={headerHeight}
                     />
                 }
                 ListHeaderComponent={
                     loadFailed && items.length > 0 ? (
                         <View
                             accessibilityRole="alert"
-                            style={[
-                                styles.errorStrip,
-                                {
-                                    backgroundColor: theme.destructiveTint,
-                                    borderColor: theme.destructive,
-                                },
-                            ]}>
-                            <Text style={[styles.errorText, { color: theme.foreground }]}>
-                                Couldn't refresh archived tasks.
-                            </Text>
+                            style={[styles.errorStrip, { backgroundColor: theme.destructiveTint }]}>
+                            <View style={styles.errorHead}>
+                                <PenIcon
+                                    name="warning"
+                                    color={theme.destructiveTintForeground}
+                                    size={16}
+                                />
+                                <AppText
+                                    weight="medium"
+                                    style={[
+                                        styles.errorText,
+                                        { color: theme.destructiveTintForeground },
+                                    ]}>
+                                    Couldn't refresh archived tasks.
+                                </AppText>
+                            </View>
                             <Button
+                                variant="subtle"
+                                size="sm"
+                                icon="restart"
                                 label="Try again"
                                 disabled={loading || !transport}
                                 onPress={() => void refresh()}
@@ -162,26 +188,35 @@ export function ArchivedScreen(props: { onBack: () => void }): ReactElement {
                 ListEmptyComponent={
                     loadFailed && !loading ? (
                         <View style={styles.emptyWrap}>
-                            <Text style={[styles.empty, { color: theme.foreground }]}>
+                            <AppText
+                                weight="medium"
+                                style={[styles.empty, { color: theme.foreground }]}>
                                 Couldn't load archived tasks.
-                            </Text>
+                            </AppText>
                             <Button
+                                variant="secondary"
+                                icon="restart"
                                 label="Try again"
                                 disabled={!transport}
                                 onPress={() => void refresh()}
-                                style={styles.retryBtn}
                             />
                         </View>
                     ) : (
                         <View style={styles.emptyWrap}>
-                            <Text style={[styles.empty, { color: theme.mutedForeground }]}>
+                            <AppText style={[styles.empty, { color: theme.mutedForeground }]}>
                                 {loading || waitingForConnection
                                     ? "Loading archived tasks…"
                                     : "No archived tasks."}
-                            </Text>
+                            </AppText>
                         </View>
                     )
                 }
+            />
+            <NavBar
+                floating
+                onMeasuredHeight={setHeaderHeight}
+                title="Archived"
+                onBack={props.onBack}
             />
         </SafeAreaView>
     );
@@ -189,28 +224,42 @@ export function ArchivedScreen(props: { onBack: () => void }): ReactElement {
 
 const styles = StyleSheet.create({
     screen: { flex: 1 },
-    content: { padding: 16, paddingBottom: 32 },
-    emptyWrap: { alignItems: "center", gap: 12, marginTop: 48 },
+    content: {
+        paddingHorizontal: SPACING.md,
+        paddingBottom: SPACING.xl,
+    },
+    emptyWrap: {
+        alignItems: "center",
+        gap: 14,
+        marginTop: 48,
+    },
     empty: {
         fontSize: TYPE.second,
+        lineHeight: 22,
         textAlign: "center",
     },
     errorStrip: {
-        padding: 12,
-        marginBottom: 10,
-        borderRadius: 12,
-        borderWidth: StyleSheet.hairlineWidth,
+        padding: 14,
+        marginBottom: 12,
+        borderRadius: RADIUS.md,
+        gap: 10,
+    },
+    errorHead: {
+        flexDirection: "row",
+        alignItems: "center",
         gap: 8,
     },
-    errorText: { fontSize: TYPE.second, fontWeight: "500" },
+    errorText: {
+        flex: 1,
+        fontSize: TYPE.sm,
+        lineHeight: 20,
+    },
     retryBtn: { alignSelf: "flex-start" },
     card: {
-        paddingHorizontal: 14,
-        paddingVertical: 12,
+        padding: 16,
         marginBottom: 10,
-        borderRadius: 12,
-        borderWidth: StyleSheet.hairlineWidth,
-        gap: 4,
+        borderRadius: RADIUS.md,
+        gap: 5,
     },
     metaRow: {
         flexDirection: "row",
@@ -218,9 +267,20 @@ const styles = StyleSheet.create({
         justifyContent: "space-between",
         gap: 8,
     },
-    project: { fontSize: TYPE.caption, fontWeight: "500", flexShrink: 1 },
-    date: { fontSize: TYPE.caption },
-    title: { fontSize: TYPE.second, fontWeight: "600", lineHeight: 20 },
-    desc: { fontSize: TYPE.caption, lineHeight: 18 },
-    branch: { fontFamily: FONT_CODE, fontSize: 11, marginTop: 2 },
+    project: { fontSize: TYPE.caption, lineHeight: 18, flexShrink: 1 },
+    date: { fontSize: TYPE.xs, lineHeight: 16 },
+    title: { fontSize: TYPE.second, lineHeight: 21 },
+    desc: { fontSize: TYPE.caption, lineHeight: 19 },
+    branchPill: {
+        alignSelf: "flex-start",
+        flexDirection: "row",
+        alignItems: "center",
+        gap: 5,
+        marginTop: 3,
+        paddingHorizontal: 10,
+        paddingVertical: 4,
+        borderRadius: RADIUS.pill,
+        maxWidth: "100%",
+    },
+    branch: { fontSize: 11, lineHeight: 15, flexShrink: 1 },
 });

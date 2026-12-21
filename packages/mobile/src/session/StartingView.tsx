@@ -1,8 +1,9 @@
 import type { ReactElement } from "react";
-import { StyleSheet, Text, View } from "react-native";
+import { StyleSheet, View } from "react-native";
 
 import { StatusDot } from "../sidebar/StatusDot";
 import { useTheme } from "../theme/useTheme";
+import { AppText } from "../ui/AppText";
 import { TYPE } from "../ui/type";
 
 /** The dot and "Starting <agent>…", and nothing else. */
@@ -14,12 +15,12 @@ export function StartingView(props: { text: string; topInset?: number }): ReactE
             style={[styles.center, topInset > 0 && { paddingTop: topInset }]}
             accessibilityLiveRegion="polite">
             <StatusDot status="initializing" />
-            <Text style={[styles.text, { color: theme.mutedForeground }]}>{props.text}</Text>
+            <AppText style={[styles.text, { color: theme.mutedForeground }]}>{props.text}</AppText>
         </View>
     );
 }
 
 const styles = StyleSheet.create({
     center: { flex: 1, alignItems: "center", justifyContent: "center", gap: 12 },
-    text: { fontSize: TYPE.second },
+    text: { fontSize: TYPE.second, lineHeight: 22 },
 });

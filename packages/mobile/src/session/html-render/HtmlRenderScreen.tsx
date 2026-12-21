@@ -6,7 +6,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { useConnection } from "../../connection/useConnection";
 import { mobileHtmlRenderTheme } from "../../lib/html-render-theme";
-import { TextButton } from "../../ui/Button";
+import { GlassPillButton } from "../../ui/GlassSurface";
 import { NavBar } from "../../ui/NavBar";
 import { HtmlRenderView } from "./HtmlRenderView";
 
@@ -56,8 +56,9 @@ export function HtmlRenderScreen(props: {
                     },
                 ]}>
                 <NavBar
+                    floating={false}
                     title={props.render.title}
-                    right={<TextButton label="Close" onPress={props.onClose} />}
+                    right={<GlassPillButton label="Close" onPress={props.onClose} />}
                 />
                 <View
                     style={styles.body}

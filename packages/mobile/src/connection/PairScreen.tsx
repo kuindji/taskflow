@@ -3,16 +3,21 @@ import { useIsFocused } from "@react-navigation/native";
 import { normalizePairCode } from "@taskflow/shared";
 import { CameraView, useCameraPermissions, type BarcodeScanningResult } from "expo-camera";
 import { useEffect, useRef, useState, type ReactElement } from "react";
-import { KeyboardAvoidingView, ScrollView, StyleSheet, Text, View } from "react-native";
+import { KeyboardAvoidingView, ScrollView, StyleSheet, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 
 import { machineLabelFromOrigin } from "../lib/connection-controller";
-import { pendingPairLink } from "../navigation/pending-pair-link";
 import { formatPairCodeInput } from "../lib/pair-input";
+import { pendingPairLink } from "../navigation/pending-pair-link";
 import { useTheme } from "../theme/useTheme";
+import { AppText } from "../ui/AppText";
 import { Button } from "../ui/Button";
+import { AmbientGlow } from "../ui/Chrome";
 import { Field } from "../ui/Field";
+import { GlassSurface } from "../ui/GlassSurface";
 import { NavBar } from "../ui/NavBar";
+import { PenIcon } from "../ui/PenIcon";
+import { RADIUS, SPACING } from "../ui/tokens";
 import { TYPE } from "../ui/type";
 import { useConnection } from "./useConnection";
 
@@ -46,6 +51,7 @@ export function PairScreen(props: {
     /** After a failed scan the camera stops reading, so a spent code in view isn't resent. */
     const [scanPaused, setScanPaused] = useState(false);
     const [error, setError] = useState<string | null>(null);
+    const [headerHeight, setHeaderHeight] = useState(0);
     const [permission, requestPermission] = useCameraPermissions();
     // A route pushed over this one (a pairing link) must not leave a live scanner behind it.
     const focused = useIsFocused();
@@ -99,41 +105,84 @@ export function PairScreen(props: {
 
     const cameraDenied = permission !== null && !permission.granted && !permission.canAskAgain;
     const showManual = mode === "manual" || (mode === "scan" && cameraDenied);
+    const cameraActive = Boolean(permission?.granted && focused);
 
     return (
-        <SafeAreaView style={[styles.screen, { backgroundColor: theme.background }]}>
-            {props.onBack ? <NavBar onBack={props.onBack} /> : null}
+        <SafeAreaView
+            edges={["left", "right"]}
+            style={[styles.screen, { backgroundColor: theme.background }]}>
+            <AmbientGlow />
             <KeyboardAvoidingView behavior="padding" style={styles.screen}>
-                <ScrollView contentContainerStyle={styles.body} keyboardShouldPersistTaps="handled">
-                    <Text style={[styles.h1, { color: theme.foreground }]}>
-                        {mode === "confirm" && linked?.origin
-                            ? `Pair ${machineLabelFromOrigin(linked.origin)}`
-                            : "Pair a machine"}
-                    </Text>
+                <ScrollView
+                    contentContainerStyle={[styles.body, { paddingTop: headerHeight + 8 }]}
+                    scrollIndicatorInsets={{ top: headerHeight }}
+                    keyboardShouldPersistTaps="handled">
                     {mode === "confirm" && linked?.origin && linked.code ? (
-                        <>
-                            <Text style={[styles.p, { color: theme.mutedForeground }]}>
-                                A link asked to pair this device with {linked.origin}. Pair only if
-                                you opened it from Taskflow on that machine.
-                            </Text>
-                            <Button
-                                variant="primary"
-                                label={`Pair ${machineLabelFromOrigin(linked.origin)}`}
-                                disabled={busy}
-                                onPress={() => void pair(linked.origin ?? "", linked.code ?? "")}
-                            />
-                        </>
+                        <View style={[styles.confirmCard, { backgroundColor: theme.card }]}>
+                            <View
+                                style={[
+                                    styles.confirmAvatar,
+                                    { backgroundColor: theme.secondary },
+                                ]}>
+                                <PenIcon name="monitor" color={theme.accent} size={26} />
+                            </View>
+                            <AppText
+                                weight="semibold"
+                                style={[styles.confirmTitle, { color: theme.cardForeground }]}>
+                                Pair {machineLabelFromOrigin(linked.origin)}
+                            </AppText>
+                            <AppText
+                                style={[styles.confirmBody, { color: theme.mutedForeground }]}>
+                                A link asked to pair this device with{" "}
+                                <AppText
+                                    mono
+                                    style={[styles.originInline, { color: theme.cardForeground }]}>
+                                    {linked.origin}
+                                </AppText>
+                                . Pair only if you opened it from Taskflow on that machine.
+                            </AppText>
+                            <View style={styles.confirmActions}>
+                                <Button
+                                    variant="primary"
+                                    label={
+                                        busy
+                                            ? "Pairing…"
+                                            : `Pair ${machineLabelFromOrigin(linked.origin)}`
+                                    }
+                                    disabled={busy}
+                                    onPress={() => void pair(linked.origin ?? "", linked.code ?? "")}
+                                />
+                                {props.onBack ? (
+                                    <Button
+                                        variant="secondary"
+                                        label="Cancel"
+                                        disabled={busy}
+                                        onPress={props.onBack}
+                                    />
+                                ) : (
+                                    <Button
+                                        variant="secondary"
+                                        label="Type the code instead"
+                                        disabled={busy}
+                                        onPress={() => {
+                                            setError(null);
+                                            setMode("manual");
+                                        }}
+                                    />
+                                )}
+                            </View>
+                        </View>
                     ) : showManual ? (
                         <>
                             {cameraDenied && mode === "scan" ? (
-                                <Text style={[styles.p, { color: theme.mutedForeground }]}>
+                                <AppText style={[styles.p, { color: theme.mutedForeground }]}>
                                     Camera access is off. Type the code instead.
-                                </Text>
+                                </AppText>
                             ) : (
-                                <Text style={[styles.p, { color: theme.mutedForeground }]}>
+                                <AppText style={[styles.p, { color: theme.mutedForeground }]}>
                                     Settings, then Mobile Access, shows the address and a code that
                                     works for 5 minutes.
-                                </Text>
+                                </AppText>
                             )}
                             <Field
                                 label="Address"
@@ -154,17 +203,19 @@ export function PairScreen(props: {
                                 placeholder="XXXX-XXXX"
                                 returnKeyType="go"
                                 onSubmitEditing={submitManual}
+                                inputStyle={styles.codeInput}
                             />
                             <Button
                                 variant="primary"
-                                label="Pair"
+                                label={busy ? "Pairing…" : "Pair"}
                                 disabled={busy || !address.trim() || code.length < 9}
                                 onPress={submitManual}
                             />
                             {!cameraDenied ? (
                                 <Button
                                     variant="ghost"
-                                    label="Scan instead"
+                                    icon="qr"
+                                    label="Scan QR code instead"
                                     style={styles.gap}
                                     onPress={() => {
                                         setError(null);
@@ -175,12 +226,12 @@ export function PairScreen(props: {
                         </>
                     ) : (
                         <>
-                            <Text style={[styles.p, { color: theme.mutedForeground }]}>
+                            <AppText style={[styles.p, { color: theme.mutedForeground }]}>
                                 On the computer, open Taskflow, then Settings, then Mobile Access,
                                 and scan the code shown there. You only do this once.
-                            </Text>
+                            </AppText>
                             <View style={[styles.viewfinder, { backgroundColor: theme.card }]}>
-                                {permission?.granted && focused ? (
+                                {cameraActive ? (
                                     <CameraView
                                         style={StyleSheet.absoluteFill}
                                         facing="back"
@@ -189,18 +240,64 @@ export function PairScreen(props: {
                                             busy || scanPaused ? undefined : onScanned
                                         }
                                     />
-                                ) : null}
-                                <Text style={[styles.hint, { color: theme.foreground }]}>
-                                    {busy
-                                        ? "Pairing…"
-                                        : scanPaused
-                                          ? "Paused"
-                                          : "Looking for a Taskflow code"}
-                                </Text>
+                                ) : (
+                                    <View style={styles.qrPlaceholder}>
+                                        <PenIcon
+                                            name="qr"
+                                            color={theme.mutedForeground}
+                                            size={44}
+                                        />
+                                    </View>
+                                )}
+                                <View pointerEvents="none" style={styles.reticleLayer}>
+                                    <View
+                                        style={[
+                                            styles.reticle,
+                                            styles.reticleTL,
+                                            { borderColor: theme.accent },
+                                        ]}
+                                    />
+                                    <View
+                                        style={[
+                                            styles.reticle,
+                                            styles.reticleTR,
+                                            { borderColor: theme.accent },
+                                        ]}
+                                    />
+                                    <View
+                                        style={[
+                                            styles.reticle,
+                                            styles.reticleBL,
+                                            { borderColor: theme.accent },
+                                        ]}
+                                    />
+                                    <View
+                                        style={[
+                                            styles.reticle,
+                                            styles.reticleBR,
+                                            { borderColor: theme.accent },
+                                        ]}
+                                    />
+                                </View>
+                                <GlassSurface style={styles.statusPill}>
+                                    <AppText
+                                        weight="medium"
+                                        style={[
+                                            styles.hint,
+                                            { color: theme.glassFallbackForeground },
+                                        ]}>
+                                        {busy
+                                            ? "Pairing…"
+                                            : scanPaused
+                                              ? "Paused"
+                                              : "Looking for a Taskflow code"}
+                                    </AppText>
+                                </GlassSurface>
                             </View>
                             {scanPaused ? (
                                 <Button
                                     variant="primary"
+                                    icon="qr"
                                     label="Scan again"
                                     style={styles.gapBelow}
                                     onPress={() => {
@@ -210,6 +307,7 @@ export function PairScreen(props: {
                                 />
                             ) : null}
                             <Button
+                                variant="secondary"
                                 label="Type the code instead"
                                 onPress={() => {
                                     setError(null);
@@ -219,11 +317,22 @@ export function PairScreen(props: {
                         </>
                     )}
                     {error ? (
-                        <Text
+                        <View
                             accessibilityRole="alert"
-                            style={[styles.error, { color: theme.destructive }]}>
-                            {error}
-                        </Text>
+                            style={[styles.errorCard, { backgroundColor: theme.destructiveTint }]}>
+                            <PenIcon
+                                name="warning"
+                                color={theme.destructiveTintForeground}
+                                size={16}
+                            />
+                            <AppText
+                                style={[
+                                    styles.errorText,
+                                    { color: theme.destructiveTintForeground },
+                                ]}>
+                                {error}
+                            </AppText>
+                        </View>
                     ) : null}
                     {props.onLicenses ? (
                         <Button
@@ -235,24 +344,136 @@ export function PairScreen(props: {
                     ) : null}
                 </ScrollView>
             </KeyboardAvoidingView>
+            <NavBar
+                floating
+                onMeasuredHeight={setHeaderHeight}
+                title="Pair a machine"
+                onBack={props.onBack}
+            />
         </SafeAreaView>
     );
 }
 
+const RETICLE_INSET = 24;
+const RETICLE_SIZE = 24;
+const RETICLE_STROKE = 2.5;
+const RETICLE_RADIUS = 6;
+
 const styles = StyleSheet.create({
     screen: { flex: 1 },
-    body: { paddingHorizontal: 20, paddingTop: 8, paddingBottom: 30 },
-    h1: { fontSize: 28, fontWeight: "700", marginBottom: 6 },
+    body: {
+        paddingHorizontal: SPACING.md,
+        paddingBottom: SPACING.xl,
+    },
     p: { fontSize: TYPE.second, lineHeight: 22, marginBottom: 18 },
+    codeInput: {
+        textAlign: "center",
+        letterSpacing: 3,
+        fontSize: 18,
+    },
     viewfinder: {
         height: 300,
-        borderRadius: 24,
+        borderRadius: RADIUS.lg,
         marginBottom: 18,
         overflow: "hidden",
+        alignItems: "center",
         justifyContent: "flex-end",
+        paddingBottom: 16,
     },
-    hint: { textAlign: "center", fontSize: TYPE.caption, marginBottom: 16 },
-    gap: { marginTop: 8 },
-    gapBelow: { marginBottom: 8 },
-    error: { marginTop: 14, fontSize: TYPE.second, lineHeight: 21 },
+    qrPlaceholder: {
+        ...StyleSheet.absoluteFill,
+        alignItems: "center",
+        justifyContent: "center",
+        paddingBottom: 24,
+    },
+    reticleLayer: {
+        ...StyleSheet.absoluteFill,
+    },
+    reticle: {
+        position: "absolute",
+        width: RETICLE_SIZE,
+        height: RETICLE_SIZE,
+        opacity: 0.75,
+    },
+    reticleTL: {
+        top: RETICLE_INSET,
+        left: RETICLE_INSET,
+        borderTopWidth: RETICLE_STROKE,
+        borderLeftWidth: RETICLE_STROKE,
+        borderTopLeftRadius: RETICLE_RADIUS,
+    },
+    reticleTR: {
+        top: RETICLE_INSET,
+        right: RETICLE_INSET,
+        borderTopWidth: RETICLE_STROKE,
+        borderRightWidth: RETICLE_STROKE,
+        borderTopRightRadius: RETICLE_RADIUS,
+    },
+    reticleBL: {
+        bottom: RETICLE_INSET + 36,
+        left: RETICLE_INSET,
+        borderBottomWidth: RETICLE_STROKE,
+        borderLeftWidth: RETICLE_STROKE,
+        borderBottomLeftRadius: RETICLE_RADIUS,
+    },
+    reticleBR: {
+        bottom: RETICLE_INSET + 36,
+        right: RETICLE_INSET,
+        borderBottomWidth: RETICLE_STROKE,
+        borderRightWidth: RETICLE_STROKE,
+        borderBottomRightRadius: RETICLE_RADIUS,
+    },
+    statusPill: {
+        borderRadius: RADIUS.pill,
+        paddingHorizontal: 14,
+        paddingVertical: 7,
+    },
+    hint: { fontSize: TYPE.caption, lineHeight: 18 },
+    confirmCard: {
+        borderRadius: RADIUS.md,
+        padding: 20,
+        alignItems: "center",
+        gap: 10,
+    },
+    confirmAvatar: {
+        width: 52,
+        height: 52,
+        borderRadius: 16,
+        alignItems: "center",
+        justifyContent: "center",
+        marginBottom: 4,
+    },
+    confirmTitle: {
+        fontSize: TYPE.lg,
+        lineHeight: 26,
+        textAlign: "center",
+    },
+    confirmBody: {
+        fontSize: TYPE.second,
+        lineHeight: 22,
+        textAlign: "center",
+    },
+    originInline: {
+        fontSize: TYPE.sm,
+    },
+    confirmActions: {
+        width: "100%",
+        gap: 10,
+        marginTop: 8,
+    },
+    gap: { marginTop: 10 },
+    gapBelow: { marginBottom: 10 },
+    errorCard: {
+        marginTop: 14,
+        padding: 14,
+        borderRadius: RADIUS.md,
+        flexDirection: "row",
+        alignItems: "flex-start",
+        gap: 10,
+    },
+    errorText: {
+        flex: 1,
+        fontSize: TYPE.sm,
+        lineHeight: 20,
+    },
 });

@@ -4,7 +4,8 @@ import { Modal, Pressable, StyleSheet, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { useTheme } from "../../theme/useTheme";
-import { TextButton } from "../../ui/Button";
+import { SheetHeader } from "../../ui/SheetChrome";
+import { RADIUS, SPACING } from "../../ui/tokens";
 import { ChatAudio } from "./ChatAudio";
 
 /**
@@ -28,14 +29,13 @@ export function AudioSheet(props: { item: MediaItem; onClose: () => void }): Rea
                         styles.sheet,
                         {
                             backgroundColor: theme.background,
-                            borderColor: theme.hairline,
-                            paddingBottom: insets.bottom + 16,
+                            paddingBottom: Math.max(insets.bottom, 12) + 12,
                         },
                     ]}>
-                    <View style={styles.head}>
-                        <TextButton label="Close" onPress={props.onClose} />
+                    <SheetHeader title="Audio" onClose={props.onClose} />
+                    <View style={styles.body}>
+                        <ChatAudio key={props.item.key} item={props.item} />
                     </View>
-                    <ChatAudio key={props.item.key} item={props.item} />
                 </View>
             </View>
         </Modal>
@@ -46,13 +46,12 @@ const styles = StyleSheet.create({
     root: { flex: 1, justifyContent: "flex-end" },
     backdrop: { ...StyleSheet.absoluteFill, backgroundColor: "rgba(0, 0, 0, 0.3)" },
     sheet: {
-        borderTopLeftRadius: 16,
-        borderTopRightRadius: 16,
-        borderTopWidth: StyleSheet.hairlineWidth,
-        paddingHorizontal: 16,
-        paddingTop: 8,
-        gap: 8,
+        borderTopLeftRadius: RADIUS.lg,
+        borderTopRightRadius: RADIUS.lg,
+    },
+    body: {
+        paddingHorizontal: SPACING.md,
+        paddingTop: SPACING.xs,
         alignItems: "center",
     },
-    head: { alignSelf: "stretch", alignItems: "flex-end" },
 });

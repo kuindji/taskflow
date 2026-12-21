@@ -1,8 +1,12 @@
 import type { ReactElement } from "react";
-import { StyleSheet, Text, View } from "react-native";
+import { StyleSheet, View } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { useTheme } from "../theme/useTheme";
+import { AppText } from "../ui/AppText";
 import { Button } from "../ui/Button";
+import { PenIcon } from "../ui/PenIcon";
+import { RADIUS } from "../ui/tokens";
 import { TYPE } from "../ui/type";
 
 /** The bar under a read-only transcript: Resume (when possible) and Close. */
@@ -15,31 +19,56 @@ export function TranscriptBar(props: {
     onClose: () => void;
 }): ReactElement {
     const theme = useTheme();
+    const insets = useSafeAreaInsets();
+
     return (
-        <View style={[styles.bar, { borderTopColor: theme.hairline, backgroundColor: theme.card }]}>
-            <Text style={[styles.text, { color: theme.foreground }]}>
-                {props.resumeAvailable
-                    ? "This session was interrupted."
-                    : `${props.label} stopped when the backend restarted and cannot be resumed.`}
-            </Text>
-            <View style={styles.actions}>
-                {props.resumeAvailable ? (
+        <View style={[styles.barWrap, { paddingBottom: Math.max(insets.bottom, 12) }]}>
+            <View
+                style={[
+                    styles.bar,
+                    {
+                        backgroundColor: theme.card,
+                        shadowColor: theme.isLight ? theme.foreground : theme.background,
+                        shadowOpacity: theme.isLight ? 0.08 : 0.28,
+                    },
+                ]}>
+                <View style={styles.row}>
+                    <PenIcon name="warning" color={theme.warning} size={18} />
+                    <AppText
+                        weight="medium"
+                        style={[styles.text, { color: theme.cardForeground }]}>
+                        {props.resumeAvailable
+                            ? "This session was interrupted."
+                            : `${props.label} stopped when the backend restarted and cannot be resumed.`}
+                    </AppText>
+                </View>
+                <View style={styles.actions}>
+                    {props.resumeAvailable ? (
+                        <Button
+                            label={props.resuming ? "Resuming…" : "Resume"}
+                            variant="primary"
+                            icon="restart"
+                            disabled={props.resuming}
+                            onPress={props.onResume}
+                            style={styles.actionBtn}
+                        />
+                    ) : null}
                     <Button
-                        label={props.resuming ? "Resuming…" : "Resume"}
-                        variant="primary"
+                        label="Close"
+                        variant="secondary"
                         disabled={props.resuming}
-                        onPress={props.onResume}
+                        onPress={props.onClose}
+                        style={styles.actionBtn}
                     />
+                </View>
+                {props.error ? (
+                    <AppText
+                        accessibilityRole="alert"
+                        style={[styles.error, { color: theme.destructive }]}>
+                        {props.error}
+                    </AppText>
                 ) : null}
-                <Button label="Close" disabled={props.resuming} onPress={props.onClose} />
             </View>
-            {props.error ? (
-                <Text
-                    accessibilityRole="alert"
-                    style={[styles.error, { color: theme.destructive }]}>
-                    {props.error}
-                </Text>
-            ) : null}
         </View>
     );
 }
@@ -51,18 +80,68 @@ export function TranscriptLoadFailed(props: { onRetry: () => void }): ReactEleme
         <View
             accessibilityRole="alert"
             style={[styles.strip, { backgroundColor: theme.destructiveTint }]}>
-            <Text style={[styles.text, { color: theme.foreground }]}>
-                Couldn't load this transcript.
-            </Text>
-            <Button label="Try again" onPress={props.onRetry} />
+            <View style={styles.row}>
+                <PenIcon name="warning" color={theme.destructiveTintForeground} size={18} />
+                <AppText
+                    weight="medium"
+                    style={[styles.text, { color: theme.destructiveTintForeground }]}>
+                    Couldn't load this transcript.
+                </AppText>
+            </View>
+            <Button
+                variant="subtle"
+                size="sm"
+                icon="restart"
+                label="Try again"
+                onPress={props.onRetry}
+                style={styles.retryBtn}
+            />
         </View>
     );
 }
 
 const styles = StyleSheet.create({
-    bar: { padding: 14, gap: 10, borderTopWidth: StyleSheet.hairlineWidth },
-    strip: { margin: 16, padding: 14, borderRadius: 14, gap: 10 },
-    text: { fontSize: TYPE.second },
-    actions: { flexDirection: "row", gap: 8 },
-    error: { fontSize: TYPE.caption },
+    barWrap: {
+        paddingHorizontal: 12,
+        paddingTop: 6,
+    },
+    bar: {
+        padding: 16,
+        borderRadius: RADIUS.md,
+        gap: 12,
+        shadowRadius: 10,
+        shadowOffset: { width: 0, height: 3 },
+    },
+    strip: {
+        marginHorizontal: 16,
+        marginTop: 10,
+        marginBottom: 6,
+        padding: 16,
+        borderRadius: RADIUS.md,
+        gap: 12,
+    },
+    row: {
+        flexDirection: "row",
+        alignItems: "center",
+        gap: 10,
+    },
+    text: {
+        flex: 1,
+        fontSize: TYPE.second,
+        lineHeight: 21,
+    },
+    actions: {
+        flexDirection: "row",
+        gap: 10,
+    },
+    actionBtn: {
+        flex: 1,
+    },
+    retryBtn: {
+        alignSelf: "flex-start",
+    },
+    error: {
+        fontSize: TYPE.caption,
+        lineHeight: 18,
+    },
 });

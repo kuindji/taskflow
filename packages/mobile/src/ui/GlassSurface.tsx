@@ -10,6 +10,7 @@ import {
 import { GlassView } from "expo-glass-effect";
 
 import { useTheme } from "../theme/useTheme";
+import { AppText } from "./AppText";
 import {
     GlassPillGroupContext,
     resolveGlassFallback,
@@ -20,6 +21,7 @@ import {
 import { PenIcon, type PenIconTurn } from "./PenIcon";
 import type { MobilePenIconName } from "./pen-icons.generated";
 import { RADIUS } from "./tokens";
+import { TYPE } from "./type";
 
 export interface GlassSurfaceProps {
     /** `"control"` for buttons/pills (`glassFallbackFill`), `"dropdown"` for popovers (`dropdownSurface`). */
@@ -153,6 +155,46 @@ export function GlassIconButton({
     );
 }
 
+export interface GlassPillButtonProps {
+    label: string;
+    onPress: () => void;
+    color?: string;
+    disabled?: boolean;
+    style?: StyleProp<ViewStyle>;
+}
+
+/** Frosted-glass pill text action for floating and modal NavBars (e.g. "Edit", "Done", "Close"). */
+export function GlassPillButton({
+    label,
+    onPress,
+    color,
+    disabled = false,
+    style,
+}: GlassPillButtonProps): ReactElement {
+    const theme = useTheme();
+    const labelColor = color ?? theme.accent;
+
+    return (
+        <GlassSurface style={[styles.pillButton, disabled && styles.dimmed, style]}>
+            <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={label}
+                accessibilityState={{ disabled }}
+                disabled={disabled}
+                hitSlop={{ top: 4, bottom: 4, left: 4, right: 4 }}
+                onPress={onPress}
+                style={({ pressed }) => [styles.pillButtonPress, pressed && styles.dimmed]}>
+                <AppText
+                    weight="semibold"
+                    numberOfLines={1}
+                    style={[styles.pillButtonLabel, { color: labelColor }]}>
+                    {label}
+                </AppText>
+            </Pressable>
+        </GlassSurface>
+    );
+}
+
 export interface GlassPillGroupProps {
     style?: StyleProp<ViewStyle>;
     children: ReactNode;
@@ -184,6 +226,21 @@ const styles = StyleSheet.create({
     },
     dimmed: {
         opacity: 0.55,
+    },
+    pillButton: {
+        borderRadius: RADIUS.pill,
+        minHeight: 36,
+        justifyContent: "center",
+    },
+    pillButtonPress: {
+        minHeight: 36,
+        paddingHorizontal: 14,
+        alignItems: "center",
+        justifyContent: "center",
+    },
+    pillButtonLabel: {
+        fontSize: TYPE.sm,
+        lineHeight: 18,
     },
     pillGroup: {
         borderRadius: RADIUS.pill,

@@ -10,7 +10,13 @@ import { CONTROL_HEIGHT, RADIUS } from "./tokens";
 import { TYPE } from "./type";
 
 export type ButtonVariant =
-    "default" | "primary" | "secondary" | "surface" | "subtle" | "success" | "danger" | "ghost";
+    | "primary"
+    | "secondary"
+    | "surface"
+    | "subtle"
+    | "success"
+    | "danger"
+    | "ghost";
 
 export type ButtonSize = "md" | "sm";
 
@@ -42,7 +48,6 @@ function resolveButtonColors(
         case "ghost":
             return { backgroundColor: "transparent", color: theme.accent };
         case "surface":
-        case "default":
             return { backgroundColor: theme.card, color: theme.cardForeground };
     }
 }

@@ -37,6 +37,7 @@ await mock.module("react-native", () => ({
         create: <T extends Record<string, unknown>>(styles: T): T => styles,
         hairlineWidth: 1,
     },
+    Text: (props: { children?: ReactNode }) => createElement("span", null, props.children),
     View: (props: { children?: ReactNode; style?: unknown }) => {
         captured.fallbackViews.push({ style: props.style });
         return createElement("div", null, props.children);
@@ -61,7 +62,8 @@ await mock.module("expo-glass-effect", () => ({
 const { ThemeProvider } = await import("../theme/ThemeProvider");
 const { createReduceTransparencyTracker, isIos26OrNewer, resolveGlassFallback } =
     await import("./glass-surface-model");
-const { GlassIconButton, GlassPillGroup, GlassSurface } = await import("./GlassSurface");
+const { GlassIconButton, GlassPillButton, GlassPillGroup, GlassSurface } =
+    await import("./GlassSurface");
 
 const darkTheme = buildMobileTheme(
     bundledThemes.find((t) => !t.id.includes("light"))?.source ?? bundledThemes[0].source,
@@ -188,5 +190,25 @@ describe("GlassSurface, GlassIconButton, and GlassPillGroup", () => {
             JSON.stringify(view.style).includes(darkTheme.glassFallbackFill),
         );
         expect(fallbackFillMatches).toHaveLength(1);
+    });
+
+    test("GlassPillButton renders an accessible frosted button with its text label", async () => {
+        let pressed = false;
+        const { container } = await mount(
+            <GlassPillButton
+                label="Close"
+                onPress={() => {
+                    pressed = true;
+                }}
+            />,
+            darkTheme,
+        );
+        const button = container.querySelector('button[aria-label="Close"]');
+        expect(button).not.toBeNull();
+        expect(button?.textContent).toBe("Close");
+        act(() => {
+            button?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+        });
+        expect(pressed).toBe(true);
     });
 });

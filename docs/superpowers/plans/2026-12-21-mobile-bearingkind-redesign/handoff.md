@@ -14,7 +14,7 @@ Spec: `../../specs/2026-12-21-mobile-bearingkind-redesign-design.md`
 | 2 | Glass chrome, gradient headers & TaskTray dropdown | done 2026-12-21 |
 | 3 | Sidebar & iPad two-pane workspace | done 2026-12-21 |
 | 4 | Chat, capsule composer & modal sheets | done 2026-12-21 |
-| 5 | Connection, archive, edge states & on-device verify | pending |
+| 5 | Connection, archive, edge states & on-device verify | code done 2026-12-21 (Codex diff review & physical device verify pending) |
 
 ## Critical Session-to-Session Facts
 
@@ -56,6 +56,12 @@ Spec: `../../specs/2026-12-21-mobile-bearingkind-redesign-design.md`
   - `packages/mobile/src/ui/Icons.tsx` has been retired completely (0 callers remaining); Section 5 should use `PenIcon` directly everywhere.
   - Remaining Section 5 borders in `packages/mobile/src/session/`: `TranscriptView.tsx` (`borderTopWidth` on `TranscriptBar`) and `media/AudioSheet.tsx` (`borderTopWidth` on modal sheet). Also `ButtonVariant` `"default"` alias in `Button.tsx` now has zero callers and can be removed in Section 5 if desired.
 
+- **Section 5 code deliverables complete (ready for Codex diff review & physical device verification):**
+  - Added `GlassPillButton` to `packages/mobile/src/ui/GlassSurface.tsx` (tested in `GlassSurface.test.tsx`), removed unused `ButtonVariant` `"default"` from `Button.tsx`, and removed unused `LINE_HEIGHT`, `TYPE.large`, and `TYPE.title` from `type.ts`.
+  - Migrated `MachinesScreen`, `PairScreen`, `LicensesScreen` / `LicenseScreen`, and `ArchivedScreen` to `SafeAreaView edges={["left", "right"]}`, `<AmbientGlow />`, floating `<NavBar onMeasuredHeight={...} />`, measured `paddingTop: headerHeight + 8` / `scrollIndicatorInsets` / `RefreshControl progressViewOffset`, `ListSection` / borderless `18 pt` cards, Rubik `AppText`, and Pen icons.
+  - Migrated `CliSessionCard`, `TranscriptView` (`TranscriptBar` + `TranscriptLoadFailed`), `UnreachableNotice`, `CenterState`, `RevokedScreen`, `IncompatibleScreen`, `StartingView`, `SessionGone`, `AlertBanner` (borderless frosted `GlassSurface` pill with pulsing `StatusDot`), `HtmlRenderScreen` (in-flow `NavBar` + `GlassPillButton` `"Close"`), and `AudioSheet` (borderless `24 pt` sheet using `SheetHeader`).
+  - Verified zero diff from `gen-licenses.ts`, `sync-pen-icons.ts --target mobile --check`, all `src/lib` tests (441 pass), `GlassSurface.test.tsx` (7 pass), `PenIcon.test.tsx` (4 pass), `ChatFeed.test.tsx` (3 pass), `HtmlRender.test.tsx` (15 pass), `typecheck`, and `lint` (0 warnings, 0 errors).
+
 ## Next Session Start
 
-Read `../2026-12-21-mobile-bearingkind-redesign.md` and the next pending section file (`05-connection-archive-states-and-verify.md`). Keep changes strictly scoped to that section, update the status table above when done, and verify tests, typecheck, lint (0 warnings), and native rebuilds where specified.
+Run Codex diff review (`gpt-6.2-sol`) on the full redesign diff, resolve any verified findings, and complete physical iPhone 15 Pro & iPad Pro verification via `agent-device`.

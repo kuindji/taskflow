@@ -16,9 +16,14 @@ export function IncompatibleScreen(props: {
             ? `This app is older than ${label} supports. Install the latest build from the Mac.`
             : `${label} needs a Taskflow update before this app can use it.`;
     return (
-        <CenterState title={`Can't use ${label}`} body={body}>
-            <Button variant="primary" label="Try again" onPress={props.onRetry} />
-            <Button label="Switch machine" onPress={props.onSwitch} />
+        <CenterState icon="warning" title={`Can't use ${label}`} body={body}>
+            <Button variant="primary" icon="restart" label="Try again" onPress={props.onRetry} />
+            <Button
+                variant="secondary"
+                icon="monitor"
+                label="Switch machine"
+                onPress={props.onSwitch}
+            />
         </CenterState>
     );
 }

@@ -1,9 +1,12 @@
 import type { ReactElement } from "react";
-import { StyleSheet, Text, View } from "react-native";
+import { StyleSheet, View } from "react-native";
 
 import { deviceKind } from "../native/device-name";
 import { useTheme } from "../theme/useTheme";
+import { AppText } from "../ui/AppText";
 import { Button } from "../ui/Button";
+import { PenIcon } from "../ui/PenIcon";
+import { RADIUS } from "../ui/tokens";
 import { TYPE } from "../ui/type";
 
 export function UnreachableNotice(props: {
@@ -15,18 +18,23 @@ export function UnreachableNotice(props: {
     return (
         <View
             accessibilityRole="alert"
-            style={[
-                styles.notice,
-                { backgroundColor: theme.destructiveTint, borderColor: theme.destructive },
-            ]}>
-            <Text style={[styles.title, { color: theme.foreground }]}>
-                Can't reach {props.label}
-            </Text>
-            <Text style={[styles.body, { color: theme.foreground }]}>
+            style={[styles.notice, { backgroundColor: theme.destructiveTint }]}>
+            <View style={styles.kicker}>
+                <PenIcon name="wifi-off" color={theme.destructiveTintForeground} size={16} />
+                <AppText
+                    weight="semibold"
+                    style={[styles.title, { color: theme.destructiveTintForeground }]}>
+                    Can't reach {props.label}
+                </AppText>
+            </View>
+            <AppText style={[styles.body, { color: theme.destructiveTintForeground }]}>
                 Check that Tailscale is connected on this {deviceKind()} and that {props.label} is
                 awake.
-            </Text>
+            </AppText>
             <Button
+                variant="subtle"
+                size="sm"
+                icon="restart"
                 label={props.retrying ? "Trying…" : "Try again"}
                 disabled={props.retrying}
                 onPress={props.onRetry}
@@ -41,12 +49,26 @@ const styles = StyleSheet.create({
         marginHorizontal: 16,
         marginTop: 4,
         marginBottom: 14,
-        paddingHorizontal: 16,
-        paddingVertical: 12,
-        borderRadius: 16,
-        borderWidth: StyleSheet.hairlineWidth,
+        padding: 16,
+        borderRadius: RADIUS.md,
+        gap: 6,
     },
-    title: { fontSize: TYPE.second, fontWeight: "600", marginBottom: 2 },
-    body: { fontSize: TYPE.second, lineHeight: 21 },
-    button: { marginTop: 10, alignSelf: "flex-start" },
+    kicker: {
+        flexDirection: "row",
+        alignItems: "center",
+        gap: 8,
+    },
+    title: {
+        flex: 1,
+        fontSize: TYPE.second,
+        lineHeight: 20,
+    },
+    body: {
+        fontSize: TYPE.sm,
+        lineHeight: 20,
+    },
+    button: {
+        marginTop: 6,
+        alignSelf: "flex-start",
+    },
 });

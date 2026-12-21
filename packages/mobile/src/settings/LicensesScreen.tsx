@@ -1,11 +1,15 @@
 import { useMemo, useState, type ReactElement } from "react";
-import { FlatList, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
+import { FlatList, Pressable, ScrollView, StyleSheet, TextInput, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 
 import licensesJson from "../generated/licenses.json";
-import { FONT_CODE } from "../theme/ThemeProvider";
+import { FONT_SANS } from "../theme/ThemeProvider";
 import { useTheme } from "../theme/useTheme";
+import { AppText } from "../ui/AppText";
+import { AmbientGlow } from "../ui/Chrome";
 import { NavBar } from "../ui/NavBar";
+import { PenIcon } from "../ui/PenIcon";
+import { CONTROL_HEIGHT, RADIUS, SPACING } from "../ui/tokens";
 import { TYPE } from "../ui/type";
 import type { LicenseEntry, LicenseFile } from "./license-entry";
 
@@ -13,30 +17,67 @@ const licenses: LicenseFile = licensesJson;
 
 const keyOf = (entry: LicenseEntry) => `${entry.name}@${entry.version}`;
 
+function LicenseRowSeparator(): ReactElement {
+    const theme = useTheme();
+    return (
+        <View style={{ backgroundColor: theme.card }}>
+            <View style={[styles.separator, { backgroundColor: theme.hairline }]} />
+        </View>
+    );
+}
+
 /** One entry's license text, in the code face. `entryKey` is `name@version`. */
 export function LicenseScreen(props: { entryKey: string; onBack: () => void }): ReactElement {
     const theme = useTheme();
+    const [headerHeight, setHeaderHeight] = useState(0);
     const entry = licenses.entries.find((e) => keyOf(e) === props.entryKey);
     if (!entry) {
         return (
-            <SafeAreaView style={[styles.screen, { backgroundColor: theme.background }]}>
-                <NavBar title="License" onBack={props.onBack} />
+            <SafeAreaView
+                edges={["left", "right"]}
+                style={[styles.screen, { backgroundColor: theme.background }]}>
+                <AmbientGlow />
+                <NavBar
+                    floating
+                    onMeasuredHeight={setHeaderHeight}
+                    title="License"
+                    onBack={props.onBack}
+                />
             </SafeAreaView>
         );
     }
     const text = entry.text === null ? null : licenses.texts[entry.text];
     return (
-        <SafeAreaView style={[styles.screen, { backgroundColor: theme.background }]}>
-            <NavBar title={entry.name} onBack={props.onBack} />
-            <ScrollView contentContainerStyle={styles.textPad}>
-                <Text style={[styles.meta, { color: theme.mutedForeground }]}>
-                    {entry.version} · {entry.license}
-                </Text>
-                <Text selectable style={[styles.code, { color: theme.foreground }]}>
+        <SafeAreaView
+            edges={["left", "right"]}
+            style={[styles.screen, { backgroundColor: theme.background }]}>
+            <AmbientGlow />
+            <ScrollView
+                contentContainerStyle={[styles.textPad, { paddingTop: headerHeight + 8 }]}
+                scrollIndicatorInsets={{ top: headerHeight }}>
+                <View style={styles.detailMeta}>
+                    <AppText mono style={[styles.detailVersion, { color: theme.mutedForeground }]}>
+                        {entry.version}
+                    </AppText>
+                    <View style={[styles.licensePill, { backgroundColor: theme.secondary }]}>
+                        <AppText
+                            weight="medium"
+                            style={[styles.licensePillText, { color: theme.secondaryForeground }]}>
+                            {entry.license}
+                        </AppText>
+                    </View>
+                </View>
+                <AppText mono selectable style={[styles.code, { color: theme.foreground }]}>
                     {text ??
                         `This package ships no license file. Its package.json says ${entry.license}.`}
-                </Text>
+                </AppText>
             </ScrollView>
+            <NavBar
+                floating
+                onMeasuredHeight={setHeaderHeight}
+                title={entry.name}
+                onBack={props.onBack}
+            />
         </SafeAreaView>
     );
 }
@@ -48,6 +89,7 @@ export function LicensesScreen(props: {
 }): ReactElement {
     const theme = useTheme();
     const [query, setQuery] = useState("");
+    const [headerHeight, setHeaderHeight] = useState(0);
 
     const shown = useMemo(() => {
         const q = query.trim().toLowerCase();
@@ -59,61 +101,104 @@ export function LicensesScreen(props: {
     }, [query]);
 
     return (
-        <SafeAreaView style={[styles.screen, { backgroundColor: theme.background }]}>
-            <NavBar title="Open source licenses" onBack={props.onBack} />
-            <TextInput
-                accessibilityLabel="Search licenses"
-                placeholder="Search"
-                placeholderTextColor={theme.mutedForeground}
-                autoCapitalize="none"
-                autoCorrect={false}
-                clearButtonMode="while-editing"
-                value={query}
-                onChangeText={setQuery}
-                style={[
-                    styles.search,
-                    {
-                        color: theme.foreground,
-                        backgroundColor: theme.card,
-                        borderColor: theme.hairline,
-                    },
-                ]}
-            />
+        <SafeAreaView
+            edges={["left", "right"]}
+            style={[styles.screen, { backgroundColor: theme.background }]}>
+            <AmbientGlow />
+            <View style={[styles.searchContainer, { paddingTop: headerHeight + 8 }]}>
+                <View style={[styles.searchPill, { backgroundColor: theme.secondary }]}>
+                    <PenIcon name="search" color={theme.mutedForeground} size={16} />
+                    <TextInput
+                        accessibilityLabel="Search licenses"
+                        placeholder="Search"
+                        placeholderTextColor={theme.mutedForeground}
+                        autoCapitalize="none"
+                        autoCorrect={false}
+                        value={query}
+                        onChangeText={setQuery}
+                        style={[
+                            styles.searchInput,
+                            { color: theme.foreground, fontFamily: FONT_SANS.regular },
+                        ]}
+                    />
+                    {query.length > 0 ? (
+                        <Pressable
+                            accessibilityRole="button"
+                            accessibilityLabel="Clear search"
+                            hitSlop={8}
+                            onPress={() => setQuery("")}
+                            style={({ pressed }) => [styles.clearBtn, pressed && styles.pressed]}>
+                            <PenIcon name="close" color={theme.mutedForeground} size={14} />
+                        </Pressable>
+                    ) : null}
+                </View>
+            </View>
             <FlatList
                 data={shown}
                 keyExtractor={keyOf}
                 keyboardShouldPersistTaps="handled"
                 keyboardDismissMode="on-drag"
                 initialNumToRender={20}
-                ItemSeparatorComponent={() => (
-                    <View style={[styles.separator, { backgroundColor: theme.hairline }]} />
-                )}
+                contentContainerStyle={styles.listContent}
+                ItemSeparatorComponent={LicenseRowSeparator}
                 ListEmptyComponent={
-                    <Text style={[styles.empty, { color: theme.mutedForeground }]}>
+                    <AppText style={[styles.empty, { color: theme.mutedForeground }]}>
                         Nothing matches “{query.trim()}”.
-                    </Text>
+                    </AppText>
                 }
-                renderItem={({ item }) => (
-                    <Pressable
-                        accessibilityRole="button"
-                        accessibilityLabel={`${item.name} ${item.version}, ${item.license}`}
-                        onPress={() => props.onOpen(keyOf(item))}
-                        style={styles.row}>
-                        <View style={styles.rowText}>
-                            <Text
-                                numberOfLines={1}
-                                style={[styles.name, { color: theme.foreground }]}>
-                                {item.name}
-                            </Text>
-                            <Text style={[styles.meta, { color: theme.mutedForeground }]}>
-                                {item.version}
-                            </Text>
-                        </View>
-                        <Text style={[styles.meta, { color: theme.mutedForeground }]}>
-                            {item.license}
-                        </Text>
-                    </Pressable>
-                )}
+                renderItem={({ item, index }) => {
+                    const isFirst = index === 0;
+                    const isLast = index === shown.length - 1;
+                    return (
+                        <Pressable
+                            accessibilityRole="button"
+                            accessibilityLabel={`${item.name} ${item.version}, ${item.license}`}
+                            onPress={() => props.onOpen(keyOf(item))}
+                            style={({ pressed }) => [
+                                styles.row,
+                                { backgroundColor: theme.card },
+                                isFirst && styles.rowFirst,
+                                isLast && styles.rowLast,
+                                pressed && styles.pressed,
+                            ]}>
+                            <View style={styles.rowText}>
+                                <AppText
+                                    weight="medium"
+                                    numberOfLines={1}
+                                    style={[styles.name, { color: theme.cardForeground }]}>
+                                    {item.name}
+                                </AppText>
+                                <AppText
+                                    mono
+                                    numberOfLines={1}
+                                    style={[styles.version, { color: theme.mutedForeground }]}>
+                                    {item.version}
+                                </AppText>
+                            </View>
+                            <View
+                                style={[
+                                    styles.licensePill,
+                                    { backgroundColor: theme.secondary },
+                                ]}>
+                                <AppText
+                                    weight="medium"
+                                    numberOfLines={1}
+                                    style={[
+                                        styles.licensePillText,
+                                        { color: theme.secondaryForeground },
+                                    ]}>
+                                    {item.license}
+                                </AppText>
+                            </View>
+                        </Pressable>
+                    );
+                }}
+            />
+            <NavBar
+                floating
+                onMeasuredHeight={setHeaderHeight}
+                title="Open source licenses"
+                onBack={props.onBack}
             />
         </SafeAreaView>
     );
@@ -121,28 +206,90 @@ export function LicensesScreen(props: {
 
 const styles = StyleSheet.create({
     screen: { flex: 1 },
-    search: {
-        marginHorizontal: 16,
-        marginBottom: 8,
-        paddingHorizontal: 12,
-        paddingVertical: 9,
-        borderRadius: 10,
-        borderWidth: StyleSheet.hairlineWidth,
-        fontSize: TYPE.body,
+    searchContainer: {
+        paddingHorizontal: SPACING.md,
+        paddingBottom: SPACING.sm,
+    },
+    searchPill: {
+        height: CONTROL_HEIGHT.md,
+        borderRadius: RADIUS.pill,
+        paddingHorizontal: 14,
+        flexDirection: "row",
+        alignItems: "center",
+        gap: 8,
+    },
+    searchInput: {
+        flex: 1,
+        fontSize: TYPE.md,
+        paddingVertical: 0,
+    },
+    clearBtn: {
+        width: 24,
+        height: 24,
+        borderRadius: 12,
+        alignItems: "center",
+        justifyContent: "center",
+    },
+    listContent: {
+        paddingHorizontal: SPACING.md,
+        paddingTop: SPACING.sm,
+        paddingBottom: SPACING.xl,
     },
     row: {
         flexDirection: "row",
         alignItems: "center",
         gap: 12,
-        minHeight: 52,
-        paddingHorizontal: 20,
-        paddingVertical: 8,
+        minHeight: 56,
+        paddingHorizontal: SPACING.md,
+        paddingVertical: 10,
     },
+    rowFirst: {
+        borderTopLeftRadius: RADIUS.md,
+        borderTopRightRadius: RADIUS.md,
+    },
+    rowLast: {
+        borderBottomLeftRadius: RADIUS.md,
+        borderBottomRightRadius: RADIUS.md,
+    },
+    pressed: { opacity: 0.65 },
     rowText: { flex: 1, minWidth: 0 },
-    name: { fontSize: TYPE.body },
-    meta: { fontSize: TYPE.caption, marginTop: 2 },
-    separator: { height: StyleSheet.hairlineWidth, marginLeft: 20 },
-    empty: { padding: 20, fontSize: TYPE.second },
-    textPad: { paddingHorizontal: 16, paddingBottom: 32 },
-    code: { fontFamily: FONT_CODE, fontSize: 12, lineHeight: 17, marginTop: 12 },
+    name: { fontSize: TYPE.second, lineHeight: 20 },
+    version: { fontSize: TYPE.xs, lineHeight: 16, marginTop: 2 },
+    licensePill: {
+        borderRadius: RADIUS.pill,
+        paddingHorizontal: 10,
+        paddingVertical: 4,
+        maxWidth: 130,
+    },
+    licensePillText: {
+        fontSize: TYPE.xs,
+        lineHeight: 16,
+    },
+    separator: {
+        height: StyleSheet.hairlineWidth,
+        marginLeft: SPACING.md,
+    },
+    empty: {
+        padding: 20,
+        fontSize: TYPE.second,
+        textAlign: "center",
+    },
+    textPad: {
+        paddingHorizontal: SPACING.md,
+        paddingBottom: SPACING.xl,
+    },
+    detailMeta: {
+        flexDirection: "row",
+        alignItems: "center",
+        gap: 10,
+        marginBottom: 14,
+    },
+    detailVersion: {
+        fontSize: TYPE.caption,
+        lineHeight: 18,
+    },
+    code: {
+        fontSize: 12,
+        lineHeight: 17,
+    },
 });
