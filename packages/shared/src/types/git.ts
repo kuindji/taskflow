@@ -109,3 +109,33 @@ export interface GitCommitFile {
 export interface GitCommitFilesResult {
     files: GitCommitFile[];
 }
+
+export interface GitWorktreeEntry {
+    path: string;
+    head: string | null;
+    branch: string | null;
+    isMain: boolean;
+    bare: boolean;
+    detached: boolean;
+    locked: boolean;
+    prunable: boolean;
+}
+
+export interface GitBranchEntry {
+    name: string;
+    isCurrent: boolean;
+    commit: string;
+    upstream: string | null;
+    ahead: number;
+    behind: number;
+    upstreamGone: boolean;
+    /** Path of the worktree where this branch is checked out, if any. */
+    worktreePath: string | null;
+}
+
+export interface GitRepoRefsResult {
+    isGitRepo: boolean;
+    repoRoot: string | null;
+    worktrees: GitWorktreeEntry[];
+    branches: GitBranchEntry[];
+}

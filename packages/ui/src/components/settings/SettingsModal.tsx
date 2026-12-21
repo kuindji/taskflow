@@ -303,6 +303,13 @@ function SettingsModal() {
         [updateSettings],
     );
 
+    const handleHideChatWorkDetails = useCallback(
+        (hideWorkDetails: boolean) => {
+            void updateSettings({ chat: { hideWorkDetails } });
+        },
+        [updateSettings],
+    );
+
     const handleDefaultRuntime = useCallback(
         (defaultRuntime: string) => {
             void updateSettings({ general: { defaultRuntime } });
@@ -594,6 +601,7 @@ function SettingsModal() {
                                     onMarkdownWidth={handleMarkdownWidth}
                                     onDefaultAgent={handleDefaultAgent}
                                     onDefaultSessionMode={handleDefaultSessionMode}
+                                    onHideChatWorkDetails={handleHideChatWorkDetails}
                                     onToggleFavoriteAgent={handleToggleFavoriteAgent}
                                     onDefaultShell={handleDefaultShell}
                                     onDefaultRuntime={handleDefaultRuntime}

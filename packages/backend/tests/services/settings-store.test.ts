@@ -6,6 +6,7 @@ import { tmpdir } from "os";
 import {
     DEFAULT_CHAT_FONT_FAMILY,
     DEFAULT_CHAT_FONT_SIZE,
+    DEFAULT_CHAT_HIDE_WORK_DETAILS,
     ALL_AGENT_TYPES,
     DEFAULT_EDITOR_FONT_FAMILY,
     DEFAULT_EDITOR_FONT_SIZE,
@@ -160,13 +161,18 @@ describe("SettingsStore", () => {
         await rm(tempDir, { recursive: true, force: true });
     });
 
-    it("updates the chat font and resets it to the defaults with null", async () => {
-        const updated = await store.update({ chat: { fontFamily: "Inter", fontSize: 16 } });
-        expect(updated.chat).toEqual({ fontFamily: "Inter", fontSize: 16 });
-        const reset = await store.update({ chat: { fontFamily: null, fontSize: null } });
+    it("updates chat settings and resets them to the defaults with null", async () => {
+        const updated = await store.update({
+            chat: { fontFamily: "Inter", fontSize: 16, hideWorkDetails: true },
+        });
+        expect(updated.chat).toEqual({ fontFamily: "Inter", fontSize: 16, hideWorkDetails: true });
+        const reset = await store.update({
+            chat: { fontFamily: null, fontSize: null, hideWorkDetails: null },
+        });
         expect(reset.chat).toEqual({
             fontFamily: DEFAULT_CHAT_FONT_FAMILY,
             fontSize: DEFAULT_CHAT_FONT_SIZE,
+            hideWorkDetails: DEFAULT_CHAT_HIDE_WORK_DETAILS,
         });
     });
 
@@ -198,6 +204,7 @@ describe("SettingsStore", () => {
             chat: {
                 fontFamily: DEFAULT_CHAT_FONT_FAMILY,
                 fontSize: DEFAULT_CHAT_FONT_SIZE,
+                hideWorkDetails: DEFAULT_CHAT_HIDE_WORK_DETAILS,
             },
             layout: DEFAULT_LAYOUT,
             claude: DEFAULT_CLAUDE,
@@ -240,6 +247,7 @@ describe("SettingsStore", () => {
             chat: {
                 fontFamily: DEFAULT_CHAT_FONT_FAMILY,
                 fontSize: DEFAULT_CHAT_FONT_SIZE,
+                hideWorkDetails: DEFAULT_CHAT_HIDE_WORK_DETAILS,
             },
             layout: DEFAULT_LAYOUT,
             claude: DEFAULT_CLAUDE,
@@ -290,6 +298,7 @@ describe("SettingsStore", () => {
             chat: {
                 fontFamily: DEFAULT_CHAT_FONT_FAMILY,
                 fontSize: DEFAULT_CHAT_FONT_SIZE,
+                hideWorkDetails: DEFAULT_CHAT_HIDE_WORK_DETAILS,
             },
             layout: DEFAULT_LAYOUT,
             claude: DEFAULT_CLAUDE,
@@ -330,6 +339,7 @@ describe("SettingsStore", () => {
             chat: {
                 fontFamily: DEFAULT_CHAT_FONT_FAMILY,
                 fontSize: DEFAULT_CHAT_FONT_SIZE,
+                hideWorkDetails: DEFAULT_CHAT_HIDE_WORK_DETAILS,
             },
             layout: DEFAULT_LAYOUT,
             claude: DEFAULT_CLAUDE,

@@ -42,6 +42,7 @@ async function mount(mode: SessionMode, onDefaultSessionMode: (value: string) =>
                     onMarkdownWidth={noop}
                     onDefaultAgent={noop}
                     onDefaultSessionMode={onDefaultSessionMode}
+                    onHideChatWorkDetails={noop}
                     onToggleFavoriteAgent={noop}
                     onDefaultShell={noop}
                     onDefaultRuntime={noop}

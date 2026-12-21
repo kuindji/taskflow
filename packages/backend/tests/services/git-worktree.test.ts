@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from "fs/p
 import { join, parse } from "path";
 import { tmpdir } from "os";
 import { git } from "../../src/services/git-helpers";
-import { removeWorktree } from "../../src/services/git-worktree";
+import { listRepoRefs, removeWorktree } from "../../src/services/git-worktree";
 import { expectRejects } from "../expect-rejects";
 
 describe("safe linked worktree removal", () => {
@@ -197,5 +197,150 @@ describe("safe linked worktree removal", () => {
             "permission denied",
         );
         expect(await Bun.file(join(linked, ".git")).exists()).toBe(true);
+    });
+});
+
+describe("listRepoRefs", () => {
+    let root: string;
+    let repo: string;
+
+    beforeEach(async () => {
+        root = await realpath(await mkdtemp(join(tmpdir(), "taskflow-refs-")));
+        repo = join(root, "repo");
+        await mkdir(repo);
+        await git(["init", "-b", "main"], repo);
+        await git(
+            [
+                "-c",
+                "user.name=Test",
+                "-c",
+                "user.email=test@test.com",
+                "commit",
+                "--allow-empty",
+                "-m",
+                "initial",
+            ],
+            repo,
+        );
+    });
+
+    afterEach(async () => {
+        await rm(root, { recursive: true, force: true });
+    });
+
+    it("returns isGitRepo: false for a non-git directory", async () => {
+        const plain = join(root, "plain");
+        await mkdir(plain);
+        const result = await listRepoRefs(plain);
+        expect(result).toEqual({
+            isGitRepo: false,
+            repoRoot: null,
+            worktrees: [],
+            branches: [],
+        });
+    });
+
+    it("lists all local branches and worktrees including detached, locked, and prunable entries", async () => {
+        const wt1 = join(root, "wt-task");
+        const wtDetached = join(root, "wt-detached");
+        const wtMissing = join(root, "wt-missing");
+
+        await git(["branch", "standalone-branch"], repo);
+        await git(["worktree", "add", "-b", "task/alpha", "--", wt1], repo);
+        await git(["worktree", "lock", wt1], repo);
+        await git(["worktree", "add", "--detach", "--", wtDetached], repo);
+        await git(["worktree", "add", "-b", "stale-branch", "--", wtMissing], repo);
+        await rm(wtMissing, { recursive: true, force: true });
+
+        const result = await listRepoRefs(repo);
+        expect(result.isGitRepo).toBe(true);
+        expect(result.repoRoot).toBe(repo);
+
+        expect(result.worktrees).toHaveLength(4);
+        expect(result.worktrees[0]).toMatchObject({
+            path: repo,
+            branch: "main",
+            isMain: true,
+            locked: false,
+            prunable: false,
+            detached: false,
+        });
+        expect(result.worktrees.find((w) => w.path === wt1)).toMatchObject({
+            branch: "task/alpha",
+            isMain: false,
+            locked: true,
+            prunable: false,
+        });
+        expect(result.worktrees.find((w) => w.path === wtDetached)).toMatchObject({
+            branch: null,
+            isMain: false,
+            detached: true,
+        });
+        expect(result.worktrees.find((w) => w.path === wtMissing)).toMatchObject({
+            branch: "stale-branch",
+            isMain: false,
+            prunable: true,
+        });
+
+        const branchByName = new Map(result.branches.map((b) => [b.name, b]));
+        expect(branchByName.get("main")).toMatchObject({
+            isCurrent: true,
+            worktreePath: repo,
+        });
+        expect(branchByName.get("task/alpha")).toMatchObject({
+            isCurrent: false,
+            worktreePath: wt1,
+        });
+        expect(branchByName.get("standalone-branch")).toMatchObject({
+            isCurrent: false,
+            worktreePath: null,
+        });
+        expect(branchByName.get("stale-branch")).toMatchObject({
+            isCurrent: false,
+            worktreePath: wtMissing,
+        });
+    });
+
+    it("handles an unborn repository with no commits yet", async () => {
+        const emptyRepo = join(root, "empty");
+        await mkdir(emptyRepo);
+        await git(["init", "-b", "main"], emptyRepo);
+
+        const result = await listRepoRefs(emptyRepo);
+        expect(result.isGitRepo).toBe(true);
+        expect(result.repoRoot).toBe(emptyRepo);
+        expect(result.worktrees).toHaveLength(1);
+        expect(result.worktrees[0]?.isMain).toBe(true);
+        expect(result.branches).toEqual([]);
+    });
+
+    it("joins worktrees using canonical branch names even when a tag shares the branch name", async () => {
+        const wtRelease = join(root, "wt-release");
+        await git(["worktree", "add", "-b", "release", "--", wtRelease], repo);
+        await git(["tag", "release"], repo);
+
+        const result = await listRepoRefs(repo);
+        const branch = result.branches.find((b) => b.name === "release");
+        expect(branch).toBeDefined();
+        expect(branch?.worktreePath).toBe(wtRelease);
+    });
+
+    it("lists worktrees and branches for bare repositories", async () => {
+        const bareRepo = join(root, "bare.git");
+        const linkedWt = join(root, "bare-wt");
+        await git(["clone", "--bare", repo, bareRepo], root);
+        await git(["worktree", "add", "-b", "feat/bare", "--", linkedWt], bareRepo);
+
+        const result = await listRepoRefs(bareRepo);
+        expect(result.isGitRepo).toBe(true);
+        expect(result.repoRoot).toBe(bareRepo);
+        expect(result.worktrees).toHaveLength(2);
+        expect(result.worktrees[0]).toMatchObject({ path: bareRepo, isMain: true, bare: true });
+        expect(result.worktrees[1]).toMatchObject({
+            path: linkedWt,
+            branch: "feat/bare",
+            isMain: false,
+        });
+        expect(result.branches.find((b) => b.name === "feat/bare")?.worktreePath).toBe(linkedWt);
     });
 });

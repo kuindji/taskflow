@@ -22,10 +22,13 @@ afterEach(() => {
 async function mount(options: {
     agents: AgentAvailability[];
     favoriteAgents?: AgentType[];
+    hideWorkDetails?: boolean;
     onToggleFavoriteAgent?: (agent: AgentType, checked: boolean) => void;
+    onHideChatWorkDetails?: (checked: boolean) => void;
 }) {
     const settings = settingsWith("monaco");
     settings.general.favoriteAgents = options.favoriteAgents ?? [...ALL_AGENT_TYPES];
+    settings.chat.hideWorkDetails = options.hideWorkDetails ?? false;
 
     const container = document.createElement("div");
     document.body.appendChild(container);
@@ -47,6 +50,7 @@ async function mount(options: {
                     onMarkdownWidth={noop}
                     onDefaultAgent={noop}
                     onDefaultSessionMode={noop}
+                    onHideChatWorkDetails={options.onHideChatWorkDetails ?? noop}
                     onToggleFavoriteAgent={options.onToggleFavoriteAgent ?? noop}
                     onDefaultShell={noop}
                     onDefaultRuntime={noop}
@@ -102,4 +106,24 @@ test("toolbar agents lists uninstalled CLIs and lets the user toggle them off", 
     });
 
     expect(toggles).toEqual([["codex", false]]);
+});
+
+test("hide agent work details switch reflects and updates the setting", async () => {
+    const changes: boolean[] = [];
+    const container = await mount({
+        agents: [],
+        hideWorkDetails: false,
+        onHideChatWorkDetails: (checked) => changes.push(checked),
+    });
+
+    const toggle = container.querySelector<HTMLButtonElement>("#chat-hide-work-details");
+    expect(toggle).not.toBeNull();
+    expect(toggle?.getAttribute("aria-label")).toBe("Hide agent work details");
+    expect(toggle?.getAttribute("aria-checked")).toBe("false");
+
+    await act(async () => {
+        toggle?.click();
+    });
+
+    expect(changes).toEqual([true]);
 });

@@ -29,7 +29,17 @@ const MEDIA: SdkSessionMedia = {
 
 const BASE = { turnId: "turn-1", createdAt: "2026-12-18T00:00:00.000Z" };
 
-function seed(items: SdkTurnItem[]) {
+function seed(
+    items: SdkTurnItem[],
+    opts?: {
+        working?: boolean;
+        pendingRequests?: Parameters<typeof useSdkSessionStore.setState>[0] extends never
+            ? never
+            : NonNullable<
+                  ReturnType<typeof useSdkSessionStore.getState>["sessions"][string]
+              >["pendingRequests"];
+    },
+) {
     useSdkSessionStore.setState({
         sessions: {
             [SESSION_KEY]: {
@@ -41,20 +51,34 @@ function seed(items: SdkTurnItem[]) {
                 lastSequence: 1,
                 hasMoreHistory: false,
                 loadingHistory: false,
-                snapshotMeta: { state: "idle", turnStatus: "completed", activeTurnId: null },
+                snapshotMeta: {
+                    state: opts?.working ? "working" : "idle",
+                    turnStatus: opts?.working ? "running" : "completed",
+                    activeTurnId: opts?.working ? "turn-1" : null,
+                },
                 itemOrder: items.map((item) => item.id),
                 itemsById: Object.fromEntries(items.map((item) => [item.id, item])),
                 itemDetailLoading: {},
                 fileSearchFullOutputByItemId: {},
                 fileSearchStreamOutputByItemId: {},
-                pendingRequests: [],
+                pendingRequests: opts?.pendingRequests ?? [],
             },
         },
     });
 }
 
-async function mount(items: SdkTurnItem[], mediaOverride?: Partial<SdkSessionMedia>) {
-    seed(items);
+async function mount(
+    items: SdkTurnItem[],
+    mediaOverride?: Partial<SdkSessionMedia>,
+    opts?: {
+        hideWorkDetails?: boolean;
+        working?: boolean;
+        pendingRequests?: NonNullable<
+            ReturnType<typeof useSdkSessionStore.getState>["sessions"][string]
+        >["pendingRequests"];
+    },
+) {
+    seed(items, opts);
     const mints: MediaUrlCreatePayload[] = [];
     const viewer: { items: MediaItem[]; index: number }[] = [];
     const transport: SdkTransport = {
@@ -80,7 +104,7 @@ async function mount(items: SdkTurnItem[], mediaOverride?: Partial<SdkSessionMed
                 transport={transport}
                 media={{ ...MEDIA, ...mediaOverride }}
                 openViewer={(galleryItems, index) => viewer.push({ items: galleryItems, index })}>
-                <SdkTimeline sessionKey={SESSION_KEY} />
+                <SdkTimeline sessionKey={SESSION_KEY} hideWorkDetails={opts?.hideWorkDetails} />
             </SdkMediaProvider>,
         );
     });
@@ -306,5 +330,127 @@ describe("SdkTimeline media", () => {
         expect(iframe).not.toBeNull();
         // The render frame is a sibling after the collapsed card, never nested inside it.
         expect(collapsedCard?.contains(iframe)).toBe(false);
+    });
+});
+
+describe("SdkTimeline hideWorkDetails", () => {
+    test("hides thinking and tool steps while showing a minimal working indicator", async () => {
+        const { container } = await mount(
+            [
+                { ...BASE, id: "u1", kind: "user_message", text: "fix the bug" },
+                { ...BASE, id: "r1", kind: "reasoning", text: "secret thought", streaming: true },
+                {
+                    ...BASE,
+                    id: "c1",
+                    kind: "command_execution",
+                    command: "bun test",
+                    status: "running",
+                    output: "",
+                },
+            ],
+            undefined,
+            { hideWorkDetails: true, working: true },
+        );
+
+        expect(container.textContent).toContain("fix the bug");
+        expect(container.textContent).not.toContain("secret thought");
+        expect(container.textContent).not.toContain("Running command");
+        expect(container.textContent).not.toContain("1 step");
+        expect(container.querySelector("button[aria-expanded]")).toBeNull();
+        const working = container.querySelector('[data-testid="sdk-minimal-working"]');
+        expect(working).not.toBeNull();
+        expect(working?.textContent).toContain("Working…");
+    });
+
+    test("hides completed work groups once the response arrives and keeps html renders", async () => {
+        const fetchSettings = (
+            window as unknown as {
+                happyDOM?: {
+                    settings?: {
+                        fetch?: {
+                            interceptor: {
+                                beforeAsyncRequest?: (opts: {
+                                    window: { Response: typeof Response };
+                                }) => Promise<Response>;
+                            } | null;
+                        };
+                    };
+                };
+            }
+        ).happyDOM?.settings?.fetch;
+        if (fetchSettings) {
+            fetchSettings.interceptor = {
+                beforeAsyncRequest: async ({ window: win }) =>
+                    new win.Response("<!doctype html>", {
+                        status: 200,
+                        headers: { "Content-Type": "text/html" },
+                    }),
+            };
+        }
+        cleanups.push(() => {
+            if (fetchSettings) fetchSettings.interceptor = null;
+        });
+
+        const { container } = await mount(
+            [
+                { ...BASE, id: "u1", kind: "user_message", text: "show chart" },
+                {
+                    ...BASE,
+                    id: "tc0",
+                    kind: "tool_call",
+                    toolName: "device_screenshot",
+                    status: "completed",
+                    outputImages: [{ index: 0, mimeType: "image/png", sizeBytes: 42 }],
+                },
+                {
+                    ...BASE,
+                    id: "tc1",
+                    kind: "tool_call",
+                    toolName: "taskflow/html_render",
+                    status: "completed",
+                    htmlRender: { renderId: "r-chart", title: "Chart", height: 240 },
+                },
+                {
+                    ...BASE,
+                    id: "a1",
+                    kind: "assistant_message",
+                    text: "Here is your chart.",
+                    streaming: false,
+                },
+            ],
+            { htmlRenderSupported: true },
+            { hideWorkDetails: true, working: false },
+        );
+
+        expect(container.textContent).toContain("show chart");
+        expect(container.textContent).toContain("Here is your chart.");
+        expect(container.textContent).not.toContain("Worked through");
+        expect(container.textContent).not.toContain("device_screenshot");
+        expect(container.querySelector('[data-testid="sdk-minimal-working"]')).toBeNull();
+        expect(container.querySelector("[data-tool-output-images] img")).not.toBeNull();
+        expect(container.querySelector("[data-html-renders]")).not.toBeNull();
+    });
+
+    test("hides the minimal working indicator when waiting on user input", async () => {
+        const { container } = await mount(
+            [{ ...BASE, id: "u1", kind: "user_message", text: "deploy" }],
+            undefined,
+            {
+                hideWorkDetails: true,
+                working: true,
+                pendingRequests: [
+                    {
+                        requestId: "req-1",
+                        sessionId: "s1",
+                        turnId: "turn-1",
+                        kind: "user_input",
+                        createdAt: "2026-12-18T00:00:01.000Z",
+                        questions: [{ id: "q1", question: "Which env?" }],
+                    },
+                ],
+            },
+        );
+
+        expect(container.querySelector('[data-testid="sdk-minimal-working"]')).toBeNull();
     });
 });

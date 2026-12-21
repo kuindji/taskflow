@@ -5,7 +5,12 @@ import type {
     SettingsUpdatePayload,
     SettingsUpdatedEvent,
 } from "@taskflow/shared";
-import { DEFAULT_CHAT_FONT_FAMILY, DEFAULT_CHAT_FONT_SIZE, MSG } from "@taskflow/shared";
+import {
+    DEFAULT_CHAT_FONT_FAMILY,
+    DEFAULT_CHAT_FONT_SIZE,
+    DEFAULT_CHAT_HIDE_WORK_DETAILS,
+    MSG,
+} from "@taskflow/shared";
 import { getPrimary, onEvent, sendRequest } from "@/lib/connection-registry";
 import { registerBackendReset } from "./store-reset";
 import { useUIStore } from "./ui-store";
@@ -42,6 +47,7 @@ function withSectionDefaults(settings: ReceivedSettings): AppSettings {
         chat: {
             fontFamily: DEFAULT_CHAT_FONT_FAMILY,
             fontSize: DEFAULT_CHAT_FONT_SIZE,
+            hideWorkDetails: DEFAULT_CHAT_HIDE_WORK_DETAILS,
             ...settings.chat,
         },
     };

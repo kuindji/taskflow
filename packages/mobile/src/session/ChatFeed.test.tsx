@@ -88,7 +88,7 @@ await mock.module("./AssistantText", () => ({ AssistantText: () => null }));
 await mock.module("./PlanCard", () => ({ PlanCard: () => null }));
 await mock.module("./QuestionCard", () => ({ QuestionCard: () => null }));
 await mock.module("./UserTurn", () => ({ UserTurn: () => null }));
-await mock.module("./WorkGroup", () => ({ WorkGroup: () => null }));
+await mock.module("./WorkGroup", () => ({ WorkGroup: () => null, ToolImagesGroup: () => null }));
 await mock.module("./media/MediaProvider", () => ({
     MediaProvider: (props: { children?: ReactNode }) => createElement("div", null, props.children),
 }));

@@ -216,6 +216,8 @@ export const MSG = {
     GIT_STAGE: "git:stage",
     GIT_UNSTAGE: "git:unstage",
     GIT_WORKTREE_CREATE: "git:worktree-create",
+    GIT_REPO_REFS: "git:repo-refs",
+    GIT_REPO_REFS_CHANGED: "git:repo-refs-changed",
     GIT_COMMIT: "git:commit",
     GIT_PULL: "git:pull",
     GIT_FETCH: "git:fetch",
@@ -330,6 +332,7 @@ export const DEFAULT_GENERAL_FONT_SIZE = 13;
 /** The SDK chat starts in the workspace font, at the 14px its body text always had. */
 export const DEFAULT_CHAT_FONT_FAMILY = DEFAULT_GENERAL_FONT_FAMILY;
 export const DEFAULT_CHAT_FONT_SIZE = 14;
+export const DEFAULT_CHAT_HIDE_WORK_DETAILS = false;
 
 export const DEFAULT_TERMINAL_FONT_FAMILY =
     '"CaskaydiaCove Nerd Font Mono", "SFMono-Regular", Menlo, Monaco, Consolas, "Liberation Mono", monospace';

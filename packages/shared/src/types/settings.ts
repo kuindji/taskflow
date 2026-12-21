@@ -75,10 +75,12 @@ export interface TerminalSettings {
     defaultShell: string;
 }
 
-/** The SDK chat's own font; its size is the size of message text. */
+/** SDK chat display preferences. */
 export interface ChatSettings {
     fontFamily: string;
     fontSize: number;
+    /** Hide thinking steps, tool calls, and commands in SDK chat, showing only a working indicator. */
+    hideWorkDetails: boolean;
 }
 
 export type MarkdownWidth = "narrow" | "medium" | "wide" | "full";

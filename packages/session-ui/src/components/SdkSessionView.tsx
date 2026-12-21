@@ -52,6 +52,8 @@ export interface SdkSessionViewProps {
     readOnly?: boolean;
     /** The backend's media support; absent, minted media shows as unavailable. */
     media?: SdkSessionMedia;
+    /** Hide thinking steps, tool calls, and commands; show only a minimal working indicator. */
+    hideWorkDetails?: boolean;
     className?: string;
 }
 
@@ -72,6 +74,7 @@ export const SdkSessionView = memo(function SdkSessionView({
     composerOptionsIcon,
     readOnly = false,
     media,
+    hideWorkDetails = false,
     className,
 }: SdkSessionViewProps) {
     const sessionKey = makeSdkSessionKey(backendId, sessionId);
@@ -364,6 +367,7 @@ export const SdkSessionView = memo(function SdkSessionView({
                     key={`timeline:${sessionKey}`}
                     sessionKey={sessionKey}
                     workspaceRoot={workspaceRoot}
+                    hideWorkDetails={hideWorkDetails}
                     linkedPlanApprovals={linkedPlanApprovals}
                     respondingRequestIds={respondingIds}
                     onLoadOlderHistory={handleLoadOlderHistory}

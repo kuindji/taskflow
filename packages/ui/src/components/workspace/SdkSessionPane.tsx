@@ -192,6 +192,7 @@ function SdkSessionPane({
                 composerOptionsIcon={COMPOSER_OPTIONS_ICON}
                 readOnly={interrupted}
                 media={media}
+                hideWorkDetails={chatSettings?.hideWorkDetails ?? false}
             />
         </div>
     );

@@ -20,6 +20,7 @@ import { AttributesSection } from "@/components/panels/AttributesSection";
 import { EditedFilesList } from "@/components/panels/EditedFilesList";
 import { LinkedProjectsSection } from "@/components/panels/LinkedProjectsSection";
 import { ProjectAgentAccountsSection } from "@/components/panels/ProjectAgentAccountsSection";
+import { ProjectGitRefsSection } from "@/components/panels/ProjectGitRefsSection";
 
 const logTypeStyles: Record<TaskLogEntryType, string> = {
     info: "bg-blue-500/20 text-blue-400 border-blue-500/30",
@@ -452,6 +453,8 @@ function TaskInfoPanel() {
                         <Separator className="my-4" />
 
                         <LinkedProjectsSection project={project} />
+
+                        <ProjectGitRefsSection project={project} />
 
                         <ProjectAgentAccountsSection project={project} />
 

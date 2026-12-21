@@ -551,6 +551,10 @@ export interface GitWorktreeCreatePayload {
     path: string;
 }
 
+export interface GitRepoRefsPayload {
+    path: string;
+}
+
 export interface GitStagePayload {
     repoPath: string;
     filePath?: string;

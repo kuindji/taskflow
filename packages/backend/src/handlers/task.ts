@@ -317,6 +317,12 @@ export function registerTaskHandlers(deps: TaskHandlerDeps): void {
                     store,
                     git: gitService,
                 });
+                if (deleteWorktree === true && task.worktree.enabled) {
+                    broadcast?.({
+                        type: MSG.GIT_REPO_REFS_CHANGED,
+                        payload: { projectId: task.projectId },
+                    });
+                }
                 const response: TaskDeleteResponse = cleanupError
                     ? { success: true, cleanupError }
                     : { success: true };

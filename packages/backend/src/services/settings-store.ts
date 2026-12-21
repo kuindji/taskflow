@@ -14,6 +14,7 @@ import {
     DEFAULT_AGENT_ACCOUNT_ID,
     DEFAULT_CHAT_FONT_FAMILY,
     DEFAULT_CHAT_FONT_SIZE,
+    DEFAULT_CHAT_HIDE_WORK_DETAILS,
     DEFAULT_EDITOR_FONT_FAMILY,
     DEFAULT_EDITOR_FONT_SIZE,
     DEFAULT_EDITOR_MARKDOWN_WIDTH,
@@ -33,6 +34,7 @@ import type {
     AgentAccount,
     AntigravitySettings,
     AppSettings,
+    ChatSettings,
     ClaudeSettings,
     CodexSettings,
     EditorSettings,
@@ -70,6 +72,7 @@ const DEFAULTS: AppSettings = {
     chat: {
         fontFamily: DEFAULT_CHAT_FONT_FAMILY,
         fontSize: DEFAULT_CHAT_FONT_SIZE,
+        hideWorkDetails: DEFAULT_CHAT_HIDE_WORK_DETAILS,
     },
     layout: {
         window: { width: 1400, height: 900, isMaximized: false },
@@ -431,6 +434,15 @@ function normalizeMobileAccessSettings(
     return changed;
 }
 
+function normalizeChatSettings(settings: ChatSettings, defaults: ChatSettings): boolean {
+    let changed = false;
+    if (typeof settings.hideWorkDetails !== "boolean") {
+        settings.hideWorkDetails = defaults.hideWorkDetails;
+        changed = true;
+    }
+    return changed;
+}
+
 export class SettingsStore {
     private updateListeners = new Set<(settings: AppSettings) => void>();
     // update() is read-modify-write: overlapping calls (two clients, or the
@@ -526,6 +538,7 @@ export class SettingsStore {
                 delete opencodeSettings.defaultVariant;
                 needsMigration = true;
             }
+            needsMigration = normalizeChatSettings(result.chat, defaults.chat) || needsMigration;
             needsMigration =
                 normalizeClaudeSettings(result.claude, defaults.claude) || needsMigration;
             needsMigration = normalizeCodexSettings(result.codex, defaults.codex) || needsMigration;
@@ -570,6 +583,7 @@ export class SettingsStore {
         }
         if (partial.chat) {
             applyNullable(current.chat, partial.chat);
+            normalizeChatSettings(current.chat, DEFAULTS.chat);
         }
         if (partial.layout?.window) {
             applyNullable(current.layout.window, partial.layout.window);

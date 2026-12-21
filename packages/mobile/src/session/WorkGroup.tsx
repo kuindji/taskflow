@@ -1,5 +1,6 @@
 import {
     galleryAt,
+    messageMediaItems,
     useSdkSessionStore,
     useSessionMedia,
     viewedImageItem,
@@ -146,6 +147,39 @@ export const WorkGroup = memo(
         a.row.itemIds.join("\n") === b.row.itemIds.join("\n"),
 );
 
+const TOOL_IMAGE_FRAME = { width: VIEWED_MAX, height: VIEWED_MAX };
+
+/** Standalone tool-output images shown when work details are hidden. */
+export const ToolImagesGroup = memo(function ToolImagesGroup(props: {
+    row: Extract<FeedRow, { kind: "tool-images" }>;
+}): ReactElement | null {
+    const session = useSessionMedia();
+    const openViewer = session?.openViewer;
+    const items = useMemo(
+        () => messageMediaItems({ outputImages: props.row.outputImages }),
+        [props.row.outputImages],
+    );
+    const groupMedia = useMemo(
+        () => ({
+            openItem: (item: MediaItem) => {
+                const gallery = galleryAt(items, item);
+                openViewer?.(gallery.items, gallery.index);
+            },
+        }),
+        [items, openViewer],
+    );
+    if (items.length === 0) return null;
+    return (
+        <MessageMediaContext.Provider value={groupMedia}>
+            <View style={styles.toolImages}>
+                {items.map((item) => (
+                    <ChatImage key={item.key} item={item} frame={TOOL_IMAGE_FRAME} />
+                ))}
+            </View>
+        </MessageMediaContext.Provider>
+    );
+});
+
 const styles = StyleSheet.create({
     wrap: {
         marginHorizontal: 16,
@@ -160,4 +194,11 @@ const styles = StyleSheet.create({
     items: { borderTopWidth: StyleSheet.hairlineWidth, paddingTop: 4, paddingBottom: 6 },
     viewed: { gap: VIEWED_GAP, paddingBottom: 6 },
     viewedRow: { flexDirection: "row", gap: VIEWED_GAP },
+    toolImages: {
+        flexDirection: "row",
+        flexWrap: "wrap",
+        gap: VIEWED_GAP,
+        marginHorizontal: 16,
+        marginVertical: 6,
+    },
 });

@@ -198,3 +198,33 @@ export function buildTimelineSegments(
     flushWorkGroup(undefined, true);
     return segments;
 }
+
+/**
+ * In minimal chat mode (work details hidden), shows a single "Working…" indicator while a turn
+ * is active unless the agent is waiting on a user request or already streaming a visible reply.
+ */
+export function shouldShowMinimalWorkingIndicator(
+    itemOrder: readonly string[],
+    itemsById: Readonly<Record<string, SdkTurnItem | undefined>>,
+    isSessionWorking: boolean,
+    pendingRequestsCount: number,
+): boolean {
+    if (!isSessionWorking || pendingRequestsCount > 0) return false;
+    const lastId = itemOrder[itemOrder.length - 1];
+    const lastItem = lastId ? itemsById[lastId] : undefined;
+    if (
+        lastItem?.kind === "assistant_message" &&
+        lastItem.streaming &&
+        (lastItem.text.trim().length > 0 || (lastItem.generatedImages?.length ?? 0) > 0)
+    ) {
+        return false;
+    }
+    if (
+        lastItem?.kind === "proposed_plan" &&
+        lastItem.streaming &&
+        lastItem.markdown.trim().length > 0
+    ) {
+        return false;
+    }
+    return true;
+}

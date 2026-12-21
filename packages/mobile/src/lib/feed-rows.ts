@@ -13,6 +13,7 @@ import {
     collectWorkGroupRenders,
     matchPlanApprovalsToItems,
     messageMediaItems,
+    shouldShowMinimalWorkingIndicator,
     summarizeWorkGroup,
     type MediaItem,
     type PlanItemRef,
@@ -46,6 +47,12 @@ type HtmlRenderRow = {
     render: SdkHtmlRender;
 };
 
+type ToolImagesRow = {
+    kind: "tool-images";
+    id: string;
+    outputImages: WorkGroupMedia["outputImages"];
+};
+
 export type FeedRow =
     | UserRow
     | AssistantRow
@@ -56,6 +63,8 @@ export type FeedRow =
           preview: string;
           count: number;
       }
+    | { kind: "working"; id: string }
+    | ToolImagesRow
     | HtmlRenderRow
     | { kind: "plan"; id: string; itemId: string; approval: SdkPendingApprovalRequest | null }
     | { kind: "error"; id: string; message: string }
@@ -70,8 +79,9 @@ function byCreatedAt(a: SdkPendingRequest, b: SdkPendingRequest): number {
 export function buildFeedRows(
     state: SdkSessionState,
     sessionWorking: boolean,
-    options: { htmlRenderSupported: boolean },
+    options: { htmlRenderSupported: boolean; hideWorkDetails?: boolean },
 ): FeedRow[] {
+    const hideWorkDetails = options.hideWorkDetails === true;
     const { itemOrder, itemsById, pendingRequests } = state;
     const segments = buildTimelineSegments(
         itemOrder,
@@ -90,19 +100,31 @@ export function buildFeedRows(
     const rows: FeedRow[] = [];
     for (const segment of segments) {
         if (segment.type === "work_group") {
-            const summary = summarizeWorkGroup(segment.itemIds, itemsById);
-            const running =
-                summary.active ||
-                (segment.isTrailing && sessionWorking && !segment.hasFollowingAssistant);
-            // Finished reasoning on its own leaves nothing to show.
-            if (summary.stepIds.length === 0 && !running) continue;
-            rows.push({
-                kind: "work",
-                id: segment.groupKey,
-                itemIds: summary.stepIds,
-                preview: summary.preview || "Thinking…",
-                count: summary.stepIds.length,
-            });
+            if (!hideWorkDetails) {
+                const summary = summarizeWorkGroup(segment.itemIds, itemsById);
+                const running =
+                    summary.active ||
+                    (segment.isTrailing && sessionWorking && !segment.hasFollowingAssistant);
+                // Finished reasoning on its own leaves nothing to show.
+                if (summary.stepIds.length > 0 || running) {
+                    rows.push({
+                        kind: "work",
+                        id: segment.groupKey,
+                        itemIds: summary.stepIds,
+                        preview: summary.preview || "Thinking…",
+                        count: summary.stepIds.length,
+                    });
+                }
+            } else {
+                const { outputImages } = collectWorkGroupMedia(segment.itemIds, itemsById);
+                if (outputImages.length > 0) {
+                    rows.push({
+                        kind: "tool-images",
+                        id: `tool-images:${segment.groupKey}`,
+                        outputImages,
+                    });
+                }
+            }
             if (options.htmlRenderSupported) {
                 for (const { itemId, render } of collectWorkGroupRenders(
                     segment.itemIds,
@@ -163,6 +185,17 @@ export function buildFeedRows(
                 ? { kind: "approval", id: request.requestId, request }
                 : { kind: "question", id: request.requestId, request },
         );
+    }
+    if (
+        hideWorkDetails &&
+        shouldShowMinimalWorkingIndicator(
+            itemOrder,
+            itemsById,
+            sessionWorking,
+            pendingRequests.length,
+        )
+    ) {
+        rows.push({ kind: "working", id: "minimal-working" });
     }
     return rows;
 }

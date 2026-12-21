@@ -2,6 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import {
     DEFAULT_CHAT_FONT_FAMILY,
     DEFAULT_CHAT_FONT_SIZE,
+    DEFAULT_CHAT_HIDE_WORK_DETAILS,
     MASTER_OWNER_ID,
     MSG,
 } from "@taskflow/shared";
@@ -399,6 +400,7 @@ describe("the stores the sidebar reads, across backends", () => {
         expect(useSettingsStore.getState().settings?.chat).toEqual({
             fontFamily: DEFAULT_CHAT_FONT_FAMILY,
             fontSize: DEFAULT_CHAT_FONT_SIZE,
+            hideWorkDetails: DEFAULT_CHAT_HIDE_WORK_DETAILS,
         });
 
         serverA.broadcast(MSG.SETTINGS_UPDATED, {

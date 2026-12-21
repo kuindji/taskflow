@@ -44,6 +44,7 @@ interface DefaultsSectionProps {
     onMarkdownWidth: (value: string) => void;
     onDefaultAgent: (value: string) => void;
     onDefaultSessionMode: (value: string) => void;
+    onHideChatWorkDetails: (checked: boolean) => void;
     onToggleFavoriteAgent: (agent: AgentType, checked: boolean) => void;
     onDefaultShell: (value: string) => void;
     onDefaultRuntime: (value: string) => void;
@@ -61,6 +62,7 @@ function DefaultsSection({
     onMarkdownWidth,
     onDefaultAgent,
     onDefaultSessionMode,
+    onHideChatWorkDetails,
     onToggleFavoriteAgent,
     onDefaultShell,
     onDefaultRuntime,
@@ -164,6 +166,16 @@ function DefaultsSection({
                         ))}
                     </SelectContent>
                 </Select>
+            </SettingRow>
+            <SettingRow
+                label="Hide agent work details"
+                hint="In SDK chat, hide thinking steps, tool calls, and commands — only show when the agent is working, asks for input, or replies.">
+                <Switch
+                    id="chat-hide-work-details"
+                    aria-label="Hide agent work details"
+                    checked={settings.chat.hideWorkDetails}
+                    onCheckedChange={onHideChatWorkDetails}
+                />
             </SettingRow>
             <div className="hover:bg-island-base flex flex-col gap-1 rounded-md transition-colors">
                 <div className="flex items-center gap-1.5">

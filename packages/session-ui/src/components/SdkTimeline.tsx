@@ -11,7 +11,12 @@ import { useSdkSessionStore } from "../store/sdk-session-store";
 import { SdkMarkdown } from "../markdown/SdkMarkdown";
 import { SdkProposedPlanCard } from "./SdkProposedPlanCard";
 import { SdkToolCallCard } from "./SdkToolCallCard";
-import { buildTimelineSegments, isToolItem, summarizeWorkGroup } from "../timeline/segments";
+import {
+    buildTimelineSegments,
+    isToolItem,
+    shouldShowMinimalWorkingIndicator,
+    summarizeWorkGroup,
+} from "../timeline/segments";
 import { WorkLogBlock, WorkLogButton, WorkLogList } from "./WorkLog";
 import {
     deserializePlanItemRefs,
@@ -196,6 +201,55 @@ const WorkLogLeafRow = memo(function WorkLogLeafRow({
     }
 
     return null;
+});
+
+const WorkGroupOutputsOnly = memo(function WorkGroupOutputsOnly({
+    sessionKey,
+    itemIds,
+}: {
+    sessionKey: string;
+    itemIds: readonly string[];
+}) {
+    const outputImagesKey = useSdkSessionStore((state) =>
+        JSON.stringify(
+            collectWorkGroupMedia(itemIds, state.sessions[sessionKey]?.itemsById ?? {})
+                .outputImages,
+        ),
+    );
+    const outputImageItems = useMemo(() => {
+        const outputImages = JSON.parse(outputImagesKey) as WorkGroupMedia["outputImages"];
+        return messageMediaItems({ outputImages });
+    }, [outputImagesKey]);
+
+    const rendersKey = useSdkSessionStore((state) =>
+        JSON.stringify(
+            collectWorkGroupRenders(itemIds, state.sessions[sessionKey]?.itemsById ?? {}),
+        ),
+    );
+    const groupRenders = useMemo(() => JSON.parse(rendersKey) as WorkGroupRender[], [rendersKey]);
+    if (outputImageItems.length === 0 && groupRenders.length === 0) return null;
+    return (
+        <>
+            {outputImageItems.length > 0 ? (
+                <div data-tool-output-images="" className="my-1.5 flex flex-wrap gap-2">
+                    {outputImageItems.map((media) => (
+                        <ChatImage key={media.key} item={media} gallery={outputImageItems} />
+                    ))}
+                </div>
+            ) : null}
+            {groupRenders.length > 0 ? (
+                <div className="my-1.5 flex flex-col gap-2" data-html-renders="">
+                    {groupRenders.map(({ itemId, render }) => (
+                        <HtmlRenderFrame
+                            key={`${itemId}:${render.renderId}`}
+                            itemId={itemId}
+                            render={render}
+                        />
+                    ))}
+                </div>
+            ) : null}
+        </>
+    );
 });
 
 const WorkLogGroupRow = memo(function WorkLogGroupRow({
@@ -584,6 +638,8 @@ function TimelineTailScroller({
 export interface SdkTimelineProps {
     sessionKey: string;
     workspaceRoot?: string;
+    /** Hide thinking steps, tool calls, and commands; show only a minimal working indicator. */
+    hideWorkDetails?: boolean;
     linkedPlanApprovals?: ReadonlyMap<string, SdkPendingApprovalRequest>;
     respondingRequestIds?: ReadonlySet<string>;
     onLoadOlderHistory?: () => void;
@@ -601,6 +657,7 @@ export interface SdkTimelineProps {
 export const SdkTimeline = memo(function SdkTimeline({
     sessionKey,
     workspaceRoot,
+    hideWorkDetails = false,
     linkedPlanApprovals,
     respondingRequestIds,
     onLoadOlderHistory,
@@ -633,6 +690,19 @@ export const SdkTimeline = memo(function SdkTimeline({
     const pendingRequests = useSdkSessionStore(
         (state) => state.sessions[sessionKey]?.pendingRequests ?? EMPTY_PENDING_REQUESTS,
     );
+    const showMinimalWorking = useSdkSessionStore((state) => {
+        if (!hideWorkDetails) return false;
+        const session = state.sessions[sessionKey];
+        if (!session) return false;
+        const meta = session.snapshotMeta;
+        const working = meta?.state === "working" || meta?.activeTurnId != null;
+        return shouldShowMinimalWorkingIndicator(
+            session.itemOrder,
+            session.itemsById,
+            working,
+            session.pendingRequests.length,
+        );
+    });
     const planItemRefsKey = useSdkSessionStore((state) => {
         if (linkedPlanApprovals) return "";
         const session = state.sessions[sessionKey];
@@ -715,7 +785,7 @@ export const SdkTimeline = memo(function SdkTimeline({
                     </div>
                 ) : null}
 
-                {segments.length === 0 ? (
+                {segments.length === 0 && !showMinimalWorking ? (
                     <div className="text-muted-foreground flex h-full min-h-32 items-center justify-center text-sm">
                         Send a prompt to start the conversation.
                     </div>
@@ -723,6 +793,15 @@ export const SdkTimeline = memo(function SdkTimeline({
                     <div className="mx-auto flex w-full max-w-3xl flex-col gap-1">
                         {segments.map((segment) => {
                             if (segment.type === "work_group") {
+                                if (hideWorkDetails) {
+                                    return (
+                                        <WorkGroupOutputsOnly
+                                            key={segment.groupKey}
+                                            sessionKey={sessionKey}
+                                            itemIds={segment.itemIds}
+                                        />
+                                    );
+                                }
                                 return (
                                     <WorkLogGroupRow
                                         key={segment.groupKey}
@@ -756,6 +835,19 @@ export const SdkTimeline = memo(function SdkTimeline({
                                 />
                             );
                         })}
+                        {showMinimalWorking ? (
+                            <div
+                                data-testid="sdk-minimal-working"
+                                role="status"
+                                aria-live="polite"
+                                className="text-muted-foreground flex items-center gap-2 py-2 text-xs">
+                                <span
+                                    aria-hidden="true"
+                                    className="bg-accent inline-block size-2 animate-pulse rounded-full"
+                                />
+                                <span>Working…</span>
+                            </div>
+                        ) : null}
                     </div>
                 )}
             </div>

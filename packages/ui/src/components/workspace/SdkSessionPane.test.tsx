@@ -310,7 +310,10 @@ describe("SdkSessionPane", () => {
                 : {},
         );
         useSettingsStore.setState({
-            settings: { ...settingsWith("monaco"), chat: { fontFamily: "Inter", fontSize: 18 } },
+            settings: {
+                ...settingsWith("monaco"),
+                chat: { fontFamily: "Inter", fontSize: 18, hideWorkDetails: false },
+            },
         });
         const el = showTabs([sdkTab], sdkTab.id);
         await settle();

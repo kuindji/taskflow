@@ -516,6 +516,12 @@ function registerTaskRoutes(deps: TaskRouteDeps): void {
                         store: taskStore,
                         git: gitService,
                     });
+                    if (deleteWorktree && task.worktree.enabled) {
+                        broadcast({
+                            type: MSG.GIT_REPO_REFS_CHANGED,
+                            payload: { projectId: task.projectId },
+                        });
+                    }
                     const response: TaskDeleteResponse = cleanupError
                         ? { success: true, cleanupError }
                         : { success: true };

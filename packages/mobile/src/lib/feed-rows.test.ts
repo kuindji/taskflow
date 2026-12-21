@@ -424,3 +424,60 @@ describe("html-render rows", () => {
         expect(sameHtmlRenderRow(first, changedHeight)).toBe(false);
     });
 });
+
+describe("buildFeedRows hideWorkDetails", () => {
+    test("omits work rows and shows a single working row while active", () => {
+        const rows = buildFeedRows(
+            sdkState([
+                { ...base, id: "u1", kind: "user_message", text: "hi" },
+                command("c1", "running"),
+                fileChange("f1"),
+            ]),
+            true,
+            { ...SUPPORTED, hideWorkDetails: true },
+        );
+        expect(rows.map((r) => r.kind)).toEqual(["user", "working"]);
+    });
+
+    test("keeps tool output images and html renders, hides completed work groups, and hides working row when streaming reply or asking", () => {
+        const render: SdkHtmlRender = { renderId: "r1", title: "Plot", height: 240 };
+        const screenshotTool: SdkTurnItem = {
+            ...base,
+            id: "tc0",
+            kind: "tool_call",
+            toolName: "device_screenshot",
+            status: "completed",
+            outputImages: [{ index: 0, mimeType: "image/png", sizeBytes: 12 }],
+        };
+        const htmlTool: SdkTurnItem = {
+            ...base,
+            id: "tc1",
+            kind: "tool_call",
+            toolName: "taskflow/html_render",
+            status: "completed",
+            htmlRender: render,
+        };
+        const finished = buildFeedRows(
+            sdkState([screenshotTool, htmlTool, assistant("a1")]),
+            false,
+            {
+                ...SUPPORTED,
+                hideWorkDetails: true,
+            },
+        );
+        expect(finished.map((r) => r.kind)).toEqual(["tool-images", "html-render", "assistant"]);
+
+        const streaming = buildFeedRows(
+            sdkState([command("c1"), assistant("a1", { text: "Answer", streaming: true })]),
+            true,
+            { ...SUPPORTED, hideWorkDetails: true },
+        );
+        expect(streaming.map((r) => r.kind)).toEqual(["assistant"]);
+
+        const asking = buildFeedRows(sdkState([command("c1")], [question]), true, {
+            ...SUPPORTED,
+            hideWorkDetails: true,
+        });
+        expect(asking.map((r) => r.kind)).toEqual(["question"]);
+    });
+});

@@ -1,4 +1,5 @@
 import { LegendList, type LegendListRef } from "@legendapp/list/react-native";
+import { useMobileStore } from "@taskflow/mobile-core";
 import { htmlRenderFrameHeight, type SdkHtmlRender } from "@taskflow/shared";
 import {
     isSessionRunning,
@@ -29,7 +30,7 @@ import { PlanCard } from "./PlanCard";
 import { QuestionCard } from "./QuestionCard";
 import { UserTurn } from "./UserTurn";
 import { sessionUi } from "./session-ui-store";
-import { WorkGroup } from "./WorkGroup";
+import { ToolImagesGroup, WorkGroup } from "./WorkGroup";
 
 const AT_END_SLACK_PX = 120;
 const HTML_RENDER_ROW_HORIZONTAL_PADDING = 16;
@@ -47,6 +48,17 @@ function renderRow(
             return <AssistantText row={row} />;
         case "work":
             return <WorkGroup row={row} />;
+        case "working":
+            return (
+                <View style={styles.working} accessibilityRole="progressbar">
+                    <ActivityIndicator size="small" color={theme.accent} />
+                    <Text style={[styles.workingText, { color: theme.mutedForeground }]}>
+                        Working…
+                    </Text>
+                </View>
+            );
+        case "tool-images":
+            return <ToolImagesGroup row={row} />;
         case "html-render":
             return <HtmlRenderRow row={row} width={contentWidth} onExpand={onExpandHtmlRender} />;
         case "plan":
@@ -84,6 +96,7 @@ export function ChatFeed(props: {
     );
     const sessionMedia = useSessionMedia();
     const htmlRenderSupported = sessionMedia?.htmlRenderSupported ?? false;
+    const hideWorkDetails = useMobileStore((s) => s.settings?.chat?.hideWorkDetails ?? false);
     const { sessionKey, sessionId, transport } = props;
     const state = useSdkSessionStore((s) => s.sessions[sessionKey]);
     const working = isSessionRunning(state?.snapshotMeta);
@@ -98,8 +111,9 @@ export function ChatFeed(props: {
     const focusedRef = useRef<string | null>(null);
 
     const rows = useMemo(
-        () => (state ? buildFeedRows(state, working, { htmlRenderSupported }) : []),
-        [state, working, htmlRenderSupported],
+        () =>
+            state ? buildFeedRows(state, working, { htmlRenderSupported, hideWorkDetails }) : [],
+        [state, working, htmlRenderSupported, hideWorkDetails],
     );
     const rowsRef = useRef(rows);
     useEffect(() => {
@@ -231,6 +245,14 @@ const styles = StyleSheet.create({
     historyFailed: { alignItems: "center", padding: 12, gap: 4 },
     error: { marginHorizontal: 16, marginVertical: 6, padding: 12, borderRadius: 12 },
     errorText: { fontSize: TYPE.second },
+    working: {
+        flexDirection: "row",
+        alignItems: "center",
+        gap: 8,
+        marginHorizontal: 16,
+        marginVertical: 8,
+    },
+    workingText: { fontSize: TYPE.caption },
     jump: {
         position: "absolute",
         alignSelf: "center",
