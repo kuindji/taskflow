@@ -91,7 +91,7 @@ import type {
     SdkPromptImage,
     SdkSessionDriver,
 } from "./types";
-import { promptImageAttachment } from "./types";
+import { promptImageAttachment, SdkDefinitivePreDeliveryError } from "./types";
 import {
     parseAcpElicitationForm,
     type AcpElicitationResponse,
@@ -322,6 +322,7 @@ interface TrackedTextMessage {
 interface PendingPrompt {
     text: string;
     images: SdkPromptImage[];
+    preparedImageBlocks?: AcpPromptImageBlock[];
 }
 
 /** ACP `ImageContent` block sent in `session/prompt`. */
@@ -5069,7 +5070,11 @@ export class AcpDriver implements SdkSessionDriver {
             emitEvent({ type: "session.usage", usage: { ...sessionUsage } });
         }
 
-        const startTurnExecution = ({ text, images }: PendingPrompt): Promise<void> => {
+        const startTurnExecution = ({
+            text,
+            images,
+            preparedImageBlocks,
+        }: PendingPrompt): Promise<void> => {
             const turnId = `turn-${randomUUID()}`;
             const startedAt = new Date().toISOString();
 
@@ -5183,13 +5188,13 @@ export class AcpDriver implements SdkSessionDriver {
             };
 
             const needsKimiCommandsWait = shouldAwaitKimiCommands();
-            const hasImages = images.length > 0;
+            const hasUnpreparedImages = images.length > 0 && preparedImageBlocks === undefined;
             let initialDispatch: {
                 promptText: string;
                 injectedContextThisTurn: boolean;
                 promptRpc: Promise<unknown>;
             } | null = null;
-            if (!needsKimiCommandsWait && !hasImages) {
+            if (!needsKimiCommandsWait && !hasUnpreparedImages) {
                 const { promptText, injectedContextThisTurn } = buildPromptDispatch();
                 // Initiate `session/prompt` immediately (FIFO ordered on rpc's write queue),
                 // and settle the turn asynchronously so `sendPrompt()` acknowledges dispatch
@@ -5197,7 +5202,7 @@ export class AcpDriver implements SdkSessionDriver {
                 turnState.promptDispatched = true;
                 const promptRpc = rpc.request("session/prompt", {
                     sessionId: acpSessionId,
-                    prompt: buildPromptContent(promptText, []),
+                    prompt: buildPromptContent(promptText, preparedImageBlocks ?? []),
                 });
                 initialDispatch = { promptText, injectedContextThisTurn, promptRpc };
             }
@@ -5243,8 +5248,9 @@ export class AcpDriver implements SdkSessionDriver {
                             }
                             if (stoppedBeforeDispatch()) return;
                         }
-                        // Image bytes are read only now, at dispatch.
-                        const imageBlocks = await readPromptImageBlocks(images);
+                        // Image bytes are read only now, at dispatch (unless already prepared).
+                        const imageBlocks =
+                            preparedImageBlocks ?? (await readPromptImageBlocks(images));
                         if (stoppedBeforeDispatch()) return;
                         const dispatched = buildPromptDispatch();
                         injectedContextThisTurn = dispatched.injectedContextThisTurn;
@@ -5361,43 +5367,69 @@ export class AcpDriver implements SdkSessionDriver {
         };
 
         let closePromise: Promise<void> | null = null;
+        let interruptGeneration = 0;
+
+        const validatePrompt = (text: string, images: SdkPromptImage[] = []): void => {
+            if (closed || closing || forceStopping) {
+                throw new SdkDefinitivePreDeliveryError(
+                    `ACP (${this.agentType}) SDK session is closed`,
+                );
+            }
+            if (images.length > 0 && !capabilities.promptCapabilities.image) {
+                throw new SdkDefinitivePreDeliveryError("This agent can't take images");
+            }
+            if (this.agentType === "opencode") {
+                const trimmed = text.trim();
+                if (trimmed.startsWith("/")) {
+                    const firstToken = trimmed.slice(1).split(/\s+/)[0] ?? "";
+                    const hasFollowingText = trimmed.slice(1 + firstToken.length).trim().length > 0;
+                    const isKnownRootPathProse =
+                        hasFollowingText && OPENCODE_ROOT_PATH_SEGMENTS.has(firstToken);
+                    if (
+                        firstToken.length > 0 &&
+                        !OPENCODE_SAFE_COMMANDS.has(firstToken) &&
+                        (availableCommands.has(firstToken) ||
+                            (!firstToken.includes("/") && !isKnownRootPathProse))
+                    ) {
+                        throw new SdkDefinitivePreDeliveryError(
+                            `OpenCode slash command "/${firstToken}" is not supported in SDK mode because commands can switch to ungated agents and bypass Taskflow's approval policy.`,
+                        );
+                    }
+                }
+            }
+        };
 
         const handle: SdkDriverHandle = {
             managesProcessTree: true,
             imageInput: capabilities.promptCapabilities.image,
+            validatePrompt,
 
             sendPrompt: async (text: string, images: SdkPromptImage[] = []): Promise<void> => {
-                if (closed || closing || forceStopping) {
-                    throw new Error(`ACP (${this.agentType}) SDK session is closed`);
-                }
-                if (images.length > 0 && !capabilities.promptCapabilities.image) {
-                    throw new Error("This agent can't take images");
-                }
-                if (this.agentType === "opencode") {
-                    const trimmed = text.trim();
-                    if (trimmed.startsWith("/")) {
-                        const firstToken = trimmed.slice(1).split(/\s+/)[0] ?? "";
-                        const hasFollowingText =
-                            trimmed.slice(1 + firstToken.length).trim().length > 0;
-                        const isKnownRootPathProse =
-                            hasFollowingText && OPENCODE_ROOT_PATH_SEGMENTS.has(firstToken);
-                        if (
-                            firstToken.length > 0 &&
-                            !OPENCODE_SAFE_COMMANDS.has(firstToken) &&
-                            (availableCommands.has(firstToken) ||
-                                (!firstToken.includes("/") && !isKnownRootPathProse))
-                        ) {
-                            throw new Error(
-                                `OpenCode slash command "/${firstToken}" is not supported in SDK mode because commands can switch to ungated agents and bypass Taskflow's approval policy.`,
-                            );
-                        }
+                const entryInterruptGen = interruptGeneration;
+                validatePrompt(text, images);
+                let preparedImageBlocks: AcpPromptImageBlock[] | undefined;
+                if (images.length > 0 && activeTurn === null && !dispatchingTurn) {
+                    try {
+                        preparedImageBlocks = await readPromptImageBlocks(images);
+                    } catch (err) {
+                        throw new SdkDefinitivePreDeliveryError(
+                            err instanceof Error ? err.message : String(err),
+                            { cause: err },
+                        );
+                    }
+                    validatePrompt(text, images);
+                    if (interruptGeneration !== entryInterruptGen) {
+                        throw new SdkDefinitivePreDeliveryError(
+                            `ACP (${this.agentType}) prompt cancelled by interrupt`,
+                        );
                     }
                 }
-                pendingPrompts.push({ text, images });
+                pendingPrompts.push({ text, images, preparedImageBlocks });
                 drainPendingPrompts();
             },
 
             interrupt: async (opts?: { force?: boolean }): Promise<void> => {
+                interruptGeneration += 1;
                 pendingPrompts.length = 0;
 
                 if (opts?.force) {

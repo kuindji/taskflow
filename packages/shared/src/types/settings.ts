@@ -1,3 +1,4 @@
+import type { SdkPromptFollowUpMode } from "./sdk";
 import type {
     AgentType,
     AgentAccount,
@@ -81,6 +82,8 @@ export interface ChatSettings {
     fontSize: number;
     /** Hide thinking steps, tool calls, and commands in SDK chat, showing only a working indicator. */
     hideWorkDetails: boolean;
+    /** What happens when submitting a message while an SDK agent is working. */
+    followUpBehavior: SdkPromptFollowUpMode;
 }
 
 export type MarkdownWidth = "narrow" | "medium" | "wide" | "full";

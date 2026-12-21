@@ -125,6 +125,22 @@ export function promptImageAttachment(image: SdkPromptImage): SdkImageAttachment
     return attachment;
 }
 
+/** Signals that a driver rejected a prompt/steer BEFORE handing it off to the agent peer. */
+export class SdkDefinitivePreDeliveryError extends Error {
+    constructor(message: string, options?: ErrorOptions) {
+        super(message, options);
+        this.name = "SdkDefinitivePreDeliveryError";
+    }
+}
+
+/** Signals that the live agent peer confirmed mid-turn steering is unsupported. */
+export class SdkSteerUnsupportedError extends SdkDefinitivePreDeliveryError {
+    constructor(message: string, options?: ErrorOptions) {
+        super(message, options);
+        this.name = "SdkSteerUnsupportedError";
+    }
+}
+
 export interface SdkDriverHandle {
     /**
      * When true, `interrupt({ force: true })` and `close()` own full process-tree
@@ -134,11 +150,17 @@ export interface SdkDriverHandle {
     readonly managesProcessTree?: boolean;
     /** The agent accepts image attachments in prompts (ACP: `promptCapabilities.image`). Absent = no. */
     readonly imageInput?: boolean;
+    /** The driver supports injecting a user message into an actively running turn. */
+    readonly activeSteering?: boolean;
+    /** Optional synchronous pre-enqueue / pre-edit validation (throws `SdkDefinitivePreDeliveryError`). */
+    validatePrompt?(text: string, images?: SdkPromptImage[]): void;
     /**
      * `images` are claimed attachments (files in the session's media store). The driver's own
      * canonical user item carries them as `attachments`; `text` may be empty when images are given.
      */
     sendPrompt(text: string, images?: SdkPromptImage[]): Promise<void>;
+    /** Injects a user message into the currently active turn without starting a new turn. */
+    steerPrompt?(text: string, images?: SdkPromptImage[]): Promise<void>;
     interrupt(opts?: { force?: boolean }): Promise<void>;
     respondRequest(payload: Omit<SdkSessionRespondRequestPayload, "sessionId">): Promise<void>;
     setConfig?(payload: Omit<SdkSessionSetConfigPayload, "sessionId">): Promise<void>;

@@ -3699,6 +3699,301 @@ describe("ClaudeSdkDriver", () => {
         await handle.close();
     });
 
+    test("retains pending steer UUID across background results so interrupt() still catches still_queued", async () => {
+        const { queryFn, getLast } = createFakeQueryFn();
+        const driver = new ClaudeSdkDriver({
+            queryFn,
+            resolveExecutable: () => ({
+                kind: "native",
+                executablePath: "/usr/local/bin/claude",
+            }),
+            interruptTimeoutMs: 50,
+            stopProcessTree: async () => ({ status: "stopped" }),
+            buildPath: () => "/usr/bin",
+            baseEnv: () => ({}),
+        });
+        const collector = createEventCollector();
+        const handle = await driver.start(makeStartCtx(), collector.callbacks);
+        const ctrl = getLast();
+
+        // Start foreground turn and steer a follow-up into it
+        await handle.sendPrompt("Foreground prompt");
+        await flushMicrotasks();
+        const primaryUuid = ctrl.prompts[0]?.uuid ?? "";
+        expect(primaryUuid.length).toBeGreaterThan(0);
+
+        await handle.steerPrompt?.("Mid-turn steer");
+        await flushMicrotasks();
+        const steerUuid = ctrl.prompts[1]?.uuid ?? "";
+        expect(steerUuid.length).toBeGreaterThan(0);
+
+        // Emit an unrelated background result (different user_message_uuid) while foreground turn stays open
+        ctrl.pushMessage({
+            type: "result",
+            subtype: "success",
+            is_error: false,
+            result: "background task finished",
+            user_message_uuid: "00000000-0000-4000-8000-000000000099",
+            session_id: "claude-sess-1",
+            duration_ms: 10,
+            duration_api_ms: 10,
+            num_turns: 1,
+            total_cost_usd: 0.001,
+            usage: { input_tokens: 10, output_tokens: 5 },
+        } as unknown as SDKMessage);
+        await flushMicrotasks();
+
+        // Interrupting must still reject when Claude reports the steer UUID in `still_queued`
+        ctrl.interruptReceipt = { still_queued: [steerUuid] };
+        await expectRejects(handle.interrupt(), /still queued|Force Stop/i);
+
+        await handle.close();
+    });
+
+    test("keeps active turn open and retains unconsumed steer UUID when primary result has queued_turn_count > 0", async () => {
+        const { queryFn, getLast } = createFakeQueryFn();
+        const driver = new ClaudeSdkDriver({
+            queryFn,
+            resolveExecutable: () => ({
+                kind: "native",
+                executablePath: "/usr/local/bin/claude",
+            }),
+            interruptTimeoutMs: 50,
+            stopProcessTree: async () => ({ status: "stopped" }),
+            buildPath: () => "/usr/bin",
+            baseEnv: () => ({}),
+        });
+        const collector = createEventCollector();
+        const handle = await driver.start(makeStartCtx(), collector.callbacks);
+        const ctrl = getLast();
+
+        await handle.sendPrompt("Primary prompt");
+        await flushMicrotasks();
+        const primaryUuid = ctrl.prompts[0]?.uuid ?? "";
+
+        await handle.steerPrompt?.("Late steer");
+        await flushMicrotasks();
+        const steerUuid = ctrl.prompts[1]?.uuid ?? "";
+        expect(steerUuid.length).toBeGreaterThan(0);
+
+        // Primary prompt finishes, but Claude reports queued_turn_count: 1 (steer still queued)
+        ctrl.pushMessage({
+            type: "result",
+            subtype: "success",
+            is_error: false,
+            result: "primary done",
+            user_message_uuid: primaryUuid,
+            queued_turn_count: 1,
+            session_id: "claude-sess-1",
+            duration_ms: 10,
+            duration_api_ms: 10,
+            num_turns: 1,
+            total_cost_usd: 0.002,
+            usage: { input_tokens: 20, output_tokens: 10 },
+        } as unknown as SDKMessage);
+        await flushMicrotasks();
+
+        // No premature turn.completed should be emitted while the steer is still queued
+        expect(collector.events.filter((e) => e.type === "turn.completed")).toHaveLength(0);
+
+        // Stop must still detect the steer UUID in still_queued
+        ctrl.interruptReceipt = { still_queued: [steerUuid] };
+        await expectRejects(handle.interrupt(), /still queued|Force Stop/i);
+
+        // Once Claude finishes the steer with queued_turn_count: 0, the turn completes cleanly
+        ctrl.pushMessage({
+            type: "result",
+            subtype: "success",
+            is_error: false,
+            result: "steer done",
+            user_message_uuid: steerUuid,
+            queued_turn_count: 0,
+            session_id: "claude-sess-1",
+            duration_ms: 10,
+            duration_api_ms: 10,
+            num_turns: 1,
+            total_cost_usd: 0.004,
+            usage: { input_tokens: 15, output_tokens: 8 },
+        } as unknown as SDKMessage);
+        await flushMicrotasks();
+
+        const completed = collector.events.filter((e) => e.type === "turn.completed");
+        expect(completed).toHaveLength(1);
+        if (completed[0]?.type === "turn.completed") {
+            expect(completed[0].usage?.inputTokens).toBe(35);
+            expect(completed[0].usage?.outputTokens).toBe(18);
+            expect(completed[0].usage?.totalCostUsd).toBeCloseTo(0.004, 6);
+        }
+
+        await handle.close();
+    });
+
+    test("completes the turn when a single-UUID Claude CLI consumes two steers and echoes only the last steer UUID", async () => {
+        const { queryFn, getLast } = createFakeQueryFn();
+        const driver = new ClaudeSdkDriver({
+            queryFn,
+            resolveExecutable: () => ({
+                kind: "native",
+                executablePath: "/usr/local/bin/claude",
+            }),
+            interruptTimeoutMs: 50,
+            stopProcessTree: async () => ({ status: "stopped" }),
+            buildPath: () => "/usr/bin",
+            baseEnv: () => ({}),
+        });
+        const collector = createEventCollector();
+        const handle = await driver.start(makeStartCtx(), collector.callbacks);
+        const ctrl = getLast();
+
+        await handle.sendPrompt("Primary prompt");
+        await flushMicrotasks();
+        await handle.steerPrompt?.("First steer");
+        await flushMicrotasks();
+        await handle.steerPrompt?.("Second steer");
+        await flushMicrotasks();
+        const secondSteerUuid = ctrl.prompts[2]?.uuid ?? "";
+        expect(secondSteerUuid.length).toBeGreaterThan(0);
+
+        // Older Claude CLI echoes only `user_message_uuid` (the last consumed steer)
+        ctrl.pushMessage({
+            type: "result",
+            subtype: "success",
+            is_error: false,
+            result: "both steers done",
+            user_message_uuid: secondSteerUuid,
+            queued_turn_count: 0,
+            session_id: "claude-sess-1",
+            duration_ms: 10,
+            duration_api_ms: 10,
+            num_turns: 1,
+            total_cost_usd: 0.003,
+            usage: { input_tokens: 25, output_tokens: 12 },
+        } as unknown as SDKMessage);
+        await flushMicrotasks();
+
+        expect(collector.events.filter((e) => e.type === "turn.completed")).toHaveLength(1);
+        await handle.close();
+    });
+
+    test("retains unconsumed steer UUID even when primary result reports queued_turn_count: 0", async () => {
+        const { queryFn, getLast } = createFakeQueryFn();
+        const driver = new ClaudeSdkDriver({
+            queryFn,
+            resolveExecutable: () => ({
+                kind: "native",
+                executablePath: "/usr/local/bin/claude",
+            }),
+            interruptTimeoutMs: 50,
+            stopProcessTree: async () => ({ status: "stopped" }),
+            buildPath: () => "/usr/bin",
+            baseEnv: () => ({}),
+        });
+        const collector = createEventCollector();
+        const handle = await driver.start(makeStartCtx(), collector.callbacks);
+        const ctrl = getLast();
+
+        await handle.sendPrompt("Primary prompt");
+        await flushMicrotasks();
+        const primaryUuid = ctrl.prompts[0]?.uuid ?? "";
+
+        await handle.steerPrompt?.("Boundary steer");
+        await flushMicrotasks();
+        const steerUuid = ctrl.prompts[1]?.uuid ?? "";
+
+        // Primary finishes with queued_turn_count: 0 before Claude read the steer from stdin
+        ctrl.pushMessage({
+            type: "result",
+            subtype: "success",
+            is_error: false,
+            result: "primary done",
+            user_message_uuid: primaryUuid,
+            queued_turn_count: 0,
+            session_id: "claude-sess-1",
+            duration_ms: 10,
+            duration_api_ms: 10,
+            num_turns: 1,
+            total_cost_usd: 0.002,
+            usage: { input_tokens: 20, output_tokens: 10 },
+        } as unknown as SDKMessage);
+        await flushMicrotasks();
+
+        // Turn must stay open until Claude confirms the steer UUID
+        expect(collector.events.filter((e) => e.type === "turn.completed")).toHaveLength(0);
+
+        ctrl.pushMessage({
+            type: "result",
+            subtype: "success",
+            is_error: false,
+            result: "steer done",
+            user_message_uuid: steerUuid,
+            queued_turn_count: 0,
+            session_id: "claude-sess-1",
+            duration_ms: 10,
+            duration_api_ms: 10,
+            num_turns: 1,
+            total_cost_usd: 0.004,
+            usage: { input_tokens: 15, output_tokens: 8 },
+        } as unknown as SDKMessage);
+        await flushMicrotasks();
+
+        const completed = collector.events.filter((e) => e.type === "turn.completed");
+        expect(completed).toHaveLength(1);
+        if (completed[0]?.type === "turn.completed") {
+            expect(completed[0].usage?.inputTokens).toBe(35);
+            expect(completed[0].usage?.outputTokens).toBe(18);
+            expect(completed[0].usage?.totalCostUsd).toBeCloseTo(0.004, 6);
+        }
+
+        await handle.close();
+    });
+
+    test("completes the turn when a single-UUID Claude CLI consumes two steers and echoes only the last steer UUID", async () => {
+        const { queryFn, getLast } = createFakeQueryFn();
+        const driver = new ClaudeSdkDriver({
+            queryFn,
+            resolveExecutable: () => ({
+                kind: "native",
+                executablePath: "/usr/local/bin/claude",
+            }),
+            interruptTimeoutMs: 50,
+            stopProcessTree: async () => ({ status: "stopped" }),
+            buildPath: () => "/usr/bin",
+            baseEnv: () => ({}),
+        });
+        const collector = createEventCollector();
+        const handle = await driver.start(makeStartCtx(), collector.callbacks);
+        const ctrl = getLast();
+
+        await handle.sendPrompt("Primary prompt");
+        await flushMicrotasks();
+        await handle.steerPrompt?.("First steer");
+        await flushMicrotasks();
+        await handle.steerPrompt?.("Second steer");
+        await flushMicrotasks();
+        const secondSteerUuid = ctrl.prompts[2]?.uuid ?? "";
+        expect(secondSteerUuid.length).toBeGreaterThan(0);
+
+        // Older Claude CLI echoes only `user_message_uuid` (the last consumed steer)
+        ctrl.pushMessage({
+            type: "result",
+            subtype: "success",
+            is_error: false,
+            result: "both steers done",
+            user_message_uuid: secondSteerUuid,
+            queued_turn_count: 0,
+            session_id: "claude-sess-1",
+            duration_ms: 10,
+            duration_api_ms: 10,
+            num_turns: 1,
+            total_cost_usd: 0.003,
+            usage: { input_tokens: 25, output_tokens: 12 },
+        } as unknown as SDKMessage);
+        await flushMicrotasks();
+
+        expect(collector.events.filter((e) => e.type === "turn.completed")).toHaveLength(1);
+        await handle.close();
+    });
+
     test("finishes signaling all captured descendants even when stopTimeoutMs expires mid-signal", async () => {
         const { createProcessStopper } = await import("../../process-stopper");
         const signaledPids: number[] = [];

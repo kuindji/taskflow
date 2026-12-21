@@ -42,6 +42,7 @@ import { extractToolOutputImageBlocks } from "../media/tool-images";
 import type { StopProcess } from "../process-stopper";
 import { buildShellPath } from "../shell-path";
 import {
+    JsonRpcError,
     JsonRpcStdioClient,
     type JsonRpcExitInfo,
     type JsonRpcId,
@@ -57,7 +58,11 @@ import type {
     SdkPromptImage,
     SdkSessionDriver,
 } from "./types";
-import { promptImageAttachment } from "./types";
+import {
+    promptImageAttachment,
+    SdkDefinitivePreDeliveryError,
+    SdkSteerUnsupportedError,
+} from "./types";
 
 const DEFAULT_INIT_TIMEOUT_MS = 20_000;
 const DEFAULT_INTERRUPT_TIMEOUT_MS = 10_000;
@@ -1025,6 +1030,18 @@ export class CodexAppServerDriver implements SdkSessionDriver {
         const completedTurnIds = new Set<string>();
         const userMessageIdByTurn = new Map<string, string>();
         const userMessageCodexIdMap = new Map<string, string>();
+        const turnPrimaryUserRawId = new Map<string, string>();
+        const turnPrimaryPromptText = new Map<string, string>();
+        const pendingSteersByTurn = new Map<
+            string,
+            Array<{
+                steerId: string;
+                fallbackId: string;
+                text: string;
+                attachments: SdkImageAttachment[];
+                matchedRawId?: string;
+            }>
+        >();
         // Attachments of the canonical user item, carried onto every later upsert of it.
         const userAttachmentsById = new Map<string, SdkImageAttachment[]>();
         // Store path -> attachment for the prompt whose `turn/start` is in flight, so a
@@ -1255,6 +1272,20 @@ export class CodexAppServerDriver implements SdkSessionDriver {
         const evictUserMessageDedup = (targetTurnId: string): void => {
             const evictedCanonicalUserId = userMessageIdByTurn.get(targetTurnId);
             userMessageIdByTurn.delete(targetTurnId);
+            turnPrimaryUserRawId.delete(targetTurnId);
+            turnPrimaryPromptText.delete(targetTurnId);
+            const evictedSteers = pendingSteersByTurn.get(targetTurnId);
+            pendingSteersByTurn.delete(targetTurnId);
+            if (evictedSteers) {
+                for (const steer of evictedSteers) {
+                    userAttachmentsById.delete(steer.fallbackId);
+                    activeItemsById.delete(steer.fallbackId);
+                    itemCreatedAt.delete(steer.fallbackId);
+                    if (steer.matchedRawId) {
+                        userMessageCodexIdMap.delete(steer.matchedRawId);
+                    }
+                }
+            }
             if (evictedCanonicalUserId) {
                 userAttachmentsById.delete(evictedCanonicalUserId);
                 // Kept past its turn's eviction while a `turn/start` reply was pending.
@@ -1278,6 +1309,9 @@ export class CodexAppServerDriver implements SdkSessionDriver {
                 planAccumulatedMarkdown.clear();
                 userMessageIdByTurn.clear();
                 userMessageCodexIdMap.clear();
+                turnPrimaryUserRawId.clear();
+                turnPrimaryPromptText.clear();
+                pendingSteersByTurn.clear();
                 userAttachmentsById.clear();
                 return;
             }
@@ -1546,12 +1580,76 @@ export class CodexAppServerDriver implements SdkSessionDriver {
                 case "userMessage": {
                     const text = extractUserMessageText(rawItem.content);
                     const existingTurnUserId = userMessageIdByTurn.get(turnId);
-                    const canonicalId =
-                        userMessageCodexIdMap.get(rawId) ?? existingTurnUserId ?? rawId;
-                    userMessageIdByTurn.set(turnId, canonicalId);
+                    const turnSteers = pendingSteersByTurn.get(turnId);
+                    const echoedClientId =
+                        asString(rawItem.clientId) ?? asString(rawItem.clientUserMessageId);
+
+                    let canonicalId = userMessageCodexIdMap.get(rawId);
+                    let matchedSteerAttachments: SdkImageAttachment[] | undefined;
+
+                    if (!canonicalId && echoedClientId && turnSteers) {
+                        const steer = turnSteers.find((s) => s.steerId === echoedClientId);
+                        if (steer) {
+                            canonicalId = steer.fallbackId;
+                            steer.matchedRawId = rawId;
+                            if (steer.attachments.length > 0) {
+                                matchedSteerAttachments = steer.attachments;
+                            }
+                        }
+                    }
+
+                    if (!canonicalId && !turnPrimaryUserRawId.has(turnId)) {
+                        const hasSyntheticPrimary = existingTurnUserId === `user-${turnId}`;
+                        const unmatchedSteer = turnSteers?.find(
+                            (s) => s.matchedRawId === undefined,
+                        );
+                        const primaryText = turnPrimaryPromptText.get(turnId);
+                        if (hasSyntheticPrimary && unmatchedSteer !== undefined) {
+                            const trimmed = text.trim();
+                            const matchesPrimary =
+                                primaryText !== undefined && trimmed === primaryText;
+                            const matchesSteer = trimmed === unmatchedSteer.text.trim();
+                            if (matchesSteer && !matchesPrimary) {
+                                canonicalId = unmatchedSteer.fallbackId;
+                                unmatchedSteer.matchedRawId = rawId;
+                                if (unmatchedSteer.attachments.length > 0) {
+                                    matchedSteerAttachments = unmatchedSteer.attachments;
+                                }
+                            } else if (matchesPrimary && !matchesSteer) {
+                                canonicalId = existingTurnUserId ?? rawId;
+                                userMessageIdByTurn.set(turnId, canonicalId);
+                                turnPrimaryUserRawId.set(turnId, rawId);
+                            } else {
+                                // Ambiguous echo (e.g. primary and steer share identical or empty
+                                // text): keep separate row so steer never steals primary or its images.
+                                canonicalId = rawId;
+                            }
+                        } else {
+                            canonicalId = existingTurnUserId ?? rawId;
+                            userMessageIdByTurn.set(turnId, canonicalId);
+                            turnPrimaryUserRawId.set(turnId, rawId);
+                        }
+                    }
+
+                    if (!canonicalId) {
+                        const unmatchedSteer = turnSteers?.find(
+                            (s) => s.matchedRawId === undefined,
+                        );
+                        if (unmatchedSteer) {
+                            canonicalId = unmatchedSteer.fallbackId;
+                            unmatchedSteer.matchedRawId = rawId;
+                            if (unmatchedSteer.attachments.length > 0) {
+                                matchedSteerAttachments = unmatchedSteer.attachments;
+                            }
+                        } else {
+                            canonicalId = rawId;
+                        }
+                    }
+
                     userMessageCodexIdMap.set(rawId, canonicalId);
                     const attachments =
                         userAttachmentsById.get(canonicalId) ??
+                        matchedSteerAttachments ??
                         matchDispatchAttachments(rawItem.content);
                     if (attachments) userAttachmentsById.set(canonicalId, attachments);
                     const item: SdkTurnItem = {
@@ -1923,6 +2021,11 @@ export class CodexAppServerDriver implements SdkSessionDriver {
                 if (sentEffort) {
                     effortSentOnPriorTurn = true;
                 }
+            } catch (err) {
+                if (err instanceof JsonRpcError) {
+                    throw new SdkDefinitivePreDeliveryError(err.message, { cause: err });
+                }
+                throw err;
             } finally {
                 dispatchAttachmentsByPath.clear();
                 if (sentModel) inFlightModelOverrides = Math.max(0, inFlightModelOverrides - 1);
@@ -1942,6 +2045,7 @@ export class CodexAppServerDriver implements SdkSessionDriver {
                         const fallbackUserId = `user-${returnedTurnId}`;
                         if (!completedTurnIds.has(returnedTurnId)) {
                             userMessageIdByTurn.set(returnedTurnId, fallbackUserId);
+                            turnPrimaryPromptText.set(returnedTurnId, text.trim());
                             if (attachments.length > 0) {
                                 userAttachmentsById.set(fallbackUserId, attachments);
                             }
@@ -2940,9 +3044,11 @@ export class CodexAppServerDriver implements SdkSessionDriver {
 
             imageInput: true,
 
+            activeSteering: true,
+
             sendPrompt: async (text: string, images: SdkPromptImage[] = []): Promise<void> => {
                 if (closed || closing || forceStopping) {
-                    throw new Error("Codex SDK session is closed");
+                    throw new SdkDefinitivePreDeliveryError("Codex SDK session is closed");
                 }
                 const prompt: CodexPendingPrompt = { text, images };
                 if (activeTurnId !== null || dispatchingTurn || pendingPrompts.length > 0) {
@@ -2969,6 +3075,83 @@ export class CodexAppServerDriver implements SdkSessionDriver {
                     ) {
                         void drainPendingPrompts();
                     }
+                }
+            },
+
+            steerPrompt: async (text: string, images: SdkPromptImage[] = []): Promise<void> => {
+                if (closed || closing || forceStopping || !threadId) {
+                    throw new SdkDefinitivePreDeliveryError("Codex SDK session is closed");
+                }
+                const targetTurnId = activeTurnId;
+                if (targetTurnId === null || dispatchingTurn) {
+                    throw new SdkDefinitivePreDeliveryError("No active turn to steer");
+                }
+                const steerId = randomUUID();
+                const fallbackId = `steer-${steerId}`;
+                const attachments = images.map(promptImageAttachment);
+                const steerEntry: {
+                    steerId: string;
+                    fallbackId: string;
+                    text: string;
+                    attachments: SdkImageAttachment[];
+                    matchedRawId?: string;
+                } = {
+                    steerId,
+                    fallbackId,
+                    text,
+                    attachments,
+                };
+                let turnSteers = pendingSteersByTurn.get(targetTurnId);
+                if (!turnSteers) {
+                    turnSteers = [];
+                    pendingSteersByTurn.set(targetTurnId, turnSteers);
+                }
+                turnSteers.push(steerEntry);
+
+                try {
+                    await rpc.request("turn/steer", {
+                        threadId,
+                        expectedTurnId: targetTurnId,
+                        clientUserMessageId: steerId,
+                        input: buildTurnInput(text, images),
+                    });
+                } catch (err) {
+                    const idx = turnSteers.indexOf(steerEntry);
+                    if (idx >= 0) turnSteers.splice(idx, 1);
+                    if (err instanceof JsonRpcError) {
+                        if (
+                            err.code === -32601 ||
+                            (err.code === -32600 &&
+                                /turn\/steer|unknown method|unsupported|not found/i.test(
+                                    err.message,
+                                ))
+                        ) {
+                            throw new SdkSteerUnsupportedError(
+                                "This Codex version does not support mid-turn steering",
+                                { cause: err },
+                            );
+                        }
+                        throw new SdkDefinitivePreDeliveryError(err.message, { cause: err });
+                    }
+                    throw err;
+                }
+
+                if (steerEntry.matchedRawId === undefined) {
+                    const createdAt = new Date().toISOString();
+                    itemCreatedAt.set(fallbackId, createdAt);
+                    if (attachments.length > 0) {
+                        userAttachmentsById.set(fallbackId, attachments);
+                    }
+                    const item: SdkTurnItem = {
+                        id: fallbackId,
+                        turnId: targetTurnId,
+                        createdAt,
+                        kind: "user_message",
+                        text,
+                        ...(attachments.length > 0 ? { attachments } : {}),
+                    };
+                    activeItemsById.set(fallbackId, item);
+                    emitEvent({ type: "item.upsert", item });
                 }
             },
 

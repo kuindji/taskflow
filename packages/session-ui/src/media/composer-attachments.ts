@@ -12,6 +12,7 @@ import {
     createAttachmentDrafts,
     uploadErrorMessage,
     type AttachmentDraft,
+    type AttachmentReservedBudget,
     type UploadFn,
 } from "./attachment-drafts";
 import { prepareAttachmentImage } from "./image-downscale";
@@ -59,10 +60,14 @@ export function useComposerAttachments(
     target: ComposerAttachmentTarget | null,
     upload: UploadFn,
     beforeRevoke?: (urls: ReadonlySet<string>) => void,
+    reservedBudget?: AttachmentReservedBudget,
+    scopeKey?: string,
 ) {
     const transport = target?.transport;
     const sessionId = target?.sessionId;
     const origin = target?.origin;
+    const reservedCount = reservedBudget?.count ?? 0;
+    const reservedBytes = reservedBudget?.bytes ?? 0;
     const [held, setHeld] = useState<HeldDrafts | null>(null);
     const [errors, setErrors] = useState<string[]>([]);
     /** One entry per file still being prepared, for the drafts it will join. */
@@ -71,12 +76,25 @@ export function useComposerAttachments(
     useEffect(() => {
         beforeRevokeRef.current = beforeRevoke;
     }, [beforeRevoke]);
+    const reservedBudgetRef = useRef<AttachmentReservedBudget>({
+        count: reservedCount,
+        bytes: reservedBytes,
+    });
+    useEffect(() => {
+        reservedBudgetRef.current = { count: reservedCount, bytes: reservedBytes };
+    }, [reservedCount, reservedBytes]);
 
     useEffect(() => {
         if (transport === undefined || sessionId === undefined || origin === undefined) {
             return undefined;
         }
-        const drafts = createAttachmentDrafts({ transport, origin, sessionId, upload });
+        const drafts = createAttachmentDrafts({
+            transport,
+            origin,
+            sessionId,
+            upload,
+            reservedBudget: reservedBudgetRef.current,
+        });
         const entry: HeldDrafts = {
             drafts,
             target: { transport, sessionId, origin },
@@ -105,7 +123,7 @@ export function useComposerAttachments(
             revoke(new Set(entry.urls));
             setHeld((current) => (current === entry ? null : current));
         };
-    }, [transport, sessionId, origin, upload]);
+    }, [transport, sessionId, origin, upload, scopeKey]);
 
     // Until the effect swaps them, drafts for another target are not shown.
     const current =
@@ -116,6 +134,10 @@ export function useComposerAttachments(
         held.upload === upload
             ? held
             : null;
+
+    useEffect(() => {
+        current?.drafts.setReservedBudget({ count: reservedCount, bytes: reservedBytes });
+    }, [current, reservedCount, reservedBytes]);
 
     const drafts = useSyncExternalStore(current ? current.drafts.subscribe : noSubscription, () =>
         current ? current.drafts.list() : EMPTY_DRAFTS,
@@ -182,6 +204,11 @@ export function useComposerAttachments(
         (): string[] | null => (current ? current.drafts.readyIds() : []),
         [current],
     );
+    const snapshotPreviews = useCallback(
+        (attachmentIds: readonly string[]) =>
+            current ? current.drafts.snapshotPreviews(attachmentIds) : [],
+        [current],
+    );
 
     return {
         enabled: current !== null,
@@ -194,6 +221,7 @@ export function useComposerAttachments(
         clearSent,
         submit,
         readyIds,
+        snapshotPreviews,
     };
 }
 

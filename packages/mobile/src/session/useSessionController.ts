@@ -81,6 +81,34 @@ export function useSessionController(
         [sessionKey, transport, sessionId],
     );
 
+    const promoteQueuedPrompt = useCallback(
+        async (promptId: string) => {
+            setActionError(null);
+            try {
+                await useSdkSessionStore
+                    .getState()
+                    .promoteQueuedPrompt(transport, sessionId, promptId);
+            } catch (error) {
+                setActionError(errorMessage(error));
+            }
+        },
+        [transport, sessionId],
+    );
+
+    const removeQueuedPrompt = useCallback(
+        async (promptId: string) => {
+            setActionError(null);
+            try {
+                await useSdkSessionStore
+                    .getState()
+                    .removeQueuedPrompt(transport, sessionId, promptId);
+            } catch (error) {
+                setActionError(errorMessage(error));
+            }
+        },
+        [transport, sessionId],
+    );
+
     const actions = useMemo<SessionActions>(
         () => ({
             sessionKey,
@@ -92,9 +120,11 @@ export function useSessionController(
                     ...(feedback !== undefined ? { feedback } : {}),
                 }),
             respondInput: (requestId, answers) => respond(requestId, { answers }),
+            promoteQueuedPrompt,
+            removeQueuedPrompt,
             scrollToRequest: (requestId, offsetY) => scrollRequestRef.current?.(requestId, offsetY),
         }),
-        [sessionKey, readOnly, loadDetail, respond],
+        [sessionKey, readOnly, loadDetail, respond, promoteQueuedPrompt, removeQueuedPrompt],
     );
 
     return {

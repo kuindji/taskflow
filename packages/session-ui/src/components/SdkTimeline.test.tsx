@@ -62,6 +62,10 @@ function seed(
                 fileSearchFullOutputByItemId: {},
                 fileSearchStreamOutputByItemId: {},
                 pendingRequests: opts?.pendingRequests ?? [],
+                queuedPrompts: [],
+                queueHeld: false,
+                queueRevision: 0,
+                optimisticQueuedPrompts: [],
             },
         },
     });

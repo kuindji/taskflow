@@ -52,6 +52,8 @@ export interface SdkSessionMeta {
     error?: string;
     /** The agent takes images with a prompt. */
     imageInput?: boolean;
+    /** The live driver supports mid-turn steering. */
+    activeSteering?: boolean;
 }
 
 export interface SdkConfigOption {

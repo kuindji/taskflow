@@ -1075,7 +1075,11 @@ export class TaskStore {
                 size += Buffer.byteLength(chunk);
             }
             if (size > SDK_SESSION_LOG_MAX_BYTES) {
-                size = await this.compactLogToLimit(logPath, SDK_SESSION_LOG_KEEP_BYTES);
+                try {
+                    size = await this.compactLogToLimit(logPath, SDK_SESSION_LOG_KEEP_BYTES);
+                } catch (err) {
+                    console.error(`[task-store] Failed to compact SDK log ${logPath}:`, err);
+                }
             }
             this.sessionLogSizes.set(logPath, size);
         });
@@ -1527,6 +1531,23 @@ export class TaskStore {
         let discardedPendingTurnUsage: Record<string, unknown> | undefined;
         let discardedSettledUsageMeta: { seq: number; timestamp: string } | undefined;
         let discardedLiveUsageMeta: { seq: number; timestamp: string } | undefined;
+        let discardedQueueCheckpointLine: Buffer | undefined;
+        const isQueueCheckpointLine = (rawLine: Buffer): boolean => {
+            if (!rawLine.includes('"queue.checkpoint"')) return false;
+            try {
+                const parsed = JSON.parse(rawLine.toString("utf-8")) as { kind?: unknown };
+                return parsed.kind === "queue.checkpoint";
+            } catch {
+                return false;
+            }
+        };
+        let lastRetainedQueueCheckpointIndex = -1;
+        for (let i = retainedLines.length - 1; i >= 0; i -= 1) {
+            if (isQueueCheckpointLine(retainedLines[i])) {
+                lastRetainedQueueCheckpointIndex = i;
+                break;
+            }
+        }
 
         const addUsageRecords = (
             base: Record<string, unknown> | undefined,
@@ -1552,6 +1573,17 @@ export class TaskStore {
         };
 
         const absorbDiscardedSessionState = (rawLine: Buffer): void => {
+            if (rawLine.includes('"queue.checkpoint"')) {
+                try {
+                    const parsed = JSON.parse(rawLine.toString("utf-8")) as { kind?: unknown };
+                    if (parsed.kind === "queue.checkpoint" && rawLine.byteLength <= keepBytes) {
+                        discardedQueueCheckpointLine = rawLine;
+                    }
+                } catch {
+                    // Ignore malformed discarded lines
+                }
+                return;
+            }
             const hasConfig = rawLine.includes('"session.config"');
             const hasUsage =
                 rawLine.includes('"session.usage"') ||
@@ -1750,9 +1782,14 @@ export class TaskStore {
             }
         }
 
+        let tailStart = 0;
+
         const buildPinnedStateLines = (): { lines: Buffer[]; pinnedTurnIds: Set<string> } => {
             const pinned: Buffer[] = [];
             const pinnedTurnIds = new Set<string>();
+            if (lastRetainedQueueCheckpointIndex < tailStart && discardedQueueCheckpointLine) {
+                pinned.push(discardedQueueCheckpointLine);
+            }
             if (
                 ((discardedConfig && discardedConfig.size > 0) ||
                     discardedContextDelivered !== undefined ||
@@ -1963,7 +2000,6 @@ export class TaskStore {
         };
 
         // Trim oldest retained lines if prepending checkpoints pushed total over keepBytes.
-        let tailStart = 0;
         while (
             pinnedStateBytes +
                 historicalTurnBytes +

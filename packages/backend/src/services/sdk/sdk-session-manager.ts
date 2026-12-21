@@ -1,17 +1,29 @@
 import { randomBytes, randomUUID, timingSafeEqual } from "crypto";
 import {
+    MEDIA_LIMITS,
     MSG,
+    SDK_MAX_QUEUE_BYTES,
+    SDK_MAX_QUEUED_PROMPTS,
     SDK_TRANSCRIPT_GENERATION,
+    isSdkSlashCommandPrompt,
     pendingKindOf,
     summarizePendingKind,
     type SdkAgentType,
     type SdkFileSearchMatch,
+    type SdkImageAttachment,
     type SdkItemDeltaField,
     type SdkPendingAttentionKind,
     type SdkPendingRequest,
+    type SdkPromptFollowUpMode,
+    type SdkQueuedPrompt,
     type SdkSessionConfig,
     type SdkSessionHistoryPageResponse,
     type SdkSessionItemDetailResponse,
+    type SdkSessionPromptResponse,
+    type SdkSessionQueueChangedEvent,
+    type SdkSessionQueueEditPayload,
+    type SdkSessionQueueEditResponse,
+    type SdkSessionQueueState,
     type SdkSessionRespondRequestPayload,
     type SdkSessionRuntimeStatus,
     type SdkSessionSetConfigPayload,
@@ -32,17 +44,21 @@ import type { SendToClientOptions } from "../../ws/server";
 import type { TaskStore } from "../task-store";
 import type { TrayStateTracker } from "../tray-state-tracker";
 import type { KeyedQueue } from "../keyed-queue";
+import type { AttachmentClaimBudget } from "../media/attachments";
 import type { MintPrincipal } from "../media/media-access";
 import { ownerIdOf } from "../session-owner";
 import { createProcessStopper, type StopCallOptions, type StopProcess } from "../process-stopper";
 import { MAX_DELTA_CHUNK_BYTES, splitUtf8Chunks, TextDeltaCoalescer } from "./delta-coalescer";
 import { parseStructuredSearchOutputText } from "./acp-protocol";
-import type {
-    SdkDriverHandle,
-    SdkPromptImage,
-    SdkSessionDriver,
-    SdkTranscriptLoader,
-    SdkTranscriptSource,
+import {
+    promptImageAttachment,
+    SdkDefinitivePreDeliveryError,
+    SdkSteerUnsupportedError,
+    type SdkDriverHandle,
+    type SdkPromptImage,
+    type SdkSessionDriver,
+    type SdkTranscriptLoader,
+    type SdkTranscriptSource,
 } from "./types";
 
 export const SDK_MAX_FIELD_BYTES = 64 * 1024;
@@ -96,9 +112,19 @@ interface SdkSessionState {
     fileSearchAwaitingAppendNewline: Set<string>;
     unpersistedDeltas: Map<string, PendingPersistDelta>;
     pendingRequests: Map<string, SdkPendingRequest>;
+    queuedPrompts: SdkQueuedPrompt[];
+    queueHeld: boolean;
+    queueRevision: number;
     usage?: SdkUsageTotals;
     config?: SdkSessionConfig;
     error?: string;
+}
+
+interface InFlightQueueOp {
+    promptId: string;
+    revision: number;
+    kind: "drain" | "promote";
+    stopGeneration: number;
 }
 
 interface LiveSdkSession extends SdkSessionState {
@@ -115,6 +141,28 @@ interface LiveSdkSession extends SdkSessionState {
     stopPromise: Promise<void> | null;
     closed: boolean;
     ingestionClosed: boolean;
+    /** Whether mid-turn steering is currently supported for this live session. */
+    activeSteering: boolean;
+    /** True while a foreground `handle.sendPrompt` call is in flight. */
+    dispatchingPrompt: boolean;
+    /** Number of direct `handle.steerPrompt` calls in flight (defers queue drain until settled). */
+    steeringPromptCount: number;
+    /** Number of concurrent `interrupt()` calls in flight. */
+    stoppingCount: number;
+    /** Monotonic counter incremented every time `interrupt()` begins. */
+    stopGeneration: number;
+    /** Reserved queued entry currently being resolved, persisted, or dispatched. */
+    inFlightQueueOp: InFlightQueueOp | null;
+    /** Prompt id currently handed off to the driver (stamped `uncertain` on disk checkpoints until settled). */
+    dispatchingQueuePromptId: string | null;
+    /** Prevents scheduling redundant drain microtasks. */
+    drainScheduled: boolean;
+    /** Serializes all queue checkpoint writes and state commits for this session. */
+    queueMutationChain: Promise<void>;
+    /** Number of queued/in-flight `commitQueueChange` operations (blocks auto-drain until settled). */
+    pendingQueueMutations: number;
+    /** Cached claimed images by queued prompt id; falls back to disk resolution after resume. */
+    promptImagesById: Map<string, SdkPromptImage[]>;
     /**
      * A finished turn or an error nobody has viewed yet, under an id unique across
      * generations; a client's `SDK_SESSION_VISIT` for this id marks it seen.
@@ -147,7 +195,33 @@ export interface SdkSessionManagerDeps {
     managedStopTimeoutMs?: number;
     drivers?: Iterable<SdkSessionDriver>;
     /** Claims pending image uploads for a prompt (the attachment store's `claim`). */
-    claimAttachments?: (sessionId: string, ids: string[]) => Promise<SdkPromptImage[]>;
+    claimAttachments?: (
+        sessionId: string,
+        ids: string[],
+        budget?: AttachmentClaimBudget,
+    ) => Promise<SdkPromptImage[]>;
+    /** Resolves already-claimed attachment ids from disk manifests in `att/`. */
+    resolveClaimedAttachments?: (
+        sessionId: string,
+        attachmentIds: readonly string[],
+    ) => Promise<SdkPromptImage[]>;
+    /** Reclaims already-claimed `att/` files and quota for discarded queued attachments. */
+    discardClaimedAttachments?: (
+        sessionId: string,
+        attachmentIds: readonly string[],
+    ) => Promise<void>;
+    /** Restores claimed `att/` files back to `pending/` when queue admission fails after claim. */
+    restorePendingAttachments?: (
+        sessionId: string,
+        attachmentIds: readonly string[],
+    ) => Promise<void>;
+}
+
+class MobileAuthorizationError extends Error {
+    constructor(message: string) {
+        super(message);
+        this.name = "MobileAuthorizationError";
+    }
 }
 
 interface PersistedSdkRecord {
@@ -155,6 +229,73 @@ interface PersistedSdkRecord {
     timestamp: string;
     event: SdkStreamEvent;
     replaceFileSearchOutput?: boolean;
+}
+
+interface PersistedSdkQueueRecord {
+    v: 1;
+    timestamp: string;
+    kind: "queue.checkpoint";
+    queuedPrompts: SdkQueuedPrompt[];
+    queueHeld: boolean;
+}
+
+function cloneQueuedPrompt(entry: SdkQueuedPrompt): SdkQueuedPrompt {
+    return {
+        ...entry,
+        ...(entry.attachments ? { attachments: entry.attachments.map((att) => ({ ...att })) } : {}),
+    };
+}
+
+function parsePersistedQueuedPrompt(raw: unknown): SdkQueuedPrompt | null {
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+    const rec = raw as Record<string, unknown>;
+    if (
+        typeof rec.id !== "string" ||
+        rec.id.length === 0 ||
+        typeof rec.text !== "string" ||
+        typeof rec.createdAt !== "string"
+    ) {
+        return null;
+    }
+    const revision =
+        typeof rec.revision === "number" && Number.isInteger(rec.revision) && rec.revision >= 1
+            ? rec.revision
+            : 1;
+    let attachments: SdkImageAttachment[] | undefined;
+    if (Array.isArray(rec.attachments) && rec.attachments.length > 0) {
+        const parsed: SdkImageAttachment[] = [];
+        for (const candidate of rec.attachments) {
+            if (!candidate || typeof candidate !== "object" || Array.isArray(candidate)) continue;
+            const a = candidate as Record<string, unknown>;
+            if (
+                typeof a.id === "string" &&
+                typeof a.name === "string" &&
+                typeof a.mimeType === "string" &&
+                typeof a.sizeBytes === "number"
+            ) {
+                parsed.push({
+                    id: a.id,
+                    name: a.name,
+                    mimeType: a.mimeType,
+                    sizeBytes: a.sizeBytes,
+                    ...(typeof a.width === "number" ? { width: a.width } : {}),
+                    ...(typeof a.height === "number" ? { height: a.height } : {}),
+                });
+            }
+        }
+        if (parsed.length > 0) attachments = parsed;
+    }
+    return {
+        id: rec.id,
+        revision,
+        text: rec.text,
+        createdAt: rec.createdAt,
+        ...(attachments ? { attachments } : {}),
+        ...(typeof rec.clientMessageId === "string"
+            ? { clientMessageId: rec.clientMessageId }
+            : {}),
+        ...(rec.deliveryState === "uncertain" ? { deliveryState: "uncertain" } : {}),
+    };
 }
 
 function createSessionState(sessionId: string, agentType: SdkAgentType): SdkSessionState {
@@ -170,6 +311,9 @@ function createSessionState(sessionId: string, agentType: SdkAgentType): SdkSess
         fileSearchAwaitingAppendNewline: new Set(),
         unpersistedDeltas: new Map(),
         pendingRequests: new Map(),
+        queuedPrompts: [],
+        queueHeld: false,
+        queueRevision: 0,
     };
 }
 
@@ -1135,6 +1279,17 @@ export class SdkSessionManager {
             stopPromise: null,
             closed: false,
             ingestionClosed: false,
+            activeSteering: params.handle.activeSteering === true,
+            dispatchingPrompt: false,
+            steeringPromptCount: 0,
+            stoppingCount: 0,
+            stopGeneration: 0,
+            inFlightQueueOp: null,
+            dispatchingQueuePromptId: null,
+            drainScheduled: false,
+            queueMutationChain: Promise.resolve(),
+            pendingQueueMutations: 0,
+            promptImagesById: new Map(),
             unseenOutcomeId: null,
             lastPublished: undefined,
         };
@@ -1187,9 +1342,22 @@ export class SdkSessionManager {
         const appendedFileSearchIds = new Set<string>();
         for (const line of lines) {
             try {
-                const parsed = JSON.parse(line) as Partial<PersistedSdkRecord> & {
-                    event?: SdkStreamEvent;
-                };
+                const parsed = JSON.parse(line) as Partial<PersistedSdkRecord> &
+                    Partial<PersistedSdkQueueRecord> & {
+                        event?: SdkStreamEvent;
+                    };
+                if (parsed.kind === "queue.checkpoint") {
+                    const nextPrompts: SdkQueuedPrompt[] = [];
+                    if (Array.isArray(parsed.queuedPrompts)) {
+                        for (const rawPrompt of parsed.queuedPrompts) {
+                            const prompt = parsePersistedQueuedPrompt(rawPrompt);
+                            if (prompt) nextPrompts.push(prompt);
+                        }
+                    }
+                    session.queuedPrompts = nextPrompts;
+                    session.queueHeld = parsed.queueHeld === true;
+                    continue;
+                }
                 if (!parsed.event || typeof parsed.event.type !== "string") continue;
                 const replaceFileSearchOutput = parsed.replaceFileSearchOutput === true;
                 if (
@@ -1282,6 +1450,10 @@ export class SdkSessionManager {
         session.activeTurnId = null;
         session.pendingRequests.clear();
         session.status = "idle";
+        // Resumed sessions never auto-fire queued prompts from a prior process.
+        if (session.queuedPrompts.length > 0) {
+            session.queueHeld = true;
+        }
         return interruptedTurnIds;
     }
 
@@ -1387,6 +1559,39 @@ export class SdkSessionManager {
         this.enqueuePersistRecord(session, effectiveEvent, timestamp);
         this.emitLiveEvent(session, effectiveEvent, timestamp);
         this.updateStatusAndPendingBroadcasts(session, effectiveEvent);
+
+        if (effectiveEvent.type === "turn.completed") {
+            if (effectiveEvent.status === "completed") {
+                this.scheduleQueueDrain(session);
+            } else if (
+                (session.queuedPrompts.length > 0 || session.pendingQueueMutations > 0) &&
+                !session.queueHeld
+            ) {
+                void this.commitQueueChange(
+                    session,
+                    (cur) => ({
+                        queuedPrompts: cur.queuedPrompts,
+                        queueHeld: cur.queuedPrompts.length > 0 ? true : cur.queueHeld,
+                    }),
+                    {
+                        bypassAdmissionCap: true,
+                        commitInMemoryOnPersistFailure: true,
+                        skipIfUnchanged: true,
+                    },
+                ).catch((err: unknown) => {
+                    console.error(
+                        `[sdk] Failed to persist queue hold after ${effectiveEvent.status} turn for ${session.sessionId}:`,
+                        err,
+                    );
+                });
+            }
+        } else if (
+            effectiveEvent.type === "request.resolved" &&
+            session.pendingRequests.size === 0 &&
+            session.activeTurnId === null
+        ) {
+            this.scheduleQueueDrain(session);
+        }
     }
 
     /**
@@ -2054,10 +2259,10 @@ export class SdkSessionManager {
     private assertMobileMutationSync(sessionId: string, callerCtx?: ClientContext): void {
         if (callerCtx?.principal !== "mobile") return;
         if (!callerCtx.mobileSessionId || !this.isMobilePairingActive(callerCtx.mobileSessionId)) {
-            throw new Error("Mobile session has been revoked");
+            throw new MobileAuthorizationError("Mobile session has been revoked");
         }
         if (!this.isMobileOwnerEligibleSync(sessionId)) {
-            throw new Error("Session is not accessible from mobile");
+            throw new MobileAuthorizationError("Session is not accessible from mobile");
         }
     }
 
@@ -2130,6 +2335,7 @@ export class SdkSessionManager {
                         generation: session.generation,
                         events: [],
                         lastSequence: session.lastSequence,
+                        queueState: this.buildQueueState(session),
                     };
                 }
                 if (
@@ -2146,13 +2352,19 @@ export class SdkSessionManager {
                         generation: session.generation,
                         events,
                         lastSequence: session.lastSequence,
+                        queueState: this.buildQueueState(session),
                     };
                 }
             }
 
             return {
                 kind: "snapshot",
-                snapshot: this.buildSnapshot(session, session, session.handle.imageInput === true),
+                snapshot: this.buildSnapshot(
+                    session,
+                    session,
+                    session.handle.imageInput === true,
+                    session.activeSteering,
+                ),
             };
         } catch (error) {
             session.subscribers.delete(clientId);
@@ -2170,10 +2382,679 @@ export class SdkSessionManager {
         }
     }
 
+    private buildQueueState(session: LiveSdkSession): SdkSessionQueueState {
+        return {
+            revision: session.queueRevision,
+            queuedPrompts: session.queuedPrompts.map(cloneQueuedPrompt),
+            queueHeld: session.queueHeld,
+            ...(session.activeSteering ? { activeSteering: true } : {}),
+        };
+    }
+
+    private broadcastQueueState(session: LiveSdkSession): void {
+        const payload: SdkSessionQueueChangedEvent = {
+            sessionId: session.sessionId,
+            generation: session.generation,
+            ...this.buildQueueState(session),
+        };
+        const wsEvent: WsEvent = {
+            type: MSG.SDK_SESSION_QUEUE_CHANGED,
+            payload,
+        };
+        for (const [clientId, subscriber] of [...session.subscribers.entries()]) {
+            if (subscriber.principal === "mobile") {
+                const pairingOk =
+                    subscriber.mobileSessionId !== undefined &&
+                    this.isMobilePairingActive(subscriber.mobileSessionId);
+                if (!pairingOk || !this.isMobileOwnerEligibleSync(session.sessionId)) {
+                    session.subscribers.delete(clientId);
+                    continue;
+                }
+            }
+            this.deps.sendToClient(clientId, wsEvent, { sdkSessionId: session.sessionId });
+        }
+    }
+
+    private commitQueueChange(
+        session: LiveSdkSession,
+        computeNext: (current: {
+            queuedPrompts: SdkQueuedPrompt[];
+            queueHeld: boolean;
+            activeSteering: boolean;
+        }) => {
+            queuedPrompts: SdkQueuedPrompt[];
+            queueHeld: boolean;
+            activeSteering?: boolean;
+        },
+        opts?: {
+            bypassAdmissionCap?: boolean;
+            allowNonGrowingOverCap?: boolean;
+            commitInMemoryOnPersistFailure?: boolean;
+            skipIfUnchanged?: boolean;
+            updatePromptImages?: { promptId: string; images: SdkPromptImage[] };
+            callerCtx?: ClientContext;
+            setDispatchingQueuePromptId?: string | null;
+            silentLive?: boolean;
+        },
+    ): Promise<void> {
+        const buildDiskRecord = (
+            prompts: readonly SdkQueuedPrompt[],
+            held: boolean,
+            inFlightId: string | null,
+        ): PersistedSdkQueueRecord => {
+            const hasInFlight = inFlightId !== null && prompts.some((p) => p.id === inFlightId);
+            const diskPrompts = hasInFlight
+                ? prompts.map((p) =>
+                      p.id === inFlightId
+                          ? { ...cloneQueuedPrompt(p), deliveryState: "uncertain" as const }
+                          : cloneQueuedPrompt(p),
+                  )
+                : prompts.map(cloneQueuedPrompt);
+            return {
+                v: 1,
+                timestamp: new Date().toISOString(),
+                kind: "queue.checkpoint",
+                queuedPrompts: diskPrompts,
+                queueHeld: hasInFlight ? true : held,
+            };
+        };
+        session.pendingQueueMutations += 1;
+        const run = async (): Promise<void> => {
+            if (
+                session.closed ||
+                session.ingestionClosed ||
+                this.liveSessions.get(session.sessionId) !== session
+            ) {
+                throw new Error(`SDK session is not running: ${session.sessionId}`);
+            }
+            const next = computeNext({
+                queuedPrompts: session.queuedPrompts.map(cloneQueuedPrompt),
+                queueHeld: session.queueHeld,
+                activeSteering: session.activeSteering,
+            });
+            const nextPrompts = next.queuedPrompts.map(cloneQueuedPrompt);
+            const nextHeld = nextPrompts.length === 0 ? false : next.queueHeld;
+            const nextActiveSteering = next.activeSteering ?? session.activeSteering;
+
+            if (
+                opts?.skipIfUnchanged &&
+                nextPrompts.length === 0 &&
+                session.queuedPrompts.length === 0 &&
+                nextHeld === session.queueHeld &&
+                nextActiveSteering === session.activeSteering
+            ) {
+                return;
+            }
+
+            if (!opts?.bypassAdmissionCap) {
+                const currentCount = session.queuedPrompts.length;
+                const currentBytes = jsonByteLength({
+                    queuedPrompts: session.queuedPrompts,
+                    queueHeld: session.queueHeld,
+                });
+                const nextBytes = jsonByteLength({
+                    queuedPrompts: nextPrompts,
+                    queueHeld: nextHeld,
+                });
+                const allowNonGrowing =
+                    opts?.allowNonGrowingOverCap === true &&
+                    nextPrompts.length <= currentCount &&
+                    nextBytes <= currentBytes;
+                if (nextPrompts.length > SDK_MAX_QUEUED_PROMPTS && !allowNonGrowing) {
+                    throw new Error(`Queue is full (up to ${SDK_MAX_QUEUED_PROMPTS} messages)`);
+                }
+                if (nextBytes > SDK_MAX_QUEUE_BYTES && !allowNonGrowing) {
+                    throw new Error("Queued messages exceed the maximum queue size");
+                }
+            }
+
+            const nextDispatchingId =
+                opts?.setDispatchingQueuePromptId !== undefined
+                    ? opts.setDispatchingQueuePromptId
+                    : session.dispatchingQueuePromptId;
+            const record = buildDiskRecord(nextPrompts, nextHeld, nextDispatchingId);
+            const line = JSON.stringify(record);
+            if (Buffer.byteLength(line, "utf-8") > SDK_MAX_LIVE_EVENT_BYTES - 4096) {
+                throw new Error("Queued messages exceed the maximum queue size");
+            }
+
+            const applyLive = () => {
+                if (
+                    session.closed ||
+                    session.ingestionClosed ||
+                    this.liveSessions.get(session.sessionId) !== session
+                ) {
+                    return;
+                }
+                session.dispatchingQueuePromptId = nextDispatchingId;
+                if (opts?.silentLive) {
+                    return;
+                }
+                session.queuedPrompts = nextPrompts;
+                session.queueHeld = nextHeld;
+                session.activeSteering = nextActiveSteering;
+                session.queueRevision += 1;
+                if (opts?.updatePromptImages) {
+                    if (opts.updatePromptImages.images.length > 0) {
+                        session.promptImagesById.set(
+                            opts.updatePromptImages.promptId,
+                            opts.updatePromptImages.images,
+                        );
+                    } else {
+                        session.promptImagesById.delete(opts.updatePromptImages.promptId);
+                    }
+                }
+                const retainedIds = new Set(nextPrompts.map((p) => p.id));
+                for (const id of [...session.promptImagesById.keys()]) {
+                    if (!retainedIds.has(id)) {
+                        session.promptImagesById.delete(id);
+                    }
+                }
+                this.broadcastQueueState(session);
+            };
+
+            try {
+                await this.deps.sessionQueue.run(session.sessionId, async () => {
+                    if (opts?.callerCtx?.principal === "mobile") {
+                        this.assertMobileMutationSync(session.sessionId, opts.callerCtx);
+                    }
+                    const owner = this.deps.getLiveOrStartingOwner(session.sessionId);
+                    if (!owner) return;
+                    await this.deps.taskStore.appendSdkSessionEvents(
+                        ownerIdOf(owner),
+                        session.sessionId,
+                        [line],
+                    );
+                });
+            } catch (err) {
+                if (
+                    opts?.commitInMemoryOnPersistFailure &&
+                    !(err instanceof MobileAuthorizationError)
+                ) {
+                    // Driver already accepted delivery: remove in memory so it is NEVER re-sent,
+                    // and schedule one background checkpoint retry without re-dispatching.
+                    applyLive();
+                    void this.deps.sessionQueue
+                        .run(session.sessionId, async () => {
+                            const owner = this.deps.getLiveOrStartingOwner(session.sessionId);
+                            if (!owner) return;
+                            const retryLine = JSON.stringify(
+                                buildDiskRecord(
+                                    session.queuedPrompts,
+                                    session.queueHeld,
+                                    session.dispatchingQueuePromptId,
+                                ),
+                            );
+                            await this.deps.taskStore.appendSdkSessionEvents(
+                                ownerIdOf(owner),
+                                session.sessionId,
+                                [retryLine],
+                            );
+                        })
+                        .catch(() => undefined);
+                }
+                throw err;
+            }
+
+            applyLive();
+        };
+
+        const chained = session.queueMutationChain.then(run, run).finally(() => {
+            session.pendingQueueMutations = Math.max(0, session.pendingQueueMutations - 1);
+            if (session.pendingQueueMutations === 0) {
+                this.scheduleQueueDrain(session);
+            }
+        });
+        session.queueMutationChain = chained.then(
+            () => undefined,
+            () => undefined,
+        );
+        return chained;
+    }
+
+    private canAutoDrain(session: LiveSdkSession): boolean {
+        return (
+            !session.closed &&
+            !session.ingestionClosed &&
+            !this.closingSessionIds.has(session.sessionId) &&
+            this.liveSessions.get(session.sessionId) === session &&
+            session.stoppingCount === 0 &&
+            session.pendingQueueMutations === 0 &&
+            !session.dispatchingPrompt &&
+            session.steeringPromptCount === 0 &&
+            session.inFlightQueueOp === null &&
+            session.activeTurnId === null &&
+            !session.queueHeld &&
+            session.pendingRequests.size === 0 &&
+            session.queuedPrompts.length > 0 &&
+            session.queuedPrompts[0].deliveryState !== "uncertain"
+        );
+    }
+
+    private canSteerNow(
+        session: LiveSdkSession,
+        text: string,
+        ignoreReservationForPromptId?: string,
+    ): boolean {
+        const reservationOk =
+            session.inFlightQueueOp === null ||
+            (ignoreReservationForPromptId !== undefined &&
+                session.inFlightQueueOp.promptId === ignoreReservationForPromptId);
+        return (
+            session.activeSteering &&
+            typeof session.handle.steerPrompt === "function" &&
+            session.activeTurnId !== null &&
+            !session.dispatchingPrompt &&
+            session.steeringPromptCount === 0 &&
+            reservationOk &&
+            session.stoppingCount === 0 &&
+            session.pendingRequests.size === 0 &&
+            !session.queueHeld &&
+            !isSdkSlashCommandPrompt(text)
+        );
+    }
+
+    private filterUnreferencedAttachments(
+        session: LiveSdkSession,
+        candidateIds: readonly string[],
+    ): string[] {
+        if (candidateIds.length === 0) return [];
+        const referenced = new Set<string>();
+        for (const prompt of session.queuedPrompts) {
+            for (const att of prompt.attachments ?? []) referenced.add(att.id);
+        }
+        for (const item of session.items) {
+            if (item.kind === "user_message") {
+                for (const att of item.attachments ?? []) referenced.add(att.id);
+            }
+        }
+        return [...new Set(candidateIds)].filter((id) => !referenced.has(id));
+    }
+
+    private reclaimUnreferencedQueuedAttachments(
+        session: LiveSdkSession,
+        candidateIds: readonly string[],
+    ): void {
+        const discard = this.deps.discardClaimedAttachments;
+        if (!discard || candidateIds.length === 0) return;
+        const orphanIds = this.filterUnreferencedAttachments(session, candidateIds);
+        if (orphanIds.length === 0) return;
+        void discard(session.sessionId, orphanIds).catch(() => undefined);
+    }
+
+    private restoreOrReclaimAttachments(
+        session: LiveSdkSession,
+        candidateIds: readonly string[],
+    ): void {
+        const orphanIds = this.filterUnreferencedAttachments(session, candidateIds);
+        if (orphanIds.length === 0) return;
+        if (this.deps.restorePendingAttachments) {
+            void this.deps.restorePendingAttachments(session.sessionId, orphanIds).catch(() => {
+                this.reclaimUnreferencedQueuedAttachments(session, orphanIds);
+            });
+            return;
+        }
+        this.reclaimUnreferencedQueuedAttachments(session, orphanIds);
+    }
+
+    private persistPreDispatchUncertainCheckpoint(
+        session: LiveSdkSession,
+        promptId: string,
+        callerCtx?: ClientContext,
+    ): Promise<void> {
+        return this.commitQueueChange(
+            session,
+            (cur) => ({
+                queuedPrompts: cur.queuedPrompts,
+                queueHeld: cur.queueHeld,
+            }),
+            {
+                bypassAdmissionCap: true,
+                setDispatchingQueuePromptId: promptId,
+                silentLive: true,
+                callerCtx,
+            },
+        );
+    }
+
+    private scheduleQueueDrain(session: LiveSdkSession): void {
+        if (
+            !session.closed &&
+            !session.ingestionClosed &&
+            !this.closingSessionIds.has(session.sessionId) &&
+            this.liveSessions.get(session.sessionId) === session &&
+            session.stoppingCount === 0 &&
+            session.pendingQueueMutations === 0 &&
+            !session.dispatchingPrompt &&
+            session.steeringPromptCount === 0 &&
+            session.inFlightQueueOp === null &&
+            session.activeTurnId === null &&
+            !session.queueHeld &&
+            session.pendingRequests.size === 0 &&
+            session.queuedPrompts.length > 0 &&
+            session.queuedPrompts[0].deliveryState === "uncertain"
+        ) {
+            void this.commitQueueChange(
+                session,
+                (cur) => ({
+                    queuedPrompts: cur.queuedPrompts,
+                    queueHeld: cur.queuedPrompts.length > 0,
+                }),
+                { bypassAdmissionCap: true, commitInMemoryOnPersistFailure: true },
+            ).catch(() => undefined);
+            return;
+        }
+        if (!this.canAutoDrain(session) || session.drainScheduled) return;
+        session.drainScheduled = true;
+        queueMicrotask(() => {
+            session.drainScheduled = false;
+            void this.drainNextQueuedPrompt(session);
+        });
+    }
+
+    private async resolveQueuedImages(
+        session: LiveSdkSession,
+        prompt: SdkQueuedPrompt,
+    ): Promise<SdkPromptImage[]> {
+        if (!prompt.attachments || prompt.attachments.length === 0) return [];
+        const cached = session.promptImagesById.get(prompt.id);
+        if (
+            cached &&
+            cached.length === prompt.attachments.length &&
+            cached.every((img, idx) => img.id === prompt.attachments?.[idx]?.id)
+        ) {
+            return cached;
+        }
+        const resolve = this.deps.resolveClaimedAttachments;
+        if (!resolve) {
+            throw new SdkDefinitivePreDeliveryError("Image attachments are not available");
+        }
+        try {
+            const resolved = await resolve(
+                session.sessionId,
+                prompt.attachments.map((att) => att.id),
+            );
+            session.promptImagesById.set(prompt.id, resolved);
+            return resolved;
+        } catch (err) {
+            throw new SdkDefinitivePreDeliveryError(
+                err instanceof Error ? err.message : String(err),
+                { cause: err },
+            );
+        }
+    }
+
+    private async drainNextQueuedPrompt(
+        session: LiveSdkSession,
+        opts?: { reservedPromptId?: string; throwOnError?: boolean; callerCtx?: ClientContext },
+    ): Promise<void> {
+        let head: SdkQueuedPrompt | undefined;
+        let reservedStopGen: number;
+
+        if (opts?.reservedPromptId !== undefined) {
+            const reservation = session.inFlightQueueOp;
+            head = session.queuedPrompts[0];
+            if (
+                !reservation ||
+                reservation.promptId !== opts.reservedPromptId ||
+                !head ||
+                head.id !== opts.reservedPromptId ||
+                head.revision !== reservation.revision
+            ) {
+                session.inFlightQueueOp = null;
+                return;
+            }
+            reservedStopGen = reservation.stopGeneration;
+        } else {
+            if (!this.canAutoDrain(session)) return;
+            head = session.queuedPrompts[0];
+            if (!head) return;
+            reservedStopGen = session.stopGeneration;
+            session.inFlightQueueOp = {
+                promptId: head.id,
+                revision: head.revision,
+                kind: "drain",
+                stopGeneration: reservedStopGen,
+            };
+        }
+
+        const promptId = head.id;
+        const promptRevision = head.revision;
+        const promptText = head.text;
+
+        try {
+            let images: SdkPromptImage[];
+            try {
+                images = await this.resolveQueuedImages(session, head);
+            } catch (err) {
+                const message = err instanceof Error ? err.message : String(err);
+                await this.commitQueueChange(
+                    session,
+                    (cur) => ({
+                        queuedPrompts: cur.queuedPrompts,
+                        queueHeld: cur.queuedPrompts.length > 0,
+                    }),
+                    { bypassAdmissionCap: true, commitInMemoryOnPersistFailure: true },
+                ).catch(() => undefined);
+                if (opts?.throwOnError) throw err;
+                this.reportSessionError(session.sessionId, message);
+                return;
+            }
+
+            const currentHead = session.queuedPrompts[0];
+            const stillLive =
+                !session.closed &&
+                !session.ingestionClosed &&
+                !this.closingSessionIds.has(session.sessionId) &&
+                this.liveSessions.get(session.sessionId) === session;
+
+            if (!stillLive) return;
+            if (session.stoppingCount > 0 || session.stopGeneration !== reservedStopGen) {
+                await this.commitQueueChange(
+                    session,
+                    (cur) => ({
+                        queuedPrompts: cur.queuedPrompts,
+                        queueHeld: cur.queuedPrompts.length > 0,
+                    }),
+                    { bypassAdmissionCap: true, commitInMemoryOnPersistFailure: true },
+                ).catch(() => undefined);
+                return;
+            }
+            if (
+                session.activeTurnId !== null ||
+                session.queueHeld ||
+                session.pendingRequests.size > 0 ||
+                !currentHead ||
+                currentHead.id !== promptId ||
+                currentHead.revision !== promptRevision
+            ) {
+                return;
+            }
+
+            try {
+                session.handle.validatePrompt?.(promptText, images);
+            } catch (err) {
+                const message = err instanceof Error ? err.message : String(err);
+                await this.commitQueueChange(
+                    session,
+                    (cur) => ({
+                        queuedPrompts: cur.queuedPrompts,
+                        queueHeld: cur.queuedPrompts.length > 0,
+                    }),
+                    { bypassAdmissionCap: true, commitInMemoryOnPersistFailure: true },
+                ).catch(() => undefined);
+                if (opts?.throwOnError) throw err;
+                this.reportSessionError(session.sessionId, message);
+                return;
+            }
+
+            try {
+                await this.persistPreDispatchUncertainCheckpoint(
+                    session,
+                    promptId,
+                    opts?.callerCtx,
+                );
+            } catch (err) {
+                const isAuthError = err instanceof MobileAuthorizationError;
+                const message = err instanceof Error ? err.message : String(err);
+                await this.commitQueueChange(
+                    session,
+                    (cur) => ({
+                        queuedPrompts: cur.queuedPrompts,
+                        queueHeld: cur.queuedPrompts.length > 0,
+                    }),
+                    {
+                        bypassAdmissionCap: true,
+                        commitInMemoryOnPersistFailure: true,
+                        setDispatchingQueuePromptId: null,
+                    },
+                ).catch(() => undefined);
+                if (opts?.throwOnError) throw err;
+                if (!isAuthError) {
+                    this.reportSessionError(session.sessionId, message);
+                }
+                return;
+            }
+
+            // Synchronously recheck mobile access, Stop, liveness, and head reservation right
+            // after the pre-dispatch checkpoint lands, immediately before calling the driver.
+            const headAfterPreDispatch = session.queuedPrompts[0];
+            const stillLiveAfterPreDispatch =
+                !session.closed &&
+                !session.ingestionClosed &&
+                !this.closingSessionIds.has(session.sessionId) &&
+                this.liveSessions.get(session.sessionId) === session;
+            if (!stillLiveAfterPreDispatch) return;
+            if (opts?.callerCtx?.principal === "mobile") {
+                try {
+                    this.assertMobileMutationSync(session.sessionId, opts.callerCtx);
+                } catch (authErr) {
+                    await this.commitQueueChange(
+                        session,
+                        (cur) => ({
+                            queuedPrompts: cur.queuedPrompts,
+                            queueHeld: cur.queuedPrompts.length > 0,
+                        }),
+                        {
+                            bypassAdmissionCap: true,
+                            commitInMemoryOnPersistFailure: true,
+                            setDispatchingQueuePromptId: null,
+                        },
+                    ).catch(() => undefined);
+                    if (opts.throwOnError) throw authErr;
+                    return;
+                }
+            }
+            if (session.stoppingCount > 0 || session.stopGeneration !== reservedStopGen) {
+                await this.commitQueueChange(
+                    session,
+                    (cur) => ({
+                        queuedPrompts: cur.queuedPrompts,
+                        queueHeld: cur.queuedPrompts.length > 0,
+                    }),
+                    {
+                        bypassAdmissionCap: true,
+                        commitInMemoryOnPersistFailure: true,
+                        setDispatchingQueuePromptId: null,
+                    },
+                ).catch(() => undefined);
+                if (opts?.throwOnError) {
+                    throw new Error("Session was interrupted before message could be sent");
+                }
+                return;
+            }
+            if (
+                session.activeTurnId !== null ||
+                session.queueHeld ||
+                session.pendingRequests.size > 0 ||
+                !headAfterPreDispatch ||
+                headAfterPreDispatch.id !== promptId ||
+                headAfterPreDispatch.revision !== promptRevision
+            ) {
+                await this.commitQueueChange(
+                    session,
+                    (cur) => ({
+                        queuedPrompts: cur.queuedPrompts,
+                        queueHeld: cur.queueHeld,
+                    }),
+                    {
+                        bypassAdmissionCap: true,
+                        commitInMemoryOnPersistFailure: true,
+                        setDispatchingQueuePromptId: null,
+                        silentLive: true,
+                    },
+                ).catch(() => undefined);
+                return;
+            }
+
+            session.dispatchingPrompt = true;
+            try {
+                await session.handle.sendPrompt(promptText, images);
+            } catch (err) {
+                const definitive = err instanceof SdkDefinitivePreDeliveryError;
+                const message = definitive
+                    ? err.message
+                    : `Couldn't confirm whether the queued message was delivered (${err instanceof Error ? err.message : String(err)}). Check the transcript before sending again or removing it.`;
+                await this.commitQueueChange(
+                    session,
+                    (cur) => ({
+                        queuedPrompts: cur.queuedPrompts.map((entry) =>
+                            entry.id === promptId && !definitive
+                                ? { ...entry, deliveryState: "uncertain" as const }
+                                : entry,
+                        ),
+                        queueHeld: cur.queuedPrompts.length > 0,
+                    }),
+                    {
+                        bypassAdmissionCap: true,
+                        commitInMemoryOnPersistFailure: true,
+                        setDispatchingQueuePromptId: null,
+                    },
+                ).catch(() => undefined);
+                if (opts?.throwOnError) {
+                    throw definitive ? err : new Error(message, { cause: err });
+                }
+                this.reportSessionError(session.sessionId, message);
+                return;
+            } finally {
+                session.dispatchingPrompt = false;
+            }
+
+            // Definitive handoff succeeded: persist removal from the queue.
+            // Commit in memory even if disk append fails so the accepted prompt is NEVER re-sent.
+            await this.commitQueueChange(
+                session,
+                (cur) => ({
+                    queuedPrompts: cur.queuedPrompts.filter((entry) => entry.id !== promptId),
+                    queueHeld: cur.queueHeld,
+                }),
+                {
+                    bypassAdmissionCap: true,
+                    commitInMemoryOnPersistFailure: true,
+                    setDispatchingQueuePromptId: null,
+                },
+            ).catch((err: unknown) => {
+                console.error(
+                    `[sdk] Failed to persist queue removal after dispatch for ${session.sessionId}:`,
+                    err,
+                );
+            });
+        } finally {
+            if (session.dispatchingQueuePromptId === promptId) {
+                session.dispatchingQueuePromptId = null;
+            }
+            if (session.inFlightQueueOp?.promptId === promptId) {
+                session.inFlightQueueOp = null;
+            }
+            this.scheduleQueueDrain(session);
+        }
+    }
+
     private buildSnapshot(
         session: SdkSessionState,
         cursor: { generation: string; lastSequence: number },
         imageInput = false,
+        activeSteering = false,
     ): SdkSessionSnapshot {
         // Cap pendingRequests and turns metadata so the full serialized snapshot
         // always stays strictly within SDK_MAX_SNAPSHOT_BYTES (1 MiB).
@@ -2232,6 +3113,12 @@ export class SdkSessionManager {
             ...(budgetedConfig ? { config: budgetedConfig } : {}),
             ...(session.error ? { error: truncateUtf8(session.error, 4096).value } : {}),
             ...(imageInput ? { imageInput: true } : {}),
+            ...(activeSteering ? { activeSteering: true } : {}),
+            ...(session.queuedPrompts.length > 0
+                ? { queuedPrompts: session.queuedPrompts.map(cloneQueuedPrompt) }
+                : {}),
+            ...(session.queueHeld ? { queueHeld: true } : {}),
+            ...(session.queueRevision > 0 ? { queueRevision: session.queueRevision } : {}),
         };
 
         const baseBytes = jsonByteLength(baseSnapshot);
@@ -2491,18 +3378,70 @@ export class SdkSessionManager {
         sessionId: string,
         text: string,
         callerCtx?: ClientContext,
-        opts?: { skipAsyncEligibilityCheck?: boolean; attachments?: string[] },
-    ): Promise<void> {
+        opts?: {
+            skipAsyncEligibilityCheck?: boolean;
+            attachments?: string[];
+            mode?: SdkPromptFollowUpMode;
+            clientMessageId?: string;
+        },
+    ): Promise<SdkSessionPromptResponse> {
         const attachmentIds = opts?.attachments ?? [];
         if (text.trim().length === 0 && attachmentIds.length === 0) {
             throw new Error("Prompt is empty");
         }
         const session = this.requireMutableSession(sessionId);
+        const entryStopGen = session.stopGeneration;
         if (attachmentIds.length > 0 && session.handle.imageInput !== true) {
             throw new Error("This agent can't take images");
         }
         if (callerCtx?.principal === "mobile" && !opts?.skipAsyncEligibilityCheck) {
             await this.assertMobileReadEligible(sessionId, callerCtx);
+        }
+        const isLegacyWsClient =
+            callerCtx !== undefined &&
+            opts?.mode === undefined &&
+            opts?.clientMessageId === undefined;
+        const preStopRaced = session.stoppingCount > 0 || session.stopGeneration !== entryStopGen;
+        const preBusy =
+            preStopRaced ||
+            session.activeTurnId !== null ||
+            session.dispatchingPrompt ||
+            session.inFlightQueueOp !== null ||
+            session.pendingQueueMutations > 0;
+        if (isLegacyWsClient && preBusy) {
+            throw new Error(
+                "This session is busy. Wait for the current turn to finish or update the app to queue follow-up messages.",
+            );
+        }
+        // Pre-check queue admission before claiming pending image uploads so a rejected send
+        // leaves pending uploads intact and retryable once queue space is freed.
+        const willSteerPre =
+            !preStopRaced && opts?.mode === "steer" && this.canSteerNow(session, text);
+        const preQueuePaused =
+            session.queueHeld || session.queuedPrompts[0]?.deliveryState === "uncertain";
+        const willQueuePre =
+            !willSteerPre &&
+            (preBusy || (preQueuePaused ? !isLegacyWsClient : session.queuedPrompts.length > 0));
+        if (willQueuePre) {
+            if (session.queuedPrompts.length >= SDK_MAX_QUEUED_PROMPTS) {
+                throw new Error(`Queue is full (up to ${SDK_MAX_QUEUED_PROMPTS} messages)`);
+            }
+            const currentQueueBytes = jsonByteLength({
+                queuedPrompts: session.queuedPrompts,
+                queueHeld: session.queueHeld,
+            });
+            const estEntryBytes =
+                jsonByteLength({
+                    id: "00000000-0000-0000-0000-000000000000",
+                    revision: 1,
+                    text,
+                    createdAt: "2026-01-01T00:00:00.000Z",
+                    ...(opts?.clientMessageId ? { clientMessageId: opts.clientMessageId } : {}),
+                }) +
+                attachmentIds.length * 512;
+            if (currentQueueBytes + estEntryBytes > SDK_MAX_QUEUE_BYTES) {
+                throw new Error("Queued messages exceed the maximum queue size");
+            }
         }
         let images: SdkPromptImage[] | undefined;
         if (attachmentIds.length > 0) {
@@ -2510,13 +3449,1028 @@ export class SdkSessionManager {
             if (!claim) throw new Error("Image attachments are not available");
             images = await claim(sessionId, attachmentIds);
         }
-        // Synchronous critical section right before invoking the driver.
+        // Synchronous critical section right before invoking the driver or enqueueing.
+        const current = this.requireMutableSession(sessionId);
+        if (current !== session) {
+            if (images && images.length > 0) {
+                this.reclaimUnreferencedQueuedAttachments(
+                    session,
+                    images.map((i) => i.id),
+                );
+            }
+            throw new Error(`SDK session restarted: ${sessionId}`);
+        }
+        try {
+            this.assertAndBindMobileMutationSync(sessionId, callerCtx);
+            session.handle.validatePrompt?.(text, images);
+        } catch (err) {
+            if (images && images.length > 0) {
+                this.restoreOrReclaimAttachments(
+                    session,
+                    images.map((i) => i.id),
+                );
+            }
+            throw err;
+        }
+
+        const stopRaced = session.stoppingCount > 0 || session.stopGeneration !== entryStopGen;
+        const promptAttachments =
+            images && images.length > 0 ? images.map(promptImageAttachment) : undefined;
+
+        const enqueuePrompt = async (extraOpts?: {
+            deliveryState?: "uncertain";
+            forceHold?: boolean;
+            bypassAdmissionCap?: boolean;
+            commitInMemoryOnPersistFailure?: boolean;
+        }): Promise<SdkSessionPromptResponse> => {
+            const id = randomUUID();
+            const entry: SdkQueuedPrompt = {
+                id,
+                revision: 1,
+                text,
+                createdAt: new Date().toISOString(),
+                ...(promptAttachments ? { attachments: promptAttachments } : {}),
+                ...(opts?.clientMessageId ? { clientMessageId: opts.clientMessageId } : {}),
+                ...(extraOpts?.deliveryState ? { deliveryState: extraOpts.deliveryState } : {}),
+            };
+            try {
+                await this.commitQueueChange(
+                    session,
+                    (cur) => ({
+                        queuedPrompts: [...cur.queuedPrompts, entry],
+                        queueHeld:
+                            cur.queueHeld ||
+                            extraOpts?.forceHold === true ||
+                            session.stoppingCount > 0 ||
+                            session.stopGeneration !== entryStopGen,
+                    }),
+                    {
+                        bypassAdmissionCap: extraOpts?.bypassAdmissionCap,
+                        commitInMemoryOnPersistFailure: extraOpts?.commitInMemoryOnPersistFailure,
+                        callerCtx,
+                        ...(images && images.length > 0
+                            ? { updatePromptImages: { promptId: id, images } }
+                            : {}),
+                    },
+                );
+            } catch (err) {
+                if (
+                    images &&
+                    images.length > 0 &&
+                    extraOpts?.deliveryState !== "uncertain" &&
+                    !extraOpts?.commitInMemoryOnPersistFailure
+                ) {
+                    this.restoreOrReclaimAttachments(
+                        session,
+                        images.map((i) => i.id),
+                    );
+                }
+                throw err;
+            }
+            this.scheduleQueueDrain(session);
+            return {
+                success: true,
+                disposition: "queued",
+                queuedPromptId: id,
+                queueRevision: session.queueRevision,
+            };
+        };
+
+        const startImmediately = async (): Promise<SdkSessionPromptResponse> => {
+            if (
+                session.closed ||
+                session.ingestionClosed ||
+                this.liveSessions.get(sessionId) !== session
+            ) {
+                throw new Error(`SDK session is not running: ${sessionId}`);
+            }
+            this.assertMobileMutationSync(sessionId, callerCtx);
+            session.dispatchingPrompt = true;
+            try {
+                await session.handle.sendPrompt(text, images);
+            } finally {
+                session.dispatchingPrompt = false;
+                this.scheduleQueueDrain(session);
+            }
+            return {
+                success: true,
+                disposition: "started",
+                queueRevision: session.queueRevision,
+            };
+        };
+
+        // Steer into active turn when explicitly requested and eligible.
+        if (!stopRaced && opts?.mode === "steer" && this.canSteerNow(session, text)) {
+            if (typeof session.handle.steerPrompt === "function") {
+                const recoveryCheckRecord: PersistedSdkQueueRecord = {
+                    v: 1,
+                    timestamp: new Date().toISOString(),
+                    kind: "queue.checkpoint",
+                    queuedPrompts: [
+                        ...session.queuedPrompts,
+                        {
+                            id: "00000000-0000-0000-0000-000000000000",
+                            revision: 1,
+                            text,
+                            createdAt: "2026-01-01T00:00:00.000Z",
+                            ...(promptAttachments ? { attachments: promptAttachments } : {}),
+                            ...(opts?.clientMessageId
+                                ? { clientMessageId: opts.clientMessageId }
+                                : {}),
+                            deliveryState: "uncertain",
+                        },
+                    ],
+                    queueHeld: true,
+                };
+                if (
+                    Buffer.byteLength(JSON.stringify(recoveryCheckRecord), "utf-8") >
+                    SDK_MAX_LIVE_EVENT_BYTES - 4096
+                ) {
+                    if (images && images.length > 0) {
+                        this.restoreOrReclaimAttachments(
+                            session,
+                            images.map((i) => i.id),
+                        );
+                    }
+                    throw new Error("Message exceeds the maximum steer recovery size");
+                }
+                const steerOwnerSnapshot = this.deps.getLiveOrStartingOwner(sessionId);
+                session.steeringPromptCount += 1;
+                try {
+                    await session.handle.steerPrompt(text, images);
+                    return {
+                        success: true,
+                        disposition: "steered",
+                        queueRevision: session.queueRevision,
+                    };
+                } catch (err) {
+                    if (err instanceof SdkSteerUnsupportedError) {
+                        await this.commitQueueChange(
+                            session,
+                            (cur) => ({
+                                queuedPrompts: cur.queuedPrompts,
+                                queueHeld: cur.queueHeld,
+                                activeSteering: false,
+                            }),
+                            { bypassAdmissionCap: true },
+                        ).catch(() => undefined);
+                        if (
+                            session.activeTurnId === null &&
+                            !session.dispatchingPrompt &&
+                            session.inFlightQueueOp === null &&
+                            session.pendingQueueMutations === 0 &&
+                            session.stoppingCount === 0 &&
+                            session.stopGeneration === entryStopGen &&
+                            !session.queueHeld &&
+                            session.queuedPrompts.length === 0
+                        ) {
+                            return await startImmediately();
+                        }
+                        return await enqueuePrompt();
+                    }
+                    if (err instanceof SdkDefinitivePreDeliveryError) {
+                        if (
+                            session.activeTurnId === null &&
+                            !session.dispatchingPrompt &&
+                            session.inFlightQueueOp === null &&
+                            session.pendingQueueMutations === 0 &&
+                            session.stoppingCount === 0 &&
+                            session.stopGeneration === entryStopGen &&
+                            !session.queueHeld &&
+                            session.queuedPrompts.length === 0
+                        ) {
+                            return await startImmediately();
+                        }
+                        throw err;
+                    }
+                    // Uncertain steer failure: record as uncertain + held so it's neither lost
+                    // nor auto-retried. If the driver exited while steer was in flight, fall back
+                    // to appending the checkpoint directly to disk so it survives resume.
+                    try {
+                        await enqueuePrompt({
+                            deliveryState: "uncertain",
+                            forceHold: true,
+                            bypassAdmissionCap: true,
+                            commitInMemoryOnPersistFailure: true,
+                        });
+                    } catch {
+                        // Only write a direct disk fallback when the session exited/closed during
+                        // the steer (so `commitQueueChange` did NOT apply live or schedule a retry).
+                        const sessionEnded =
+                            session.closed ||
+                            session.ingestionClosed ||
+                            this.liveSessions.get(sessionId) !== session;
+                        const fallbackOwner =
+                            this.deps.getLiveOrStartingOwner(sessionId) ?? steerOwnerSnapshot;
+                        if (sessionEnded && fallbackOwner) {
+                            const fallbackEntry: SdkQueuedPrompt = {
+                                id: randomUUID(),
+                                revision: 1,
+                                text,
+                                createdAt: new Date().toISOString(),
+                                ...(promptAttachments ? { attachments: promptAttachments } : {}),
+                                ...(opts?.clientMessageId
+                                    ? { clientMessageId: opts.clientMessageId }
+                                    : {}),
+                                deliveryState: "uncertain",
+                            };
+                            const fallbackRecord: PersistedSdkQueueRecord = {
+                                v: 1,
+                                timestamp: new Date().toISOString(),
+                                kind: "queue.checkpoint",
+                                queuedPrompts: [
+                                    ...session.queuedPrompts.map(cloneQueuedPrompt),
+                                    fallbackEntry,
+                                ],
+                                queueHeld: true,
+                            };
+                            await this.deps.sessionQueue
+                                .run(sessionId, async () => {
+                                    await this.deps.taskStore.appendSdkSessionEvents(
+                                        ownerIdOf(fallbackOwner),
+                                        sessionId,
+                                        [JSON.stringify(fallbackRecord)],
+                                    );
+                                })
+                                .catch(() => undefined);
+                        }
+                    }
+                    throw new Error(
+                        `Couldn't confirm whether the steered message was delivered (${err instanceof Error ? err.message : String(err)}). Check the transcript before sending again or removing it.`,
+                        { cause: err },
+                    );
+                } finally {
+                    session.steeringPromptCount = Math.max(0, session.steeringPromptCount - 1);
+                    this.scheduleQueueDrain(session);
+                }
+            }
+        }
+
+        // Legacy WebSocket clients (neither `mode` nor `clientMessageId`) have no queue UI
+        // or Resume control: reject mid-turn sends so prompts are never stranded in an unseen
+        // paused queue, and when idle start immediately even if another client left the queue held.
+        const postBusy =
+            stopRaced ||
+            session.activeTurnId !== null ||
+            session.dispatchingPrompt ||
+            session.inFlightQueueOp !== null ||
+            session.pendingQueueMutations > 0;
+        if (isLegacyWsClient && postBusy) {
+            if (images && images.length > 0) {
+                this.restoreOrReclaimAttachments(
+                    session,
+                    images.map((i) => i.id),
+                );
+            }
+            throw new Error(
+                "This session is busy. Wait for the current turn to finish or update the app to queue follow-up messages.",
+            );
+        }
+        const isLegacyClient = opts?.mode === undefined && opts?.clientMessageId === undefined;
+        const queuePaused =
+            session.queueHeld || session.queuedPrompts[0]?.deliveryState === "uncertain";
+        const shouldQueue =
+            postBusy || (queuePaused ? !isLegacyClient : session.queuedPrompts.length > 0);
+
+        if (shouldQueue) {
+            return enqueuePrompt({ forceHold: stopRaced });
+        }
+
+        return startImmediately();
+    }
+
+    async editQueuedPrompt(
+        sessionId: string,
+        payload: Omit<SdkSessionQueueEditPayload, "sessionId">,
+        callerCtx?: ClientContext,
+    ): Promise<SdkSessionQueueEditResponse> {
+        const session = this.requireMutableSession(sessionId);
+        const entryStopGen = session.stopGeneration;
+        if (callerCtx?.principal === "mobile") {
+            await this.assertMobileReadEligible(sessionId, callerCtx);
+        }
+        const currentBefore = this.requireMutableSession(sessionId);
+        if (currentBefore !== session) {
+            throw new Error(`SDK session restarted: ${sessionId}`);
+        }
+        this.assertAndBindMobileMutationSync(sessionId, callerCtx);
+
+        if (session.inFlightQueueOp?.promptId === payload.promptId) {
+            throw new Error("Queued message is already being sent");
+        }
+        const existing = session.queuedPrompts.find((p) => p.id === payload.promptId);
+        if (!existing) {
+            throw new Error("Queued message is no longer in the queue");
+        }
+        if (
+            payload.expectedRevision !== undefined &&
+            existing.revision !== payload.expectedRevision
+        ) {
+            throw new Error("Queued message was modified by another edit");
+        }
+        const initialRevision = existing.revision;
+        const existingAttachments = existing.attachments ?? [];
+
+        let keptIds: string[];
+        if (payload.keepAttachmentIds === undefined) {
+            keptIds = existingAttachments.map((a) => a.id);
+        } else {
+            if (new Set(payload.keepAttachmentIds).size !== payload.keepAttachmentIds.length) {
+                throw new Error("Duplicate attachment");
+            }
+            const existingIdSet = new Set(existingAttachments.map((a) => a.id));
+            for (const id of payload.keepAttachmentIds) {
+                if (!existingIdSet.has(id)) {
+                    throw new Error(`Attachment not found on queued message: ${id}`);
+                }
+            }
+            keptIds = [...payload.keepAttachmentIds];
+        }
+
+        const newPendingIds = payload.attachments ?? [];
+        if (
+            payload.text.trim().length === 0 &&
+            keptIds.length === 0 &&
+            newPendingIds.length === 0
+        ) {
+            throw new Error("Prompt is empty");
+        }
+        if (newPendingIds.length > 0 && session.handle.imageInput !== true) {
+            throw new Error("This agent can't take images");
+        }
+        if (keptIds.length + newPendingIds.length > MEDIA_LIMITS.maxAttachments) {
+            throw new Error("Too many attachments");
+        }
+
+        // Resolve retained attachments from authoritative disk manifests (and fallback cache).
+        let retainedImages: SdkPromptImage[] = [];
+        if (keptIds.length > 0) {
+            const resolve = this.deps.resolveClaimedAttachments;
+            if (resolve) {
+                retainedImages = await resolve(sessionId, keptIds);
+            } else {
+                const cached = session.promptImagesById.get(payload.promptId) ?? [];
+                const byId = new Map(cached.map((img) => [img.id, img]));
+                for (const id of keptIds) {
+                    const hit = byId.get(id);
+                    if (!hit) throw new Error(`Attachment not found: ${id}`);
+                    retainedImages.push(hit);
+                }
+            }
+        }
+
+        const retainedBytes = retainedImages.reduce((sum, img) => sum + img.sizeBytes, 0);
+        if (retainedBytes > MEDIA_LIMITS.maxAttachmentBytesPerMessage) {
+            throw new Error("Attachments are too large");
+        }
+
+        let newlyClaimed: SdkPromptImage[] = [];
+        if (newPendingIds.length > 0) {
+            const claim = this.deps.claimAttachments;
+            if (!claim) throw new Error("Image attachments are not available");
+            newlyClaimed = await claim(sessionId, newPendingIds, {
+                existingCount: retainedImages.length,
+                existingBytes: retainedBytes,
+                existingIds: new Set(retainedImages.map((img) => img.id)),
+            });
+        }
+
+        // Wait for any in-flight queue checkpoint mutations to settle before checking live state
+        // or reserving `inFlightQueueOp` for promote.
+        while (session.pendingQueueMutations > 0) {
+            await session.queueMutationChain;
+        }
+
+        const reclaimNewlyClaimed = () => {
+            if (newlyClaimed.length > 0) {
+                this.restoreOrReclaimAttachments(
+                    session,
+                    newlyClaimed.map((img) => img.id),
+                );
+            }
+        };
+
+        let nextRevision = initialRevision + 1;
+        let combinedImages: SdkPromptImage[] = [];
+        let nextAttachments: SdkImageAttachment[] | undefined;
+        let wantsPromote = false;
+        let promoteStoppedByInterrupt = false;
+        let canPromoteIdle = false;
+
+        try {
+            // Synchronous critical section after all async attachment checks.
+            const current = this.requireMutableSession(sessionId);
+            if (current !== session) {
+                throw new Error(`SDK session restarted: ${sessionId}`);
+            }
+            this.assertAndBindMobileMutationSync(sessionId, callerCtx);
+
+            if (session.inFlightQueueOp?.promptId === payload.promptId) {
+                throw new Error("Queued message is already being sent");
+            }
+            const liveEntry = session.queuedPrompts.find((p) => p.id === payload.promptId);
+            if (!liveEntry || liveEntry.revision !== initialRevision) {
+                throw new Error("Queued message is no longer available to edit");
+            }
+
+            combinedImages = [...retainedImages, ...newlyClaimed];
+            const combinedIdSet = new Set(combinedImages.map((img) => img.id));
+            if (combinedIdSet.size !== combinedImages.length) {
+                throw new Error("Duplicate attachment");
+            }
+            if (combinedImages.length > MEDIA_LIMITS.maxAttachments) {
+                throw new Error("Too many attachments");
+            }
+            const combinedBytes = combinedImages.reduce((sum, img) => sum + img.sizeBytes, 0);
+            if (combinedBytes > MEDIA_LIMITS.maxAttachmentBytesPerMessage) {
+                throw new Error("Attachments are too large");
+            }
+            session.handle.validatePrompt?.(payload.text, combinedImages);
+
+            nextRevision = initialRevision + 1;
+            nextAttachments =
+                combinedImages.length > 0 ? combinedImages.map(promptImageAttachment) : undefined;
+            const stopRaced = session.stoppingCount > 0 || session.stopGeneration !== entryStopGen;
+            promoteStoppedByInterrupt = payload.promote === true && stopRaced;
+            wantsPromote = payload.promote === true && !stopRaced;
+            canPromoteIdle =
+                session.activeTurnId === null &&
+                !session.dispatchingPrompt &&
+                session.stoppingCount === 0;
+
+            if (wantsPromote) {
+                if (session.inFlightQueueOp !== null) {
+                    throw new Error("Another queued message is currently being sent");
+                }
+                if (!canPromoteIdle && !this.canSteerNow(session, payload.text)) {
+                    throw new Error("Cannot send this message into the active turn right now");
+                }
+                session.inFlightQueueOp = {
+                    promptId: payload.promptId,
+                    revision: nextRevision,
+                    kind: canPromoteIdle ? "drain" : "promote",
+                    stopGeneration: entryStopGen,
+                };
+            }
+        } catch (err) {
+            reclaimNewlyClaimed();
+            throw err;
+        }
+
+        const droppedAttachmentIds = existingAttachments
+            .map((a) => a.id)
+            .filter((id) => !keptIds.includes(id));
+
+        try {
+            try {
+                await this.commitQueueChange(
+                    session,
+                    (cur) => {
+                        if (
+                            !wantsPromote &&
+                            session.inFlightQueueOp?.promptId === payload.promptId
+                        ) {
+                            throw new Error("Queued message is already being sent");
+                        }
+                        const idx = cur.queuedPrompts.findIndex((p) => p.id === payload.promptId);
+                        if (idx < 0 || cur.queuedPrompts[idx].revision !== initialRevision) {
+                            throw new Error("Queued message is no longer available to edit");
+                        }
+                        const updated: SdkQueuedPrompt = {
+                            ...cur.queuedPrompts[idx],
+                            revision: nextRevision,
+                            text: payload.text,
+                            ...(nextAttachments ? { attachments: nextAttachments } : {}),
+                        };
+                        if (!nextAttachments) delete updated.attachments;
+                        delete updated.deliveryState;
+                        const nextList = [...cur.queuedPrompts];
+                        if (wantsPromote && canPromoteIdle) {
+                            nextList.splice(idx, 1);
+                            nextList.unshift(updated);
+                        } else {
+                            nextList[idx] = updated;
+                        }
+                        return {
+                            queuedPrompts: nextList,
+                            queueHeld: promoteStoppedByInterrupt
+                                ? true
+                                : wantsPromote && canPromoteIdle
+                                  ? false
+                                  : cur.queueHeld,
+                        };
+                    },
+                    {
+                        allowNonGrowingOverCap: true,
+                        callerCtx,
+                        updatePromptImages: {
+                            promptId: payload.promptId,
+                            images: combinedImages,
+                        },
+                    },
+                );
+            } catch (err) {
+                reclaimNewlyClaimed();
+                throw err;
+            }
+
+            if (droppedAttachmentIds.length > 0) {
+                this.reclaimUnreferencedQueuedAttachments(session, droppedAttachmentIds);
+            }
+
+            if (promoteStoppedByInterrupt) {
+                return {
+                    success: true,
+                    committedRevision: nextRevision,
+                    promoteError: "Session was interrupted before message could be sent",
+                };
+            }
+
+            if (!wantsPromote) {
+                return { success: true, committedRevision: nextRevision };
+            }
+
+            try {
+                if (canPromoteIdle) {
+                    await this.drainNextQueuedPrompt(session, {
+                        reservedPromptId: payload.promptId,
+                        throwOnError: true,
+                        callerCtx,
+                    });
+                } else {
+                    await this.executeReservedSteerPromote(
+                        session,
+                        payload.promptId,
+                        combinedImages,
+                        callerCtx,
+                    );
+                }
+            } catch (err) {
+                if (err instanceof MobileAuthorizationError) throw err;
+                return {
+                    success: true,
+                    committedRevision: nextRevision,
+                    promoteError: err instanceof Error ? err.message : String(err),
+                };
+            }
+            return { success: true, committedRevision: nextRevision };
+        } finally {
+            if (wantsPromote && session.inFlightQueueOp?.promptId === payload.promptId) {
+                session.inFlightQueueOp = null;
+                this.scheduleQueueDrain(session);
+            }
+        }
+    }
+
+    async removeQueuedPrompt(
+        sessionId: string,
+        promptId: string,
+        callerCtx?: ClientContext,
+    ): Promise<void> {
+        const session = this.requireMutableSession(sessionId);
+        if (callerCtx?.principal === "mobile") {
+            await this.assertMobileReadEligible(sessionId, callerCtx);
+        }
         const current = this.requireMutableSession(sessionId);
         if (current !== session) {
             throw new Error(`SDK session restarted: ${sessionId}`);
         }
         this.assertAndBindMobileMutationSync(sessionId, callerCtx);
-        await session.handle.sendPrompt(text, images);
+
+        if (session.inFlightQueueOp?.promptId === promptId) {
+            throw new Error("Queued message is already being sent");
+        }
+        let removedAttachmentIds: string[] = [];
+        await this.commitQueueChange(
+            session,
+            (cur) => {
+                if (session.inFlightQueueOp?.promptId === promptId) {
+                    throw new Error("Queued message is already being sent");
+                }
+                const target = cur.queuedPrompts.find((p) => p.id === promptId);
+                removedAttachmentIds = target?.attachments?.map((a) => a.id) ?? [];
+                const nextPrompts = cur.queuedPrompts.filter((p) => p.id !== promptId);
+                return {
+                    queuedPrompts: nextPrompts,
+                    queueHeld: nextPrompts.length === 0 ? false : cur.queueHeld,
+                };
+            },
+            { bypassAdmissionCap: true, callerCtx },
+        );
+        if (removedAttachmentIds.length > 0) {
+            this.reclaimUnreferencedQueuedAttachments(session, removedAttachmentIds);
+        }
+    }
+
+    async reorderQueuedPrompt(
+        sessionId: string,
+        promptId: string,
+        beforePromptId: string | null,
+        callerCtx?: ClientContext,
+    ): Promise<void> {
+        const session = this.requireMutableSession(sessionId);
+        if (callerCtx?.principal === "mobile") {
+            await this.assertMobileReadEligible(sessionId, callerCtx);
+        }
+        const current = this.requireMutableSession(sessionId);
+        if (current !== session) {
+            throw new Error(`SDK session restarted: ${sessionId}`);
+        }
+        this.assertAndBindMobileMutationSync(sessionId, callerCtx);
+
+        if (
+            session.inFlightQueueOp?.promptId === promptId ||
+            (beforePromptId !== null && session.inFlightQueueOp?.promptId === beforePromptId)
+        ) {
+            throw new Error("Queued message is already being sent");
+        }
+        if (beforePromptId === promptId) return;
+
+        await this.commitQueueChange(
+            session,
+            (cur) => {
+                if (
+                    session.inFlightQueueOp?.promptId === promptId ||
+                    (beforePromptId !== null &&
+                        session.inFlightQueueOp?.promptId === beforePromptId)
+                ) {
+                    throw new Error("Queued message is already being sent");
+                }
+                const fromIndex = cur.queuedPrompts.findIndex((p) => p.id === promptId);
+                if (fromIndex < 0) {
+                    throw new Error("Queued message is no longer in the queue");
+                }
+                const next = [...cur.queuedPrompts];
+                const [moved] = next.splice(fromIndex, 1);
+                if (beforePromptId === null) {
+                    next.push(moved);
+                } else {
+                    const targetIndex = next.findIndex((p) => p.id === beforePromptId);
+                    if (targetIndex < 0) {
+                        throw new Error("Target queued message is no longer in the queue");
+                    }
+                    next.splice(targetIndex, 0, moved);
+                }
+                return {
+                    queuedPrompts: next,
+                    queueHeld: cur.queueHeld,
+                };
+            },
+            { bypassAdmissionCap: true, callerCtx },
+        );
+    }
+
+    async resumeQueue(
+        sessionId: string,
+        promptId?: string,
+        callerCtx?: ClientContext,
+    ): Promise<void> {
+        const session = this.requireMutableSession(sessionId);
+        const entryStopGen = session.stopGeneration;
+        if (callerCtx?.principal === "mobile") {
+            await this.assertMobileReadEligible(sessionId, callerCtx);
+        }
+        while (session.pendingQueueMutations > 0) {
+            await session.queueMutationChain;
+        }
+        const current = this.requireMutableSession(sessionId);
+        if (current !== session) {
+            throw new Error(`SDK session restarted: ${sessionId}`);
+        }
+        this.assertAndBindMobileMutationSync(sessionId, callerCtx);
+
+        if (session.stoppingCount > 0 || session.stopGeneration !== entryStopGen) {
+            throw new Error("Session was interrupted");
+        }
+        if (
+            session.activeTurnId !== null ||
+            session.dispatchingPrompt ||
+            session.inFlightQueueOp !== null
+        ) {
+            throw new Error("Session is currently busy");
+        }
+
+        if (session.queuedPrompts.length === 0) {
+            if (promptId !== undefined) {
+                throw new Error("Queued message is no longer in the queue");
+            }
+            if (session.queueHeld) {
+                await this.commitQueueChange(
+                    session,
+                    (cur) => ({
+                        queuedPrompts: cur.queuedPrompts,
+                        queueHeld: false,
+                    }),
+                    { bypassAdmissionCap: true, callerCtx },
+                );
+            }
+            return;
+        }
+
+        const target =
+            promptId !== undefined
+                ? session.queuedPrompts.find((p) => p.id === promptId)
+                : session.queuedPrompts[0];
+        if (!target) {
+            throw new Error("Queued message is no longer in the queue");
+        }
+        if (promptId === undefined && target.deliveryState === "uncertain") {
+            throw new Error(
+                "The next queued message has unconfirmed delivery. Review the transcript and click Send now on that message to retry, or remove it.",
+            );
+        }
+
+        const reservedStopGen = session.stopGeneration;
+        session.inFlightQueueOp = {
+            promptId: target.id,
+            revision: target.revision,
+            kind: "drain",
+            stopGeneration: reservedStopGen,
+        };
+
+        try {
+            await this.commitQueueChange(
+                session,
+                (cur) => {
+                    const idx = cur.queuedPrompts.findIndex((p) => p.id === target.id);
+                    if (idx < 0) {
+                        throw new Error("Queued message is no longer in the queue");
+                    }
+                    const next = [...cur.queuedPrompts];
+                    const [picked] = next.splice(idx, 1);
+                    const cleaned = { ...picked };
+                    delete cleaned.deliveryState;
+                    next.unshift(cleaned);
+                    return {
+                        queuedPrompts: next,
+                        queueHeld: false,
+                    };
+                },
+                { bypassAdmissionCap: true, callerCtx },
+            );
+
+            await this.drainNextQueuedPrompt(session, {
+                reservedPromptId: target.id,
+                throwOnError: true,
+                callerCtx,
+            });
+        } finally {
+            if (session.inFlightQueueOp?.promptId === target.id) {
+                session.inFlightQueueOp = null;
+                this.scheduleQueueDrain(session);
+            }
+        }
+    }
+
+    private async executeReservedSteerPromote(
+        session: LiveSdkSession,
+        promptId: string,
+        preResolvedImages?: SdkPromptImage[],
+        callerCtx?: ClientContext,
+    ): Promise<void> {
+        const reservation = session.inFlightQueueOp;
+        const target = session.queuedPrompts.find((p) => p.id === promptId);
+        if (!reservation || reservation.promptId !== promptId || !target) {
+            throw new Error("Queued message is no longer in the queue");
+        }
+        const reservedStopGen = reservation.stopGeneration;
+        const images = preResolvedImages ?? (await this.resolveQueuedImages(session, target));
+
+        if (
+            session.closed ||
+            session.ingestionClosed ||
+            this.liveSessions.get(session.sessionId) !== session
+        ) {
+            throw new Error(`SDK session is not running: ${session.sessionId}`);
+        }
+        if (callerCtx?.principal === "mobile") {
+            this.assertMobileMutationSync(session.sessionId, callerCtx);
+        }
+        if (session.stoppingCount > 0 || session.stopGeneration !== reservedStopGen) {
+            throw new Error("Session was interrupted before message could be steered");
+        }
+        const currentTarget = session.queuedPrompts.find((p) => p.id === promptId);
+        if (!currentTarget || currentTarget.revision !== reservation.revision) {
+            throw new Error("Queued message changed while being sent");
+        }
+        if (!this.canSteerNow(session, currentTarget.text, promptId)) {
+            throw new Error("Cannot steer into the active turn right now");
+        }
+        if (typeof session.handle.steerPrompt !== "function") {
+            throw new Error("This agent does not support mid-turn steering");
+        }
+
+        await this.persistPreDispatchUncertainCheckpoint(session, promptId, callerCtx);
+
+        try {
+            const clearPreDispatchAndAbort = async (holdQueue: boolean, message: string) => {
+                await this.commitQueueChange(
+                    session,
+                    (cur) => ({
+                        queuedPrompts: cur.queuedPrompts,
+                        queueHeld: holdQueue ? cur.queuedPrompts.length > 0 : cur.queueHeld,
+                    }),
+                    {
+                        bypassAdmissionCap: true,
+                        commitInMemoryOnPersistFailure: true,
+                        setDispatchingQueuePromptId: null,
+                        silentLive: !holdQueue,
+                    },
+                ).catch(() => undefined);
+                throw new Error(message);
+            };
+
+            // Synchronously recheck mobile access, Stop, liveness, and steering eligibility right
+            // after the pre-dispatch checkpoint lands, immediately before calling the driver.
+            if (
+                session.closed ||
+                session.ingestionClosed ||
+                this.liveSessions.get(session.sessionId) !== session
+            ) {
+                throw new Error(`SDK session is not running: ${session.sessionId}`);
+            }
+            if (callerCtx?.principal === "mobile") {
+                try {
+                    this.assertMobileMutationSync(session.sessionId, callerCtx);
+                } catch (authErr) {
+                    await this.commitQueueChange(
+                        session,
+                        (cur) => ({
+                            queuedPrompts: cur.queuedPrompts,
+                            queueHeld: cur.queueHeld,
+                        }),
+                        {
+                            bypassAdmissionCap: true,
+                            commitInMemoryOnPersistFailure: true,
+                            setDispatchingQueuePromptId: null,
+                            silentLive: true,
+                        },
+                    ).catch(() => undefined);
+                    throw authErr;
+                }
+            }
+            if (session.stoppingCount > 0 || session.stopGeneration !== reservedStopGen) {
+                await clearPreDispatchAndAbort(
+                    true,
+                    "Session was interrupted before message could be steered",
+                );
+            }
+            const targetAfterPreDispatch = session.queuedPrompts.find((p) => p.id === promptId);
+            if (
+                !targetAfterPreDispatch ||
+                targetAfterPreDispatch.revision !== reservation.revision
+            ) {
+                await clearPreDispatchAndAbort(false, "Queued message changed while being sent");
+            }
+            if (
+                !targetAfterPreDispatch ||
+                !this.canSteerNow(session, targetAfterPreDispatch.text, promptId)
+            ) {
+                await clearPreDispatchAndAbort(
+                    false,
+                    "Cannot steer into the active turn right now",
+                );
+            }
+
+            try {
+                await session.handle.steerPrompt(currentTarget.text, images);
+            } catch (err) {
+                if (err instanceof SdkSteerUnsupportedError) {
+                    await this.commitQueueChange(
+                        session,
+                        (cur) => ({
+                            queuedPrompts: cur.queuedPrompts,
+                            queueHeld: cur.queueHeld,
+                            activeSteering: false,
+                        }),
+                        {
+                            bypassAdmissionCap: true,
+                            setDispatchingQueuePromptId: null,
+                        },
+                    ).catch(() => undefined);
+                    throw new Error(
+                        "This agent version does not support mid-turn steering; message remains queued",
+                        { cause: err },
+                    );
+                }
+                if (err instanceof SdkDefinitivePreDeliveryError) {
+                    await this.commitQueueChange(
+                        session,
+                        (cur) => ({
+                            queuedPrompts: cur.queuedPrompts,
+                            queueHeld: cur.queueHeld,
+                        }),
+                        {
+                            bypassAdmissionCap: true,
+                            setDispatchingQueuePromptId: null,
+                        },
+                    ).catch(() => undefined);
+                    throw err;
+                }
+                await this.commitQueueChange(
+                    session,
+                    (cur) => ({
+                        queuedPrompts: cur.queuedPrompts.map((entry) =>
+                            entry.id === promptId
+                                ? { ...entry, deliveryState: "uncertain" as const }
+                                : entry,
+                        ),
+                        queueHeld: cur.queuedPrompts.length > 0,
+                    }),
+                    {
+                        bypassAdmissionCap: true,
+                        commitInMemoryOnPersistFailure: true,
+                        setDispatchingQueuePromptId: null,
+                    },
+                ).catch(() => undefined);
+                throw new Error(
+                    `Couldn't confirm whether the steered message was delivered (${err instanceof Error ? err.message : String(err)}). Check the transcript before sending again or removing it.`,
+                    { cause: err },
+                );
+            }
+
+            await this.commitQueueChange(
+                session,
+                (cur) => ({
+                    queuedPrompts: cur.queuedPrompts.filter((entry) => entry.id !== promptId),
+                    queueHeld: cur.queueHeld,
+                }),
+                {
+                    bypassAdmissionCap: true,
+                    commitInMemoryOnPersistFailure: true,
+                    setDispatchingQueuePromptId: null,
+                },
+            ).catch((err: unknown) => {
+                console.error(
+                    `[sdk] Failed to persist queue removal after steer for ${session.sessionId}:`,
+                    err,
+                );
+            });
+        } finally {
+            if (session.dispatchingQueuePromptId === promptId) {
+                session.dispatchingQueuePromptId = null;
+            }
+        }
+    }
+
+    async promoteQueuedPrompt(
+        sessionId: string,
+        promptId: string,
+        callerCtx?: ClientContext,
+    ): Promise<void> {
+        const session = this.requireMutableSession(sessionId);
+        const entryStopGen = session.stopGeneration;
+        if (callerCtx?.principal === "mobile") {
+            await this.assertMobileReadEligible(sessionId, callerCtx);
+        }
+        while (session.pendingQueueMutations > 0) {
+            await session.queueMutationChain;
+        }
+        const current = this.requireMutableSession(sessionId);
+        if (current !== session) {
+            throw new Error(`SDK session restarted: ${sessionId}`);
+        }
+        this.assertAndBindMobileMutationSync(sessionId, callerCtx);
+
+        if (session.stoppingCount > 0 || session.stopGeneration !== entryStopGen) {
+            throw new Error("Session was interrupted");
+        }
+
+        if (session.inFlightQueueOp !== null) {
+            throw new Error("A queued message is already being sent");
+        }
+        const target = session.queuedPrompts.find((p) => p.id === promptId);
+        if (!target) {
+            throw new Error("Queued message is no longer in the queue");
+        }
+
+        if (
+            session.activeTurnId === null &&
+            !session.dispatchingPrompt &&
+            session.stoppingCount === 0
+        ) {
+            await this.resumeQueue(sessionId, promptId, callerCtx);
+            return;
+        }
+
+        if (!this.canSteerNow(session, target.text)) {
+            throw new Error("Cannot steer into the active turn right now");
+        }
+
+        session.inFlightQueueOp = {
+            promptId: target.id,
+            revision: target.revision,
+            kind: "promote",
+            stopGeneration: session.stopGeneration,
+        };
+        try {
+            await this.executeReservedSteerPromote(session, target.id, undefined, callerCtx);
+        } finally {
+            if (session.inFlightQueueOp?.promptId === target.id) {
+                session.inFlightQueueOp = null;
+            }
+            this.scheduleQueueDrain(session);
+        }
     }
 
     /**
@@ -2576,107 +4530,148 @@ export class SdkSessionManager {
         if (callerCtx?.principal === "mobile") {
             await this.assertMobileReadEligible(sessionId, callerCtx);
         }
+        const current = this.requireMutableSession(sessionId);
+        if (current !== session) {
+            throw new Error(`SDK session restarted: ${sessionId}`);
+        }
         this.assertAndBindMobileMutationSync(sessionId, callerCtx);
-        if (opts?.force) {
-            if (session.handle.managesProcessTree) {
-                // Driver captures and stops the full process tree itself; await its
-                // authoritative result (bounded by managedStopTimeoutMs) rather than
-                // racing a fallback stopProcess(pid) that can miss reparented descendants.
-                const interruptPromise = session.handle.interrupt(opts);
+
+        session.stoppingCount += 1;
+        session.stopGeneration += 1;
+        try {
+            if (
+                (session.queuedPrompts.length > 0 || session.pendingQueueMutations > 0) &&
+                !session.queueHeld
+            ) {
+                await this.commitQueueChange(
+                    session,
+                    (cur) => ({
+                        queuedPrompts: cur.queuedPrompts,
+                        queueHeld: cur.queuedPrompts.length > 0,
+                    }),
+                    {
+                        bypassAdmissionCap: true,
+                        commitInMemoryOnPersistFailure: true,
+                        skipIfUnchanged: true,
+                        callerCtx,
+                    },
+                ).catch((err: unknown) => {
+                    if (err instanceof MobileAuthorizationError) throw err;
+                    console.error(
+                        `[sdk] Failed to persist queue hold on interrupt for ${sessionId}:`,
+                        err,
+                    );
+                });
+            }
+            if (callerCtx?.principal === "mobile") {
+                this.assertMobileMutationSync(sessionId, callerCtx);
+            }
+            if (opts?.force) {
+                if (session.handle.managesProcessTree) {
+                    // Driver captures and stops the full process tree itself; await its
+                    // authoritative result (bounded by managedStopTimeoutMs) rather than
+                    // racing a fallback stopProcess(pid) that can miss reparented descendants.
+                    const interruptPromise = session.handle.interrupt(opts);
+                    let timer: ReturnType<typeof setTimeout> | undefined;
+                    try {
+                        const outcome = await Promise.race([
+                            interruptPromise.then(() => "ok" as const),
+                            new Promise<"timeout">((resolve) => {
+                                timer = setTimeout(
+                                    () => resolve("timeout"),
+                                    this.managedStopTimeoutMs,
+                                );
+                            }),
+                        ]);
+                        if (outcome === "timeout") {
+                            void interruptPromise.catch(() => undefined);
+                            throw new Error(
+                                `Forced SDK process-tree interrupt timed out after ${this.managedStopTimeoutMs}ms`,
+                            );
+                        }
+                    } finally {
+                        clearTimeout(timer);
+                    }
+                    return;
+                }
+                const pid = session.childPid ?? session.handle.getPid?.() ?? null;
+                const startedAt = session.childStartedAt ?? new Date().toISOString();
+                // Do not let a rejected or hung driver interrupt block forced process termination.
+                let interruptFailure: string | null = null;
+                const driverInterruptPromise = session.handle
+                    .interrupt(opts)
+                    .then(() => "ok" as const)
+                    .catch((err: unknown) => {
+                        interruptFailure = err instanceof Error ? err.message : String(err);
+                        return "failed" as const;
+                    });
                 let timer: ReturnType<typeof setTimeout> | undefined;
+                let outcome: "ok" | "failed" | "timeout";
                 try {
-                    const outcome = await Promise.race([
-                        interruptPromise.then(() => "ok" as const),
+                    outcome = await Promise.race([
+                        driverInterruptPromise,
                         new Promise<"timeout">((resolve) => {
-                            timer = setTimeout(() => resolve("timeout"), this.managedStopTimeoutMs);
+                            timer = setTimeout(
+                                () => resolve("timeout"),
+                                Math.min(this.stopTimeoutMs, 250),
+                            );
                         }),
                     ]);
-                    if (outcome === "timeout") {
-                        void interruptPromise.catch(() => undefined);
-                        throw new Error(
-                            `Forced SDK process-tree interrupt timed out after ${this.managedStopTimeoutMs}ms`,
-                        );
-                    }
                 } finally {
                     clearTimeout(timer);
                 }
-                return;
-            }
-            const pid = session.childPid ?? session.handle.getPid?.() ?? null;
-            const startedAt = session.childStartedAt ?? new Date().toISOString();
-            // Do not let a rejected or hung driver interrupt block forced process termination.
-            let interruptFailure: string | null = null;
-            const driverInterruptPromise = session.handle
-                .interrupt(opts)
-                .then(() => "ok" as const)
-                .catch((err: unknown) => {
-                    interruptFailure = err instanceof Error ? err.message : String(err);
-                    return "failed" as const;
-                });
-            let timer: ReturnType<typeof setTimeout> | undefined;
-            let outcome: "ok" | "failed" | "timeout";
-            try {
-                outcome = await Promise.race([
-                    driverInterruptPromise,
-                    new Promise<"timeout">((resolve) => {
-                        timer = setTimeout(
-                            () => resolve("timeout"),
-                            Math.min(this.stopTimeoutMs, 250),
-                        );
-                    }),
-                ]);
-            } finally {
-                clearTimeout(timer);
-            }
-            if (pid !== null && pid > 0) {
-                const stopOutcome = await this.stopProcess(pid, startedAt);
-                if (stopOutcome.status === "failed") {
-                    throw new Error(stopOutcome.error);
-                }
-                if (stopOutcome.status !== "stopped") {
-                    if (outcome === "timeout") {
-                        // Parent already exited while the driver's original tree stop may still
-                        // be finishing descendants: wait for the original interrupt result.
-                        let graceTimer: ReturnType<typeof setTimeout> | undefined;
-                        try {
-                            const finalOutcome = await Promise.race([
-                                driverInterruptPromise,
-                                new Promise<"timeout">((resolve) => {
-                                    graceTimer = setTimeout(
-                                        () => resolve("timeout"),
-                                        this.stopTimeoutMs,
-                                    );
-                                }),
-                            ]);
-                            if (finalOutcome === "failed") {
-                                throw new Error(
-                                    interruptFailure ??
-                                        `SDK driver interrupt failed for session ${sessionId}`,
-                                );
-                            }
-                            if (finalOutcome === "timeout") {
-                                throw new Error(
-                                    `SDK driver interrupt timed out for session ${sessionId}`,
-                                );
-                            }
-                        } finally {
-                            clearTimeout(graceTimer);
-                        }
-                    } else if (outcome === "failed" && interruptFailure !== null) {
-                        throw new Error(interruptFailure);
+                if (pid !== null && pid > 0) {
+                    const stopOutcome = await this.stopProcess(pid, startedAt);
+                    if (stopOutcome.status === "failed") {
+                        throw new Error(stopOutcome.error);
                     }
+                    if (stopOutcome.status !== "stopped") {
+                        if (outcome === "timeout") {
+                            // Parent already exited while the driver's original tree stop may still
+                            // be finishing descendants: wait for the original interrupt result.
+                            let graceTimer: ReturnType<typeof setTimeout> | undefined;
+                            try {
+                                const finalOutcome = await Promise.race([
+                                    driverInterruptPromise,
+                                    new Promise<"timeout">((resolve) => {
+                                        graceTimer = setTimeout(
+                                            () => resolve("timeout"),
+                                            this.stopTimeoutMs,
+                                        );
+                                    }),
+                                ]);
+                                if (finalOutcome === "failed") {
+                                    throw new Error(
+                                        interruptFailure ??
+                                            `SDK driver interrupt failed for session ${sessionId}`,
+                                    );
+                                }
+                                if (finalOutcome === "timeout") {
+                                    throw new Error(
+                                        `SDK driver interrupt timed out for session ${sessionId}`,
+                                    );
+                                }
+                            } finally {
+                                clearTimeout(graceTimer);
+                            }
+                        } else if (outcome === "failed" && interruptFailure !== null) {
+                            throw new Error(interruptFailure);
+                        }
+                    }
+                    return;
+                }
+                if (outcome === "timeout") {
+                    throw new Error(`SDK driver interrupt timed out for session ${sessionId}`);
+                }
+                if (interruptFailure !== null) {
+                    throw new Error(interruptFailure);
                 }
                 return;
             }
-            if (outcome === "timeout") {
-                throw new Error(`SDK driver interrupt timed out for session ${sessionId}`);
-            }
-            if (interruptFailure !== null) {
-                throw new Error(interruptFailure);
-            }
-            return;
+            await session.handle.interrupt(opts);
+        } finally {
+            session.stoppingCount = Math.max(0, session.stoppingCount - 1);
         }
-        await session.handle.interrupt(opts);
     }
 
     async forceStopPid(pid: number, startedAt?: string): Promise<void> {
@@ -2992,6 +4987,10 @@ export class SdkSessionManager {
             this.flushUnpersistedDeltas(session, new Date().toISOString());
             this.cancelPendingRequests(session);
             session.closed = true;
+            session.drainScheduled = false;
+
+            // Settle any in-flight queue checkpoint writes before the final sessionQueue barrier.
+            await session.queueMutationChain.catch(() => undefined);
 
             // Drain any pending `.sdk.jsonl` writes queued for this session.
             await this.deps.sessionQueue.run(sessionId, async () => {});

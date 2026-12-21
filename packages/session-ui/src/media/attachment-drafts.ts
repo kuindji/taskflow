@@ -109,11 +109,17 @@ function sendDiscard(transport: SdkTransport, sessionId: string, attachmentIds: 
         .catch(() => queueDiscardRetry(transport, sessionId, attachmentIds));
 }
 
+export interface AttachmentReservedBudget {
+    count: number;
+    bytes: number;
+}
+
 export function createAttachmentDrafts(opts: {
     transport: SdkTransport;
     origin: string;
     sessionId: string;
     upload: UploadFn;
+    reservedBudget?: AttachmentReservedBudget;
 }) {
     const { transport, sessionId, upload } = opts;
     const origin = opts.origin.replace(/\/+$/, "");
@@ -122,6 +128,8 @@ export function createAttachmentDrafts(opts: {
     let snapshot: AttachmentDraft[] = [];
     let nextLocalId = 0;
     let disposed = false;
+    let reservedCount = opts.reservedBudget?.count ?? 0;
+    let reservedBytes = opts.reservedBudget?.bytes ?? 0;
     /**
      * Attachment ids a pending send submitted, with how many sends hold each. The backend claims
      * them in the session's queue, so a discard sent meanwhile would delete them first.
@@ -209,7 +217,7 @@ export function createAttachmentDrafts(opts: {
 
     const add = (file: AttachmentFile): { localId: string } | { error: string } => {
         if (disposed) return { error: "Attachments are closed" };
-        if (entries.length >= MEDIA_LIMITS.maxAttachments) {
+        if (reservedCount + entries.length >= MEDIA_LIMITS.maxAttachments) {
             return { error: `Up to ${MEDIA_LIMITS.maxAttachments} images per message` };
         }
         if (!isSendableImageMime(file.mimeType)) {
@@ -218,7 +226,10 @@ export function createAttachmentDrafts(opts: {
         if (file.sizeBytes > MEDIA_LIMITS.maxAttachmentBytes) {
             return { error: "Images must be 3.75 MB or smaller" };
         }
-        const total = entries.reduce((sum, entry) => sum + entry.draft.sizeBytes, file.sizeBytes);
+        const total = entries.reduce(
+            (sum, entry) => sum + entry.draft.sizeBytes,
+            reservedBytes + file.sizeBytes,
+        );
         if (total > MEDIA_LIMITS.maxAttachmentBytesPerMessage) {
             return { error: "Too much image data for one message" };
         }
@@ -258,6 +269,29 @@ export function createAttachmentDrafts(opts: {
 
     return {
         add,
+        setReservedBudget(budget: AttachmentReservedBudget): void {
+            reservedCount = Math.max(0, budget.count);
+            reservedBytes = Math.max(0, budget.bytes);
+        },
+        /** Clones blob previews for ready attachments so optimistic UI outlives `clear()`. */
+        snapshotPreviews(
+            attachmentIds: readonly string[],
+        ): Array<{ id: string; name: string; previewUrl: string }> {
+            const idSet = new Set(attachmentIds);
+            const result: Array<{ id: string; name: string; previewUrl: string }> = [];
+            for (const entry of entries) {
+                const attId = entry.draft.attachmentId;
+                if (!attId || !idSet.has(attId)) continue;
+                if (entry.body instanceof Blob && typeof URL.createObjectURL === "function") {
+                    result.push({
+                        id: attId,
+                        name: entry.draft.name,
+                        previewUrl: URL.createObjectURL(entry.body),
+                    });
+                }
+            }
+            return result;
+        },
         remove(localId: string): void {
             const entry = entries.find((e) => e.draft.localId === localId);
             if (!entry) return;

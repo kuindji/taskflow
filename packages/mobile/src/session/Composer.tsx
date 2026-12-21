@@ -7,7 +7,14 @@ import {
     type AttachmentDraft,
     type SdkTransport,
 } from "@taskflow/session-ui/core";
-import { MEDIA_LIMITS, mixColors } from "@taskflow/shared";
+import { useMobileStore } from "@taskflow/mobile-core";
+import {
+    DEFAULT_CHAT_FOLLOW_UP_BEHAVIOR,
+    isSdkSlashCommandPrompt,
+    MEDIA_LIMITS,
+    mixColors,
+    type SdkPromptFollowUpMode,
+} from "@taskflow/shared";
 import { launchImageLibraryAsync } from "expo-image-picker";
 import {
     useCallback,
@@ -189,6 +196,37 @@ export function Composer(props: {
         onCloseSession !== undefined;
 
     const canSend = canSendComposer({ text: draft, drafts, preparing, sending, closed });
+    const followUpBehavior = useMobileStore(
+        (s) => s.settings?.chat?.followUpBehavior ?? DEFAULT_CHAT_FOLLOW_UP_BEHAVIOR,
+    );
+    const queueHeld = useSdkSessionStore((s) => s.sessions[sessionKey]?.queueHeld ?? false);
+    const queuedCount = useSdkSessionStore(
+        (s) => s.sessions[sessionKey]?.queuedPrompts?.length ?? 0,
+    );
+    const pendingRequestCount = useSdkSessionStore(
+        (s) => s.sessions[sessionKey]?.pendingRequests.length ?? 0,
+    );
+    const showResume =
+        !closed &&
+        !sending &&
+        turnKey === null &&
+        queueHeld &&
+        queuedCount > 0 &&
+        draft.trim().length === 0 &&
+        drafts.length === 0;
+
+    const resume = async () => {
+        if (closed || sessionUi.isSending(sessionKey)) return;
+        sessionUi.setSending(sessionKey, true);
+        setError(null);
+        try {
+            await useSdkSessionStore.getState().resumeQueue(transport, sessionId);
+        } catch (failure) {
+            setError(errorMessage(failure));
+        } finally {
+            sessionUi.setSending(sessionKey, false);
+        }
+    };
 
     const send = async () => {
         // Live, not the render's value: two presses from one render must not both send.
@@ -196,6 +234,21 @@ export function Composer(props: {
         const store = useSdkSessionStore.getState();
         const liveText = store.draftsBySession[sessionKey] ?? "";
         const revision = store.draftRevisionsBySession[sessionKey] ?? 0;
+        const liveSession = store.sessions[sessionKey];
+        const canSteerNow =
+            turnKey !== null &&
+            liveSession?.snapshotMeta.activeSteering === true &&
+            pendingRequestCount === 0 &&
+            !queueHeld &&
+            !isSdkSlashCommandPrompt(liveText);
+        const mode: SdkPromptFollowUpMode | undefined =
+            turnKey !== null
+                ? followUpBehavior === "steer" && canSteerNow
+                    ? "steer"
+                    : "queue"
+                : queueHeld && queuedCount > 0
+                  ? "queue"
+                  : undefined;
         sessionUi.setSending(sessionKey, true);
         setError(null);
         try {
@@ -203,7 +256,12 @@ export function Composer(props: {
                 text: liveText,
                 readyIds: () => (session ? session.drafts.readyIds() : []),
                 submit: (ids) => (session ? session.drafts.submit(ids) : () => {}),
-                sendPrompt: (text, ids) => store.sendPrompt(transport, sessionId, text, ids),
+                sendPrompt: async (text, ids) => {
+                    await store.sendPrompt(transport, sessionId, text, ids, {
+                        sessionKey,
+                        ...(mode ? { mode } : {}),
+                    });
+                },
                 onSent: (ids) => {
                     const currentStore = useSdkSessionStore.getState();
                     const shouldClear =
@@ -462,15 +520,15 @@ export function Composer(props: {
                     ) : null}
                     <Pressable
                         accessibilityRole="button"
-                        accessibilityLabel="Send"
-                        accessibilityState={{ disabled: !canSend }}
-                        disabled={!canSend}
-                        onPress={() => void send()}
-                        style={[styles.sendHit, !canSend && styles.dim]}>
+                        accessibilityLabel={showResume ? "Resume queue" : "Send"}
+                        accessibilityState={{ disabled: showResume ? false : !canSend }}
+                        disabled={showResume ? false : !canSend}
+                        onPress={() => void (showResume ? resume() : send())}
+                        style={[styles.sendHit, !showResume && !canSend && styles.dim]}>
                         <View style={[styles.send, { backgroundColor: theme.accent }]}>
                             <PenIcon
-                                name="arrow"
-                                turn="up"
+                                name={showResume ? "restart" : "arrow"}
+                                turn={showResume ? undefined : "up"}
                                 color={theme.accentForeground}
                                 size={17}
                             />

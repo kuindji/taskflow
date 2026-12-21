@@ -220,6 +220,35 @@ export interface SdkSessionConfig {
 export type SdkSessionRuntimeStatus =
     "initializing" | "idle" | "working" | "attention" | "closed" | "error";
 
+export type SdkPromptFollowUpMode = "queue" | "steer";
+
+export interface SdkQueuedPrompt {
+    id: string;
+    revision: number;
+    text: string;
+    attachments?: SdkImageAttachment[];
+    createdAt: string;
+    /** Echoed client correlation id when submitted with `clientMessageId`. */
+    clientMessageId?: string;
+    /**
+     * Set when dispatch or steer failed after the request may have reached the agent
+     * without positive rejection. Held until the user sends again, edits, or removes it.
+     */
+    deliveryState?: "uncertain";
+}
+
+export interface SdkSessionQueueState {
+    revision: number;
+    queuedPrompts: SdkQueuedPrompt[];
+    queueHeld: boolean;
+    activeSteering?: boolean;
+}
+
+export interface SdkSessionQueueChangedEvent extends SdkSessionQueueState {
+    sessionId: string;
+    generation: string;
+}
+
 export interface SdkSessionSnapshot {
     sessionId: string;
     generation: string;
@@ -236,6 +265,11 @@ export interface SdkSessionSnapshot {
     error?: string;
     /** The agent accepts image attachments in prompts. */
     imageInput?: boolean;
+    /** The live driver supports mid-turn steering. */
+    activeSteering?: boolean;
+    queuedPrompts?: SdkQueuedPrompt[];
+    queueHeld?: boolean;
+    queueRevision?: number;
 }
 
 export type SdkStreamEvent =
@@ -312,6 +346,7 @@ export type SdkSessionSubscribeResponse =
           generation: string;
           events: SdkStreamEnvelope[];
           lastSequence: number;
+          queueState?: SdkSessionQueueState;
       };
 
 export interface SdkSessionUnsubscribePayload {
@@ -350,6 +385,59 @@ export interface SdkSessionPromptPayload {
     text: string;
     /** Ids of uploaded attachments (`AttachmentUploadCreateResponse.attachmentId`). */
     attachments?: string[];
+    /** Follow-up delivery mode when a turn is already active (defaults to `"queue"`). */
+    mode?: SdkPromptFollowUpMode;
+    /** Optional client correlation id echoed on queued prompts for optimistic reconciliation. */
+    clientMessageId?: string;
+}
+
+export interface SdkSessionPromptResponse {
+    success: true;
+    disposition: "started" | "queued" | "steered";
+    queuedPromptId?: string;
+    queueRevision?: number;
+}
+
+export interface SdkSessionQueueEditPayload {
+    sessionId: string;
+    promptId: string;
+    expectedRevision?: number;
+    text: string;
+    /** Existing claimed attachment ids to retain; omitted keeps all current attachments. */
+    keepAttachmentIds?: string[];
+    /** Newly uploaded pending attachment ids to claim and append. */
+    attachments?: string[];
+    /** Atomically saves and promotes/steers this prompt in one backend operation. */
+    promote?: boolean;
+}
+
+export interface SdkSessionQueueEditResponse {
+    success: true;
+    /** Authoritative revision committed by this edit. */
+    committedRevision?: number;
+    /** Set when the edit itself committed, but the follow-up promote/steer failed. */
+    promoteError?: string;
+}
+
+export interface SdkSessionQueueRemovePayload {
+    sessionId: string;
+    promptId: string;
+}
+
+export interface SdkSessionQueueReorderPayload {
+    sessionId: string;
+    promptId: string;
+    beforePromptId: string | null;
+}
+
+export interface SdkSessionQueueResumePayload {
+    sessionId: string;
+    promptId?: string;
+}
+
+export interface SdkSessionQueuePromotePayload {
+    sessionId: string;
+    promptId: string;
 }
 
 export interface SdkSessionInterruptPayload {

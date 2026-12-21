@@ -7,14 +7,16 @@ import {
     useSessionMedia,
     type SdkTransport,
 } from "@taskflow/session-ui/core";
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement } from "react";
 import {
-    ActivityIndicator,
-    Pressable,
-    StyleSheet,
-    useWindowDimensions,
-    View,
-} from "react-native";
+    useCallback,
+    useContext,
+    useEffect,
+    useMemo,
+    useRef,
+    useState,
+    type ReactElement,
+} from "react";
+import { ActivityIndicator, Pressable, StyleSheet, useWindowDimensions, View } from "react-native";
 
 import { buildFeedRows, rowIndexForRequest, type FeedRow } from "../lib/feed-rows";
 import { requestToFocus } from "../lib/session-nav";
@@ -36,6 +38,8 @@ import {
 import { HtmlRenderRow } from "./html-render/HtmlRenderRow";
 import { PlanCard } from "./PlanCard";
 import { QuestionCard } from "./QuestionCard";
+import { QueuedRow } from "./QueuedRow";
+import { SessionActionsContext } from "./SessionContexts";
 import { UserTurn } from "./UserTurn";
 import { sessionUi } from "./session-ui-store";
 import { ToolImagesGroup, WorkGroup } from "./WorkGroup";
@@ -74,6 +78,8 @@ function renderRow(
             return <ApprovalCard request={row.request} />;
         case "question":
             return <QuestionCard request={row.request} />;
+        case "queued":
+            return <QueuedRow row={row} />;
         case "error":
             return (
                 <View style={[styles.error, { backgroundColor: theme.destructiveTint }]}>
@@ -114,6 +120,7 @@ export function ChatFeed(props: {
         (layoutWidth ?? windowWidth) - HTML_RENDER_ROW_HORIZONTAL_PADDING * 2,
     );
     const sessionMedia = useSessionMedia();
+    const readOnly = useContext(SessionActionsContext)?.readOnly ?? false;
     const htmlRenderSupported = sessionMedia?.htmlRenderSupported ?? false;
     const hideWorkDetails = useMobileStore((s) => s.settings?.chat?.hideWorkDetails ?? false);
     const { sessionKey, sessionId, transport } = props;
@@ -131,8 +138,14 @@ export function ChatFeed(props: {
 
     const rows = useMemo(
         () =>
-            state ? buildFeedRows(state, working, { htmlRenderSupported, hideWorkDetails }) : [],
-        [state, working, htmlRenderSupported, hideWorkDetails],
+            state
+                ? buildFeedRows(state, working, {
+                      htmlRenderSupported,
+                      hideWorkDetails,
+                      readOnly,
+                  })
+                : [],
+        [state, working, htmlRenderSupported, hideWorkDetails, readOnly],
     );
     const rowsRef = useRef(rows);
     useEffect(() => {
@@ -260,10 +273,7 @@ export function ChatFeed(props: {
                             style={({ pressed }) => [styles.jump, pressed && styles.jumpPressed]}>
                             <AppText
                                 weight="semibold"
-                                style={[
-                                    styles.jumpLabel,
-                                    { color: jumpPalette.foregroundColor },
-                                ]}>
+                                style={[styles.jumpLabel, { color: jumpPalette.foregroundColor }]}>
                                 Jump to latest
                             </AppText>
                         </Pressable>

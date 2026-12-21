@@ -1,4 +1,12 @@
-import { memo, useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
+import {
+    memo,
+    useCallback,
+    useLayoutEffect,
+    useMemo,
+    useRef,
+    useState,
+    type ReactNode,
+} from "react";
 import { useShallow } from "zustand/react/shallow";
 import type {
     SdkApprovalDecision,
@@ -611,13 +619,19 @@ function TimelineTailScroller({
     const itemCount = useSdkSessionStore(
         (state) => state.sessions[sessionKey]?.itemOrder.length ?? 0,
     );
+    const queueRevision = useSdkSessionStore(
+        (state) => state.sessions[sessionKey]?.queueRevision ?? 0,
+    );
+    const optimisticCount = useSdkSessionStore(
+        (state) => state.sessions[sessionKey]?.optimisticQueuedPrompts?.length ?? 0,
+    );
 
     useLayoutEffect(() => {
         const scroller = scrollerRef.current;
         if (scroller && pinnedRef.current) {
             scroller.scrollTop = scroller.scrollHeight;
         }
-    }, [lastSequence, itemCount, scrollerRef, pinnedRef]);
+    }, [lastSequence, itemCount, queueRevision, optimisticCount, scrollerRef, pinnedRef]);
 
     // Keep a pinned timeline anchored to the bottom when composer autogrow shrinks the viewport.
     useLayoutEffect(() => {
@@ -651,6 +665,8 @@ export interface SdkTimelineProps {
         decision: SdkApprovalDecision,
         feedback?: string,
     ) => Promise<void> | void;
+    /** Rendered inside the scrollable timeline column after the last message (e.g. queued prompts). */
+    footer?: ReactNode;
     className?: string;
 }
 
@@ -665,6 +681,7 @@ export const SdkTimeline = memo(function SdkTimeline({
     onOpenDiff,
     onLoadDetail,
     onRespondPlanApproval,
+    footer,
     className,
 }: SdkTimelineProps) {
     const itemOrder = useSdkSessionStore(
@@ -785,7 +802,7 @@ export const SdkTimeline = memo(function SdkTimeline({
                     </div>
                 ) : null}
 
-                {segments.length === 0 && !showMinimalWorking ? (
+                {segments.length === 0 && !showMinimalWorking && !footer ? (
                     <div className="text-muted-foreground flex h-full min-h-32 items-center justify-center text-sm">
                         Send a prompt to start the conversation.
                     </div>
@@ -848,6 +865,7 @@ export const SdkTimeline = memo(function SdkTimeline({
                                 <span>Working…</span>
                             </div>
                         ) : null}
+                        {footer}
                     </div>
                 )}
             </div>

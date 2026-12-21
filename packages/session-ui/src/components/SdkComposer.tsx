@@ -9,10 +9,15 @@ import {
 } from "react";
 import { Popover, RadioGroup } from "radix-ui";
 import {
+    DEFAULT_CHAT_FOLLOW_UP_BEHAVIOR,
+    isSdkSlashCommandPrompt,
     SENDABLE_IMAGE_MIME_TYPES,
+    type SdkImageAttachment,
+    type SdkPromptFollowUpMode,
     type SdkSessionConfig,
     type SdkSessionSetConfigPayload,
 } from "@taskflow/shared";
+import type { SdkOptimisticQueuedPreview } from "../store/sdk-session-store";
 import {
     buildPermissionConfigPatch,
     ensureConfigOptionPresent,
@@ -35,6 +40,18 @@ import { turnKeyFor } from "../timeline/turn-key";
 
 export type SdkConfigPatch = Omit<SdkSessionSetConfigPayload, "sessionId">;
 
+export interface SdkComposerSendOptions {
+    mode?: SdkPromptFollowUpMode;
+    promote?: boolean;
+    previewImages?: SdkOptimisticQueuedPreview[];
+}
+
+export interface SdkComposerEditingQueued {
+    promptId: string;
+    promptRevision?: number;
+    existingAttachments: readonly SdkImageAttachment[];
+}
+
 export interface SdkComposerProps {
     isRunning: boolean;
     activeTurnId?: string | null;
@@ -50,8 +67,26 @@ export interface SdkComposerProps {
     value?: string;
     onValueChange?: (value: string) => void;
     clearDraftOnSend?: boolean;
+    /** Default follow-up behavior when submitting while a turn is active. */
+    followUpBehavior?: SdkPromptFollowUpMode;
+    /** Whether steering into the currently running turn is supported and allowed. */
+    canSteer?: boolean;
+    /** Whether the session's queue is currently paused (e.g. after Stop or resume). */
+    queueHeld?: boolean;
+    /** Whether there is at least one queued message in the session. */
+    hasQueuedPrompts?: boolean;
+    /** Active queued-message edit target, if the user is editing a queued item. */
+    editingQueued?: SdkComposerEditingQueued | null;
+    onRemoveEditingAttachment?: (attachmentId: string) => void;
+    onCancelEditingQueued?: () => void;
+    onResumeQueue?: () => Promise<void> | void;
+    onPromoteFirstQueued?: () => Promise<void> | void;
     /** `attachments`: the ready drafts' attachment ids (empty without images). */
-    onSendPrompt: (text: string, attachments: string[]) => Promise<void> | void;
+    onSendPrompt: (
+        text: string,
+        attachments: string[],
+        options?: SdkComposerSendOptions,
+    ) => Promise<void> | void;
     onInterrupt: (force?: boolean) => Promise<void> | void;
     onSetConfig?: (patch: SdkConfigPatch) => Promise<void> | void;
     /** Escape in the textarea interrupts a running turn, as the Interrupt button does. */
@@ -80,6 +115,11 @@ function hasFiles(data: DataTransfer | null): boolean {
     return data !== null && Array.from(data.types).includes("Files");
 }
 
+function isMacPlatform(): boolean {
+    if (typeof navigator === "undefined") return false;
+    return /mac|iphone|ipad|ipod/i.test(navigator.platform || navigator.userAgent);
+}
+
 export const SdkComposer = memo(function SdkComposer({
     isRunning,
     activeTurnId = null,
@@ -95,6 +135,15 @@ export const SdkComposer = memo(function SdkComposer({
     value,
     onValueChange,
     clearDraftOnSend = true,
+    followUpBehavior = DEFAULT_CHAT_FOLLOW_UP_BEHAVIOR,
+    canSteer = false,
+    queueHeld = false,
+    hasQueuedPrompts = false,
+    editingQueued = null,
+    onRemoveEditingAttachment,
+    onCancelEditingQueued,
+    onResumeQueue,
+    onPromoteFirstQueued,
     onSendPrompt,
     onInterrupt,
     onSetConfig,
@@ -146,14 +195,34 @@ export const SdkComposer = memo(function SdkComposer({
         },
         [closeViewer],
     );
-    const attachments = useComposerAttachments(
+    const existingAttachments = editingQueued?.existingAttachments ?? [];
+    const editReservedBytes = existingAttachments.reduce((sum, a) => sum + a.sizeBytes, 0);
+    // Keep the normal draft's attachment controller alive across edit mode so pending uploads
+    // and previews on the normal draft are never discarded when editing a queued prompt.
+    const draftAttachments = useComposerAttachments(
         canAttach ? (attachmentTarget ?? null) : null,
         uploadAttachment,
         beforeRevoke,
     );
+    const editAttachments = useComposerAttachments(
+        canAttach && editingQueued ? (attachmentTarget ?? null) : null,
+        uploadAttachment,
+        beforeRevoke,
+        { count: existingAttachments.length, bytes: editReservedBytes },
+        editingQueued
+            ? `${editingQueued.promptId}:${editingQueued.promptRevision ?? 0}`
+            : undefined,
+    );
+    const attachments = editingQueued ? editAttachments : draftAttachments;
     const { drafts, addFiles } = attachments;
-    const attachEnabled = attachments.enabled && !disabled;
-    const attachFiles = useCallback((files: File[]) => void addFiles(files), [addFiles]);
+    const attachEnabled = attachments.enabled && !disabled && !(editingQueued && sending);
+    const attachFiles = useCallback(
+        (files: File[]) => {
+            if (!attachEnabled) return;
+            void addFiles(files);
+        },
+        [attachEnabled, addFiles],
+    );
     useChatPaneImagePaste(rootRef, textareaRef, attachEnabled ? attachFiles : null);
     const openDraft = useCallback(
         (index: number) => {
@@ -169,9 +238,25 @@ export const SdkComposer = memo(function SdkComposer({
         },
         [drafts, openViewer],
     );
-    const canSend = !disabled && !sending && !attachments.preparing && canSendPrompt(text, drafts);
-    const hasDraftContent = text.trim().length > 0 || drafts.length > 0;
-    const hasAttachmentContent = drafts.length > 0 || attachments.errors.length > 0;
+    const hasExistingAttachments = existingAttachments.length > 0;
+    const canSend =
+        !disabled &&
+        !sending &&
+        !attachments.preparing &&
+        (hasExistingAttachments
+            ? drafts.every((d) => d.state === "ready")
+            : canSendPrompt(text, drafts));
+    const hasDraftContent = text.trim().length > 0 || drafts.length > 0 || hasExistingAttachments;
+    const hasAttachmentContent =
+        hasExistingAttachments || drafts.length > 0 || attachments.errors.length > 0;
+
+    // Focus textarea when entering edit mode for a queued message.
+    const editingPromptId = editingQueued?.promptId ?? null;
+    useEffect(() => {
+        if (editingPromptId !== null) {
+            textareaRef.current?.focus();
+        }
+    }, [editingPromptId]);
 
     const turnKey = turnKeyFor(isRunning, activeTurnId);
     const interruptInProgress = turnKey !== null && interruptedTurnKey === turnKey;
@@ -259,53 +344,148 @@ export const SdkComposer = memo(function SdkComposer({
         return () => observer.disconnect();
     }, [measureTextarea]);
 
-    const { readyIds, clearSent, submit } = attachments;
-    const handleSend = useCallback(async () => {
-        if (!canSend) return;
-        const trimmed = text.trim();
-        const attachmentIds = readyIds();
-        if (attachmentIds === null) return;
-        const submittedRev = uncontrolledRevRef.current;
-        setSending(true);
-        // An unmount meanwhile disposes the drafts: it must not discard what this send claims.
-        const release = submit(attachmentIds);
-        try {
-            await onSendPrompt(trimmed, attachmentIds);
-            clearSent(attachmentIds);
-            if (clearDraftOnSend) {
-                if (onValueChange) {
-                    onValueChange("");
-                } else if (uncontrolledRevRef.current === submittedRev) {
-                    uncontrolledRevRef.current += 1;
-                    setUncontrolledText("");
+    const { readyIds, clearSent, submit, snapshotPreviews } = attachments;
+    const isMac = isMacPlatform();
+    const isSlashPrompt = isSdkSlashCommandPrompt(text);
+    const canPromoteEdit = (!isRunning && queueHeld) || (canSteer && !isSlashPrompt);
+    const effectiveRunningMode: SdkPromptFollowUpMode =
+        followUpBehavior === "steer" && canSteer && !isSlashPrompt ? "steer" : "queue";
+    const showResumeButton =
+        !isRunning &&
+        queueHeld &&
+        hasQueuedPrompts &&
+        !hasDraftContent &&
+        editingQueued === null &&
+        onResumeQueue !== undefined;
+
+    const handleSend = useCallback(
+        async (submitOpts?: { invertMode?: boolean }) => {
+            if (!canSend) return;
+            const trimmed = text.trim();
+            const attachmentIds = readyIds();
+            if (attachmentIds === null) return;
+            const submittedRev = uncontrolledRevRef.current;
+            const sendOptions: SdkComposerSendOptions = {};
+            if (editingQueued) {
+                if (submitOpts?.invertMode && canPromoteEdit) {
+                    sendOptions.promote = true;
                 }
+            } else if (isRunning) {
+                if (submitOpts?.invertMode && canSteer && !isSlashPrompt) {
+                    sendOptions.mode = effectiveRunningMode === "steer" ? "queue" : "steer";
+                } else {
+                    sendOptions.mode = effectiveRunningMode;
+                }
+            } else if (queueHeld && hasQueuedPrompts) {
+                sendOptions.mode = "queue";
             }
+
+            if (sendOptions.mode === "queue" && attachmentIds.length > 0) {
+                const previews = snapshotPreviews(attachmentIds);
+                if (previews.length > 0) sendOptions.previewImages = previews;
+            }
+
+            setSending(true);
+            // An unmount meanwhile disposes the drafts: it must not discard what this send claims.
+            const release = submit(attachmentIds);
+            try {
+                await onSendPrompt(trimmed, attachmentIds, sendOptions);
+                clearSent(attachmentIds);
+                if (clearDraftOnSend && !editingQueued) {
+                    if (onValueChange) {
+                        onValueChange("");
+                    } else if (uncontrolledRevRef.current === submittedRev) {
+                        uncontrolledRevRef.current += 1;
+                        setUncontrolledText("");
+                    }
+                }
+            } catch {
+                // Preserve draft text; parent handles surfacing the error.
+            } finally {
+                release();
+                setSending(false);
+            }
+        },
+        [
+            canSend,
+            text,
+            readyIds,
+            editingQueued,
+            canPromoteEdit,
+            canSteer,
+            isRunning,
+            queueHeld,
+            isSlashPrompt,
+            effectiveRunningMode,
+            hasQueuedPrompts,
+            snapshotPreviews,
+            submit,
+            onSendPrompt,
+            clearSent,
+            clearDraftOnSend,
+            onValueChange,
+        ],
+    );
+
+    const handleResumeClick = useCallback(async () => {
+        if (disabled || sending || !onResumeQueue) return;
+        setSending(true);
+        try {
+            await onResumeQueue();
         } catch {
-            // Preserve draft text; parent handles surfacing the error.
+            // Parent surfaces the error.
         } finally {
-            release();
             setSending(false);
         }
-    }, [canSend, text, readyIds, submit, onSendPrompt, clearSent, clearDraftOnSend, onValueChange]);
+    }, [disabled, sending, onResumeQueue]);
 
     const handleKeyDown = (event: React.KeyboardEvent<HTMLTextAreaElement>) => {
+        const modPressed = isMac
+            ? event.metaKey && !event.ctrlKey
+            : event.ctrlKey && !event.metaKey;
+        if (
+            event.key === "Enter" &&
+            modPressed &&
+            event.shiftKey &&
+            !event.altKey &&
+            !event.nativeEvent.isComposing
+        ) {
+            if (hasQueuedPrompts && !editingQueued && onPromoteFirstQueued) {
+                event.preventDefault();
+                if (!event.repeat) void onPromoteFirstQueued();
+                return;
+            }
+        }
+        if (
+            event.key === "Enter" &&
+            modPressed &&
+            !event.shiftKey &&
+            !event.altKey &&
+            !event.nativeEvent.isComposing
+        ) {
+            event.preventDefault();
+            void handleSend({ invertMode: true });
+            return;
+        }
         if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
             event.preventDefault();
             void handleSend();
             return;
         }
-        if (
-            event.key === "Escape" &&
-            interruptOnEscape &&
-            isRunning &&
-            !event.nativeEvent.isComposing
-        ) {
-            event.preventDefault();
-            // A soft interrupt only, once per turn: Force Stop can end the session,
-            // so it stays behind its own button.
-            if (event.repeat || interruptInProgress || disabled || turnKey === null) return;
-            setInterruptedTurnKey(turnKey);
-            void onInterrupt(false);
+        if (event.key === "Escape" && !event.nativeEvent.isComposing) {
+            if (editingQueued && onCancelEditingQueued) {
+                event.preventDefault();
+                onCancelEditingQueued();
+                return;
+            }
+            if (interruptOnEscape && isRunning) {
+                event.preventDefault();
+                // A soft interrupt only, once per turn: Force Stop can end the session,
+                // so it stays behind its own button.
+                if (event.repeat || interruptInProgress || disabled || turnKey === null) return;
+                setInterruptedTurnKey(turnKey);
+                void onInterrupt(false);
+            }
         }
     };
 
@@ -324,7 +504,45 @@ export const SdkComposer = memo(function SdkComposer({
         void onSetConfig?.(buildPermissionConfigPatch(permissionField, nextValue));
     };
 
-    const showSendButton = !isRunning || hasDraftContent;
+    const showSendButton = !isRunning || hasDraftContent || editingQueued !== null;
+    const modHint = isMac ? "⌘↵" : "Ctrl+↵";
+    const sendButtonKind: "resume" | "save_edit" | "steer" | "queue" | "send" = showResumeButton
+        ? "resume"
+        : editingQueued !== null
+          ? "save_edit"
+          : isRunning && hasDraftContent
+            ? effectiveRunningMode === "steer"
+                ? "steer"
+                : "queue"
+            : !isRunning && queueHeld && hasQueuedPrompts && hasDraftContent
+              ? "queue"
+              : "send";
+    const sendAriaLabel =
+        sendButtonKind === "resume"
+            ? "Resume queue"
+            : sendButtonKind === "save_edit"
+              ? "Save queued message"
+              : sendButtonKind === "steer"
+                ? "Steer"
+                : sendButtonKind === "queue"
+                  ? "Queue message"
+                  : "Send";
+    const sendTitle =
+        sendButtonKind === "resume"
+            ? "Resume queued messages"
+            : sendButtonKind === "save_edit"
+              ? canPromoteEdit
+                  ? `Save edit (Enter) · ${modHint} to save & send now`
+                  : "Save edit (Enter)"
+              : sendButtonKind === "steer"
+                ? `Steer active turn (Enter) · ${modHint} to queue`
+                : sendButtonKind === "queue"
+                  ? isRunning && canSteer && !isSlashPrompt
+                      ? `Queue message (Enter) · ${modHint} to steer`
+                      : !isRunning && queueHeld
+                        ? "Add to paused queue (Enter)"
+                        : "Queue message (Enter)"
+                  : "Send (Enter)";
     const stopButtonText = showForceStop
         ? "Force Stop"
         : interruptInProgress
@@ -395,15 +613,34 @@ export const SdkComposer = memo(function SdkComposer({
                         isDragOver &&
                             "border-accent shadow-[0_0_0_3px_color-mix(in_srgb,var(--accent)_24%,transparent)]",
                     )}>
+                    {editingQueued ? (
+                        <div
+                            data-testid="sdk-composer-editing-bar"
+                            className="border-border/50 flex items-center justify-between gap-2 border-b px-3 py-1.5 text-xs">
+                            <span className="text-foreground font-medium">
+                                Editing queued message
+                            </span>
+                            <button
+                                type="button"
+                                disabled={sending}
+                                onClick={() => onCancelEditingQueued?.()}
+                                className="text-muted-foreground hover:text-foreground focus-visible:ring-ring rounded px-1.5 py-0.5 text-xs font-medium transition-colors focus-visible:ring-2 focus-visible:outline-none disabled:opacity-50">
+                                Cancel
+                            </button>
+                        </div>
+                    ) : null}
+
                     {hasAttachmentContent ? (
                         <div className="border-border/50 border-b px-3 pt-2.5 pb-2">
                             <ComposerAttachmentStrip
                                 drafts={drafts}
+                                existingAttachments={existingAttachments}
                                 errors={attachments.errors}
                                 locked={sending}
                                 onOpen={openDraft}
                                 onRemove={attachments.remove}
                                 onRetry={attachments.retry}
+                                onRemoveExisting={onRemoveEditingAttachment}
                             />
                         </div>
                     ) : null}
@@ -413,7 +650,7 @@ export const SdkComposer = memo(function SdkComposer({
                             <>
                                 <button
                                     type="button"
-                                    disabled={disabled}
+                                    disabled={!attachEnabled}
                                     aria-label="Attach images"
                                     title="Attach images"
                                     onClick={() => fileInputRef.current?.click()}
@@ -674,23 +911,76 @@ export const SdkComposer = memo(function SdkComposer({
                                 <button
                                     key="send-control"
                                     type="button"
-                                    aria-label="Send"
-                                    title="Send (Enter)"
-                                    disabled={!canSend}
-                                    onClick={() => void handleSend()}
+                                    aria-label={sendAriaLabel}
+                                    title={sendTitle}
+                                    disabled={showResumeButton ? disabled || sending : !canSend}
+                                    onClick={() =>
+                                        void (showResumeButton ? handleResumeClick() : handleSend())
+                                    }
                                     className="bg-accent text-accent-foreground hover:bg-accent/90 focus-visible:ring-ring inline-flex size-8 shrink-0 items-center justify-center rounded-full transition-colors focus-visible:ring-2 focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-35">
-                                    <svg
-                                        aria-hidden="true"
-                                        viewBox="0 0 24 24"
-                                        fill="none"
-                                        stroke="currentColor"
-                                        strokeWidth="2.4"
-                                        strokeLinecap="round"
-                                        strokeLinejoin="round"
-                                        className="size-4">
-                                        <path d="M12 19V5" />
-                                        <path d="m5 12 7-7 7 7" />
-                                    </svg>
+                                    {sendButtonKind === "resume" ? (
+                                        <svg
+                                            aria-hidden="true"
+                                            viewBox="0 0 24 24"
+                                            fill="currentColor"
+                                            className="size-3.5 translate-x-[1px]">
+                                            <polygon points="6 3 20 12 6 21 6 3" />
+                                        </svg>
+                                    ) : sendButtonKind === "save_edit" ? (
+                                        <svg
+                                            aria-hidden="true"
+                                            viewBox="0 0 24 24"
+                                            fill="none"
+                                            stroke="currentColor"
+                                            strokeWidth="2.4"
+                                            strokeLinecap="round"
+                                            strokeLinejoin="round"
+                                            className="size-4">
+                                            <polyline points="20 6 9 17 4 12" />
+                                        </svg>
+                                    ) : sendButtonKind === "queue" ? (
+                                        <svg
+                                            aria-hidden="true"
+                                            viewBox="0 0 24 24"
+                                            fill="none"
+                                            stroke="currentColor"
+                                            strokeWidth="2.2"
+                                            strokeLinecap="round"
+                                            strokeLinejoin="round"
+                                            className="size-4">
+                                            <path d="M11 12H3" />
+                                            <path d="M16 6H3" />
+                                            <path d="M16 18H3" />
+                                            <path d="M18 9v6" />
+                                            <path d="M21 12h-6" />
+                                        </svg>
+                                    ) : sendButtonKind === "steer" ? (
+                                        <svg
+                                            aria-hidden="true"
+                                            viewBox="0 0 24 24"
+                                            fill="none"
+                                            stroke="currentColor"
+                                            strokeWidth="2.2"
+                                            strokeLinecap="round"
+                                            strokeLinejoin="round"
+                                            className="size-4">
+                                            <polyline points="15 14 20 9 15 4" />
+                                            <path d="M4 20v-7a4 4 0 0 1 4-4h12" />
+                                        </svg>
+                                    ) : (
+                                        <svg
+                                            aria-hidden="true"
+                                            viewBox="0 0 24 24"
+                                            fill="none"
+                                            stroke="currentColor"
+                                            strokeWidth="2.4"
+                                            strokeLinecap="round"
+                                            strokeLinejoin="round"
+                                            className="size-4">
+                                            <path d="M12 19V5" />
+                                            <path d="m5 12 7-7 7 7" />
+                                        </svg>
+                                    )}
                                 </button>
                             ) : null}
                         </div>

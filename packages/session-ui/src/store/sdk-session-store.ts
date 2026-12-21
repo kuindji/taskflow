@@ -3,8 +3,11 @@ import {
     MSG,
     SDK_TRANSCRIPT_GENERATION,
     type SdkAgentType,
+    type SdkImageAttachment,
     type SdkItemDeltaField,
     type SdkPendingRequest,
+    type SdkPromptFollowUpMode,
+    type SdkQueuedPrompt,
     type SdkSessionConfig,
     type SdkSessionHistoryPagePayload,
     type SdkSessionHistoryPageResponse,
@@ -12,6 +15,15 @@ import {
     type SdkSessionItemDetailPayload,
     type SdkSessionItemDetailResponse,
     type SdkSessionPromptPayload,
+    type SdkSessionPromptResponse,
+    type SdkSessionQueueChangedEvent,
+    type SdkSessionQueueEditPayload,
+    type SdkSessionQueueEditResponse,
+    type SdkSessionQueuePromotePayload,
+    type SdkSessionQueueRemovePayload,
+    type SdkSessionQueueReorderPayload,
+    type SdkSessionQueueResumePayload,
+    type SdkSessionQueueState,
     type SdkSessionRespondRequestPayload,
     type SdkSessionResyncEvent,
     type SdkSessionSetConfigPayload,
@@ -32,6 +44,37 @@ import type { SdkSessionMeta, SdkTransport } from "../types";
 export const SDK_ITEM_DETAIL_CHUNK_LIMIT = 128 * 1024;
 
 export type SdkConnectionState = "loading" | "ready" | "error";
+
+export interface SdkOptimisticQueuedPreview {
+    id: string;
+    name: string;
+    previewUrl: string;
+}
+
+export interface SdkOptimisticQueuedPrompt {
+    clientMessageId: string;
+    text: string;
+    previewImages?: SdkOptimisticQueuedPreview[];
+    createdAt: string;
+    ackRevision?: number;
+}
+
+export interface SdkQueuedEditDraft {
+    promptId: string;
+    promptRevision: number;
+    editRevision: number;
+    text: string;
+    existingAttachments: SdkImageAttachment[];
+    originalText: string;
+    originalAttachmentIds: string[];
+}
+
+export interface SdkSendPromptOptions {
+    mode?: SdkPromptFollowUpMode;
+    sessionKey?: string;
+    clientMessageId?: string;
+    previewImages?: SdkOptimisticQueuedPreview[];
+}
 
 export interface SdkSessionState {
     backendId: string;
@@ -56,6 +99,10 @@ export interface SdkSessionState {
     fileSearchFullOutputByItemId: Record<string, string>;
     fileSearchStreamOutputByItemId: Record<string, string>;
     pendingRequests: SdkPendingRequest[];
+    queuedPrompts: SdkQueuedPrompt[];
+    queueHeld: boolean;
+    queueRevision: number;
+    optimisticQueuedPrompts: SdkOptimisticQueuedPrompt[];
 }
 
 export interface SdkSubscribeOptions {
@@ -71,8 +118,15 @@ export interface SdkSessionStoreState {
     sessions: Record<string, SdkSessionState>;
     draftsBySession: Record<string, string>;
     draftRevisionsBySession: Record<string, number>;
+    queuedEditsBySession: Record<string, SdkQueuedEditDraft>;
     setDraft: (key: string, text: string) => void;
     clearDraftIfRevision: (key: string, expectedRevision: number) => void;
+    beginQueuedEdit: (key: string, prompt: SdkQueuedPrompt) => void;
+    reconcileQueuedEdit: (key: string, prompt: SdkQueuedPrompt) => void;
+    updateQueuedEditText: (key: string, text: string) => void;
+    removeQueuedEditAttachment: (key: string, attachmentId: string) => void;
+    cancelQueuedEdit: (key: string) => void;
+    clearQueuedEditIfMatch: (key: string, promptId: string, editRevision: number) => void;
     subscribe: (
         backendId: string,
         sessionId: string,
@@ -100,6 +154,28 @@ export interface SdkSessionStoreState {
         sessionId: string,
         text: string,
         attachments?: string[],
+        options?: SdkSendPromptOptions,
+    ) => Promise<SdkSessionPromptResponse | undefined>;
+    editQueuedPrompt: (
+        transport: SdkTransport,
+        payload: SdkSessionQueueEditPayload,
+    ) => Promise<SdkSessionQueueEditResponse | undefined>;
+    removeQueuedPrompt: (
+        transport: SdkTransport,
+        sessionId: string,
+        promptId: string,
+    ) => Promise<void>;
+    reorderQueuedPrompt: (
+        transport: SdkTransport,
+        sessionId: string,
+        promptId: string,
+        beforePromptId: string | null,
+    ) => Promise<void>;
+    resumeQueue: (transport: SdkTransport, sessionId: string, promptId?: string) => Promise<void>;
+    promoteQueuedPrompt: (
+        transport: SdkTransport,
+        sessionId: string,
+        promptId: string,
     ) => Promise<void>;
     interrupt: (transport: SdkTransport, sessionId: string, force?: boolean) => Promise<void>;
     respondRequest: (
@@ -124,6 +200,7 @@ interface SessionRuntime {
     syncing: boolean;
     syncEpoch: number;
     pendingBuffer: SdkStreamEnvelope[];
+    pendingQueueEvents: SdkSessionQueueChangedEvent[];
     disposed: boolean;
     inFlightSubscribe?: Promise<void>;
     unsubscribeEvents: () => void;
@@ -147,6 +224,100 @@ function makeDetailTokenKey(sessionKey: string, loadKey: string): string {
 
 function makeDetailLoadingKey(itemId: string, field: SdkItemDeltaField): string {
     return `${itemId}:${field}`;
+}
+
+let nextOptimisticClientId = 0;
+let nextQueuedEditRevision = 0;
+
+function makeClientMessageId(): string {
+    if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+        return `cm_${crypto.randomUUID().replace(/-/g, "")}`;
+    }
+    return `cm_${Date.now().toString(36)}_${(++nextOptimisticClientId).toString(36)}`;
+}
+
+function revokeOptimisticPreviews(entries: readonly SdkOptimisticQueuedPrompt[]): void {
+    if (typeof URL === "undefined" || typeof URL.revokeObjectURL !== "function") return;
+    for (const entry of entries) {
+        for (const img of entry.previewImages ?? []) {
+            if (img.previewUrl.startsWith("blob:")) {
+                URL.revokeObjectURL(img.previewUrl);
+            }
+        }
+    }
+}
+
+function pruneReconciledOptimistic(
+    optimistic: readonly SdkOptimisticQueuedPrompt[],
+    queuedPrompts: readonly SdkQueuedPrompt[],
+    queueRevision: number,
+): SdkOptimisticQueuedPrompt[] {
+    if (optimistic.length === 0) return [];
+    const serverClientIds = new Set<string>();
+    for (const prompt of queuedPrompts) {
+        if (prompt.clientMessageId) serverClientIds.add(prompt.clientMessageId);
+    }
+    const kept: SdkOptimisticQueuedPrompt[] = [];
+    const dropped: SdkOptimisticQueuedPrompt[] = [];
+    for (const entry of optimistic) {
+        const matchedServer = serverClientIds.has(entry.clientMessageId);
+        const caughtUpAfterAck =
+            entry.ackRevision !== undefined && queueRevision >= entry.ackRevision;
+        if (matchedServer || caughtUpAfterAck) {
+            dropped.push(entry);
+        } else {
+            kept.push(entry);
+        }
+    }
+    if (dropped.length > 0) revokeOptimisticPreviews(dropped);
+    return dropped.length === 0 ? (optimistic as SdkOptimisticQueuedPrompt[]) : kept;
+}
+
+function applyQueueStateToSession(
+    session: SdkSessionState,
+    queueState: SdkSessionQueueState,
+): SdkSessionState {
+    if (queueState.revision < session.queueRevision) return session;
+    const nextQueued = queueState.queuedPrompts.map((p) => ({
+        ...p,
+        ...(p.attachments ? { attachments: p.attachments.map((a) => ({ ...a })) } : {}),
+    }));
+    const nextOptimistic = pruneReconciledOptimistic(
+        session.optimisticQueuedPrompts,
+        nextQueued,
+        queueState.revision,
+    );
+    const nextActiveSteering = queueState.activeSteering === true ? true : undefined;
+    const metaChanged = session.snapshotMeta.activeSteering !== nextActiveSteering;
+    const nextMeta = metaChanged
+        ? {
+              ...session.snapshotMeta,
+              ...(nextActiveSteering ? { activeSteering: true } : {}),
+          }
+        : session.snapshotMeta;
+    if (metaChanged && !nextActiveSteering) {
+        delete nextMeta.activeSteering;
+    }
+    return {
+        ...session,
+        queuedPrompts: nextQueued,
+        queueHeld: queueState.queueHeld,
+        queueRevision: queueState.revision,
+        optimisticQueuedPrompts: nextOptimistic,
+        snapshotMeta: nextMeta,
+    };
+}
+
+function isQueueChangedEvent(payload: unknown): payload is SdkSessionQueueChangedEvent {
+    if (!payload || typeof payload !== "object") return false;
+    const candidate = payload as Partial<SdkSessionQueueChangedEvent>;
+    return (
+        typeof candidate.sessionId === "string" &&
+        typeof candidate.generation === "string" &&
+        typeof candidate.revision === "number" &&
+        Array.isArray(candidate.queuedPrompts) &&
+        typeof candidate.queueHeld === "boolean"
+    );
 }
 
 function omitRecordKey<T>(record: Record<string, T>, keyToOmit: string): Record<string, T> {
@@ -205,6 +376,7 @@ function buildSnapshotMeta(snapshot: SdkSessionSnapshot, agentType?: SdkAgentTyp
         usage: snapshot.usage,
         error: derivedError,
         ...(snapshot.imageInput ? { imageInput: true } : {}),
+        ...(snapshot.activeSteering ? { activeSteering: true } : {}),
     };
 }
 
@@ -234,6 +406,10 @@ function createInitialSessionState(
         fileSearchFullOutputByItemId: {},
         fileSearchStreamOutputByItemId: {},
         pendingRequests: [],
+        queuedPrompts: [],
+        queueHeld: false,
+        queueRevision: 0,
+        optimisticQueuedPrompts: [],
     };
 }
 
@@ -250,6 +426,25 @@ function applySnapshotToState(
             itemOrder.push(item.id);
         }
         itemsById[item.id] = item;
+    }
+
+    const queuedPrompts = snapshot.queuedPrompts
+        ? snapshot.queuedPrompts.map((p) => ({
+              ...p,
+              ...(p.attachments ? { attachments: p.attachments.map((a) => ({ ...a })) } : {}),
+          }))
+        : [];
+    const queueRevision = snapshot.queueRevision ?? 0;
+    const prevOptimistic =
+        prev && prev.generation === snapshot.generation
+            ? pruneReconciledOptimistic(prev.optimisticQueuedPrompts, queuedPrompts, queueRevision)
+            : [];
+    if (
+        prev &&
+        prev.generation !== snapshot.generation &&
+        prev.optimisticQueuedPrompts.length > 0
+    ) {
+        revokeOptimisticPreviews(prev.optimisticQueuedPrompts);
     }
 
     return {
@@ -270,6 +465,10 @@ function applySnapshotToState(
         fileSearchFullOutputByItemId: {},
         fileSearchStreamOutputByItemId: {},
         pendingRequests: [...snapshot.pendingRequests],
+        queuedPrompts,
+        queueHeld: snapshot.queueHeld === true,
+        queueRevision,
+        optimisticQueuedPrompts: prevOptimistic,
     };
 }
 
@@ -629,6 +828,11 @@ function applyStreamEvent(
                     usage: { ...state.snapshotMeta.usage, ...event.usage },
                 },
             };
+        default:
+            return {
+                ...state,
+                lastSequence: sequence,
+            };
     }
 }
 
@@ -682,6 +886,9 @@ export const useSdkSessionStore = create<SdkSessionStoreState>((set, get) => {
                 if (shouldEvict(key, session.backendId)) {
                     sessionsChanged = true;
                     evictedKeys.add(key);
+                    if (session.optimisticQueuedPrompts.length > 0) {
+                        revokeOptimisticPreviews(session.optimisticQueuedPrompts);
+                    }
                     continue;
                 }
                 nextSessions[key] = session;
@@ -704,11 +911,23 @@ export const useSdkSessionStore = create<SdkSessionStoreState>((set, get) => {
                 }
                 nextRevisions[key] = rev;
             }
-            if (!sessionsChanged && !draftsChanged && !revisionsChanged) return state;
+            const nextQueuedEdits: Record<string, SdkQueuedEditDraft> = {};
+            let queuedEditsChanged = false;
+            for (const [key, edit] of Object.entries(state.queuedEditsBySession)) {
+                if (evictedKeys.has(key) || shouldEvict(key, backendOfKey(key))) {
+                    queuedEditsChanged = true;
+                    continue;
+                }
+                nextQueuedEdits[key] = edit;
+            }
+            if (!sessionsChanged && !draftsChanged && !revisionsChanged && !queuedEditsChanged) {
+                return state;
+            }
             return {
                 ...(sessionsChanged ? { sessions: nextSessions } : {}),
                 ...(draftsChanged ? { draftsBySession: nextDrafts } : {}),
                 ...(revisionsChanged ? { draftRevisionsBySession: nextRevisions } : {}),
+                ...(queuedEditsChanged ? { queuedEditsBySession: nextQueuedEdits } : {}),
             };
         });
         for (const key of evictedKeys) {
@@ -733,6 +952,7 @@ export const useSdkSessionStore = create<SdkSessionStoreState>((set, get) => {
         runtime.syncEpoch = epoch;
         runtime.syncing = true;
         runtime.pendingBuffer = [];
+        runtime.pendingQueueEvents = [];
 
         const prevSession = get().sessions[runtime.key];
         const prevGeneration = prevSession?.generation ?? null;
@@ -886,10 +1106,14 @@ export const useSdkSessionStore = create<SdkSessionStoreState>((set, get) => {
             if (!gapDetected && nextSession.lastSequence < response.lastSequence) {
                 gapDetected = true;
             }
+            if (!gapDetected && response.queueState) {
+                nextSession = applyQueueStateToSession(nextSession, response.queueState);
+            }
         }
 
         if (gapDetected) {
             runtime.pendingBuffer = [];
+            runtime.pendingQueueEvents = [];
             await runSync(runtime, { forceFullSnapshot: true, agentType: options.agentType });
             return;
         }
@@ -897,6 +1121,8 @@ export const useSdkSessionStore = create<SdkSessionStoreState>((set, get) => {
         // Drain buffered events strictly in contiguous sequence order.
         const buffered = runtime.pendingBuffer;
         runtime.pendingBuffer = [];
+        const bufferedQueueEvents = runtime.pendingQueueEvents;
+        runtime.pendingQueueEvents = [];
 
         const matchingGen: SdkStreamEnvelope[] = [];
         let foreignGenerationDetected = false;
@@ -941,6 +1167,17 @@ export const useSdkSessionStore = create<SdkSessionStoreState>((set, get) => {
             }
         }
 
+        if (!gapDetected && bufferedQueueEvents.length > 0) {
+            const matchingQueueEvents = bufferedQueueEvents
+                .filter((ev) => ev.generation === nextSession.generation)
+                .sort((a, b) => a.revision - b.revision);
+            for (const qEv of matchingQueueEvents) {
+                if (qEv.revision > nextSession.queueRevision) {
+                    nextSession = applyQueueStateToSession(nextSession, qEv);
+                }
+            }
+        }
+
         set((state) => ({
             sessions: {
                 ...state.sessions,
@@ -962,8 +1199,42 @@ export const useSdkSessionStore = create<SdkSessionStoreState>((set, get) => {
         if (wsEvent.type === MSG.SDK_SESSION_RESYNC && isResyncEvent(wsEvent.payload)) {
             if (wsEvent.payload.sessionIds.includes(runtime.sessionId)) {
                 runtime.pendingBuffer = [];
+                runtime.pendingQueueEvents = [];
                 void runSync(runtime, { forceFullSnapshot: true });
             }
+            return;
+        }
+
+        if (
+            wsEvent.type === MSG.SDK_SESSION_QUEUE_CHANGED &&
+            isQueueChangedEvent(wsEvent.payload)
+        ) {
+            const qEvent = wsEvent.payload;
+            if (qEvent.sessionId !== runtime.sessionId) return;
+            if (runtime.syncing) {
+                runtime.pendingQueueEvents.push(qEvent);
+                return;
+            }
+            const current = get().sessions[runtime.key];
+            if (!current || current.connectionState === "error") return;
+            if (current.generation === null) {
+                runtime.pendingQueueEvents.push(qEvent);
+                return;
+            }
+            if (qEvent.generation !== current.generation) {
+                runtime.pendingBuffer = [];
+                runtime.pendingQueueEvents = [];
+                void runSync(runtime, { forceFullSnapshot: true });
+                return;
+            }
+            if (qEvent.revision < current.queueRevision) return;
+            const updated = applyQueueStateToSession(current, qEvent);
+            set((state) => ({
+                sessions: {
+                    ...state.sessions,
+                    [runtime.key]: updated,
+                },
+            }));
             return;
         }
 
@@ -1024,6 +1295,115 @@ export const useSdkSessionStore = create<SdkSessionStoreState>((set, get) => {
         sessions: {},
         draftsBySession: {},
         draftRevisionsBySession: {},
+        queuedEditsBySession: {},
+
+        beginQueuedEdit(key, prompt) {
+            set((state) => {
+                const nextEditRevision = ++nextQueuedEditRevision;
+                const existingAttachments = (prompt.attachments ?? []).map((a) => ({ ...a }));
+                return {
+                    queuedEditsBySession: {
+                        ...state.queuedEditsBySession,
+                        [key]: {
+                            promptId: prompt.id,
+                            promptRevision: prompt.revision,
+                            editRevision: nextEditRevision,
+                            text: prompt.text,
+                            existingAttachments,
+                            originalText: prompt.text,
+                            originalAttachmentIds: existingAttachments.map((a) => a.id),
+                        },
+                    },
+                };
+            });
+        },
+
+        reconcileQueuedEdit(key, prompt) {
+            set((state) => {
+                const prev = state.queuedEditsBySession[key];
+                if (!prev || prev.promptId !== prompt.id) return state;
+                const serverAttachments = (prompt.attachments ?? []).map((a) => ({ ...a }));
+                // Preserve any existing-attachment removals the user made in their newer draft.
+                const prevCurrentIds = new Set(prev.existingAttachments.map((a) => a.id));
+                const userRemovedIds = new Set(
+                    prev.originalAttachmentIds.filter((id) => !prevCurrentIds.has(id)),
+                );
+                const mergedAttachments = serverAttachments.filter(
+                    (a) => !userRemovedIds.has(a.id),
+                );
+                return {
+                    queuedEditsBySession: {
+                        ...state.queuedEditsBySession,
+                        [key]: {
+                            ...prev,
+                            promptRevision: prompt.revision,
+                            existingAttachments: mergedAttachments,
+                            originalText: prompt.text,
+                            originalAttachmentIds: serverAttachments.map((a) => a.id),
+                        },
+                    },
+                };
+            });
+        },
+
+        updateQueuedEditText(key, text) {
+            set((state) => {
+                const prev = state.queuedEditsBySession[key];
+                if (!prev || prev.text === text) return state;
+                return {
+                    queuedEditsBySession: {
+                        ...state.queuedEditsBySession,
+                        [key]: {
+                            ...prev,
+                            text,
+                            editRevision: ++nextQueuedEditRevision,
+                        },
+                    },
+                };
+            });
+        },
+
+        removeQueuedEditAttachment(key, attachmentId) {
+            set((state) => {
+                const prev = state.queuedEditsBySession[key];
+                if (!prev) return state;
+                const nextAttachments = prev.existingAttachments.filter(
+                    (a) => a.id !== attachmentId,
+                );
+                if (nextAttachments.length === prev.existingAttachments.length) return state;
+                return {
+                    queuedEditsBySession: {
+                        ...state.queuedEditsBySession,
+                        [key]: {
+                            ...prev,
+                            existingAttachments: nextAttachments,
+                            editRevision: ++nextQueuedEditRevision,
+                        },
+                    },
+                };
+            });
+        },
+
+        cancelQueuedEdit(key) {
+            set((state) => {
+                if (!(key in state.queuedEditsBySession)) return state;
+                return {
+                    queuedEditsBySession: omitRecordKey(state.queuedEditsBySession, key),
+                };
+            });
+        },
+
+        clearQueuedEditIfMatch(key, promptId, editRevision) {
+            set((state) => {
+                const prev = state.queuedEditsBySession[key];
+                if (!prev || prev.promptId !== promptId || prev.editRevision !== editRevision) {
+                    return state;
+                }
+                return {
+                    queuedEditsBySession: omitRecordKey(state.queuedEditsBySession, key),
+                };
+            });
+        },
 
         setDraft(key, text) {
             set((state) => {
@@ -1080,6 +1460,7 @@ export const useSdkSessionStore = create<SdkSessionStoreState>((set, get) => {
                 syncing: true,
                 syncEpoch: 0,
                 pendingBuffer: [],
+                pendingQueueEvents: [],
                 disposed: false,
                 unsubscribeEvents: () => {},
             };
@@ -1304,13 +1685,161 @@ export const useSdkSessionStore = create<SdkSessionStoreState>((set, get) => {
             }
         },
 
-        async sendPrompt(transport, sessionId, text, attachments) {
+        async sendPrompt(transport, sessionId, text, attachments, options) {
+            const sessionKey = options?.sessionKey;
+            const currentSession = sessionKey ? get().sessions[sessionKey] : undefined;
+            const willLikelyQueue =
+                currentSession !== undefined &&
+                options?.mode !== "steer" &&
+                (currentSession.snapshotMeta.state === "working" ||
+                    currentSession.snapshotMeta.activeTurnId != null ||
+                    currentSession.queueHeld ||
+                    currentSession.queuedPrompts.length > 0);
+            // Always stamp a `clientMessageId` when invoked from a session-scoped composer so
+            // the backend recognizes a queue-capable client even when the composer appears idle
+            // (e.g. another device started a turn right before this prompt arrived). Keep the
+            // optimistic queued row conditional on predicted queueing.
+            const clientMessageId =
+                options?.clientMessageId ?? (sessionKey ? makeClientMessageId() : undefined);
+
+            const optimisticEntry: SdkOptimisticQueuedPrompt | null =
+                sessionKey && clientMessageId && willLikelyQueue
+                    ? {
+                          clientMessageId,
+                          text,
+                          ...(options?.previewImages && options.previewImages.length > 0
+                              ? { previewImages: options.previewImages }
+                              : {}),
+                          createdAt: new Date().toISOString(),
+                      }
+                    : null;
+
+            const removeOptimistic = () => {
+                if (!sessionKey || !optimisticEntry) return;
+                const removed: SdkOptimisticQueuedPrompt[] = [];
+                set((state) => {
+                    const target = state.sessions[sessionKey];
+                    if (!target) return state;
+                    const kept: SdkOptimisticQueuedPrompt[] = [];
+                    for (const item of target.optimisticQueuedPrompts) {
+                        if (item.clientMessageId === optimisticEntry.clientMessageId) {
+                            removed.push(item);
+                        } else {
+                            kept.push(item);
+                        }
+                    }
+                    if (removed.length === 0) return state;
+                    return {
+                        sessions: {
+                            ...state.sessions,
+                            [sessionKey]: {
+                                ...target,
+                                optimisticQueuedPrompts: kept,
+                            },
+                        },
+                    };
+                });
+                if (removed.length > 0) revokeOptimisticPreviews(removed);
+            };
+
+            if (sessionKey && optimisticEntry) {
+                set((state) => {
+                    const target = state.sessions[sessionKey];
+                    if (!target) return state;
+                    return {
+                        sessions: {
+                            ...state.sessions,
+                            [sessionKey]: {
+                                ...target,
+                                optimisticQueuedPrompts: [
+                                    ...target.optimisticQueuedPrompts,
+                                    optimisticEntry,
+                                ],
+                            },
+                        },
+                    };
+                });
+            }
+
             const payload: SdkSessionPromptPayload = {
                 sessionId,
                 text,
                 ...(attachments && attachments.length > 0 ? { attachments } : {}),
+                ...(options?.mode ? { mode: options.mode } : {}),
+                ...(clientMessageId ? { clientMessageId } : {}),
             };
-            await transport.sendRequest(MSG.SDK_SESSION_PROMPT, payload);
+            try {
+                const response = await transport.sendRequest<SdkSessionPromptResponse | undefined>(
+                    MSG.SDK_SESSION_PROMPT,
+                    payload,
+                );
+                if (sessionKey && optimisticEntry) {
+                    if (response?.disposition === "queued") {
+                        const ackRevision = response.queueRevision;
+                        set((state) => {
+                            const target = state.sessions[sessionKey];
+                            if (!target) return state;
+                            const updatedOptimistic = target.optimisticQueuedPrompts.map((item) =>
+                                item.clientMessageId === optimisticEntry.clientMessageId
+                                    ? { ...item, ackRevision }
+                                    : item,
+                            );
+                            const pruned = pruneReconciledOptimistic(
+                                updatedOptimistic,
+                                target.queuedPrompts,
+                                target.queueRevision,
+                            );
+                            return {
+                                sessions: {
+                                    ...state.sessions,
+                                    [sessionKey]: {
+                                        ...target,
+                                        optimisticQueuedPrompts: pruned,
+                                    },
+                                },
+                            };
+                        });
+                    } else {
+                        removeOptimistic();
+                    }
+                }
+                return response;
+            } catch (err) {
+                removeOptimistic();
+                throw err;
+            }
+        },
+
+        async editQueuedPrompt(transport, payload) {
+            return transport.sendRequest<SdkSessionQueueEditResponse | undefined>(
+                MSG.SDK_SESSION_QUEUE_EDIT,
+                payload,
+            );
+        },
+
+        async removeQueuedPrompt(transport, sessionId, promptId) {
+            const payload: SdkSessionQueueRemovePayload = { sessionId, promptId };
+            await transport.sendRequest(MSG.SDK_SESSION_QUEUE_REMOVE, payload);
+        },
+
+        async reorderQueuedPrompt(transport, sessionId, promptId, beforePromptId) {
+            const payload: SdkSessionQueueReorderPayload = {
+                sessionId,
+                promptId,
+                beforePromptId,
+            };
+            await transport.sendRequest(MSG.SDK_SESSION_QUEUE_REORDER, payload);
+        },
+
+        async resumeQueue(transport, sessionId, promptId) {
+            const payload: SdkSessionQueueResumePayload =
+                promptId !== undefined ? { sessionId, promptId } : { sessionId };
+            await transport.sendRequest(MSG.SDK_SESSION_QUEUE_RESUME, payload);
+        },
+
+        async promoteQueuedPrompt(transport, sessionId, promptId) {
+            const payload: SdkSessionQueuePromotePayload = { sessionId, promptId };
+            await transport.sendRequest(MSG.SDK_SESSION_QUEUE_PROMOTE, payload);
         },
 
         async interrupt(transport, sessionId, force) {

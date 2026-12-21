@@ -528,3 +528,40 @@ describe("buildFeedRows hideWorkDetails", () => {
         expect(asking.map((r) => r.kind)).toEqual(["question"]);
     });
 });
+
+describe("buildFeedRows queued prompts", () => {
+    test("emits queued and optimistic rows, deduplicates by clientMessageId, and gates canSendNow on readOnly/slash/steering", () => {
+        const base = sdkState([assistant("a1", { text: "Working" })]);
+        base.snapshotMeta.activeSteering = true;
+        base.queuedPrompts = [
+            {
+                id: "q1",
+                revision: 1,
+                text: "Next step",
+                createdAt: "2026-12-21T00:00:00.000Z",
+                clientMessageId: "cm_1",
+            },
+            {
+                id: "q2",
+                revision: 1,
+                text: "/compact",
+                createdAt: "2026-12-21T00:00:01.000Z",
+            },
+        ];
+        base.optimisticQueuedPrompts = [
+            { clientMessageId: "cm_1", text: "Next step", createdAt: "2026-12-21T00:00:00.000Z" },
+            { clientMessageId: "cm_2", text: "Saving item", createdAt: "2026-12-21T00:00:02.000Z" },
+        ];
+
+        const liveRows = buildFeedRows(base, true, SUPPORTED);
+        const queuedRows = liveRows.filter((r) => r.kind === "queued");
+        expect(queuedRows).toHaveLength(3);
+        expect(queuedRows[0]?.canSendNow).toBe(true);
+        expect(queuedRows[1]?.canSendNow).toBe(false); // slash command cannot steer
+        expect(queuedRows[2]?.pending).toBe(true);
+
+        const readOnlyRows = buildFeedRows(base, false, { ...SUPPORTED, readOnly: true });
+        const roQueued = readOnlyRows.filter((r) => r.kind === "queued");
+        expect(roQueued.every((r) => r.readOnly && !r.canSendNow)).toBe(true);
+    });
+});

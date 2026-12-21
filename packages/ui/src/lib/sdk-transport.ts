@@ -3,7 +3,11 @@ import type { WsEvent } from "@taskflow/shared";
 import type { SdkTransport } from "@taskflow/session-ui";
 import { onEvent, onStatusChange, sendRequest } from "@/lib/connection-registry";
 
-const SDK_STREAM_EVENT_TYPES = [MSG.SDK_SESSION_EVENT, MSG.SDK_SESSION_RESYNC] as const;
+const SDK_STREAM_EVENT_TYPES = [
+    MSG.SDK_SESSION_EVENT,
+    MSG.SDK_SESSION_RESYNC,
+    MSG.SDK_SESSION_QUEUE_CHANGED,
+] as const;
 
 /**
  * One transport per machine, reused across pane remounts: the session store

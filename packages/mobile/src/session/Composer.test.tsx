@@ -204,7 +204,11 @@ describe("Composer", () => {
             await Promise.resolve();
         });
 
-        expect(sent).toEqual([{ sessionId: "s1", text: "Hello agent" }]);
+        expect(sent).toHaveLength(1);
+        expect(sent[0]).toMatchObject({ sessionId: "s1", text: "Hello agent" });
+        expect(typeof (sent[0] as { clientMessageId?: unknown } | undefined)?.clientMessageId).toBe(
+            "string",
+        );
         expect(useSdkSessionStore.getState().draftsBySession[sessionKey]).toBeUndefined();
 
         const afterSendInput = mountedInputs.at(-1);

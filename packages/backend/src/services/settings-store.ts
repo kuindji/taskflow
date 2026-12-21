@@ -12,6 +12,7 @@ import {
     CODEX_REASONING_EFFORTS,
     CODEX_SANDBOX_MODES,
     DEFAULT_AGENT_ACCOUNT_ID,
+    DEFAULT_CHAT_FOLLOW_UP_BEHAVIOR,
     DEFAULT_CHAT_FONT_FAMILY,
     DEFAULT_CHAT_FONT_SIZE,
     DEFAULT_CHAT_HIDE_WORK_DETAILS,
@@ -73,6 +74,7 @@ const DEFAULTS: AppSettings = {
         fontFamily: DEFAULT_CHAT_FONT_FAMILY,
         fontSize: DEFAULT_CHAT_FONT_SIZE,
         hideWorkDetails: DEFAULT_CHAT_HIDE_WORK_DETAILS,
+        followUpBehavior: DEFAULT_CHAT_FOLLOW_UP_BEHAVIOR,
     },
     layout: {
         window: { width: 1400, height: 900, isMaximized: false },
@@ -438,6 +440,10 @@ function normalizeChatSettings(settings: ChatSettings, defaults: ChatSettings): 
     let changed = false;
     if (typeof settings.hideWorkDetails !== "boolean") {
         settings.hideWorkDetails = defaults.hideWorkDetails;
+        changed = true;
+    }
+    if (settings.followUpBehavior !== "queue" && settings.followUpBehavior !== "steer") {
+        settings.followUpBehavior = defaults.followUpBehavior;
         changed = true;
     }
     return changed;

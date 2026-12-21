@@ -55,6 +55,12 @@ export interface AttachmentStoreDeps {
 
 type ReceiveStatus = 204 | 400 | 404 | 409 | 413 | 507;
 
+export interface AttachmentClaimBudget {
+    existingCount: number;
+    existingBytes: number;
+    existingIds?: ReadonlySet<string>;
+}
+
 export interface AttachmentStore {
     /** Rebuilds pending uploads from disk (after `store.init()`, before serving). */
     init(): Promise<void>;
@@ -69,7 +75,17 @@ export interface AttachmentStore {
         contentLength: number | null,
     ): Promise<ReceiveStatus>;
     /** Each claimed image's `file` is the absolute path of its bytes in `att/`. */
-    claim(sessionId: string, pendingIds: string[]): Promise<SdkPromptImage[]>;
+    claim(
+        sessionId: string,
+        pendingIds: string[],
+        budget?: AttachmentClaimBudget,
+    ): Promise<SdkPromptImage[]>;
+    /** Resolves already-claimed attachment ids from their manifests and files in `att/`. */
+    resolveClaimed(sessionId: string, attachmentIds: readonly string[]): Promise<SdkPromptImage[]>;
+    /** Reclaims already-claimed `att/` files and quota for unreferenced discarded attachments. */
+    discardClaimed(sessionId: string, attachmentIds: readonly string[]): Promise<void>;
+    /** Moves already-claimed `att/` files back to `pending/` so the composer can retry or discard them. */
+    restorePending(sessionId: string, attachmentIds: readonly string[]): Promise<void>;
     discard(sessionId: string, pendingIds: string[]): Promise<void>;
     lookup(
         sessionId: string,
@@ -743,8 +759,11 @@ export function createAttachmentStore(deps: AttachmentStoreDeps): AttachmentStor
             return receiveOwned(upload, reservation, attempt, claims, body, contentLength);
         },
 
-        async claim(sessionId, pendingIds) {
-            if (pendingIds.length > MEDIA_LIMITS.maxAttachments) {
+        async claim(sessionId, pendingIds, budget) {
+            const existingCount = budget?.existingCount ?? 0;
+            const existingBytes = budget?.existingBytes ?? 0;
+            const existingIds = budget?.existingIds;
+            if (existingCount + pendingIds.length > MEDIA_LIMITS.maxAttachments) {
                 throw new Error("Too many attachments");
             }
             if (new Set(pendingIds).size !== pendingIds.length) {
@@ -753,13 +772,21 @@ export function createAttachmentStore(deps: AttachmentStoreDeps): AttachmentStor
             if (pendingIds.some((id) => !PENDING_ID.test(id))) {
                 throw new Error("Attachment not found");
             }
+            if (existingIds && existingIds.size > 0) {
+                for (const id of pendingIds) {
+                    const attId = `att-${id.slice("pending-".length)}`;
+                    if (existingIds.has(attId)) {
+                        throw new Error("Duplicate attachment");
+                    }
+                }
+            }
             return deps.inSessionQueue(sessionId, () =>
                 // The whole batch is validated under its locks before anything is promoted.
                 withLocks(pendingIds, async () => {
                     if (deps.liveGeneration(sessionId) === null) {
                         throw new Error("Session is not running");
                     }
-                    let total = 0;
+                    let total = existingBytes;
                     for (const id of pendingIds) total += await claimableSize(sessionId, id);
                     if (total > MEDIA_LIMITS.maxAttachmentBytesPerMessage) {
                         throw new Error("Attachments are too large");
@@ -769,6 +796,111 @@ export function createAttachmentStore(deps: AttachmentStoreDeps): AttachmentStor
                     return claimed;
                 }),
             );
+        },
+
+        async resolveClaimed(sessionId, attachmentIds) {
+            if (attachmentIds.length === 0) return [];
+            if (attachmentIds.length > MEDIA_LIMITS.maxAttachments) {
+                throw new Error("Too many attachments");
+            }
+            if (new Set(attachmentIds).size !== attachmentIds.length) {
+                throw new Error("Duplicate attachment");
+            }
+            const resolved: SdkPromptImage[] = [];
+            for (const attachmentId of attachmentIds) {
+                if (!ATT_ID.test(attachmentId)) {
+                    throw new Error(`Attachment not found: ${attachmentId}`);
+                }
+                const attJson = store.path(sessionId, "att", `${attachmentId}.json`);
+                const manifest = await readManifest(attJson);
+                if (!manifest) {
+                    throw new Error(`Attachment not found: ${attachmentId}`);
+                }
+                const ext = IMAGE_EXTENSIONS[manifest.mimeType];
+                const attBody = store.path(sessionId, "att", `${attachmentId}.${ext}`);
+                const info = await lstat(attBody).catch(() => null);
+                if (!info?.isFile()) {
+                    throw new Error(`Attachment file missing: ${attachmentId}`);
+                }
+                resolved.push({
+                    id: attachmentId,
+                    name: manifest.name,
+                    mimeType: manifest.mimeType,
+                    sizeBytes: manifest.sizeBytes,
+                    ...(manifest.width !== undefined ? { width: manifest.width } : {}),
+                    ...(manifest.height !== undefined ? { height: manifest.height } : {}),
+                    file: attBody,
+                });
+            }
+            return resolved;
+        },
+
+        async discardClaimed(sessionId, attachmentIds) {
+            const validIds = [...new Set(attachmentIds)].filter((id) => ATT_ID.test(id));
+            if (validIds.length === 0) return;
+            await deps.inSessionQueue(sessionId, async () => {
+                for (const attId of validIds) {
+                    let released = 0;
+                    for (const ext of ["json", ...Object.values(IMAGE_EXTENSIONS)]) {
+                        let file: string;
+                        try {
+                            file = store.path(sessionId, "att", `${attId}.${ext}`);
+                        } catch {
+                            continue;
+                        }
+                        const info = await lstat(file).catch(() => null);
+                        if (!info?.isFile()) continue;
+                        await ignoreMissing(unlink(file));
+                        released += info.size;
+                    }
+                    if (released > 0) store.releaseCommitted(sessionId, released);
+                }
+            });
+        },
+
+        async restorePending(sessionId, attachmentIds) {
+            const validIds = [...new Set(attachmentIds)].filter((id) => ATT_ID.test(id));
+            if (validIds.length === 0) return;
+            await deps.inSessionQueue(sessionId, async () => {
+                const liveGen = deps.liveGeneration(sessionId);
+                if (liveGen === null) return;
+                for (const attId of validIds) {
+                    const pendingId = `pending-${attId.slice("att-".length)}`;
+                    await locks.run(pendingId, async () => {
+                        if (deps.liveGeneration(sessionId) === null) return;
+                        let attJson: string;
+                        try {
+                            attJson = store.path(sessionId, "att", `${attId}.json`);
+                        } catch {
+                            return;
+                        }
+                        const manifest = await readManifest(attJson);
+                        if (!manifest) return;
+                        const ext = IMAGE_EXTENSIONS[manifest.mimeType];
+                        const attBody = store.path(sessionId, "att", `${attId}.${ext}`);
+                        if (!(await isFile(attBody))) return;
+                        const pendingJson = pendingFile(sessionId, pendingId, "json");
+                        const pendingBody = pendingFile(sessionId, pendingId, ext);
+                        await mkdir(dirname(pendingJson), { recursive: true, mode: 0o700 });
+                        await rename(attBody, pendingBody);
+                        await rename(attJson, pendingJson);
+                        uploads.set(pendingId, {
+                            id: pendingId,
+                            sessionId,
+                            generation: liveGen,
+                            name: manifest.name,
+                            mimeType: manifest.mimeType,
+                            sizeBytes: manifest.sizeBytes,
+                            expiresAt: 0,
+                            state: "ready",
+                            reservation: null,
+                            attempt: null,
+                            readyAt: deps.now(),
+                            recovered: false,
+                        });
+                    });
+                }
+            });
         },
 
         async discard(sessionId, pendingIds) {

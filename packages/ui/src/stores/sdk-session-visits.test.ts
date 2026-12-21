@@ -61,6 +61,10 @@ function setTranscript(sessionId: string, syncing: boolean): void {
         fileSearchFullOutputByItemId: {},
         fileSearchStreamOutputByItemId: {},
         pendingRequests: [],
+        queuedPrompts: [],
+        queueHeld: false,
+        queueRevision: 0,
+        optimisticQueuedPrompts: [],
     };
     useSdkSessionStore.setState((s) => ({
         sessions: { ...s.sessions, [makeSdkSessionKey(BACKEND, sessionId)]: transcript },

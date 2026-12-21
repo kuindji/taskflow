@@ -8,6 +8,11 @@ import type {
     SdkSessionVisitPayload,
     SdkSessionItemDetailPayload,
     SdkSessionPromptPayload,
+    SdkSessionQueueEditPayload,
+    SdkSessionQueuePromotePayload,
+    SdkSessionQueueRemovePayload,
+    SdkSessionQueueReorderPayload,
+    SdkSessionQueueResumePayload,
     SdkSessionRespondRequestPayload,
     SdkSessionSetConfigPayload,
     SdkSessionSubscribePayload,
@@ -347,8 +352,11 @@ export function registerSessionHandlers(deps: SessionHandlerDeps): void {
         return requireSdkManager().getHistoryPage(sessionId, cursor, limitBytes, ctx);
     });
 
+    const CLIENT_MESSAGE_ID_PATTERN = /^[A-Za-z0-9_-]{8,64}$/;
+
     router.register(MSG.SDK_SESSION_PROMPT, async (payload, ctx) => {
-        const { sessionId, text, attachments } = payload as SdkSessionPromptPayload;
+        const { sessionId, text, attachments, mode, clientMessageId } =
+            payload as SdkSessionPromptPayload;
         if (typeof text !== "string") {
             throw new Error('Field "text" must be a string');
         }
@@ -362,7 +370,116 @@ export function registerSessionHandlers(deps: SessionHandlerDeps): void {
                 `Field "attachments" must be at most ${MEDIA_LIMITS.maxAttachments} non-empty strings`,
             );
         }
-        await requireSdkManager().sendPrompt(sessionId, text, ctx, { attachments });
+        if (mode !== undefined && mode !== "queue" && mode !== "steer") {
+            throw new Error('Field "mode" must be "queue" or "steer"');
+        }
+        if (
+            clientMessageId !== undefined &&
+            (typeof clientMessageId !== "string" ||
+                !CLIENT_MESSAGE_ID_PATTERN.test(clientMessageId))
+        ) {
+            throw new Error('Field "clientMessageId" must be 8-64 URL-safe characters');
+        }
+        return requireSdkManager().sendPrompt(sessionId, text, ctx, {
+            attachments,
+            mode,
+            clientMessageId,
+        });
+    });
+
+    router.register(MSG.SDK_SESSION_QUEUE_EDIT, async (payload, ctx) => {
+        const {
+            sessionId,
+            promptId,
+            expectedRevision,
+            text,
+            keepAttachmentIds,
+            attachments,
+            promote,
+        } = payload as SdkSessionQueueEditPayload;
+        if (typeof promptId !== "string" || promptId.length === 0) {
+            throw new Error('Field "promptId" must be a non-empty string');
+        }
+        if (
+            expectedRevision !== undefined &&
+            (typeof expectedRevision !== "number" ||
+                !Number.isInteger(expectedRevision) ||
+                expectedRevision < 1)
+        ) {
+            throw new Error('Field "expectedRevision" must be a positive integer');
+        }
+        if (typeof text !== "string") {
+            throw new Error('Field "text" must be a string');
+        }
+        if (
+            keepAttachmentIds !== undefined &&
+            (!Array.isArray(keepAttachmentIds) ||
+                keepAttachmentIds.length > MEDIA_LIMITS.maxAttachments ||
+                !keepAttachmentIds.every((id) => typeof id === "string" && id.length > 0))
+        ) {
+            throw new Error(
+                `Field "keepAttachmentIds" must be at most ${MEDIA_LIMITS.maxAttachments} non-empty strings`,
+            );
+        }
+        if (
+            attachments !== undefined &&
+            (!Array.isArray(attachments) ||
+                attachments.length > MEDIA_LIMITS.maxAttachments ||
+                !attachments.every((id) => typeof id === "string" && id.length > 0))
+        ) {
+            throw new Error(
+                `Field "attachments" must be at most ${MEDIA_LIMITS.maxAttachments} non-empty strings`,
+            );
+        }
+        if (promote !== undefined && typeof promote !== "boolean") {
+            throw new Error('Field "promote" must be a boolean');
+        }
+        return requireSdkManager().editQueuedPrompt(
+            sessionId,
+            { promptId, expectedRevision, text, keepAttachmentIds, attachments, promote },
+            ctx,
+        );
+    });
+
+    router.register(MSG.SDK_SESSION_QUEUE_REMOVE, async (payload, ctx) => {
+        const { sessionId, promptId } = payload as SdkSessionQueueRemovePayload;
+        if (typeof promptId !== "string" || promptId.length === 0) {
+            throw new Error('Field "promptId" must be a non-empty string');
+        }
+        await requireSdkManager().removeQueuedPrompt(sessionId, promptId, ctx);
+        return { success: true };
+    });
+
+    router.register(MSG.SDK_SESSION_QUEUE_REORDER, async (payload, ctx) => {
+        const { sessionId, promptId, beforePromptId } = payload as SdkSessionQueueReorderPayload;
+        if (typeof promptId !== "string" || promptId.length === 0) {
+            throw new Error('Field "promptId" must be a non-empty string');
+        }
+        if (
+            beforePromptId !== null &&
+            (typeof beforePromptId !== "string" || beforePromptId.length === 0)
+        ) {
+            throw new Error('Field "beforePromptId" must be a non-empty string or null');
+        }
+        await requireSdkManager().reorderQueuedPrompt(sessionId, promptId, beforePromptId, ctx);
+        return { success: true };
+    });
+
+    router.register(MSG.SDK_SESSION_QUEUE_RESUME, async (payload, ctx) => {
+        const { sessionId, promptId } = payload as SdkSessionQueueResumePayload;
+        if (promptId !== undefined && (typeof promptId !== "string" || promptId.length === 0)) {
+            throw new Error('Field "promptId" must be a non-empty string');
+        }
+        await requireSdkManager().resumeQueue(sessionId, promptId, ctx);
+        return { success: true };
+    });
+
+    router.register(MSG.SDK_SESSION_QUEUE_PROMOTE, async (payload, ctx) => {
+        const { sessionId, promptId } = payload as SdkSessionQueuePromotePayload;
+        if (typeof promptId !== "string" || promptId.length === 0) {
+            throw new Error('Field "promptId" must be a non-empty string');
+        }
+        await requireSdkManager().promoteQueuedPrompt(sessionId, promptId, ctx);
         return { success: true };
     });
 

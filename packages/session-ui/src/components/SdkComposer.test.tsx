@@ -174,7 +174,9 @@ describe("SdkComposer session options", () => {
             );
         });
         expect(container.querySelector("button[aria-label='Interrupt']")).not.toBeNull();
-        const sendBtn = container.querySelector<HTMLButtonElement>("button[aria-label='Send']");
+        const sendBtn = container.querySelector<HTMLButtonElement>(
+            "button[aria-label='Queue message']",
+        );
         expect(sendBtn).not.toBeNull();
         act(() => {
             sendBtn?.click();
@@ -773,5 +775,231 @@ describe("SdkComposer image attachments", () => {
             await Bun.sleep(0);
         });
         expect(alert()?.textContent).toBe("notes.txt: PNG, JPEG, GIF or WebP only");
+    });
+});
+
+describe("SdkComposer queue, steer, resume, and edit controls", () => {
+    test("shows Resume when idle + held + empty draft, Steer when followUpBehavior is steer, and inverts on Mod+Enter", async () => {
+        const container = document.createElement("div");
+        document.body.appendChild(container);
+        root = createRoot(container);
+
+        let resumed = 0;
+        let promoted = 0;
+        const sends: Array<{ text: string; mode?: string; promote?: boolean }> = [];
+        const isMac = /mac|iphone|ipad|ipod/i.test(navigator.platform || navigator.userAgent);
+        const modKey = isMac ? { metaKey: true } : { ctrlKey: true };
+
+        // Idle + held + empty draft -> Resume button
+        act(() => {
+            root?.render(
+                <SdkComposer
+                    isRunning={false}
+                    queueHeld
+                    hasQueuedPrompts
+                    value=""
+                    onValueChange={() => {}}
+                    onResumeQueue={() => {
+                        resumed += 1;
+                    }}
+                    onSendPrompt={() => {}}
+                    onInterrupt={() => {}}
+                />,
+            );
+        });
+        const resumeBtn = container.querySelector<HTMLButtonElement>(
+            "button[aria-label='Resume queue']",
+        );
+        expect(resumeBtn).not.toBeNull();
+        await act(async () => {
+            resumeBtn?.click();
+        });
+        expect(resumed).toBe(1);
+
+        // Running + canSteer + followUpBehavior="steer" -> Steer button; Mod+Enter queues
+        act(() => {
+            root?.render(
+                <SdkComposer
+                    isRunning
+                    activeTurnId="t1"
+                    canSteer
+                    followUpBehavior="steer"
+                    hasQueuedPrompts
+                    value="Adjust approach"
+                    onValueChange={() => {}}
+                    onPromoteFirstQueued={() => {
+                        promoted += 1;
+                    }}
+                    onSendPrompt={(text, _ids, opts) => {
+                        sends.push({ text, mode: opts?.mode, promote: opts?.promote });
+                    }}
+                    onInterrupt={() => {}}
+                />,
+            );
+        });
+        expect(container.querySelector("button[aria-label='Steer']")).not.toBeNull();
+        const textarea = container.querySelector<HTMLTextAreaElement>(
+            "textarea[aria-label='Prompt input']",
+        );
+        if (!textarea) throw new Error("missing textarea");
+        await act(async () => {
+            textarea.dispatchEvent(
+                new KeyboardEvent("keydown", { key: "Enter", ...modKey, bubbles: true }),
+            );
+        });
+        expect(sends).toEqual([{ text: "Adjust approach", mode: "queue", promote: undefined }]);
+
+        // Mod+Shift+Enter promotes first queued message
+        await act(async () => {
+            textarea.dispatchEvent(
+                new KeyboardEvent("keydown", {
+                    key: "Enter",
+                    ...modKey,
+                    shiftKey: true,
+                    bubbles: true,
+                }),
+            );
+        });
+        expect(promoted).toBe(1);
+
+        // Editing mode: Escape cancels edit instead of interrupting running turn
+        let cancelledEdit = 0;
+        let interrupted = 0;
+        act(() => {
+            root?.render(
+                <SdkComposer
+                    isRunning
+                    activeTurnId="t1"
+                    interruptOnEscape
+                    editingQueued={{ promptId: "q1", existingAttachments: [] }}
+                    value="Edited text"
+                    onValueChange={() => {}}
+                    onCancelEditingQueued={() => {
+                        cancelledEdit += 1;
+                    }}
+                    onSendPrompt={() => {}}
+                    onInterrupt={() => {
+                        interrupted += 1;
+                    }}
+                />,
+            );
+        });
+        expect(container.querySelector("button[aria-label='Save queued message']")).not.toBeNull();
+        expect(container.querySelector("[data-testid='sdk-composer-editing-bar']")).not.toBeNull();
+        pressEscape(textarea);
+        expect(cancelledEdit).toBe(1);
+        expect(interrupted).toBe(0);
+    });
+
+    test("does not offer Save and Send for queued slash commands during an active steerable turn", async () => {
+        const container = document.createElement("div");
+        document.body.appendChild(container);
+        root = createRoot(container);
+
+        const sends: Array<{ text: string; promote?: boolean }> = [];
+        const isMac = /mac|iphone|ipad|ipod/i.test(navigator.platform || navigator.userAgent);
+        const modKey = isMac ? { metaKey: true } : { ctrlKey: true };
+
+        act(() => {
+            root?.render(
+                <SdkComposer
+                    isRunning
+                    activeTurnId="t1"
+                    canSteer
+                    editingQueued={{ promptId: "q-slash", existingAttachments: [] }}
+                    value="/compact"
+                    onValueChange={() => {}}
+                    onSendPrompt={(text, _ids, opts) => {
+                        sends.push({ text, promote: opts?.promote });
+                    }}
+                    onInterrupt={() => {}}
+                />,
+            );
+        });
+
+        const saveBtn = container.querySelector<HTMLButtonElement>(
+            "button[aria-label='Save queued message']",
+        );
+        expect(saveBtn?.getAttribute("title")).toBe("Save edit (Enter)");
+
+        const textarea = container.querySelector<HTMLTextAreaElement>(
+            "textarea[aria-label='Prompt input']",
+        );
+        if (!textarea) throw new Error("missing textarea");
+        await act(async () => {
+            textarea.dispatchEvent(
+                new KeyboardEvent("keydown", { key: "Enter", ...modKey, bubbles: true }),
+            );
+        });
+        expect(sends).toEqual([{ text: "/compact", promote: undefined }]);
+    });
+
+    test("disables image attachment inputs while a queued edit Save is in flight", async () => {
+        const container = document.createElement("div");
+        document.body.appendChild(container);
+        root = createRoot(container);
+
+        let resolveSave!: () => void;
+        const stubTransport: SdkTransport = {
+            sendRequest: async <T,>() => ({}) as T,
+            subscribeEvents: () => () => {},
+        };
+        const stubMedia: SessionMedia = {
+            sessionId: "s1",
+            cache: null,
+            attachmentsSupported: true,
+            htmlRenderSupported: false,
+            openViewer: () => {},
+            closeViewer: () => {},
+            host: {},
+        };
+        act(() => {
+            root?.render(
+                <SessionMediaContext.Provider value={stubMedia}>
+                    <SdkComposer
+                        isRunning
+                        activeTurnId="t1"
+                        imageInput
+                        attachmentTarget={{
+                            sessionId: "s1",
+                            origin: "http://localhost",
+                            transport: stubTransport,
+                        }}
+                        uploadAttachment={async () => {}}
+                        editingQueued={{
+                            promptId: "q1",
+                            promptRevision: 1,
+                            existingAttachments: [],
+                        }}
+                        value="edited"
+                        onValueChange={() => {}}
+                        onSendPrompt={() =>
+                            new Promise<void>((resolve) => {
+                                resolveSave = resolve;
+                            })
+                        }
+                        onInterrupt={() => {}}
+                    />
+                </SessionMediaContext.Provider>,
+            );
+        });
+
+        const attachBtn = () =>
+            container.querySelector<HTMLButtonElement>("button[aria-label='Attach images']");
+        expect(attachBtn()?.disabled).toBe(false);
+
+        const textarea = container.querySelector<HTMLTextAreaElement>(
+            "textarea[aria-label='Prompt input']",
+        );
+        act(() => {
+            textarea?.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+        });
+        expect(attachBtn()?.disabled).toBe(true);
+
+        await act(async () => {
+            resolveSave();
+            await Bun.sleep(0);
+        });
+        expect(attachBtn()?.disabled).toBe(false);
     });
 });

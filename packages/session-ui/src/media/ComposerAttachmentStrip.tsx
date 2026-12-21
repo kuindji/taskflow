@@ -1,8 +1,13 @@
 // Ported from t3code (MIT): apps/web/src/components/chat/ComposerAttachmentStrip.tsx at 9fee7d719e (image tiles above the composer: preview, remove, upload progress, retry on failure).
+import type { SdkImageAttachment } from "@taskflow/shared";
 import type { AttachmentDraft } from "./attachment-drafts";
+import { ChatThumbnail } from "./ChatThumbnail";
+import { messageMediaItems } from "./media-items";
 
 interface ComposerAttachmentStripProps {
     drafts: AttachmentDraft[];
+    /** Existing claimed attachments when editing a queued prompt. */
+    existingAttachments?: readonly SdkImageAttachment[];
     /** Validation errors from the last add, shown under the strip. */
     errors: string[];
     /** A send is in flight: remove and retry are disabled; previews still open. */
@@ -10,6 +15,7 @@ interface ComposerAttachmentStripProps {
     onOpen: (index: number) => void;
     onRemove: (localId: string) => void;
     onRetry: (localId: string) => void;
+    onRemoveExisting?: (attachmentId: string) => void;
 }
 
 function Icon({ path, className }: { path: string; className: string }) {
@@ -34,17 +40,56 @@ const RETRY_PATH = "M3 12a9 9 0 1 0 3-6.7L3 8M3 3v5h5";
 /** 56 px thumbnails of the composer's image drafts. */
 export function ComposerAttachmentStrip({
     drafts,
+    existingAttachments = [],
     errors,
     locked,
     onOpen,
     onRemove,
     onRetry,
+    onRemoveExisting,
 }: ComposerAttachmentStripProps) {
-    if (drafts.length === 0 && errors.length === 0) return null;
+    if (existingAttachments.length === 0 && drafts.length === 0 && errors.length === 0) return null;
+    const existingGallery =
+        existingAttachments.length > 0
+            ? messageMediaItems({ attachments: [...existingAttachments] })
+            : [];
     return (
         <div data-composer-attachments="" className="flex flex-col gap-1.5">
-            {drafts.length > 0 ? (
+            {existingAttachments.length > 0 || drafts.length > 0 ? (
                 <ul className="flex flex-wrap gap-2">
+                    {existingAttachments.map((att, index) => {
+                        const item = existingGallery[index];
+                        if (!item) return null;
+                        return (
+                            <li
+                                key={att.id}
+                                data-existing-attachment=""
+                                className="border-border/80 bg-background relative size-14 shrink-0 overflow-hidden rounded-lg border">
+                                <ChatThumbnail
+                                    item={item}
+                                    gallery={existingGallery}
+                                    maxHeight={56}
+                                    knownSize={
+                                        att.width && att.height
+                                            ? { width: att.width, height: att.height }
+                                            : undefined
+                                    }
+                                    fit="cover"
+                                    className="size-14 rounded-none border-0"
+                                />
+                                {onRemoveExisting ? (
+                                    <button
+                                        type="button"
+                                        aria-label={`Remove ${att.name}`}
+                                        disabled={locked}
+                                        onClick={() => onRemoveExisting(att.id)}
+                                        className="bg-background/85 text-foreground hover:bg-background focus-visible:ring-ring absolute top-1 right-1 inline-flex size-5 items-center justify-center rounded-full focus-visible:ring-2 focus-visible:outline-none disabled:opacity-50">
+                                        <Icon path={X_PATH} className="size-3" />
+                                    </button>
+                                ) : null}
+                            </li>
+                        );
+                    })}
                     {drafts.map((draft, index) => (
                         <li
                             key={draft.localId}

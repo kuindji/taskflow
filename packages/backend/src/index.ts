@@ -390,10 +390,25 @@ async function main() {
                 new AcpDriver("kimi"),
                 new AcpDriver("antigravity"),
             ],
-            claimAttachments: (sessionId, ids) => {
+            claimAttachments: (sessionId, ids, budget) => {
                 const store = attachmentsRef.current;
                 if (!store) return Promise.reject(new Error("Attachments are not ready"));
-                return store.claim(sessionId, ids);
+                return store.claim(sessionId, ids, budget);
+            },
+            resolveClaimedAttachments: (sessionId, ids) => {
+                const store = attachmentsRef.current;
+                if (!store) return Promise.reject(new Error("Attachments are not ready"));
+                return store.resolveClaimed(sessionId, ids);
+            },
+            discardClaimedAttachments: (sessionId, ids) => {
+                const store = attachmentsRef.current;
+                if (!store) return Promise.resolve();
+                return store.discardClaimed(sessionId, ids);
+            },
+            restorePendingAttachments: (sessionId, ids) => {
+                const store = attachmentsRef.current;
+                if (!store) return Promise.resolve();
+                return store.restorePending(sessionId, ids);
             },
         });
         mobileRefs.sdkSessionManager = sdkSessionManager;

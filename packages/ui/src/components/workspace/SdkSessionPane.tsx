@@ -1,5 +1,9 @@
 import { useCallback, useEffect, useMemo, useState, type CSSProperties } from "react";
-import { supportsSdkMode, type ChatSettings } from "@taskflow/shared";
+import {
+    DEFAULT_CHAT_FOLLOW_UP_BEHAVIOR,
+    supportsSdkMode,
+    type ChatSettings,
+} from "@taskflow/shared";
 import {
     makeSdkSessionKey,
     SdkSessionView,
@@ -193,6 +197,7 @@ function SdkSessionPane({
                 readOnly={interrupted}
                 media={media}
                 hideWorkDetails={chatSettings?.hideWorkDetails ?? false}
+                followUpBehavior={chatSettings?.followUpBehavior ?? DEFAULT_CHAT_FOLLOW_UP_BEHAVIOR}
             />
         </div>
     );

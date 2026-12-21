@@ -14,6 +14,8 @@ export interface SessionActions {
         feedback?: string,
     ) => Promise<void>;
     respondInput: (requestId: string, answers: Record<string, string | string[]>) => Promise<void>;
+    promoteQueuedPrompt: (promptId: string) => Promise<void>;
+    removeQueuedPrompt: (promptId: string) => Promise<void>;
     /** Scrolls the feed to a pending-request row, `offsetY` px down into it. */
     scrollToRequest: (requestId: string, offsetY: number) => void;
 }

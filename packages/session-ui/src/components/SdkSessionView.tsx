@@ -1,12 +1,19 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import type {
-    SdkAgentType,
-    SdkApprovalDecision,
-    SdkItemDeltaField,
-    SdkPendingApprovalRequest,
-    SdkPendingRequest,
+import {
+    DEFAULT_CHAT_FOLLOW_UP_BEHAVIOR,
+    type SdkAgentType,
+    type SdkApprovalDecision,
+    type SdkItemDeltaField,
+    type SdkPendingApprovalRequest,
+    type SdkPendingRequest,
+    type SdkPromptFollowUpMode,
+    type SdkQueuedPrompt,
 } from "@taskflow/shared";
-import { makeSdkSessionKey, useSdkSessionStore } from "../store/sdk-session-store";
+import {
+    makeSdkSessionKey,
+    useSdkSessionStore,
+    type SdkOptimisticQueuedPrompt,
+} from "../store/sdk-session-store";
 import { SdkMediaProvider } from "../media/MediaContext";
 import type { ComposerAttachmentTarget } from "../media/composer-attachments";
 import type {
@@ -15,9 +22,10 @@ import type {
     SdkSessionMedia,
     SdkTransport,
 } from "../types";
-import { SdkComposer, type SdkConfigPatch } from "./SdkComposer";
+import { SdkComposer, type SdkComposerSendOptions, type SdkConfigPatch } from "./SdkComposer";
 import { SdkPendingApprovalCard } from "./SdkPendingApprovalCard";
 import { SdkPendingUserInputCard } from "./SdkPendingUserInputCard";
+import { SdkQueuedPrompts } from "./SdkQueuedPrompts";
 import { SdkTimeline } from "./SdkTimeline";
 import {
     deserializePlanItemRefs,
@@ -28,6 +36,13 @@ import { isSessionRunning } from "../timeline/turn-key";
 import { cn } from "../utils/cn";
 
 const EMPTY_PENDING_REQUESTS: SdkPendingRequest[] = [];
+const EMPTY_QUEUED_PROMPTS: SdkQueuedPrompt[] = [];
+const EMPTY_OPTIMISTIC_QUEUED: SdkOptimisticQueuedPrompt[] = [];
+
+function isMacPlatform(): boolean {
+    if (typeof navigator === "undefined") return false;
+    return /mac|iphone|ipad|ipod/i.test(navigator.platform || navigator.userAgent);
+}
 
 export interface SdkSessionViewProps {
     backendId: string;
@@ -54,6 +69,8 @@ export interface SdkSessionViewProps {
     media?: SdkSessionMedia;
     /** Hide thinking steps, tool calls, and commands; show only a minimal working indicator. */
     hideWorkDetails?: boolean;
+    /** Default follow-up behavior when sending while an SDK turn is active. */
+    followUpBehavior?: SdkPromptFollowUpMode;
     className?: string;
 }
 
@@ -75,17 +92,21 @@ export const SdkSessionView = memo(function SdkSessionView({
     readOnly = false,
     media,
     hideWorkDetails = false,
+    followUpBehavior = DEFAULT_CHAT_FOLLOW_UP_BEHAVIOR,
     className,
 }: SdkSessionViewProps) {
     const sessionKey = makeSdkSessionKey(backendId, sessionId);
     const activeSessionKeyRef = useRef(sessionKey);
+    const savingEditRef = useRef<{ sessionKey: string; promptId: string } | null>(null);
     const [prevSessionKey, setPrevSessionKey] = useState(sessionKey);
     const [actionError, setActionError] = useState<string | null>(null);
+    const [lostEditNotice, setLostEditNotice] = useState<string | null>(null);
     const [respondingIds, setRespondingIds] = useState<ReadonlySet<string>>(() => new Set());
 
     if (prevSessionKey !== sessionKey) {
         setPrevSessionKey(sessionKey);
         setActionError(null);
+        setLostEditNotice(null);
         setRespondingIds(new Set());
     }
 
@@ -97,16 +118,50 @@ export const SdkSessionView = memo(function SdkSessionView({
         (state) => state.sessions[sessionKey]?.connectionState ?? "loading",
     );
     const draft = useSdkSessionStore((state) => state.draftsBySession[sessionKey] ?? "");
+    const queuedEdit = useSdkSessionStore((state) => state.queuedEditsBySession[sessionKey]);
     const setDraft = useSdkSessionStore((state) => state.setDraft);
-    const handleDraftChange = useCallback(
-        (nextText: string) => setDraft(sessionKey, nextText),
-        [setDraft, sessionKey],
+    const updateQueuedEditText = useSdkSessionStore((state) => state.updateQueuedEditText);
+    const handleComposerValueChange = useCallback(
+        (nextText: string) => {
+            if (useSdkSessionStore.getState().queuedEditsBySession[sessionKey]) {
+                updateQueuedEditText(sessionKey, nextText);
+            } else {
+                setDraft(sessionKey, nextText);
+            }
+        },
+        [setDraft, updateQueuedEditText, sessionKey],
     );
     const subscribeError = useSdkSessionStore((state) => state.sessions[sessionKey]?.error);
     const snapshotMeta = useSdkSessionStore((state) => state.sessions[sessionKey]?.snapshotMeta);
     const pendingRequests = useSdkSessionStore(
         (state) => state.sessions[sessionKey]?.pendingRequests ?? EMPTY_PENDING_REQUESTS,
     );
+    const queuedPrompts = useSdkSessionStore(
+        (state) => state.sessions[sessionKey]?.queuedPrompts ?? EMPTY_QUEUED_PROMPTS,
+    );
+    const queueHeld = useSdkSessionStore((state) => state.sessions[sessionKey]?.queueHeld ?? false);
+    const optimisticQueuedPrompts = useSdkSessionStore(
+        (state) => state.sessions[sessionKey]?.optimisticQueuedPrompts ?? EMPTY_OPTIMISTIC_QUEUED,
+    );
+
+    // If the queued message being edited starts or is removed externally, exit edit mode
+    // without touching the user's normal draft, and offer to copy any unsaved edits.
+    useEffect(() => {
+        if (!queuedEdit) return;
+        const stillQueued = queuedPrompts.some((p) => p.id === queuedEdit.promptId);
+        if (stillQueued) return;
+        // Suppress the lost-edit warning when our own Save / Save-and-Send removed the row.
+        if (
+            savingEditRef.current?.sessionKey === sessionKey &&
+            savingEditRef.current.promptId === queuedEdit.promptId
+        ) {
+            return;
+        }
+        useSdkSessionStore.getState().cancelQueuedEdit(sessionKey);
+        if (queuedEdit.text !== queuedEdit.originalText && queuedEdit.text.trim().length > 0) {
+            setLostEditNotice(queuedEdit.text);
+        }
+    }, [queuedEdit, queuedPrompts, sessionKey]);
     const hasPlanApproval =
         !readOnly &&
         pendingRequests.some((req) => req.kind === "approval" && req.requestKind === "plan");
@@ -191,15 +246,90 @@ export const SdkSessionView = memo(function SdkSessionView({
     );
 
     const handleSendPrompt = useCallback(
-        async (text: string, attachments: string[]) => {
+        async (text: string, attachments: string[], options?: SdkComposerSendOptions) => {
             const targetKey = sessionKey;
-            const submittedRevision =
-                useSdkSessionStore.getState().draftRevisionsBySession[targetKey] ?? 0;
+            const store = useSdkSessionStore.getState();
+            const activeEdit = store.queuedEditsBySession[targetKey];
             setActionError(null);
+            if (activeEdit) {
+                const { promptId, promptRevision, editRevision, existingAttachments } = activeEdit;
+                savingEditRef.current = { sessionKey: targetKey, promptId };
+                try {
+                    const res = await store.editQueuedPrompt(transport, {
+                        sessionId,
+                        promptId,
+                        expectedRevision: promptRevision,
+                        text,
+                        keepAttachmentIds: existingAttachments.map((a) => a.id),
+                        ...(attachments.length > 0 ? { attachments } : {}),
+                        ...(options?.promote ? { promote: true } : {}),
+                    });
+                    // Server confirmed this request committed the edit (even if follow-up promote failed).
+                    useSdkSessionStore
+                        .getState()
+                        .clearQueuedEditIfMatch(targetKey, promptId, editRevision);
+                    // If the user kept typing while this save was in flight (e.g. after a tab switch),
+                    // rebase the surviving draft's promptRevision without overwriting their newer text.
+                    const currentState = useSdkSessionStore.getState();
+                    const remainingEdit = currentState.queuedEditsBySession[targetKey];
+                    if (remainingEdit?.promptId === promptId) {
+                        const livePrompt = currentState.sessions[targetKey]?.queuedPrompts.find(
+                            (p) => p.id === promptId,
+                        );
+                        if (livePrompt) {
+                            currentState.reconcileQueuedEdit(targetKey, livePrompt);
+                        } else if (res?.committedRevision !== undefined) {
+                            currentState.reconcileQueuedEdit(targetKey, {
+                                id: promptId,
+                                revision: res.committedRevision,
+                                text,
+                                createdAt: "",
+                                attachments: existingAttachments.map((a) => ({ ...a })),
+                            });
+                        }
+                    }
+                    if (res?.promoteError && activeSessionKeyRef.current === targetKey) {
+                        setActionError(res.promoteError);
+                    }
+                } catch (err) {
+                    const currentState = useSdkSessionStore.getState();
+                    const livePrompt = currentState.sessions[targetKey]?.queuedPrompts.find(
+                        (p) => p.id === promptId,
+                    );
+                    if (!livePrompt) {
+                        currentState.clearQueuedEditIfMatch(targetKey, promptId, editRevision);
+                        if (
+                            activeSessionKeyRef.current === targetKey &&
+                            text !== activeEdit.originalText &&
+                            text.trim().length > 0
+                        ) {
+                            setLostEditNotice(text);
+                        }
+                    }
+                    // When `livePrompt` still exists, the server rejected before committing
+                    // (e.g. revision conflict from another client): keep the user's draft intact.
+                    if (activeSessionKeyRef.current === targetKey) {
+                        setActionError(err instanceof Error ? err.message : String(err));
+                    }
+                    throw err;
+                } finally {
+                    if (
+                        savingEditRef.current?.sessionKey === targetKey &&
+                        savingEditRef.current.promptId === promptId
+                    ) {
+                        savingEditRef.current = null;
+                    }
+                }
+                return;
+            }
+
+            const submittedRevision = store.draftRevisionsBySession[targetKey] ?? 0;
             try {
-                await useSdkSessionStore
-                    .getState()
-                    .sendPrompt(transport, sessionId, text, attachments);
+                await store.sendPrompt(transport, sessionId, text, attachments, {
+                    sessionKey: targetKey,
+                    ...(options?.mode ? { mode: options.mode } : {}),
+                    ...(options?.previewImages ? { previewImages: options.previewImages } : {}),
+                });
                 useSdkSessionStore.getState().clearDraftIfRevision(targetKey, submittedRevision);
             } catch (err) {
                 if (activeSessionKeyRef.current === targetKey) {
@@ -210,6 +340,98 @@ export const SdkSessionView = memo(function SdkSessionView({
         },
         [sessionKey, transport, sessionId],
     );
+
+    const handleBeginQueuedEdit = useCallback(
+        (prompt: SdkQueuedPrompt) => {
+            const active = useSdkSessionStore.getState().queuedEditsBySession[sessionKey];
+            if (active && active.promptId !== prompt.id) return;
+            setActionError(null);
+            setLostEditNotice(null);
+            useSdkSessionStore.getState().beginQueuedEdit(sessionKey, prompt);
+        },
+        [sessionKey],
+    );
+
+    const handleCancelQueuedEdit = useCallback(() => {
+        useSdkSessionStore.getState().cancelQueuedEdit(sessionKey);
+    }, [sessionKey]);
+
+    const handleRemoveEditingAttachment = useCallback(
+        (attachmentId: string) => {
+            useSdkSessionStore.getState().removeQueuedEditAttachment(sessionKey, attachmentId);
+        },
+        [sessionKey],
+    );
+
+    const handleRemoveQueued = useCallback(
+        async (promptId: string) => {
+            const targetKey = sessionKey;
+            setActionError(null);
+            try {
+                await useSdkSessionStore
+                    .getState()
+                    .removeQueuedPrompt(transport, sessionId, promptId);
+            } catch (err) {
+                if (activeSessionKeyRef.current === targetKey) {
+                    setActionError(err instanceof Error ? err.message : String(err));
+                }
+            }
+        },
+        [sessionKey, transport, sessionId],
+    );
+
+    const handleReorderQueued = useCallback(
+        async (promptId: string, beforePromptId: string | null) => {
+            const targetKey = sessionKey;
+            setActionError(null);
+            try {
+                await useSdkSessionStore
+                    .getState()
+                    .reorderQueuedPrompt(transport, sessionId, promptId, beforePromptId);
+            } catch (err) {
+                if (activeSessionKeyRef.current === targetKey) {
+                    setActionError(err instanceof Error ? err.message : String(err));
+                }
+            }
+        },
+        [sessionKey, transport, sessionId],
+    );
+
+    const handlePromoteQueued = useCallback(
+        async (promptId: string) => {
+            const targetKey = sessionKey;
+            setActionError(null);
+            try {
+                await useSdkSessionStore
+                    .getState()
+                    .promoteQueuedPrompt(transport, sessionId, promptId);
+            } catch (err) {
+                if (activeSessionKeyRef.current === targetKey) {
+                    setActionError(err instanceof Error ? err.message : String(err));
+                }
+            }
+        },
+        [sessionKey, transport, sessionId],
+    );
+
+    const handleResumeQueue = useCallback(async () => {
+        const targetKey = sessionKey;
+        setActionError(null);
+        try {
+            await useSdkSessionStore.getState().resumeQueue(transport, sessionId);
+        } catch (err) {
+            if (activeSessionKeyRef.current === targetKey) {
+                setActionError(err instanceof Error ? err.message : String(err));
+            }
+            throw err;
+        }
+    }, [sessionKey, transport, sessionId]);
+
+    const handlePromoteFirstQueued = useCallback(async () => {
+        const first = useSdkSessionStore.getState().sessions[sessionKey]?.queuedPrompts[0];
+        if (!first) return;
+        await handlePromoteQueued(first.id);
+    }, [sessionKey, handlePromoteQueued]);
 
     const handleInterrupt = useCallback(
         async (force?: boolean) => {
@@ -310,6 +532,39 @@ export const SdkSessionView = memo(function SdkSessionView({
 
     const isRunning = isSessionRunning(snapshotMeta);
     const isClosed = snapshotMeta?.state === "closed";
+    const activeSteering = snapshotMeta?.activeSteering === true;
+    const canSteer = isRunning && activeSteering && pendingRequests.length === 0 && !queueHeld;
+    const hasQueuedRows = queuedPrompts.length > 0 || optimisticQueuedPrompts.length > 0;
+    const isMac = isMacPlatform();
+    const editingComposerProp = useMemo(
+        () =>
+            queuedEdit
+                ? {
+                      promptId: queuedEdit.promptId,
+                      promptRevision: queuedEdit.promptRevision,
+                      existingAttachments: queuedEdit.existingAttachments,
+                  }
+                : null,
+        [queuedEdit],
+    );
+    const timelineFooter = hasQueuedRows ? (
+        <SdkQueuedPrompts
+            queuedPrompts={queuedPrompts}
+            optimisticQueuedPrompts={optimisticQueuedPrompts}
+            queueHeld={queueHeld}
+            isRunning={isRunning}
+            activeSteering={activeSteering}
+            pendingRequestsCount={pendingRequests.length}
+            editingPromptId={queuedEdit?.promptId ?? null}
+            readOnly={readOnly}
+            isMac={isMac}
+            onEdit={handleBeginQueuedEdit}
+            onCancelEdit={handleCancelQueuedEdit}
+            onRemove={handleRemoveQueued}
+            onReorder={handleReorderQueued}
+            onSendNow={handlePromoteQueued}
+        />
+    ) : null;
 
     if (connectionState === "loading") {
         return (
@@ -375,7 +630,58 @@ export const SdkSessionView = memo(function SdkSessionView({
                     onOpenDiff={callbacks?.onOpenDiff}
                     onLoadDetail={handleLoadDetail}
                     onRespondPlanApproval={readOnly ? undefined : handleRespondApproval}
+                    footer={timelineFooter}
                 />
+
+                {lostEditNotice ? (
+                    <div
+                        role="status"
+                        data-testid="sdk-lost-edit-notice"
+                        className="border-border bg-secondary/60 text-foreground mx-3 mb-2 flex flex-col gap-1.5 rounded-lg border px-3 py-2 text-xs sm:mx-4">
+                        <div className="flex items-center justify-between gap-2">
+                            <span className="min-w-0 break-words">
+                                That queued message already started; your unsaved edits were not
+                                applied.
+                            </span>
+                            <div className="flex shrink-0 items-center gap-2">
+                                <button
+                                    type="button"
+                                    onClick={() => {
+                                        void (async () => {
+                                            if (navigator.clipboard?.writeText) {
+                                                try {
+                                                    await navigator.clipboard.writeText(
+                                                        lostEditNotice,
+                                                    );
+                                                    setLostEditNotice(null);
+                                                    return;
+                                                } catch {
+                                                    // Fall through and keep the text available below.
+                                                }
+                                            }
+                                            setActionError(
+                                                "Could not copy to clipboard. Copy your edited text manually from the notice.",
+                                            );
+                                        })();
+                                    }}
+                                    className="font-medium underline">
+                                    Copy edited text
+                                </button>
+                                <button
+                                    type="button"
+                                    onClick={() => setLostEditNotice(null)}
+                                    className="text-muted-foreground font-medium underline">
+                                    Dismiss
+                                </button>
+                            </div>
+                        </div>
+                        <div
+                            data-testid="sdk-lost-edit-text"
+                            className="bg-card/80 text-muted-foreground max-h-20 overflow-y-auto rounded px-2 py-1 font-mono text-[11px] whitespace-pre-wrap select-text">
+                            {lostEditNotice}
+                        </div>
+                    </div>
+                ) : null}
 
                 {snapshotMeta?.error ? (
                     <div
@@ -443,10 +749,25 @@ export const SdkSessionView = memo(function SdkSessionView({
                         optionsIcon={composerOptionsIcon}
                         imageInput={snapshotMeta?.imageInput === true}
                         attachmentTarget={attachmentTarget}
-                        placeholder={isClosed ? "Session closed" : "Message the agent…"}
-                        value={draft}
-                        onValueChange={handleDraftChange}
+                        placeholder={
+                            isClosed
+                                ? "Session closed"
+                                : queuedEdit
+                                  ? "Edit queued message…"
+                                  : "Message the agent…"
+                        }
+                        value={queuedEdit ? queuedEdit.text : draft}
+                        onValueChange={handleComposerValueChange}
                         clearDraftOnSend={false}
+                        followUpBehavior={followUpBehavior}
+                        canSteer={canSteer}
+                        queueHeld={queueHeld}
+                        hasQueuedPrompts={queuedPrompts.length > 0}
+                        editingQueued={editingComposerProp}
+                        onRemoveEditingAttachment={handleRemoveEditingAttachment}
+                        onCancelEditingQueued={handleCancelQueuedEdit}
+                        onResumeQueue={handleResumeQueue}
+                        onPromoteFirstQueued={handlePromoteFirstQueued}
                         onSendPrompt={handleSendPrompt}
                         onInterrupt={handleInterrupt}
                         onSetConfig={handleSetConfig}

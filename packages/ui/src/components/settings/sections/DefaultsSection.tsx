@@ -45,6 +45,7 @@ interface DefaultsSectionProps {
     onDefaultAgent: (value: string) => void;
     onDefaultSessionMode: (value: string) => void;
     onHideChatWorkDetails: (checked: boolean) => void;
+    onChatFollowUpBehavior?: (value: string) => void;
     onToggleFavoriteAgent: (agent: AgentType, checked: boolean) => void;
     onDefaultShell: (value: string) => void;
     onDefaultRuntime: (value: string) => void;
@@ -63,6 +64,7 @@ function DefaultsSection({
     onDefaultAgent,
     onDefaultSessionMode,
     onHideChatWorkDetails,
+    onChatFollowUpBehavior,
     onToggleFavoriteAgent,
     onDefaultShell,
     onDefaultRuntime,
@@ -176,6 +178,25 @@ function DefaultsSection({
                     checked={settings.chat.hideWorkDetails}
                     onCheckedChange={onHideChatWorkDetails}
                 />
+            </SettingRow>
+            <SettingRow
+                label="Follow-up behavior"
+                hint="Steer sends messages to the agent as soon as possible (falling back to Queue if unsupported). Use ⌘↵ / Ctrl+↵ to switch for a single message.">
+                <Select
+                    value={settings.chat.followUpBehavior}
+                    onValueChange={(value) => onChatFollowUpBehavior?.(value)}>
+                    <SelectTrigger
+                        id="chat-follow-up-behavior"
+                        aria-label="Follow-up behavior"
+                        size="sm"
+                        className="w-[180px] text-[13px]">
+                        <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                        <SelectItem value="steer">Steer</SelectItem>
+                        <SelectItem value="queue">Queue</SelectItem>
+                    </SelectContent>
+                </Select>
             </SettingRow>
             <div className="hover:bg-island-base flex flex-col gap-1 rounded-md transition-colors">
                 <div className="flex items-center gap-1.5">

@@ -1,11 +1,13 @@
-import type {
-    SdkAssistantMessageItem,
-    SdkHtmlRender,
-    SdkPendingApprovalRequest,
-    SdkPendingRequest,
-    SdkPendingUserInputRequest,
-    SdkTurnItem,
-    SdkUserMessageItem,
+import {
+    isSdkSlashCommandPrompt,
+    type SdkAssistantMessageItem,
+    type SdkHtmlRender,
+    type SdkImageAttachment,
+    type SdkPendingApprovalRequest,
+    type SdkPendingRequest,
+    type SdkPendingUserInputRequest,
+    type SdkTurnItem,
+    type SdkUserMessageItem,
 } from "@taskflow/shared";
 import {
     buildTimelineSegments,
@@ -62,6 +64,19 @@ type WorkRow = {
     counts: ReturnType<typeof summarizeWorkGroup>["counts"];
 };
 
+type QueuedRow = {
+    kind: "queued";
+    id: string;
+    promptId: string | null;
+    text: string;
+    attachments?: SdkImageAttachment[];
+    pending: boolean;
+    held: boolean;
+    uncertain: boolean;
+    canSendNow: boolean;
+    readOnly: boolean;
+};
+
 export type FeedRow =
     | UserRow
     | AssistantRow
@@ -72,7 +87,8 @@ export type FeedRow =
     | { kind: "plan"; id: string; itemId: string; approval: SdkPendingApprovalRequest | null }
     | { kind: "error"; id: string; message: string }
     | { kind: "approval"; id: string; request: SdkPendingApprovalRequest }
-    | { kind: "question"; id: string; request: SdkPendingUserInputRequest };
+    | { kind: "question"; id: string; request: SdkPendingUserInputRequest }
+    | QueuedRow;
 
 function byCreatedAt(a: SdkPendingRequest, b: SdkPendingRequest): number {
     return a.createdAt < b.createdAt ? -1 : a.createdAt > b.createdAt ? 1 : 0;
@@ -82,9 +98,10 @@ function byCreatedAt(a: SdkPendingRequest, b: SdkPendingRequest): number {
 export function buildFeedRows(
     state: SdkSessionState,
     sessionWorking: boolean,
-    options: { htmlRenderSupported: boolean; hideWorkDetails?: boolean },
+    options: { htmlRenderSupported: boolean; hideWorkDetails?: boolean; readOnly?: boolean },
 ): FeedRow[] {
     const hideWorkDetails = options.hideWorkDetails === true;
+    const readOnly = options.readOnly === true;
     const { itemOrder, itemsById, pendingRequests } = state;
     const segments = buildTimelineSegments(
         itemOrder,
@@ -200,6 +217,49 @@ export function buildFeedRows(
         )
     ) {
         rows.push({ kind: "working", id: "minimal-working" });
+    }
+
+    const queuedPrompts = state.queuedPrompts;
+    const optimisticQueued = state.optimisticQueuedPrompts;
+    const queueHeld = state.queueHeld;
+    const activeSteering = state.snapshotMeta.activeSteering === true;
+    const serverClientIds = new Set<string>();
+    for (const prompt of queuedPrompts) {
+        if (prompt.clientMessageId) serverClientIds.add(prompt.clientMessageId);
+        const canSendNow =
+            !readOnly &&
+            ((!sessionWorking && queueHeld) ||
+                (sessionWorking &&
+                    activeSteering &&
+                    pendingRequests.length === 0 &&
+                    !queueHeld &&
+                    !isSdkSlashCommandPrompt(prompt.text)));
+        rows.push({
+            kind: "queued",
+            id: `queued:${prompt.id}`,
+            promptId: prompt.id,
+            text: prompt.text,
+            attachments: prompt.attachments,
+            pending: false,
+            held: queueHeld,
+            uncertain: prompt.deliveryState === "uncertain",
+            canSendNow,
+            readOnly,
+        });
+    }
+    for (const opt of optimisticQueued) {
+        if (serverClientIds.has(opt.clientMessageId)) continue;
+        rows.push({
+            kind: "queued",
+            id: `queued-opt:${opt.clientMessageId}`,
+            promptId: null,
+            text: opt.text,
+            pending: true,
+            held: queueHeld,
+            uncertain: false,
+            canSendNow: false,
+            readOnly,
+        });
     }
     return rows;
 }

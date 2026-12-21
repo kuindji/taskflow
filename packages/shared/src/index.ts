@@ -50,6 +50,7 @@ export * from "./utils/terminal-snapshot";
 export * from "./utils/chrome-user-agent";
 export * from "./utils/pi-thinking";
 export * from "./utils/sdk-search-output";
+export * from "./utils/slash-command";
 export * from "./utils/pairing";
 export * from "./utils/pending-kind";
 export * from "./utils/display-status";

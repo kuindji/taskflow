@@ -25,6 +25,10 @@ export function sdkState(
         fileSearchFullOutputByItemId: {},
         fileSearchStreamOutputByItemId: {},
         pendingRequests,
+        queuedPrompts: [],
+        queueHeld: false,
+        queueRevision: 0,
+        optimisticQueuedPrompts: [],
         ...overrides,
     };
 }

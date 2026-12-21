@@ -537,7 +537,9 @@ describe("SdkSessionView", () => {
             setter?.call(textarea, "Keep my draft");
             textarea.dispatchEvent(new Event("input", { bubbles: true }));
         });
-        const sendBtn = container.querySelector<HTMLButtonElement>("button[aria-label='Send']");
+        const sendBtn = container.querySelector<HTMLButtonElement>(
+            "button[aria-label='Queue message']",
+        );
         await act(async () => {
             sendBtn?.click();
             await Promise.resolve();
@@ -1253,9 +1255,16 @@ describe("SdkSessionView image attachments", () => {
                 await Bun.sleep(0);
             });
             const prompts = fake.requests.filter((r) => r.type === MSG.SDK_SESSION_PROMPT);
-            expect(prompts.map((r) => r.payload)).toEqual([
-                { sessionId: "sess-1", text: "", attachments: ["pending-1"] },
-            ]);
+            expect(prompts).toHaveLength(1);
+            expect(prompts[0]?.payload).toMatchObject({
+                sessionId: "sess-1",
+                text: "",
+                attachments: ["pending-1"],
+            });
+            expect(
+                typeof (prompts[0]?.payload as { clientMessageId?: unknown } | undefined)
+                    ?.clientMessageId,
+            ).toBe("string");
         } finally {
             fetchSpy.mockRestore();
         }
@@ -1369,5 +1378,525 @@ describe("SdkSessionView readOnly", () => {
         expect(container.textContent).toContain("Step one");
         expect(hasApproveButton()).toBe(false);
         expect(container.querySelector("textarea")).toBeNull();
+    });
+
+    test("suppresses lost-edit warning when Save and Send broadcasts queue removal before RPC resolves", async () => {
+        let resolveEdit!: () => void;
+        const fake = createFakeTransport((type) => {
+            if (type === MSG.SDK_SESSION_SUBSCRIBE) {
+                return {
+                    kind: "snapshot",
+                    snapshot: makeBaseSnapshot({
+                        status: "working",
+                        activeTurnId: "turn-1",
+                        activeSteering: true,
+                        queuedPrompts: [
+                            {
+                                id: "qp-1",
+                                revision: 1,
+                                text: "original follow-up",
+                                createdAt: "2026-12-13T00:00:05.000Z",
+                            },
+                        ],
+                        queueRevision: 1,
+                    }),
+                } satisfies SdkSessionSubscribeResponse;
+            }
+            if (type === MSG.SDK_SESSION_QUEUE_EDIT) {
+                return new Promise<Record<string, unknown>>((resolve) => {
+                    resolveEdit = () => resolve({ success: true });
+                });
+            }
+            return { success: true };
+        });
+
+        const { container } = await mount(false, fake.transport);
+
+        // Open edit mode on qp-1
+        const editBtn = container.querySelector<HTMLButtonElement>(
+            "button[aria-label='Edit queued message']",
+        );
+        expect(editBtn).not.toBeNull();
+        act(() => {
+            editBtn?.click();
+        });
+
+        // Modify the text in the composer
+        const textarea = container.querySelector<HTMLTextAreaElement>("textarea");
+        expect(textarea).not.toBeNull();
+        act(() => {
+            if (!textarea) return;
+            const setter = Object.getOwnPropertyDescriptor(
+                HTMLTextAreaElement.prototype,
+                "value",
+            )?.set;
+            setter?.call(textarea, "updated follow-up");
+            textarea.dispatchEvent(new Event("input", { bubbles: true }));
+        });
+
+        // Trigger Save and Send (Mod+Enter without Shift)
+        const isMacPlatform =
+            typeof navigator !== "undefined" &&
+            /Mac|iPod|iPhone|iPad/i.test(navigator.platform ?? "");
+        act(() => {
+            textarea?.dispatchEvent(
+                new KeyboardEvent("keydown", {
+                    key: "Enter",
+                    metaKey: isMacPlatform,
+                    ctrlKey: !isMacPlatform,
+                    bubbles: true,
+                }),
+            );
+        });
+        await flushMicrotasks();
+
+        const editReq = fake.requests.find((r) => r.type === MSG.SDK_SESSION_QUEUE_EDIT);
+        expect(editReq?.payload).toMatchObject({
+            sessionId: "sess-1",
+            promptId: "qp-1",
+            text: "updated follow-up",
+            promote: true,
+        });
+
+        // Server broadcasts queue removal BEFORE resolving the edit RPC
+        act(() => {
+            fake.emit(MSG.SDK_SESSION_QUEUE_CHANGED, {
+                sessionId: "sess-1",
+                generation: "gen-1",
+                revision: 2,
+                queuedPrompts: [],
+                queueHeld: false,
+                activeSteering: true,
+            });
+        });
+
+        // Now resolve the RPC
+        await act(async () => {
+            resolveEdit();
+            await flushMicrotasks();
+        });
+
+        expect(container.querySelector("[data-testid='sdk-lost-edit-notice']")).toBeNull();
+    });
+
+    test("reconciles editor when Save and Send commits the edit but steering fails", async () => {
+        let resolveEdit!: (value: Record<string, unknown>) => void;
+        const fake = createFakeTransport((type, payload) => {
+            if (type === MSG.SDK_SESSION_SUBSCRIBE) {
+                return {
+                    kind: "snapshot",
+                    snapshot: makeBaseSnapshot({
+                        status: "working",
+                        activeTurnId: "turn-1",
+                        activeSteering: true,
+                        queuedPrompts: [
+                            {
+                                id: "qp-1",
+                                revision: 1,
+                                text: "original follow-up",
+                                createdAt: "2026-12-13T00:00:05.000Z",
+                            },
+                        ],
+                        queueRevision: 1,
+                    }),
+                } satisfies SdkSessionSubscribeResponse;
+            }
+            if (type === MSG.SDK_SESSION_QUEUE_EDIT) {
+                const editPayload = payload as { promote?: boolean };
+                if (editPayload.promote) {
+                    return new Promise<Record<string, unknown>>((resolve) => {
+                        resolveEdit = resolve;
+                    });
+                }
+                return { success: true, committedRevision: 3 };
+            }
+            return { success: true };
+        });
+
+        const { container } = await mount(false, fake.transport);
+
+        // Open edit mode on qp-1
+        const editBtn = container.querySelector<HTMLButtonElement>(
+            "button[aria-label='Edit queued message']",
+        );
+        act(() => {
+            editBtn?.click();
+        });
+
+        const textarea = container.querySelector<HTMLTextAreaElement>("textarea");
+        const setVal = (value: string) => {
+            if (!textarea) return;
+            const setter = Object.getOwnPropertyDescriptor(
+                HTMLTextAreaElement.prototype,
+                "value",
+            )?.set;
+            setter?.call(textarea, value);
+            textarea.dispatchEvent(new Event("input", { bubbles: true }));
+        };
+
+        act(() => {
+            setVal("edited follow-up");
+        });
+
+        // Trigger Save and Send (Mod+Enter)
+        const isMacPlatform =
+            typeof navigator !== "undefined" &&
+            /Mac|iPod|iPhone|iPad/i.test(navigator.platform ?? "");
+        act(() => {
+            textarea?.dispatchEvent(
+                new KeyboardEvent("keydown", {
+                    key: "Enter",
+                    metaKey: isMacPlatform,
+                    ctrlKey: !isMacPlatform,
+                    bubbles: true,
+                }),
+            );
+        });
+        await flushMicrotasks();
+
+        // User keeps typing a further change while Save & Send is in flight
+        act(() => {
+            setVal("edited follow-up v2");
+        });
+
+        // Server commits revision 2 before steering fails and reports promoteError
+        act(() => {
+            fake.emit(MSG.SDK_SESSION_QUEUE_CHANGED, {
+                sessionId: "sess-1",
+                generation: "gen-1",
+                revision: 2,
+                queuedPrompts: [
+                    {
+                        id: "qp-1",
+                        revision: 2,
+                        text: "edited follow-up",
+                        createdAt: "2026-12-13T00:00:05.000Z",
+                    },
+                ],
+                queueHeld: false,
+            });
+        });
+
+        await act(async () => {
+            resolveEdit({
+                success: true,
+                committedRevision: 2,
+                promoteError: "This agent version does not support mid-turn steering",
+            });
+            await flushMicrotasks();
+        });
+
+        // Plain Save (Enter) now submits expectedRevision: 2 (reconciled!) instead of stale 1
+        await act(async () => {
+            textarea?.dispatchEvent(
+                new KeyboardEvent("keydown", {
+                    key: "Enter",
+                    bubbles: true,
+                }),
+            );
+            await flushMicrotasks();
+        });
+
+        const editRequests = fake.requests.filter((r) => r.type === MSG.SDK_SESSION_QUEUE_EDIT);
+        expect(editRequests).toHaveLength(2);
+        expect(editRequests[1]?.payload).toMatchObject({
+            sessionId: "sess-1",
+            promptId: "qp-1",
+            expectedRevision: 2,
+            text: "edited follow-up v2",
+        });
+    });
+
+    test("preserves unsaved queued edit when Save and Send hits a revision conflict from another client", async () => {
+        let rejectEdit!: (err: Error) => void;
+        const fake = createFakeTransport((type) => {
+            if (type === MSG.SDK_SESSION_SUBSCRIBE) {
+                return {
+                    kind: "snapshot",
+                    snapshot: makeBaseSnapshot({
+                        status: "working",
+                        activeTurnId: "turn-1",
+                        activeSteering: true,
+                        queuedPrompts: [
+                            {
+                                id: "qp-1",
+                                revision: 1,
+                                text: "original follow-up",
+                                createdAt: "2026-12-13T00:00:05.000Z",
+                            },
+                        ],
+                        queueRevision: 1,
+                    }),
+                } satisfies SdkSessionSubscribeResponse;
+            }
+            if (type === MSG.SDK_SESSION_QUEUE_EDIT) {
+                return new Promise<Record<string, unknown>>((_resolve, reject) => {
+                    rejectEdit = reject;
+                });
+            }
+            return { success: true };
+        });
+
+        const { container } = await mount(false, fake.transport);
+
+        const editBtn = container.querySelector<HTMLButtonElement>(
+            "button[aria-label='Edit queued message']",
+        );
+        act(() => {
+            editBtn?.click();
+        });
+
+        const textarea = container.querySelector<HTMLTextAreaElement>("textarea");
+        act(() => {
+            if (!textarea) return;
+            const setter = Object.getOwnPropertyDescriptor(
+                HTMLTextAreaElement.prototype,
+                "value",
+            )?.set;
+            setter?.call(textarea, "my unsaved edit");
+            textarea.dispatchEvent(new Event("input", { bubbles: true }));
+        });
+
+        // Another client edits qp-1 first, bumping its revision to 2
+        act(() => {
+            fake.emit(MSG.SDK_SESSION_QUEUE_CHANGED, {
+                sessionId: "sess-1",
+                generation: "gen-1",
+                revision: 2,
+                queuedPrompts: [
+                    {
+                        id: "qp-1",
+                        revision: 2,
+                        text: "other client edit",
+                        createdAt: "2026-12-13T00:00:05.000Z",
+                    },
+                ],
+                queueHeld: false,
+                activeSteering: true,
+            });
+        });
+
+        // This client triggers Save and Send with stale expectedRevision: 1
+        const isMacPlatform =
+            typeof navigator !== "undefined" &&
+            /Mac|iPod|iPhone|iPad/i.test(navigator.platform ?? "");
+        act(() => {
+            textarea?.dispatchEvent(
+                new KeyboardEvent("keydown", {
+                    key: "Enter",
+                    metaKey: isMacPlatform,
+                    ctrlKey: !isMacPlatform,
+                    bubbles: true,
+                }),
+            );
+        });
+        await flushMicrotasks();
+
+        await act(async () => {
+            rejectEdit(new Error("Queued message was modified by another edit"));
+            await flushMicrotasks();
+        });
+
+        // Unsaved draft and editing mode must remain preserved
+        expect(container.querySelector("[data-testid='sdk-composer-editing-bar']")).not.toBeNull();
+        expect(textarea?.value).toBe("my unsaved edit");
+        expect(container.textContent).toContain("Queued message was modified by another edit");
+    });
+
+    test("rebases surviving queued edit revision after ordinary Save succeeds while user kept typing", async () => {
+        let resolveFirstSave!: (value: Record<string, unknown>) => void;
+        let editCount = 0;
+        const fake = createFakeTransport((type) => {
+            if (type === MSG.SDK_SESSION_SUBSCRIBE) {
+                return {
+                    kind: "snapshot",
+                    snapshot: makeBaseSnapshot({
+                        status: "working",
+                        activeTurnId: "turn-1",
+                        queuedPrompts: [
+                            {
+                                id: "qp-1",
+                                revision: 1,
+                                text: "original",
+                                createdAt: "2026-12-13T00:00:05.000Z",
+                            },
+                        ],
+                        queueRevision: 1,
+                    }),
+                } satisfies SdkSessionSubscribeResponse;
+            }
+            if (type === MSG.SDK_SESSION_QUEUE_EDIT) {
+                editCount += 1;
+                if (editCount === 1) {
+                    return new Promise<Record<string, unknown>>((resolve) => {
+                        resolveFirstSave = resolve;
+                    });
+                }
+                return { success: true, committedRevision: 3 };
+            }
+            return { success: true };
+        });
+
+        const { container } = await mount(false, fake.transport);
+
+        const editBtn = container.querySelector<HTMLButtonElement>(
+            "button[aria-label='Edit queued message']",
+        );
+        act(() => {
+            editBtn?.click();
+        });
+
+        const textarea = container.querySelector<HTMLTextAreaElement>("textarea");
+        const setVal = (value: string) => {
+            if (!textarea) return;
+            const setter = Object.getOwnPropertyDescriptor(
+                HTMLTextAreaElement.prototype,
+                "value",
+            )?.set;
+            setter?.call(textarea, value);
+            textarea.dispatchEvent(new Event("input", { bubbles: true }));
+        };
+
+        act(() => {
+            setVal("first save");
+        });
+
+        // Submit ordinary Save (Enter)
+        act(() => {
+            textarea?.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+        });
+        await flushMicrotasks();
+
+        // User keeps typing (e.g. after returning to tab) before first Save resolves
+        act(() => {
+            setVal("second save");
+        });
+
+        act(() => {
+            fake.emit(MSG.SDK_SESSION_QUEUE_CHANGED, {
+                sessionId: "sess-1",
+                generation: "gen-1",
+                revision: 2,
+                queuedPrompts: [
+                    {
+                        id: "qp-1",
+                        revision: 2,
+                        text: "first save",
+                        createdAt: "2026-12-13T00:00:05.000Z",
+                    },
+                ],
+                queueHeld: false,
+            });
+        });
+
+        await act(async () => {
+            resolveFirstSave({ success: true, committedRevision: 2 });
+            await flushMicrotasks();
+        });
+
+        // Draft text must stay "second save", and the next Save must send expectedRevision: 2
+        expect(textarea?.value).toBe("second save");
+        await act(async () => {
+            textarea?.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+            await flushMicrotasks();
+        });
+
+        const editRequests = fake.requests.filter((r) => r.type === MSG.SDK_SESSION_QUEUE_EDIT);
+        expect(editRequests).toHaveLength(2);
+        expect(editRequests[1]?.payload).toMatchObject({
+            sessionId: "sess-1",
+            promptId: "qp-1",
+            expectedRevision: 2,
+            text: "second save",
+        });
+    });
+
+    test("keeps recovered edit text visible when copying to clipboard fails", async () => {
+        const fake = createFakeTransport((type) => {
+            if (type === MSG.SDK_SESSION_SUBSCRIBE) {
+                return {
+                    kind: "snapshot",
+                    snapshot: makeBaseSnapshot({
+                        status: "working",
+                        activeTurnId: "turn-1",
+                        queuedPrompts: [
+                            {
+                                id: "qp-1",
+                                revision: 1,
+                                text: "original",
+                                createdAt: "2026-12-13T00:00:05.000Z",
+                            },
+                        ],
+                        queueRevision: 1,
+                    }),
+                } satisfies SdkSessionSubscribeResponse;
+            }
+            return { success: true };
+        });
+
+        const origClipboard = navigator.clipboard;
+        Object.defineProperty(navigator, "clipboard", {
+            configurable: true,
+            value: {
+                writeText: async () => {
+                    throw new Error("clipboard denied");
+                },
+            },
+        });
+
+        try {
+            const { container } = await mount(false, fake.transport);
+            const editBtn = container.querySelector<HTMLButtonElement>(
+                "button[aria-label='Edit queued message']",
+            );
+            act(() => {
+                editBtn?.click();
+            });
+            const textarea = container.querySelector<HTMLTextAreaElement>("textarea");
+            act(() => {
+                if (!textarea) return;
+                const setter = Object.getOwnPropertyDescriptor(
+                    HTMLTextAreaElement.prototype,
+                    "value",
+                )?.set;
+                setter?.call(textarea, "precious unsaved edit");
+                textarea.dispatchEvent(new Event("input", { bubbles: true }));
+            });
+
+            // External removal triggers lost-edit notice
+            act(() => {
+                fake.emit(MSG.SDK_SESSION_QUEUE_CHANGED, {
+                    sessionId: "sess-1",
+                    generation: "gen-1",
+                    revision: 2,
+                    queuedPrompts: [],
+                    queueHeld: false,
+                });
+            });
+
+            expect(container.querySelector("[data-testid='sdk-lost-edit-notice']")).not.toBeNull();
+            expect(container.querySelector("[data-testid='sdk-lost-edit-text']")?.textContent).toBe(
+                "precious unsaved edit",
+            );
+
+            const copyBtn = Array.from(container.querySelectorAll("button")).find((b) =>
+                b.textContent?.includes("Copy edited text"),
+            );
+            await act(async () => {
+                copyBtn?.click();
+                await flushMicrotasks();
+            });
+
+            // Notice and text MUST remain visible after clipboard failure
+            expect(container.querySelector("[data-testid='sdk-lost-edit-notice']")).not.toBeNull();
+            expect(container.querySelector("[data-testid='sdk-lost-edit-text']")?.textContent).toBe(
+                "precious unsaved edit",
+            );
+        } finally {
+            Object.defineProperty(navigator, "clipboard", {
+                configurable: true,
+                value: origClipboard,
+            });
+        }
     });
 });

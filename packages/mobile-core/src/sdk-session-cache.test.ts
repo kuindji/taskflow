@@ -34,6 +34,10 @@ function seed(sessionId: string, backendId = MACHINE_A) {
                 fileSearchFullOutputByItemId: {},
                 fileSearchStreamOutputByItemId: {},
                 pendingRequests: [],
+                queuedPrompts: [],
+                queueHeld: false,
+                queueRevision: 0,
+                optimisticQueuedPrompts: [],
             },
         },
     }));

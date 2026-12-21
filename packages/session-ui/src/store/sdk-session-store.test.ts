@@ -987,3 +987,186 @@ describe("prompt images", () => {
         }
     });
 });
+
+describe("queued prompts and reconciliation", () => {
+    test("preserves session state on unknown stream event types", async () => {
+        const fake = createFakeTransport((type) => {
+            if (type === MSG.SDK_SESSION_SUBSCRIBE) {
+                return { kind: "snapshot", snapshot: makeSnapshot({ lastSequence: 1 }) };
+            }
+            return undefined;
+        });
+        await useSdkSessionStore.getState().subscribe("b1", "sess-1", fake.transport);
+        fake.emitEvent(MSG.SDK_SESSION_EVENT, {
+            sessionId: "sess-1",
+            generation: "gen-1",
+            sequence: 2,
+            timestamp: "2026-12-21T00:00:01.000Z",
+            event: { type: "future.unknown.event" } as unknown as SdkStreamEnvelope["event"],
+        });
+        const session = useSdkSessionStore.getState().sessions[makeSdkSessionKey("b1", "sess-1")];
+        expect(session).toBeDefined();
+        expect(session?.lastSequence).toBe(2);
+    });
+
+    test("reconciles optimistic queued rows across event-first, reply-first, and drained-before-reply races", async () => {
+        let resolveSend!: (val: unknown) => void;
+        const fake = createFakeTransport((type) => {
+            if (type === MSG.SDK_SESSION_SUBSCRIBE) {
+                return {
+                    kind: "snapshot",
+                    snapshot: makeSnapshot({
+                        status: "working",
+                        activeTurnId: "t1",
+                        activeSteering: true,
+                    }),
+                };
+            }
+            if (type === MSG.SDK_SESSION_PROMPT) {
+                return new Promise((resolve) => {
+                    resolveSend = resolve;
+                });
+            }
+            return { success: true };
+        });
+        const key = makeSdkSessionKey("b1", "sess-1");
+        await useSdkSessionStore.getState().subscribe("b1", "sess-1", fake.transport);
+        expect(useSdkSessionStore.getState().sessions[key]?.snapshotMeta.activeSteering).toBe(true);
+
+        // 1. Reply-first: optimistic row stays until queue-changed catches up to ackRevision
+        const p1 = useSdkSessionStore
+            .getState()
+            .sendPrompt(fake.transport, "sess-1", "reply first", [], {
+                sessionKey: key,
+                clientMessageId: "cm_reply_first",
+            });
+        expect(useSdkSessionStore.getState().sessions[key]?.optimisticQueuedPrompts).toHaveLength(
+            1,
+        );
+        resolveSend({
+            success: true,
+            disposition: "queued",
+            queuedPromptId: "q1",
+            queueRevision: 1,
+        });
+        await p1;
+        expect(useSdkSessionStore.getState().sessions[key]?.optimisticQueuedPrompts).toHaveLength(
+            1,
+        );
+
+        fake.emitEvent(MSG.SDK_SESSION_QUEUE_CHANGED, {
+            sessionId: "sess-1",
+            generation: "gen-1",
+            revision: 1,
+            queueHeld: false,
+            activeSteering: true,
+            queuedPrompts: [
+                {
+                    id: "q1",
+                    revision: 1,
+                    text: "reply first",
+                    createdAt: "2026-12-21T00:00:01.000Z",
+                    clientMessageId: "cm_reply_first",
+                },
+            ],
+        });
+        expect(useSdkSessionStore.getState().sessions[key]?.optimisticQueuedPrompts).toHaveLength(
+            0,
+        );
+        expect(useSdkSessionStore.getState().sessions[key]?.queuedPrompts).toHaveLength(1);
+
+        // 2. Drained-before-reply: queue revision already advanced past ackRevision -> no ghost
+        const p2 = useSdkSessionStore
+            .getState()
+            .sendPrompt(fake.transport, "sess-1", "fast drain", [], {
+                sessionKey: key,
+                clientMessageId: "cm_fast_drain",
+            });
+        fake.emitEvent(MSG.SDK_SESSION_QUEUE_CHANGED, {
+            sessionId: "sess-1",
+            generation: "gen-1",
+            revision: 3,
+            queueHeld: false,
+            activeSteering: true,
+            queuedPrompts: [],
+        });
+        resolveSend({
+            success: true,
+            disposition: "queued",
+            queuedPromptId: "q2",
+            queueRevision: 2,
+        });
+        await p2;
+        expect(useSdkSessionStore.getState().sessions[key]?.optimisticQueuedPrompts).toHaveLength(
+            0,
+        );
+    });
+
+    test("keeps queuedEditsBySession independent from draftsBySession", () => {
+        const key = makeSdkSessionKey("b1", "sess-edit");
+        const store = useSdkSessionStore.getState();
+        store.setDraft(key, "normal draft");
+        store.beginQueuedEdit(key, {
+            id: "q1",
+            revision: 1,
+            text: "queued original",
+            createdAt: "2026-12-21T00:00:00.000Z",
+        });
+        store.updateQueuedEditText(key, "queued modified");
+        expect(useSdkSessionStore.getState().draftsBySession[key]).toBe("normal draft");
+        expect(useSdkSessionStore.getState().queuedEditsBySession[key]?.text).toBe(
+            "queued modified",
+        );
+        store.cancelQueuedEdit(key);
+        expect(useSdkSessionStore.getState().queuedEditsBySession[key]).toBeUndefined();
+        expect(useSdkSessionStore.getState().draftsBySession[key]).toBe("normal draft");
+    });
+
+    test("uses unique monotonic editRevision across cancel/reopen and preserves newer attachment removals on reconcile", () => {
+        const key = makeSdkSessionKey("b1", "sess-edit-id");
+        const store = useSdkSessionStore.getState();
+        const prompt = {
+            id: "q1",
+            revision: 1,
+            text: "orig",
+            createdAt: "2026-12-21T00:00:00.000Z",
+            attachments: [
+                { id: "att-1", name: "a.png", mimeType: "image/png", sizeBytes: 100 },
+                { id: "att-2", name: "b.png", mimeType: "image/png", sizeBytes: 100 },
+            ],
+        };
+
+        // First edit session
+        store.beginQueuedEdit(key, prompt);
+        store.updateQueuedEditText(key, "edit 1");
+        const firstRev = useSdkSessionStore.getState().queuedEditsBySession[key]?.editRevision ?? 0;
+
+        // Cancel and reopen the same row with the same number of changes -> must NOT reuse firstRev
+        store.cancelQueuedEdit(key);
+        store.beginQueuedEdit(key, prompt);
+        store.updateQueuedEditText(key, "edit 2");
+        const secondRev =
+            useSdkSessionStore.getState().queuedEditsBySession[key]?.editRevision ?? 0;
+        expect(secondRev).toBeGreaterThan(firstRev);
+
+        // Late reply from first save must NOT clear the second edit session
+        store.clearQueuedEditIfMatch(key, "q1", firstRev);
+        expect(useSdkSessionStore.getState().queuedEditsBySession[key]?.text).toBe("edit 2");
+
+        // User removes att-1 before a late reconcile arrives with both att-1 and att-2 + new att-3
+        store.removeQueuedEditAttachment(key, "att-1");
+        store.reconcileQueuedEdit(key, {
+            ...prompt,
+            revision: 2,
+            text: "edit 1",
+            attachments: [
+                ...(prompt.attachments ?? []),
+                { id: "att-3", name: "c.png", mimeType: "image/png", sizeBytes: 100 },
+            ],
+        });
+        const reconciled = useSdkSessionStore.getState().queuedEditsBySession[key];
+        expect(reconciled?.promptRevision).toBe(2);
+        expect(reconciled?.text).toBe("edit 2");
+        expect(reconciled?.existingAttachments.map((a) => a.id)).toEqual(["att-2", "att-3"]);
+    });
+});

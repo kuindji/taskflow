@@ -23,7 +23,7 @@ function settings(): AppSettings {
             externalEditor: "system",
             markdownWidth: "medium",
         },
-        chat: { fontFamily: "", fontSize: 14, hideWorkDetails: false },
+        chat: { fontFamily: "", fontSize: 14, hideWorkDetails: false, followUpBehavior: "queue" },
         layout: {
             window: { width: 1000, height: 700, isMaximized: false },
             panels: {

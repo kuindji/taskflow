@@ -6,6 +6,7 @@ import type {
     SettingsUpdatedEvent,
 } from "@taskflow/shared";
 import {
+    DEFAULT_CHAT_FOLLOW_UP_BEHAVIOR,
     DEFAULT_CHAT_FONT_FAMILY,
     DEFAULT_CHAT_FONT_SIZE,
     DEFAULT_CHAT_HIDE_WORK_DETAILS,
@@ -48,6 +49,7 @@ function withSectionDefaults(settings: ReceivedSettings): AppSettings {
             fontFamily: DEFAULT_CHAT_FONT_FAMILY,
             fontSize: DEFAULT_CHAT_FONT_SIZE,
             hideWorkDetails: DEFAULT_CHAT_HIDE_WORK_DETAILS,
+            followUpBehavior: DEFAULT_CHAT_FOLLOW_UP_BEHAVIOR,
             ...settings.chat,
         },
     };

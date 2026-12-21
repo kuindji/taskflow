@@ -167,6 +167,12 @@ export const MSG = {
     SDK_SESSION_SET_CONFIG: "sdk-session:set-config",
     SDK_SESSION_ITEM_DETAIL: "sdk-session:item-detail",
     SDK_SESSION_EVENT: "sdk-session:event",
+    SDK_SESSION_QUEUE_CHANGED: "sdk-session:queue-changed",
+    SDK_SESSION_QUEUE_EDIT: "sdk-session:queue-edit",
+    SDK_SESSION_QUEUE_REMOVE: "sdk-session:queue-remove",
+    SDK_SESSION_QUEUE_REORDER: "sdk-session:queue-reorder",
+    SDK_SESSION_QUEUE_RESUME: "sdk-session:queue-resume",
+    SDK_SESSION_QUEUE_PROMOTE: "sdk-session:queue-promote",
     SDK_PENDING_REQUESTS_CHANGED: "sdk-session:pending-requests-changed",
 
     // Chat media (session-scoped: `sessionId` at the top of the payload)
@@ -333,6 +339,11 @@ export const DEFAULT_GENERAL_FONT_SIZE = 13;
 export const DEFAULT_CHAT_FONT_FAMILY = DEFAULT_GENERAL_FONT_FAMILY;
 export const DEFAULT_CHAT_FONT_SIZE = 14;
 export const DEFAULT_CHAT_HIDE_WORK_DETAILS = false;
+export const DEFAULT_CHAT_FOLLOW_UP_BEHAVIOR = "steer" as const;
+/** Maximum queued follow-up prompts per SDK session. */
+export const SDK_MAX_QUEUED_PROMPTS = 20;
+/** Maximum serialized byte size of queued prompts per SDK session (fits inside live & snapshot budgets). */
+export const SDK_MAX_QUEUE_BYTES = 128 * 1024;
 
 export const DEFAULT_TERMINAL_FONT_FAMILY =
     '"CaskaydiaCove Nerd Font Mono", "SFMono-Regular", Menlo, Monaco, Consolas, "Liberation Mono", monospace';

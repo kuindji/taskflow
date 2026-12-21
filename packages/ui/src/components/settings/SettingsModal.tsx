@@ -310,6 +310,15 @@ function SettingsModal() {
         [updateSettings],
     );
 
+    const handleChatFollowUpBehavior = useCallback(
+        (value: string) => {
+            if (value === "queue" || value === "steer") {
+                void updateSettings({ chat: { followUpBehavior: value } });
+            }
+        },
+        [updateSettings],
+    );
+
     const handleDefaultRuntime = useCallback(
         (defaultRuntime: string) => {
             void updateSettings({ general: { defaultRuntime } });
@@ -602,6 +611,7 @@ function SettingsModal() {
                                     onDefaultAgent={handleDefaultAgent}
                                     onDefaultSessionMode={handleDefaultSessionMode}
                                     onHideChatWorkDetails={handleHideChatWorkDetails}
+                                    onChatFollowUpBehavior={handleChatFollowUpBehavior}
                                     onToggleFavoriteAgent={handleToggleFavoriteAgent}
                                     onDefaultShell={handleDefaultShell}
                                     onDefaultRuntime={handleDefaultRuntime}

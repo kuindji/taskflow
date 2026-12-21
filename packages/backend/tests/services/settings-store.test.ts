@@ -4,6 +4,7 @@ import { mkdtemp, readFile, rm, writeFile } from "fs/promises";
 import { join } from "path";
 import { tmpdir } from "os";
 import {
+    DEFAULT_CHAT_FOLLOW_UP_BEHAVIOR,
     DEFAULT_CHAT_FONT_FAMILY,
     DEFAULT_CHAT_FONT_SIZE,
     DEFAULT_CHAT_HIDE_WORK_DETAILS,
@@ -163,16 +164,32 @@ describe("SettingsStore", () => {
 
     it("updates chat settings and resets them to the defaults with null", async () => {
         const updated = await store.update({
-            chat: { fontFamily: "Inter", fontSize: 16, hideWorkDetails: true },
+            chat: {
+                fontFamily: "Inter",
+                fontSize: 16,
+                hideWorkDetails: true,
+                followUpBehavior: "queue",
+            },
         });
-        expect(updated.chat).toEqual({ fontFamily: "Inter", fontSize: 16, hideWorkDetails: true });
+        expect(updated.chat).toEqual({
+            fontFamily: "Inter",
+            fontSize: 16,
+            hideWorkDetails: true,
+            followUpBehavior: "queue",
+        });
         const reset = await store.update({
-            chat: { fontFamily: null, fontSize: null, hideWorkDetails: null },
+            chat: {
+                fontFamily: null,
+                fontSize: null,
+                hideWorkDetails: null,
+                followUpBehavior: null,
+            },
         });
         expect(reset.chat).toEqual({
             fontFamily: DEFAULT_CHAT_FONT_FAMILY,
             fontSize: DEFAULT_CHAT_FONT_SIZE,
             hideWorkDetails: DEFAULT_CHAT_HIDE_WORK_DETAILS,
+            followUpBehavior: DEFAULT_CHAT_FOLLOW_UP_BEHAVIOR,
         });
     });
 
@@ -205,6 +222,7 @@ describe("SettingsStore", () => {
                 fontFamily: DEFAULT_CHAT_FONT_FAMILY,
                 fontSize: DEFAULT_CHAT_FONT_SIZE,
                 hideWorkDetails: DEFAULT_CHAT_HIDE_WORK_DETAILS,
+                followUpBehavior: DEFAULT_CHAT_FOLLOW_UP_BEHAVIOR,
             },
             layout: DEFAULT_LAYOUT,
             claude: DEFAULT_CLAUDE,
@@ -248,6 +266,7 @@ describe("SettingsStore", () => {
                 fontFamily: DEFAULT_CHAT_FONT_FAMILY,
                 fontSize: DEFAULT_CHAT_FONT_SIZE,
                 hideWorkDetails: DEFAULT_CHAT_HIDE_WORK_DETAILS,
+                followUpBehavior: DEFAULT_CHAT_FOLLOW_UP_BEHAVIOR,
             },
             layout: DEFAULT_LAYOUT,
             claude: DEFAULT_CLAUDE,
@@ -299,6 +318,7 @@ describe("SettingsStore", () => {
                 fontFamily: DEFAULT_CHAT_FONT_FAMILY,
                 fontSize: DEFAULT_CHAT_FONT_SIZE,
                 hideWorkDetails: DEFAULT_CHAT_HIDE_WORK_DETAILS,
+                followUpBehavior: DEFAULT_CHAT_FOLLOW_UP_BEHAVIOR,
             },
             layout: DEFAULT_LAYOUT,
             claude: DEFAULT_CLAUDE,
@@ -340,6 +360,7 @@ describe("SettingsStore", () => {
                 fontFamily: DEFAULT_CHAT_FONT_FAMILY,
                 fontSize: DEFAULT_CHAT_FONT_SIZE,
                 hideWorkDetails: DEFAULT_CHAT_HIDE_WORK_DETAILS,
+                followUpBehavior: DEFAULT_CHAT_FOLLOW_UP_BEHAVIOR,
             },
             layout: DEFAULT_LAYOUT,
             claude: DEFAULT_CLAUDE,

@@ -21,7 +21,7 @@ export function settingsWith(internalEditor: string): AppSettings {
             externalEditor: "system",
             markdownWidth: "medium",
         },
-        chat: { fontFamily: "", fontSize: 14, hideWorkDetails: false },
+        chat: { fontFamily: "", fontSize: 14, hideWorkDetails: false, followUpBehavior: "queue" },
         layout: {
             window: { width: 1400, height: 900, isMaximized: false },
             panels: {

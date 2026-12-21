@@ -933,4 +933,35 @@ describe("createAttachmentStore", () => {
         expect(await listing(pendingDir())).toEqual([]);
         expect(ledgerEmpty()).toBe(true);
     });
+
+    test("discardClaimed removes att/ files and releases committed bytes back to the ledger", async () => {
+        const pendingId = await upload();
+        const [claimed] = await attachments.claim(SID, [pendingId]);
+        expect(await listing(attDir())).toEqual([`${claimed.id}.json`, `${claimed.id}.png`]);
+        expect(ledgerEmpty()).toBe(false);
+
+        await attachments.discardClaimed(SID, [claimed.id]);
+        expect(await listing(attDir())).toEqual([]);
+        expect(ledgerEmpty()).toBe(true);
+    });
+
+    test("restorePending moves claimed att/ files back to pending/ so retry claim and discard both work", async () => {
+        const pendingId = await upload();
+        const [claimed] = await attachments.claim(SID, [pendingId]);
+        expect(await listing(attDir())).toEqual([`${claimed.id}.json`, `${claimed.id}.png`]);
+
+        await attachments.restorePending(SID, [claimed.id]);
+        expect(await listing(attDir())).toEqual([]);
+        expect(await listing(pendingDir())).toEqual([`${pendingId}.json`, `${pendingId}.png`]);
+
+        // Retrying claim succeeds on the restored pending upload
+        const [reclaimed] = await attachments.claim(SID, [pendingId]);
+        expect(reclaimed.id).toBe(claimed.id);
+
+        // Restoring again and discarding cleans up pending/ and frees committed bytes
+        await attachments.restorePending(SID, [reclaimed.id]);
+        await attachments.discard(SID, [pendingId]);
+        expect(await listing(pendingDir())).toEqual([]);
+        expect(ledgerEmpty()).toBe(true);
+    });
 });

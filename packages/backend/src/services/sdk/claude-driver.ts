@@ -48,7 +48,12 @@ import type {
     SdkUserInputOption,
     SdkUserInputQuestion,
 } from "@taskflow/shared";
-import { isSendableImageMime, MEDIA_LIMITS, SENDABLE_IMAGE_MIME_TYPES } from "@taskflow/shared";
+import {
+    isSdkSlashCommandPrompt,
+    isSendableImageMime,
+    MEDIA_LIMITS,
+    SENDABLE_IMAGE_MIME_TYPES,
+} from "@taskflow/shared";
 import { extractToolOutputImageBlocks } from "../media/tool-images";
 import { createProcessStopper, type StopCallOptions, type StopProcess } from "../process-stopper";
 import { buildShellPath } from "../shell-path";
@@ -61,7 +66,7 @@ import type {
     SdkPromptImage,
     SdkSessionDriver,
 } from "./types";
-import { promptImageAttachment } from "./types";
+import { promptImageAttachment, SdkDefinitivePreDeliveryError } from "./types";
 
 const DEFAULT_INIT_TIMEOUT_MS = 20_000;
 const DEFAULT_INTERRUPT_TIMEOUT_MS = 10_000;
@@ -1300,6 +1305,7 @@ export class ClaudeSdkDriver implements SdkSessionDriver {
         // background result can still re-attribute them out of `activeTurnId`.
         const liveUnstampedTurnItems = new Map<string, SdkTurnItem>();
         const pendingPrompts: Array<{ turnId: UUID; text: string; images: SdkPromptImage[] }> = [];
+        const activeSteerUuids = new Set<UUID>();
         // Resumed sessions start with an unknown prior spend/token baseline, so wait
         // for the first authoritative `result` before adding live message token deltas.
         let lastKnownSessionCostUsd: number | null = ctx.resumeNativeSessionId ? null : 0;
@@ -1313,6 +1319,7 @@ export class ClaudeSdkDriver implements SdkSessionDriver {
             cacheWriteTokens: 0,
         };
         let currentMessageUsage: SdkUsageTotals | null = null;
+        let accumulatedForegroundTurnUsage: SdkUsageTotals | null = null;
 
         const addUsageTokens = (a: SdkUsageTotals, b: SdkUsageTotals): SdkUsageTotals => ({
             inputTokens: (a.inputTokens ?? 0) + (b.inputTokens ?? 0),
@@ -1321,6 +1328,27 @@ export class ClaudeSdkDriver implements SdkSessionDriver {
             cacheWriteTokens: (a.cacheWriteTokens ?? 0) + (b.cacheWriteTokens ?? 0),
             ...(a.totalCostUsd !== undefined ? { totalCostUsd: a.totalCostUsd } : {}),
         });
+
+        const mergeTurnUsage = (
+            base: SdkUsageTotals | null,
+            next: SdkUsageTotals | undefined,
+        ): SdkUsageTotals | undefined => {
+            if (!base) return next;
+            if (!next) return base;
+            const totalCostUsd =
+                base.totalCostUsd !== undefined || next.totalCostUsd !== undefined
+                    ? (base.totalCostUsd ?? 0) + (next.totalCostUsd ?? 0)
+                    : undefined;
+            return {
+                ...base,
+                ...next,
+                inputTokens: (base.inputTokens ?? 0) + (next.inputTokens ?? 0),
+                outputTokens: (base.outputTokens ?? 0) + (next.outputTokens ?? 0),
+                cacheReadTokens: (base.cacheReadTokens ?? 0) + (next.cacheReadTokens ?? 0),
+                cacheWriteTokens: (base.cacheWriteTokens ?? 0) + (next.cacheWriteTokens ?? 0),
+                ...(totalCostUsd !== undefined ? { totalCostUsd } : {}),
+            };
+        };
 
         const emitLiveCumulativeUsage = () => {
             if (!cumulativeSessionUsage || !currentMessageUsage) return;
@@ -1535,7 +1563,10 @@ export class ClaudeSdkDriver implements SdkSessionDriver {
 
             if (msgUuids.length > 0) {
                 producerEchoesPromptUuid = true;
-                if (activePromptUuid !== null && msgUuids.includes(activePromptUuid)) {
+                if (
+                    (activePromptUuid !== null && msgUuids.includes(activePromptUuid)) ||
+                    msgUuids.some((u) => activeSteerUuids.has(u as UUID))
+                ) {
                     if (ambiguousEvents.length > 0) {
                         flushAmbiguousTurnBuffer(getOrCreateBackgroundTurnId());
                     }
@@ -1578,7 +1609,7 @@ export class ClaudeSdkDriver implements SdkSessionDriver {
         };
 
         const emitPromptUserItem = (
-            turnId: UUID,
+            turnId: string,
             createdAt: string,
             text: string,
             images: readonly SdkPromptImage[],
@@ -1609,6 +1640,8 @@ export class ClaudeSdkDriver implements SdkSessionDriver {
             const now = new Date().toISOString();
             activeTurnId = turnId;
             activePromptUuid = turnId;
+            activeSteerUuids.clear();
+            accumulatedForegroundTurnUsage = null;
             activePromptIsSlashCommand = text.trimStart().startsWith("/");
             interruptedTurnId = null;
             forceInterrupted = false;
@@ -3070,7 +3103,10 @@ export class ClaudeSdkDriver implements SdkSessionDriver {
             const matchesActivePrompt = (() => {
                 if (activePromptUuid === null) return true;
                 if (resultUuids.length > 0) {
-                    return resultUuids.includes(activePromptUuid);
+                    return (
+                        resultUuids.includes(activePromptUuid) ||
+                        resultUuids.some((u) => activeSteerUuids.has(u as UUID))
+                    );
                 }
                 if (hasQueuedTurns) {
                     return false;
@@ -3140,6 +3176,39 @@ export class ClaudeSdkDriver implements SdkSessionDriver {
                 return;
             }
 
+            // Clear steer UUIDs confirmed by this result. Because older Claude CLIs echo only
+            // the last consumed `user_message_uuid` (not `user_message_uuids`), matching steer
+            // index `k` confirms all earlier steers `0..k` too. If unconsumed steers remain
+            // (`hasQueuedTurns || resultUuids.length > 0`), keep the foreground turn open and
+            // accumulate this intermediate result's per-turn usage until the displayed turn settles.
+            const orderedSteers = [...activeSteerUuids];
+            let lastMatchedSteerIdx = -1;
+            for (let i = 0; i < orderedSteers.length; i += 1) {
+                if (resultUuids.includes(orderedSteers[i])) {
+                    lastMatchedSteerIdx = i;
+                }
+            }
+            if (lastMatchedSteerIdx >= 0) {
+                for (let i = 0; i <= lastMatchedSteerIdx; i += 1) {
+                    activeSteerUuids.delete(orderedSteers[i]);
+                }
+            }
+            if ((hasQueuedTurns || resultUuids.length > 0) && activeSteerUuids.size > 0) {
+                accumulatedForegroundTurnUsage =
+                    mergeTurnUsage(accumulatedForegroundTurnUsage, turnUsage) ??
+                    accumulatedForegroundTurnUsage;
+                if (activePromptUuid !== null && resultUuids.includes(activePromptUuid)) {
+                    const nextSteerUuid = activeSteerUuids.values().next().value;
+                    if (nextSteerUuid) {
+                        activePromptUuid = nextSteerUuid;
+                    }
+                }
+                if (sessionUsage) {
+                    callbacks.onEvent({ type: "session.usage", usage: sessionUsage });
+                }
+                return;
+            }
+
             // Settle only foreground-turn-owned backgroundEndsWithFinalResponse commands.
             // Subagent-owned commands remain pending until their owning tool_result or
             // task_notification finishes so long-lived background agents keep real outcomes.
@@ -3202,6 +3271,7 @@ export class ClaudeSdkDriver implements SdkSessionDriver {
             }
             activeTurnId = null;
             activePromptUuid = null;
+            activeSteerUuids.clear();
             interruptedTurnId = null;
 
             if (turnId !== null && status !== "completed") {
@@ -3233,13 +3303,15 @@ export class ClaudeSdkDriver implements SdkSessionDriver {
                 }
             }
 
+            const finalTurnUsage = mergeTurnUsage(accumulatedForegroundTurnUsage, turnUsage);
+            accumulatedForegroundTurnUsage = null;
             if (turnId !== null) {
                 callbacks.onEvent({
                     type: "turn.completed",
                     turnId,
                     status,
                     finishedAt: new Date().toISOString(),
-                    ...(turnUsage ? { usage: turnUsage } : {}),
+                    ...(finalTurnUsage ? { usage: finalTurnUsage } : {}),
                     ...(errorMessage ? { error: errorMessage } : {}),
                 });
                 recordTurnSettled(turnId, status);
@@ -3562,12 +3634,17 @@ export class ClaudeSdkDriver implements SdkSessionDriver {
             backgroundTaskToToolUseId.clear();
             if (activeTurnId !== null) {
                 const turnId = activeTurnId;
+                const partialUsage = accumulatedForegroundTurnUsage;
                 activeTurnId = null;
+                activePromptUuid = null;
+                activeSteerUuids.clear();
+                accumulatedForegroundTurnUsage = null;
                 callbacks.onEvent({
                     type: "turn.completed",
                     turnId,
                     status: turnStatus,
                     finishedAt: new Date().toISOString(),
+                    ...(partialUsage ? { usage: partialUsage } : {}),
                     ...(turnError ? { error: turnError } : {}),
                 });
                 recordTurnSettled(turnId, turnStatus);
@@ -3774,9 +3851,10 @@ export class ClaudeSdkDriver implements SdkSessionDriver {
         const handle: SdkDriverHandle = {
             managesProcessTree: true,
             imageInput: true,
+            activeSteering: true,
             sendPrompt: async (text: string, images: SdkPromptImage[] = []): Promise<void> => {
                 if (closed || forceStopping || pendingStopOps.size > 0 || treeStopConfirmed) {
-                    throw new Error(
+                    throw new SdkDefinitivePreDeliveryError(
                         closed || treeStopConfirmed
                             ? "Claude SDK session is closed"
                             : "Claude SDK session is force-stopping",
@@ -3784,10 +3862,58 @@ export class ClaudeSdkDriver implements SdkSessionDriver {
                 }
                 const turnId = randomUUID();
                 if (activeTurnId === null) {
-                    dispatchPromptTurn(turnId, text, images);
+                    try {
+                        dispatchPromptTurn(turnId, text, images);
+                    } catch (err) {
+                        throw new SdkDefinitivePreDeliveryError(
+                            err instanceof Error ? err.message : String(err),
+                            { cause: err },
+                        );
+                    }
                 } else {
                     pendingPrompts.push({ turnId, text, images });
                 }
+            },
+
+            steerPrompt: async (text: string, images: SdkPromptImage[] = []): Promise<void> => {
+                if (closed || forceStopping || pendingStopOps.size > 0 || treeStopConfirmed) {
+                    throw new SdkDefinitivePreDeliveryError(
+                        closed || treeStopConfirmed
+                            ? "Claude SDK session is closed"
+                            : "Claude SDK session is force-stopping",
+                    );
+                }
+                const targetTurnId = activeTurnId;
+                if (targetTurnId === null) {
+                    throw new SdkDefinitivePreDeliveryError("No active turn to steer");
+                }
+                if (isSdkSlashCommandPrompt(text)) {
+                    throw new SdkDefinitivePreDeliveryError("Slash commands must start a new turn");
+                }
+                let content: ReturnType<typeof buildPromptContent>;
+                try {
+                    content = buildPromptContent(text, images);
+                } catch (err) {
+                    throw new SdkDefinitivePreDeliveryError(
+                        err instanceof Error ? err.message : String(err),
+                        { cause: err },
+                    );
+                }
+                const steerUuid = randomUUID();
+                const now = new Date().toISOString();
+                activeSteerUuids.add(steerUuid);
+                emitPromptUserItem(targetTurnId, now, text, images);
+                promptQueue.push({
+                    type: "user",
+                    uuid: steerUuid,
+                    priority: "next",
+                    message: {
+                        role: "user",
+                        content,
+                    },
+                    parent_tool_use_id: null,
+                    session_id: nativeSessionId ?? "",
+                });
             },
 
             interrupt: async (opts?: { force?: boolean }): Promise<void> => {
@@ -3822,6 +3948,7 @@ export class ClaudeSdkDriver implements SdkSessionDriver {
 
                 const targetTurnId = activeTurnId;
                 const targetPromptUuid = activePromptUuid;
+                const targetSteerUuids = [...activeSteerUuids];
                 const isFirstTurnPrewait = targetTurnId !== null && lastCompletedTurnId === null;
                 const interruptDeadline = Date.now() + this.interruptTimeoutMs;
                 const clearInterruptedMarker = () => {
@@ -3852,12 +3979,17 @@ export class ClaudeSdkDriver implements SdkSessionDriver {
                             `Claude interrupt timed out after ${this.interruptTimeoutMs}ms`,
                         );
                     }
-                    if (
-                        targetPromptUuid !== null &&
-                        result.receipt &&
-                        Array.isArray(result.receipt.still_queued) &&
-                        result.receipt.still_queued.includes(targetPromptUuid)
-                    ) {
+                    const stillQueuedList =
+                        result.receipt && Array.isArray(result.receipt.still_queued)
+                            ? result.receipt.still_queued
+                            : [];
+                    if (targetSteerUuids.some((id) => stillQueuedList.includes(id))) {
+                        clearInterruptedMarker();
+                        throw new Error(
+                            "Claude kept a steered message still queued after interrupt; use Force Stop to terminate it",
+                        );
+                    }
+                    if (targetPromptUuid !== null && stillQueuedList.includes(targetPromptUuid)) {
                         // During the first-command prewait window, Claude's interrupt receipt
                         // lists the prompt in `still_queued` even though the interrupt is latched
                         // and delivers an immediately-aborted turn result. Confirm whether the
