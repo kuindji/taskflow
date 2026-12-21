@@ -147,9 +147,22 @@ await mock.module("react-native-safe-area-context", () => ({
 
 await mock.module("react-native-svg", () => ({
     default: (props: { children?: ReactNode }) => createElement("svg", null, props.children),
+    Defs: (props: { children?: ReactNode }) => createElement("defs", null, props.children),
+    LinearGradient: (props: { children?: ReactNode }) =>
+        createElement("linearGradient", null, props.children),
+    RadialGradient: (props: { children?: ReactNode }) =>
+        createElement("radialGradient", null, props.children),
+    Stop: () => createElement("stop", null),
+    Rect: () => createElement("rect", null),
     Path: () => createElement("path", null),
     parse: () => null,
     SvgAst: () => createElement("svg", null),
+}));
+
+await mock.module("expo-glass-effect", () => ({
+    GlassView: (props: { children?: ReactNode }) => createElement("div", null, props.children),
+    isGlassEffectAPIAvailable: () => false,
+    isLiquidGlassAvailable: () => false,
 }));
 
 const { useEffect, useImperativeHandle, useLayoutEffect, useRef, useState } = await import("react");

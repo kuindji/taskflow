@@ -1,0 +1,192 @@
+import { afterEach, describe, expect, mock, test } from "bun:test";
+import type { ReactNode } from "react";
+import { bundledThemes } from "@taskflow/shared";
+
+import { act, createElement, createRoot } from "../lib/test-react";
+import { buildMobileTheme } from "../lib/theme-build";
+
+interface CapturedGlassViewProps {
+    colorScheme?: string;
+    glassEffectStyle?: string;
+    isInteractive?: boolean;
+    style?: unknown;
+}
+
+const captured = {
+    glassViews: [] as CapturedGlassViewProps[],
+    fallbackViews: [] as { style?: unknown }[],
+};
+
+await mock.module("react-native", () => ({
+    AccessibilityInfo: {
+        isReduceTransparencyEnabled: () => Promise.resolve(false),
+        addEventListener: () => ({ remove: () => {} }),
+    },
+    Platform: { OS: "ios", Version: "18.4" },
+    Pressable: (props: {
+        children?: ReactNode;
+        onPress?: () => void;
+        accessibilityLabel?: string;
+    }) =>
+        createElement(
+            "button",
+            { type: "button", "aria-label": props.accessibilityLabel, onClick: props.onPress },
+            props.children,
+        ),
+    StyleSheet: {
+        create: <T extends Record<string, unknown>>(styles: T): T => styles,
+        hairlineWidth: 1,
+    },
+    View: (props: { children?: ReactNode; style?: unknown }) => {
+        captured.fallbackViews.push({ style: props.style });
+        return createElement("div", null, props.children);
+    },
+}));
+
+await mock.module("react-native-svg", () => ({
+    parse: () => ({ tag: "svg", props: {}, children: [] }),
+    SvgAst: () => createElement("svg", null),
+}));
+
+await mock.module("expo-glass-effect", () => ({
+    GlassView: (props: CapturedGlassViewProps & { children?: ReactNode }) => {
+        const { children, ...rest } = props;
+        captured.glassViews.push(rest);
+        return createElement("div", { "data-testid": "glass-view" }, children);
+    },
+    isGlassEffectAPIAvailable: () => false,
+    isLiquidGlassAvailable: () => false,
+}));
+
+const { ThemeProvider } = await import("../theme/ThemeProvider");
+const { createReduceTransparencyTracker, isIos26OrNewer, resolveGlassFallback } =
+    await import("./glass-surface-model");
+const { GlassIconButton, GlassPillGroup, GlassSurface } = await import("./GlassSurface");
+
+const darkTheme = buildMobileTheme(
+    bundledThemes.find((t) => !t.id.includes("light"))?.source ?? bundledThemes[0].source,
+);
+const lightTheme = buildMobileTheme(
+    bundledThemes.find((t) => t.id === "journal-light")?.source ?? bundledThemes[0].source,
+);
+
+const cleanups: (() => void)[] = [];
+
+afterEach(() => {
+    cleanups.splice(0).forEach((fn) => fn());
+    document.body.innerHTML = "";
+    captured.glassViews.length = 0;
+    captured.fallbackViews.length = 0;
+});
+
+async function mount(node: ReactNode, theme = darkTheme) {
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    const root = createRoot(container);
+    await act(async () => {
+        root.render(<ThemeProvider theme={theme}>{node}</ThemeProvider>);
+        await Promise.resolve();
+    });
+    cleanups.push(() => act(() => root.unmount()));
+    return { container };
+}
+
+describe("glass-surface-model helpers", () => {
+    test("isIos26OrNewer checks platform and major iOS version", () => {
+        expect(isIos26OrNewer("ios", "26.0")).toBe(true);
+        expect(isIos26OrNewer("ios", "26.2.1")).toBe(true);
+        expect(isIos26OrNewer("ios", 27)).toBe(true);
+        expect(isIos26OrNewer("ios", "25.9")).toBe(false);
+        expect(isIos26OrNewer("ios", "18.4")).toBe(false);
+        expect(isIos26OrNewer("android", "26")).toBe(false);
+        expect(isIos26OrNewer("ios", undefined)).toBe(false);
+    });
+
+    test("createReduceTransparencyTracker starts unknown and lets live events win over late initial query", () => {
+        const tracker = createReduceTransparencyTracker();
+        let notifications = 0;
+        const unsubscribe = tracker.subscribe(() => {
+            notifications += 1;
+        });
+
+        expect(tracker.getState()).toBe("unknown");
+        expect(tracker.isGlassAllowed()).toBe(false);
+
+        tracker.onInitialQuery(false);
+        expect(tracker.getState()).toBe(false);
+        expect(tracker.isGlassAllowed()).toBe(true);
+        expect(notifications).toBe(1);
+
+        // Duplicate state does not re-notify
+        tracker.onInitialQuery(false);
+        expect(notifications).toBe(1);
+
+        // Live event flips state and supersedes any later initial query
+        const secondTracker = createReduceTransparencyTracker();
+        secondTracker.onEvent(true);
+        secondTracker.onInitialQuery(false);
+        expect(secondTracker.getState()).toBe(true);
+        expect(secondTracker.isGlassAllowed()).toBe(false);
+
+        unsubscribe();
+    });
+
+    test("resolveGlassFallback returns translucent tokens normally and solid card under Reduce Transparency", () => {
+        expect(resolveGlassFallback(darkTheme, false, "control")).toEqual({
+            backgroundColor: darkTheme.glassFallbackFill,
+            borderColor: darkTheme.glassRim,
+        });
+        expect(resolveGlassFallback(darkTheme, false, "dropdown")).toEqual({
+            backgroundColor: darkTheme.dropdownSurface,
+            borderColor: darkTheme.glassRim,
+        });
+        expect(resolveGlassFallback(darkTheme, true, "control")).toEqual({
+            backgroundColor: darkTheme.card,
+            borderColor: darkTheme.glassRim,
+        });
+        expect(resolveGlassFallback(lightTheme, true, "dropdown")).toEqual({
+            backgroundColor: lightTheme.card,
+            borderColor: lightTheme.glassRim,
+        });
+    });
+});
+
+describe("GlassSurface, GlassIconButton, and GlassPillGroup", () => {
+    test("renders GlassView without isInteractive when glassEnabled is true", async () => {
+        await mount(<GlassSurface glassEnabled={true} />, darkTheme);
+        expect(captured.glassViews.length).toBeGreaterThanOrEqual(1);
+        expect(captured.glassViews.at(-1)?.colorScheme).toBe("dark");
+        expect(captured.glassViews.at(-1)?.glassEffectStyle).toBe("regular");
+        expect(captured.glassViews.at(-1)?.isInteractive).toBeUndefined();
+
+        captured.glassViews.length = 0;
+        await mount(<GlassSurface glassEnabled={true} />, lightTheme);
+        expect(captured.glassViews.length).toBeGreaterThanOrEqual(1);
+        expect(captured.glassViews.at(-1)?.colorScheme).toBe("light");
+    });
+
+    test("renders matte fallback View when glassEnabled is false", async () => {
+        await mount(<GlassSurface glassEnabled={false} />, darkTheme);
+        expect(captured.glassViews).toHaveLength(0);
+        const serialized = JSON.stringify(captured.fallbackViews);
+        expect(serialized).toContain(darkTheme.glassFallbackFill);
+        expect(serialized).toContain(darkTheme.glassRim);
+    });
+
+    test("GlassPillGroup shares one outer surface without double-wrapping child GlassIconButtons", async () => {
+        const { container } = await mount(
+            <GlassPillGroup>
+                <GlassIconButton icon="plus" accessibilityLabel="New task" onPress={() => {}} />
+                <GlassIconButton icon="monitor" accessibilityLabel="Machines" onPress={() => {}} />
+            </GlassPillGroup>,
+            darkTheme,
+        );
+        const buttons = container.querySelectorAll("button");
+        expect(buttons).toHaveLength(2);
+        // Only the outer GlassPillGroup gets the fallback fill, not the two inner buttons.
+        const fallbackFillMatches = captured.fallbackViews.filter((view) =>
+            JSON.stringify(view.style).includes(darkTheme.glassFallbackFill),
+        );
+        expect(fallbackFillMatches).toHaveLength(1);
+    });
+});

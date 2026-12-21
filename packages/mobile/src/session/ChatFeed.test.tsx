@@ -76,9 +76,19 @@ await mock.module("react-native-safe-area-context", () => ({
 }));
 await mock.module("react-native-svg", () => ({
     default: () => null,
+    Defs: () => null,
+    LinearGradient: () => null,
+    RadialGradient: () => null,
+    Stop: () => null,
+    Rect: () => null,
     Path: () => null,
     parse: () => null,
     SvgAst: () => null,
+}));
+await mock.module("expo-glass-effect", () => ({
+    GlassView: (props: { children?: ReactNode }) => createElement("div", null, props.children),
+    isGlassEffectAPIAvailable: () => false,
+    isLiquidGlassAvailable: () => false,
 }));
 await mock.module("react-native-webview", () => ({
     default: () => null,

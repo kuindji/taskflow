@@ -2470,6 +2470,12 @@
             "text": 4
         },
         {
+            "name": "expo-glass-effect",
+            "version": "58.0.6",
+            "license": "MIT",
+            "text": 4
+        },
+        {
             "name": "expo-haptics",
             "version": "58.0.8",
             "license": "MIT",

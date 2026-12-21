@@ -1,19 +1,41 @@
 import type { ReactElement } from "react";
-import { StyleSheet, Text, TextInput, View, type TextInputProps } from "react-native";
+import {
+    StyleSheet,
+    TextInput,
+    View,
+    type StyleProp,
+    type TextInputProps,
+    type TextStyle,
+    type ViewStyle,
+} from "react-native";
 
-import { FONT_CODE } from "../theme/ThemeProvider";
+import { FONT_CODE, FONT_SANS } from "../theme/ThemeProvider";
 import { useTheme } from "../theme/useTheme";
+import { AppText } from "./AppText";
+import { CONTROL_HEIGHT } from "./tokens";
 import { TYPE } from "./type";
 
-/** A labelled input; `code` sets the mono face (addresses, codes). Text is 16 pt or more, so iOS doesn't zoom. */
-export function Field(
-    props: { label: string; code?: boolean } & Omit<TextInputProps, "style">,
-): ReactElement {
+export type FieldProps = {
+    label: string;
+    code?: boolean;
+    containerStyle?: StyleProp<ViewStyle>;
+    inputStyle?: StyleProp<TextStyle>;
+} & Omit<TextInputProps, "style">;
+
+/** Borderless BearingKind labelled input; `code` switches to JetBrains Mono. */
+export function Field({
+    label,
+    code = false,
+    containerStyle,
+    inputStyle,
+    ...input
+}: FieldProps): ReactElement {
     const theme = useTheme();
-    const { label, code, ...input } = props;
     return (
-        <View style={styles.field}>
-            <Text style={[styles.label, { color: theme.mutedForeground }]}>{label}</Text>
+        <View style={[styles.field, containerStyle]}>
+            <AppText weight="semibold" style={[styles.label, { color: theme.mutedForeground }]}>
+                {label}
+            </AppText>
             <TextInput
                 accessibilityLabel={label}
                 autoCorrect={false}
@@ -24,10 +46,10 @@ export function Field(
                     styles.input,
                     {
                         color: theme.foreground,
-                        backgroundColor: theme.background,
-                        borderColor: theme.hairline,
+                        backgroundColor: theme.secondary,
+                        fontFamily: code ? FONT_CODE : FONT_SANS.regular,
                     },
-                    code && { fontFamily: FONT_CODE },
+                    inputStyle,
                 ]}
             />
         </View>
@@ -35,13 +57,19 @@ export function Field(
 }
 
 const styles = StyleSheet.create({
-    field: { marginBottom: 14 },
-    label: { fontSize: TYPE.caption, marginBottom: 6 },
+    field: {
+        marginBottom: 14,
+    },
+    label: {
+        fontSize: TYPE.caption,
+        marginBottom: 6,
+    },
     input: {
-        minHeight: 48,
-        paddingHorizontal: 14,
-        borderRadius: 12,
-        borderWidth: StyleSheet.hairlineWidth,
-        fontSize: 16,
+        minHeight: CONTROL_HEIGHT.md,
+        paddingHorizontal: 15,
+        paddingVertical: 10,
+        borderRadius: 14,
+        borderWidth: 0,
+        fontSize: TYPE.md,
     },
 });

@@ -11,7 +11,7 @@ Spec: `../../specs/2026-12-21-mobile-bearingkind-redesign-design.md`
 | – | Spec & Plan | done 2026-12-21 |
 | – | Plan Review (`gpt-6.2-sol`) | done 2026-12-21: R1–R4 (all verified findings folded; 0 blockers remaining) |
 | 1 | Rubik fonts, tokens & Pen icons | done 2026-12-21 |
-| 2 | Glass chrome, gradient headers & TaskTray dropdown | pending |
+| 2 | Glass chrome, gradient headers & TaskTray dropdown | done 2026-12-21 |
 | 3 | Sidebar & iPad two-pane workspace | pending |
 | 4 | Chat, capsule composer & modal sheets | pending |
 | 5 | Connection, archive, edge states & on-device verify | pending |
@@ -30,6 +30,15 @@ Spec: `../../specs/2026-12-21-mobile-bearingkind-redesign-design.md`
 - **Exact `44 pt` sidebar rail:** project chevron column `0..44` (folded `StatusDot` sits inside this leading column so project name stays at `44 pt`), task cards `32 + 12 = 44 pt`, `ExpandedWorkspace` owns zero horizontal padding (`TaskCard` gives `32 + 12 = 44 pt`, `ProjectRow` gives `0 + 44 = 44 pt`).
 - **Zero card borders:** No left-side colored rails and no borders on any content/media/attention/composer/HTML cards.
 
+- **Section 2 primitives ready for Sections 3–5:**
+  - `expo-glass-effect@58.0.6` installed (`licenses.json` regenerated; `ExpoGlassEffect` autolinked cleanly in `Podfile.lock` and `ExpoModulesProvider.swift` via `APP_VARIANT=development bunx expo prebuild --platform ios --no-install` + `pod install`).
+  - `GlassSurface.tsx` (`GlassSurface`, `GlassIconButton`, `GlassPillGroup`) + `glass-surface-model.ts` (`isLiquidGlassRuntimeAvailable`, `createReduceTransparencyTracker`, `resolveGlassFallback`, `useGlassState`, `GlassPillGroupContext`). `GlassIconButton` auto-detects `GlassPillGroup` so child buttons never nest a second `GlassView`.
+  - `Chrome.tsx` (`BOTTOM_SKIRT_HEIGHT = 28`, `GradientEdgeHeader`, `BottomGradientSkirt`, `AmbientGlow`).
+  - Upgraded `NavBar.tsx` (in-flow `floating = false` default, `floating`, `topSafeArea`, `subtitle`, `onMeasuredHeight`), `Button.tsx` (borderless full-pill `default`/`surface`/`primary`/`secondary`/`subtle`/`success`/`danger`/`ghost`, `size?: "md" | "sm"`, optional `icon`), `Field.tsx` (borderless `14 pt` `theme.secondary`), and new `ListSection.tsx` (borderless `18 pt` `theme.card` with hairline dividers and optional `title`/`footer`).
+  - Sheet-hosted TaskTray dropdown: `packages/mobile/src/lib/dropdown-placement.ts` (`computeDropdownPlacement`, `toHostRelativeRect`) + `packages/mobile/src/ui/dropdown-context.ts` + `packages/mobile/src/ui/Dropdown.tsx` (`DropdownHost`, `Dropdown`).
+  - Note: in React Native 0.88 types, use `StyleSheet.absoluteFill` (not `absoluteFillObject`) and `ComponentRef<typeof View>` (not `View`) for view refs.
+  - Full native dev client rebuild (`bun --cwd packages/mobile run ios:device`) remains ready for on-device visual verification once Sections 3–5 screens are wired.
+
 ## Next Session Start
 
-Read `../2026-12-21-mobile-bearingkind-redesign.md` and the next pending section file (`02-glass-chrome-and-primitives.md`). Keep changes strictly scoped to that section, update the status table above when done, and verify tests, typecheck, lint (0 warnings), and native rebuilds where specified.
+Read `../2026-12-21-mobile-bearingkind-redesign.md` and the next pending section file (`03-sidebar-and-ipad-split.md`). Keep changes strictly scoped to that section, update the status table above when done, and verify tests, typecheck, lint (0 warnings), and native rebuilds where specified.
