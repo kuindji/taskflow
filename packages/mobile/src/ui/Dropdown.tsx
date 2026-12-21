@@ -487,89 +487,98 @@ export function DropdownHost({ safeInsets, style, children }: DropdownHostProps)
                                                 }
                                                 style={({ pressed }) => [
                                                     styles.optionRow,
-                                                    selected && {
+                                                    (selected || pressed) && {
                                                         backgroundColor: theme.selected,
                                                     },
-                                                    !selected &&
-                                                        pressed && {
-                                                            backgroundColor: theme.subtleSurface,
-                                                        },
                                                     option.disabled && styles.dimmed,
                                                 ]}>
-                                                {option.codeWell ? (
-                                                    <View
-                                                        style={[
-                                                            styles.codeWell,
-                                                            wellWidth > 0 && {
-                                                                minWidth: wellWidth,
-                                                            },
-                                                            {
-                                                                backgroundColor: selected
-                                                                    ? theme.accent
-                                                                    : theme.secondary,
-                                                            },
-                                                        ]}>
-                                                        <AppText
-                                                            weight="bold"
-                                                            mono
-                                                            numberOfLines={1}
-                                                            style={[
-                                                                styles.codeWellText,
-                                                                {
-                                                                    color: selected
-                                                                        ? theme.accentForeground
-                                                                        : theme.secondaryMutedForeground,
-                                                                },
-                                                            ]}>
-                                                            {option.codeWell}
-                                                        </AppText>
-                                                    </View>
-                                                ) : option.icon ? (
-                                                    <View style={styles.leadingIconSlot}>
-                                                        <PenIcon
-                                                            name={option.icon}
-                                                            color={iconColor}
-                                                            size={15}
-                                                        />
-                                                    </View>
-                                                ) : null}
-                                                <AppText
-                                                    weight={selected ? "semibold" : "regular"}
-                                                    numberOfLines={1}
-                                                    style={[
-                                                        styles.optionLabel,
-                                                        {
-                                                            color: selected
-                                                                ? theme.selectedForeground
-                                                                : popoverPalette.foregroundColor,
-                                                        },
-                                                    ]}>
-                                                    {option.label}
-                                                </AppText>
-                                                {option.meta ? (
-                                                    <AppText
-                                                        mono
-                                                        numberOfLines={1}
-                                                        style={[
-                                                            styles.optionMeta,
-                                                            {
-                                                                color: selected
-                                                                    ? theme.selectedForeground
-                                                                    : popoverPalette.mutedForegroundColor,
-                                                            },
-                                                        ]}>
-                                                        {option.meta}
-                                                    </AppText>
-                                                ) : null}
-                                                <View style={styles.checkColumn}>
-                                                    {selected ? (
-                                                        <PenIcon
-                                                            name="check"
-                                                            color={theme.accent}
-                                                            size={14}
-                                                        />
-                                                    ) : null}
-                                                </View>
+                                                {({ pressed }) => {
+                                                    const highlighted = selected || pressed;
+                                                    return (
+                                                        <>
+                                                            {option.codeWell ? (
+                                                                <View
+                                                                    style={[
+                                                                        styles.codeWell,
+                                                                        wellWidth > 0 && {
+                                                                            minWidth: wellWidth,
+                                                                        },
+                                                                        {
+                                                                            backgroundColor:
+                                                                                selected
+                                                                                    ? theme.accent
+                                                                                    : theme.secondary,
+                                                                        },
+                                                                    ]}>
+                                                                    <AppText
+                                                                        weight="bold"
+                                                                        mono
+                                                                        numberOfLines={1}
+                                                                        style={[
+                                                                            styles.codeWellText,
+                                                                            {
+                                                                                color: selected
+                                                                                    ? theme.accentForeground
+                                                                                    : theme.secondaryMutedForeground,
+                                                                            },
+                                                                        ]}>
+                                                                        {option.codeWell}
+                                                                    </AppText>
+                                                                </View>
+                                                            ) : option.icon ? (
+                                                                <View
+                                                                    style={styles.leadingIconSlot}>
+                                                                    <PenIcon
+                                                                        name={option.icon}
+                                                                        color={iconColor}
+                                                                        size={15}
+                                                                    />
+                                                                </View>
+                                                            ) : null}
+                                                            <AppText
+                                                                weight={
+                                                                    selected
+                                                                        ? "semibold"
+                                                                        : "regular"
+                                                                }
+                                                                numberOfLines={1}
+                                                                style={[
+                                                                    styles.optionLabel,
+                                                                    {
+                                                                        color: highlighted
+                                                                            ? theme.selectedForeground
+                                                                            : popoverPalette.foregroundColor,
+                                                                    },
+                                                                ]}>
+                                                                {option.label}
+                                                            </AppText>
+                                                            {option.meta ? (
+                                                                <AppText
+                                                                    mono
+                                                                    numberOfLines={1}
+                                                                    style={[
+                                                                        styles.optionMeta,
+                                                                        {
+                                                                            color: highlighted
+                                                                                ? theme.selectedForeground
+                                                                                : popoverPalette.mutedForegroundColor,
+                                                                        },
+                                                                    ]}>
+                                                                    {option.meta}
+                                                                </AppText>
+                                                            ) : null}
+                                                            <View style={styles.checkColumn}>
+                                                                {selected ? (
+                                                                    <PenIcon
+                                                                        name="check"
+                                                                        color={theme.accent}
+                                                                        size={14}
+                                                                    />
+                                                                ) : null}
+                                                            </View>
+                                                        </>
+                                                    );
+                                                }}
                                             </Pressable>
                                         </View>
                                     );

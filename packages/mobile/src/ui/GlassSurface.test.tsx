@@ -254,6 +254,18 @@ describe("GlassSurface, GlassIconButton, and GlassPillGroup", () => {
         expect(fallbackFillMatches).toHaveLength(1);
     });
 
+    test("GlassPillButton uses contrast-safe fallback foreground on Gruvbox Dark", async () => {
+        const gruvbox = buildMobileTheme(
+            bundledThemes.find((t) => t.id === "gruvbox-dark")?.source ?? bundledThemes[0].source,
+        );
+        const palette = resolveGlassFallback(gruvbox, true, "control");
+        expect(contrastRatio(palette.foregroundColor, palette.backgroundColor)).toBeGreaterThanOrEqual(
+            4.5,
+        );
+        const { container } = await mount(<GlassPillButton label="Edit" onPress={() => {}} />, gruvbox);
+        expect(container.querySelector('button[aria-label="Edit"]')?.textContent).toBe("Edit");
+    });
+
     test("GlassPillButton renders an accessible frosted button with its text label", async () => {
         let pressed = false;
         const { container } = await mount(

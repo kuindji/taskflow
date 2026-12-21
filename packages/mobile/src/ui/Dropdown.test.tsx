@@ -76,7 +76,7 @@ await mock.module("react-native", () => {
 
     const Pressable = forwardRef(function MockPressable(
         props: {
-            children?: ReactNode;
+            children?: ReactNode | ((state: { pressed: boolean }) => ReactNode);
             onPress?: () => void;
             disabled?: boolean;
             accessibilityRole?: string;
@@ -89,6 +89,10 @@ await mock.module("react-native", () => {
             __role: props.accessibilityRole ?? "button",
             __label: props.accessibilityLabel ?? null,
         }));
+        const content =
+            typeof props.children === "function"
+                ? props.children({ pressed: false })
+                : props.children;
         return createElement(
             "button",
             {
@@ -101,7 +105,7 @@ await mock.module("react-native", () => {
                     if (!props.disabled) props.onPress?.();
                 },
             },
-            props.children,
+            content,
         );
     });
 

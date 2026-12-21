@@ -176,7 +176,9 @@ export function GlassPillButton({
     style,
 }: GlassPillButtonProps): ReactElement {
     const theme = useTheme();
-    const labelColor = color ?? theme.accent;
+    const { glassEnabled, reduceTransparency } = useGlassState();
+    const fallback = resolveGlassFallback(theme, reduceTransparency, "control");
+    const labelColor = color ?? (glassEnabled ? theme.chatAccent : fallback.foregroundColor);
 
     return (
         <GlassSurface style={[styles.pillButton, disabled && styles.dimmed, style]}>
