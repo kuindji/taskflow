@@ -37,8 +37,6 @@
         "--destructive-foreground": "#000000",
         "--warning": "#d17a2e",
         "--warning-foreground": "#211309",
-        "--border": "#514657",
-        "--input": "#514657",
         "--ring": "#ff9638",
         "--island-base": "rgba(33, 27, 39, 0.5)",
         "--dialog-shell": "#141017",
@@ -46,7 +44,6 @@
         "--chart-1": "#ff9638",
         "--sidebar-accent": "#ff9638",
         "--sidebar-accent-foreground": "#211309",
-        "--sidebar-border": "#514657",
         "--sidebar-ring": "#ff9638"
     }
 }

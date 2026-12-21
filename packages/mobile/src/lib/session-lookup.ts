@@ -4,6 +4,7 @@ export interface SessionContext {
     ref: SessionRef;
     workspaceId: string;
     workspaceTitle: string;
+    projectId?: string;
     owner: { taskId: string } | { projectId: string };
 }
 
@@ -25,6 +26,7 @@ export function findSessionContext(
                 ref,
                 workspaceId: task.id,
                 workspaceTitle: taskWorkspaceTitle(task),
+                projectId: task.projectId,
                 owner: { taskId: task.id },
             };
         }
@@ -36,6 +38,7 @@ export function findSessionContext(
                 ref,
                 workspaceId: `project:${project.id}`,
                 workspaceTitle: project.name,
+                projectId: project.id,
                 owner: { projectId: project.id },
             };
         }

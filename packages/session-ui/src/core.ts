@@ -93,3 +93,30 @@ export { acquireMediaUrlCache } from "./media/shared-media-cache";
 export { useMediaItemUrl } from "./media/media-item-url";
 
 export { recoverHtmlRenderUrl, type FrozenHtmlRenderUrl } from "./html-render/recover-url";
+
+export {
+    ANTIGRAVITY_MODE_LABELS,
+    CLAUDE_MODEL_OPTIONS,
+    CLAUDE_PERMISSION_LABELS,
+    CODEX_APPROVAL_LABELS,
+    CODEX_SANDBOX_LABELS,
+    KIMI_PERMISSION_LABELS,
+    agentNeedsDynamicModels,
+    buildComposerConfigOptions,
+    buildPermissionConfigPatch,
+    capitalizeLabel,
+    ensureConfigOptionPresent,
+    fetchAgentModels,
+    getInstalledSdkAgents,
+    resolvePermissionFieldValue,
+    type BuildComposerConfigOpts,
+    type FetchAgentModelsResult,
+    type SdkPermissionField,
+} from "./config/agent-options";
+
+export {
+    clearAgentModelsCache,
+    useSdkComposerConfigOptions,
+    type UseSdkComposerConfigOptionsInput,
+    type UseSdkComposerConfigOptionsResult,
+} from "./config/use-composer-config-options";

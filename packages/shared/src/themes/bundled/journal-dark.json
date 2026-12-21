@@ -31,13 +31,14 @@
     },
     "overrides": {
         "--card": "#1c1c1c",
+        "--popover": "#242424",
         "--accent": "#d97fa3",
         "--accent-foreground": "#090909",
         "--destructive-foreground": "#000000",
         "--success-foreground": "#000000",
         "--warning-foreground": "#000000",
-        "--border": "#555555",
-        "--input": "#555555",
+        "--border": "#2c2c2c",
+        "--input": "#2c2c2c",
         "--ring": "#d97fa3",
         "--island-base": "rgba(28, 28, 28, 0.5)",
         "--dialog-shell": "#111111",
@@ -45,7 +46,7 @@
         "--chart-1": "#d97fa3",
         "--sidebar-accent": "#d97fa3",
         "--sidebar-accent-foreground": "#090909",
-        "--sidebar-border": "#555555",
+        "--sidebar-border": "#2c2c2c",
         "--sidebar-ring": "#d97fa3"
     }
 }

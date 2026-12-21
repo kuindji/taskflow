@@ -39,8 +39,6 @@
         "--success-foreground": "#ffffff",
         "--warning-foreground": "#ffffff",
         "--info-foreground": "#ffffff",
-        "--border": "#cec4bd",
-        "--input": "#cec4bd",
         "--ring": "#873355",
         "--island-base": "rgba(225, 217, 211, 0.55)",
         "--dialog-shell": "#ebe4de",
@@ -48,7 +46,6 @@
         "--chart-1": "#873355",
         "--sidebar-accent": "#873355",
         "--sidebar-accent-foreground": "#fcf4e6",
-        "--sidebar-border": "#cec4bd",
         "--sidebar-ring": "#873355"
     }
 }

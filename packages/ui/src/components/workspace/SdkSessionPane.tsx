@@ -3,6 +3,7 @@ import { supportsSdkMode, type ChatSettings } from "@taskflow/shared";
 import {
     makeSdkSessionKey,
     SdkSessionView,
+    useSdkComposerConfigOptions,
     useSdkSessionStore,
     type SdkSessionHostCallbacks,
 } from "@taskflow/session-ui";
@@ -46,6 +47,10 @@ interface SdkSessionPaneProps {
     workspaceKey: string;
     /** The workspace's directory, for sessions that report no cwd of their own. */
     workingDir: string | null;
+    /** Owning project id, used for per-project agent model discovery (e.g. Codex). */
+    projectId?: string;
+    /** Agent account used at launch, when applicable (e.g. Codex). */
+    account?: string;
     onClose: () => void;
 }
 
@@ -80,6 +85,8 @@ function SdkSessionPane({
     sessionId,
     workspaceKey,
     workingDir,
+    projectId,
+    account,
     onClose,
 }: SdkSessionPaneProps) {
     const backendId = useWorkspaceBackend();
@@ -91,6 +98,14 @@ function SdkSessionPane({
     // chat's media URL cache.
     const media = useBackendStore((s) => (backendId ? s.mediaById[backendId] : undefined));
     const fontStyle = useMemo(() => chatFontStyle(chatSettings), [chatSettings]);
+    const [optionsOpen, setOptionsOpen] = useState(false);
+
+    const sessionKey = backendId ? makeSdkSessionKey(backendId, sessionId) : null;
+    const [prevSessionKey, setPrevSessionKey] = useState(sessionKey);
+    if (prevSessionKey !== sessionKey) {
+        setPrevSessionKey(sessionKey);
+        setOptionsOpen(false);
+    }
 
     const callbacks = useMemo<SdkSessionHostCallbacks>(() => {
         const flavour = backendPathFlavour(backendId);
@@ -119,11 +134,21 @@ function SdkSessionPane({
     }, [backendId, cwd, workspaceKey, media]);
 
     const interrupted = tab.sessionState === "interrupted" || tab.sessionState === "resuming";
-    const conversationShowing = useSdkSessionStore(
-        (s) =>
-            !!backendId &&
-            s.sessions[makeSdkSessionKey(backendId, sessionId)]?.connectionState === "ready",
+    const snapshotMeta = useSdkSessionStore((s) =>
+        sessionKey ? s.sessions[sessionKey]?.snapshotMeta : undefined,
     );
+    const conversationShowing = useSdkSessionStore(
+        (s) => !!sessionKey && s.sessions[sessionKey]?.connectionState === "ready",
+    );
+    const { configOptions, modelsLoading, modelsError, retryModels } = useSdkComposerConfigOptions({
+        backendId,
+        transport,
+        agentType: agentType ?? snapshotMeta?.agentType,
+        currentModel: snapshotMeta?.config?.model,
+        projectId,
+        account,
+        enabled: optionsOpen && !interrupted,
+    });
     // Viewing a live, connected session marks its outcome seen (when the window has focus).
     useEffect(() => {
         if (!backendId || interrupted || !conversationShowing) return;
@@ -158,6 +183,11 @@ function SdkSessionPane({
                 agentType={agentType}
                 workspaceRoot={cwd ?? undefined}
                 callbacks={callbacks}
+                configOptions={configOptions}
+                modelsLoading={modelsLoading}
+                modelsError={modelsError}
+                onRetryModels={retryModels}
+                onOptionsOpenChange={setOptionsOpen}
                 interruptOnEscape
                 composerOptionsIcon={COMPOSER_OPTIONS_ICON}
                 readOnly={interrupted}

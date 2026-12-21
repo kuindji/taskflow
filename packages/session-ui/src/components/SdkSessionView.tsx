@@ -37,6 +37,10 @@ export interface SdkSessionViewProps {
     workspaceRoot?: string;
     callbacks?: SdkSessionHostCallbacks;
     configOptions?: SdkComposerConfigOptions;
+    modelsLoading?: boolean;
+    modelsError?: boolean;
+    onRetryModels?: () => void;
+    onOptionsOpenChange?: (open: boolean) => void;
     forceStopDelayMs?: number;
     interruptOnEscape?: boolean;
     /** Icon for the composer's session-options button. */
@@ -59,6 +63,10 @@ export const SdkSessionView = memo(function SdkSessionView({
     workspaceRoot,
     callbacks,
     configOptions,
+    modelsLoading,
+    modelsError,
+    onRetryModels,
+    onOptionsOpenChange,
     forceStopDelayMs,
     interruptOnEscape,
     composerOptionsIcon,
@@ -422,6 +430,10 @@ export const SdkSessionView = memo(function SdkSessionView({
                         disabled={isClosed}
                         config={snapshotMeta?.config}
                         configOptions={configOptions}
+                        modelsLoading={modelsLoading}
+                        modelsError={modelsError}
+                        onRetryModels={onRetryModels}
+                        onOptionsOpenChange={onOptionsOpenChange}
                         forceStopDelayMs={forceStopDelayMs}
                         interruptOnEscape={interruptOnEscape}
                         optionsIcon={composerOptionsIcon}

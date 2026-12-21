@@ -75,12 +75,22 @@ function TabContent({ tabs, activeTabId, workspaceKey, paneFocused }: TabContent
                 if (tab.sessionMode === "sdk") {
                     if (!isActive) return null;
                     label = `${tab.label} (SDK)`;
+                    const sessionRef = (
+                        workspace.task?.sessions ?? workspace.project?.sessions
+                    )?.find((session) => session.id === tab.sessionId);
+                    const sessionAccount =
+                        sessionRef?.agentOptions?.type === "claude" ||
+                        sessionRef?.agentOptions?.type === "codex"
+                            ? sessionRef.agentOptions.account
+                            : undefined;
                     pane = tab.sessionId ? (
                         <SdkSessionPane
                             tab={tab}
                             sessionId={tab.sessionId}
                             workspaceKey={workspaceKey}
                             workingDir={workspace.workingDir}
+                            projectId={workspace.task?.projectId ?? workspace.project?.id}
+                            account={sessionAccount}
                             onClose={() => requestCloseTab(workspaceKey, tab)}
                         />
                     ) : (

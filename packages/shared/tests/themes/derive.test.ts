@@ -211,6 +211,20 @@ describe("bundled BST and Journal themes", () => {
         }
     });
 
+    it("keeps Baby Sleep, Journal Dark, and Journal Light borders subtle like Iceberg and Rosé Pine", () => {
+        for (const id of ["baby-sleep", "journal-dark", "journal-light"]) {
+            const { css } = deriveTheme(getBundled(id).source);
+            const borderOnBg = contrastRatio(css["--border"], css["--background"]);
+            const borderOnCard = contrastRatio(css["--border"], css["--card"]);
+            expect(borderOnBg).toBeGreaterThanOrEqual(1.15);
+            expect(borderOnBg).toBeLessThanOrEqual(1.45);
+            expect(borderOnCard).toBeGreaterThanOrEqual(1.15);
+            expect(borderOnCard).toBeLessThanOrEqual(1.45);
+            expect(css["--input"]).toBe(css["--border"]);
+            expect(css["--sidebar-border"]).toBe(css["--border"]);
+        }
+    });
+
     it("resolves a readable destructive foreground for every bundled theme", () => {
         for (const { source } of bundledThemes) {
             const { css } = deriveTheme(source);

@@ -13,7 +13,12 @@ import {
     type SdkSessionConfig,
     type SdkSessionSetConfigPayload,
 } from "@taskflow/shared";
-import type { SdkComposerConfigOptions, SdkConfigOption } from "../types";
+import {
+    buildPermissionConfigPatch,
+    ensureConfigOptionPresent,
+    resolvePermissionFieldValue,
+} from "../config/agent-options";
+import type { SdkComposerConfigOptions } from "../types";
 import { canSendPrompt, type UploadFn } from "../media/attachment-drafts";
 import { ComposerAttachmentStrip } from "../media/ComposerAttachmentStrip";
 import {
@@ -36,6 +41,10 @@ export interface SdkComposerProps {
     disabled?: boolean;
     config?: SdkSessionConfig;
     configOptions?: SdkComposerConfigOptions;
+    modelsLoading?: boolean;
+    modelsError?: boolean;
+    onRetryModels?: () => void;
+    onOptionsOpenChange?: (open: boolean) => void;
     forceStopDelayMs?: number;
     placeholder?: string;
     value?: string;
@@ -71,23 +80,16 @@ function hasFiles(data: DataTransfer | null): boolean {
     return data !== null && Array.from(data.types).includes("Files");
 }
 
-function ensureOptionPresent(
-    options: readonly SdkConfigOption[] | undefined,
-    currentValue: string | undefined,
-): SdkConfigOption[] {
-    const list = options ? [...options] : [];
-    if (currentValue && !list.some((opt) => opt.value === currentValue)) {
-        list.unshift({ value: currentValue, label: currentValue });
-    }
-    return list;
-}
-
 export const SdkComposer = memo(function SdkComposer({
     isRunning,
     activeTurnId = null,
     disabled = false,
     config,
     configOptions,
+    modelsLoading = false,
+    modelsError = false,
+    onRetryModels,
+    onOptionsOpenChange,
     forceStopDelayMs = FORCE_STOP_AFTER_MS,
     placeholder = "Message the agent…",
     value,
@@ -176,23 +178,31 @@ export const SdkComposer = memo(function SdkComposer({
     const showForceStop = turnKey !== null && forceReadyTurnKey === turnKey;
 
     const permissionField = configOptions?.permissionField ?? "permissionMode";
-    const currentPermissionValue =
-        permissionField === "approvalPolicy"
-            ? config?.approvalPolicy
-            : permissionField === "mode"
-              ? config?.mode
-              : config?.permissionMode;
+    const currentPermissionValue = resolvePermissionFieldValue(
+        config,
+        permissionField,
+        configOptions?.permissionModes,
+    );
 
-    const modelOptions = ensureOptionPresent(configOptions?.models, config?.model);
-    const effortOptions = ensureOptionPresent(configOptions?.efforts, config?.effort);
-    const permissionOptions = ensureOptionPresent(
+    const modelOptions = ensureConfigOptionPresent(configOptions?.models, config?.model);
+    const effortOptions = ensureConfigOptionPresent(configOptions?.efforts, config?.effort);
+    const permissionOptions = ensureConfigOptionPresent(
         configOptions?.permissionModes,
         currentPermissionValue,
     );
 
+    const hasModelSection = modelOptions.length > 0 || modelsLoading || modelsError;
     const hasConfigBar =
         onSetConfig !== undefined &&
-        (modelOptions.length > 0 || effortOptions.length > 0 || permissionOptions.length > 0);
+        (hasModelSection || effortOptions.length > 0 || permissionOptions.length > 0);
+
+    const handleOptionsOpenChange = useCallback(
+        (nextOpen: boolean) => {
+            setOptionsOpen(nextOpen);
+            onOptionsOpenChange?.(nextOpen);
+        },
+        [onOptionsOpenChange],
+    );
 
     const permissionLabel = currentPermissionValue
         ? (permissionOptions.find((opt) => opt.value === currentPermissionValue)?.label ??
@@ -311,13 +321,7 @@ export const SdkComposer = memo(function SdkComposer({
 
     const handlePermissionChange = (nextValue: string) => {
         if (!nextValue) return;
-        if (permissionField === "approvalPolicy") {
-            void onSetConfig?.({ approvalPolicy: nextValue });
-        } else if (permissionField === "mode") {
-            void onSetConfig?.({ mode: nextValue });
-        } else {
-            void onSetConfig?.({ permissionMode: nextValue });
-        }
+        void onSetConfig?.(buildPermissionConfigPatch(permissionField, nextValue));
     };
 
     const showSendButton = !isRunning || hasDraftContent;
@@ -445,7 +449,7 @@ export const SdkComposer = memo(function SdkComposer({
                         ) : null}
 
                         {hasConfigBar ? (
-                            <Popover.Root open={optionsOpen} onOpenChange={setOptionsOpen}>
+                            <Popover.Root open={optionsOpen} onOpenChange={handleOptionsOpenChange}>
                                 <Popover.Trigger asChild>
                                     <button
                                         type="button"
@@ -472,48 +476,71 @@ export const SdkComposer = memo(function SdkComposer({
                                         align="start"
                                         sideOffset={8}
                                         aria-label="Session options"
-                                        className="border-border bg-popover text-popover-foreground z-50 flex w-64 max-w-[calc(100vw-2rem)] flex-col gap-3 rounded-xl border p-3 shadow-xl">
-                                        {modelOptions.length > 0 ? (
+                                        className="border-border bg-popover text-popover-foreground z-50 flex w-72 max-w-[calc(100vw-2rem)] flex-col gap-3 rounded-xl border p-3 shadow-xl">
+                                        {hasModelSection ? (
                                             <div className="flex flex-col gap-1.5">
-                                                <span className="text-muted-foreground text-[10.5px] font-semibold tracking-wider uppercase">
-                                                    Model
-                                                </span>
-                                                <RadioGroup.Root
-                                                    aria-label="Model"
-                                                    disabled={disabled}
-                                                    value={config?.model ?? ""}
-                                                    onValueChange={(next) => {
-                                                        if (next) {
-                                                            void onSetConfig?.({ model: next });
-                                                        }
-                                                    }}
-                                                    className="flex max-h-40 flex-col gap-0.5 overflow-y-auto">
-                                                    {modelOptions.map((opt) => {
-                                                        const active = config?.model === opt.value;
-                                                        return (
-                                                            <RadioGroup.Item
-                                                                key={opt.value}
-                                                                value={opt.value}
-                                                                className={cn(
-                                                                    "focus-visible:ring-ring flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs transition-colors focus-visible:ring-2 focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-50",
-                                                                    active
-                                                                        ? "text-foreground ring-accent/35 bg-[color-mix(in_srgb,var(--accent)_16%,var(--card))] font-semibold ring-1 ring-inset"
-                                                                        : "text-foreground hover:bg-secondary/70",
-                                                                )}>
-                                                                <span className="truncate">
-                                                                    {opt.label}
-                                                                </span>
-                                                                {active ? (
-                                                                    <span
-                                                                        aria-hidden="true"
-                                                                        className="shrink-0 text-[var(--ansi-accent,var(--accent))]">
-                                                                        ✓
+                                                <div className="flex items-center justify-between gap-2">
+                                                    <span className="text-muted-foreground text-[10.5px] font-semibold tracking-wider uppercase">
+                                                        Model
+                                                    </span>
+                                                    {modelsLoading ? (
+                                                        <span className="text-muted-foreground text-[10.5px]">
+                                                            Loading…
+                                                        </span>
+                                                    ) : modelsError && onRetryModels ? (
+                                                        <button
+                                                            type="button"
+                                                            onClick={onRetryModels}
+                                                            className="text-accent text-[10.5px] font-medium hover:underline">
+                                                            Retry
+                                                        </button>
+                                                    ) : null}
+                                                </div>
+                                                {modelOptions.length > 0 ? (
+                                                    <RadioGroup.Root
+                                                        aria-label="Model"
+                                                        disabled={disabled}
+                                                        value={config?.model ?? ""}
+                                                        onValueChange={(next) => {
+                                                            if (next) {
+                                                                void onSetConfig?.({ model: next });
+                                                            }
+                                                        }}
+                                                        className="flex max-h-48 flex-col gap-0.5 overflow-y-auto">
+                                                        {modelOptions.map((opt) => {
+                                                            const active =
+                                                                config?.model === opt.value;
+                                                            return (
+                                                                <RadioGroup.Item
+                                                                    key={opt.value}
+                                                                    value={opt.value}
+                                                                    className={cn(
+                                                                        "focus-visible:ring-ring flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs transition-colors focus-visible:ring-2 focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-50",
+                                                                        active
+                                                                            ? "text-foreground ring-accent/35 bg-[color-mix(in_srgb,var(--accent)_16%,var(--card))] font-semibold ring-1 ring-inset"
+                                                                            : "text-foreground hover:bg-secondary/70",
+                                                                    )}>
+                                                                    <span className="truncate">
+                                                                        {opt.label}
                                                                     </span>
-                                                                ) : null}
-                                                            </RadioGroup.Item>
-                                                        );
-                                                    })}
-                                                </RadioGroup.Root>
+                                                                    {active ? (
+                                                                        <span
+                                                                            aria-hidden="true"
+                                                                            className="shrink-0 text-[var(--ansi-accent,var(--accent))]">
+                                                                            ✓
+                                                                        </span>
+                                                                    ) : null}
+                                                                </RadioGroup.Item>
+                                                            );
+                                                        })}
+                                                    </RadioGroup.Root>
+                                                ) : (
+                                                    <span className="text-muted-foreground px-1 text-xs">
+                                                        {modelsLoading
+                                                            ? "Loading models…"
+                                                            : "Couldn't load models."}
+                                                    </span>
+                                                )}
                                             </div>
                                         ) : null}
 
@@ -531,7 +558,12 @@ export const SdkComposer = memo(function SdkComposer({
                                                             void onSetConfig?.({ effort: next });
                                                         }
                                                     }}
-                                                    className="border-border/70 bg-background/70 grid auto-cols-fr grid-flow-col gap-1 rounded-lg border p-1">
+                                                    className={cn(
+                                                        "border-border/70 bg-background/70 gap-1 rounded-lg border p-1",
+                                                        effortOptions.length <= 4
+                                                            ? "grid auto-cols-fr grid-flow-col"
+                                                            : "flex flex-wrap",
+                                                    )}>
                                                     {effortOptions.map((opt) => {
                                                         const active = config?.effort === opt.value;
                                                         return (

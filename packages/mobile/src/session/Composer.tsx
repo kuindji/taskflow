@@ -1,6 +1,8 @@
-import { buildComposerConfigOptions } from "@taskflow/mobile-core";
 import {
+    ensureConfigOptionPresent,
+    resolvePermissionFieldValue,
     sessionTurnKey,
+    useSdkComposerConfigOptions,
     useSdkSessionStore,
     type AttachmentDraft,
     type SdkTransport,
@@ -8,6 +10,7 @@ import {
 import { MEDIA_LIMITS } from "@taskflow/shared";
 import { launchImageLibraryAsync } from "expo-image-picker";
 import {
+    useCallback,
     useEffect,
     useMemo,
     useRef,
@@ -15,15 +18,7 @@ import {
     useSyncExternalStore,
     type ReactElement,
 } from "react";
-import {
-    ActionSheetIOS,
-    Keyboard,
-    Pressable,
-    StyleSheet,
-    Text,
-    TextInput,
-    View,
-} from "react-native";
+import { Keyboard, Pressable, StyleSheet, Text, TextInput, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { useConnection } from "../connection/useConnection";
@@ -43,6 +38,7 @@ import { PaperclipIcon, SlidersIcon } from "../ui/Icons";
 import { TYPE } from "../ui/type";
 import { attachmentDrafts } from "./attachment-drafts-store";
 import { ComposerAttachments } from "./media/ComposerAttachments";
+import { SessionOptionsSheet, type MobileConfigPatch } from "./SessionOptionsSheet";
 import { sessionUi, useSessionUi } from "./session-ui-store";
 
 const MAX_LINES = 6;
@@ -69,12 +65,23 @@ export function Composer(props: {
     sessionKey: string;
     sessionId: string;
     transport: SdkTransport;
+    projectId?: string;
+    account?: string;
 }): ReactElement {
     const theme = useTheme();
     const insets = useSafeAreaInsets();
     const keyboardVisible = useKeyboardVisible();
-    const { sessionKey, sessionId, transport } = props;
+    const { sessionKey, sessionId, transport, projectId, account } = props;
+    const { backendId, media } = useConnection();
     const meta = useSdkSessionStore((s) => s.sessions[sessionKey]?.snapshotMeta);
+    const [optionsOpen, setOptionsOpen] = useState(false);
+    const [optionsError, setOptionsError] = useState<string | null>(null);
+    const [prevSessionKey, setPrevSessionKey] = useState(sessionKey);
+    if (prevSessionKey !== sessionKey) {
+        setPrevSessionKey(sessionKey);
+        setOptionsOpen(false);
+        setOptionsError(null);
+    }
     // The interrupt names no turn, so the stop control waits until the subscription has caught up:
     // a remount while the desktop moved on could otherwise stop a newer turn than the one shown.
     const connectionReady = useSdkSessionStore(
@@ -101,7 +108,6 @@ export function Composer(props: {
     const mode = composerMode(turnKey, stop, now);
     const closed = meta?.state === "closed";
 
-    const { media } = useConnection();
     const attachEnabled =
         meta?.imageInput === true && media?.attachmentsSupported === true && !closed;
     const mediaOrigin = media?.origin ?? null;
@@ -132,18 +138,34 @@ export function Composer(props: {
         return () => clearInterval(timer);
     }, [mode]);
 
-    const permission = useMemo(() => {
-        const options = buildComposerConfigOptions(meta?.agentType, []);
-        if (!options?.permissionModes?.length) return null;
-        const field = options.permissionField ?? "permissionMode";
-        const current =
-            field === "approvalPolicy"
-                ? meta?.config?.approvalPolicy
-                : field === "mode"
-                  ? meta?.config?.mode
-                  : meta?.config?.permissionMode;
-        return { modes: options.permissionModes, field, current };
-    }, [meta?.agentType, meta?.config]);
+    const { configOptions, modelsLoading, modelsError, retryModels } = useSdkComposerConfigOptions({
+        backendId,
+        transport,
+        agentType: meta?.agentType,
+        currentModel: meta?.config?.model,
+        projectId,
+        account,
+        enabled: optionsOpen && !closed,
+    });
+
+    const permissionField = configOptions?.permissionField ?? "permissionMode";
+    const currentPermissionValue = resolvePermissionFieldValue(
+        meta?.config,
+        permissionField,
+        configOptions?.permissionModes,
+    );
+    const modelOptions = ensureConfigOptionPresent(configOptions?.models, meta?.config?.model);
+    const effortOptions = ensureConfigOptionPresent(configOptions?.efforts, meta?.config?.effort);
+    const permissionOptions = ensureConfigOptionPresent(
+        configOptions?.permissionModes,
+        currentPermissionValue,
+    );
+    const hasOptions =
+        modelOptions.length > 0 ||
+        modelsLoading ||
+        modelsError ||
+        effortOptions.length > 0 ||
+        permissionOptions.length > 0;
 
     const canSend = canSendComposer({ text: draft, drafts, preparing, sending, closed });
 
@@ -223,25 +245,23 @@ export function Composer(props: {
         }
     };
 
-    const pickPermission = () => {
-        if (!permission) return;
-        const labels = permission.modes.map((option) => option.label);
-        ActionSheetIOS.showActionSheetWithOptions(
-            {
-                options: [...labels, "Cancel"],
-                cancelButtonIndex: labels.length,
-                title: "Permissions",
-            },
-            (index) => {
-                const picked = permission.modes[index];
-                if (!picked) return;
-                useSdkSessionStore
-                    .getState()
-                    .setConfig(transport, { sessionId, [permission.field]: picked.value })
-                    .catch((failure: unknown) => setError(errorMessage(failure)));
-            },
-        );
+    const openOptions = () => {
+        if (closed) return;
+        Keyboard.dismiss();
+        setOptionsError(null);
+        setOptionsOpen(true);
     };
+
+    const handleSetConfig = useCallback(
+        (patch: MobileConfigPatch) => {
+            setOptionsError(null);
+            useSdkSessionStore
+                .getState()
+                .setConfig(transport, { sessionId, ...patch })
+                .catch((failure: unknown) => setOptionsError(errorMessage(failure)));
+        },
+        [transport, sessionId],
+    );
 
     const stopLabel =
         mode === "interrupt"
@@ -253,12 +273,12 @@ export function Composer(props: {
                 : mode === "stopping"
                   ? "Stopping…"
                   : null;
-    const currentLabel =
-        permission?.modes.find((option) => option.value === permission.current)?.label ??
-        permission?.current ??
-        "Permissions";
+    const currentPermissionLabel = currentPermissionValue
+        ? (permissionOptions.find((option) => option.value === currentPermissionValue)?.label ??
+          currentPermissionValue)
+        : undefined;
     // Plan stops the agent from editing, so it stays visible on the closed button.
-    const planActive = permission?.current === "plan";
+    const planActive = currentPermissionValue === "plan";
 
     return (
         <View
@@ -283,12 +303,18 @@ export function Composer(props: {
                         ? { backgroundColor: theme.planTint, borderColor: theme.planBorder }
                         : { backgroundColor: theme.card, borderColor: theme.hairline },
                 ]}>
-                {permission ? (
+                {hasOptions ? (
                     <Pressable
                         accessibilityRole="button"
-                        accessibilityLabel={`Session options, permissions: ${currentLabel}`}
+                        accessibilityLabel={
+                            currentPermissionLabel
+                                ? `Session options, permissions: ${currentPermissionLabel}`
+                                : "Session options"
+                        }
+                        accessibilityState={{ disabled: closed }}
+                        disabled={closed}
                         hitSlop={6}
-                        onPress={pickPermission}
+                        onPress={openOptions}
                         style={[
                             styles.options,
                             planActive && {
@@ -298,14 +324,15 @@ export function Composer(props: {
                                 borderRadius: 16,
                                 paddingHorizontal: 8,
                             },
+                            closed && styles.dim,
                         ]}>
                         <SlidersIcon
                             color={planActive ? theme.planAccent : theme.mutedForeground}
                             fill={planActive ? theme.planTint : theme.card}
                         />
-                        {planActive ? (
+                        {planActive && currentPermissionLabel ? (
                             <Text style={[styles.optionsLabel, { color: theme.planAccent }]}>
-                                {currentLabel}
+                                {currentPermissionLabel}
                             </Text>
                         ) : null}
                     </Pressable>
@@ -394,6 +421,20 @@ export function Composer(props: {
                     style={[styles.error, { color: theme.destructive }]}>
                     {error}
                 </Text>
+            ) : null}
+            {hasOptions ? (
+                <SessionOptionsSheet
+                    visible={optionsOpen}
+                    disabled={closed}
+                    config={meta?.config}
+                    configOptions={configOptions}
+                    modelsLoading={modelsLoading}
+                    modelsError={modelsError}
+                    error={optionsError}
+                    onRetryModels={retryModels}
+                    onSetConfig={handleSetConfig}
+                    onClose={() => setOptionsOpen(false)}
+                />
             ) : null}
         </View>
     );

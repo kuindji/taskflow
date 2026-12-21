@@ -11,7 +11,7 @@ import type {
     SdkStreamEnvelope,
     SessionRef,
 } from "@taskflow/shared";
-import { makeSdkSessionKey, useSdkSessionStore } from "@taskflow/session-ui";
+import { clearAgentModelsCache, makeSdkSessionKey, useSdkSessionStore } from "@taskflow/session-ui";
 import type { Scoped } from "@/lib/backend-scope";
 import { closeConnection, openConnection, setPrimary } from "@/lib/connection-registry";
 import { startTestServer, type TestServer } from "@/lib/test-ws-server";
@@ -62,6 +62,7 @@ afterEach(() => {
     useProjectStore.setState({ projects: [] });
     useUIStore.setState({ masterWorkspaceActive: false, activeProjectId: null });
     useSettingsStore.setState({ settings: null });
+    clearAgentModelsCache();
 });
 
 const project: Scoped<Project> = {
@@ -241,6 +242,25 @@ async function showChatImage(text: string, beforeShow?: () => Promise<string>) {
     return { server, mints, el };
 }
 
+async function withPortalClickGuard<T>(fn: () => Promise<T>): Promise<T> {
+    // Portaled menus/popovers mount on document.body outside `mount`'s guard, so monaco's body
+    // click handler writes a pending promise to the clipboard which the next click cancels.
+    // Consume it so cancellation is not an unhandled rejection in happy-dom.
+    const clipboard = navigator.clipboard;
+    const write = clipboard.write;
+    clipboard.write = (items: ClipboardItem[]) => {
+        for (const entry of items) {
+            for (const type of entry.types) void entry.getType(type).catch(() => {});
+        }
+        return Promise.resolve();
+    };
+    try {
+        return await fn();
+    } finally {
+        clipboard.write = write;
+    }
+}
+
 /** Right-clicks the chat's image and chooses `action`, with `bridge` as `window.taskflow`. */
 async function chooseMediaAction(el: HTMLElement, action: string, bridge?: object) {
     const img = el.querySelector("img");
@@ -258,26 +278,16 @@ async function chooseMediaAction(el: HTMLElement, action: string, bridge?: objec
     await settle();
     const item = document.querySelector<HTMLElement>(`[data-media-action="${action}"]`);
     if (!item) throw new Error(`no ${action}`);
-    // The menu is portaled to the body, outside `mount`'s guard, so monaco's body click handler
-    // writes a pending promise to the clipboard, which the next such click cancels. Consume it,
-    // so that cancellation is not an unhandled rejection.
-    const clipboard = navigator.clipboard;
-    const write = clipboard.write;
-    clipboard.write = (items: ClipboardItem[]) => {
-        for (const entry of items) {
-            for (const type of entry.types) void entry.getType(type).catch(() => {});
-        }
-        return Promise.resolve();
-    };
     if (bridge) Object.assign(window, { taskflow: bridge });
     try {
-        await act(async () => {
-            item.click();
-            await Bun.sleep(30);
+        await withPortalClickGuard(async () => {
+            await act(async () => {
+                item.click();
+                await Bun.sleep(30);
+            });
         });
     } finally {
         if (bridge) Reflect.deleteProperty(window, "taskflow");
-        clipboard.write = write;
     }
 }
 
@@ -310,6 +320,177 @@ describe("SdkSessionPane", () => {
         expect(pane?.style.fontSize).toBe("18px");
         expect(pane?.style.getPropertyValue("--text-sm")).toBe("calc(18px * 14 / 14)");
         expect(pane?.style.getPropertyValue("--text-xs")).toBe("calc(18px * 12 / 14)");
+    });
+
+    test("session options button exposes changeable model, effort, and permissions for Claude", async () => {
+        const setConfigPayloads: unknown[] = [];
+        await attach((type, payload) => {
+            if (type === MSG.SDK_SESSION_SUBSCRIBE) {
+                return {
+                    kind: "snapshot",
+                    snapshot: snapshot({
+                        status: "idle",
+                        activeTurnId: null,
+                        config: { model: "sonnet", effort: "medium", permissionMode: "default" },
+                    }),
+                } satisfies SdkSessionSubscribeResponse;
+            }
+            if (type === MSG.SDK_SESSION_SET_CONFIG) {
+                setConfigPayloads.push(payload);
+                return { success: true };
+            }
+            return {};
+        });
+
+        const el = showTabs([sdkTab], sdkTab.id);
+        await settle();
+
+        const trigger = el.querySelector<HTMLButtonElement>(
+            "button[aria-label^='Session options']",
+        );
+        expect(trigger).not.toBeNull();
+        expect(trigger?.getAttribute("aria-label")).toBe("Session options (permissions: Manual)");
+
+        await act(async () => {
+            trigger?.click();
+            await Promise.resolve();
+        });
+
+        await withPortalClickGuard(async () => {
+            const clickOption = async (groupLabel: string, text: string) => {
+                const group = document.querySelector<HTMLElement>(
+                    `[role='radiogroup'][aria-label='${groupLabel}']`,
+                );
+                if (!group) throw new Error(`missing radiogroup ${groupLabel}`);
+                const item = Array.from(
+                    group.querySelectorAll<HTMLButtonElement>("[role='radio']"),
+                ).find((b) => b.textContent?.replace("✓", "").trim() === text);
+                if (!item) throw new Error(`missing option ${text} in ${groupLabel}`);
+                await act(async () => {
+                    item.click();
+                    await Promise.resolve();
+                });
+            };
+
+            await clickOption("Model", "Opus");
+            await clickOption("Effort", "Extra High");
+            await clickOption("Permission mode", "Plan");
+            await settle();
+
+            expect(setConfigPayloads).toEqual([
+                { sessionId: "sdk-1", model: "opus" },
+                { sessionId: "sdk-1", effort: "xhigh" },
+                { sessionId: "sdk-1", permissionMode: "plan" },
+            ]);
+        });
+    });
+
+    test("session options button lazily discovers Codex models and narrows efforts when opened", async () => {
+        const setConfigPayloads: unknown[] = [];
+        const modelRequests: unknown[] = [];
+        const codexTab: Tab = {
+            ...sdkTab,
+            id: "codex-1",
+            type: "codex",
+            label: "Codex SDK",
+            sessionId: "codex-1",
+        };
+        await attach((type, payload) => {
+            if (type === MSG.SDK_SESSION_SUBSCRIBE) {
+                return {
+                    kind: "snapshot",
+                    snapshot: snapshot({
+                        sessionId: "codex-1",
+                        status: "idle",
+                        activeTurnId: null,
+                        config: {
+                            model: "gpt-5.3",
+                            effort: "low",
+                            approvalPolicy: "on-request",
+                        },
+                    }),
+                } satisfies SdkSessionSubscribeResponse;
+            }
+            if (type === MSG.SDK_SESSION_SET_CONFIG) {
+                setConfigPayloads.push(payload);
+                return { success: true };
+            }
+            if (type === MSG.CODEX_MODELS) {
+                modelRequests.push(payload);
+                return {
+                    account: { state: "signed-in", label: "me" },
+                    models: [
+                        {
+                            id: "gpt-5.3",
+                            model: "gpt-5.3",
+                            displayName: "GPT-5.3",
+                            description: "",
+                            hidden: false,
+                            defaultReasoningEffort: "medium",
+                            supportedReasoningEfforts: [
+                                { reasoningEffort: "low", description: "" },
+                                { reasoningEffort: "high", description: "" },
+                            ],
+                            inputModalities: ["text"],
+                            isDefault: true,
+                        },
+                        {
+                            id: "gpt-5.4",
+                            model: "gpt-5.4",
+                            displayName: "GPT-5.4",
+                            description: "",
+                            hidden: false,
+                            defaultReasoningEffort: "high",
+                            supportedReasoningEfforts: [
+                                { reasoningEffort: "medium", description: "" },
+                                { reasoningEffort: "high", description: "" },
+                            ],
+                            inputModalities: ["text"],
+                            isDefault: false,
+                        },
+                    ],
+                };
+            }
+            return {};
+        });
+
+        const el = showTabs([codexTab], codexTab.id);
+        await settle();
+        expect(modelRequests).toHaveLength(0);
+
+        const trigger = el.querySelector<HTMLButtonElement>(
+            "button[aria-label^='Session options']",
+        );
+        await act(async () => {
+            trigger?.click();
+            await Promise.resolve();
+        });
+        await settle();
+
+        expect(modelRequests).toEqual([{ projectId: "p1" }]);
+        await withPortalClickGuard(async () => {
+            const effortGroup = document.querySelector<HTMLElement>(
+                "[role='radiogroup'][aria-label='Effort']",
+            );
+            const effortLabels = Array.from(
+                effortGroup?.querySelectorAll<HTMLButtonElement>("[role='radio']") ?? [],
+            ).map((b) => b.textContent?.trim());
+            expect(effortLabels).toEqual(["Low", "High"]);
+
+            const modelGroup = document.querySelector<HTMLElement>(
+                "[role='radiogroup'][aria-label='Model']",
+            );
+            const gpt54 = Array.from(
+                modelGroup?.querySelectorAll<HTMLButtonElement>("[role='radio']") ?? [],
+            ).find((b) => b.textContent?.replace("✓", "").trim() === "GPT-5.4");
+            expect(gpt54).not.toBeNull();
+            await act(async () => {
+                gpt54?.click();
+                await Promise.resolve();
+            });
+            await settle();
+            expect(setConfigPayloads).toEqual([{ sessionId: "codex-1", model: "gpt-5.4" }]);
+        });
     });
 
     test("renders and streams the transcript over the desktop transport without PTY requests", async () => {
