@@ -1,13 +1,17 @@
 import type { ReactElement } from "react";
-import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { Pressable, ScrollView, StyleSheet, View } from "react-native";
 
 import { tabAccessibilityLabel, type PillModel } from "../lib/sidebar-model";
 import { PendingCountBadge } from "../sidebar/AgentPill";
 import { StatusDot } from "../sidebar/StatusDot";
 import { useTheme } from "../theme/useTheme";
-import { PlusIcon } from "../ui/Icons";
+import { AppText } from "../ui/AppText";
+import { GlassIconButton } from "../ui/GlassSurface";
+import { PenIcon } from "../ui/PenIcon";
+import { agentPenIconName } from "../ui/pen-icon-names";
+import { RADIUS } from "../ui/tokens";
 
-/** Two-pane horizontal scrollable tab bar mirroring desktop `TabBar` / `TabItem`. */
+/** Two-pane horizontal scrollable pill tab bar mirroring desktop `TabBar` / `TabItem`. */
 export function TabBar(props: {
     pills: readonly PillModel[];
     activeSessionId: string | null;
@@ -17,13 +21,14 @@ export function TabBar(props: {
     const theme = useTheme();
 
     return (
-        <View style={[styles.wrap, { borderBottomColor: theme.hairline }]}>
+        <View style={styles.wrap}>
             <ScrollView
                 horizontal
                 showsHorizontalScrollIndicator={false}
                 contentContainerStyle={styles.scroll}>
                 {props.pills.map((pill) => {
                     const selected = pill.sessionId === props.activeSessionId;
+                    const labelColor = selected ? theme.cardForeground : theme.mutedForeground;
                     return (
                         <Pressable
                             key={pill.sessionId}
@@ -31,81 +36,91 @@ export function TabBar(props: {
                             accessibilityLabel={tabAccessibilityLabel(pill)}
                             accessibilityState={{ selected }}
                             onPress={() => props.onSelectTab(pill.sessionId)}
-                            style={[styles.tab, selected && { backgroundColor: theme.secondary }]}>
+                            style={({ pressed }) => [
+                                styles.tab,
+                                selected && { backgroundColor: theme.card },
+                                pressed && styles.pressed,
+                            ]}>
                             <StatusDot
                                 status={pill.status}
                                 interrupted={pill.state === "interrupted"}
+                                size={7}
                             />
-                            <Text
-                                style={[
-                                    styles.tabType,
-                                    {
-                                        color: selected
-                                            ? theme.secondaryForeground
-                                            : theme.mutedForeground,
-                                    },
-                                ]}>
+                            <PenIcon
+                                name={agentPenIconName(pill.type)}
+                                color={labelColor}
+                                size={14}
+                            />
+                            <AppText
+                                weight={selected ? "semibold" : "medium"}
+                                style={[styles.tabType, { color: labelColor }]}>
                                 {pill.type}
-                            </Text>
+                            </AppText>
                             <View
                                 style={[
                                     styles.modeTag,
                                     {
-                                        borderColor: theme.border,
-                                        backgroundColor: theme.muted,
+                                        backgroundColor: selected
+                                            ? theme.secondary
+                                            : theme.subtleSurface,
                                     },
                                 ]}>
-                                <Text style={[styles.modeText, { color: theme.mutedForeground }]}>
+                                <AppText
+                                    weight="bold"
+                                    style={[
+                                        styles.modeText,
+                                        {
+                                            color: selected
+                                                ? theme.secondaryForeground
+                                                : theme.mutedForeground,
+                                        },
+                                    ]}>
                                     {pill.mode === "sdk" ? "SDK" : "CLI"}
-                                </Text>
+                                </AppText>
                             </View>
                             <PendingCountBadge count={pill.pending} />
                         </Pressable>
                     );
                 })}
-                <Pressable
-                    accessibilityRole="button"
+                <GlassIconButton
+                    icon="plus"
+                    color={theme.accent}
+                    size={34}
+                    iconSize={16}
                     accessibilityLabel="New session"
                     onPress={props.onNewSession}
-                    style={({ pressed }) => [styles.addBtn, pressed && styles.pressed]}>
-                    <PlusIcon color={theme.accent} size={16} />
-                </Pressable>
+                    style={styles.addBtn}
+                />
             </ScrollView>
         </View>
     );
 }
 
 const styles = StyleSheet.create({
-    wrap: { borderBottomWidth: StyleSheet.hairlineWidth },
+    wrap: { paddingBottom: 8 },
     scroll: {
         flexDirection: "row",
         alignItems: "center",
-        gap: 4,
+        gap: 6,
         paddingHorizontal: 16,
-        paddingBottom: 8,
     },
     tab: {
         flexDirection: "row",
         alignItems: "center",
         gap: 6,
-        minHeight: 36,
+        height: 36,
         paddingHorizontal: 12,
-        borderRadius: 9,
+        borderRadius: RADIUS.pill,
+        backgroundColor: "transparent",
     },
-    tabType: { fontSize: 14, fontWeight: "500" },
+    tabType: { fontSize: 13.5, lineHeight: 18 },
     modeTag: {
-        paddingHorizontal: 4,
-        paddingVertical: 1,
-        borderRadius: 4,
-        borderWidth: StyleSheet.hairlineWidth,
-    },
-    modeText: { fontSize: 10, fontWeight: "500", lineHeight: 13 },
-    addBtn: {
-        minWidth: 36,
-        minHeight: 36,
-        borderRadius: 9,
-        alignItems: "center",
+        paddingHorizontal: 5,
+        height: 15,
+        borderRadius: RADIUS.pill,
         justifyContent: "center",
     },
+    modeText: { fontSize: 8.5, lineHeight: 11 },
+    addBtn: { marginLeft: 2 },
     pressed: { opacity: 0.6 },
 });

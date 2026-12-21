@@ -268,7 +268,7 @@ export function HomeSplit(props: {
 
     return (
         <SafeAreaView
-            edges={["top", "left", "right"]}
+            edges={["left", "right"]}
             style={[styles.root, { backgroundColor: theme.background }]}>
             <View style={regular ? styles.split : styles.root}>
                 <View

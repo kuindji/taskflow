@@ -19,21 +19,6 @@ export function ChevronIcon(props: {
     );
 }
 
-/** Hand-drawn Pen plus icon. */
-export function PlusIcon(props: { color: string; size?: number }): ReactElement {
-    return <PenIcon name="plus" color={props.color} size={props.size ?? 18} />;
-}
-
-/** Hand-drawn Pen monitor icon for the Machines header button. */
-export function MachinesIcon(props: { color: string; size?: number }): ReactElement {
-    return <PenIcon name="monitor" color={props.color} size={props.size ?? 20} />;
-}
-
-/** Hand-drawn Pen git-branch icon. */
-export function BranchIcon(props: { color: string; size?: number }): ReactElement {
-    return <PenIcon name="git-branch" color={props.color} size={props.size ?? 12} />;
-}
-
 /** Hand-drawn Pen settings icon (session options). */
 export function SlidersIcon(props: {
     color: string;

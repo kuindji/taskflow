@@ -1,13 +1,13 @@
 import type { ReactElement } from "react";
-import { StyleSheet, Text, View } from "react-native";
+import { StyleSheet, View } from "react-native";
 
 import type { WorkspaceModel } from "../lib/sidebar-model";
-import { FONT_CODE } from "../theme/ThemeProvider";
 import { useTheme } from "../theme/useTheme";
-import { BranchIcon } from "../ui/Icons";
-import { TYPE } from "../ui/type";
+import { AppText } from "../ui/AppText";
+import { PenIcon } from "../ui/PenIcon";
+import { RADIUS } from "../ui/tokens";
 
-/** Two-pane workspace header mirroring desktop `TaskHeader`: title, branch chip with git numbers. */
+/** Two-pane workspace header mirroring desktop `TaskHeader`: title, borderless branch pill, project name. */
 export function WorkspaceHeader(props: {
     workspace: WorkspaceModel;
     projectName: string;
@@ -19,41 +19,58 @@ export function WorkspaceHeader(props: {
 
     return (
         <View style={styles.header}>
-            <Text numberOfLines={1} style={[styles.title, { color: theme.foreground }]}>
+            <AppText
+                weight="semibold"
+                numberOfLines={1}
+                style={[styles.title, { color: theme.foreground }]}>
                 {workspace.title}
-            </Text>
+            </AppText>
             {git ? (
-                <View style={[styles.branchChip, { borderColor: theme.border }]}>
-                    <BranchIcon
-                        color={git.failed ? theme.destructive : theme.mutedForeground}
-                        size={13}
+                <View
+                    style={[
+                        styles.branchChip,
+                        {
+                            backgroundColor: git.failed
+                                ? theme.destructiveTint
+                                : theme.gitBadgeFill,
+                        },
+                    ]}>
+                    <PenIcon
+                        name="git-branch"
+                        color={git.failed ? theme.ansiRed : theme.mutedForeground}
+                        size={12}
                     />
                     {git.failed ? (
-                        <Text style={[styles.code, { color: theme.destructive }]}>
+                        <AppText mono style={[styles.code, { color: theme.ansiRed }]}>
                             setup failed
-                        </Text>
+                        </AppText>
                     ) : (
                         <>
                             {git.branch ? (
-                                <Text
+                                <AppText
+                                    mono
                                     numberOfLines={1}
                                     style={[styles.branchName, { color: theme.foreground }]}>
                                     {git.branch}
-                                </Text>
+                                </AppText>
                             ) : null}
                             {git.behind > 0 ? (
-                                <Text style={[styles.code, { color: theme.info }]}>
+                                <AppText mono style={[styles.code, { color: theme.gitBehindText }]}>
                                     ↓{git.behind}
-                                </Text>
+                                </AppText>
                             ) : null}
                             {hasDiff ? (
                                 <>
-                                    <Text style={[styles.code, { color: theme.success }]}>
+                                    <AppText
+                                        mono
+                                        style={[styles.code, { color: theme.gitAddText }]}>
                                         +{git.additions}
-                                    </Text>
-                                    <Text style={[styles.code, { color: theme.destructive }]}>
+                                    </AppText>
+                                    <AppText
+                                        mono
+                                        style={[styles.code, { color: theme.gitDelText }]}>
                                         -{git.deletions}
-                                    </Text>
+                                    </AppText>
                                 </>
                             ) : null}
                         </>
@@ -62,9 +79,11 @@ export function WorkspaceHeader(props: {
             ) : null}
             <View style={styles.spacer} />
             {workspace.kind === "task" ? (
-                <Text numberOfLines={1} style={[styles.project, { color: theme.mutedForeground }]}>
+                <AppText
+                    numberOfLines={1}
+                    style={[styles.project, { color: theme.mutedForeground }]}>
                     {projectName}
-                </Text>
+                </AppText>
             ) : null}
         </View>
     );
@@ -76,24 +95,23 @@ const styles = StyleSheet.create({
         alignItems: "center",
         gap: 10,
         paddingHorizontal: 20,
-        paddingTop: 12,
-        paddingBottom: 10,
-        minHeight: 52,
+        paddingTop: 10,
+        paddingBottom: 8,
+        minHeight: 46,
     },
-    title: { fontSize: TYPE.body, fontWeight: "700", flexShrink: 1 },
+    title: { fontSize: 19, lineHeight: 24, flexShrink: 1 },
     branchChip: {
         flexDirection: "row",
         alignItems: "center",
         gap: 6,
-        paddingHorizontal: 8,
+        paddingHorizontal: 10,
         paddingVertical: 4,
-        borderRadius: 8,
-        borderWidth: 1,
+        borderRadius: RADIUS.pill,
         flexShrink: 1,
         maxWidth: 320,
     },
-    branchName: { fontFamily: FONT_CODE, fontSize: 12, flexShrink: 1 },
-    code: { fontFamily: FONT_CODE, fontSize: 12 },
+    branchName: { fontSize: 12, lineHeight: 16, flexShrink: 1 },
+    code: { fontSize: 12, lineHeight: 16 },
     spacer: { flex: 1 },
-    project: { fontSize: TYPE.caption, flexShrink: 1 },
+    project: { fontSize: 13, lineHeight: 18, flexShrink: 1 },
 });

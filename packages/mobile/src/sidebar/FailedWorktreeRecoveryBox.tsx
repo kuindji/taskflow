@@ -1,17 +1,19 @@
 import { useMobileStore } from "@taskflow/mobile-core";
-import { MSG, type FailedWorktreeRecovery, type Task } from "@taskflow/shared";
+import { mixColors, MSG, type FailedWorktreeRecovery, type Task } from "@taskflow/shared";
 import { useEffect, useRef, useState, type ReactElement } from "react";
-import { StyleSheet, Text, View } from "react-native";
+import { StyleSheet, View } from "react-native";
 
 import { useConnection } from "../connection/useConnection";
-import { FONT_CODE } from "../theme/ThemeProvider";
 import { useTheme } from "../theme/useTheme";
+import { AppText } from "../ui/AppText";
 import { Button } from "../ui/Button";
+import { PenIcon } from "../ui/PenIcon";
+import { RADIUS, SPACING } from "../ui/tokens";
 import { TYPE } from "../ui/type";
 
 /**
- * Recovery banner for a failed worktree (root or archived subtask), shared by iPhone
- * `ExpandedWorkspace` and iPad `WorkspacePane`.
+ * Borderless recovery card for a failed worktree (root or archived subtask), shared by
+ * iPhone `ExpandedWorkspace` and iPad `WorkspacePane`.
  */
 export function FailedWorktreeRecoveryBox(props: {
     recovery: FailedWorktreeRecovery;
@@ -78,21 +80,33 @@ export function FailedWorktreeRecoveryBox(props: {
           ? "Refresh archived tasks"
           : "Use the main checkout";
 
+    const wellBackground = mixColors(theme.background, theme.destructiveTint, 0.45);
+
     return (
         <View
             accessibilityRole="alert"
-            style={[
-                styles.box,
-                { backgroundColor: theme.destructiveTint, borderColor: theme.destructive },
-            ]}>
-            <Text style={[styles.title, { color: theme.foreground }]}>Worktree setup failed.</Text>
-            <Text style={[styles.error, { color: theme.foreground }]}>{props.recovery.error}</Text>
+            style={[styles.box, { backgroundColor: theme.destructiveTint }]}>
+            <View style={styles.kickerRow}>
+                <PenIcon name="warning" color={theme.ansiRed} size={15} />
+                <AppText
+                    weight="semibold"
+                    style={[styles.title, { color: theme.destructiveTintForeground }]}>
+                    Worktree setup failed
+                </AppText>
+            </View>
+            <View style={[styles.errorWell, { backgroundColor: wellBackground }]}>
+                <AppText mono style={[styles.error, { color: theme.destructiveTintForeground }]}>
+                    {props.recovery.error}
+                </AppText>
+            </View>
             {actionError ? (
-                <Text style={[styles.inlineError, { color: theme.destructive }]}>
+                <AppText style={[styles.inlineError, { color: theme.destructiveTintForeground }]}>
                     {actionError}
-                </Text>
+                </AppText>
             ) : null}
             <Button
+                variant="subtle"
+                size="sm"
                 label={buttonLabel}
                 disabled={busy || !transport}
                 onPress={() => void handleRecover()}
@@ -104,13 +118,34 @@ export function FailedWorktreeRecoveryBox(props: {
 
 const styles = StyleSheet.create({
     box: {
-        padding: 12,
-        borderRadius: 14,
-        borderWidth: StyleSheet.hairlineWidth,
+        padding: 14,
+        borderRadius: RADIUS.md,
+        gap: SPACING.sm,
+    },
+    kickerRow: {
+        flexDirection: "row",
+        alignItems: "center",
         gap: 6,
     },
-    title: { fontSize: TYPE.second, fontWeight: "600" },
-    error: { fontFamily: FONT_CODE, fontSize: 12, lineHeight: 17 },
-    inlineError: { fontSize: TYPE.caption, lineHeight: 18 },
-    button: { marginTop: 4, alignSelf: "flex-start" },
+    title: {
+        fontSize: TYPE.sm,
+        lineHeight: 19,
+    },
+    errorWell: {
+        borderRadius: 10,
+        paddingHorizontal: 10,
+        paddingVertical: 8,
+    },
+    error: {
+        fontSize: 12,
+        lineHeight: 17,
+    },
+    inlineError: {
+        fontSize: TYPE.xs,
+        lineHeight: 17,
+    },
+    button: {
+        marginTop: 2,
+        alignSelf: "flex-start",
+    },
 });

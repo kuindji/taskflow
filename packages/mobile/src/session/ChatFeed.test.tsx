@@ -6,9 +6,19 @@ import { act, createElement, createRoot } from "../lib/test-react";
 import type { FeedRow } from "../lib/feed-rows";
 import { sdkState } from "../lib/session-test-fixtures";
 
+interface ScrollToIndexCall {
+    index: number;
+    animated?: boolean;
+    viewPosition?: number;
+    viewOffset?: number;
+}
+
 interface CapturedLegendListProps {
+    ref?: { current: { scrollToIndex?: (args: ScrollToIndexCall) => Promise<void> } | null };
     data: FeedRow[];
     extraData?: unknown;
+    contentContainerStyle?: unknown;
+    scrollIndicatorInsets?: { top?: number };
     getItemType?: (item: FeedRow, index: number) => string;
     getFixedItemSize?: (item: FeedRow, index: number, type: string) => number | undefined;
     renderItem?: (info: { item: FeedRow; index: number }) => ReactNode;
@@ -18,10 +28,12 @@ const captured: {
     listProps: CapturedLegendListProps | null;
     onLayout: ((event: { nativeEvent: { layout: { width: number } } }) => void) | null;
     renderRows: boolean;
+    scrollCalls: ScrollToIndexCall[];
 } = {
     listProps: null,
     onLayout: null,
     renderRows: false,
+    scrollCalls: [],
 };
 
 await mock.module("react-native", () => ({
@@ -59,6 +71,14 @@ await mock.module("react-native", () => ({
 await mock.module("@legendapp/list/react-native", () => ({
     LegendList: (props: CapturedLegendListProps) => {
         captured.listProps = props;
+        if (props.ref && typeof props.ref === "object") {
+            props.ref.current = {
+                scrollToIndex: (args: ScrollToIndexCall) => {
+                    captured.scrollCalls.push(args);
+                    return Promise.resolve();
+                },
+            };
+        }
         return createElement(
             "div",
             { "data-testid": "legend-list" },
@@ -155,6 +175,7 @@ afterEach(() => {
     captured.listProps = null;
     captured.onLayout = null;
     captured.renderRows = false;
+    captured.scrollCalls = [];
     useSdkSessionStore.setState({ sessions: {} });
 });
 
@@ -346,5 +367,94 @@ describe("ChatFeed html-render sizing", () => {
             closeBtn?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
         });
         expect(container.querySelector('[data-testid="modal"]')).toBeNull();
+    });
+
+    test("gates one-shot alert focus on topInsetReady and applies topInset to insets and scroll offsets", () => {
+        const stateWithPending = sdkState(
+            [
+                {
+                    id: "a1",
+                    turnId: "t1",
+                    createdAt: "2026-01-01T00:00:00Z",
+                    kind: "assistant_message",
+                    text: "Need permission",
+                    streaming: false,
+                },
+            ],
+            [
+                {
+                    requestId: "req-1",
+                    sessionId: "s1",
+                    turnId: "t1",
+                    kind: "approval",
+                    requestKind: "command",
+                    title: "Run command",
+                    command: "ls",
+                    createdAt: "2026-01-01T00:00:01Z",
+                    options: ["allow_once", "deny"],
+                },
+            ],
+        );
+        useSdkSessionStore.setState({ sessions: { "b:s1": stateWithPending } });
+
+        const container = document.createElement("div");
+        document.body.appendChild(container);
+        const root = createRoot(container);
+        cleanups.push(() => act(() => root.unmount()));
+
+        const scrollHolder: { current: ((requestId: string, offsetY: number) => void) | null } = {
+            current: null,
+        };
+        const renderFeed = (topInset: number, topInsetReady: boolean) => {
+            act(() => {
+                root.render(
+                    <ThemeProvider theme={mobileTheme}>
+                        <SessionMediaContext.Provider value={sessionMedia}>
+                            <ChatFeed
+                                sessionKey="b:s1"
+                                sessionId="s1"
+                                transport={dummyTransport}
+                                focusRequestId="req-1"
+                                topInset={topInset}
+                                topInsetReady={topInsetReady}
+                                registerScroll={(fn) => {
+                                    scrollHolder.current = fn;
+                                }}
+                            />
+                        </SessionMediaContext.Provider>
+                    </ThemeProvider>,
+                );
+            });
+        };
+
+        // Before the floating header is measured, one-shot focus must not fire or be consumed.
+        renderFeed(0, false);
+        expect(captured.scrollCalls).toHaveLength(0);
+        expect(captured.listProps?.scrollIndicatorInsets).toBeUndefined();
+
+        // Once measured, focus fires once with viewOffset = topInset + 8.
+        renderFeed(96, true);
+        expect(captured.listProps?.scrollIndicatorInsets).toEqual({ top: 96 });
+        expect(captured.listProps?.contentContainerStyle).toEqual([
+            { paddingVertical: 8 },
+            { paddingTop: 104 },
+        ]);
+        expect(captured.scrollCalls).toEqual([
+            { index: 1, animated: true, viewPosition: 0, viewOffset: 104 },
+        ]);
+
+        // Re-rendering does not re-trigger the consumed one-shot focus.
+        renderFeed(96, true);
+        expect(captured.scrollCalls).toHaveLength(1);
+
+        // Imperative request scroll combines topInset + 8 with question offsetY.
+        expect(scrollHolder.current).not.toBeNull();
+        scrollHolder.current?.("req-1", 40);
+        expect(captured.scrollCalls[1]).toEqual({
+            index: 1,
+            animated: true,
+            viewPosition: 0,
+            viewOffset: 64,
+        });
     });
 });

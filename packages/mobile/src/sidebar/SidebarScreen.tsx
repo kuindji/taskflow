@@ -1,19 +1,25 @@
 import { LegendList, type LegendListRef } from "@legendapp/list/react-native";
 import { useMobileStore } from "@taskflow/mobile-core";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement } from "react";
-import { Pressable, RefreshControl, StyleSheet, Text, View } from "react-native";
+import { Pressable, RefreshControl, StyleSheet, View } from "react-native";
 
 import { UnreachableNotice } from "../connection/UnreachableNotice";
 import { useConnection } from "../connection/useConnection";
 import { useSocketStatus } from "../connection/useSocketStatus";
 import type { SavedMachine } from "../lib/machines";
-import type { PillModel, ProjectSection, WorkspaceModel } from "../lib/sidebar-model";
+import type { PillModel, PillStatus, ProjectSection, WorkspaceModel } from "../lib/sidebar-model";
 import type { WorkspaceSelection } from "../lib/workspace-selection";
 import { useTheme } from "../theme/useTheme";
+import { AppText } from "../ui/AppText";
 import { Button } from "../ui/Button";
-import { ChevronIcon, MachinesIcon, PlusIcon } from "../ui/Icons";
+import { AmbientGlow, GradientEdgeHeader } from "../ui/Chrome";
+import { GlassIconButton, GlassPillGroup } from "../ui/GlassSurface";
+import { ListSection } from "../ui/ListSection";
+import { PenIcon } from "../ui/PenIcon";
+import { RADIUS, SPACING } from "../ui/tokens";
 import { TYPE } from "../ui/type";
 import { ProjectRow } from "./ProjectRow";
+import { StatusDot } from "./StatusDot";
 import { TaskCard } from "./TaskCard";
 
 type SidebarItem =
@@ -36,8 +42,8 @@ type SidebarItem =
     | { kind: "archived"; key: "archived" };
 
 /**
- * The home sidebar: machine title (tap -> Machines), connection line, `+` New task,
- * pull-to-refresh, flattened project/task LegendList, and Archived row at the end.
+ * The home sidebar: floating gradient header with machine switcher + glass actions,
+ * pull-to-refresh, flattened project/task LegendList, and Archived tasks section at the end.
  */
 export function SidebarScreen(props: {
     machine: SavedMachine;
@@ -62,6 +68,7 @@ export function SidebarScreen(props: {
     const refreshTasks = useMobileStore((s) => s.refreshTasks);
 
     const [refreshing, setRefreshing] = useState(false);
+    const [headerHeight, setHeaderHeight] = useState(0);
     const socketStatus = useSocketStatus();
     const listRef = useRef<LegendListRef | null>(null);
     const lastRevealSeqRef = useRef(0);
@@ -140,15 +147,22 @@ export function SidebarScreen(props: {
     const revealRequest = props.revealRequest;
     const onRevealHandled = props.onRevealHandled;
     useEffect(() => {
-        if (!revealRequest || lastRevealSeqRef.current === revealRequest.seq) return;
+        if (!revealRequest || headerHeight <= 0 || lastRevealSeqRef.current === revealRequest.seq) {
+            return;
+        }
         const index = rows.findIndex((row) => row.key === revealRequest.workspaceId);
         if (index === -1) return;
         lastRevealSeqRef.current = revealRequest.seq;
         onRevealHandled?.(revealRequest.seq);
         void listRef.current
-            ?.scrollToIndex({ index, animated: true, viewPosition: 0.2 })
+            ?.scrollToIndex({
+                index,
+                animated: true,
+                viewPosition: 0,
+                viewOffset: headerHeight + 8,
+            })
             ?.catch(() => {});
-    }, [revealRequest, onRevealHandled, rows]);
+    }, [revealRequest, headerHeight, onRevealHandled, rows]);
 
     const isUnreachable = state.kind === "unreachable";
     const isReconnecting =
@@ -161,163 +175,192 @@ export function SidebarScreen(props: {
         : isReconnecting
           ? "Reconnecting…"
           : state.kind === "connected" && state.updateSuggested
-            ? "Connected · update available"
+            ? "Connected, update available"
             : "Connected";
 
-    const dotColor = isUnreachable
-        ? theme.destructive
+    const connectionDotStatus: PillStatus = isUnreachable
+        ? "idle"
         : online
-          ? theme.success
-          : theme.mutedForeground;
+          ? "working"
+          : "initializing";
 
     const renderItem = useCallback(
         ({ item }: { item: SidebarItem }): ReactElement => {
             if (item.kind === "project") {
                 return (
-                    <ProjectRow
-                        section={item.section}
-                        folded={item.folded}
-                        expanded={item.expanded}
-                        selected={item.selected}
-                        onToggleFold={() => props.onToggleFold(item.section.projectId)}
-                        onPressWorkspace={() => props.onPressWorkspace(item.section.workspace)}
-                        onOpenSession={(pill) => props.onOpenSession(item.section.workspace, pill)}
-                        onNewSession={() => props.onNewSession(item.section.workspace)}
-                    />
+                    <View style={isUnreachable ? styles.offline : undefined}>
+                        <ProjectRow
+                            section={item.section}
+                            folded={item.folded}
+                            expanded={item.expanded}
+                            selected={item.selected}
+                            onToggleFold={() => props.onToggleFold(item.section.projectId)}
+                            onPressWorkspace={() => props.onPressWorkspace(item.section.workspace)}
+                            onOpenSession={(pill) =>
+                                props.onOpenSession(item.section.workspace, pill)
+                            }
+                            onNewSession={() => props.onNewSession(item.section.workspace)}
+                        />
+                    </View>
                 );
             }
             if (item.kind === "task") {
                 return (
-                    <TaskCard
-                        workspace={item.workspace}
-                        expanded={item.expanded}
-                        selected={item.selected}
-                        onPress={() => props.onPressWorkspace(item.workspace)}
-                        onOpenSession={(pill) => props.onOpenSession(item.workspace, pill)}
-                        onNewSession={() => props.onNewSession(item.workspace)}
-                    />
+                    <View style={isUnreachable ? styles.offline : undefined}>
+                        <TaskCard
+                            workspace={item.workspace}
+                            expanded={item.expanded}
+                            selected={item.selected}
+                            onPress={() => props.onPressWorkspace(item.workspace)}
+                            onOpenSession={(pill) => props.onOpenSession(item.workspace, pill)}
+                            onNewSession={() => props.onNewSession(item.workspace)}
+                        />
+                    </View>
                 );
             }
             if (item.kind === "empty") {
                 return (
-                    <Text style={[styles.empty, { color: theme.mutedForeground }]}>
+                    <AppText style={[styles.empty, { color: theme.mutedForeground }]}>
                         No projects on {props.machine.label} yet. Add one on the Mac.
-                    </Text>
+                    </AppText>
                 );
             }
             return (
-                <Pressable
-                    accessibilityRole="button"
-                    accessibilityLabel="Archived"
-                    onPress={props.onArchived}
-                    style={({ pressed }) => [
-                        styles.archivedRow,
-                        { borderTopColor: theme.hairline },
-                        pressed && styles.pressed,
-                    ]}>
-                    <Text style={[styles.archivedText, { color: theme.mutedForeground }]}>
-                        Archived
-                    </Text>
-                    <ChevronIcon color={theme.mutedForeground} size={7} />
-                </Pressable>
+                <ListSection style={styles.archivedSection}>
+                    <Pressable
+                        accessibilityRole="button"
+                        accessibilityLabel="Archived tasks"
+                        onPress={props.onArchived}
+                        style={({ pressed }) => [styles.archivedRow, pressed && styles.pressed]}>
+                        <PenIcon name="archive" color={theme.mutedForeground} size={18} />
+                        <AppText
+                            weight="medium"
+                            style={[styles.archivedText, { color: theme.foreground }]}>
+                            Archived tasks
+                        </AppText>
+                        <PenIcon name="chevron" color={theme.mutedForeground} size={13} />
+                    </Pressable>
+                </ListSection>
             );
         },
-        [props, theme],
+        [isUnreachable, props, theme],
     );
+
+    const listHeader =
+        isUnreachable || loadError ? (
+            <View>
+                {isUnreachable ? (
+                    <UnreachableNotice
+                        label={props.machine.label}
+                        retrying={state.retrying}
+                        onRetry={() => controller.retry()}
+                    />
+                ) : null}
+                {loadError ? (
+                    <View
+                        accessibilityRole="alert"
+                        style={[styles.loadErrorStrip, { backgroundColor: theme.destructiveTint }]}>
+                        <AppText
+                            weight="semibold"
+                            style={[
+                                styles.loadErrorTitle,
+                                { color: theme.destructiveTintForeground },
+                            ]}>
+                            Couldn't load everything from {props.machine.label}.
+                        </AppText>
+                        <AppText
+                            style={[
+                                styles.loadErrorMsg,
+                                { color: theme.destructiveTintForeground },
+                            ]}>
+                            {loadError}
+                        </AppText>
+                        <Button
+                            variant="subtle"
+                            size="sm"
+                            label="Try again"
+                            disabled={!transport}
+                            onPress={handleRetryLoad}
+                            style={styles.retryBtn}
+                        />
+                    </View>
+                ) : null}
+            </View>
+        ) : null;
 
     return (
         <View style={[styles.screen, { backgroundColor: theme.background }]}>
-            <View style={styles.head}>
-                <Pressable
-                    accessibilityRole="button"
-                    accessibilityLabel="Switch machine"
-                    onPress={props.onMachines}
-                    style={styles.machineBtn}>
-                    <Text numberOfLines={1} style={[styles.title, { color: theme.foreground }]}>
-                        {props.machine.label}
-                    </Text>
-                    <View style={styles.lineRow}>
-                        <View style={[styles.connDot, { backgroundColor: dotColor }]} />
-                        <Text
-                            numberOfLines={1}
-                            style={[styles.connLine, { color: theme.mutedForeground }]}>
-                            {connectionLine}
-                        </Text>
-                    </View>
-                </Pressable>
-                <View style={styles.headActions}>
-                    <Pressable
-                        accessibilityRole="button"
-                        accessibilityLabel="New task"
-                        disabled={!transport || props.sections.length === 0}
-                        onPress={props.onNewTask}
-                        style={({ pressed }) => [
-                            styles.iconBtn,
-                            (!transport || props.sections.length === 0) && styles.disabledIcon,
-                            pressed && styles.pressed,
-                        ]}>
-                        <PlusIcon color={theme.accent} />
-                    </Pressable>
-                    <Pressable
-                        accessibilityRole="button"
-                        accessibilityLabel="Machines"
-                        onPress={props.onMachines}
-                        style={({ pressed }) => [styles.iconBtn, pressed && styles.pressed]}>
-                        <MachinesIcon color={theme.accent} />
-                    </Pressable>
-                </View>
-            </View>
-
-            {isUnreachable ? (
-                <UnreachableNotice
-                    label={props.machine.label}
-                    retrying={state.retrying}
-                    onRetry={() => controller.retry()}
-                />
-            ) : null}
-
-            {loadError ? (
-                <View
-                    accessibilityRole="alert"
-                    style={[
-                        styles.loadErrorStrip,
-                        {
-                            backgroundColor: theme.destructiveTint,
-                            borderColor: theme.destructive,
-                        },
-                    ]}>
-                    <Text style={[styles.loadErrorTitle, { color: theme.foreground }]}>
-                        Couldn't load everything from {props.machine.label}.
-                    </Text>
-                    <Text style={[styles.loadErrorMsg, { color: theme.mutedForeground }]}>
-                        {loadError}
-                    </Text>
-                    <Button
-                        label="Try again"
-                        disabled={!transport}
-                        onPress={handleRetryLoad}
-                        style={styles.retryBtn}
+            <AmbientGlow />
+            <LegendList
+                ref={listRef}
+                data={rows}
+                extraData={isUnreachable}
+                keyExtractor={(item) => item.key}
+                renderItem={renderItem}
+                estimatedItemSize={64}
+                ListHeaderComponent={listHeader}
+                contentContainerStyle={[styles.listContent, { paddingTop: headerHeight }]}
+                scrollIndicatorInsets={{ top: headerHeight }}
+                refreshControl={
+                    <RefreshControl
+                        refreshing={refreshing}
+                        onRefresh={() => void handleRefresh()}
+                        progressViewOffset={headerHeight}
+                        tintColor={theme.mutedForeground}
                     />
-                </View>
-            ) : null}
-
-            <View style={[styles.listWrap, isUnreachable && styles.offline]}>
-                <LegendList
-                    ref={listRef}
-                    data={rows}
-                    keyExtractor={(item) => item.key}
-                    renderItem={renderItem}
-                    estimatedItemSize={68}
-                    contentContainerStyle={styles.listContent}
-                    refreshControl={
-                        <RefreshControl
-                            refreshing={refreshing}
-                            onRefresh={() => void handleRefresh()}
-                            tintColor={theme.mutedForeground}
+                }
+            />
+            <GradientEdgeHeader onMeasuredHeight={setHeaderHeight}>
+                <View style={styles.head}>
+                    <Pressable
+                        accessibilityRole="button"
+                        accessibilityLabel="Switch machine"
+                        onPress={props.onMachines}
+                        style={({ pressed }) => [styles.machineBtn, pressed && styles.pressed]}>
+                        <View style={styles.titleRow}>
+                            <AppText
+                                weight="semibold"
+                                numberOfLines={1}
+                                style={[styles.title, { color: theme.foreground }]}>
+                                {props.machine.label}
+                            </AppText>
+                            <PenIcon
+                                name="chevron"
+                                color={theme.mutedForeground}
+                                size={14}
+                                turn="down"
+                            />
+                        </View>
+                        <View style={styles.lineRow}>
+                            <StatusDot
+                                status={connectionDotStatus}
+                                interrupted={isUnreachable}
+                                size={7}
+                            />
+                            <AppText
+                                numberOfLines={1}
+                                style={[styles.connLine, { color: theme.mutedForeground }]}>
+                                {connectionLine}
+                            </AppText>
+                        </View>
+                    </Pressable>
+                    <GlassPillGroup>
+                        <GlassIconButton
+                            icon="plus"
+                            color={theme.accent}
+                            accessibilityLabel="New task"
+                            disabled={!transport || props.sections.length === 0}
+                            onPress={props.onNewTask}
                         />
-                    }
-                />
-            </View>
+                        <GlassIconButton
+                            icon="monitor"
+                            color={theme.foreground}
+                            accessibilityLabel="Machines"
+                            onPress={props.onMachines}
+                        />
+                    </GlassPillGroup>
+                </View>
+            </GradientEdgeHeader>
         </View>
     );
 }
@@ -326,59 +369,52 @@ const styles = StyleSheet.create({
     screen: { flex: 1 },
     head: {
         flexDirection: "row",
-        alignItems: "flex-end",
-        gap: 8,
-        paddingLeft: 20,
-        paddingRight: 12,
-        paddingTop: 10,
+        alignItems: "center",
+        gap: 10,
+        paddingLeft: 18,
+        paddingRight: 14,
+        paddingTop: 8,
         paddingBottom: 10,
     },
     machineBtn: { flex: 1, minWidth: 0 },
-    title: { fontSize: TYPE.large, fontWeight: "800", lineHeight: 34 },
-    lineRow: { flexDirection: "row", alignItems: "center", gap: 6, marginTop: 4 },
-    connDot: { width: 8, height: 8, borderRadius: 4 },
-    connLine: { fontSize: TYPE.caption, flexShrink: 1 },
-    headActions: { flexDirection: "row", alignItems: "center", gap: 2 },
-    iconBtn: {
-        width: 44,
-        height: 44,
+    titleRow: {
+        flexDirection: "row",
         alignItems: "center",
-        justifyContent: "center",
-        borderRadius: 10,
+        gap: 6,
     },
-    disabledIcon: { opacity: 0.35 },
+    title: { fontSize: 23, lineHeight: 28, flexShrink: 1 },
+    lineRow: { flexDirection: "row", alignItems: "center", gap: 6, marginTop: 3 },
+    connLine: { fontSize: 12.5, lineHeight: 16, flexShrink: 1 },
     pressed: { opacity: 0.6 },
     loadErrorStrip: {
-        marginHorizontal: 16,
-        marginBottom: 10,
-        padding: 12,
-        borderRadius: 14,
-        borderWidth: StyleSheet.hairlineWidth,
+        marginHorizontal: SPACING.md,
+        marginBottom: 12,
+        padding: 14,
+        borderRadius: RADIUS.md,
         gap: 4,
     },
-    loadErrorTitle: { fontSize: TYPE.second, fontWeight: "600" },
-    loadErrorMsg: { fontSize: TYPE.caption },
+    loadErrorTitle: { fontSize: TYPE.sm, lineHeight: 19 },
+    loadErrorMsg: { fontSize: TYPE.xs, lineHeight: 17 },
     retryBtn: { marginTop: 6, alignSelf: "flex-start" },
-    listWrap: { flex: 1 },
     offline: { opacity: 0.45 },
-    listContent: { paddingBottom: 32 },
+    listContent: { paddingBottom: SPACING.xl },
     empty: {
-        paddingHorizontal: 24,
-        paddingVertical: 32,
-        fontSize: TYPE.second,
-        lineHeight: 22,
+        paddingHorizontal: SPACING.lg,
+        paddingVertical: SPACING.xl,
+        fontSize: TYPE.sm,
+        lineHeight: 21,
         textAlign: "center",
+    },
+    archivedSection: {
+        marginTop: SPACING.md,
+        marginHorizontal: SPACING.md,
     },
     archivedRow: {
         flexDirection: "row",
         alignItems: "center",
-        justifyContent: "space-between",
-        marginTop: 16,
-        marginHorizontal: 20,
-        paddingTop: 14,
-        paddingBottom: 14,
-        borderTopWidth: StyleSheet.hairlineWidth,
-        minHeight: 44,
+        gap: 10,
+        paddingHorizontal: 14,
+        minHeight: 48,
     },
-    archivedText: { fontSize: TYPE.second, fontWeight: "500" },
+    archivedText: { flex: 1, fontSize: 15, lineHeight: 20 },
 });

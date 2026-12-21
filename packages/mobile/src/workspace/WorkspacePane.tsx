@@ -1,15 +1,20 @@
-import type { ReactElement } from "react";
-import { StyleSheet, Text, View } from "react-native";
+import { useEffect, useState, type ReactElement } from "react";
+import { StyleSheet, View } from "react-native";
 
 import type { WorkspaceModel } from "../lib/sidebar-model";
 import { SessionScreen } from "../session/SessionScreen";
 import { FailedWorktreeRecoveryBox } from "../sidebar/FailedWorktreeRecoveryBox";
 import { useTheme } from "../theme/useTheme";
+import { AppText } from "../ui/AppText";
+import { GradientEdgeHeader } from "../ui/Chrome";
 import { TYPE } from "../ui/type";
 import { TabBar } from "./TabBar";
 import { WorkspaceHeader } from "./WorkspaceHeader";
 
-/** Right-hand pane on regular widths (iPad): header, optional recovery box, tab bar, session body. */
+/**
+ * Right-hand pane on regular widths (iPad): floating gradient header containing workspace title,
+ * optional failed-worktree recovery card, and pill tab bar over the session body.
+ */
 export function WorkspacePane(props: {
     workspace: WorkspaceModel | null;
     projectName: string;
@@ -23,13 +28,18 @@ export function WorkspacePane(props: {
 }): ReactElement {
     const theme = useTheme();
     const { workspace } = props;
+    const [paneHeaderHeight, setPaneHeaderHeight] = useState(0);
+
+    useEffect(() => {
+        if (!workspace) setPaneHeaderHeight(0);
+    }, [workspace]);
 
     if (!workspace) {
         return (
             <View style={[styles.empty, { backgroundColor: theme.background }]}>
-                <Text style={[styles.emptyText, { color: theme.mutedForeground }]}>
+                <AppText style={[styles.emptyText, { color: theme.mutedForeground }]}>
                     Pick a task
-                </Text>
+                </AppText>
             </View>
         );
     }
@@ -38,35 +48,39 @@ export function WorkspacePane(props: {
 
     return (
         <View style={[styles.pane, { backgroundColor: theme.background }]}>
-            <WorkspaceHeader workspace={workspace} projectName={props.projectName} />
-            {workspace.recovery ? (
-                <View style={styles.recoveryWrap}>
-                    <FailedWorktreeRecoveryBox
-                        key={workspace.recovery.rootTaskId}
-                        recovery={workspace.recovery}
-                    />
-                </View>
-            ) : null}
-            <TabBar
-                pills={workspace.pills}
-                activeSessionId={props.activeSessionId}
-                onSelectTab={props.onSelectTab}
-                onNewSession={props.onNewSession}
-            />
             {activePill ? (
                 <SessionScreen
                     key={activePill.sessionId}
                     sessionId={activePill.sessionId}
                     focusRequestId={props.focusRequestId}
                     obscured={props.obscured}
+                    topInset={paneHeaderHeight}
+                    topInsetReady={paneHeaderHeight > 0}
                 />
             ) : (
-                <View style={styles.empty}>
-                    <Text style={[styles.emptyText, { color: theme.mutedForeground }]}>
+                <View style={[styles.empty, { paddingTop: paneHeaderHeight + 24 }]}>
+                    <AppText style={[styles.emptyText, { color: theme.mutedForeground }]}>
                         No agents yet.
-                    </Text>
+                    </AppText>
                 </View>
             )}
+            <GradientEdgeHeader onMeasuredHeight={setPaneHeaderHeight}>
+                <WorkspaceHeader workspace={workspace} projectName={props.projectName} />
+                {workspace.recovery ? (
+                    <View style={styles.recoveryWrap}>
+                        <FailedWorktreeRecoveryBox
+                            key={workspace.recovery.rootTaskId}
+                            recovery={workspace.recovery}
+                        />
+                    </View>
+                ) : null}
+                <TabBar
+                    pills={workspace.pills}
+                    activeSessionId={props.activeSessionId}
+                    onSelectTab={props.onSelectTab}
+                    onNewSession={props.onNewSession}
+                />
+            </GradientEdgeHeader>
         </View>
     );
 }
@@ -75,5 +89,5 @@ const styles = StyleSheet.create({
     pane: { flex: 1, minWidth: 0 },
     recoveryWrap: { paddingHorizontal: 16, paddingBottom: 10 },
     empty: { flex: 1, alignItems: "center", justifyContent: "center", padding: 24 },
-    emptyText: { fontSize: TYPE.second },
+    emptyText: { fontSize: TYPE.sm },
 });

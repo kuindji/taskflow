@@ -12,7 +12,7 @@ Spec: `../../specs/2026-12-21-mobile-bearingkind-redesign-design.md`
 | – | Plan Review (`gpt-6.2-sol`) | done 2026-12-21: R1–R4 (all verified findings folded; 0 blockers remaining) |
 | 1 | Rubik fonts, tokens & Pen icons | done 2026-12-21 |
 | 2 | Glass chrome, gradient headers & TaskTray dropdown | done 2026-12-21 |
-| 3 | Sidebar & iPad two-pane workspace | pending |
+| 3 | Sidebar & iPad two-pane workspace | done 2026-12-21 |
 | 4 | Chat, capsule composer & modal sheets | pending |
 | 5 | Connection, archive, edge states & on-device verify | pending |
 
@@ -39,6 +39,13 @@ Spec: `../../specs/2026-12-21-mobile-bearingkind-redesign-design.md`
   - Note: in React Native 0.88 types, use `StyleSheet.absoluteFill` (not `absoluteFillObject`) and `ComponentRef<typeof View>` (not `View`) for view refs.
   - Full native dev client rebuild (`bun --cwd packages/mobile run ios:device`) remains ready for on-device visual verification once Sections 3–5 screens are wired.
 
+- **Section 3 sidebar & iPad split ready for Section 4:**
+  - `projectGitBadgeMode(git)` added to `packages/mobile/src/lib/sidebar-model.ts` (tested across all 4 modes: `hidden`, `behind`, `diff`, `combined`).
+  - `ProjectRow`, `TaskCard`, `ExpandedWorkspace`, `SessionRow`, `AgentPill`, `GitBadge`, `FailedWorktreeRecoveryBox`, and `SidebarScreen` migrated to Rubik `AppText`, `PenIcon`, `SIDEBAR_RAIL` (`44 pt` rail with non-overlapping chevron hit area and tucked folded dot), `GradientEdgeHeader`, `GlassPillGroup`, `AmbientGlow`, and `ListSection`.
+  - `HomeSplit` drops `top` from `SafeAreaView` `edges` (`["left", "right"]`); `WorkspacePane` wraps `WorkspaceHeader` + optional `FailedWorktreeRecoveryBox` + `TabBar` in `GradientEdgeHeader` and passes `topInset` / `topInsetReady` to `SessionScreen` (and empty state).
+  - `SessionScreen` + `ChatFeed` + `CliSessionCard` + `StartingView` + `SessionGone` already implement the measured `topInset` / `topInsetReady` contract (including `TranscriptLoadFailed` pinned above `SessionConversation` with `paddingTop: topInset` and `topInset={0}` / `topInsetReady={true}` forwarded while the banner is visible, plus `ChatFeed.test.tsx` coverage). Section 4's `SessionRoute` floating `NavBar` can pass `topInset={headerHeight}` and `topInsetReady={headerHeight > 0}` directly into `SessionScreen`.
+  - Unused legacy icon wrappers `PlusIcon`, `MachinesIcon`, and `BranchIcon` were removed from `packages/mobile/src/ui/Icons.tsx`; remaining `ChevronIcon`, `SlidersIcon`, `PaperclipIcon`, and `ExpandIcon` are still used by Section 4 components and can be retired once Section 4 migrates them to `PenIcon`.
+
 ## Next Session Start
 
-Read `../2026-12-21-mobile-bearingkind-redesign.md` and the next pending section file (`03-sidebar-and-ipad-split.md`). Keep changes strictly scoped to that section, update the status table above when done, and verify tests, typecheck, lint (0 warnings), and native rebuilds where specified.
+Read `../2026-12-21-mobile-bearingkind-redesign.md` and the next pending section file (`04-chat-composer-and-sheets.md`). Keep changes strictly scoped to that section, update the status table above when done, and verify tests, typecheck, lint (0 warnings), and native rebuilds where specified.

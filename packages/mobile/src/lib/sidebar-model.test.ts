@@ -9,9 +9,11 @@ import {
     cliActivityLabel,
     cliCardText,
     projectAccessibilityLabel,
+    projectGitBadgeMode,
     sessionRowLabel,
     tabAccessibilityLabel,
     workspaceAccessibilityLabel,
+    type GitBadgeModel,
     type PillModel,
 } from "./sidebar-model";
 
@@ -709,5 +711,40 @@ describe("cliCardText", () => {
             body: "codex is starting again in a terminal tab on Studio.",
             status: null,
         });
+    });
+});
+
+describe("projectGitBadgeMode", () => {
+    const git = (overrides: Partial<GitBadgeModel> = {}): GitBadgeModel => ({
+        failed: false,
+        branch: "main",
+        behind: 0,
+        additions: 0,
+        deletions: 0,
+        ...overrides,
+    });
+
+    test("clean checkout (and null) returns hidden", () => {
+        expect(projectGitBadgeMode(null)).toBe("hidden");
+        expect(projectGitBadgeMode(git())).toBe("hidden");
+    });
+
+    test("behind-only checkout returns behind", () => {
+        expect(projectGitBadgeMode(git({ behind: 3 }))).toBe("behind");
+    });
+
+    test("diff-only checkout returns diff", () => {
+        expect(projectGitBadgeMode(git({ additions: 12, deletions: 0 }))).toBe("diff");
+        expect(projectGitBadgeMode(git({ additions: 0, deletions: 4 }))).toBe("diff");
+        expect(projectGitBadgeMode(git({ additions: 5, deletions: 2 }))).toBe("diff");
+    });
+
+    test("behind plus diff returns combined", () => {
+        expect(projectGitBadgeMode(git({ behind: 2, additions: 7, deletions: 1 }))).toBe(
+            "combined",
+        );
+        expect(projectGitBadgeMode(git({ behind: 1, additions: 0, deletions: 3 }))).toBe(
+            "combined",
+        );
     });
 });

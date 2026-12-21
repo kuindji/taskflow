@@ -1,15 +1,16 @@
 import type { ReactElement } from "react";
-import { Pressable, StyleSheet, Text, View } from "react-native";
+import { Pressable, StyleSheet, View } from "react-native";
 
 import {
     projectAccessibilityLabel,
+    projectGitBadgeMode,
     type PillModel,
     type ProjectSection,
 } from "../lib/sidebar-model";
-import { FONT_CODE } from "../theme/ThemeProvider";
 import { useTheme } from "../theme/useTheme";
-import { ChevronIcon } from "../ui/Icons";
-import { TYPE } from "../ui/type";
+import { AppText } from "../ui/AppText";
+import { PenIcon } from "../ui/PenIcon";
+import { SIDEBAR_RAIL } from "../ui/tokens";
 import { AgentPill } from "./AgentPill";
 import { ExpandedWorkspace } from "./ExpandedWorkspace";
 import { GitBadge } from "./GitBadge";
@@ -17,8 +18,8 @@ import { StatusDot } from "./StatusDot";
 
 /**
  * Project row mirroring desktop `ProjectGroup`:
- * chevron (non-overlapping 44×44 pt column) folds tasks; tapping anywhere else opens
- * the project workspace (expands on iPhone, selects on two panes).
+ * leading 44 pt chevron column (with folded status dot tucked inside 0..44) keeps
+ * project name, project pills, and expanded body pinned to exact x = 44 pt.
  */
 export function ProjectRow(props: {
     section: ProjectSection;
@@ -35,8 +36,7 @@ export function ProjectRow(props: {
     const active = expanded || selected;
     const hasAnyPills =
         section.workspace.pills.length > 0 || section.tasks.some((t) => t.pills.length > 0);
-    const hasRowPills = section.workspace.git !== null || section.workspace.pills.length > 0;
-    const countLabel = `${section.taskCount} ${section.taskCount === 1 ? "task" : "tasks"}`;
+    const showProjectGit = projectGitBadgeMode(section.workspace.git) !== "hidden";
 
     return (
         <View style={[styles.card, active && { backgroundColor: theme.selected }]}>
@@ -47,9 +47,20 @@ export function ProjectRow(props: {
                         folded ? `Show ${section.name} tasks` : `Hide ${section.name} tasks`
                     }
                     accessibilityState={{ expanded: !folded }}
+                    hitSlop={{ top: 4, bottom: 4, left: 0, right: 0 }}
                     onPress={props.onToggleFold}
                     style={styles.chevronBtn}>
-                    <ChevronIcon color={theme.foreground} size={8} rotated={!folded} />
+                    <PenIcon
+                        name="chevron"
+                        color={active ? theme.selectedForeground : theme.foreground}
+                        size={13}
+                        turn={folded ? undefined : "down"}
+                    />
+                    {folded && hasAnyPills ? (
+                        <View style={styles.foldedDot}>
+                            <StatusDot status={section.aggregate} size={7} />
+                        </View>
+                    ) : null}
                 </Pressable>
                 <Pressable
                     accessibilityRole="button"
@@ -58,76 +69,99 @@ export function ProjectRow(props: {
                     onPress={props.onPressWorkspace}
                     style={styles.hit}>
                     <View style={styles.line}>
-                        {folded && hasAnyPills ? <StatusDot status={section.aggregate} /> : null}
-                        <Text numberOfLines={1} style={[styles.name, { color: theme.foreground }]}>
+                        <AppText
+                            weight="semibold"
+                            numberOfLines={1}
+                            style={[
+                                styles.name,
+                                { color: active ? theme.selectedForeground : theme.foreground },
+                            ]}>
                             {section.name}
-                        </Text>
+                        </AppText>
                         {section.branch ? (
-                            <Text
+                            <AppText
+                                mono
                                 numberOfLines={1}
                                 style={[styles.branch, { color: theme.mutedForeground }]}>
                                 ({section.branch})
-                            </Text>
+                            </AppText>
                         ) : null}
-                        <Text style={[styles.count, { color: theme.mutedForeground }]}>
-                            {countLabel}
-                        </Text>
+                        {showProjectGit && section.workspace.git ? (
+                            <View style={styles.gitWrap}>
+                                <GitBadge variant="project" git={section.workspace.git} />
+                            </View>
+                        ) : null}
                     </View>
-                    {hasRowPills ? (
-                        <View style={styles.pills}>
-                            {section.workspace.git ? (
-                                <GitBadge git={section.workspace.git} />
-                            ) : null}
-                            {section.workspace.pills.map((pill) => (
-                                <AgentPill key={pill.sessionId} pill={pill} />
-                            ))}
-                        </View>
-                    ) : null}
                 </Pressable>
             </View>
+            {section.workspace.pills.length > 0 ? (
+                <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={projectAccessibilityLabel(section, folded)}
+                    onPress={props.onPressWorkspace}
+                    style={styles.pills}>
+                    {section.workspace.pills.map((pill) => (
+                        <AgentPill key={pill.sessionId} pill={pill} />
+                    ))}
+                </Pressable>
+            ) : null}
             {expanded ? (
-                <ExpandedWorkspace
-                    workspace={section.workspace}
-                    onOpenSession={props.onOpenSession}
-                    onNewSession={props.onNewSession}
-                />
+                <View style={styles.expandedBody}>
+                    <ExpandedWorkspace
+                        workspace={section.workspace}
+                        onOpenSession={props.onOpenSession}
+                        onNewSession={props.onNewSession}
+                    />
+                </View>
             ) : null}
         </View>
     );
 }
 
 const styles = StyleSheet.create({
-    // 0 pt margin + 44 pt non-overlapping chevron column = 44 pt left alignment shared with task titles.
+    // 0 pt margin + 44 pt non-overlapping chevron column = 44 pt left rail.
     card: {
-        marginLeft: 0,
-        marginRight: 8,
+        marginLeft: SIDEBAR_RAIL.projectInset,
+        marginRight: 10,
         marginTop: 6,
         marginBottom: 2,
-        borderRadius: 12,
+        borderRadius: 16,
     },
-    head: { flexDirection: "row", alignItems: "flex-start" },
+    head: { flexDirection: "row", alignItems: "center" },
     chevronBtn: {
-        width: 44,
-        minHeight: 44,
+        width: SIDEBAR_RAIL.chevronWidth,
+        minHeight: 36,
         alignItems: "center",
         justifyContent: "center",
+    },
+    foldedDot: {
+        position: "absolute",
+        right: 5,
     },
     hit: {
         flex: 1,
         minWidth: 0,
-        paddingTop: 12,
-        paddingBottom: 10,
+        minHeight: 36,
+        justifyContent: "center",
+        paddingVertical: 8,
         paddingRight: 12,
     },
     line: { flexDirection: "row", alignItems: "center", gap: 6 },
-    name: { fontSize: TYPE.second, fontWeight: "600", flexShrink: 1 },
-    branch: { fontFamily: FONT_CODE, fontSize: TYPE.caption, flexShrink: 1 },
-    count: { marginLeft: "auto", fontSize: TYPE.caption },
+    name: { fontSize: 14.5, lineHeight: 19, flexShrink: 1 },
+    branch: { fontSize: 11.5, lineHeight: 16, flexShrink: 1 },
+    gitWrap: { marginLeft: "auto", flexShrink: 0 },
     pills: {
         flexDirection: "row",
         flexWrap: "wrap",
         alignItems: "center",
         gap: 5,
-        marginTop: 6,
+        paddingLeft: SIDEBAR_RAIL.contentX,
+        paddingRight: 12,
+        paddingBottom: 8,
+    },
+    expandedBody: {
+        paddingLeft: SIDEBAR_RAIL.contentX,
+        paddingRight: 12,
+        paddingBottom: 7,
     },
 });

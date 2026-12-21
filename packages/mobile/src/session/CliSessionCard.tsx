@@ -10,6 +10,7 @@ export function CliSessionCard(props: {
     pill: PillModel;
     machineLabel: string;
     workspaceTitle: string;
+    topInset?: number;
 }): ReactElement {
     const theme = useTheme();
     const { heading, body, status } = cliCardText(
@@ -17,8 +18,9 @@ export function CliSessionCard(props: {
         props.machineLabel,
         props.workspaceTitle,
     );
+    const topInset = props.topInset ?? 0;
     return (
-        <View style={styles.center}>
+        <View style={[styles.center, topInset > 0 && { paddingTop: topInset }]}>
             <Text style={[styles.heading, { color: theme.foreground }]}>{heading}</Text>
             <Text style={[styles.body, { color: theme.mutedForeground }]}>{body}</Text>
             {status ? (

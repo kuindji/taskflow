@@ -6,10 +6,13 @@ import { useTheme } from "../theme/useTheme";
 import { TYPE } from "../ui/type";
 
 /** The dot and "Starting <agent>…", and nothing else. */
-export function StartingView(props: { text: string }): ReactElement {
+export function StartingView(props: { text: string; topInset?: number }): ReactElement {
     const theme = useTheme();
+    const topInset = props.topInset ?? 0;
     return (
-        <View style={styles.center} accessibilityLiveRegion="polite">
+        <View
+            style={[styles.center, topInset > 0 && { paddingTop: topInset }]}
+            accessibilityLiveRegion="polite">
             <StatusDot status="initializing" />
             <Text style={[styles.text, { color: theme.mutedForeground }]}>{props.text}</Text>
         </View>

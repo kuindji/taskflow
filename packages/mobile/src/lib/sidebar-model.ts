@@ -39,6 +39,18 @@ export interface GitBadgeModel {
     deletions: number;
 }
 
+export type ProjectGitBadgeMode = "hidden" | "behind" | "diff" | "combined";
+
+/** Resolves the 4 desktop ProjectGroup git badge display modes for a project checkout. */
+export function projectGitBadgeMode(git: GitBadgeModel | null): ProjectGitBadgeMode {
+    if (!git || git.failed) return "hidden";
+    const hasBehind = git.behind > 0;
+    const hasDiff = git.additions > 0 || git.deletions > 0;
+    if (!hasBehind && !hasDiff) return "hidden";
+    if (hasBehind && hasDiff) return "combined";
+    return hasBehind ? "behind" : "diff";
+}
+
 export interface WorkspaceModel {
     id: string;
     kind: "project" | "task";

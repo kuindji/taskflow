@@ -1,15 +1,19 @@
+import { mixColors } from "@taskflow/shared";
 import type { ReactElement } from "react";
-import { StyleSheet, Text, View } from "react-native";
+import { StyleSheet, View } from "react-native";
 
 import type { PillModel, WorkspaceModel } from "../lib/sidebar-model";
-import { FONT_CODE } from "../theme/ThemeProvider";
 import { useTheme } from "../theme/useTheme";
+import { AppText } from "../ui/AppText";
 import { Button } from "../ui/Button";
-import { TYPE } from "../ui/type";
+import { PenIcon } from "../ui/PenIcon";
 import { FailedWorktreeRecoveryBox } from "./FailedWorktreeRecoveryBox";
 import { SessionRow } from "./SessionRow";
 
-/** Inline expanded workspace inside an iPhone project row or task card. */
+/**
+ * Inline expanded workspace inside an iPhone project row or task card.
+ * Owns zero horizontal padding so the parent (`TaskCard` or `ProjectRow`) enforces the 44 pt rail.
+ */
 export function ExpandedWorkspace(props: {
     workspace: WorkspaceModel;
     onOpenSession: (pill: PillModel) => void;
@@ -17,9 +21,11 @@ export function ExpandedWorkspace(props: {
 }): ReactElement {
     const theme = useTheme();
     const { workspace } = props;
+    const hairline = mixColors(theme.accent, theme.selected, 0.2);
 
     return (
         <View style={styles.container}>
+            <View style={[styles.divider, { backgroundColor: hairline }]} />
             {workspace.recovery ? (
                 <View style={styles.recoveryWrap}>
                     <FailedWorktreeRecoveryBox
@@ -29,18 +35,19 @@ export function ExpandedWorkspace(props: {
                 </View>
             ) : workspace.git?.branch ? (
                 <View style={styles.branchRow}>
+                    <PenIcon name="git-branch" color={theme.mutedForeground} size={12} />
                     {workspace.kind === "project" ? (
-                        <Text style={[styles.branchPrefix, { color: theme.mutedForeground }]}>
+                        <AppText style={[styles.branchPrefix, { color: theme.mutedForeground }]}>
                             Main checkout on
-                        </Text>
+                        </AppText>
                     ) : null}
-                    <Text style={[styles.branchName, { color: theme.foreground }]}>
+                    <AppText mono style={[styles.branchName, { color: theme.selectedForeground }]}>
                         {workspace.git.branch}
-                    </Text>
+                    </AppText>
                     {workspace.git.behind > 0 ? (
-                        <Text style={[styles.behind, { color: theme.info }]}>
+                        <AppText style={[styles.behind, { color: theme.info }]}>
                             {workspace.git.behind} behind upstream
-                        </Text>
+                        </AppText>
                     ) : null}
                 </View>
             ) : null}
@@ -54,11 +61,15 @@ export function ExpandedWorkspace(props: {
             ))}
 
             {workspace.pills.length === 0 && !workspace.recovery ? (
-                <Text style={[styles.empty, { color: theme.mutedForeground }]}>No agents yet.</Text>
+                <AppText style={[styles.empty, { color: theme.mutedForeground }]}>
+                    No agents yet.
+                </AppText>
             ) : null}
 
             <Button
                 variant="primary"
+                size="sm"
+                icon="plus"
                 label="New session"
                 onPress={props.onNewSession}
                 style={styles.newSession}
@@ -68,19 +79,23 @@ export function ExpandedWorkspace(props: {
 }
 
 const styles = StyleSheet.create({
-    container: { paddingHorizontal: 8, paddingBottom: 10 },
+    container: { paddingBottom: 3 },
+    divider: {
+        height: StyleSheet.hairlineWidth,
+        marginTop: 8,
+        marginBottom: 8,
+    },
     recoveryWrap: { marginBottom: 8 },
     branchRow: {
         flexDirection: "row",
         flexWrap: "wrap",
-        alignItems: "baseline",
+        alignItems: "center",
         gap: 6,
-        paddingHorizontal: 4,
         paddingBottom: 8,
     },
-    branchPrefix: { fontSize: TYPE.caption },
-    branchName: { fontFamily: FONT_CODE, fontSize: 12 },
-    behind: { fontSize: TYPE.caption },
-    empty: { fontSize: TYPE.caption, paddingHorizontal: 4, paddingBottom: 8 },
-    newSession: { marginTop: 4, minHeight: 40 },
+    branchPrefix: { fontSize: 12, lineHeight: 16 },
+    branchName: { fontSize: 12, lineHeight: 16 },
+    behind: { fontSize: 12, lineHeight: 16 },
+    empty: { fontSize: 12.5, lineHeight: 17, paddingBottom: 8 },
+    newSession: { marginTop: 4 },
 });

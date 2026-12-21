@@ -98,6 +98,8 @@ function SessionConversation(props: {
     readOnly: boolean;
     focusRequestId: string | null;
     reconnecting: boolean;
+    topInset: number;
+    topInsetReady: boolean;
     /** Subscribes again after the first subscription failed. */
     onRetry?: () => void;
     footer?: ReactElement;
@@ -122,6 +124,8 @@ function SessionConversation(props: {
                             sessionId={sessionId}
                             transport={transport}
                             focusRequestId={props.focusRequestId}
+                            topInset={props.topInset}
+                            topInsetReady={props.topInsetReady}
                             registerScroll={registerScroll}
                         />
                         {error ? (
@@ -170,9 +174,15 @@ export function SessionScreen(props: {
     onGone?: () => void;
     /** A sheet covers the session, so the owner can't see it (no visits are sent). */
     obscured?: boolean;
+    /** Measured top clearance below a floating header (iPad workspace header or floating NavBar). */
+    topInset?: number;
+    /** Gates one-shot request focus until the floating header height is measured. */
+    topInsetReady?: boolean;
 }): ReactElement {
     const theme = useTheme();
     const { sessionId } = props;
+    const topInset = props.topInset ?? 0;
+    const topInsetReady = props.topInsetReady ?? true;
     const { backendId, transport, state } = useConnection();
     const initialLoaded = useMobileStore((s) => s.initialLoaded);
     const projects = useMobileStore((s) => s.projects);
@@ -319,13 +329,13 @@ export function SessionScreen(props: {
     };
 
     if (!initialLoaded || !transport || !sessionKey || (view === "gone" && !seen && !graceOver)) {
-        return <StartingView text="Loading…" />;
+        return <StartingView text="Loading…" topInset={topInset} />;
     }
 
     let body: ReactElement;
     switch (view) {
         case "gone":
-            body = <SessionGone onGone={props.onGone} />;
+            body = <SessionGone onGone={props.onGone} topInset={topInset} />;
             break;
         case "cli": {
             const pill: PillModel = {
@@ -343,17 +353,24 @@ export function SessionScreen(props: {
                     pill={pill}
                     machineLabel={machineLabel}
                     workspaceTitle={context?.workspaceTitle ?? ""}
+                    topInset={topInset}
                 />
             );
             break;
         }
         case "starting":
-            body = <StartingView text={`Starting ${ref?.type ?? "session"}…`} />;
+            body = (
+                <StartingView text={`Starting ${ref?.type ?? "session"}…`} topInset={topInset} />
+            );
             break;
         case "transcript":
             body = (
                 <View style={styles.fill}>
-                    {transcriptFailed ? <TranscriptLoadFailed onRetry={reloadTranscript} /> : null}
+                    {transcriptFailed ? (
+                        <View style={topInset > 0 ? { paddingTop: topInset } : undefined}>
+                            <TranscriptLoadFailed onRetry={reloadTranscript} />
+                        </View>
+                    ) : null}
                     <SessionConversation
                         sessionKey={sessionKey}
                         sessionId={sessionId}
@@ -361,6 +378,8 @@ export function SessionScreen(props: {
                         readOnly
                         focusRequestId={null}
                         reconnecting={reconnecting}
+                        topInset={transcriptFailed ? 0 : topInset}
+                        topInsetReady={transcriptFailed ? true : topInsetReady}
                         footer={
                             <TranscriptBar
                                 label={ref?.label ?? "This session"}
@@ -386,6 +405,8 @@ export function SessionScreen(props: {
                     readOnly={false}
                     focusRequestId={props.focusRequestId ?? null}
                     reconnecting={reconnecting}
+                    topInset={topInset}
+                    topInsetReady={topInsetReady}
                     onRetry={retrySubscribe}
                 />
             );

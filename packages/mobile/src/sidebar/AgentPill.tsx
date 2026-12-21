@@ -1,10 +1,12 @@
-import { contrastRatio } from "@taskflow/shared";
+import { contrastRatio, mixColors } from "@taskflow/shared";
 import type { ReactElement } from "react";
-import { StyleSheet, Text, View } from "react-native";
+import { StyleSheet, View } from "react-native";
 
 import { sessionRowLabel, type PillModel } from "../lib/sidebar-model";
 import type { MobileTheme } from "../lib/theme-build";
 import { useTheme } from "../theme/useTheme";
+import { AppText } from "../ui/AppText";
+import { RADIUS } from "../ui/tokens";
 import { StatusDot } from "./StatusDot";
 
 function pendingForeground(theme: MobileTheme): string {
@@ -14,37 +16,77 @@ function pendingForeground(theme: MobileTheme): string {
         : theme.foreground;
 }
 
+function resolveAgentColors(
+    theme: MobileTheme,
+    pill: PillModel,
+): { readonly fill: string; readonly text: string; readonly border: string } {
+    if (pill.type === "claude") {
+        return {
+            fill: theme.agentClaudeFill,
+            text: theme.agentClaudeText,
+            border: theme.agentClaudeBorder,
+        };
+    }
+    if (pill.type === "codex" || (pill.type !== "shell" && pill.mode === "sdk")) {
+        return {
+            fill: theme.agentCodexFill,
+            text: theme.agentCodexText,
+            border: theme.agentCodexBorder,
+        };
+    }
+    return {
+        fill: theme.agentShellFill,
+        text: theme.agentShellText,
+        border: theme.agentShellBorder,
+    };
+}
+
 /** Warning-filled pending request count badge, reused by AgentPill and iPad TabBar. */
 export function PendingCountBadge(props: { count: number }): ReactElement | null {
     const theme = useTheme();
     if (props.count <= 0) return null;
     return (
         <View style={[styles.pending, { backgroundColor: theme.warning }]}>
-            <Text style={[styles.pendingText, { color: pendingForeground(theme) }]}>
+            <AppText
+                weight="bold"
+                style={[styles.pendingText, { color: pendingForeground(theme) }]}>
                 {props.count}
-            </Text>
+            </AppText>
         </View>
     );
 }
 
-/** Agent pill mirroring desktop `SessionBadge`: 1 pt border, dot, lowercase type, SDK tag, count. */
+/** Desktop-colored full-pill agent badge: status dot, lowercase type, compact SDK chip, count. */
 export function AgentPill(props: { pill: PillModel }): ReactElement {
     const theme = useTheme();
     const { pill } = props;
     const statusText = sessionRowLabel(pill).text;
+    const colors = resolveAgentColors(theme, pill);
+    const sdkFill = mixColors(theme.background, colors.fill, 0.5);
 
     return (
         <View
             accessible
             accessibilityLabel={`${pill.type}, ${statusText}`}
-            style={[styles.pill, { borderColor: theme.border }]}>
-            <StatusDot status={pill.status} interrupted={pill.state === "interrupted"} />
-            <Text numberOfLines={1} style={[styles.type, { color: theme.foreground }]}>
+            style={[
+                styles.pill,
+                {
+                    backgroundColor: colors.fill,
+                    borderColor: colors.border,
+                },
+            ]}>
+            <StatusDot status={pill.status} interrupted={pill.state === "interrupted"} size={7} />
+            <AppText
+                weight="medium"
+                numberOfLines={1}
+                style={[styles.type, { color: colors.text }]}>
                 {pill.type}
-            </Text>
+            </AppText>
             {pill.mode === "sdk" ? (
-                <View style={[styles.sdkTag, { backgroundColor: theme.secondary }]}>
-                    <Text style={[styles.sdkText, { color: theme.secondaryForeground }]}>SDK</Text>
+                <View style={[styles.sdkTag, { backgroundColor: sdkFill }]}>
+                    <AppText weight="bold" style={[styles.sdkText, { color: colors.text }]}>
+                        SDK
+                    </AppText>
                 </View>
             ) : null}
             <PendingCountBadge count={pill.pending} />
@@ -57,26 +99,35 @@ const styles = StyleSheet.create({
         flexDirection: "row",
         alignItems: "center",
         gap: 5,
-        height: 22,
-        paddingHorizontal: 7,
-        borderRadius: 5,
-        borderWidth: 1,
+        height: 21,
+        paddingHorizontal: 8,
+        borderRadius: RADIUS.pill,
+        borderWidth: StyleSheet.hairlineWidth,
     },
-    type: { fontSize: 12, fontWeight: "500" },
+    type: {
+        fontSize: 11.5,
+        lineHeight: 14,
+    },
     sdkTag: {
-        paddingHorizontal: 3,
-        borderRadius: 3,
+        paddingHorizontal: 4,
+        borderRadius: RADIUS.pill,
         height: 13,
         justifyContent: "center",
     },
-    sdkText: { fontSize: 9, fontWeight: "700", lineHeight: 11 },
+    sdkText: {
+        fontSize: 8.5,
+        lineHeight: 11,
+    },
     pending: {
         paddingHorizontal: 4,
-        borderRadius: 6,
+        borderRadius: RADIUS.pill,
         minWidth: 15,
         height: 14,
         alignItems: "center",
         justifyContent: "center",
     },
-    pendingText: { fontSize: 9, fontWeight: "700", lineHeight: 11 },
+    pendingText: {
+        fontSize: 9,
+        lineHeight: 11,
+    },
 });

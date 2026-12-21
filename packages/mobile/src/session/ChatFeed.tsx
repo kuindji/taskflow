@@ -88,9 +88,19 @@ export function ChatFeed(props: {
     transport: SdkTransport;
     /** A pending request to scroll to once, e.g. from an alert. */
     focusRequestId: string | null;
+    /** Clearance below a floating header (defaults to 0). */
+    topInset?: number;
+    /** Gates one-shot alert focus until the floating header height is measured (defaults to true). */
+    topInsetReady?: boolean;
     registerScroll: (scroll: ((requestId: string, offsetY: number) => void) | null) => void;
 }): ReactElement {
     const theme = useTheme();
+    const topInset = props.topInset ?? 0;
+    const topInsetReady = props.topInsetReady ?? true;
+    const topInsetRef = useRef(topInset);
+    useEffect(() => {
+        topInsetRef.current = topInset;
+    }, [topInset]);
     const { width: windowWidth } = useWindowDimensions();
     const [layoutWidth, setLayoutWidth] = useState<number | null>(null);
     const contentWidth = Math.max(
@@ -128,11 +138,12 @@ export function ChatFeed(props: {
         registerScroll((requestId, offsetY) => {
             const index = rowIndexForRequest(rowsRef.current, requestId);
             if (index >= 0) {
+                const inset = topInsetRef.current;
                 void listRef.current?.scrollToIndex({
                     index,
                     animated: true,
                     viewPosition: 0,
-                    viewOffset: -offsetY,
+                    viewOffset: inset > 0 ? inset + 8 - offsetY : -offsetY,
                 });
             }
         });
@@ -141,13 +152,19 @@ export function ChatFeed(props: {
 
     const pending = state?.pendingRequests;
     useEffect(() => {
+        if (!topInsetReady) return;
         const target = pending ? requestToFocus(props.focusRequestId, pending) : null;
         if (target === null || focusedRef.current === target) return;
         const index = rowIndexForRequest(rows, target);
         if (index < 0) return;
         focusedRef.current = target;
-        void listRef.current?.scrollToIndex({ index, animated: true, viewPosition: 0 });
-    }, [props.focusRequestId, pending, rows]);
+        void listRef.current?.scrollToIndex({
+            index,
+            animated: true,
+            viewPosition: 0,
+            viewOffset: topInset > 0 ? topInset + 8 : 0,
+        });
+    }, [props.focusRequestId, pending, rows, topInset, topInsetReady]);
 
     // Drop the answers typed into requests that are no longer pending.
     useEffect(() => {
@@ -222,7 +239,11 @@ export function ChatFeed(props: {
                         </View>
                     ) : null
                 }
-                contentContainerStyle={styles.content}
+                contentContainerStyle={[
+                    styles.content,
+                    topInset > 0 && { paddingTop: topInset + 8 },
+                ]}
+                scrollIndicatorInsets={topInset > 0 ? { top: topInset } : undefined}
             />
             {atEnd ? null : (
                 <Pressable

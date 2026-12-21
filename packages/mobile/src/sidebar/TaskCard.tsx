@@ -1,5 +1,5 @@
 import type { ReactElement } from "react";
-import { Pressable, StyleSheet, Text, View } from "react-native";
+import { Pressable, StyleSheet, View } from "react-native";
 
 import {
     workspaceAccessibilityLabel,
@@ -7,14 +7,15 @@ import {
     type WorkspaceModel,
 } from "../lib/sidebar-model";
 import { useTheme } from "../theme/useTheme";
-import { TYPE } from "../ui/type";
+import { AppText } from "../ui/AppText";
+import { RADIUS, SIDEBAR_RAIL } from "../ui/tokens";
 import { AgentPill } from "./AgentPill";
 import { ExpandedWorkspace } from "./ExpandedWorkspace";
 import { GitBadge } from "./GitBadge";
 
 /**
  * Task card mirroring desktop `TaskCard`:
- * left edge aligns with the project name (32 pt margin + 12 pt padding = 44 pt).
+ * left edge aligns dead-flush with project names (32 pt margin + 12 pt padding = 44 pt).
  */
 export function TaskCard(props: {
     workspace: WorkspaceModel;
@@ -36,22 +37,33 @@ export function TaskCard(props: {
             {workspace.pinnedSeparatorBefore ? (
                 <View style={[styles.separator, { backgroundColor: theme.hairline }]} />
             ) : null}
-            <View style={[styles.card, active && { backgroundColor: theme.selected }]}>
+            <View
+                style={[
+                    styles.card,
+                    expanded ? styles.cardExpanded : styles.cardCollapsed,
+                    active && { backgroundColor: theme.selected },
+                ]}>
                 <Pressable
                     accessibilityRole="button"
                     accessibilityLabel={workspaceAccessibilityLabel(workspace)}
                     accessibilityState={{ expanded, selected }}
-                    onPress={props.onPress}
-                    style={styles.hit}>
-                    <Text numberOfLines={2} style={[styles.title, { color: theme.foreground }]}>
+                    hitSlop={{ top: 6, bottom: expanded ? 0 : 7, left: 12, right: 12 }}
+                    onPress={props.onPress}>
+                    <AppText
+                        weight="medium"
+                        numberOfLines={2}
+                        style={[
+                            styles.title,
+                            { color: active ? theme.selectedForeground : theme.foreground },
+                        ]}>
                         {workspace.title}
-                    </Text>
+                    </AppText>
                     {showDescription ? (
-                        <Text
+                        <AppText
                             numberOfLines={1}
                             style={[styles.description, { color: theme.mutedForeground }]}>
                             {workspace.description}
-                        </Text>
+                        </AppText>
                     ) : null}
                     {hasPills ? (
                         <View style={styles.pills}>
@@ -77,30 +89,29 @@ export function TaskCard(props: {
 const styles = StyleSheet.create({
     separator: {
         height: StyleSheet.hairlineWidth,
-        marginLeft: 44,
-        marginRight: 20,
+        marginLeft: SIDEBAR_RAIL.contentX,
+        marginRight: 22,
         marginVertical: 4,
     },
-    // 32 pt margin + 12 pt padding = 44 pt left edge aligned with project name.
+    // 32 pt margin + 12 pt padding = 44 pt left edge aligned with project names.
     card: {
-        marginLeft: 32,
-        marginRight: 8,
+        marginLeft: SIDEBAR_RAIL.taskInset,
+        marginRight: 10,
         marginBottom: 2,
-        borderRadius: 12,
+        paddingLeft: SIDEBAR_RAIL.taskPadLeft,
+        paddingRight: 12,
+        paddingTop: 6,
+        paddingBottom: 7,
     },
-    hit: {
-        paddingHorizontal: 12,
-        paddingTop: 9,
-        paddingBottom: 10,
-        borderRadius: 12,
-    },
-    title: { fontSize: TYPE.second, fontWeight: "500", lineHeight: 20 },
-    description: { fontSize: TYPE.caption, marginTop: 2 },
+    cardCollapsed: { borderRadius: 14 },
+    cardExpanded: { borderRadius: RADIUS.md },
+    title: { fontSize: 14.5, lineHeight: 19 },
+    description: { fontSize: 12, lineHeight: 16, marginTop: 1 },
     pills: {
         flexDirection: "row",
         flexWrap: "wrap",
         alignItems: "center",
         gap: 5,
-        marginTop: 7,
+        marginTop: 5,
     },
 });

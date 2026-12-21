@@ -1,27 +1,77 @@
-import { mixColors } from "@taskflow/shared";
 import type { ReactElement } from "react";
-import { StyleSheet, Text, View } from "react-native";
+import { StyleSheet, View } from "react-native";
 
-import type { GitBadgeModel } from "../lib/sidebar-model";
-import { FONT_CODE } from "../theme/ThemeProvider";
+import { projectGitBadgeMode, type GitBadgeModel } from "../lib/sidebar-model";
 import { useTheme } from "../theme/useTheme";
-import { BranchIcon } from "../ui/Icons";
+import { AppText } from "../ui/AppText";
+import { PenIcon } from "../ui/PenIcon";
+import { RADIUS } from "../ui/tokens";
 
-/** Compact git badge for project rows and task cards. */
-export function GitBadge(props: { git: GitBadgeModel }): ReactElement {
+/**
+ * Compact borderless git badge for project rows (`variant="project"`, 4 explicit states)
+ * and task cards (`variant="task"`, with leading git-branch icon).
+ */
+export function GitBadge(props: {
+    git: GitBadgeModel;
+    variant?: "task" | "project";
+}): ReactElement | null {
     const theme = useTheme();
-    const { git } = props;
-    const borderColor = mixColors(theme.border, theme.background, 0.6);
-    const backgroundColor = mixColors(theme.muted, theme.background, 0.5);
+    const { git, variant = "task" } = props;
+
+    if (variant === "project") {
+        const mode = projectGitBadgeMode(git);
+        if (mode === "hidden") return null;
+
+        const parts: string[] = [];
+        if (git.branch) parts.push(`branch ${git.branch}`);
+        if (git.behind > 0) parts.push(`${git.behind} behind`);
+        if (mode === "diff" || mode === "combined") {
+            parts.push(`+${git.additions} -${git.deletions}`);
+        }
+
+        if (mode === "behind") {
+            return (
+                <View
+                    accessible
+                    accessibilityLabel={parts.join(", ")}
+                    style={[styles.badge, { backgroundColor: theme.behindPillFill }]}>
+                    <AppText mono style={[styles.code, { color: theme.behindPillText }]}>
+                        ↓{git.behind}
+                    </AppText>
+                </View>
+            );
+        }
+
+        return (
+            <View
+                accessible
+                accessibilityLabel={parts.join(", ")}
+                style={[styles.badge, { backgroundColor: theme.gitBadgeFill }]}>
+                {mode === "combined" ? (
+                    <AppText mono style={[styles.code, { color: theme.gitBehindText }]}>
+                        ↓{git.behind}
+                    </AppText>
+                ) : null}
+                <AppText mono style={[styles.code, { color: theme.gitAddText }]}>
+                    +{git.additions}
+                </AppText>
+                <AppText mono style={[styles.code, { color: theme.gitDelText }]}>
+                    -{git.deletions}
+                </AppText>
+            </View>
+        );
+    }
 
     if (git.failed) {
         return (
             <View
                 accessible
                 accessibilityLabel="Worktree setup failed"
-                style={[styles.badge, { borderColor, backgroundColor }]}>
-                <BranchIcon color={theme.destructive} />
-                <Text style={[styles.code, { color: theme.destructive }]}>setup failed</Text>
+                style={[styles.badge, { backgroundColor: theme.destructiveTint }]}>
+                <PenIcon name="git-branch" color={theme.ansiRed} size={11} />
+                <AppText mono style={[styles.code, { color: theme.ansiRed }]}>
+                    setup failed
+                </AppText>
             </View>
         );
     }
@@ -36,17 +86,21 @@ export function GitBadge(props: { git: GitBadgeModel }): ReactElement {
         <View
             accessible
             accessibilityLabel={parts.length > 0 ? parts.join(", ") : "git worktree"}
-            style={[styles.badge, { borderColor, backgroundColor }]}>
-            <BranchIcon color={theme.mutedForeground} />
+            style={[styles.badge, { backgroundColor: theme.gitBadgeFill }]}>
+            <PenIcon name="git-branch" color={theme.mutedForeground} size={11} />
             {git.behind > 0 ? (
-                <Text style={[styles.code, { color: theme.info }]}>↓{git.behind}</Text>
+                <AppText mono style={[styles.code, { color: theme.gitBehindText }]}>
+                    ↓{git.behind}
+                </AppText>
             ) : null}
             {hasDiff ? (
                 <>
-                    <Text style={[styles.code, { color: theme.success }]}>+{git.additions}</Text>
-                    <Text style={[styles.code, { color: theme.destructive }]}>
+                    <AppText mono style={[styles.code, { color: theme.gitAddText }]}>
+                        +{git.additions}
+                    </AppText>
+                    <AppText mono style={[styles.code, { color: theme.gitDelText }]}>
                         -{git.deletions}
-                    </Text>
+                    </AppText>
                 </>
             ) : null}
         </View>
@@ -58,14 +112,12 @@ const styles = StyleSheet.create({
         flexDirection: "row",
         alignItems: "center",
         gap: 4,
-        height: 22,
-        paddingHorizontal: 6,
-        borderRadius: 5,
-        borderWidth: 1,
+        height: 21,
+        paddingHorizontal: 7,
+        borderRadius: RADIUS.pill,
     },
     code: {
-        fontFamily: FONT_CODE,
         fontSize: 11,
-        fontWeight: "500",
+        lineHeight: 14,
     },
 });
