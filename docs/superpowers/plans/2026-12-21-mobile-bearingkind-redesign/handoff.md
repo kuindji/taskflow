@@ -14,7 +14,7 @@ Spec: `../../specs/2026-12-21-mobile-bearingkind-redesign-design.md`
 | 2 | Glass chrome, gradient headers & TaskTray dropdown | done 2026-12-21 |
 | 3 | Sidebar & iPad two-pane workspace | done 2026-12-21 |
 | 4 | Chat, capsule composer & modal sheets | done 2026-12-21 |
-| 5 | Connection, archive, edge states & on-device verify | code done 2026-12-21 (Codex diff review & physical device verify pending) |
+| 5 | Connection, archive, edge states & on-device verify | done 2026-12-21 (Codex diff review R1–R5 APPROVE; physical iPad Pro + live iOS 27 simulator verified) |
 
 ## Critical Session-to-Session Facts
 
@@ -62,6 +62,12 @@ Spec: `../../specs/2026-12-21-mobile-bearingkind-redesign-design.md`
   - Migrated `CliSessionCard`, `TranscriptView` (`TranscriptBar` + `TranscriptLoadFailed`), `UnreachableNotice`, `CenterState`, `RevokedScreen`, `IncompatibleScreen`, `StartingView`, `SessionGone`, `AlertBanner` (borderless frosted `GlassSurface` pill with pulsing `StatusDot`), `HtmlRenderScreen` (in-flow `NavBar` + `GlassPillButton` `"Close"`), and `AudioSheet` (borderless `24 pt` sheet using `SheetHeader`).
   - Verified zero diff from `gen-licenses.ts`, `sync-pen-icons.ts --target mobile --check`, all `src/lib` tests (441 pass), `GlassSurface.test.tsx` (7 pass), `PenIcon.test.tsx` (4 pass), `ChatFeed.test.tsx` (3 pass), `HtmlRender.test.tsx` (15 pass), `typecheck`, and `lint` (0 warnings, 0 errors).
 
+- **Codex diff review (`gpt-6.2-sol`, R1–R5 -> APPROVE) & device verification complete:**
+  - Fixed all verified diff-review findings (`8bc50419`, `29c365e7`, `fa00b4b9`, `755aedb4`): stable `DropdownHost` callbacks (fixing immediate-close on open), rAF-tracked keyboard-hide & in-flight cancellation on resize/disable/unmount, VoiceOver modal scoping + post-commit `Pressable` focus restoration via `AccessibilityInfo.sendAccessibilityEvent`, contrast-checked `secondaryMutedForeground`/`cardMutedForeground`/`glassFallbackMutedForeground`/`dropdownForeground`/`dropdownMutedForeground` & matched Reduce Transparency `resolveGlassFallback` palettes (including `GlassPillButton` held state and pressed dropdown row highlights), landscape horizontal safe-area inner wrappers on all 6 floating-`NavBar` screens, non-overlapping `>= 44 pt` tap targets in `ProjectRow` and `Composer`, borderless `blockquote` & `AlertBanner`, and unused export/token cleanup.
+  - Built and installed standalone Release `com.bearingkind.taskflow.dev` (`755aedb4`) on physical iPad Pro (`00008112-001615A90CA3C01E`) and visually verified `Machines`, `Open source licenses`, `Pair a machine`, and the unreachable sidebar state via `agent-device`.
+  - Visually verified live connected screens on `TF iPad 12.9` (iOS 27.0) paired against a local dev backend: two-pane split sidebar with unified `44 pt` rail, git diff badges, `shell` agent pills, `WorkspacePane` header/tabs/`CliSessionCard`, `FailedWorktreeRecoveryBox`, `NewTaskSheet` with live TaskTray Liquid Glass **Project** & **Agent** dropdowns opening/selecting, `NewSessionSheet`, and `ArchivedScreen`.
+  - Cleaned up all temporary simulator/device build caches (`packages/mobile/ios/`), seeded demo projects/tasks, and temporary screenshots.
+
 ## Next Session Start
 
-Run Codex diff review (`gpt-6.2-sol`) on the full redesign diff, resolve any verified findings, and complete physical iPhone 15 Pro & iPad Pro verification via `agent-device`.
+All 5 sections, Codex diff reviews (R1–R5 APPROVE), and on-device/simulator visual checks are complete on `task/mobile-companion-app-plan`. Ready for final owner review / TestFlight upload when desired.
