@@ -1,7 +1,7 @@
 import type { MarkdownStyle } from "react-native-enriched-markdown";
 
 import type { MobileTheme } from "../lib/theme-build";
-import { FONT_CODE } from "../theme/ThemeProvider";
+import { FONT_CODE, FONT_SANS } from "../theme/ThemeProvider";
 
 /**
  * Markdown typography for assistant text and plans, in the machine's theme colours. An image
@@ -10,12 +10,20 @@ import { FONT_CODE } from "../theme/ThemeProvider";
  * so it is a thumbnail here, larger in a regular-width (iPad) window. Lines grow to fit it.
  */
 export function buildMarkdownStyle(theme: MobileTheme, regularWidth: boolean): MarkdownStyle {
-    const body = { color: theme.foreground, fontSize: 16, lineHeight: 23 };
+    const body = {
+        color: theme.foreground,
+        fontFamily: FONT_SANS.regular,
+        fontSize: 16,
+        lineHeight: 23,
+    };
+    // Clear DEFAULT_HEADING_FONT_WEIGHT ("bold") to "" so StyleConfig passes nil to RCTFont
+    // and Rubik-SemiBold renders with its own static cut without synthetic weight override.
     const heading = (fontSize: number, color = theme.foreground) => ({
         color,
+        fontFamily: FONT_SANS.semibold,
         fontSize,
-        fontWeight: "600",
-        marginTop: 8,
+        fontWeight: "",
+        marginTop: 10,
         marginBottom: 6,
     });
     return {
@@ -34,11 +42,17 @@ export function buildMarkdownStyle(theme: MobileTheme, regularWidth: boolean): M
         link: { color: theme.accent },
         inlineImage: { size: regularWidth ? 200 : 120 },
         code: { color: theme.ansiCyan, backgroundColor: theme.card, fontFamily: FONT_CODE },
-        strong: { color: theme.foreground },
+        // Matches StrongRenderer.m's `useNormalWeight` path so ENRMUpdateFont passes weight=nil
+        // and uses the exact Rubik-SemiBold cut without requesting synthetic bold.
+        strong: {
+            color: theme.foreground,
+            fontFamily: FONT_SANS.semibold,
+            fontWeight: "normal",
+        },
         table: {
             ...body,
             fontSize: 14,
-            borderColor: theme.border,
+            borderColor: theme.hairline,
             headerBackgroundColor: theme.card,
             headerTextColor: theme.foreground,
             rowEvenBackgroundColor: theme.background,

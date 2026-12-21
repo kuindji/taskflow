@@ -6,7 +6,7 @@ import {
 } from "@taskflow/session-ui/core";
 import { MSG, supportsSdkMode, type SdkAgentType } from "@taskflow/shared";
 import { useCallback, useEffect, useMemo, useState, type ReactElement } from "react";
-import { Alert, StyleSheet, Text, View } from "react-native";
+import { Alert, StyleSheet, View } from "react-native";
 
 import { useConnection } from "../connection/useConnection";
 import { useSocketStatus } from "../connection/useSocketStatus";
@@ -16,7 +16,10 @@ import { isChatCurrent } from "../lib/session-visit";
 import type { PillModel } from "../lib/sidebar-model";
 import { sessionHold } from "../lib/subscription-plan";
 import { useTheme } from "../theme/useTheme";
+import { AppText } from "../ui/AppText";
 import { Button } from "../ui/Button";
+import { BottomGradientSkirt } from "../ui/Chrome";
+import { RADIUS } from "../ui/tokens";
 import { TYPE } from "../ui/type";
 import { ChatFeed } from "./ChatFeed";
 import { CliSessionCard } from "./CliSessionCard";
@@ -69,6 +72,7 @@ function Banner(props: {
     onRetry?: () => void;
 }): ReactElement {
     const theme = useTheme();
+    const textColor = props.tone === "error" ? theme.destructiveTintForeground : theme.foreground;
     return (
         <View
             accessibilityRole="alert"
@@ -79,10 +83,12 @@ function Banner(props: {
                         props.tone === "error" ? theme.destructiveTint : theme.infoTint,
                 },
             ]}>
-            <Text style={[styles.bannerText, { color: theme.foreground }]}>{props.text}</Text>
-            {props.onRetry ? <Button label="Try again" onPress={props.onRetry} /> : null}
+            <AppText style={[styles.bannerText, { color: textColor }]}>{props.text}</AppText>
+            {props.onRetry ? (
+                <Button size="sm" variant="subtle" label="Try again" onPress={props.onRetry} />
+            ) : null}
             {props.onDismiss ? (
-                <Button label="Dismiss" variant="ghost" onPress={props.onDismiss} />
+                <Button size="sm" label="Dismiss" variant="ghost" onPress={props.onDismiss} />
             ) : null}
         </View>
     );
@@ -104,6 +110,7 @@ function SessionConversation(props: {
     onRetry?: () => void;
     footer?: ReactElement;
 }): ReactElement {
+    const theme = useTheme();
     const { sessionKey, sessionId, transport, readOnly } = props;
     const { actions, submit, actionError, dismissActionError, registerScroll } =
         useSessionController(sessionKey, sessionId, transport, readOnly);
@@ -128,34 +135,42 @@ function SessionConversation(props: {
                             topInsetReady={props.topInsetReady}
                             registerScroll={registerScroll}
                         />
-                        {error ? (
-                            <Banner
-                                tone="error"
-                                text={error}
-                                onRetry={
-                                    sdk?.connectionState === "error" ? props.onRetry : undefined
-                                }
-                            />
-                        ) : null}
-                        {actionError ? (
-                            <Banner
-                                tone="error"
-                                text={actionError}
-                                onDismiss={dismissActionError}
-                            />
-                        ) : null}
-                        {props.reconnecting ? <Banner tone="info" text="Reconnecting…" /> : null}
-                        {readOnly ? (
-                            props.footer
-                        ) : (
-                            <Composer
-                                sessionKey={sessionKey}
-                                sessionId={sessionId}
-                                transport={transport}
-                                projectId={props.projectId}
-                                account={props.account}
-                            />
-                        )}
+                        <View
+                            style={[styles.bottomDock, { backgroundColor: theme.background }]}>
+                            <BottomGradientSkirt />
+                            {error ? (
+                                <Banner
+                                    tone="error"
+                                    text={error}
+                                    onRetry={
+                                        sdk?.connectionState === "error"
+                                            ? props.onRetry
+                                            : undefined
+                                    }
+                                />
+                            ) : null}
+                            {actionError ? (
+                                <Banner
+                                    tone="error"
+                                    text={actionError}
+                                    onDismiss={dismissActionError}
+                                />
+                            ) : null}
+                            {props.reconnecting ? (
+                                <Banner tone="info" text="Reconnecting…" />
+                            ) : null}
+                            {readOnly ? (
+                                props.footer
+                            ) : (
+                                <Composer
+                                    sessionKey={sessionKey}
+                                    sessionId={sessionId}
+                                    transport={transport}
+                                    projectId={props.projectId}
+                                    account={props.account}
+                                />
+                            )}
+                        </View>
                     </KeyboardAvoider>
                 </RequestSubmitContext.Provider>
             </SessionActionsContext.Provider>
@@ -422,14 +437,15 @@ export function SessionScreen(props: {
 
 const styles = StyleSheet.create({
     fill: { flex: 1 },
+    bottomDock: { position: "relative", zIndex: 2 },
     banner: {
         marginHorizontal: 12,
         marginBottom: 8,
         padding: 12,
-        borderRadius: 12,
+        borderRadius: RADIUS.md,
         flexDirection: "row",
         alignItems: "center",
         gap: 10,
     },
-    bannerText: { flex: 1, fontSize: TYPE.caption },
+    bannerText: { flex: 1, fontSize: TYPE.caption, lineHeight: 18 },
 });

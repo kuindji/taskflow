@@ -432,11 +432,11 @@ describe("ChatFeed html-render sizing", () => {
         expect(captured.scrollCalls).toHaveLength(0);
         expect(captured.listProps?.scrollIndicatorInsets).toBeUndefined();
 
-        // Once measured, focus fires once with viewOffset = topInset + 8.
+        // Once measured, focus fires once with viewOffset = topInset + 8 and bottom clears the skirt.
         renderFeed(96, true);
         expect(captured.listProps?.scrollIndicatorInsets).toEqual({ top: 96 });
         expect(captured.listProps?.contentContainerStyle).toEqual([
-            { paddingVertical: 8 },
+            { paddingTop: 8, paddingBottom: 40 },
             { paddingTop: 104 },
         ]);
         expect(captured.scrollCalls).toEqual([

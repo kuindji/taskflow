@@ -53,16 +53,19 @@ type ToolImagesRow = {
     outputImages: WorkGroupMedia["outputImages"];
 };
 
+type WorkRow = {
+    kind: "work";
+    id: string;
+    itemIds: string[];
+    preview: string;
+    count: number;
+    counts: ReturnType<typeof summarizeWorkGroup>["counts"];
+};
+
 export type FeedRow =
     | UserRow
     | AssistantRow
-    | {
-          kind: "work";
-          id: string;
-          itemIds: string[];
-          preview: string;
-          count: number;
-      }
+    | WorkRow
     | { kind: "working"; id: string }
     | ToolImagesRow
     | HtmlRenderRow
@@ -113,6 +116,7 @@ export function buildFeedRows(
                         itemIds: summary.stepIds,
                         preview: summary.preview || "Thinking…",
                         count: summary.stepIds.length,
+                        counts: summary.counts,
                     });
                 }
             } else {
@@ -245,6 +249,23 @@ function sameHtmlRender(a: SdkHtmlRender, b: SdkHtmlRender): boolean {
 /** `HtmlRenderRow`'s memo comparison: equal rows draw the same live page. */
 export function sameHtmlRenderRow(a: HtmlRenderRow, b: HtmlRenderRow): boolean {
     return a.id === b.id && a.itemId === b.itemId && sameHtmlRender(a.render, b.render);
+}
+
+/** `WorkGroup`'s memo comparison: equal rows draw the same preview, step list, and category chips. */
+export function sameWorkRow(a: WorkRow, b: WorkRow): boolean {
+    return (
+        a.id === b.id &&
+        a.preview === b.preview &&
+        a.count === b.count &&
+        a.counts.reads === b.counts.reads &&
+        a.counts.edits === b.counts.edits &&
+        a.counts.commands === b.counts.commands &&
+        a.counts.searches === b.counts.searches &&
+        a.counts.tools === b.counts.tools &&
+        a.counts.todos === b.counts.todos &&
+        a.itemIds.length === b.itemIds.length &&
+        a.itemIds.every((id, index) => id === b.itemIds[index])
+    );
 }
 
 /**

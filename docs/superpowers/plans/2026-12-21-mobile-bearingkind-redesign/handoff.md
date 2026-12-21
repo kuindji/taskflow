@@ -13,7 +13,7 @@ Spec: `../../specs/2026-12-21-mobile-bearingkind-redesign-design.md`
 | 1 | Rubik fonts, tokens & Pen icons | done 2026-12-21 |
 | 2 | Glass chrome, gradient headers & TaskTray dropdown | done 2026-12-21 |
 | 3 | Sidebar & iPad two-pane workspace | done 2026-12-21 |
-| 4 | Chat, capsule composer & modal sheets | pending |
+| 4 | Chat, capsule composer & modal sheets | done 2026-12-21 |
 | 5 | Connection, archive, edge states & on-device verify | pending |
 
 ## Critical Session-to-Session Facts
@@ -46,6 +46,16 @@ Spec: `../../specs/2026-12-21-mobile-bearingkind-redesign-design.md`
   - `SessionScreen` + `ChatFeed` + `CliSessionCard` + `StartingView` + `SessionGone` already implement the measured `topInset` / `topInsetReady` contract (including `TranscriptLoadFailed` pinned above `SessionConversation` with `paddingTop: topInset` and `topInset={0}` / `topInsetReady={true}` forwarded while the banner is visible, plus `ChatFeed.test.tsx` coverage). Section 4's `SessionRoute` floating `NavBar` can pass `topInset={headerHeight}` and `topInsetReady={headerHeight > 0}` directly into `SessionScreen`.
   - Unused legacy icon wrappers `PlusIcon`, `MachinesIcon`, and `BranchIcon` were removed from `packages/mobile/src/ui/Icons.tsx`; remaining `ChevronIcon`, `SlidersIcon`, `PaperclipIcon`, and `ExpandIcon` are still used by Section 4 components and can be retired once Section 4 migrates them to `PenIcon`.
 
+- **Section 4 chat, capsule composer & modal sheets ready for Section 5:**
+  - `RootNavigator.tsx` (`SessionRoute`) uses `SafeAreaView edges={["left", "right"]}` with floating `NavBar` (`onMeasuredHeight` -> `topInset` / `topInsetReady`) and status/Pen-icon/agent/workspace subtitle (no middle dots).
+  - `SessionScreen.tsx` wraps the in-flow bottom banner-and-dock stack (`error`/`actionError`/`reconnecting` banners + `Composer` or read-only `footer`) with a single `<BottomGradientSkirt />` at its top boundary, keeping `TranscriptLoadFailed` pinned above `SessionConversation` with `topInset` clearance.
+  - `ChatFeed.tsx` uses `paddingBottom: BOTTOM_SKIRT_HEIGHT + 12` (`40 pt`) and a borderless frosted `"Jump to latest"` pill (`GlassSurface` + `AppText weight="semibold"`) at `bottom: BOTTOM_SKIRT_HEIGHT + 10` (`38 pt`); `ChatFeed.test.tsx` verifies `topInsetReady` gating and skirt bottom padding.
+  - `UserTurn`, `AssistantText`, `markdown-style.ts` (`FONT_SANS.regular` body, `FONT_SANS.semibold` + `fontWeight: ""` on `h1`–`h4` to clear `DEFAULT_HEADING_FONT_WEIGHT`, and `strong: { fontFamily: FONT_SANS.semibold, fontWeight: "normal" }` matching `StrongRenderer.m`), `CodeBlock`, `WorkGroup` (with `counts` on `"work"` `FeedRow` + `sameWorkRow` + color-coded category chips), `WorkItemRow`, `CommandOutput`, `ApprovalCard`, `ApprovalScope`, `QuestionCard`, `PlanCard`, `HtmlRenderRow`, `ChatAudio`, `ChatVideo`, `MediaUnavailable`, and `ComposerAttachments` are all borderless with Rubik typography and Pen icons.
+  - `Composer.tsx` is a borderless flex-flow capsule (`999` single-line / `22` multiline or attachments) with running whisper (`StatusDot` + `"Working…"`/`"Stopping…"`), Pen settings/Plan pill, Pen `photo-add`, borderless `Stop`/`Force stop` pill (`PenIcon name="stop"`), and `36 × 36` circular Send button (`PenIcon name="arrow" turn="up"`).
+  - Shared `packages/mobile/src/ui/SheetChrome.tsx` (`SheetHeader`, `SheetFooter`) backs `NewTaskSheet.tsx` (sheet-scoped `DropdownHost` + Project/Agent TaskTray frosted `Dropdown`s, `ListSection` worktree row, borderless tinted status/failure cards), `NewSessionSheet.tsx` (borderless workspace banner + 2-column agent tiles + full-pill CTA), and `SessionOptionsSheet.tsx` (`ListSection` models + full-pill Effort/Permissions chips).
+  - `packages/mobile/src/ui/Icons.tsx` has been retired completely (0 callers remaining); Section 5 should use `PenIcon` directly everywhere.
+  - Remaining Section 5 borders in `packages/mobile/src/session/`: `TranscriptView.tsx` (`borderTopWidth` on `TranscriptBar`) and `media/AudioSheet.tsx` (`borderTopWidth` on modal sheet). Also `ButtonVariant` `"default"` alias in `Button.tsx` now has zero callers and can be removed in Section 5 if desired.
+
 ## Next Session Start
 
-Read `../2026-12-21-mobile-bearingkind-redesign.md` and the next pending section file (`04-chat-composer-and-sheets.md`). Keep changes strictly scoped to that section, update the status table above when done, and verify tests, typecheck, lint (0 warnings), and native rebuilds where specified.
+Read `../2026-12-21-mobile-bearingkind-redesign.md` and the next pending section file (`05-connection-archive-states-and-verify.md`). Keep changes strictly scoped to that section, update the status table above when done, and verify tests, typecheck, lint (0 warnings), and native rebuilds where specified.

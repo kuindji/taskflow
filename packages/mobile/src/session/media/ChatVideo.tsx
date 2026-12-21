@@ -3,9 +3,11 @@ import { useSessionMedia, type MediaItem } from "@taskflow/session-ui/core";
 import { useEvent } from "expo";
 import { useVideoPlayer, VideoView } from "expo-video";
 import { useState, type ReactElement } from "react";
-import { Pressable, StyleSheet, Text, View } from "react-native";
+import { Pressable, StyleSheet, View } from "react-native";
 
 import { useTheme } from "../../theme/useTheme";
+import { AppText } from "../../ui/AppText";
+import { RADIUS } from "../../ui/tokens";
 import { TYPE } from "../../ui/type";
 import { MediaUnavailable } from "./MediaUnavailable";
 import { playbackUri } from "./playback-uri";
@@ -55,7 +57,7 @@ export function ChatVideo(props: { item: MediaItem }): ReactElement {
     };
 
     return (
-        <View style={[styles.frame, { backgroundColor: theme.card, borderColor: theme.hairline }]}>
+        <View style={[styles.frame, { backgroundColor: theme.card }]}>
             {playback.status === "ready" ? (
                 <LoadedVideo uri={playback.uri} />
             ) : (
@@ -66,11 +68,18 @@ export function ChatVideo(props: { item: MediaItem }): ReactElement {
                     onPress={play}
                     style={styles.poster}>
                     <View style={[styles.playButton, { backgroundColor: theme.accent }]}>
-                        <Text style={[styles.playGlyph, { color: theme.accentForeground }]}>▶</Text>
+                        <AppText
+                            weight="bold"
+                            style={[styles.playGlyph, { color: theme.accentForeground }]}>
+                            ▶
+                        </AppText>
                     </View>
-                    <Text numberOfLines={1} style={[styles.name, { color: theme.mutedForeground }]}>
+                    <AppText
+                        weight="medium"
+                        numberOfLines={1}
+                        style={[styles.name, { color: theme.mutedForeground }]}>
                         {playback.status === "resolving" ? "Loading…" : item.name}
-                    </Text>
+                    </AppText>
                 </Pressable>
             )}
         </View>
@@ -82,8 +91,7 @@ const styles = StyleSheet.create({
         width: "100%",
         maxWidth: 480,
         aspectRatio: 16 / 9,
-        borderRadius: 10,
-        borderWidth: StyleSheet.hairlineWidth,
+        borderRadius: RADIUS.md,
         overflow: "hidden",
     },
     fill: { width: "100%", height: "100%" },

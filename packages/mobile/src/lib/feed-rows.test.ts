@@ -8,6 +8,7 @@ import {
     sameAssistantRow,
     sameHtmlRenderRow,
     sameUserRow,
+    sameWorkRow,
     workGroupMediaKey,
     type FeedRow,
 } from "./feed-rows";
@@ -73,13 +74,59 @@ const question: SdkPendingRequest = {
 };
 
 describe("buildFeedRows", () => {
-    test("maps assistant, work group, assistant", () => {
-        const state = sdkState([assistant("a1"), command("c1"), fileChange("f1"), assistant("a2")]);
+    test("maps assistant, work group with category counts, assistant", () => {
+        const read: SdkTurnItem = {
+            ...base,
+            id: "r1",
+            kind: "file_read",
+            path: "b.ts",
+            status: "completed",
+        };
+        const search: SdkTurnItem = {
+            ...base,
+            id: "s1",
+            kind: "file_search",
+            query: "foo",
+            status: "completed",
+        };
+        const tool: SdkTurnItem = {
+            ...base,
+            id: "tl1",
+            kind: "tool_call",
+            toolName: "fetch",
+            status: "completed",
+        };
+        const todo: SdkTurnItem = {
+            ...base,
+            id: "td1",
+            kind: "todo_list",
+            items: [{ id: "1", text: "step", status: "pending" }],
+        };
+        const state = sdkState([
+            assistant("a1"),
+            read,
+            command("c1"),
+            fileChange("f1"),
+            search,
+            tool,
+            todo,
+            assistant("a2"),
+        ]);
         const rows = buildFeedRows(state, false, SUPPORTED);
         expect(rows.map((r) => r.kind)).toEqual(["assistant", "work", "assistant"]);
         const work = rows[1];
-        expect(work?.kind === "work" && work.count).toBe(2);
-        expect(work?.kind === "work" && work.preview).toBe("edit: a.ts");
+        expect(work?.kind === "work" && work.count).toBe(6);
+        expect(work?.kind === "work" && work.counts).toEqual({
+            reads: 1,
+            edits: 1,
+            commands: 1,
+            searches: 1,
+            tools: 1,
+            todos: 1,
+        });
+        if (work?.kind !== "work") throw new Error("expected a work row");
+        expect(sameWorkRow(work, { ...work, counts: { ...work.counts } })).toBe(true);
+        expect(sameWorkRow(work, { ...work, counts: { ...work.counts, reads: 2 } })).toBe(false);
     });
     test("work groups list no reasoning; a running one reads as its live step", () => {
         const thinking: SdkTurnItem = {

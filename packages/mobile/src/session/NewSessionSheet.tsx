@@ -4,9 +4,9 @@ import {
     newLaunchId,
     useMobileStore,
 } from "@taskflow/mobile-core";
-import { supportsSdkMode, type SdkAgentType } from "@taskflow/shared";
+import { AGENT_DISPLAY_NAMES, supportsSdkMode, type SdkAgentType } from "@taskflow/shared";
 import { useEffect, useMemo, useRef, useState, type ReactElement } from "react";
-import { Modal, Pressable, StyleSheet, Text, View } from "react-native";
+import { Modal, Pressable, ScrollView, StyleSheet, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 
 import { useConnection } from "../connection/useConnection";
@@ -14,7 +14,13 @@ import { launchIdFor, type LaunchRequest } from "../lib/launch-retry";
 import type { WorkspaceModel } from "../lib/sidebar-model";
 import { workspaceTarget } from "../navigation/workspace-target";
 import { useTheme } from "../theme/useTheme";
-import { Button, TextButton } from "../ui/Button";
+import { AppText } from "../ui/AppText";
+import { Button } from "../ui/Button";
+import { BOTTOM_SKIRT_HEIGHT } from "../ui/Chrome";
+import { PenIcon } from "../ui/PenIcon";
+import { agentPenIconName } from "../ui/pen-icon-names";
+import { SheetFooter, SheetHeader } from "../ui/SheetChrome";
+import { RADIUS, SPACING } from "../ui/tokens";
 import { TYPE } from "../ui/type";
 
 function errorMessage(error: unknown): string {
@@ -103,6 +109,14 @@ export function NewSessionSheet(props: {
         }
     };
 
+    const ctaLabel = creating
+        ? "Starting…"
+        : error
+          ? "Try again"
+          : agent
+            ? `Start ${AGENT_DISPLAY_NAMES[agent]} session`
+            : "Start session";
+
     return (
         <Modal
             visible={open}
@@ -112,29 +126,51 @@ export function NewSessionSheet(props: {
                 // A launch in flight owns the sheet: closing it would drop its launch id.
                 if (!creating) props.onClose();
             }}>
-            <SafeAreaView style={[styles.sheet, { backgroundColor: theme.card }]}>
-                <View style={[styles.head, { borderBottomColor: theme.hairline }]}>
-                    <View style={styles.headSide}>
-                        <TextButton label="Cancel" onPress={props.onClose} disabled={creating} />
+            <SafeAreaView style={[styles.sheet, { backgroundColor: theme.background }]}>
+                <SheetHeader title="New session" onClose={props.onClose} closeDisabled={creating} />
+                <ScrollView
+                    style={styles.flex}
+                    contentContainerStyle={styles.body}
+                    showsVerticalScrollIndicator={false}>
+                    <View style={[styles.workspaceBanner, { backgroundColor: theme.card }]}>
+                        <View
+                            style={[styles.bannerIconWell, { backgroundColor: theme.secondary }]}>
+                            <PenIcon name="git-branch" color={theme.accent} size={16} />
+                        </View>
+                        <View style={styles.bannerCopy}>
+                            <AppText style={[styles.bannerKicker, { color: theme.mutedForeground }]}>
+                                Workspace
+                            </AppText>
+                            <AppText
+                                weight="medium"
+                                numberOfLines={1}
+                                style={[styles.bannerTitle, { color: theme.cardForeground }]}>
+                                {props.workspace?.title ?? ""}
+                            </AppText>
+                        </View>
                     </View>
-                    <Text style={[styles.headTitle, { color: theme.cardForeground }]}>
-                        New session
-                    </Text>
-                    <View style={styles.headSide} />
-                </View>
-                <View style={styles.body}>
-                    <Text style={[styles.hint, { color: theme.mutedForeground }]}>
-                        Starts in {props.workspace?.title ?? ""}
-                    </Text>
-                    <Text style={[styles.label, { color: theme.mutedForeground }]}>Agent</Text>
+
+                    <AppText weight="semibold" style={[styles.label, { color: theme.mutedForeground }]}>
+                        Agent
+                    </AppText>
                     {installed.length === 0 ? (
-                        <Text style={[styles.hint, { color: theme.mutedForeground }]}>
-                            No agent is installed on this machine.
-                        </Text>
+                        <View style={[styles.emptyCard, { backgroundColor: theme.card }]}>
+                            <AppText style={[styles.hint, { color: theme.mutedForeground }]}>
+                                No agent is installed on this machine.
+                            </AppText>
+                        </View>
                     ) : (
-                        <View style={styles.chips}>
+                        <View
+                            accessibilityRole="radiogroup"
+                            accessibilityLabel="Agent"
+                            style={styles.grid}>
                             {installed.map((type) => {
                                 const active = type === agent;
+                                const iconColor = active
+                                    ? theme.accent
+                                    : type === "claude"
+                                      ? theme.agentClaudeText
+                                      : theme.agentCodexText;
                                 return (
                                     <Pressable
                                         key={type}
@@ -142,45 +178,71 @@ export function NewSessionSheet(props: {
                                         accessibilityState={{ checked: active, disabled: creating }}
                                         disabled={creating}
                                         onPress={() => setAgent(type)}
-                                        style={[
-                                            styles.chip,
+                                        style={({ pressed }) => [
+                                            styles.tile,
                                             {
                                                 backgroundColor: active
-                                                    ? theme.accent
-                                                    : theme.background,
-                                                borderColor: active ? theme.accent : theme.hairline,
+                                                    ? theme.selected
+                                                    : theme.card,
                                             },
+                                            (pressed || creating) && styles.dimmed,
                                         ]}>
-                                        <Text
+                                        <View style={styles.tileTop}>
+                                            <PenIcon
+                                                name={agentPenIconName(type)}
+                                                color={iconColor}
+                                                size={20}
+                                            />
+                                            {active ? (
+                                                <PenIcon
+                                                    name="check"
+                                                    color={theme.accent}
+                                                    size={14}
+                                                />
+                                            ) : null}
+                                        </View>
+                                        <AppText
+                                            weight={active ? "semibold" : "medium"}
+                                            numberOfLines={1}
                                             style={[
-                                                styles.chipText,
+                                                styles.tileLabel,
                                                 {
                                                     color: active
-                                                        ? theme.accentForeground
-                                                        : theme.foreground,
+                                                        ? theme.selectedForeground
+                                                        : theme.cardForeground,
                                                 },
                                             ]}>
-                                            {type}
-                                        </Text>
+                                            {AGENT_DISPLAY_NAMES[type]}
+                                        </AppText>
                                     </Pressable>
                                 );
                             })}
                         </View>
                     )}
+
                     {error ? (
-                        <Text
+                        <View
                             accessibilityRole="alert"
-                            style={[styles.error, { color: theme.destructive }]}>
-                            {error}
-                        </Text>
+                            style={[styles.errorCard, { backgroundColor: theme.destructiveTint }]}>
+                            <PenIcon name="warning" color={theme.ansiRed} size={15} />
+                            <AppText
+                                style={[
+                                    styles.errorText,
+                                    { color: theme.destructiveTintForeground },
+                                ]}>
+                                {error}
+                            </AppText>
+                        </View>
                     ) : null}
+                </ScrollView>
+                <SheetFooter>
                     <Button
-                        label={creating ? "Starting…" : error ? "Try again" : "Start session"}
+                        label={ctaLabel}
                         variant="primary"
                         disabled={creating || agent === null || !transport}
                         onPress={() => void create()}
                     />
-                </View>
+                </SheetFooter>
             </SafeAreaView>
         </Modal>
     );
@@ -188,26 +250,63 @@ export function NewSessionSheet(props: {
 
 const styles = StyleSheet.create({
     sheet: { flex: 1 },
-    head: {
+    flex: { flex: 1 },
+    body: {
+        paddingHorizontal: SPACING.md,
+        paddingTop: SPACING.sm,
+        paddingBottom: BOTTOM_SKIRT_HEIGHT + 20,
+        gap: 14,
+    },
+    workspaceBanner: {
         flexDirection: "row",
         alignItems: "center",
-        paddingHorizontal: 16,
-        minHeight: 52,
-        borderBottomWidth: StyleSheet.hairlineWidth,
+        gap: 12,
+        padding: 14,
+        borderRadius: RADIUS.md,
     },
-    headSide: { width: 72 },
-    headTitle: { flex: 1, textAlign: "center", fontSize: TYPE.body, fontWeight: "600" },
-    body: { padding: 16, gap: 12 },
-    hint: { fontSize: TYPE.second },
-    label: { fontSize: TYPE.caption },
-    chips: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
-    chip: {
-        minHeight: 44,
-        paddingHorizontal: 16,
-        borderRadius: 22,
-        borderWidth: 1,
+    bannerIconWell: {
+        width: 34,
+        height: 34,
+        borderRadius: 10,
+        alignItems: "center",
         justifyContent: "center",
     },
-    chipText: { fontSize: TYPE.second, fontWeight: "600" },
-    error: { fontSize: TYPE.second },
+    bannerCopy: { flex: 1, minWidth: 0 },
+    bannerKicker: { fontSize: TYPE.xs, lineHeight: 16 },
+    bannerTitle: { fontSize: TYPE.second, lineHeight: 20, marginTop: 1 },
+    label: { fontSize: TYPE.caption, paddingHorizontal: 2 },
+    emptyCard: {
+        padding: 16,
+        borderRadius: RADIUS.md,
+    },
+    hint: { fontSize: TYPE.second },
+    grid: {
+        flexDirection: "row",
+        flexWrap: "wrap",
+        gap: 10,
+    },
+    tile: {
+        width: "48%",
+        flexGrow: 1,
+        minHeight: 86,
+        padding: 16,
+        borderRadius: 16,
+        justifyContent: "space-between",
+        gap: 12,
+    },
+    tileTop: {
+        flexDirection: "row",
+        alignItems: "center",
+        justifyContent: "space-between",
+    },
+    tileLabel: { fontSize: TYPE.second, lineHeight: 20 },
+    errorCard: {
+        flexDirection: "row",
+        alignItems: "center",
+        gap: 10,
+        padding: 14,
+        borderRadius: RADIUS.md,
+    },
+    errorText: { flex: 1, fontSize: TYPE.caption, lineHeight: 18 },
+    dimmed: { opacity: 0.6 },
 });

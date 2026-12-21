@@ -2,17 +2,18 @@
 import { localMediaItem, useSessionMedia, type AttachmentDraft } from "@taskflow/session-ui/core";
 import { Image } from "expo-image";
 import { useMemo, type ReactElement } from "react";
-import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { ActivityIndicator, Pressable, ScrollView, StyleSheet, View } from "react-native";
 
 import { useTheme } from "../../theme/useTheme";
+import { PenIcon } from "../../ui/PenIcon";
 import { PresentationSource } from "./NativePresentationSource";
 
 const SIZE = 56;
-const RADIUS = 10;
+const THUMB_RADIUS = 12;
 
 /**
- * The composer's image drafts: tap opens the viewer, × removes, a failed upload retries. While
- * `locked` (a send is in flight) remove and retry are disabled; the viewer still opens.
+ * The composer's image drafts: tap opens the viewer, Pen close removes, a failed upload retries.
+ * While `locked` (a send is in flight) remove and retry are disabled; the viewer still opens.
  */
 export function ComposerAttachments(props: {
     drafts: AttachmentDraft[];
@@ -55,11 +56,10 @@ export function ComposerAttachments(props: {
                                 style={[
                                     styles.thumb,
                                     {
-                                        backgroundColor: theme.muted,
-                                        borderColor:
+                                        backgroundColor:
                                             draft.state === "failed"
-                                                ? theme.destructive
-                                                : theme.hairline,
+                                                ? theme.destructiveTint
+                                                : theme.muted,
                                     },
                                 ]}
                             />
@@ -84,10 +84,11 @@ export function ComposerAttachments(props: {
                                 { backgroundColor: theme.destructive },
                                 locked && styles.dim,
                             ]}>
-                            <Text
-                                style={[styles.retryGlyph, { color: theme.destructiveForeground }]}>
-                                ↻
-                            </Text>
+                            <PenIcon
+                                name="restart"
+                                color={theme.destructiveForeground}
+                                size={12}
+                            />
                         </Pressable>
                     ) : null}
                     <Pressable
@@ -99,10 +100,10 @@ export function ComposerAttachments(props: {
                         onPress={() => onRemove(draft.localId)}
                         style={[
                             styles.remove,
-                            { backgroundColor: theme.foreground, borderColor: theme.card },
+                            { backgroundColor: theme.foreground },
                             locked && styles.dim,
                         ]}>
-                        <Text style={[styles.removeGlyph, { color: theme.background }]}>×</Text>
+                        <PenIcon name="close" color={theme.background} size={11} />
                     </Pressable>
                 </View>
             ))}
@@ -111,19 +112,18 @@ export function ComposerAttachments(props: {
 }
 
 const styles = StyleSheet.create({
-    strip: { flexGrow: 0, marginBottom: 8 },
+    strip: { flexGrow: 0, marginBottom: 6 },
     row: { gap: 10, paddingTop: 6, paddingRight: 6 },
     cell: { width: SIZE, height: SIZE },
     thumb: {
         width: SIZE,
         height: SIZE,
-        borderRadius: RADIUS,
-        borderWidth: StyleSheet.hairlineWidth,
+        borderRadius: THUMB_RADIUS,
         overflow: "hidden",
     },
     uploading: {
         ...StyleSheet.absoluteFill,
-        borderRadius: RADIUS,
+        borderRadius: THUMB_RADIUS,
         alignItems: "center",
         justifyContent: "center",
         backgroundColor: "rgba(0,0,0,0.35)",
@@ -138,18 +138,15 @@ const styles = StyleSheet.create({
         alignItems: "center",
         justifyContent: "center",
     },
-    retryGlyph: { fontSize: 14, fontWeight: "700", lineHeight: 16 },
     remove: {
         position: "absolute",
-        top: -6,
-        right: -6,
+        top: -5,
+        right: -5,
         width: 20,
         height: 20,
         borderRadius: 10,
-        borderWidth: 1.5,
         alignItems: "center",
         justifyContent: "center",
     },
-    removeGlyph: { fontSize: 14, fontWeight: "700", lineHeight: 16 },
     dim: { opacity: 0.5 },
 });

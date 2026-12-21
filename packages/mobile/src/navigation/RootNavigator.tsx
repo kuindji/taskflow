@@ -1,7 +1,7 @@
 import { createNativeStackNavigator } from "@react-navigation/native-stack";
 import { useMobileStore } from "@taskflow/mobile-core";
-import { useEffect, useMemo, useSyncExternalStore, type ReactElement } from "react";
-import { StyleSheet, Text, useWindowDimensions, View } from "react-native";
+import { useEffect, useMemo, useState, useSyncExternalStore, type ReactElement } from "react";
+import { StyleSheet, useWindowDimensions, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 
 import { IncompatibleScreen } from "../connection/IncompatibleScreen";
@@ -14,8 +14,12 @@ import { findSessionContext } from "../lib/session-lookup";
 import { SessionScreen } from "../session/SessionScreen";
 import { LicenseScreen, LicensesScreen } from "../settings/LicensesScreen";
 import { ArchivedScreen } from "../sidebar/ArchivedScreen";
+import { StatusDot } from "../sidebar/StatusDot";
 import { useTheme } from "../theme/useTheme";
+import { AppText } from "../ui/AppText";
 import { NavBar } from "../ui/NavBar";
+import { PenIcon } from "../ui/PenIcon";
+import { agentPenIconName } from "../ui/pen-icon-names";
 import { TYPE } from "../ui/type";
 import { HomeSplit } from "./HomeSplit";
 import { openSession } from "./open-session";
@@ -77,6 +81,8 @@ function SessionRoute({ navigation, route }: RootScreenProps<"Session">): ReactE
     const { sessionId, requestId } = route.params;
     const projects = useMobileStore((s) => s.projects);
     const tasks = useMobileStore((s) => s.tasks);
+    const status = useMobileStore((s) => s.sessionStatuses[sessionId] ?? "idle");
+    const [headerHeight, setHeaderHeight] = useState(0);
     const context = useMemo(
         () => findSessionContext(projects, tasks, sessionId),
         [projects, tasks, sessionId],
@@ -96,20 +102,47 @@ function SessionRoute({ navigation, route }: RootScreenProps<"Session">): ReactE
         navigation.popToTop();
     }, [regular, workspaceId, sessionId, requestId, navigation]);
 
+    const subtitle = context ? (
+        <View style={styles.subtitleRow}>
+            <StatusDot
+                status={status}
+                interrupted={context.ref.state === "interrupted"}
+                size={7}
+            />
+            <PenIcon
+                name={agentPenIconName(context.ref.type)}
+                color={theme.mutedForeground}
+                size={12}
+            />
+            <AppText numberOfLines={1} style={[styles.subtitle, { color: theme.mutedForeground }]}>
+                {context.ref.type}
+            </AppText>
+            <AppText style={[styles.subtitleSlash, { color: theme.mutedForeground }]}>/</AppText>
+            <AppText
+                numberOfLines={1}
+                style={[styles.subtitleWorkspace, { color: theme.mutedForeground }]}>
+                {context.workspaceTitle}
+            </AppText>
+        </View>
+    ) : undefined;
+
     return (
         <SafeAreaView
-            edges={["top", "left", "right"]}
+            edges={["left", "right"]}
             style={[styles.fill, { backgroundColor: theme.background }]}>
-            <NavBar title={context?.ref.label ?? "Session"} onBack={() => navigation.goBack()} />
-            {context ? (
-                <Text numberOfLines={1} style={[styles.subtitle, { color: theme.mutedForeground }]}>
-                    {context.ref.type} · {context.workspaceTitle}
-                </Text>
-            ) : null}
             <SessionScreen
                 sessionId={sessionId}
                 focusRequestId={requestId ?? null}
+                topInset={headerHeight}
+                topInsetReady={headerHeight > 0}
                 onGone={() => navigation.goBack()}
+            />
+            <NavBar
+                floating
+                onMeasuredHeight={setHeaderHeight}
+                title={context?.ref.label ?? "Session"}
+                subtitle={subtitle}
+                onBack={() => navigation.goBack()}
             />
         </SafeAreaView>
     );
@@ -190,10 +223,26 @@ export function RootNavigator(): ReactElement {
 
 const styles = StyleSheet.create({
     fill: { flex: 1 },
+    subtitleRow: {
+        flexDirection: "row",
+        alignItems: "center",
+        justifyContent: "center",
+        gap: 5,
+        maxWidth: "100%",
+    },
     subtitle: {
-        fontSize: TYPE.caption,
-        textAlign: "center",
-        paddingBottom: 6,
-        paddingHorizontal: 16,
+        fontSize: TYPE.xs,
+        lineHeight: 16,
+        flexShrink: 0,
+    },
+    subtitleSlash: {
+        fontSize: TYPE.xs,
+        lineHeight: 16,
+        opacity: 0.65,
+    },
+    subtitleWorkspace: {
+        fontSize: TYPE.xs,
+        lineHeight: 16,
+        flexShrink: 1,
     },
 });

@@ -1,12 +1,14 @@
 import { useSdkSessionStore } from "@taskflow/session-ui/core";
+import { mixColors } from "@taskflow/shared";
 import { memo, useMemo, useState, type ReactElement } from "react";
 import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 
 import { parseAnsi } from "../lib/ansi";
 import { outputActions } from "../lib/command-output";
 import type { MobileTheme } from "../lib/theme-build";
-import { FONT_CODE } from "../theme/ThemeProvider";
+import { FONT_CODE, FONT_CODE_BOLD } from "../theme/ThemeProvider";
 import { useTheme } from "../theme/useTheme";
+import { AppText } from "../ui/AppText";
 import { TYPE } from "../ui/type";
 import { useSessionActions } from "./SessionContexts";
 
@@ -39,8 +41,10 @@ export const CommandOutput = memo(function CommandOutput(props: {
 
     if (props.output === "" && !offered.note && !offered.fetchFull) return null;
 
+    const wellBackground = mixColors(theme.background, theme.card, 0.72);
+
     return (
-        <View style={[styles.box, { backgroundColor: theme.card }]}>
+        <View style={[styles.box, { backgroundColor: wellBackground }]}>
             <ScrollView horizontal showsHorizontalScrollIndicator={false}>
                 <Text selectable style={[styles.text, { color: theme.foreground }]}>
                     {lines.map((line, lineIndex) => (
@@ -50,7 +54,7 @@ export const CommandOutput = memo(function CommandOutput(props: {
                                     key={spanIndex}
                                     style={{
                                         color: ansiColor(span.fg, theme),
-                                        fontWeight: span.bold ? "700" : "400",
+                                        fontFamily: span.bold ? FONT_CODE_BOLD : FONT_CODE,
                                     }}>
                                     {span.text}
                                 </Text>
@@ -65,9 +69,11 @@ export const CommandOutput = memo(function CommandOutput(props: {
                     accessibilityRole="button"
                     onPress={() => setShown(Number.MAX_SAFE_INTEGER)}
                     style={styles.action}>
-                    <Text style={[styles.actionLabel, { color: theme.accent }]}>
+                    <AppText
+                        weight="semibold"
+                        style={[styles.actionLabel, { color: theme.accent }]}>
                         Show all {rawLines.length} lines
-                    </Text>
+                    </AppText>
                 </Pressable>
             ) : null}
             {offered.fetchFull ? (
@@ -76,22 +82,26 @@ export const CommandOutput = memo(function CommandOutput(props: {
                     disabled={loading}
                     onPress={() => void actions.loadDetail(props.itemId, "output")}
                     style={styles.action}>
-                    <Text style={[styles.actionLabel, { color: theme.accent }]}>
+                    <AppText
+                        weight="semibold"
+                        style={[styles.actionLabel, { color: theme.accent }]}>
                         {loading ? "Loading…" : "Load full output"}
-                    </Text>
+                    </AppText>
                 </Pressable>
             ) : null}
             {offered.note ? (
-                <Text style={[styles.note, { color: theme.mutedForeground }]}>{offered.note}</Text>
+                <AppText style={[styles.note, { color: theme.mutedForeground }]}>
+                    {offered.note}
+                </AppText>
             ) : null}
         </View>
     );
 });
 
 const styles = StyleSheet.create({
-    box: { marginTop: 2, marginBottom: 8, padding: 10, borderRadius: 10 },
+    box: { marginTop: 4, marginBottom: 8, padding: 10, borderRadius: 12 },
     text: { fontFamily: FONT_CODE, fontSize: 12, lineHeight: 18 },
     action: { minHeight: 44, justifyContent: "center" },
-    actionLabel: { fontSize: TYPE.caption, fontWeight: "600" },
+    actionLabel: { fontSize: TYPE.caption },
     note: { fontSize: TYPE.caption, marginTop: 6 },
 });

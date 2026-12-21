@@ -1,9 +1,11 @@
 import { useSessionMedia, type MediaItem } from "@taskflow/session-ui/core";
 import { useAudioPlayer, useAudioPlayerStatus } from "expo-audio";
 import { useEffect, useRef, useState, type ReactElement } from "react";
-import { Pressable, StyleSheet, Text, View } from "react-native";
+import { Pressable, StyleSheet, View } from "react-native";
 
 import { useTheme } from "../../theme/useTheme";
+import { AppText } from "../../ui/AppText";
+import { RADIUS } from "../../ui/tokens";
 import { TYPE } from "../../ui/type";
 import { MediaUnavailable } from "./MediaUnavailable";
 import { playbackUri } from "./playback-uri";
@@ -83,7 +85,7 @@ export function ChatAudio(props: { item: MediaItem }): ReactElement {
           : "Audio";
 
     return (
-        <View style={[styles.row, { backgroundColor: theme.card, borderColor: theme.hairline }]}>
+        <View style={[styles.row, { backgroundColor: theme.card }]}>
             <Pressable
                 accessibilityRole="button"
                 accessibilityLabel={playing ? `Pause ${item.name}` : `Play ${item.name}`}
@@ -91,15 +93,20 @@ export function ChatAudio(props: { item: MediaItem }): ReactElement {
                 hitSlop={8}
                 onPress={toggle}
                 style={[styles.button, { backgroundColor: theme.accent }]}>
-                <Text style={[styles.glyph, { color: theme.accentForeground }]}>
+                <AppText
+                    weight="bold"
+                    style={[styles.glyph, { color: theme.accentForeground }]}>
                     {playing ? "❚❚" : "▶"}
-                </Text>
+                </AppText>
             </Pressable>
             <View style={styles.text}>
-                <Text numberOfLines={1} style={[styles.name, { color: theme.cardForeground }]}>
+                <AppText
+                    weight="semibold"
+                    numberOfLines={1}
+                    style={[styles.name, { color: theme.cardForeground }]}>
                     {item.name}
-                </Text>
-                <Text style={[styles.time, { color: theme.mutedForeground }]}>{time}</Text>
+                </AppText>
+                <AppText style={[styles.time, { color: theme.mutedForeground }]}>{time}</AppText>
             </View>
         </View>
     );
@@ -113,10 +120,9 @@ const styles = StyleSheet.create({
         flexDirection: "row",
         alignItems: "center",
         gap: 12,
-        paddingHorizontal: 12,
-        paddingVertical: 8,
-        borderRadius: 10,
-        borderWidth: StyleSheet.hairlineWidth,
+        paddingHorizontal: 14,
+        paddingVertical: 10,
+        borderRadius: RADIUS.md,
     },
     button: {
         width: 36,
@@ -125,8 +131,8 @@ const styles = StyleSheet.create({
         alignItems: "center",
         justifyContent: "center",
     },
-    glyph: { fontSize: TYPE.caption, fontWeight: "700" },
+    glyph: { fontSize: TYPE.caption },
     text: { flex: 1, minWidth: 0 },
-    name: { fontSize: TYPE.second, fontWeight: "600" },
+    name: { fontSize: TYPE.second },
     time: { fontSize: TYPE.caption, fontVariant: ["tabular-nums"] },
 });

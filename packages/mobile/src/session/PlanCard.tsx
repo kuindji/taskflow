@@ -1,11 +1,15 @@
 import { useSdkSessionStore } from "@taskflow/session-ui/core";
-import type { SdkPendingApprovalRequest } from "@taskflow/shared";
+import { mixColors, type SdkPendingApprovalRequest } from "@taskflow/shared";
 import { memo, useState, type ReactElement } from "react";
-import { StyleSheet, Text, TextInput, View } from "react-native";
+import { StyleSheet, TextInput, View } from "react-native";
 
 import { isActionable } from "../lib/request-submit";
+import { FONT_SANS } from "../theme/ThemeProvider";
 import { useTheme } from "../theme/useTheme";
+import { AppText } from "../ui/AppText";
 import { Button, TextButton } from "../ui/Button";
+import { PenIcon } from "../ui/PenIcon";
+import { RADIUS } from "../ui/tokens";
 import { TYPE } from "../ui/type";
 import { ThemedMarkdown } from "./AssistantText";
 import { ApprovalScope } from "./ApprovalScope";
@@ -15,7 +19,7 @@ import { sessionUi, useSessionUi } from "./session-ui-store";
 const COLLAPSED_HEIGHT = 288;
 const COLLAPSE_AFTER_CHARS = 900;
 
-/** The plan as markdown in a bordered block, with Approve plan / Keep planning while one is pending. */
+/** The plan as markdown in a borderless tinted card, with Approve plan / Keep planning while pending. */
 export const PlanCard = memo(function PlanCard(props: {
     itemId: string;
     approval: SdkPendingApprovalRequest | null;
@@ -59,18 +63,16 @@ export const PlanCard = memo(function PlanCard(props: {
             : item.status === "rejected"
               ? theme.ansiRed
               : theme.planAccent;
+    const inputFill = mixColors(theme.background, theme.planTint, 0.68);
 
     return (
-        <View
-            style={[
-                styles.card,
-                {
-                    borderColor: theme.planBorder,
-                    borderLeftColor: theme.planAccent,
-                    backgroundColor: theme.planTint,
-                },
-            ]}>
-            <Text style={[styles.kicker, { color: statusColor }]}>{statusLabel}</Text>
+        <View style={[styles.card, { backgroundColor: theme.planTint }]}>
+            <View style={styles.kickerRow}>
+                <PenIcon name="notes" color={statusColor} size={14} />
+                <AppText weight="semibold" style={[styles.kicker, { color: statusColor }]}>
+                    {statusLabel}
+                </AppText>
+            </View>
             <View style={collapsed ? styles.collapsed : undefined}>
                 <ThemedMarkdown markdown={item.markdown} streaming={item.streaming} />
             </View>
@@ -82,9 +84,9 @@ export const PlanCard = memo(function PlanCard(props: {
             ) : null}
             {needsFullPlan ? (
                 item.streaming ? (
-                    <Text style={[styles.note, { color: theme.mutedForeground }]}>
+                    <AppText style={[styles.note, { color: theme.mutedForeground }]}>
                         Plan truncated while streaming — full plan available once finished
-                    </Text>
+                    </AppText>
                 ) : (
                     <TextButton
                         label={loadingFull ? "Loading…" : "Load full plan"}
@@ -96,11 +98,13 @@ export const PlanCard = memo(function PlanCard(props: {
             {approval ? (
                 <View style={styles.scope}>
                     {approval.title ? (
-                        <Text style={[styles.scopeTitle, { color: theme.warning }]}>
+                        <AppText
+                            weight="semibold"
+                            style={[styles.scopeTitle, { color: theme.warning }]}>
                             {approval.title}
-                        </Text>
+                        </AppText>
                     ) : null}
-                    <ApprovalScope request={approval} />
+                    <ApprovalScope request={approval} tint={theme.planTint} />
                 </View>
             ) : null}
             {approval ? (
@@ -120,8 +124,8 @@ export const PlanCard = memo(function PlanCard(props: {
                                 styles.input,
                                 {
                                     color: theme.foreground,
-                                    backgroundColor: theme.background,
-                                    borderColor: theme.hairline,
+                                    backgroundColor: inputFill,
+                                    fontFamily: FONT_SANS.regular,
                                 },
                             ]}
                         />
@@ -129,8 +133,10 @@ export const PlanCard = memo(function PlanCard(props: {
                     <View style={styles.buttons}>
                         {approval.options.includes("allow_once") ? (
                             <Button
+                                size="sm"
                                 label={submitting ? "Sending…" : "Approve plan"}
-                                variant="primary"
+                                variant="success"
+                                icon="check"
                                 disabled={!actionable || needsFullPlan || item.streaming}
                                 onPress={() =>
                                     void actions.respondApproval(requestId, "allow_once")
@@ -139,6 +145,8 @@ export const PlanCard = memo(function PlanCard(props: {
                         ) : null}
                         {approval.options.includes("deny") ? (
                             <Button
+                                size="sm"
+                                variant="subtle"
                                 label="Keep planning"
                                 disabled={!actionable}
                                 onPress={() =>
@@ -154,11 +162,11 @@ export const PlanCard = memo(function PlanCard(props: {
                         ) : null}
                     </View>
                     {error ? (
-                        <Text
+                        <AppText
                             accessibilityRole="alert"
                             style={[styles.note, { color: theme.destructive }]}>
                             {error}
-                        </Text>
+                        </AppText>
                     ) : null}
                 </View>
             ) : null}
@@ -168,28 +176,26 @@ export const PlanCard = memo(function PlanCard(props: {
 
 const styles = StyleSheet.create({
     scope: { gap: 8, marginTop: 8 },
-    scopeTitle: { fontSize: 13, fontWeight: "600" },
+    scopeTitle: { fontSize: TYPE.caption },
     card: {
         marginHorizontal: 16,
         marginVertical: 6,
-        padding: 14,
-        borderRadius: 16,
-        borderWidth: 1,
-        borderLeftWidth: 3,
-        gap: 6,
+        padding: 16,
+        borderRadius: RADIUS.md,
+        gap: 8,
     },
-    kicker: { fontSize: TYPE.caption, fontWeight: "700" },
+    kickerRow: { flexDirection: "row", alignItems: "center", gap: 6 },
+    kicker: { fontSize: 12.5, lineHeight: 16 },
     collapsed: { maxHeight: COLLAPSED_HEIGHT, overflow: "hidden" },
     note: { fontSize: TYPE.caption },
-    actions: { gap: 8, marginTop: 6 },
+    actions: { gap: 10, marginTop: 6 },
     buttons: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
     input: {
         minHeight: 44,
         maxHeight: 120,
-        paddingHorizontal: 12,
+        paddingHorizontal: 14,
         paddingVertical: 10,
-        borderRadius: 12,
-        borderWidth: StyleSheet.hairlineWidth,
-        fontSize: 16,
+        borderRadius: 13,
+        fontSize: TYPE.second,
     },
 });

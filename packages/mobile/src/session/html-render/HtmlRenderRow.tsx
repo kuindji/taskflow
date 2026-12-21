@@ -1,11 +1,13 @@
 // Ported from t3code (MIT): apps/mobile/src/features/threads/HtmlRenderWebView.tsx at 6e8a3394 (HtmlRenderRow).
 import type { SdkHtmlRender } from "@taskflow/shared";
 import { memo, type ReactElement } from "react";
-import { Pressable, StyleSheet, Text, View } from "react-native";
+import { Pressable, StyleSheet, View } from "react-native";
 
 import { sameHtmlRenderRow, type FeedRow } from "../../lib/feed-rows";
 import { useTheme } from "../../theme/useTheme";
-import { ExpandIcon } from "../../ui/Icons";
+import { AppText } from "../../ui/AppText";
+import { PenIcon } from "../../ui/PenIcon";
+import { RADIUS } from "../../ui/tokens";
 import { TYPE } from "../../ui/type";
 import {
     HTML_RENDER_HEADER_HEIGHT,
@@ -27,21 +29,19 @@ export const HtmlRenderRow = memo(
         return (
             <View style={styles.row}>
                 <View style={styles.header}>
-                    <Text
+                    <AppText
+                        weight="medium"
                         numberOfLines={1}
                         style={[styles.title, { color: theme.mutedForeground }]}>
                         {render.title}
-                    </Text>
+                    </AppText>
                     <Pressable
                         accessibilityRole="button"
                         accessibilityLabel={`Expand ${render.title}`}
                         hitSlop={8}
                         onPress={() => props.onExpand(render)}
-                        style={[
-                            styles.expandButton,
-                            { backgroundColor: theme.card, borderColor: theme.hairline },
-                        ]}>
-                        <ExpandIcon color={theme.foreground} size={13} />
+                        style={[styles.expandButton, { backgroundColor: theme.card }]}>
+                        <PenIcon name="maximize" color={theme.foreground} size={13} />
                     </Pressable>
                 </View>
                 <HtmlRenderView render={render} nested width={props.width} />
@@ -63,12 +63,11 @@ const styles = StyleSheet.create({
         justifyContent: "space-between",
         gap: 8,
     },
-    title: { flex: 1, minWidth: 0, fontSize: TYPE.caption, fontWeight: "500" },
+    title: { flex: 1, minWidth: 0, fontSize: TYPE.caption },
     expandButton: {
         width: 28,
         height: 28,
-        borderRadius: 14,
-        borderWidth: StyleSheet.hairlineWidth,
+        borderRadius: RADIUS.pill,
         alignItems: "center",
         justifyContent: "center",
     },

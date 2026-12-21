@@ -5,6 +5,7 @@ import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { codeRoleColor, highlightCode } from "../lib/highlight";
 import { FONT_CODE } from "../theme/ThemeProvider";
 import { useTheme } from "../theme/useTheme";
+import { AppText } from "../ui/AppText";
 import { TYPE } from "../ui/type";
 
 const COPIED_MS = 1500;
@@ -38,20 +39,22 @@ export const CodeBlock = memo(function CodeBlock(props: {
     };
 
     return (
-        <View style={[styles.block, { backgroundColor: theme.card, borderColor: theme.hairline }]}>
+        <View style={[styles.block, { backgroundColor: theme.card }]}>
             <View style={[styles.head, { borderBottomColor: theme.hairline }]}>
-                <Text style={[styles.language, { color: theme.mutedForeground }]}>
+                <AppText mono style={[styles.language, { color: theme.mutedForeground }]}>
                     {props.language || "code"}
-                </Text>
+                </AppText>
                 <Pressable
                     accessibilityRole="button"
                     accessibilityLabel={copied ? "Copied code" : "Copy code"}
                     hitSlop={8}
                     onPress={copy}
                     style={styles.copy}>
-                    <Text style={[styles.copyLabel, { color: theme.accent }]}>
+                    <AppText
+                        weight="semibold"
+                        style={[styles.copyLabel, { color: theme.accent }]}>
                         {copied ? "Copied" : "Copy"}
-                    </Text>
+                    </AppText>
                 </Pressable>
             </View>
             <ScrollView horizontal showsHorizontalScrollIndicator={false}>
@@ -77,25 +80,24 @@ export const CodeBlock = memo(function CodeBlock(props: {
 const styles = StyleSheet.create({
     block: {
         marginVertical: 6,
-        borderRadius: 12,
-        borderWidth: StyleSheet.hairlineWidth,
+        borderRadius: 16,
         overflow: "hidden",
     },
     head: {
         flexDirection: "row",
         alignItems: "center",
         justifyContent: "space-between",
-        paddingLeft: 12,
+        paddingLeft: 14,
         borderBottomWidth: StyleSheet.hairlineWidth,
     },
-    language: { fontSize: TYPE.caption },
-    copy: { minHeight: 44, paddingHorizontal: 12, justifyContent: "center" },
-    copyLabel: { fontSize: TYPE.caption, fontWeight: "600" },
+    language: { fontSize: TYPE.xs },
+    copy: { minHeight: 44, paddingHorizontal: 14, justifyContent: "center" },
+    copyLabel: { fontSize: TYPE.caption },
     code: {
         fontFamily: FONT_CODE,
         fontSize: 13,
         lineHeight: 20,
-        paddingHorizontal: 12,
-        paddingVertical: 10,
+        paddingHorizontal: 14,
+        paddingVertical: 12,
     },
 });

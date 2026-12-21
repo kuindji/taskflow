@@ -1,7 +1,7 @@
 import type { SdkAssistantMessageItem } from "@taskflow/shared";
 import { useSdkSessionStore, viewedImageItem } from "@taskflow/session-ui/core";
 import { memo, useMemo, type ReactElement } from "react";
-import { Pressable, StyleSheet, Text, useWindowDimensions, View } from "react-native";
+import { Pressable, StyleSheet, useWindowDimensions, View } from "react-native";
 import {
     EnrichedMarkdownText,
     type MarkdownCodeBlock,
@@ -12,6 +12,7 @@ import {
 import { sameAssistantRow, type FeedRow } from "../lib/feed-rows";
 import { isRegularWidth } from "../lib/layout";
 import { useTheme } from "../theme/useTheme";
+import { AppText } from "../ui/AppText";
 import { TYPE } from "../ui/type";
 import { CodeBlock } from "./CodeBlock";
 import { buildMarkdownStyle } from "./markdown-style";
@@ -100,18 +101,20 @@ export const AssistantText = memo(
                 />
                 {row.truncated ? (
                     row.streaming ? (
-                        <Text style={[styles.note, { color: theme.mutedForeground }]}>
+                        <AppText style={[styles.note, { color: theme.mutedForeground }]}>
                             Message truncated while streaming — full text once it finishes
-                        </Text>
+                        </AppText>
                     ) : (
                         <Pressable
                             accessibilityRole="button"
                             disabled={loading}
                             onPress={() => void actions.loadDetail(row.id, "text")}
                             style={styles.load}>
-                            <Text style={[styles.loadLabel, { color: theme.accent }]}>
+                            <AppText
+                                weight="semibold"
+                                style={[styles.loadLabel, { color: theme.accent }]}>
                                 {loading ? "Loading…" : "Load full message"}
-                            </Text>
+                            </AppText>
                         </Pressable>
                     )
                 ) : null}
@@ -126,5 +129,5 @@ const styles = StyleSheet.create({
     generated: { gap: 8, marginTop: 8 },
     note: { fontSize: TYPE.caption, fontStyle: "italic", marginTop: 4 },
     load: { minHeight: 44, justifyContent: "center" },
-    loadLabel: { fontSize: TYPE.caption, fontWeight: "600" },
+    loadLabel: { fontSize: TYPE.caption },
 });

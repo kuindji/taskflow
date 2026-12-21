@@ -1,10 +1,18 @@
-import type { SdkApprovalDecision, SdkPendingApprovalRequest } from "@taskflow/shared";
+import {
+    mixColors,
+    type SdkApprovalDecision,
+    type SdkPendingApprovalRequest,
+} from "@taskflow/shared";
 import { memo, type ReactElement } from "react";
-import { StyleSheet, Text, TextInput, View } from "react-native";
+import { StyleSheet, TextInput, View } from "react-native";
 
 import { isActionable } from "../lib/request-submit";
+import { FONT_SANS } from "../theme/ThemeProvider";
 import { useTheme } from "../theme/useTheme";
+import { AppText } from "../ui/AppText";
 import { Button } from "../ui/Button";
+import { PenIcon } from "../ui/PenIcon";
+import { RADIUS } from "../ui/tokens";
 import { TYPE } from "../ui/type";
 import { ApprovalScope } from "./ApprovalScope";
 import { useRequestSubmit, useSessionActions } from "./SessionContexts";
@@ -33,7 +41,7 @@ const REQUEST_KIND_LABELS: Record<SdkPendingApprovalRequest["requestKind"], stri
     plan: "Plan approval",
 };
 
-/** An approval request: the command or file, the reason, and a button per decision. */
+/** An approval request: borderless semantic card with command/file scope and full-pill actions. */
 export const ApprovalCard = memo(function ApprovalCard(props: {
     request: SdkPendingApprovalRequest;
 }): ReactElement {
@@ -50,6 +58,7 @@ export const ApprovalCard = memo(function ApprovalCard(props: {
     const error = submit.errors[request.requestId];
     const options = DECISION_ORDER.filter((option) => request.options.includes(option));
     const canSendFeedback = request.options.includes("deny") && request.supportsFeedback === true;
+    const inputFill = mixColors(theme.background, theme.warningTint, 0.68);
 
     const respond = (decision: SdkApprovalDecision) => {
         const trimmed = feedback.trim();
@@ -63,19 +72,17 @@ export const ApprovalCard = memo(function ApprovalCard(props: {
     return (
         <View
             accessibilityLabel={request.title}
-            style={[
-                styles.card,
-                {
-                    backgroundColor: theme.warningTint,
-                    borderColor: theme.warning,
-                    borderLeftColor: theme.warning,
-                },
-            ]}>
-            <Text style={[styles.kicker, { color: theme.warning }]}>
-                {REQUEST_KIND_LABELS[request.requestKind]}
-            </Text>
-            <Text style={[styles.title, { color: theme.foreground }]}>{request.title}</Text>
-            <ApprovalScope request={request} />
+            style={[styles.card, { backgroundColor: theme.warningTint }]}>
+            <View style={styles.kickerRow}>
+                <PenIcon name="warning" color={theme.warning} size={14} />
+                <AppText weight="semibold" style={[styles.kicker, { color: theme.warning }]}>
+                    {REQUEST_KIND_LABELS[request.requestKind]}
+                </AppText>
+            </View>
+            <AppText weight="semibold" style={[styles.title, { color: theme.foreground }]}>
+                {request.title}
+            </AppText>
+            <ApprovalScope request={request} tint={theme.warningTint} />
             {canSendFeedback ? (
                 <TextInput
                     accessibilityLabel="Reason for denying"
@@ -90,8 +97,8 @@ export const ApprovalCard = memo(function ApprovalCard(props: {
                         styles.input,
                         {
                             color: theme.foreground,
-                            backgroundColor: theme.background,
-                            borderColor: theme.hairline,
+                            backgroundColor: inputFill,
+                            fontFamily: FONT_SANS.regular,
                         },
                     ]}
                 />
@@ -100,19 +107,21 @@ export const ApprovalCard = memo(function ApprovalCard(props: {
                 {options.map((option) => (
                     <Button
                         key={option}
+                        size="sm"
                         label={submitting ? "Sending…" : DECISION_LABELS[option]}
-                        variant={option === "allow_once" ? "primary" : "default"}
+                        variant={option === "allow_once" ? "primary" : "subtle"}
+                        icon={option === "allow_once" ? "check" : undefined}
                         disabled={!actionable}
                         onPress={() => respond(option)}
                     />
                 ))}
             </View>
             {error ? (
-                <Text
+                <AppText
                     accessibilityRole="alert"
                     style={[styles.error, { color: theme.destructive }]}>
                     {error}
-                </Text>
+                </AppText>
             ) : null}
         </View>
     );
@@ -122,21 +131,19 @@ const styles = StyleSheet.create({
     card: {
         marginHorizontal: 16,
         marginVertical: 6,
-        padding: 14,
-        borderRadius: 16,
-        borderWidth: 1,
-        borderLeftWidth: 3,
-        gap: 8,
+        padding: 16,
+        borderRadius: RADIUS.md,
+        gap: 10,
     },
-    kicker: { fontSize: TYPE.caption, fontWeight: "700" },
-    title: { fontSize: TYPE.body, fontWeight: "600" },
+    kickerRow: { flexDirection: "row", alignItems: "center", gap: 6 },
+    kicker: { fontSize: 12.5, lineHeight: 16 },
+    title: { fontSize: TYPE.md, lineHeight: 22 },
     input: {
         minHeight: 44,
-        paddingHorizontal: 12,
-        borderRadius: 12,
-        borderWidth: StyleSheet.hairlineWidth,
-        fontSize: 16,
+        paddingHorizontal: 14,
+        borderRadius: 13,
+        fontSize: TYPE.second,
     },
-    actions: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
+    actions: { flexDirection: "row", flexWrap: "wrap", gap: 8, marginTop: 2 },
     error: { fontSize: TYPE.caption },
 });

@@ -10,10 +10,11 @@ import {
     type MediaItem,
 } from "@taskflow/session-ui/core";
 import { memo, useMemo, type ReactElement } from "react";
-import { Pressable, StyleSheet, Text, View } from "react-native";
+import { Pressable, StyleSheet, View } from "react-native";
 
 import { sameUserRow, type FeedRow } from "../lib/feed-rows";
 import { useTheme } from "../theme/useTheme";
+import { AppText } from "../ui/AppText";
 import { TYPE } from "../ui/type";
 import { ChatImage } from "./media/ChatImage";
 import { MessageMediaContext } from "./media/MessageMediaContext";
@@ -87,7 +88,7 @@ function UserMessageMedia(props: {
             );
         }
     }
-    return <View style={[styles.collage, { backgroundColor: theme.border }]}>{rows}</View>;
+    return <View style={[styles.collage, { backgroundColor: theme.background }]}>{rows}</View>;
 }
 
 /**
@@ -125,28 +126,23 @@ export const UserTurn = memo(
                     </MessageMediaContext.Provider>
                 ) : null}
                 {hasText ? (
-                    <View
-                        style={[
-                            styles.bubble,
-                            {
-                                backgroundColor: theme.userBubble,
-                                borderColor: theme.userBubbleBorder,
-                            },
-                        ]}>
-                        <Text
+                    <View style={[styles.bubble, { backgroundColor: theme.userBubble }]}>
+                        <AppText
                             selectable
                             style={[styles.text, { color: theme.userBubbleForeground }]}>
                             {row.text}
-                        </Text>
+                        </AppText>
                         {row.truncated ? (
                             <Pressable
                                 accessibilityRole="button"
                                 disabled={loading}
                                 onPress={() => void actions.loadDetail(row.id, "text")}
                                 style={styles.load}>
-                                <Text style={[styles.loadLabel, { color: theme.accent }]}>
+                                <AppText
+                                    weight="semibold"
+                                    style={[styles.loadLabel, { color: theme.accent }]}>
                                     {loading ? "Loading…" : "Load full message"}
-                                </Text>
+                                </AppText>
                             </Pressable>
                         ) : null}
                     </View>
@@ -161,15 +157,14 @@ const styles = StyleSheet.create({
     wrap: { paddingHorizontal: 16, paddingVertical: 6, alignItems: "flex-end", gap: 6 },
     bubble: {
         maxWidth: "85%",
-        borderRadius: 18,
+        borderRadius: 20,
         borderBottomRightRadius: 6,
-        borderWidth: StyleSheet.hairlineWidth,
-        paddingHorizontal: 14,
+        paddingHorizontal: 15,
         paddingVertical: 10,
     },
-    text: { fontSize: TYPE.body, lineHeight: 23 },
+    text: { fontSize: TYPE.second, lineHeight: 22 },
     load: { minHeight: 44, justifyContent: "center" },
-    loadLabel: { fontSize: TYPE.caption, fontWeight: "600" },
+    loadLabel: { fontSize: TYPE.caption },
     collage: { borderRadius: 18, overflow: "hidden", gap: COLLAGE_GAP },
     collageRow: { flexDirection: "row", gap: COLLAGE_GAP },
     collageColumn: { gap: COLLAGE_GAP },

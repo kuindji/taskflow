@@ -7,7 +7,7 @@ import {
     type AttachmentDraft,
     type SdkTransport,
 } from "@taskflow/session-ui/core";
-import { MEDIA_LIMITS } from "@taskflow/shared";
+import { MEDIA_LIMITS, mixColors } from "@taskflow/shared";
 import { launchImageLibraryAsync } from "expo-image-picker";
 import {
     useCallback,
@@ -18,7 +18,7 @@ import {
     useSyncExternalStore,
     type ReactElement,
 } from "react";
-import { Keyboard, Pressable, StyleSheet, Text, TextInput, View } from "react-native";
+import { Keyboard, Pressable, StyleSheet, TextInput, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { useConnection } from "../connection/useConnection";
@@ -33,8 +33,12 @@ import {
 } from "../lib/composer-state";
 import { composerImageDeps } from "../native/composer-image-deps";
 import { localFileHolds } from "../native/local-file-holds-store";
+import { StatusDot } from "../sidebar/StatusDot";
+import { FONT_SANS } from "../theme/ThemeProvider";
 import { useTheme } from "../theme/useTheme";
-import { PaperclipIcon, SlidersIcon } from "../ui/Icons";
+import { AppText } from "../ui/AppText";
+import { PenIcon } from "../ui/PenIcon";
+import { RADIUS } from "../ui/tokens";
 import { TYPE } from "../ui/type";
 import { attachmentDrafts } from "./attachment-drafts-store";
 import { ComposerAttachments } from "./media/ComposerAttachments";
@@ -102,6 +106,7 @@ export function Composer(props: {
             typeof change === "function" ? change(current) : change,
         );
     const [now, setNow] = useState(() => Date.now());
+    const [inputHeight, setInputHeight] = useState(0);
     const attaching = useRef(false);
 
     const turnKey = sessionTurnKey(meta);
@@ -265,162 +270,184 @@ export function Composer(props: {
 
     const stopLabel =
         mode === "interrupt"
-            ? "Interrupt"
-            : mode === "interrupting"
-              ? "Interrupting…"
+            ? "Stop"
+            : mode === "interrupting" || mode === "stopping"
+              ? "Stopping…"
               : mode === "force-stop"
                 ? "Force stop"
-                : mode === "stopping"
-                  ? "Stopping…"
-                  : null;
+                : null;
+    const isStopping = mode === "interrupting" || mode === "stopping";
+    const stopForeground =
+        mode === "force-stop" ? theme.destructiveForeground : theme.warning;
     const currentPermissionLabel = currentPermissionValue
         ? (permissionOptions.find((option) => option.value === currentPermissionValue)?.label ??
           currentPermissionValue)
         : undefined;
     // Plan stops the agent from editing, so it stays visible on the closed button.
     const planActive = currentPermissionValue === "plan";
+    const planPillFill = mixColors(theme.planAccent, theme.planTint, 0.16);
+    const expandedCapsule =
+        drafts.length > 0 ||
+        (draft.length > 0 && (draft.includes("\n") || inputHeight > LINE_HEIGHT + 18));
 
     return (
         <View
             style={[
                 styles.wrap,
                 {
-                    borderTopColor: theme.hairline,
                     backgroundColor: theme.background,
                     paddingBottom: keyboardVisible ? 8 : Math.max(insets.bottom, 8),
                 },
             ]}>
-            <ComposerAttachments
-                drafts={drafts}
-                locked={sending}
-                onRemove={(id) => session?.drafts.remove(id)}
-                onRetry={(id) => session?.drafts.retry(id)}
-            />
+            {turnKey !== null ? (
+                <View style={styles.whisper} accessibilityLiveRegion="polite">
+                    <StatusDot status={isStopping ? "attention" : "working"} size={7} />
+                    <AppText
+                        weight="medium"
+                        style={[styles.whisperText, { color: theme.mutedForeground }]}>
+                        {isStopping ? "Stopping…" : "Working…"}
+                    </AppText>
+                </View>
+            ) : null}
             <View
                 style={[
-                    styles.box,
-                    planActive
-                        ? { backgroundColor: theme.planTint, borderColor: theme.planBorder }
-                        : { backgroundColor: theme.card, borderColor: theme.hairline },
+                    styles.capsule,
+                    {
+                        borderRadius: expandedCapsule ? 22 : RADIUS.pill,
+                        backgroundColor: planActive ? theme.planTint : theme.card,
+                        shadowColor: theme.isLight ? theme.foreground : theme.background,
+                        shadowOpacity: theme.isLight ? 0.08 : 0.28,
+                    },
                 ]}>
-                {hasOptions ? (
-                    <Pressable
-                        accessibilityRole="button"
-                        accessibilityLabel={
-                            currentPermissionLabel
-                                ? `Session options, permissions: ${currentPermissionLabel}`
-                                : "Session options"
-                        }
-                        accessibilityState={{ disabled: closed }}
-                        disabled={closed}
-                        hitSlop={6}
-                        onPress={openOptions}
-                        style={[
-                            styles.options,
-                            planActive && {
-                                backgroundColor: theme.planTint,
-                                borderColor: theme.planBorder,
-                                borderWidth: StyleSheet.hairlineWidth,
-                                borderRadius: 16,
-                                paddingHorizontal: 8,
-                            },
-                            closed && styles.dim,
-                        ]}>
-                        <SlidersIcon
-                            color={planActive ? theme.planAccent : theme.mutedForeground}
-                            fill={planActive ? theme.planTint : theme.card}
+                {drafts.length > 0 ? (
+                    <View style={styles.attachmentsWrap}>
+                        <ComposerAttachments
+                            drafts={drafts}
+                            locked={sending}
+                            onRemove={(id) => session?.drafts.remove(id)}
+                            onRetry={(id) => session?.drafts.retry(id)}
                         />
-                        {planActive && currentPermissionLabel ? (
-                            <Text style={[styles.optionsLabel, { color: theme.planAccent }]}>
-                                {currentPermissionLabel}
-                            </Text>
-                        ) : null}
-                    </Pressable>
+                    </View>
                 ) : null}
-                {attachEnabled ? (
-                    <Pressable
-                        accessibilityRole="button"
-                        accessibilityLabel="Attach photos"
-                        hitSlop={6}
-                        onPress={() => void attach()}
-                        style={styles.attach}>
-                        <PaperclipIcon color={theme.mutedForeground} />
-                    </Pressable>
-                ) : null}
-                <TextInput
-                    accessibilityLabel="Message"
-                    multiline
-                    editable={!closed}
-                    value={draft}
-                    onChangeText={(text) => setDraft(sessionKey, text)}
-                    placeholder={
-                        closed
-                            ? "Session closed"
-                            : turnKey
-                              ? "Queue a message"
-                              : "Message the agent…"
-                    }
-                    placeholderTextColor={theme.mutedForeground}
-                    style={[styles.input, { color: theme.foreground }]}
-                />
-                {stopLabel ? (
-                    <Pressable
-                        accessibilityRole="button"
-                        accessibilityLabel={stopLabel}
-                        disabled={
-                            mode === "interrupting" || mode === "stopping" || !subscriptionCurrent
-                        }
-                        onPress={() => void pressStop()}
-                        style={[
-                            styles.stop,
-                            mode === "force-stop"
-                                ? {
-                                      backgroundColor: theme.destructive,
-                                      borderColor: theme.destructive,
-                                  }
-                                : {
-                                      backgroundColor: theme.warningTint,
-                                      borderColor: theme.warning,
-                                  },
-                            (mode === "interrupting" ||
-                                mode === "stopping" ||
-                                !subscriptionCurrent) &&
-                                styles.dim,
-                        ]}>
-                        <Text
+                <View style={styles.boxRow}>
+                    {hasOptions ? (
+                        <Pressable
+                            accessibilityRole="button"
+                            accessibilityLabel={
+                                currentPermissionLabel
+                                    ? `Session options, permissions: ${currentPermissionLabel}`
+                                    : "Session options"
+                            }
+                            accessibilityState={{ disabled: closed }}
+                            disabled={closed}
+                            hitSlop={6}
+                            onPress={openOptions}
                             style={[
-                                styles.stopLabel,
-                                {
-                                    color:
-                                        mode === "force-stop"
-                                            ? theme.destructiveForeground
-                                            : theme.warning,
+                                styles.options,
+                                planActive && {
+                                    backgroundColor: planPillFill,
+                                    borderRadius: RADIUS.pill,
+                                    paddingHorizontal: 10,
                                 },
+                                closed && styles.dim,
                             ]}>
-                            {stopLabel}
-                        </Text>
+                            <PenIcon
+                                name="settings"
+                                color={planActive ? theme.planAccent : theme.mutedForeground}
+                                size={18}
+                            />
+                            {planActive && currentPermissionLabel ? (
+                                <AppText
+                                    weight="semibold"
+                                    style={[styles.optionsLabel, { color: theme.planAccent }]}>
+                                    {currentPermissionLabel}
+                                </AppText>
+                            ) : null}
+                        </Pressable>
+                    ) : null}
+                    {attachEnabled ? (
+                        <Pressable
+                            accessibilityRole="button"
+                            accessibilityLabel="Attach photos"
+                            hitSlop={6}
+                            onPress={() => void attach()}
+                            style={styles.attach}>
+                            <PenIcon name="photo-add" color={theme.mutedForeground} size={18} />
+                        </Pressable>
+                    ) : null}
+                    <TextInput
+                        accessibilityLabel="Message"
+                        multiline
+                        editable={!closed}
+                        value={draft}
+                        onChangeText={(text) => setDraft(sessionKey, text)}
+                        onContentSizeChange={(event) => {
+                            const next = Math.round(event.nativeEvent.contentSize.height);
+                            if (next !== inputHeight) setInputHeight(next);
+                        }}
+                        placeholder={
+                            closed
+                                ? "Session closed"
+                                : turnKey
+                                  ? "Queue a message"
+                                  : "Message the agent…"
+                        }
+                        placeholderTextColor={theme.mutedForeground}
+                        style={[
+                            styles.input,
+                            { color: theme.foreground, fontFamily: FONT_SANS.regular },
+                        ]}
+                    />
+                    {stopLabel ? (
+                        <Pressable
+                            accessibilityRole="button"
+                            accessibilityLabel={stopLabel}
+                            disabled={isStopping || !subscriptionCurrent}
+                            onPress={() => void pressStop()}
+                            style={[
+                                styles.stop,
+                                {
+                                    backgroundColor:
+                                        mode === "force-stop"
+                                            ? theme.destructive
+                                            : theme.warningTint,
+                                },
+                                (isStopping || !subscriptionCurrent) && styles.dim,
+                            ]}>
+                            <PenIcon name="stop" color={stopForeground} size={13} />
+                            <AppText
+                                weight="semibold"
+                                style={[styles.stopLabel, { color: stopForeground }]}>
+                                {stopLabel}
+                            </AppText>
+                        </Pressable>
+                    ) : null}
+                    <Pressable
+                        accessibilityRole="button"
+                        accessibilityLabel="Send"
+                        accessibilityState={{ disabled: !canSend }}
+                        disabled={!canSend}
+                        onPress={() => void send()}
+                        style={[
+                            styles.send,
+                            { backgroundColor: theme.accent },
+                            !canSend && styles.dim,
+                        ]}>
+                        <PenIcon
+                            name="arrow"
+                            turn="up"
+                            color={theme.accentForeground}
+                            size={17}
+                        />
                     </Pressable>
-                ) : null}
-                <Pressable
-                    accessibilityRole="button"
-                    accessibilityLabel="Send"
-                    accessibilityState={{ disabled: !canSend }}
-                    disabled={!canSend}
-                    onPress={() => void send()}
-                    style={[
-                        styles.send,
-                        { backgroundColor: theme.accent },
-                        !canSend && styles.dim,
-                    ]}>
-                    <Text style={[styles.sendGlyph, { color: theme.accentForeground }]}>↑</Text>
-                </Pressable>
+                </View>
             </View>
             {error ? (
-                <Text
+                <AppText
                     accessibilityRole="alert"
                     style={[styles.error, { color: theme.destructive }]}>
                     {error}
-                </Text>
+                </AppText>
             ) : null}
             {hasOptions ? (
                 <SessionOptionsSheet
@@ -441,44 +468,62 @@ export function Composer(props: {
 }
 
 const styles = StyleSheet.create({
-    wrap: { paddingHorizontal: 12, paddingTop: 8, borderTopWidth: StyleSheet.hairlineWidth },
-    options: {
-        minHeight: 32,
+    wrap: { paddingHorizontal: 12, paddingTop: 6 },
+    whisper: {
         flexDirection: "row",
         alignItems: "center",
-        gap: 4,
-        marginLeft: -6,
-        paddingHorizontal: 4,
+        gap: 6,
+        paddingHorizontal: 10,
+        marginBottom: 6,
     },
-    attach: { minHeight: 32, justifyContent: "center", paddingHorizontal: 4 },
-    optionsLabel: { fontSize: TYPE.caption, fontWeight: "600" },
-    box: {
-        flexDirection: "row",
-        alignItems: "flex-end",
-        gap: 8,
-        paddingLeft: 14,
+    whisperText: { fontSize: TYPE.xs, lineHeight: 16 },
+    capsule: {
+        paddingLeft: 12,
         paddingRight: 6,
         paddingVertical: 6,
-        borderRadius: 22,
-        borderWidth: StyleSheet.hairlineWidth,
+        shadowRadius: 10,
+        shadowOffset: { width: 0, height: 3 },
     },
+    attachmentsWrap: {
+        paddingTop: 2,
+        paddingRight: 6,
+    },
+    boxRow: {
+        flexDirection: "row",
+        alignItems: "flex-end",
+        gap: 6,
+    },
+    options: {
+        minHeight: 36,
+        flexDirection: "row",
+        alignItems: "center",
+        gap: 5,
+        paddingHorizontal: 6,
+    },
+    attach: {
+        minHeight: 36,
+        justifyContent: "center",
+        paddingHorizontal: 5,
+    },
+    optionsLabel: { fontSize: TYPE.caption },
     input: {
         flex: 1,
-        minHeight: 32,
+        minHeight: 36,
         maxHeight: MAX_LINES * LINE_HEIGHT,
-        fontSize: 16,
+        fontSize: TYPE.md,
         lineHeight: LINE_HEIGHT,
-        paddingTop: 5,
-        paddingBottom: 5,
+        paddingTop: 7,
+        paddingBottom: 7,
     },
     stop: {
         minHeight: 36,
-        paddingHorizontal: 14,
-        borderRadius: 18,
-        borderWidth: 1,
-        justifyContent: "center",
+        paddingHorizontal: 12,
+        borderRadius: RADIUS.pill,
+        flexDirection: "row",
+        alignItems: "center",
+        gap: 5,
     },
-    stopLabel: { fontSize: TYPE.caption, fontWeight: "700" },
+    stopLabel: { fontSize: TYPE.caption },
     send: {
         width: 36,
         height: 36,
@@ -486,7 +531,6 @@ const styles = StyleSheet.create({
         alignItems: "center",
         justifyContent: "center",
     },
-    sendGlyph: { fontSize: 20, fontWeight: "700" },
     dim: { opacity: 0.5 },
-    error: { fontSize: TYPE.caption, paddingTop: 6, paddingHorizontal: 6 },
+    error: { fontSize: TYPE.caption, paddingTop: 6, paddingHorizontal: 8 },
 });

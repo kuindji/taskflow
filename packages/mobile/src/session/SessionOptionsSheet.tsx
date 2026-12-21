@@ -6,11 +6,16 @@ import {
 } from "@taskflow/session-ui/core";
 import type { SdkSessionConfig, SdkSessionSetConfigPayload } from "@taskflow/shared";
 import type { ReactElement } from "react";
-import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { Modal, Pressable, ScrollView, StyleSheet, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { useTheme } from "../theme/useTheme";
-import { TextButton } from "../ui/Button";
+import { AppText } from "../ui/AppText";
+import { Button } from "../ui/Button";
+import { ListSection } from "../ui/ListSection";
+import { PenIcon } from "../ui/PenIcon";
+import { SheetHeader } from "../ui/SheetChrome";
+import { RADIUS, SPACING } from "../ui/tokens";
 import { TYPE } from "../ui/type";
 
 export type MobileConfigPatch = Omit<SdkSessionSetConfigPayload, "sessionId">;
@@ -72,20 +77,21 @@ export function SessionOptionsSheet(props: SessionOptionsSheetProps): ReactEleme
                     style={[
                         styles.sheet,
                         {
-                            backgroundColor: theme.card,
-                            borderColor: theme.hairline,
+                            backgroundColor: theme.background,
                             paddingBottom: Math.max(insets.bottom, 12) + 8,
                         },
                     ]}>
-                    <View style={[styles.head, { borderBottomColor: theme.hairline }]}>
-                        <View style={styles.headSide} />
-                        <Text style={[styles.headTitle, { color: theme.cardForeground }]}>
-                            Session options
-                        </Text>
-                        <View style={[styles.headSide, styles.headRight]}>
-                            <TextButton label="Done" onPress={onClose} />
-                        </View>
-                    </View>
+                    <SheetHeader
+                        title="Session options"
+                        right={
+                            <Button
+                                size="sm"
+                                variant="subtle"
+                                label="Done"
+                                onPress={onClose}
+                            />
+                        }
+                    />
 
                     <ScrollView
                         style={styles.scroll}
@@ -94,112 +100,113 @@ export function SessionOptionsSheet(props: SessionOptionsSheetProps): ReactEleme
                         {showModelSection ? (
                             <View style={styles.section}>
                                 <View style={styles.sectionHead}>
-                                    <Text
+                                    <AppText
+                                        weight="semibold"
                                         style={[
                                             styles.sectionTitle,
                                             { color: theme.mutedForeground },
                                         ]}>
-                                        MODEL
-                                    </Text>
+                                        Model
+                                    </AppText>
                                     {modelsLoading ? (
-                                        <Text
+                                        <AppText
                                             style={[
                                                 styles.sectionMeta,
                                                 { color: theme.mutedForeground },
                                             ]}>
                                             Loading…
-                                        </Text>
+                                        </AppText>
                                     ) : modelsError ? (
                                         <Pressable
                                             accessibilityRole="button"
                                             accessibilityLabel="Retry loading models"
                                             hitSlop={8}
                                             onPress={onRetryModels}>
-                                            <Text
+                                            <AppText
+                                                weight="semibold"
                                                 style={[
                                                     styles.sectionRetry,
-                                                    { color: theme.chatAccent },
+                                                    { color: theme.accent },
                                                 ]}>
                                                 Retry
-                                            </Text>
+                                            </AppText>
                                         </Pressable>
                                     ) : null}
                                 </View>
                                 {modelOptions.length > 0 ? (
                                     <View
                                         accessibilityRole="radiogroup"
-                                        accessibilityLabel="Model"
-                                        style={[
-                                            styles.modelList,
-                                            {
-                                                backgroundColor: theme.background,
-                                                borderColor: theme.hairline,
-                                            },
-                                        ]}>
-                                        {modelOptions.map((opt, index) => {
-                                            const active = config?.model === opt.value;
-                                            return (
-                                                <Pressable
-                                                    key={opt.value}
-                                                    accessibilityRole="radio"
-                                                    accessibilityState={{
-                                                        checked: active,
-                                                        disabled,
-                                                    }}
-                                                    disabled={disabled}
-                                                    onPress={() =>
-                                                        onSetConfig({ model: opt.value })
-                                                    }
-                                                    style={[
-                                                        styles.modelRow,
-                                                        index > 0 && {
-                                                            borderTopWidth:
-                                                                StyleSheet.hairlineWidth,
-                                                            borderTopColor: theme.hairline,
-                                                        },
-                                                        active && {
-                                                            backgroundColor: theme.selected,
-                                                        },
-                                                        disabled && styles.dim,
-                                                    ]}>
-                                                    <Text
-                                                        numberOfLines={1}
+                                        accessibilityLabel="Model">
+                                        <ListSection>
+                                            {modelOptions.map((opt) => {
+                                                const active = config?.model === opt.value;
+                                                return (
+                                                    <Pressable
+                                                        key={opt.value}
+                                                        accessibilityRole="radio"
+                                                        accessibilityState={{
+                                                            checked: active,
+                                                            disabled,
+                                                        }}
+                                                        disabled={disabled}
+                                                        onPress={() =>
+                                                            onSetConfig({ model: opt.value })
+                                                        }
                                                         style={[
-                                                            styles.modelLabel,
-                                                            { color: theme.foreground },
-                                                            active && styles.activeText,
+                                                            styles.modelRow,
+                                                            active && {
+                                                                backgroundColor: theme.selected,
+                                                            },
+                                                            disabled && styles.dim,
                                                         ]}>
-                                                        {opt.label}
-                                                    </Text>
-                                                    {active ? (
-                                                        <Text
+                                                        <AppText
+                                                            weight={
+                                                                active ? "semibold" : "regular"
+                                                            }
+                                                            numberOfLines={1}
                                                             style={[
-                                                                styles.check,
-                                                                { color: theme.chatAccent },
+                                                                styles.modelLabel,
+                                                                {
+                                                                    color: active
+                                                                        ? theme.selectedForeground
+                                                                        : theme.cardForeground,
+                                                                },
                                                             ]}>
-                                                            ✓
-                                                        </Text>
-                                                    ) : null}
-                                                </Pressable>
-                                            );
-                                        })}
+                                                            {opt.label}
+                                                        </AppText>
+                                                        {active ? (
+                                                            <PenIcon
+                                                                name="check"
+                                                                color={theme.accent}
+                                                                size={15}
+                                                            />
+                                                        ) : null}
+                                                    </Pressable>
+                                                );
+                                            })}
+                                        </ListSection>
                                     </View>
                                 ) : (
-                                    <Text style={[styles.hint, { color: theme.mutedForeground }]}>
+                                    <AppText
+                                        style={[styles.hint, { color: theme.mutedForeground }]}>
                                         {modelsLoading
                                             ? "Loading models…"
                                             : "Couldn't load models."}
-                                    </Text>
+                                    </AppText>
                                 )}
                             </View>
                         ) : null}
 
                         {effortOptions.length > 0 ? (
                             <View style={styles.section}>
-                                <Text
-                                    style={[styles.sectionTitle, { color: theme.mutedForeground }]}>
-                                    EFFORT
-                                </Text>
+                                <AppText
+                                    weight="semibold"
+                                    style={[
+                                        styles.sectionTitle,
+                                        { color: theme.mutedForeground },
+                                    ]}>
+                                    Effort
+                                </AppText>
                                 <View
                                     accessibilityRole="radiogroup"
                                     accessibilityLabel="Effort"
@@ -218,29 +225,25 @@ export function SessionOptionsSheet(props: SessionOptionsSheetProps): ReactEleme
                                                 onPress={() => onSetConfig({ effort: opt.value })}
                                                 style={[
                                                     styles.chip,
-                                                    active
-                                                        ? {
-                                                              backgroundColor: theme.selected,
-                                                              borderColor: theme.accent,
-                                                          }
-                                                        : {
-                                                              backgroundColor: theme.background,
-                                                              borderColor: theme.hairline,
-                                                          },
+                                                    {
+                                                        backgroundColor: active
+                                                            ? theme.accent
+                                                            : theme.secondary,
+                                                    },
                                                     disabled && styles.dim,
                                                 ]}>
-                                                <Text
+                                                <AppText
+                                                    weight={active ? "semibold" : "medium"}
                                                     style={[
                                                         styles.chipText,
                                                         {
                                                             color: active
-                                                                ? theme.foreground
-                                                                : theme.mutedForeground,
+                                                                ? theme.accentForeground
+                                                                : theme.secondaryForeground,
                                                         },
-                                                        active && styles.activeText,
                                                     ]}>
                                                     {opt.label}
-                                                </Text>
+                                                </AppText>
                                             </Pressable>
                                         );
                                     })}
@@ -250,10 +253,14 @@ export function SessionOptionsSheet(props: SessionOptionsSheetProps): ReactEleme
 
                         {permissionOptions.length > 0 ? (
                             <View style={styles.section}>
-                                <Text
-                                    style={[styles.sectionTitle, { color: theme.mutedForeground }]}>
-                                    PERMISSIONS
-                                </Text>
+                                <AppText
+                                    weight="semibold"
+                                    style={[
+                                        styles.sectionTitle,
+                                        { color: theme.mutedForeground },
+                                    ]}>
+                                    Permissions
+                                </AppText>
                                 <View
                                     accessibilityRole="radiogroup"
                                     accessibilityLabel="Permissions"
@@ -261,6 +268,16 @@ export function SessionOptionsSheet(props: SessionOptionsSheetProps): ReactEleme
                                     {permissionOptions.map((opt) => {
                                         const active = currentPermissionValue === opt.value;
                                         const isPlan = opt.value === "plan";
+                                        const bg = active
+                                            ? isPlan
+                                                ? theme.planTint
+                                                : theme.accent
+                                            : theme.secondary;
+                                        const fg = active
+                                            ? isPlan
+                                                ? theme.planAccent
+                                                : theme.accentForeground
+                                            : theme.secondaryForeground;
                                         return (
                                             <Pressable
                                                 key={opt.value}
@@ -280,36 +297,14 @@ export function SessionOptionsSheet(props: SessionOptionsSheetProps): ReactEleme
                                                 }
                                                 style={[
                                                     styles.chip,
-                                                    active
-                                                        ? isPlan
-                                                            ? {
-                                                                  backgroundColor: theme.planTint,
-                                                                  borderColor: theme.planBorder,
-                                                              }
-                                                            : {
-                                                                  backgroundColor: theme.selected,
-                                                                  borderColor: theme.accent,
-                                                              }
-                                                        : {
-                                                              backgroundColor: theme.background,
-                                                              borderColor: theme.hairline,
-                                                          },
+                                                    { backgroundColor: bg },
                                                     disabled && styles.dim,
                                                 ]}>
-                                                <Text
-                                                    style={[
-                                                        styles.chipText,
-                                                        {
-                                                            color: active
-                                                                ? isPlan
-                                                                    ? theme.planAccent
-                                                                    : theme.foreground
-                                                                : theme.mutedForeground,
-                                                        },
-                                                        active && styles.activeText,
-                                                    ]}>
+                                                <AppText
+                                                    weight={active ? "semibold" : "medium"}
+                                                    style={[styles.chipText, { color: fg }]}>
                                                     {opt.label}
-                                                </Text>
+                                                </AppText>
                                             </Pressable>
                                         );
                                     })}
@@ -318,11 +313,21 @@ export function SessionOptionsSheet(props: SessionOptionsSheetProps): ReactEleme
                         ) : null}
 
                         {error ? (
-                            <Text
+                            <View
                                 accessibilityRole="alert"
-                                style={[styles.error, { color: theme.destructive }]}>
-                                {error}
-                            </Text>
+                                style={[
+                                    styles.errorCard,
+                                    { backgroundColor: theme.destructiveTint },
+                                ]}>
+                                <PenIcon name="warning" color={theme.ansiRed} size={15} />
+                                <AppText
+                                    style={[
+                                        styles.error,
+                                        { color: theme.destructiveTintForeground },
+                                    ]}>
+                                    {error}
+                                </AppText>
+                            </View>
                         ) : null}
                     </ScrollView>
                 </View>
@@ -336,64 +341,52 @@ const styles = StyleSheet.create({
     backdrop: { ...StyleSheet.absoluteFill, backgroundColor: "rgba(0, 0, 0, 0.35)" },
     sheet: {
         maxHeight: "78%",
-        borderTopLeftRadius: 18,
-        borderTopRightRadius: 18,
-        borderTopWidth: StyleSheet.hairlineWidth,
+        borderTopLeftRadius: RADIUS.lg,
+        borderTopRightRadius: RADIUS.lg,
         overflow: "hidden",
     },
-    head: {
-        flexDirection: "row",
-        alignItems: "center",
-        paddingHorizontal: 16,
-        minHeight: 48,
-        borderBottomWidth: StyleSheet.hairlineWidth,
-    },
-    headSide: { width: 64 },
-    headRight: { alignItems: "flex-end" },
-    headTitle: { flex: 1, textAlign: "center", fontSize: TYPE.body, fontWeight: "600" },
     scroll: { flexGrow: 0 },
-    body: { padding: 16, gap: 18 },
+    body: { paddingHorizontal: SPACING.md, paddingTop: SPACING.sm, paddingBottom: 16, gap: 18 },
     section: { gap: 8 },
     sectionHead: {
         flexDirection: "row",
         alignItems: "center",
         justifyContent: "space-between",
+        paddingHorizontal: 2,
     },
     sectionTitle: {
-        fontSize: 11,
-        fontWeight: "600",
-        letterSpacing: 0.6,
+        fontSize: TYPE.caption,
+        paddingHorizontal: 2,
     },
     sectionMeta: { fontSize: TYPE.caption },
-    sectionRetry: { fontSize: TYPE.caption, fontWeight: "600" },
-    modelList: {
-        borderRadius: 12,
-        borderWidth: StyleSheet.hairlineWidth,
-        overflow: "hidden",
-    },
+    sectionRetry: { fontSize: TYPE.caption },
     modelRow: {
-        minHeight: 42,
-        paddingHorizontal: 14,
-        paddingVertical: 10,
+        minHeight: 46,
+        paddingHorizontal: 16,
+        paddingVertical: 11,
         flexDirection: "row",
         alignItems: "center",
         justifyContent: "space-between",
         gap: 10,
     },
     modelLabel: { flex: 1, fontSize: TYPE.second },
-    check: { fontSize: TYPE.second, fontWeight: "700" },
     chips: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
     chip: {
-        minHeight: 36,
-        paddingHorizontal: 12,
-        paddingVertical: 7,
-        borderRadius: 10,
-        borderWidth: 1,
+        minHeight: 38,
+        paddingHorizontal: 16,
+        paddingVertical: 8,
+        borderRadius: RADIUS.pill,
         justifyContent: "center",
     },
-    chipText: { fontSize: TYPE.caption, fontWeight: "500" },
-    activeText: { fontWeight: "600" },
-    hint: { fontSize: TYPE.caption },
-    error: { fontSize: TYPE.caption },
+    chipText: { fontSize: TYPE.caption },
+    hint: { fontSize: TYPE.caption, paddingHorizontal: 2 },
+    errorCard: {
+        flexDirection: "row",
+        alignItems: "center",
+        gap: 10,
+        padding: 14,
+        borderRadius: RADIUS.md,
+    },
+    error: { flex: 1, fontSize: TYPE.caption, lineHeight: 18 },
     dim: { opacity: 0.5 },
 });

@@ -1,10 +1,10 @@
 import { mixColors, type SdkToolCallItem } from "@taskflow/shared";
 import { messageMediaItems, useSdkSessionStore, viewedImageItem } from "@taskflow/session-ui/core";
 import { memo, useMemo, type ReactElement } from "react";
-import { StyleSheet, Text, View } from "react-native";
+import { StyleSheet, View } from "react-native";
 
-import { FONT_CODE } from "../theme/ThemeProvider";
 import { useTheme } from "../theme/useTheme";
+import { AppText } from "../ui/AppText";
 import { TYPE } from "../ui/type";
 import { CommandOutput } from "./CommandOutput";
 import { ChatImage } from "./media/ChatImage";
@@ -76,13 +76,17 @@ export const WorkItemRow = memo(function WorkItemRow(props: {
     const line = (kind: string, text: string, accent: string, suffix?: string) => (
         <View style={styles.line}>
             <View style={[styles.badge, { backgroundColor: mixColors(accent, theme.card, 0.14) }]}>
-                <Text style={[styles.kind, { color: accent }]}>{kind}</Text>
+                <AppText mono weight="semibold" style={[styles.kind, { color: accent }]}>
+                    {kind}
+                </AppText>
             </View>
-            <Text selectable style={[styles.code, { color: theme.cardForeground }]}>
+            <AppText mono selectable style={[styles.code, { color: theme.cardForeground }]}>
                 {text}
-            </Text>
+            </AppText>
             {suffix ? (
-                <Text style={[styles.suffix, { color: theme.mutedForeground }]}>{suffix}</Text>
+                <AppText style={[styles.suffix, { color: theme.mutedForeground }]}>
+                    {suffix}
+                </AppText>
             ) : null}
         </View>
     );
@@ -173,8 +177,8 @@ const styles = StyleSheet.create({
         borderRadius: 6,
         alignItems: "center",
     },
-    kind: { fontFamily: FONT_CODE, fontSize: 11, fontWeight: "600" },
-    code: { flex: 1, minWidth: 0, fontFamily: FONT_CODE, fontSize: 12.5 },
+    kind: { fontSize: 11 },
+    code: { flex: 1, minWidth: 0, fontSize: 12.5 },
     suffix: { fontSize: TYPE.caption },
     media: { paddingLeft: 56, paddingBottom: 6 },
     thumbnails: { flexDirection: "row", flexWrap: "wrap", gap: 6 },

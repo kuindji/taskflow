@@ -12,7 +12,6 @@ import {
     ActivityIndicator,
     Pressable,
     StyleSheet,
-    Text,
     useWindowDimensions,
     View,
 } from "react-native";
@@ -20,7 +19,11 @@ import {
 import { buildFeedRows, rowIndexForRequest, type FeedRow } from "../lib/feed-rows";
 import { requestToFocus } from "../lib/session-nav";
 import { useTheme } from "../theme/useTheme";
+import { AppText } from "../ui/AppText";
 import { TextButton } from "../ui/Button";
+import { BOTTOM_SKIRT_HEIGHT } from "../ui/Chrome";
+import { GlassSurface } from "../ui/GlassSurface";
+import { RADIUS } from "../ui/tokens";
 import { TYPE } from "../ui/type";
 import { ApprovalCard } from "./ApprovalCard";
 import { AssistantText } from "./AssistantText";
@@ -55,9 +58,9 @@ function renderRow(
             return (
                 <View style={styles.working} accessibilityRole="progressbar">
                     <ActivityIndicator size="small" color={theme.accent} />
-                    <Text style={[styles.workingText, { color: theme.mutedForeground }]}>
+                    <AppText style={[styles.workingText, { color: theme.mutedForeground }]}>
                         Working…
-                    </Text>
+                    </AppText>
                 </View>
             );
         case "tool-images":
@@ -73,9 +76,9 @@ function renderRow(
         case "error":
             return (
                 <View style={[styles.error, { backgroundColor: theme.destructiveTint }]}>
-                    <Text style={[styles.errorText, { color: theme.foreground }]}>
+                    <AppText style={[styles.errorText, { color: theme.destructiveTintForeground }]}>
                         {row.message}
-                    </Text>
+                    </AppText>
                 </View>
             );
     }
@@ -232,9 +235,9 @@ export function ChatFeed(props: {
                         <ActivityIndicator style={styles.loading} color={theme.mutedForeground} />
                     ) : historyFailed && state?.hasMoreHistory ? (
                         <View style={styles.historyFailed}>
-                            <Text style={[styles.errorText, { color: theme.mutedForeground }]}>
+                            <AppText style={[styles.errorText, { color: theme.mutedForeground }]}>
                                 Couldn't load older messages.
-                            </Text>
+                            </AppText>
                             <TextButton label="Try again" onPress={loadOlder} />
                         </View>
                     ) : null
@@ -246,17 +249,23 @@ export function ChatFeed(props: {
                 scrollIndicatorInsets={topInset > 0 ? { top: topInset } : undefined}
             />
             {atEnd ? null : (
-                <Pressable
-                    accessibilityRole="button"
-                    onPress={jumpToLatest}
-                    style={[
-                        styles.jump,
-                        { backgroundColor: theme.secondary, borderColor: theme.hairline },
-                    ]}>
-                    <Text style={[styles.jumpLabel, { color: theme.secondaryForeground }]}>
-                        Jump to latest
-                    </Text>
-                </Pressable>
+                <View pointerEvents="box-none" style={styles.jumpWrap}>
+                    <GlassSurface style={styles.jumpGlass}>
+                        <Pressable
+                            accessibilityRole="button"
+                            onPress={jumpToLatest}
+                            style={({ pressed }) => [styles.jump, pressed && styles.jumpPressed]}>
+                            <AppText
+                                weight="semibold"
+                                style={[
+                                    styles.jumpLabel,
+                                    { color: theme.glassFallbackForeground },
+                                ]}>
+                                Jump to latest
+                            </AppText>
+                        </Pressable>
+                    </GlassSurface>
+                </View>
             )}
         </View>
     );
@@ -264,11 +273,11 @@ export function ChatFeed(props: {
 
 const styles = StyleSheet.create({
     fill: { flex: 1 },
-    content: { paddingVertical: 8 },
+    content: { paddingTop: 8, paddingBottom: BOTTOM_SKIRT_HEIGHT + 12 },
     loading: { padding: 12 },
     historyFailed: { alignItems: "center", padding: 12, gap: 4 },
-    error: { marginHorizontal: 16, marginVertical: 6, padding: 12, borderRadius: 12 },
-    errorText: { fontSize: TYPE.second },
+    error: { marginHorizontal: 16, marginVertical: 6, padding: 14, borderRadius: RADIUS.md },
+    errorText: { fontSize: TYPE.second, lineHeight: 21 },
     working: {
         flexDirection: "row",
         alignItems: "center",
@@ -277,15 +286,25 @@ const styles = StyleSheet.create({
         marginVertical: 8,
     },
     workingText: { fontSize: TYPE.caption },
-    jump: {
+    jumpWrap: {
         position: "absolute",
-        alignSelf: "center",
-        bottom: 12,
+        left: 0,
+        right: 0,
+        bottom: BOTTOM_SKIRT_HEIGHT + 10,
+        alignItems: "center",
+    },
+    jumpGlass: {
+        borderRadius: RADIUS.pill,
+    },
+    jump: {
         minHeight: 36,
         paddingHorizontal: 16,
-        borderRadius: 18,
-        borderWidth: StyleSheet.hairlineWidth,
+        borderRadius: RADIUS.pill,
         justifyContent: "center",
+        alignItems: "center",
     },
-    jumpLabel: { fontSize: TYPE.caption, fontWeight: "600" },
+    jumpPressed: {
+        opacity: 0.65,
+    },
+    jumpLabel: { fontSize: TYPE.caption },
 });

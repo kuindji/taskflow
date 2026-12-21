@@ -3,13 +3,21 @@ import {
     showsFreeText,
     type QuestionDraft,
 } from "@taskflow/session-ui/core";
-import type { SdkPendingUserInputRequest, SdkUserInputQuestion } from "@taskflow/shared";
+import {
+    mixColors,
+    type SdkPendingUserInputRequest,
+    type SdkUserInputQuestion,
+} from "@taskflow/shared";
 import { memo, useRef, useState, type ReactElement } from "react";
-import { Pressable, StyleSheet, Text, TextInput, View } from "react-native";
+import { Pressable, StyleSheet, TextInput, View } from "react-native";
 
 import { isActionable } from "../lib/request-submit";
+import { FONT_SANS } from "../theme/ThemeProvider";
 import { useTheme } from "../theme/useTheme";
+import { AppText } from "../ui/AppText";
 import { Button } from "../ui/Button";
+import { PenIcon } from "../ui/PenIcon";
+import { RADIUS } from "../ui/tokens";
 import { TYPE } from "../ui/type";
 import { useRequestSubmit, useSessionActions } from "./SessionContexts";
 import { sessionUi, useSessionUi } from "./session-ui-store";
@@ -17,7 +25,7 @@ import { sessionUi, useSessionUi } from "./session-ui-store";
 const EMPTY_DRAFT: QuestionDraft = { selected: [], freeText: "" };
 const NO_DRAFTS: Record<string, QuestionDraft> = {};
 
-/** A question from the agent: option rows (check marks for multi-select) and a free-text field. */
+/** A question from the agent: borderless option rows (Pen check for multi-select) and free-text field. */
 export const QuestionCard = memo(function QuestionCard(props: {
     request: SdkPendingUserInputRequest;
 }): ReactElement {
@@ -38,6 +46,11 @@ export const QuestionCard = memo(function QuestionCard(props: {
     const actionable = !actions.readOnly && isActionable(submit, request.requestId, pending);
     const submitting = submit.submitting.includes(request.requestId);
     const error = submit.errors[request.requestId];
+
+    const unselectedFill = mixColors(theme.background, theme.questionTint, 0.55);
+    const selectedFill = mixColors(theme.questionAccent, theme.background, 0.18);
+    const inputFill = mixColors(theme.background, theme.questionTint, 0.68);
+    const indicatorUnselected = mixColors(theme.mutedForeground, theme.questionTint, 0.22);
 
     const toggle = (question: SdkUserInputQuestion, value: string) => {
         setMissingId(null);
@@ -86,19 +99,17 @@ export const QuestionCard = memo(function QuestionCard(props: {
     return (
         <View
             accessibilityLabel="Agent input request"
-            style={[
-                styles.card,
-                {
-                    backgroundColor: theme.questionTint,
-                    borderColor: theme.questionBorder,
-                    borderLeftColor: theme.questionAccent,
-                },
-            ]}>
-            <Text style={[styles.kicker, { color: theme.questionAccent }]}>
-                {request.questions.length > 1
-                    ? `has ${request.questions.length} questions`
-                    : "has a question"}
-            </Text>
+            style={[styles.card, { backgroundColor: theme.questionTint }]}>
+            <View style={styles.kickerRow}>
+                <PenIcon name="help" color={theme.questionAccent} size={14} />
+                <AppText
+                    weight="semibold"
+                    style={[styles.kicker, { color: theme.questionAccent }]}>
+                    {request.questions.length > 1
+                        ? `Has ${request.questions.length} questions`
+                        : "Has a question"}
+                </AppText>
+            </View>
             {request.questions.map((question) => {
                 const draft = drafts[question.id] ?? EMPTY_DRAFT;
                 const options = question.options ?? [];
@@ -111,14 +122,18 @@ export const QuestionCard = memo(function QuestionCard(props: {
                         }}
                         style={styles.question}>
                         {question.header ? (
-                            <Text style={[styles.header, { color: theme.mutedForeground }]}>
+                            <AppText
+                                weight="semibold"
+                                style={[styles.header, { color: theme.mutedForeground }]}>
                                 {question.header}
-                            </Text>
+                            </AppText>
                         ) : null}
-                        <Text style={[styles.text, { color: theme.foreground }]}>
+                        <AppText
+                            weight="medium"
+                            style={[styles.text, { color: theme.foreground }]}>
                             {question.question}
                             {question.required === false ? " (optional)" : ""}
-                        </Text>
+                        </AppText>
                         {options.map((option) => {
                             const value = option.value ?? option.label;
                             const selected = draft.selected.includes(value);
@@ -135,34 +150,67 @@ export const QuestionCard = memo(function QuestionCard(props: {
                                     style={[
                                         styles.option,
                                         {
-                                            borderColor: selected
-                                                ? theme.questionAccent
-                                                : theme.hairline,
                                             backgroundColor: selected
-                                                ? theme.questionTint
-                                                : theme.background,
+                                                ? selectedFill
+                                                : unselectedFill,
                                         },
                                     ]}>
-                                    <Text style={[styles.mark, { color: theme.questionAccent }]}>
-                                        {selected ? (question.multiSelect ? "✓" : "●") : "○"}
-                                    </Text>
+                                    {question.multiSelect ? (
+                                        <View
+                                            style={[
+                                                styles.checkbox,
+                                                {
+                                                    backgroundColor: selected
+                                                        ? theme.questionAccent
+                                                        : indicatorUnselected,
+                                                },
+                                            ]}>
+                                            {selected ? (
+                                                <PenIcon
+                                                    name="check"
+                                                    color={theme.background}
+                                                    size={12}
+                                                />
+                                            ) : null}
+                                        </View>
+                                    ) : (
+                                        <View
+                                            style={[
+                                                styles.radio,
+                                                {
+                                                    backgroundColor: selected
+                                                        ? theme.questionAccent
+                                                        : indicatorUnselected,
+                                                },
+                                            ]}>
+                                            {selected ? (
+                                                <View
+                                                    style={[
+                                                        styles.radioInner,
+                                                        { backgroundColor: theme.background },
+                                                    ]}
+                                                />
+                                            ) : null}
+                                        </View>
+                                    )}
                                     <View style={styles.optionText}>
-                                        <Text
+                                        <AppText
+                                            weight={selected ? "semibold" : "regular"}
                                             style={[
                                                 styles.optionLabel,
                                                 { color: theme.foreground },
                                             ]}>
                                             {option.label}
-                                        </Text>
+                                        </AppText>
                                         {option.description &&
                                         option.description !== option.label ? (
-                                            <Text
+                                            <AppText
                                                 style={[
                                                     styles.optionDescription,
                                                     { color: theme.mutedForeground },
                                                 ]}>
                                                 {option.description}
-                                            </Text>
+                                            </AppText>
                                         ) : null}
                                     </View>
                                 </Pressable>
@@ -190,32 +238,36 @@ export const QuestionCard = memo(function QuestionCard(props: {
                                     styles.input,
                                     {
                                         color: theme.foreground,
-                                        backgroundColor: theme.background,
-                                        borderColor: missing ? theme.destructive : theme.hairline,
+                                        backgroundColor: missing
+                                            ? theme.destructiveTint
+                                            : inputFill,
+                                        fontFamily: FONT_SANS.regular,
                                     },
                                 ]}
                             />
                         ) : null}
                         {missing ? (
-                            <Text style={[styles.error, { color: theme.destructive }]}>
+                            <AppText style={[styles.error, { color: theme.destructive }]}>
                                 Answer this question to continue.
-                            </Text>
+                            </AppText>
                         ) : null}
                     </View>
                 );
             })}
             <Button
+                size="sm"
                 label={submitting ? "Submitting…" : "Submit"}
                 variant="primary"
                 disabled={!actionable}
                 onPress={submitAnswers}
+                style={styles.submitButton}
             />
             {error ? (
-                <Text
+                <AppText
                     accessibilityRole="alert"
                     style={[styles.error, { color: theme.destructive }]}>
                     {error}
-                </Text>
+                </AppText>
             ) : null}
         </View>
     );
@@ -225,35 +277,54 @@ const styles = StyleSheet.create({
     card: {
         marginHorizontal: 16,
         marginVertical: 6,
-        padding: 14,
-        borderRadius: 16,
-        borderWidth: 1,
-        borderLeftWidth: 3,
-        gap: 10,
+        padding: 16,
+        borderRadius: RADIUS.md,
+        gap: 12,
     },
-    kicker: { fontSize: TYPE.caption, fontWeight: "700" },
+    kickerRow: { flexDirection: "row", alignItems: "center", gap: 6 },
+    kicker: { fontSize: 12.5, lineHeight: 16 },
     question: { gap: 8 },
-    header: { fontSize: TYPE.caption, fontWeight: "600", textTransform: "uppercase" },
-    text: { fontSize: TYPE.body, fontWeight: "500" },
+    header: { fontSize: TYPE.xs, textTransform: "uppercase", letterSpacing: 0.4 },
+    text: { fontSize: TYPE.md, lineHeight: 22 },
     option: {
         flexDirection: "row",
         alignItems: "flex-start",
         gap: 12,
         minHeight: 44,
-        padding: 10,
-        borderRadius: 12,
-        borderWidth: 1,
+        paddingHorizontal: 12,
+        paddingVertical: 11,
+        borderRadius: 13,
     },
-    mark: { fontSize: TYPE.body, width: 20, textAlign: "center" },
+    checkbox: {
+        width: 20,
+        height: 20,
+        borderRadius: 6,
+        marginTop: 1,
+        alignItems: "center",
+        justifyContent: "center",
+    },
+    radio: {
+        width: 20,
+        height: 20,
+        borderRadius: 10,
+        marginTop: 1,
+        alignItems: "center",
+        justifyContent: "center",
+    },
+    radioInner: {
+        width: 8,
+        height: 8,
+        borderRadius: 4,
+    },
     optionText: { flex: 1, minWidth: 0 },
-    optionLabel: { fontSize: TYPE.second },
-    optionDescription: { fontSize: TYPE.caption, marginTop: 2 },
+    optionLabel: { fontSize: TYPE.second, lineHeight: 21 },
+    optionDescription: { fontSize: TYPE.caption, lineHeight: 18, marginTop: 2 },
     input: {
         minHeight: 44,
-        paddingHorizontal: 12,
-        borderRadius: 12,
-        borderWidth: 1,
-        fontSize: 16,
+        paddingHorizontal: 14,
+        borderRadius: 13,
+        fontSize: TYPE.second,
     },
+    submitButton: { alignSelf: "flex-start", marginTop: 2 },
     error: { fontSize: TYPE.caption },
 });
