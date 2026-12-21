@@ -16,6 +16,7 @@ import {
     useRef,
     useState,
     useSyncExternalStore,
+    type ComponentRef,
     type ReactElement,
 } from "react";
 import { Keyboard, Pressable, StyleSheet, TextInput, View } from "react-native";
@@ -80,11 +81,18 @@ export function Composer(props: {
     const meta = useSdkSessionStore((s) => s.sessions[sessionKey]?.snapshotMeta);
     const [optionsOpen, setOptionsOpen] = useState(false);
     const [optionsError, setOptionsError] = useState<string | null>(null);
+    const [inputHeight, setInputHeight] = useState(0);
+    const [inputReset, setInputReset] = useState<{ nonce: number; autoFocus: boolean }>({
+        nonce: 0,
+        autoFocus: false,
+    });
     const [prevSessionKey, setPrevSessionKey] = useState(sessionKey);
     if (prevSessionKey !== sessionKey) {
         setPrevSessionKey(sessionKey);
         setOptionsOpen(false);
         setOptionsError(null);
+        setInputHeight(0);
+        setInputReset((prev) => (prev.autoFocus ? { ...prev, autoFocus: false } : prev));
     }
     // The interrupt names no turn, so the stop control waits until the subscription has caught up:
     // a remount while the desktop moved on could otherwise stop a newer turn than the one shown.
@@ -106,8 +114,14 @@ export function Composer(props: {
             typeof change === "function" ? change(current) : change,
         );
     const [now, setNow] = useState(() => Date.now());
-    const [inputHeight, setInputHeight] = useState(0);
+    const inputRef = useRef<ComponentRef<typeof TextInput> | null>(null);
+    const inputNonceRef = useRef(0);
+    const activeSessionKeyRef = useRef(sessionKey);
     const attaching = useRef(false);
+
+    useEffect(() => {
+        activeSessionKeyRef.current = sessionKey;
+    }, [sessionKey]);
 
     const turnKey = sessionTurnKey(meta);
     const mode = composerMode(turnKey, stop, now);
@@ -178,18 +192,34 @@ export function Composer(props: {
         // Live, not the render's value: two presses from one render must not both send.
         if (!canSend || sessionUi.isSending(sessionKey)) return;
         const store = useSdkSessionStore.getState();
+        const liveText = store.draftsBySession[sessionKey] ?? "";
         const revision = store.draftRevisionsBySession[sessionKey] ?? 0;
         sessionUi.setSending(sessionKey, true);
         setError(null);
         try {
             await sendComposer({
-                text: draft,
+                text: liveText,
                 readyIds: () => (session ? session.drafts.readyIds() : []),
                 submit: (ids) => (session ? session.drafts.submit(ids) : () => {}),
                 sendPrompt: (text, ids) => store.sendPrompt(transport, sessionId, text, ids),
                 onSent: (ids) => {
-                    useSdkSessionStore.getState().clearDraftIfRevision(sessionKey, revision);
+                    const currentStore = useSdkSessionStore.getState();
+                    const shouldClear =
+                        (currentStore.draftRevisionsBySession[sessionKey] ?? 0) === revision;
+                    currentStore.clearDraftIfRevision(sessionKey, revision);
                     session?.drafts.clear(ids);
+                    if (
+                        shouldClear &&
+                        liveText.length > 0 &&
+                        activeSessionKeyRef.current === sessionKey
+                    ) {
+                        const wasFocused = inputRef.current?.isFocused() ?? false;
+                        const nextNonce = inputNonceRef.current + 1;
+                        inputNonceRef.current = nextNonce;
+                        inputRef.current?.clear();
+                        setInputHeight(0);
+                        setInputReset({ nonce: nextNonce, autoFocus: wasFocused });
+                    }
                 },
             });
         } catch (failure) {
@@ -277,8 +307,7 @@ export function Composer(props: {
                 ? "Force stop"
                 : null;
     const isStopping = mode === "interrupting" || mode === "stopping";
-    const stopForeground =
-        mode === "force-stop" ? theme.destructiveForeground : theme.warning;
+    const stopForeground = mode === "force-stop" ? theme.destructiveForeground : theme.warning;
     const currentPermissionLabel = currentPermissionValue
         ? (permissionOptions.find((option) => option.value === currentPermissionValue)?.label ??
           currentPermissionValue)
@@ -376,11 +405,17 @@ export function Composer(props: {
                         </Pressable>
                     ) : null}
                     <TextInput
+                        key={`${sessionKey}:${inputReset.nonce}`}
+                        ref={inputRef}
                         accessibilityLabel="Message"
+                        autoFocus={inputReset.autoFocus}
                         multiline
                         editable={!closed}
                         value={draft}
-                        onChangeText={(text) => setDraft(sessionKey, text)}
+                        onChangeText={(text) => {
+                            if (inputNonceRef.current !== inputReset.nonce) return;
+                            setDraft(sessionKey, text);
+                        }}
                         onContentSizeChange={(event) => {
                             const next = Math.round(event.nativeEvent.contentSize.height);
                             if (next !== inputHeight) setInputHeight(next);

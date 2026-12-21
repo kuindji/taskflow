@@ -6,7 +6,6 @@ import { PendingCountBadge } from "../sidebar/AgentPill";
 import { StatusDot } from "../sidebar/StatusDot";
 import { useTheme } from "../theme/useTheme";
 import { AppText } from "../ui/AppText";
-import { GlassIconButton } from "../ui/GlassSurface";
 import { PenIcon } from "../ui/PenIcon";
 import { agentPenIconName } from "../ui/pen-icon-names";
 import { RADIUS } from "../ui/tokens";
@@ -82,15 +81,18 @@ export function TabBar(props: {
                         </Pressable>
                     );
                 })}
-                <GlassIconButton
-                    icon="plus"
-                    color={theme.accent}
-                    size={34}
-                    iconSize={16}
+                <Pressable
+                    accessibilityRole="button"
                     accessibilityLabel="New session"
+                    hitSlop={4}
                     onPress={props.onNewSession}
-                    style={styles.addBtn}
-                />
+                    style={({ pressed }) => [
+                        styles.addBtn,
+                        { backgroundColor: theme.card },
+                        pressed && styles.pressed,
+                    ]}>
+                    <PenIcon name="plus" color={theme.mutedForeground} size={15} />
+                </Pressable>
             </ScrollView>
         </View>
     );
@@ -121,6 +123,12 @@ const styles = StyleSheet.create({
         justifyContent: "center",
     },
     modeText: { fontSize: 8.5, lineHeight: 11 },
-    addBtn: { marginLeft: 2 },
+    addBtn: {
+        width: 36,
+        height: 36,
+        borderRadius: RADIUS.pill,
+        alignItems: "center",
+        justifyContent: "center",
+    },
     pressed: { opacity: 0.6 },
 });

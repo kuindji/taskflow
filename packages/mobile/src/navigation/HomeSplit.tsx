@@ -1,4 +1,5 @@
 import { useMobileStore } from "@taskflow/mobile-core";
+import * as Haptics from "expo-haptics";
 import {
     useCallback,
     useEffect,
@@ -9,11 +10,16 @@ import {
     useSyncExternalStore,
     type ReactElement,
 } from "react";
-import { StyleSheet, useWindowDimensions, View } from "react-native";
-import { SafeAreaView } from "react-native-safe-area-context";
+import { PanResponder, StyleSheet, useWindowDimensions, View } from "react-native";
+import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { useConnection } from "../connection/useConnection";
-import { isRegularWidth } from "../lib/layout";
+import {
+    clampSidebarWidth,
+    DEFAULT_SIDEBAR_WIDTH,
+    isRegularWidth,
+    sidebarWidthBounds,
+} from "../lib/layout";
 import type { SavedMachine } from "../lib/machines";
 import { buildSidebar, findWorkspace, type WorkspaceModel } from "../lib/sidebar-model";
 import {
@@ -22,6 +28,7 @@ import {
     INITIAL_WORKSPACE_SELECTION,
     reduceSelection,
 } from "../lib/workspace-selection";
+import { getCachedSidebarWidth, loadSidebarWidth, saveSidebarWidth } from "../native/preferences";
 import { NewSessionSheet } from "../session/NewSessionSheet";
 import { NewTaskSheet } from "../sidebar/NewTaskSheet";
 import { SidebarScreen } from "../sidebar/SidebarScreen";
@@ -29,10 +36,65 @@ import { useTheme } from "../theme/useTheme";
 import { WorkspacePane } from "../workspace/WorkspacePane";
 import { workspaceTarget } from "./workspace-target";
 
-const SIDEBAR_SPLIT_WIDTH = 360;
+const RESIZE_HANDLE_WIDTH = 20;
+const SIDEBAR_RESIZE_STEP = 24;
+
+function createSidebarResizeController(callbacks: {
+    onResizingChange: (resizing: boolean) => void;
+    onWidthChange: (width: number) => void;
+    onCommit: (width: number) => void;
+}) {
+    let availableWidth = 0;
+    let currentWidth = DEFAULT_SIDEBAR_WIDTH;
+    let dragStartWidth = DEFAULT_SIDEBAR_WIDTH;
+    let latestWidth = DEFAULT_SIDEBAR_WIDTH;
+    let edited = false;
+
+    const panResponder = PanResponder.create({
+        onMoveShouldSetPanResponder: (_event, gesture) =>
+            Math.abs(gesture.dx) > 3 && Math.abs(gesture.dx) >= Math.abs(gesture.dy),
+        onPanResponderTerminationRequest: () => false,
+        onPanResponderGrant: () => {
+            edited = true;
+            dragStartWidth = currentWidth;
+            latestWidth = currentWidth;
+            callbacks.onResizingChange(true);
+            void Haptics.selectionAsync().catch(() => {});
+        },
+        onPanResponderMove: (_event, gesture) => {
+            const next = clampSidebarWidth(dragStartWidth + gesture.dx, availableWidth);
+            if (next !== latestWidth) {
+                latestWidth = next;
+                callbacks.onWidthChange(next);
+            }
+        },
+        onPanResponderRelease: () => {
+            callbacks.onResizingChange(false);
+            callbacks.onCommit(latestWidth);
+        },
+        onPanResponderTerminate: () => {
+            callbacks.onResizingChange(false);
+            callbacks.onCommit(latestWidth);
+        },
+    });
+
+    return {
+        panHandlers: panResponder.panHandlers,
+        sync(nextAvailableWidth: number, nextCurrentWidth: number) {
+            availableWidth = nextAvailableWidth;
+            currentWidth = nextCurrentWidth;
+        },
+        markEdited() {
+            edited = true;
+        },
+        isEdited() {
+            return edited;
+        },
+    };
+}
 
 /**
- * Owns workspace selection and renders either the compact iPhone sidebar or the 360 pt
+ * Owns workspace selection and renders either the compact iPhone sidebar or the resizeable
  * two-pane split layout on regular widths (≥ 700 pt). Keeping selection here preserves it
  * across iPad rotation and Split View transitions.
  */
@@ -44,8 +106,43 @@ export function HomeSplit(props: {
 }): ReactElement {
     const theme = useTheme();
     const { width } = useWindowDimensions();
+    const insets = useSafeAreaInsets();
     const regular = isRegularWidth(width);
     const { refreshArchived, setTaskWorkspaceOpen } = useConnection();
+
+    const [preferredSidebarWidth, setPreferredSidebarWidth] = useState<number>(
+        () => getCachedSidebarWidth() ?? DEFAULT_SIDEBAR_WIDTH,
+    );
+    const [resizing, setResizing] = useState(false);
+
+    const [resizeController] = useState(() =>
+        createSidebarResizeController({
+            onResizingChange: setResizing,
+            onWidthChange: setPreferredSidebarWidth,
+            onCommit: (next) => {
+                void saveSidebarWidth(next);
+            },
+        }),
+    );
+
+    useEffect(() => {
+        let active = true;
+        void loadSidebarWidth().then((saved) => {
+            if (!active || saved === null || resizeController.isEdited()) return;
+            setPreferredSidebarWidth(saved);
+        });
+        return () => {
+            active = false;
+        };
+    }, [resizeController]);
+
+    const splitAvailableWidth = Math.max(0, width - insets.left - insets.right);
+    const sidebarBounds = sidebarWidthBounds(splitAvailableWidth);
+    const sidebarWidth = clampSidebarWidth(preferredSidebarWidth, splitAvailableWidth);
+
+    useEffect(() => {
+        resizeController.sync(splitAvailableWidth, sidebarWidth);
+    }, [resizeController, splitAvailableWidth, sidebarWidth]);
 
     const projects = useMobileStore((s) => s.projects);
     const tasks = useMobileStore((s) => s.tasks);
@@ -273,36 +370,93 @@ export function HomeSplit(props: {
             <View style={regular ? styles.split : styles.root}>
                 <View
                     style={
-                        regular ? [styles.side, { borderRightColor: theme.hairline }] : styles.root
+                        regular
+                            ? [
+                                  styles.side,
+                                  {
+                                      width: sidebarWidth,
+                                      borderRightColor: resizing ? theme.accent : theme.hairline,
+                                  },
+                              ]
+                            : styles.root
                     }>
                     {sidebar}
                 </View>
                 {regular ? (
-                    <View style={styles.main}>
-                        <WorkspacePane
-                            workspace={selectedEntry?.workspace ?? null}
-                            projectName={selectedEntry?.projectName ?? ""}
-                            activeSessionId={activeSessionId}
-                            obscured={newTaskOpen || newSessionWorkspace !== null}
-                            focusRequestId={
-                                paneFocus !== null && paneFocus.sessionId === activeSessionId
-                                    ? paneFocus.requestId
-                                    : null
-                            }
-                            onSelectTab={(sessionId) => {
-                                if (!selectedEntry) return;
-                                setPaneFocus(null);
-                                dispatch({
-                                    type: "select-tab",
-                                    workspaceId: selectedEntry.workspace.id,
-                                    sessionId,
-                                });
+                    <>
+                        <View
+                            accessible
+                            accessibilityRole="adjustable"
+                            accessibilityLabel="Resize sidebar"
+                            accessibilityValue={{
+                                min: sidebarBounds.min,
+                                max: sidebarBounds.max,
+                                now: sidebarWidth,
                             }}
-                            onNewSession={() => {
-                                if (selectedEntry) handleNewSession(selectedEntry.workspace);
+                            accessibilityActions={[
+                                { name: "increment", label: "Widen sidebar" },
+                                { name: "decrement", label: "Narrow sidebar" },
+                            ]}
+                            onAccessibilityAction={(event) => {
+                                const step =
+                                    event.nativeEvent.actionName === "increment"
+                                        ? SIDEBAR_RESIZE_STEP
+                                        : event.nativeEvent.actionName === "decrement"
+                                          ? -SIDEBAR_RESIZE_STEP
+                                          : 0;
+                                if (step === 0) return;
+                                resizeController.markEdited();
+                                const next = clampSidebarWidth(
+                                    sidebarWidth + step,
+                                    splitAvailableWidth,
+                                );
+                                setPreferredSidebarWidth(next);
+                                void saveSidebarWidth(next);
                             }}
-                        />
-                    </View>
+                            style={[
+                                styles.resizeHandle,
+                                { left: sidebarWidth - RESIZE_HANDLE_WIDTH / 2 },
+                            ]}
+                            {...resizeController.panHandlers}>
+                            <View
+                                pointerEvents="none"
+                                style={[
+                                    styles.resizeGrip,
+                                    {
+                                        backgroundColor: resizing
+                                            ? theme.accent
+                                            : theme.mutedForeground,
+                                        opacity: resizing ? 0.9 : 0.3,
+                                    },
+                                ]}
+                            />
+                        </View>
+                        <View style={styles.main}>
+                            <WorkspacePane
+                                workspace={selectedEntry?.workspace ?? null}
+                                projectName={selectedEntry?.projectName ?? ""}
+                                activeSessionId={activeSessionId}
+                                obscured={newTaskOpen || newSessionWorkspace !== null}
+                                focusRequestId={
+                                    paneFocus !== null && paneFocus.sessionId === activeSessionId
+                                        ? paneFocus.requestId
+                                        : null
+                                }
+                                onSelectTab={(sessionId) => {
+                                    if (!selectedEntry) return;
+                                    setPaneFocus(null);
+                                    dispatch({
+                                        type: "select-tab",
+                                        workspaceId: selectedEntry.workspace.id,
+                                        sessionId,
+                                    });
+                                }}
+                                onNewSession={() => {
+                                    if (selectedEntry) handleNewSession(selectedEntry.workspace);
+                                }}
+                            />
+                        </View>
+                    </>
                 ) : null}
             </View>
 
@@ -325,8 +479,21 @@ const styles = StyleSheet.create({
     root: { flex: 1 },
     split: { flex: 1, flexDirection: "row" },
     side: {
-        width: SIDEBAR_SPLIT_WIDTH,
         borderRightWidth: StyleSheet.hairlineWidth,
+    },
+    resizeHandle: {
+        position: "absolute",
+        top: 0,
+        bottom: 0,
+        width: RESIZE_HANDLE_WIDTH,
+        zIndex: 20,
+        alignItems: "center",
+        justifyContent: "center",
+    },
+    resizeGrip: {
+        width: 4,
+        height: 36,
+        borderRadius: 2,
     },
     main: { flex: 1, minWidth: 0 },
 });

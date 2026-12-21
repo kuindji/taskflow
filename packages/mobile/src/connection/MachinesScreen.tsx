@@ -16,6 +16,8 @@ import { SPACING } from "../ui/tokens";
 import { TYPE } from "../ui/type";
 import { useConnection } from "./useConnection";
 
+const CONTENT_MAX_WIDTH = 600;
+
 function pairedNote(machine: SavedMachine): string {
     if (machine.token === null) return "Removed this device";
     const date = new Date(machine.pairedAt);
@@ -73,120 +75,127 @@ export function MachinesScreen(props: {
                 <ScrollView
                     contentContainerStyle={[styles.content, { paddingTop: headerHeight + 8 }]}
                     scrollIndicatorInsets={{ top: headerHeight }}>
-                {machines.length > 0 ? (
-                    <ListSection
-                        title="Paired machines"
-                        footer="Taskflow connects to one machine at a time over Tailscale. Switching closes the current connection."
-                        dividerInset={66}>
-                        {machines.map((machine) => {
-                            const current = machine.id === currentId;
-                            const connected = current && state.kind === "connected";
-                            return (
-                                <View key={machine.id} style={styles.item}>
-                                    <Pressable
-                                        accessibilityRole="button"
-                                        accessibilityLabel={`Switch to ${machine.label}`}
-                                        accessibilityState={{ selected: current }}
-                                        disabled={editing}
-                                        onPress={() => {
-                                            void controller.switchTo(machine.id);
-                                            props.onSwitched();
-                                        }}
-                                        style={({ pressed }) => [
-                                            styles.itemMain,
-                                            pressed && !editing && styles.pressed,
-                                        ]}>
-                                        <View
-                                            style={[
-                                                styles.avatar,
-                                                { backgroundColor: theme.secondary },
-                                            ]}>
-                                            <PenIcon
-                                                name="monitor"
-                                                color={
-                                                    current ? theme.accent : theme.mutedForeground
-                                                }
-                                                size={18}
-                                            />
-                                        </View>
-                                        <View style={styles.itemText}>
-                                            <AppText
-                                                weight={current ? "semibold" : "medium"}
-                                                numberOfLines={1}
-                                                style={[
-                                                    styles.name,
-                                                    { color: theme.cardForeground },
+                    <View style={styles.column}>
+                        {machines.length > 0 ? (
+                            <ListSection
+                                title="Paired machines"
+                                footer="Taskflow connects to one machine at a time over Tailscale. Switching closes the current connection."
+                                dividerInset={66}>
+                                {machines.map((machine) => {
+                                    const current = machine.id === currentId;
+                                    const connected = current && state.kind === "connected";
+                                    return (
+                                        <View key={machine.id} style={styles.item}>
+                                            <Pressable
+                                                accessibilityRole="button"
+                                                accessibilityLabel={`Switch to ${machine.label}`}
+                                                accessibilityState={{ selected: current }}
+                                                disabled={editing}
+                                                onPress={() => {
+                                                    void controller.switchTo(machine.id);
+                                                    props.onSwitched();
+                                                }}
+                                                style={({ pressed }) => [
+                                                    styles.itemMain,
+                                                    pressed && !editing && styles.pressed,
                                                 ]}>
-                                                {machine.label}
-                                            </AppText>
-                                            {connected ? (
-                                                <View style={styles.statusRow}>
-                                                    <StatusDot status="working" size={7} />
+                                                <View
+                                                    style={[
+                                                        styles.avatar,
+                                                        { backgroundColor: theme.secondary },
+                                                    ]}>
+                                                    <PenIcon
+                                                        name="monitor"
+                                                        color={
+                                                            current
+                                                                ? theme.accent
+                                                                : theme.mutedForeground
+                                                        }
+                                                        size={18}
+                                                    />
+                                                </View>
+                                                <View style={styles.itemText}>
                                                     <AppText
-                                                        weight="medium"
+                                                        weight={current ? "semibold" : "medium"}
                                                         numberOfLines={1}
                                                         style={[
-                                                            styles.noteText,
-                                                            { color: theme.success },
+                                                            styles.name,
+                                                            { color: theme.cardForeground },
                                                         ]}>
-                                                        Connected
+                                                        {machine.label}
                                                     </AppText>
+                                                    {connected ? (
+                                                        <View style={styles.statusRow}>
+                                                            <StatusDot status="working" size={7} />
+                                                            <AppText
+                                                                weight="medium"
+                                                                numberOfLines={1}
+                                                                style={[
+                                                                    styles.noteText,
+                                                                    { color: theme.success },
+                                                                ]}>
+                                                                Connected
+                                                            </AppText>
+                                                        </View>
+                                                    ) : (
+                                                        <AppText
+                                                            numberOfLines={1}
+                                                            style={[
+                                                                styles.note,
+                                                                { color: theme.mutedForeground },
+                                                            ]}>
+                                                            {pairedNote(machine)}
+                                                        </AppText>
+                                                    )}
                                                 </View>
-                                            ) : (
-                                                <AppText
-                                                    numberOfLines={1}
-                                                    style={[
-                                                        styles.note,
-                                                        { color: theme.mutedForeground },
-                                                    ]}>
-                                                    {pairedNote(machine)}
-                                                </AppText>
-                                            )}
+                                                {current && !editing ? (
+                                                    <PenIcon
+                                                        name="check"
+                                                        color={theme.accent}
+                                                        size={18}
+                                                    />
+                                                ) : null}
+                                            </Pressable>
+                                            {editing ? (
+                                                <Button
+                                                    variant="danger"
+                                                    size="sm"
+                                                    label="Remove"
+                                                    onPress={() => confirmRemove(machine)}
+                                                />
+                                            ) : null}
                                         </View>
-                                        {current && !editing ? (
-                                            <PenIcon
-                                                name="check"
-                                                color={theme.accent}
-                                                size={18}
-                                            />
-                                        ) : null}
-                                    </Pressable>
-                                    {editing ? (
-                                        <Button
-                                            variant="danger"
-                                            size="sm"
-                                            label="Remove"
-                                            onPress={() => confirmRemove(machine)}
-                                        />
-                                    ) : null}
-                                </View>
-                            );
-                        })}
-                    </ListSection>
-                ) : null}
-                <Button
-                    variant="primary"
-                    icon="qr"
-                    label="Pair a machine"
-                    onPress={props.onPair}
-                    style={styles.pairButton}
-                />
-                <ListSection title="About" style={styles.aboutSection}>
-                    <Pressable
-                        accessibilityRole="button"
-                        accessibilityLabel="Open source licenses"
-                        onPress={props.onLicenses}
-                        style={({ pressed }) => [styles.linkRow, pressed && styles.pressed]}>
-                        <PenIcon name="notes" color={theme.mutedForeground} size={18} />
-                        <AppText
-                            weight="medium"
-                            style={[styles.linkLabel, { color: theme.cardForeground }]}>
-                            Open source licenses
-                        </AppText>
-                        <PenIcon name="chevron" color={theme.mutedForeground} size={16} />
-                    </Pressable>
-                </ListSection>
-            </ScrollView>
+                                    );
+                                })}
+                            </ListSection>
+                        ) : null}
+                        <Button
+                            variant="primary"
+                            icon="qr"
+                            label="Pair a machine"
+                            onPress={props.onPair}
+                            style={styles.pairButton}
+                        />
+                        <ListSection title="About" style={styles.aboutSection}>
+                            <Pressable
+                                accessibilityRole="button"
+                                accessibilityLabel="Open source licenses"
+                                onPress={props.onLicenses}
+                                style={({ pressed }) => [
+                                    styles.linkRow,
+                                    pressed && styles.pressed,
+                                ]}>
+                                <PenIcon name="notes" color={theme.mutedForeground} size={18} />
+                                <AppText
+                                    weight="medium"
+                                    style={[styles.linkLabel, { color: theme.cardForeground }]}>
+                                    Open source licenses
+                                </AppText>
+                                <PenIcon name="chevron" color={theme.mutedForeground} size={16} />
+                            </Pressable>
+                        </ListSection>
+                    </View>
+                </ScrollView>
                 <NavBar
                     floating
                     onMeasuredHeight={setHeaderHeight}
@@ -211,6 +220,11 @@ const styles = StyleSheet.create({
     content: {
         paddingHorizontal: SPACING.md,
         paddingBottom: SPACING.xl,
+    },
+    column: {
+        width: "100%",
+        maxWidth: CONTENT_MAX_WIDTH,
+        alignSelf: "center",
     },
     item: {
         flexDirection: "row",

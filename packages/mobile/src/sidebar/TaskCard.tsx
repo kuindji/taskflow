@@ -47,7 +47,7 @@ export function TaskCard(props: {
                     accessibilityRole="button"
                     accessibilityLabel={workspaceAccessibilityLabel(workspace)}
                     accessibilityState={{ expanded, selected }}
-                    hitSlop={{ top: 6, bottom: expanded ? 0 : 7, left: 12, right: 12 }}
+                    hitSlop={{ top: 5, bottom: expanded ? 0 : 6, left: 12, right: 12 }}
                     onPress={props.onPress}>
                     <AppText
                         weight="medium"
@@ -100,8 +100,8 @@ const styles = StyleSheet.create({
         marginBottom: 2,
         paddingLeft: SIDEBAR_RAIL.taskPadLeft,
         paddingRight: 12,
-        paddingTop: 6,
-        paddingBottom: 7,
+        paddingTop: 5,
+        paddingBottom: 6,
     },
     cardCollapsed: { borderRadius: 14 },
     cardExpanded: { borderRadius: RADIUS.md },
@@ -112,6 +112,6 @@ const styles = StyleSheet.create({
         flexWrap: "wrap",
         alignItems: "center",
         gap: 5,
-        marginTop: 5,
+        marginTop: 3,
     },
 });

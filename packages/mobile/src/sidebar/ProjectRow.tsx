@@ -34,8 +34,8 @@ export function ProjectRow(props: {
     const theme = useTheme();
     const { section, folded, expanded, selected } = props;
     const active = expanded || selected;
-    const hasAnyPills =
-        section.workspace.pills.length > 0 || section.tasks.some((t) => t.pills.length > 0);
+    const hasProjectPills = section.workspace.pills.length > 0;
+    const hasAnyPills = hasProjectPills || section.tasks.some((t) => t.pills.length > 0);
     const showProjectGit = projectGitBadgeMode(section.workspace.git) !== "hidden";
 
     return (
@@ -47,8 +47,9 @@ export function ProjectRow(props: {
                         folded ? `Show ${section.name} tasks` : `Hide ${section.name} tasks`
                     }
                     accessibilityState={{ expanded: !folded }}
+                    hitSlop={hasProjectPills ? { top: 6, bottom: 6 } : { top: 5, bottom: 5 }}
                     onPress={props.onToggleFold}
-                    style={styles.chevronBtn}>
+                    style={[styles.chevronBtn, hasProjectPills && styles.chevronBtnWithPills]}>
                     <PenIcon
                         name="chevron"
                         color={active ? theme.selectedForeground : theme.foreground}
@@ -65,8 +66,9 @@ export function ProjectRow(props: {
                     accessibilityRole="button"
                     accessibilityLabel={projectAccessibilityLabel(section, folded)}
                     accessibilityState={{ expanded, selected }}
+                    hitSlop={hasProjectPills ? { top: 6, bottom: 2 } : { top: 5, bottom: 5 }}
                     onPress={props.onPressWorkspace}
-                    style={styles.hit}>
+                    style={[styles.hit, hasProjectPills && styles.hitWithPills]}>
                     <View style={styles.line}>
                         <AppText
                             weight="semibold"
@@ -122,16 +124,21 @@ const styles = StyleSheet.create({
     card: {
         marginLeft: SIDEBAR_RAIL.projectInset,
         marginRight: 10,
-        marginTop: 2,
+        marginTop: 0,
         marginBottom: 0,
-        borderRadius: 16,
+        borderRadius: 14,
     },
     head: { flexDirection: "row", alignItems: "center" },
     chevronBtn: {
         width: SIDEBAR_RAIL.chevronWidth,
-        minHeight: 44,
+        paddingTop: 7,
+        paddingBottom: 7,
         alignItems: "center",
         justifyContent: "center",
+    },
+    chevronBtnWithPills: {
+        paddingTop: 6,
+        paddingBottom: 3,
     },
     foldedDot: {
         position: "absolute",
@@ -140,10 +147,14 @@ const styles = StyleSheet.create({
     hit: {
         flex: 1,
         minWidth: 0,
-        minHeight: 44,
         justifyContent: "center",
-        paddingVertical: 10,
+        paddingTop: 7,
+        paddingBottom: 7,
         paddingRight: 12,
+    },
+    hitWithPills: {
+        paddingTop: 6,
+        paddingBottom: 3,
     },
     line: { flexDirection: "row", alignItems: "center", gap: 6 },
     name: { fontSize: 14.5, lineHeight: 19, flexShrink: 1 },
@@ -156,11 +167,11 @@ const styles = StyleSheet.create({
         gap: 5,
         paddingLeft: SIDEBAR_RAIL.contentX,
         paddingRight: 12,
-        paddingBottom: 8,
+        paddingBottom: 6,
     },
     expandedBody: {
         paddingLeft: SIDEBAR_RAIL.contentX,
         paddingRight: 12,
-        paddingBottom: 7,
+        paddingBottom: 6,
     },
 });
