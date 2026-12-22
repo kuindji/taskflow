@@ -583,6 +583,17 @@ describe("Claude SDK store", () => {
             expect(seen).toEqual([BUILT_IN]);
         });
 
+        test("is not kept after going back to it", async () => {
+            await registry.publish("0.3.358");
+            await registry.publish("0.3.360");
+            const store = open();
+            await store.follow("2.1.358");
+            await store.follow("2.1.360");
+            await open({ instanceId: "dev" }).markBad("0.3.358");
+            await store.markBad("0.3.360");
+            expect(store.active().builtIn).toBe(true);
+        });
+
         test("is not restored when the mark comes while it loads", async () => {
             const loading = join(dir, "..", "loading");
             const go = join(dir, "..", "go");

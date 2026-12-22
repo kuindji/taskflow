@@ -524,6 +524,8 @@ function createClaudeSdkStore(deps: ClaudeSdkStoreDeps): ClaudeSdkStore {
             try {
                 await withLock(async () => {
                     await readBad();
+                    // The version we went back to may be marked by another backend.
+                    leaveUnusable();
                     await writeJsonAtomic(badFile, { versions: [...bad].sort() });
                 });
             } catch (error) {
