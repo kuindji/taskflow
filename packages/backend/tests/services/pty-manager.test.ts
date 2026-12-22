@@ -228,6 +228,36 @@ describe("PtyManager initialInput", () => {
         expect(output).toMatch(/ready.*echoed input/s);
     });
 
+    it.skipIf(isWindows)("does not write while newer output is still being read", async () => {
+        const slow = new PtyManager({
+            write: (terminal, data, done) => {
+                const delay = data.includes("busy") ? 600 : 0;
+                setTimeout(() => terminal.write(data, done), delay);
+            },
+        });
+        let output = "";
+        try {
+            slow.spawn({
+                command: "/bin/sh",
+                args: [
+                    "-c",
+                    "printf '\\033[?2004h'; sleep 0.3; printf '\\033[?2004lbusy'; IFS= read -r line",
+                ],
+                cwd: testCwd,
+                onData: (data) => {
+                    output += data;
+                },
+                onExit: () => {},
+                initialInput: "echoed input",
+            });
+            await new Promise((resolve) => setTimeout(resolve, 1800));
+            expect(output).toContain("busy");
+            expect(output).not.toContain("echoed input");
+        } finally {
+            slow.closeAll();
+        }
+    });
+
     it.skipIf(isWindows)("does not write when no initialInput is given", async () => {
         let output = "";
         manager.spawn({
