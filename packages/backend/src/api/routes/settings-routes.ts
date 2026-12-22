@@ -2,6 +2,7 @@ import type { ApiRouter } from "../router";
 import type { SettingsStore } from "../../services/settings-store";
 import type { TrayStateTracker } from "../../services/tray-state-tracker";
 import type { RemoteAgentService } from "../../services/remote-agent-service";
+import type { RestartCoordinator } from "../../services/restart-coordinator";
 import type {
     AgentAvailability,
     EditorInfo,
@@ -22,6 +23,7 @@ interface SettingsRouteDeps {
     systemShellPath: string | null;
     runtimes: RuntimeInfo[];
     editors: EditorInfo[];
+    restartCoordinator?: Pick<RestartCoordinator, "onShutdownRequest">;
     requestShutdown?: () => void;
     isShutdownSignaling?: () => boolean;
 }
@@ -37,6 +39,7 @@ function registerSettingsRoutes(deps: SettingsRouteDeps): void {
         systemShellPath,
         runtimes,
         editors,
+        restartCoordinator,
         requestShutdown,
         isShutdownSignaling,
     } = deps;
@@ -84,6 +87,8 @@ function registerSettingsRoutes(deps: SettingsRouteDeps): void {
         if (ctx && ctx.principal !== "local") {
             return errorResponse("Forbidden", 403);
         }
+        // From here on it is an ordinary quit, unless a restart already won.
+        restartCoordinator?.onShutdownRequest();
         if (requestShutdown) {
             setTimeout(() => requestShutdown(), 10);
         }

@@ -1056,6 +1056,12 @@ describe("taskflow-cli", () => {
             return { result, captureFile };
         }
 
+        it("prints a notice about a coming restart", async () => {
+            const reply = '{"sessionId":"s2","notice":"Taskflow is about to restart."}';
+            const { result } = await runAgent(["claude"], { CURL_RESPONSE: reply });
+            expect(String(result.stdout)).toContain(reply);
+        });
+
         it("starts on the caller's own task by default", async () => {
             const { result, captureFile } = await runAgent(["claude", "--prompt", "go"]);
 

@@ -29,6 +29,7 @@ import { registerProjectRoutes } from "./routes/project-routes";
 import { registerFlowRoutes } from "./routes/flow-routes";
 import { registerScheduleRoutes } from "./routes/schedule-routes";
 import { registerSettingsRoutes } from "./routes/settings-routes";
+import { registerRestartRoutes } from "./routes/restart-routes";
 import { registerNotificationRoutes } from "./routes/notification-routes";
 import { registerDevServerRoutes } from "./routes/dev-server-routes";
 import { registerBrowserRoutes } from "./routes/browser-routes";
@@ -43,6 +44,7 @@ import { registerMcpRoutes } from "./routes/mcp-routes";
 import { htmlRenderTool, htmlPreviewTool } from "../services/mcp/html-tools";
 import type { HtmlRenderService } from "../services/html-render/html-render-service";
 import type { AttachmentStore } from "../services/media/attachments";
+import type { RestartCoordinator } from "../services/restart-coordinator";
 
 interface ApiRouteDeps {
     apiRouter: ApiRouter;
@@ -79,6 +81,10 @@ interface ApiRouteDeps {
         opts?: { beforeLocks?: () => Promise<void> },
     ) => Promise<T>;
     withProjectRemoval?: <T>(projectId: string, work: () => Promise<T>) => Promise<T>;
+    /** Whether new chats and messages wait for a restart. */
+    isSendingHeld?: () => boolean;
+    /** Without it `/api/system/restart` answers 404. */
+    restartCoordinator?: RestartCoordinator;
     requestShutdown?: () => void;
     isShutdownSignaling?: () => boolean;
     mobileAuth?: MobileAuthService;
@@ -98,6 +104,12 @@ function registerApiRoutes(deps: ApiRouteDeps): void {
     registerFlowRoutes(deps);
     registerScheduleRoutes(deps);
     registerSettingsRoutes(deps);
+    if (deps.restartCoordinator) {
+        registerRestartRoutes({
+            apiRouter: deps.apiRouter,
+            restartCoordinator: deps.restartCoordinator,
+        });
+    }
     registerNotificationRoutes(deps);
     registerDevServerRoutes(deps);
     registerBrowserRoutes(deps);

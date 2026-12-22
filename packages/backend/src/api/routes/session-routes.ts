@@ -15,6 +15,9 @@ import type { CreateSessionOpts } from "../../services/session-lifecycle";
 import { ForbiddenError } from "../../services/errors";
 import { jsonResponse, errorResponse } from "./response-helpers";
 
+const HELD_NOTICE =
+    "Taskflow is about to restart. The new chat starts afterwards. End your turn now instead of waiting for it.";
+
 /** Lets the answer reach a session that closes itself before its process stops. */
 const SELF_CLOSE_DELAY_MS = 300;
 
@@ -46,6 +49,8 @@ interface SessionRouteDeps {
     trayStateTracker: TrayStateTracker;
     agents: AgentAvailability[];
     sessionLifecycle: SessionRouteLifecycle;
+    /** Whether new chats and messages wait for a restart. */
+    isSendingHeld?: () => boolean;
 }
 
 function registerSessionRoutes(deps: SessionRouteDeps): void {
@@ -58,6 +63,7 @@ function registerSessionRoutes(deps: SessionRouteDeps): void {
         trayStateTracker,
         agents,
         sessionLifecycle,
+        isSendingHeld,
     } = deps;
 
     const allowedSessionStatuses = new Set<SessionStatus>(["working", "attention", "initializing"]);
@@ -295,7 +301,9 @@ function registerSessionRoutes(deps: SessionRouteDeps): void {
                         : undefined,
             });
 
-            return jsonResponse({ sessionId }, 201);
+            // An agent could otherwise wait for this chat, and the restart for the agent.
+            const notice = sdkCaller && isSendingHeld?.() ? HELD_NOTICE : undefined;
+            return jsonResponse({ sessionId, ...(notice && { notice }) }, 201);
         } catch (err) {
             if (err instanceof ForbiddenError) return errorResponse(err.message, 403);
             const message = err instanceof Error ? err.message : "Unknown error";

@@ -763,6 +763,7 @@ describe("SDK session handlers, lifecycle, worktree states, and teardown", () =>
             editors: [],
             generateScheduleName: async () => "n",
             remoteAgentService: {} as never,
+            isSendingHeld: () => sdkManager.isSendingHeld(),
         });
 
         const wsRouter = new Router();
@@ -842,6 +843,24 @@ describe("SDK session handlers, lifecycle, worktree states, and teardown", () =>
             const sibling = await store.createTask({ projectId, title: "Other", description: "" });
             await startChild(parent.token, { taskId: sibling.id });
             expect((await api.call(parent.token, "GET", "/api/agents")).status).toBe(200);
+        });
+
+        test("say so when they start only after a restart, and only to the chat that starts them", async () => {
+            const parent = await startParent();
+            const start = async (token: string) => {
+                const body = { projectId, type: "claude", mode: "sdk", prompt: "next step" };
+                const res = await api.call(token, "POST", "/api/sessions", body);
+                expect(res.status).toBe(201);
+                return (await res.json()) as { sessionId: string; notice?: string };
+            };
+            expect((await start(parent.token)).notice).toBeUndefined();
+
+            sdkManager.setSendingHeld(true);
+            expect((await start(parent.token)).notice).toBe(
+                "Taskflow is about to restart. The new chat starts afterwards. End your turn now instead of waiting for it.",
+            );
+            expect(driver.last().handle.prompts).toEqual([]);
+            expect((await start(MASTER)).notice).toBeUndefined();
         });
 
         test("are refused as CLI sessions, whose token has no limits", async () => {
