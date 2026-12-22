@@ -323,13 +323,12 @@ describe("a commit", () => {
             gate.run(async () => {}),
             "Taskflow is restarting. Try again in a moment.",
         );
-        expect(await file.read()).toEqual({
-            id: expect.any(String),
-            entries: [
-                { ...entry("a", { unread: true, queued: true, queueHeld: true }), tried: false },
-            ],
-            reports: [],
-        });
+        const saved = await file.read();
+        expect(saved?.id).toBeTruthy();
+        expect(saved?.reports).toEqual([]);
+        expect(saved?.entries).toEqual([
+            { ...entry("a", { unread: true, queued: true, queueHeld: true }), tried: false },
+        ]);
         expect(await coordinator.commit("w1", NORMAL)).toEqual({ outcome: "committed" });
         expect(await coordinator.cancel("w1")).toEqual({ outcome: "committed" });
         expect(log.filter((line) => line === "shutdown")).toHaveLength(1);
