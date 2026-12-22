@@ -98,6 +98,7 @@ import {
     type ParsedAcpElicitationForm,
 } from "./acp-elicitation";
 
+import { isRootPathProse } from "./sdk-commands";
 import { isPathInsideWorkspace, mergeAcpChangedPaths } from "./workspace-guard";
 
 export type AcpAgentType = AcpProtocolAgentType;
@@ -109,35 +110,6 @@ const SCRUBBED_INHERITED_ENV_KEYS = new Set(["ELECTRON_RUN_AS_NODE"]);
 // In OpenCode 2.0.29 ACP, only `/compact` is hardcoded to `session.compact` without calling
 // `session.command`; all other slash commands (including overridden `init`/`review` or nested
 // `/a/b` commands) can select an ungated custom agent and bypass Taskflow's approval policy.
-// Standard top-level POSIX filesystem roots so path-led prose like `/tmp contains build artifacts`
-// is routed as ordinary user input unless OpenCode explicitly advertises a slash command with that name.
-const OPENCODE_ROOT_PATH_SEGMENTS = new Set([
-    "tmp",
-    "var",
-    "etc",
-    "usr",
-    "opt",
-    "bin",
-    "sbin",
-    "dev",
-    "proc",
-    "sys",
-    "home",
-    "root",
-    "mnt",
-    "srv",
-    "lib",
-    "lib64",
-    "boot",
-    "run",
-    "Users",
-    "Applications",
-    "Library",
-    "System",
-    "Volumes",
-    "private",
-]);
-
 const OPENCODE_SAFE_COMMANDS = new Set(["compact"]);
 // OpenCode 2.0.29 server plugin loaded via `OPENCODE_CONFIG_CONTENT.plugins`.
 // OpenCode evaluates explicit `deny` rules (project config, Plan mode, etc.) BEFORE invoking
@@ -5386,13 +5358,12 @@ export class AcpDriver implements SdkSessionDriver {
                 if (trimmed.startsWith("/")) {
                     const firstToken = trimmed.slice(1).split(/\s+/)[0] ?? "";
                     const hasFollowingText = trimmed.slice(1 + firstToken.length).trim().length > 0;
-                    const isKnownRootPathProse =
-                        hasFollowingText && OPENCODE_ROOT_PATH_SEGMENTS.has(firstToken);
                     if (
                         firstToken.length > 0 &&
                         !OPENCODE_SAFE_COMMANDS.has(firstToken) &&
                         (availableCommands.has(firstToken) ||
-                            (!firstToken.includes("/") && !isKnownRootPathProse))
+                            (!firstToken.includes("/") &&
+                                !isRootPathProse(firstToken, hasFollowingText)))
                     ) {
                         throw new SdkDefinitivePreDeliveryError(
                             `OpenCode slash command "/${firstToken}" is not supported in SDK mode because commands can switch to ungated agents and bypass Taskflow's approval policy.`,
