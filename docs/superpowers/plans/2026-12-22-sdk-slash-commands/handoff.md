@@ -8,11 +8,11 @@
 - Section 2: done, commits `3778eea8`..`6973db04`. Codex review, 5 rounds: 15 findings, 12 confirmed and fixed, 3 declined (last point under From Section 2). Round 5 still found one real problem (a failed force stop left `/compact` waiting). It is fixed with a test in `6973db04`, but no reviewer has seen that fix, because the chain allows five rounds.
 - Section 3: done, commits `f7afc568`..`8eb5b2c7`. Codex review, 5 rounds: 11 findings, 9 confirmed and fixed, 2 declined (last points under From Section 3). Round 5 covered all the code and led to no change.
 - Section 4: done, commits `98f060d5`..`349eb38d`. Codex review, 3 rounds: 5 findings, 3 confirmed and fixed, 2 declined (last point under From Section 4). Round 3 was clear.
-- Section 5: not started.
+- Section 5: done, commits `202fa270`..`16f273a6`. Final Codex review of the whole branch, 3 rounds: 6 findings, 2 confirmed and fixed, 4 declined (last point under From Section 5). Round 3 was clear.
 
 - Plan approved by the owner on 2026-12-22, to run as chained Taskflow sessions: Opus implements, Sol reviews.
 
-**Next step:** Section 5.
+**Next step:** none, the plan is done. Merging and releasing are the owner's to ask for.
 
 ## From Section 1
 
@@ -58,6 +58,17 @@
 - `ChatFeed` already had `keyboardShouldPersistTaps="handled"`, and the composer is not inside it.
 - Nothing has run in a simulator yet. Look at: the caret after picking in front of existing text (`/com| keep the plan`), a tap keeping the keyboard, landscape on iPhone, a large text size, and how fast `/` opens with Claude's 160 or so commands, because the list is not virtualized.
 - Declined after review: closing the menu when only the software keyboard hides (it would break hardware keyboards); remembering a refused send across a switch to another chat.
+
+## From Section 5
+
+- Live, all as the plan asks: Claude `/compact` (86k to 19k tokens) and a skill; Codex `/compact` as the first message and later (47k to 24k), `/review` shown once, a second one stopped in under a second, a skill, `/nope` refused; a message sent with Steer during a review waited in the queue; OpenCode lists only `compact`; Antigravity lists 23 commands.
+- Access: after full access was changed to read-only, Codex reported the read-only policy before `review/start` was sent, 7 seconds before the review's first command.
+- Kimi: tests only, the CLI is logged out.
+- Fixed here: `/COMPACT` + Enter completes to `/compact` (Codex refused it as typed); a Kimi `skill:deploy` also answers to `/deploy` on the first Enter; on the phone a long argument hint no longer cuts the command's name.
+- Screens checked: desktop in Chrome (dark, light, narrow, short, keyboard, during a turn), iPhone and iPad (keyboard stays, scrolling, picking before existing text, large text, during a turn). Screenshots are on TSK-34. Not checked: packaged Electron, an input method, a screen reader.
+- Known limit: in iPhone landscape with the keyboard up, the split view leaves the menu about 24 pt, so little more than its heading shows. Typing a command still works.
+- In the Catppuccin Mocha theme the descriptions are faint on desktop. That is the theme's own muted colour.
+- Declined after review: a queued `/review` that Codex answers after more than 20 seconds stays queued as possibly sent (on purpose, the user can remove it); `/compact` waits if Codex dies between accepting and starting it and the cleanup fails too (Force Stop frees it; releasing it at process exit was tried and reverted, because it can beat a finished compact's last messages); a Kimi short name directly followed by a line break fails, as it does without the menu.
 
 ## Facts
 
