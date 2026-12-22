@@ -1196,18 +1196,31 @@ describe("SdkComposer slash menu", () => {
         expect(listbox()).toBeNull();
     });
 
-    test("a selection's moving end is the caret", async () => {
-        const { type, textarea } = await renderMenu();
-        const select = (start: number, end: number, direction: "forward" | "backward") =>
-            act(async () => {
-                textarea.setSelectionRange(start, end, direction);
-                textarea.dispatchEvent(new KeyboardEvent("keyup", { key: "Shift", bubbles: true }));
-            });
+    test("selecting text closes the menu until the caret is back in the word", async () => {
+        const { type, textarea, moveCaret } = await renderMenu();
         await type("/co");
-        await select(0, 3, "backward");
+        await act(async () => {
+            textarea.setSelectionRange(1, 3);
+            textarea.dispatchEvent(new KeyboardEvent("keyup", { key: "Shift", bubbles: true }));
+        });
         expect(listbox()).toBeNull();
-        await select(1, 3, "forward");
+        await moveCaret(3);
         expect(listbox()).not.toBeNull();
+    });
+
+    test("a reopened menu starts at the first command", async () => {
+        const { type, press, textarea } = await renderMenu();
+        await type("/");
+        await press("ArrowDown");
+        expect(activeName(textarea)).toBe("context");
+        await act(async () => textarea.blur());
+        await act(async () => textarea.focus());
+        expect(activeName(textarea)).toBe("compact");
+
+        await press("ArrowDown");
+        await type("/zzz");
+        await type("/");
+        expect(activeName(textarea)).toBe("compact");
     });
 
     test("text the host puts in the draft doesn't open the menu", async () => {

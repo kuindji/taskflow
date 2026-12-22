@@ -201,14 +201,12 @@ export const SdkComposer = memo(function SdkComposer({
 
     /** The caret, with the text it was in: the host can swap the draft without a caret event. */
     const [slashCaret, setSlashCaret] = useState<{ text: string; caret: number } | null>(null);
-    const trackCaret = (textarea: HTMLTextAreaElement) => {
-        const { value: nextText, selectionStart, selectionEnd, selectionDirection } = textarea;
-        const caret = selectionDirection === "backward" ? selectionStart : selectionEnd;
-        // Only a draft that starts with a slash can open the menu.
+    const trackCaret = ({ value: nextText, selectionStart, selectionEnd }: HTMLTextAreaElement) => {
         setSlashCaret((prev) => {
-            if (!nextText.startsWith("/")) return null;
-            if (prev?.text === nextText && prev.caret === caret) return prev;
-            return { text: nextText, caret };
+            // Only a draft that starts with a slash can open the menu, and a selection has no caret.
+            if (!nextText.startsWith("/") || selectionStart !== selectionEnd) return null;
+            if (prev?.text === nextText && prev.caret === selectionEnd) return prev;
+            return { text: nextText, caret: selectionEnd };
         });
     };
     const [slashDismissed, setSlashDismissed] = useState(false);
@@ -240,10 +238,16 @@ export const SdkComposer = memo(function SdkComposer({
         const entry = slashRows[row];
         return entry?.type === "command" ? entry.command.name : null;
     };
-    const [slashHighlight, setSlashHighlight] = useState({ query: "", row: 0, name: "" });
+    /** The row moved to; null until then, and again once the query changes or the menu closes. */
+    const [slashHighlight, setSlashHighlight] = useState<{
+        query: string;
+        row: number;
+        name: string;
+    } | null>(null);
+    if (slashHighlight && slashHighlight.query !== slashWord) setSlashHighlight(null);
     const findSlashIndex = () => {
-        const { query, row, name } = slashHighlight;
-        if (query === slashWord) {
+        if (slashHighlight?.query === slashWord) {
+            const { row, name } = slashHighlight;
             if (slashNameAt(row) === name) return row;
             // A refreshed list can move the command to another row.
             const moved = slashRows.findIndex((_, index) => slashNameAt(index) === name);
