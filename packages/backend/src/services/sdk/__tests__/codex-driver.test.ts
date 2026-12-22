@@ -222,6 +222,8 @@ function createFakeRpcFactory(
         pid?: number;
         stderrTail?: string;
         closeError?: Error;
+        /** Answers the `skills/list` every session sends at startup. Default: no skills. */
+        skillsList?: (params: unknown) => unknown;
     } = {},
 ): {
     createRpcClient: (options: JsonRpcStdioClientOptions) => CodexRpcClient;
@@ -249,6 +251,9 @@ function createFakeRpcFactory(
                 reqOpts?: JsonRpcRequestOptions,
             ): Promise<T> {
                 requests.push({ method, params, opts: reqOpts });
+                if (method === "skills/list") {
+                    return (opts.skillsList ? await opts.skillsList(params) : { data: [] }) as T;
+                }
                 return (await onRequest(method, params, reqOpts)) as T;
             },
             async notify(method: string, params?: unknown): Promise<void> {
@@ -320,6 +325,15 @@ function createFakeRpcFactory(
             return harness;
         },
     };
+}
+
+/** Methods requested so far, without the skill lookup every session starts in the background. */
+function rpcMethods(h: FakeRpcHarness): string[] {
+    return h.requests.map((r) => r.method).filter((method) => method !== "skills/list");
+}
+
+function requestParams(h: FakeRpcHarness, method: string, nth = 0): unknown {
+    return h.requests.filter((r) => r.method === method)[nth]?.params;
 }
 
 function makeStartCtx(overrides: Partial<SdkDriverStartContext> = {}): SdkDriverStartContext {
@@ -588,13 +602,13 @@ describe("CodexAppServerDriver lifecycle, streaming, approvals & config", () => 
 
         // Send a prompt and validate turn/start against schema.
         await handle.sendPrompt("Fix the build");
-        expect(h.requests[2]?.method).toBe("turn/start");
+        expect(rpcMethods(h)).toEqual(["initialize", "thread/start", "turn/start"]);
         assertValidSchema(
-            h.requests[2]?.params,
+            requestParams(h, "turn/start"),
             codexSchemasFixture.schemas["turn/start"],
             "turn/start",
         );
-        expect(h.requests[2]?.params).toEqual({
+        expect(requestParams(h, "turn/start")).toEqual({
             threadId: "thr-100",
             input: [{ type: "text", text: "Fix the build" }],
             model: "gpt-6.2",
@@ -1051,7 +1065,7 @@ describe("CodexAppServerDriver lifecycle, streaming, approvals & config", () => 
         const h = rpcFactory.getHarness();
         expect(h.spawnOptions.env?.CODEX_HOME).toBe("/Users/test/.codex-alt");
 
-        expect(h.requests.map((r) => r.method)).toEqual([
+        expect(rpcMethods(h)).toEqual([
             "initialize",
             "thread/resume",
             "thread/unarchive",
@@ -1086,11 +1100,11 @@ describe("CodexAppServerDriver lifecycle, streaming, approvals & config", () => 
 
         await handle.sendPrompt("Continue");
         assertValidSchema(
-            h.requests[4]?.params,
+            requestParams(h, "turn/start"),
             codexSchemasFixture.schemas["turn/start"],
             "resumed turn/start",
         );
-        expect(h.requests[4]?.params).toEqual({
+        expect(requestParams(h, "turn/start")).toEqual({
             threadId: "thr-archived-1",
             input: [{ type: "text", text: "Continue" }],
             model: "gpt-6.2",
@@ -1146,7 +1160,7 @@ describe("CodexAppServerDriver lifecycle, streaming, approvals & config", () => 
                 "mcp_servers.taskflow.tool_timeout_sec": 120,
             },
         });
-        expect(h.requests[2]?.params).toEqual({
+        expect(requestParams(h, "turn/start")).toEqual({
             threadId: "thr-yolo",
             input: [{ type: "text", text: "Run freely" }],
             approvalPolicy: "never",
@@ -1158,7 +1172,7 @@ describe("CodexAppServerDriver lifecycle, streaming, approvals & config", () => 
             "yolo thread/start",
         );
         assertValidSchema(
-            h.requests[2]?.params,
+            requestParams(h, "turn/start"),
             codexSchemasFixture.schemas["turn/start"],
             "yolo turn/start",
         );
@@ -1549,7 +1563,7 @@ describe("CodexAppServerDriver lifecycle, streaming, approvals & config", () => 
         const h = rpcFactory.getHarness();
 
         await handle.sendPrompt("Turn 1");
-        const turn1Params = h.requests[2]?.params as Record<string, unknown>;
+        const turn1Params = requestParams(h, "turn/start", 0) as Record<string, unknown>;
         assertValidSchema(
             turn1Params,
             codexSchemasFixture.schemas["turn/start"],
@@ -1567,7 +1581,7 @@ describe("CodexAppServerDriver lifecycle, streaming, approvals & config", () => 
 
         await handle.setConfig?.({ sandbox: "read-only" });
         await handle.sendPrompt("Turn 2");
-        const turn2Params = h.requests[3]?.params as Record<string, unknown>;
+        const turn2Params = requestParams(h, "turn/start", 1) as Record<string, unknown>;
         expect(turn2Params.sandboxPolicy).toEqual({ type: "readOnly" });
 
         const turn2Id = (
@@ -1580,7 +1594,7 @@ describe("CodexAppServerDriver lifecycle, streaming, approvals & config", () => 
 
         await handle.setConfig?.({ sandbox: "workspace-write" });
         await handle.sendPrompt("Turn 3");
-        const turn3Params = h.requests[4]?.params as Record<string, unknown>;
+        const turn3Params = requestParams(h, "turn/start", 2) as Record<string, unknown>;
         expect(turn3Params.sandboxPolicy).toEqual(configuredPolicy);
 
         await handle.close();
@@ -1961,7 +1975,7 @@ describe("CodexAppServerDriver lifecycle, streaming, approvals & config", () => 
             }),
             cb1.callbacks,
         );
-        expect(unused.rpcFactory.getHarness().requests.map((r) => r.method)).toEqual([
+        expect(rpcMethods(unused.rpcFactory.getHarness())).toEqual([
             "initialize",
             "thread/resume",
             "thread/start",
@@ -4643,5 +4657,204 @@ describe("CodexAppServerDriver prompt images", () => {
         expect(items.length).toBe(1);
         expect("attachments" in items[0]).toBe(false);
         await handle.close();
+    });
+});
+
+describe("CodexAppServerDriver commands", () => {
+    const THREAD = "thr-cmd";
+    const UNSLOP = skill("unslop", "/skills/unslop/SKILL.md", { description: "Cut AI tells" });
+    const COMPACT = {
+        name: "compact",
+        description: "Summarize the conversation to free up context",
+        kind: "command",
+    } as const;
+    const REVIEW = {
+        name: "review",
+        description: "Review uncommitted changes",
+        argumentHint: "[instructions]",
+        kind: "command",
+    } as const;
+
+    function skill(
+        name: string,
+        path: string,
+        extra: Record<string, unknown> = {},
+    ): Record<string, unknown> {
+        return {
+            name,
+            path,
+            description: `${name} description`,
+            enabled: true,
+            scope: "user",
+            pluginId: null,
+            ...extra,
+        };
+    }
+
+    function skillsReply(...skills: Array<Record<string, unknown>>): unknown {
+        return { data: [{ cwd: "/repo/project", skills, errors: [] }] };
+    }
+
+    async function startSession(
+        opts: {
+            skillsList?: () => unknown;
+            onRequest?: (method: string, params: unknown) => unknown;
+            startCtx?: Partial<SdkDriverStartContext>;
+            initTimeoutMs?: number;
+            interruptTimeoutMs?: number;
+        } = {},
+    ) {
+        let turnCount = 0;
+        const rpcFactory = createFakeRpcFactory(
+            (method, params) => {
+                const answer = opts.onRequest?.(method, params);
+                if (answer !== undefined) return answer;
+                if (method === "thread/start") return { thread: { id: THREAD } };
+                if (method === "turn/start") {
+                    turnCount += 1;
+                    return { turn: { id: `turn-${turnCount}`, status: "inProgress", items: [] } };
+                }
+                return {};
+            },
+            { skillsList: opts.skillsList },
+        );
+        const driver = new CodexAppServerDriver({
+            createRpcClient: rpcFactory.createRpcClient,
+            resolveExecutable: () => "/usr/local/bin/codex",
+            buildPath: () => "/usr/local/bin",
+            initTimeoutMs: opts.initTimeoutMs,
+            interruptTimeoutMs: opts.interruptTimeoutMs,
+        });
+        const cb = makeCallbacks();
+        const handle = await driver.start(makeStartCtx(opts.startCtx), cb.callbacks);
+        return { cb, handle, h: rpcFactory.getHarness() };
+    }
+
+    describe("list", () => {
+        test("compact and review come first, then enabled skills with their shortest description", async () => {
+            const { handle, h } = await startSession({
+                skillsList: () =>
+                    skillsReply(
+                        skill("a", "/a", {
+                            interface: { shortDescription: "from interface" },
+                            shortDescription: "legacy",
+                        }),
+                        skill("b", "/b", { shortDescription: "legacy" }),
+                        skill("off", "/off", { enabled: false }),
+                        skill("review", "/review"),
+                        UNSLOP,
+                        skill("unslop", "/other/unslop"),
+                    ),
+            });
+            expect(await handle.listCommands?.()).toEqual([
+                COMPACT,
+                REVIEW,
+                { name: "a", description: "from interface", kind: "skill" },
+                { name: "b", description: "legacy", kind: "skill" },
+                { name: "unslop", description: "Cut AI tells", kind: "skill" },
+            ]);
+            const listed = h.requests.filter((r) => r.method === "skills/list");
+            expect(listed.length).toBe(1);
+            expect(listed[0]?.params).toEqual({ cwds: ["/repo/project"] });
+            expect(listed[0]?.opts?.timeoutMs).toBeGreaterThan(9_000);
+            expect(listed[0]?.opts?.timeoutMs).toBeLessThanOrEqual(10_000);
+            assertValidSchema(
+                listed[0]?.params,
+                codexSchemasFixture.schemas["skills/list"],
+                "skills/list",
+            );
+            await handle.close();
+        });
+
+        test("a skill whose name can't be typed as one command is left out", async () => {
+            const { handle } = await startSession({
+                skillsList: () =>
+                    skillsReply(skill("two words", "/w"), skill("a/b", "/ab"), UNSLOP),
+            });
+            const names = (await handle.listCommands?.())?.map((c) => c.name);
+            expect(names).toEqual(["compact", "review", "unslop"]);
+            await handle.close();
+        });
+
+        test("a failed lookup still lists compact and review, and the next request asks again", async () => {
+            let fail = true;
+            const { handle } = await startSession({
+                skillsList: () => {
+                    if (fail) throw new Error("no skills today");
+                    return skillsReply(UNSLOP);
+                },
+            });
+            expect(await handle.listCommands?.()).toEqual([COMPACT, REVIEW]);
+            fail = false;
+            expect((await handle.listCommands?.())?.map((c) => c.name)).toEqual([
+                "compact",
+                "review",
+                "unslop",
+            ]);
+            await handle.close();
+        });
+
+        test("skills/changed drops the list, and a failed refresh never falls back to it", async () => {
+            let reply: () => unknown = () => skillsReply(UNSLOP);
+            const { handle, h } = await startSession({ skillsList: () => reply() });
+            expect((await handle.listCommands?.())?.length).toBe(3);
+
+            reply = () => skillsReply(skill("fresh", "/fresh"));
+            h.emitNotification("skills/changed", {});
+            expect((await handle.listCommands?.())?.map((c) => c.name)).toEqual([
+                "compact",
+                "review",
+                "fresh",
+            ]);
+
+            reply = () => {
+                throw new Error("gone");
+            };
+            h.emitNotification("skills/changed", {});
+            expect(await handle.listCommands?.()).toEqual([COMPACT, REVIEW]);
+            await handle.close();
+        });
+
+        test("skills/changed during a lookup: the old reply is never listed", async () => {
+            const lookups: Array<ReturnType<typeof Promise.withResolvers<unknown>>> = [];
+            const { handle, h } = await startSession({
+                skillsList: () => {
+                    const lookup = Promise.withResolvers<unknown>();
+                    lookups.push(lookup);
+                    return lookup.promise;
+                },
+            });
+            const listed = handle.listCommands?.();
+            h.emitNotification("skills/changed", {});
+            lookups[0]?.resolve(skillsReply(skill("stale", "/stale")));
+            await Bun.sleep(1);
+            expect(lookups.length).toBe(2);
+            lookups[1]?.resolve(skillsReply(UNSLOP));
+            expect((await listed)?.map((c) => c.name)).toEqual(["compact", "review", "unslop"]);
+            await handle.close();
+        });
+
+        test("skills/changed during a lookup that then fails: the new list is still loaded", async () => {
+            const first = Promise.withResolvers<unknown>();
+            let calls = 0;
+            const { handle, h } = await startSession({
+                skillsList: () => {
+                    calls += 1;
+                    return calls === 1 ? first.promise : skillsReply(UNSLOP);
+                },
+            });
+            const listed = handle.listCommands?.();
+            h.emitNotification("skills/changed", {});
+            first.reject(new Error("rescan interrupted"));
+            expect((await listed)?.map((c) => c.name)).toEqual(["compact", "review", "unslop"]);
+            await handle.close();
+        });
+
+        test("a pending lookup holds up neither the start nor an ordinary prompt", async () => {
+            const { handle, h } = await startSession({ skillsList: () => new Promise(() => {}) });
+            await handle.sendPrompt("hello");
+            expect(rpcMethods(h)).toEqual(["initialize", "thread/start", "turn/start"]);
+            await handle.close();
+        });
     });
 });

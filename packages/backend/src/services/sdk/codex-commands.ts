@@ -1,0 +1,67 @@
+import type { SdkCommand } from "@taskflow/shared";
+import { parseSlashCommand, toSdkCommand } from "./sdk-commands";
+
+export interface CodexSkill {
+    name: string;
+    path: string;
+    description: string;
+}
+
+/** What Taskflow runs for Codex through its own requests; a skill of the same name is hidden. */
+const CODEX_COMMANDS: readonly SdkCommand[] = [
+    toSdkCommand({
+        name: "compact",
+        description: "Summarize the conversation to free up context",
+        kind: "command",
+    }),
+    toSdkCommand({
+        name: "review",
+        description: "Review uncommitted changes",
+        argumentHint: "[instructions]",
+        kind: "command",
+    }),
+];
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+    return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function firstText(...values: unknown[]): string {
+    return values.find((v): v is string => typeof v === "string" && v.trim().length > 0) ?? "";
+}
+
+/** The enabled skills of a `skills/list` reply that can be typed as `/name`; first of each name wins. */
+export function parseCodexSkills(result: unknown): CodexSkill[] {
+    if (!isRecord(result) || !Array.isArray(result.data)) {
+        throw new Error("Codex returned an unreadable skill list");
+    }
+    const skills = new Map<string, CodexSkill>();
+    for (const entry of result.data) {
+        if (!isRecord(entry) || !Array.isArray(entry.skills)) continue;
+        for (const raw of entry.skills) {
+            if (!isRecord(raw) || raw.enabled !== true) continue;
+            const { name, path } = raw;
+            if (typeof name !== "string" || typeof path !== "string" || skills.has(name)) continue;
+            if (parseSlashCommand(`/${name}`)?.name !== name) continue;
+            const shortDescription = isRecord(raw.interface)
+                ? raw.interface.shortDescription
+                : undefined;
+            skills.set(name, {
+                name,
+                path,
+                description: firstText(shortDescription, raw.shortDescription, raw.description),
+            });
+        }
+    }
+    return [...skills.values()];
+}
+
+export function buildCodexCommands(skills: readonly CodexSkill[]): SdkCommand[] {
+    const taken = new Set(CODEX_COMMANDS.map((command) => command.name));
+    return [
+        ...CODEX_COMMANDS,
+        ...skills
+            .filter((skill) => !taken.has(skill.name))
+            .map(({ name, description }) => toSdkCommand({ name, description, kind: "skill" })),
+    ];
+}

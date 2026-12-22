@@ -40,6 +40,7 @@ import {
 import appPackage from "../../../../../electron/package.json";
 import { inheritedAgentHome } from "../agent-accounts";
 import { extractToolOutputImageBlocks } from "../media/tool-images";
+import { buildCodexCommands, parseCodexSkills, type CodexSkill } from "./codex-commands";
 import type { StopProcess } from "../process-stopper";
 import { buildShellPath } from "../shell-path";
 import {
@@ -67,6 +68,8 @@ import {
 
 const DEFAULT_INIT_TIMEOUT_MS = 20_000;
 const DEFAULT_INTERRUPT_TIMEOUT_MS = 10_000;
+/** For one skill lookup, including the repeats `skills/changed` asks for meanwhile. */
+const SKILLS_TIMEOUT_MS = 10_000;
 
 const SCRUBBED_INHERITED_ENV_KEYS = new Set(["ELECTRON_RUN_AS_NODE"]);
 
@@ -1090,6 +1093,41 @@ export class CodexAppServerDriver implements SdkSessionDriver {
         let commandCaptureTimer: ReturnType<typeof setTimeout> | undefined;
         let commandCaptureInterval: ReturnType<typeof setInterval> | undefined;
         let lastCommandCaptureAt = 0;
+
+        /** Null until loaded, and again whenever Codex reports a change. */
+        let skills: CodexSkill[] | null = null;
+        let skillsLoad: Promise<void> | null = null;
+        let skillsRevision = 0;
+
+        /** Joins the lookup in flight, if any. Rejects when the list could not be loaded. */
+        const loadSkills = (): Promise<void> => {
+            const load = async (): Promise<void> => {
+                const deadline = Date.now() + SKILLS_TIMEOUT_MS;
+                for (;;) {
+                    const revision = skillsRevision;
+                    const timeoutMs = deadline - Date.now();
+                    if (timeoutMs <= 0) throw new Error("Codex skill lookup timed out");
+                    let loaded: CodexSkill[] | null = null;
+                    let failure: unknown;
+                    try {
+                        loaded = parseCodexSkills(
+                            await rpc.request("skills/list", { cwds: [ctx.cwd] }, { timeoutMs }),
+                        );
+                    } catch (err) {
+                        failure = err;
+                    }
+                    // The skills changed while Codex was answering: this may be the old list.
+                    if (revision !== skillsRevision) continue;
+                    if (loaded === null) throw failure;
+                    skills = loaded;
+                    return;
+                }
+            };
+            skillsLoad ??= load().finally(() => {
+                skillsLoad = null;
+            });
+            return skillsLoad;
+        };
 
         const clearPendingCommandCaptureTimer = (): void => {
             if (commandCaptureTimer !== undefined) {
@@ -2540,6 +2578,11 @@ export class CodexAppServerDriver implements SdkSessionDriver {
                     }
                     return;
                 }
+                case "skills/changed": {
+                    skillsRevision += 1;
+                    skills = null;
+                    return;
+                }
                 case "serverRequest/resolved": {
                     const reqId = params.requestId;
                     if (typeof reqId !== "string" && typeof reqId !== "number") return;
@@ -3068,6 +3111,9 @@ export class CodexAppServerDriver implements SdkSessionDriver {
             });
         }
 
+        // In the background: a slow lookup must not hold up the session.
+        void loadSkills().catch(() => undefined);
+
         let closePromise: Promise<void> | null = null;
 
         const handle: SdkDriverHandle = {
@@ -3076,6 +3122,11 @@ export class CodexAppServerDriver implements SdkSessionDriver {
             imageInput: true,
 
             activeSteering: true,
+
+            listCommands: async () => {
+                if (skills === null) await loadSkills().catch(() => undefined);
+                return buildCodexCommands(skills ?? []);
+            },
 
             sendPrompt: async (text: string, images: SdkPromptImage[] = []): Promise<void> => {
                 if (closed || closing || forceStopping) {
