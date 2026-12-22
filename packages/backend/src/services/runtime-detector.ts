@@ -59,7 +59,7 @@ export async function detectRuntimes(): Promise<RuntimeInfo[]> {
 
 const KNOWN_AGENTS: AgentType[] = ["claude", "codex", "opencode", "pi", "kimi", "antigravity"];
 
-const AGENT_CLI_COMMANDS: Record<AgentType, string> = {
+export const AGENT_CLI_COMMANDS: Record<AgentType, string> = {
     claude: "claude",
     codex: "codex",
     opencode: "opencode",
