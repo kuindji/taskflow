@@ -80,6 +80,7 @@ function seed() {
             defaultModel: "default",
             defaultEffort: "default",
             permissionMode: "default",
+            useBuiltInSdk: false,
         },
         codex: {
             accounts: [{ id: "work", name: "remote work", homeDir: "/remote/home" }],

@@ -42,6 +42,7 @@ const DEFAULT_CLAUDE = {
     permissionMode: "default" as const,
     accounts: [],
     defaultAccount: "default",
+    useBuiltInSdk: false,
 };
 const DEFAULT_CODEX = {
     defaultModel: "",
@@ -634,6 +635,7 @@ describe("SettingsStore", () => {
                     defaultModel: 42,
                     defaultEffort: "turbo",
                     permissionMode: "reckless",
+                    useBuiltInSdk: "yes",
                 },
                 remoteAgent: { permissionMode: "reckless" },
             }),
@@ -642,6 +644,13 @@ describe("SettingsStore", () => {
         const settings = await store.get();
         expect(settings.claude).toEqual(DEFAULT_CLAUDE);
         expect(settings.remoteAgent).toEqual(DEFAULT_REMOTE_AGENT);
+    });
+
+    it("saves the choice of the built-in Claude SDK", async () => {
+        await store.update({ claude: { useBuiltInSdk: true } });
+        expect((await store.get()).claude.useBuiltInSdk).toBe(true);
+        await store.update({ claude: { defaultModel: "opus" } });
+        expect((await store.get()).claude.useBuiltInSdk).toBe(true);
     });
 
     it("accepts current Claude manual and ultracode settings", async () => {

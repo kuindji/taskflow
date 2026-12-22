@@ -147,6 +147,8 @@ export async function createSdkSessionHarness(
         mediaStore?: MediaStore;
         /** Reuse an earlier harness's temp dir: a backend restart over the same files. */
         tempDir?: string;
+        /** Used for sessions instead of the fake one. */
+        sdkDriver?: SdkSessionDriver;
     } = {},
 ) {
     const tempDir = opts.tempDir ?? (await realpath(await mkdtemp(join(tmpdir(), prefix))));
@@ -204,7 +206,7 @@ export async function createSdkSessionHarness(
         isMobileSessionActive: (id) => activeMobileSessions.has(id),
         isSessionMobileEligible: (id) => lifecycle.isSessionMobileEligible(id),
         loadTranscript: (id, ctx, build) => lifecycle.loadSdkTranscript(id, ctx, build),
-        drivers: [driver],
+        drivers: [opts.sdkDriver ?? driver],
         coalesceWindowMs: 10,
         claimAttachments: opts.claimAttachments,
     });

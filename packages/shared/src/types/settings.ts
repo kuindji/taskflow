@@ -32,6 +32,8 @@ export interface ClaudeSettings {
     accounts: AgentAccount[];
     /** Account id or "default". */
     defaultAccount: string;
+    /** SDK sessions stay on the SDK this release was built with. */
+    useBuiltInSdk: boolean;
 }
 
 export interface CodexSettings {

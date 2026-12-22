@@ -87,6 +87,7 @@ import { FlowRunner } from "./services/flow-runner";
 import { createSessionLifecycle } from "./services/session-lifecycle";
 import { SdkSessionManager } from "./services/sdk/sdk-session-manager";
 import { ClaudeSdkDriver } from "./services/sdk/claude-driver";
+import { createClaudeSdkStore } from "./services/sdk/claude-sdk-store";
 import { CodexAppServerDriver } from "./services/sdk/codex-driver";
 import { AcpDriver } from "./services/sdk/acp-driver";
 import { KeyedQueue } from "./services/keyed-queue";
@@ -102,7 +103,7 @@ import { DevServerStore } from "./services/dev-server-store";
 import { createDevServerService } from "./services/dev-server-service";
 import { registerDevServerHandlers } from "./handlers/dev-server";
 import { createProviderChecker } from "./services/provider-updates/provider-checker";
-import { resolveProviderPlan } from "./services/provider-updates/provider-definitions";
+import { readVersion, resolveProviderPlan } from "./services/provider-updates/provider-definitions";
 import { createProviderUpdateService } from "./services/provider-updates/provider-update-service";
 import { createUpdateLock } from "./services/provider-updates/update-lock";
 import { runUpdateCommand } from "./services/provider-updates/update-runner";
@@ -376,6 +377,11 @@ async function main() {
                 createToolImageSink(mediaStore, sessionId, htmlRenderService.previewImages),
         });
         mobileRefs.sessionLifecycle = sessionLifecycle;
+        const claudeSdkStore = createClaudeSdkStore({
+            dir: config.claudeSdkDir,
+            instanceId: config.instanceId,
+        });
+        const useBuiltInClaudeSdk = async () => (await settingsStore.get()).claude.useBuiltInSdk;
         // The attachment store needs the manager (uploadTarget), so it is built after it.
         const attachmentsRef: { current?: AttachmentStore } = {};
         const sdkSessionManager = new SdkSessionManager({
@@ -392,7 +398,12 @@ async function main() {
             loadTranscript: (sessionId, callerCtx, build) =>
                 sessionLifecycle.loadSdkTranscript(sessionId, callerCtx, build),
             drivers: [
-                new ClaudeSdkDriver(),
+                new ClaudeSdkDriver({
+                    sdkStore: claudeSdkStore,
+                    useBuiltInSdk: useBuiltInClaudeSdk,
+                    // Never to the store: a session that outlived an update runs the old CLI.
+                    onCliVersion: (version) => providerUpdates.reportVersion("claude", version),
+                }),
                 new CodexAppServerDriver(),
                 new AcpDriver("opencode"),
                 new AcpDriver("kimi"),
@@ -687,6 +698,11 @@ async function main() {
         });
         registerAttributeHandlers({ router, store, broadcast: server.broadcast });
         const agents = await detectAgents();
+        claudeSdkStore.setUseBuiltIn(await useBuiltInClaudeSdk());
+        await claudeSdkStore.init(
+            readVersion(agents.find(({ type }) => type === "claude")?.version ?? ""),
+        );
+        settingsStore.onUpdated(({ claude }) => claudeSdkStore.setUseBuiltIn(claude.useBuiltInSdk));
         registerSessionHandlers({
             router,
             ptyManager,
@@ -785,6 +801,16 @@ async function main() {
             logsDir: config.providerUpdateLogsDir,
             countLiveSessions: () => sessionLifecycle.countLiveSessionsByAgent(),
             broadcast: server.broadcast,
+        });
+        const followClaude = async (cliVersion: string | undefined) => {
+            // Another backend may have changed the settings file.
+            claudeSdkStore.setUseBuiltIn(await useBuiltInClaudeSdk());
+            if (cliVersion) await claudeSdkStore.follow(cliVersion);
+        };
+        providerUpdates.onChecked(({ claude }) => {
+            followClaude(claude).catch((error: unknown) => {
+                console.error("[claude-sdk] Could not follow the Claude CLI:", error);
+            });
         });
         registerProviderUpdateHandlers({ router, providerUpdates });
         registerBrowserHandlers({ router, browserTabService });
