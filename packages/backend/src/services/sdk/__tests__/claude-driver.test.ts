@@ -621,6 +621,44 @@ describe("ClaudeSdkDriver", () => {
         await handle.close();
     });
 
+    test("reports running background work from background_tasks_changed until the process exits", async () => {
+        const { queryFn, getLast } = createFakeQueryFn();
+        const driver = new ClaudeSdkDriver({
+            queryFn,
+            resolveExecutable: () => ({ kind: "native", executablePath: "/usr/local/bin/claude" }),
+        });
+        const handle = await driver.start(makeStartCtx(), createEventCollector().callbacks);
+        const ctrl = getLast();
+        const pushTasks = async (tasks: Array<Record<string, unknown>>) => {
+            ctrl.pushMessage({
+                type: "system",
+                subtype: "background_tasks_changed",
+                tasks: tasks.map((task, i) => ({ task_id: `b${i}`, description: "", ...task })),
+                uuid: crypto.randomUUID(),
+                session_id: "s-bg",
+            } as unknown as SDKMessage);
+            await flushMicrotasks();
+        };
+        expect(handle.backgroundWork?.()).toEqual({ commands: 0, other: 0 });
+
+        await pushTasks([
+            { task_type: "local_bash" },
+            { task_type: "local_agent" },
+            { task_type: "local_bash", ambient: true },
+        ]);
+        expect(handle.backgroundWork?.()).toEqual({ commands: 1, other: 1 });
+
+        await pushTasks([]);
+        expect(handle.backgroundWork?.()).toEqual({ commands: 0, other: 0 });
+
+        await pushTasks([{ task_type: "local_bash" }]);
+        expect(handle.backgroundWork?.()).toEqual({ commands: 1, other: 0 });
+        ctrl.end();
+        await flushMicrotasks();
+        expect(handle.backgroundWork?.()).toEqual({ commands: 0, other: 0 });
+        await handle.close();
+    });
+
     test("reports context size from root messages only, and the limit of the root model", async () => {
         const { queryFn, getLast } = createFakeQueryFn();
         const driver = new ClaudeSdkDriver({

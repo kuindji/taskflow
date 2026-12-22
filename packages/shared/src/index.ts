@@ -15,6 +15,7 @@ export * from "./types/ws";
 export * from "./types/file";
 export * from "./types/git";
 export * from "./types/system";
+export * from "./types/restart";
 export * from "./types/backend";
 export * from "./types/settings";
 export * from "./types/mobile";

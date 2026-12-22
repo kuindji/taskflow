@@ -141,6 +141,14 @@ export class SdkSteerUnsupportedError extends SdkDefinitivePreDeliveryError {
     }
 }
 
+/** Work an agent left running outside its turns. */
+export interface SdkBackgroundWork {
+    /** Shell commands; a dev server started by the agent is one of these. */
+    commands: number;
+    /** Everything else, such as background subagents. */
+    other: number;
+}
+
 export interface SdkDriverHandle {
     /**
      * When true, `interrupt({ force: true })` and `close()` own full process-tree
@@ -174,6 +182,8 @@ export interface SdkDriverHandle {
     /** Returns true while process-tree discovery or termination signaling is actively in flight. */
     hasPendingSignals?(): boolean;
     getPid?(): number | null;
+    /** Background work running right now. Absent = the agent can't tell. */
+    backgroundWork?(): SdkBackgroundWork;
 }
 
 export interface SdkSessionDriver {

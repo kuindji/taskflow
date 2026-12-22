@@ -61,6 +61,7 @@ import { buildShellPath } from "../shell-path";
 import { resolveClaudeLaunchDescriptor, type ClaudeLaunchDescriptor } from "./claude-executable";
 import type {
     SdkDriverCallbacks,
+    SdkBackgroundWork,
     SdkDriverHandle,
     SdkDriverStartContext,
     SdkMediaSink,
@@ -1317,6 +1318,7 @@ export class ClaudeSdkDriver implements SdkSessionDriver {
         let initHintsModernCli = false;
         let producerIsLegacyNoUuid = false;
         let hasPendingBackgroundWork = false;
+        let backgroundWork: SdkBackgroundWork = { commands: 0, other: 0 };
         let currentTurnMatchedActivePrompt = false;
         let currentTurnMismatchPrompt = false;
         let currentTurnBackgroundId: string | null = null;
@@ -1803,6 +1805,7 @@ export class ClaudeSdkDriver implements SdkSessionDriver {
         const notifyProcessExit = () => {
             if (processExitNotified) return;
             processExitNotified = true;
+            backgroundWork = { commands: 0, other: 0 };
             callbacks.onProcessExit?.();
         };
 
@@ -3475,6 +3478,14 @@ export class ClaudeSdkDriver implements SdkSessionDriver {
                 return;
             }
 
+            if (msg.type === "system" && msg.subtype === "background_tasks_changed") {
+                // Always the full set, so it replaces what was known.
+                const tasks = msg.tasks.filter((task) => !task.ambient);
+                const commands = tasks.filter((task) => task.task_type === "local_bash").length;
+                backgroundWork = { commands, other: tasks.length - commands };
+                return;
+            }
+
             if (msg.type === "system" && msg.subtype === "compact_boundary") {
                 // No model call follows a manual /compact; without a count, hide the old size.
                 emitContextUsage({ contextTokens: msg.compact_metadata.post_tokens ?? 0 });
@@ -4198,6 +4209,7 @@ export class ClaudeSdkDriver implements SdkSessionDriver {
             hasPendingSignals,
 
             getPid: () => childPid,
+            backgroundWork: () => ({ ...backgroundWork }),
         };
 
         return handle;

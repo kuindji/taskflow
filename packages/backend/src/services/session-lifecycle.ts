@@ -3075,6 +3075,7 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
         const shutdownDeadline = Date.now() + 5_000;
         acceptingLaunches = false;
         acceptingMoves = false;
+        sdkSessionManager?.beginStopping();
 
         // Cancel and settle any in-flight launches and moves before marking interrupted.
         const inFlightHandles: InFlightLaunch[] = [];
