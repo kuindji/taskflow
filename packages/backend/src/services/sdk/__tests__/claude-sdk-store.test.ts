@@ -702,6 +702,24 @@ describe("Claude SDK store", () => {
             expect(registry.downloads()).toHaveLength(1);
         });
 
+        test("for an older CLI leaves the active SDK at once, also while the worker waits", async () => {
+            await registry.publish("0.3.358");
+            await registry.publish("0.3.360");
+            const store = open();
+            await store.follow("2.1.358");
+            await store.follow("2.1.360");
+            await registry.publish("0.3.361");
+            await mkdir(join(dir, "store.lock"));
+            const newer = store.follow("2.1.361");
+            await Bun.sleep(20);
+            const older = store.follow("2.1.359");
+            const { builtIn } = store.active();
+            await rm(join(dir, "store.lock"), { recursive: true });
+            await Promise.all([newer, older]);
+            expect(builtIn).toBe(true);
+            expect(store.active().version).toBe("0.3.358");
+        });
+
         test("is handled when it comes just as the worker ends", async () => {
             await registry.publish("0.3.358");
             await registry.publish("0.3.360");

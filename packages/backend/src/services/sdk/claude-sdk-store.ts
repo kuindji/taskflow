@@ -508,6 +508,8 @@ function createClaudeSdkStore(deps: ClaudeSdkStoreDeps): ClaudeSdkStore {
             next.online !== wish.online
         ) {
             wish = next;
+            // The worker may be waiting for the lock. It looks for what to go back to.
+            if (!current.builtIn && !isUsable(current.version, wish)) switchTo(builtIn);
             changed.abort();
             changed = new AbortController();
         }
