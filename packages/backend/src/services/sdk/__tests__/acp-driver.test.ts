@@ -2788,7 +2788,12 @@ describe("AcpDriver", () => {
             ]);
             expect(await handle.listCommands?.()).toEqual([
                 { name: "compact", description: "Compact", kind: "command" },
-                { name: "skill:unslop", description: "Cut AI tells", kind: "skill" },
+                {
+                    name: "skill:unslop",
+                    description: "Cut AI tells",
+                    aliases: ["unslop"],
+                    kind: "skill",
+                },
             ]);
             await handle.close();
         });
@@ -2801,7 +2806,7 @@ describe("AcpDriver", () => {
                 { name: "skill:ship", description: "Ship" },
             ]);
             expect(await handle.listCommands?.()).toEqual([
-                { name: "skill:ship", description: "Ship", kind: "skill" },
+                { name: "skill:ship", description: "Ship", aliases: ["ship"], kind: "skill" },
             ]);
             await handle.close();
         });
@@ -2815,7 +2820,25 @@ describe("AcpDriver", () => {
             ]);
             expect(await handle.listCommands?.()).toEqual([
                 { name: "status", description: "Show status", kind: "command" },
-                { name: "skill:compact", description: "Custom compact", kind: "skill" },
+                {
+                    name: "skill:compact",
+                    description: "Custom compact",
+                    aliases: ["compact"],
+                    kind: "skill",
+                },
+            ]);
+            await handle.close();
+        });
+
+        test("a Kimi skill has no short name when another skill is called that", async () => {
+            const { handle, advertise } = await startCommandsSession("kimi");
+            advertise([
+                { name: "deploy", description: "Its own skill" },
+                { name: "skill:deploy", description: "Deploy" },
+            ]);
+            expect(await handle.listCommands?.()).toEqual([
+                { name: "deploy", description: "Its own skill", kind: "skill" },
+                { name: "skill:deploy", description: "Deploy", kind: "skill" },
             ]);
             await handle.close();
         });

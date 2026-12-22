@@ -5387,14 +5387,24 @@ export class AcpDriver implements SdkSessionDriver {
                     if (this.agentType === "opencode" && !OPENCODE_SAFE_COMMANDS.has(name))
                         continue;
                     let kind: SdkCommand["kind"] = "command";
+                    let aliases: string[] | undefined;
                     if (this.agentType === "kimi") {
                         // Kimi cuts the name at a space and takes one with a slash as plain text.
                         if (parseKimiSlashCommand(`/${name}`)?.commandName !== name) continue;
                         if (!KIMI_LOCAL_BUILTIN_COMMANDS.has(name)) kind = "skill";
                         // Kimi looks for a skill first, so `/compact` would run `skill:compact`.
                         else if (availableCommands.has(`skill:${name}`)) continue;
+                        // `/deploy` runs `skill:deploy`, unless a skill is called `deploy`.
+                        const short = /^skill:(.+)$/.exec(name)?.[1];
+                        if (
+                            short !== undefined &&
+                            (!availableCommands.has(short) ||
+                                KIMI_LOCAL_BUILTIN_COMMANDS.has(short))
+                        ) {
+                            aliases = [short];
+                        }
                     }
-                    commands.push(toSdkCommand({ ...command, kind }));
+                    commands.push(toSdkCommand({ ...command, aliases, kind }));
                 }
                 return commands;
             },
