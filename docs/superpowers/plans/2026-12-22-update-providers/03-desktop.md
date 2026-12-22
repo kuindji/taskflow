@@ -37,7 +37,7 @@ interface ProviderUpdateStoreState {
 - **Rows:** `available` and `blocked` ones, plus any with a run. Icon and label from the existing agent icon and label helpers. Text by state:
   - available: `2.0.29 → 2.6.6`, button `Update`
   - blocked: versions, then the reason; no button
-  - waiting: `Waiting…`; updating: `Updating…`; no button
+  - waiting: `Waiting…`; updating: `Updating…`; no button, no versions (they can be unknown here)
   - updated: `Updated to 2.6.6`
   - confirm: versions, `More sessions started. Confirm to update.`, button `Update`, which opens the dialog with the current count
   - failed: versions, `Update failed: <message>` in the error colour, selectable, at most 6 lines, button `Retry` if it can start

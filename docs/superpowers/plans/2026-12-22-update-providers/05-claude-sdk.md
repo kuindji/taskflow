@@ -11,13 +11,15 @@
 ```ts
 interface ClaudeSdk { version: string; builtIn: boolean; query: ClaudeQueryFn }
 interface ClaudeSdkStore {
-    init(): Promise<void>; // loads this instance's recorded choice; built-in on any problem
+    /** Loads this instance's recorded choice; built-in on any problem or when the CLI version is unknown. */
+    init(cliVersion: string | null): Promise<void>;
     active(): ClaudeSdk; // synchronous, never waits for a download
     builtIn(): ClaudeSdk;
     /** Finds, downloads and activates the match. Concurrent calls join; never throws. */
     follow(cliVersion: string): Promise<void>;
     markBad(version: string): Promise<void>;
     setUseBuiltIn(value: boolean): void;
+    onActiveChanged(listener: () => void): () => void;
 }
 ```
 
@@ -26,13 +28,16 @@ interface ClaudeSdkStore {
 - Download from the manifest's `dist.tarball` only when its host is `registry.npmjs.org`; 60-second timeout, aborted while streaming once it passes 20 MB. After unpacking, refuse more than 100 MB in total or an `sdk.mjs` over 10 MB. Check `dist.integrity` (sha512) over the bytes before unpacking.
 - Unpack with `Bun.Archive`. Keep exactly `package/sdk.mjs`, `package/package.json` and `package/LICENSE.md`; never write by an archive's own path. Write to `<dir>/.tmp-<uuid>/`, record sha512 of `sdk.mjs` in `taskflow.json` there, then rename to `<dir>/<version>/`. If the folder already exists, check it like any load and use it.
 - Load: check the recorded sha512, `import(pathToFileURL(…))`, and require `typeof query === "function"` through a type guard. A failure here deletes that version's folder and keeps the active SDK.
+- `follow` returns without a lookup when the active SDK is `0.3.N` for CLI `2.1.N`, so calling it after every check is cheap.
 - **The newest wish wins.** `follow` remembers the latest CLI version it was asked for. A finished lookup or download activates only if that is still the latest, the switch is off and the version is not bad.
 - `markBad` removes the version from `active()` at once, before anything is written, going to the previous recorded version if it is good, else the built-in. A failed write is logged and never fails a session.
+- `active()` is the built-in SDK until `init` finishes.
+- Another backend may mark a version bad. `follow` reads `bad.json` first, drops an active version found there, and reads it again under the lock before activating. Between two calls the other backend may try the bad version once more; its own fallback covers that.
 - `init` checks the recorded choice like any other load: built-in floor, `0.3` line, not above the installed CLI, not bad.
 - `<dir>/state-<instanceId>.json` holds `{ active, previous }`; `<dir>/bad.json` holds `{ versions }`. Both use `write-file-atomic`. The final rename together with recording the choice, changes to `bad.json`, deleting a folder that failed to load, and cleanup each run inside `acquireFileMutationLock(<dir>/store)`, because backends share the folder. Lookups and downloads stay outside it. Cleanup after activating removes version folders no instance's state names, and `.tmp-*` folders older than a day.
-- `setUseBuiltIn(true)`: `active()` is the built-in SDK and `follow` does nothing. `false` restores the recorded choice.
+- `setUseBuiltIn(true)`: `active()` is the built-in SDK, and `follow` only remembers the version. `false` runs `init`'s check on the recorded choice with the remembered version, then `follow`. `init` with the switch on also only remembers.
 
-- [ ] **Step 1: Failing tests** with a fake registry and small real tarballs: exact match; missing patch picks the nearest older one; older CLI, `2.2.0` and `0.4` use the built-in; wrong checksum, truncated tarball, foreign tarball host, missing `query` and a tampered `sdk.mjs` after restart are never active; bad versions are skipped after a restart and a newer match is used; cleanup keeps a version another instance's state names; `active()` answers during a hanging download; a slow lookup for an old CLI version finishing last changes nothing; `markBad` takes effect before its write finishes; two stores on one folder marking different versions keep both marks.
+- [ ] **Step 1: Failing tests** with a fake registry and small real tarballs: exact match; missing patch picks the nearest older one; older CLI, `2.2.0` and `0.4` use the built-in; wrong checksum, truncated tarball, foreign tarball host, missing `query` and a tampered `sdk.mjs` after restart are never active; bad versions are skipped after a restart and a newer match is used; cleanup keeps a version another instance's state names; `active()` answers during a hanging download; a slow lookup for an old CLI version finishing last changes nothing; `markBad` takes effect before its write finishes; two stores on one folder marking different versions keep both marks; a version marked by the other store is dropped by the next `follow`; a recorded choice above the installed CLI is not loaded; turning the switch off brings the stored match back with the network down; a failed download is tried again by the next `follow`; `onActiveChanged` fires for activating, `markBad` and the switch.
 - [ ] **Step 2:** Implement; tests pass; commit `feat(sdk): store that follows the Claude CLI version`.
 
 ## Task 5.2: Driver
@@ -40,7 +45,7 @@ interface ClaudeSdkStore {
 **Files:**
 - Modify: `packages/backend/src/services/sdk/claude-driver.ts`, its tests, `packages/backend/src/index.ts`, `packages/shared/src/types/settings.ts` (`ClaudeSettings.useBuiltInSdk: boolean`), `packages/backend/src/services/settings-store.ts` (default `false`, normalised like its neighbours, with tests)
 
-**Consumes:** `ClaudeSdkStore`; 2.3's `onVersionChanged`.
+**Consumes:** `ClaudeSdkStore`; 2.3's `onChecked` and `reportVersion`; 1.2's `readVersion`.
 
 - `ClaudeSdkDriverDeps` gains `sdkStore?: Pick<ClaudeSdkStore, "active" | "builtIn" | "markBad">` and `onCliVersion?: (version: string) => void`. An explicit `queryFn` still wins, so existing tests stay as they are.
 - Rename today's `start` body to a private method that takes the `query` to use. `start` calls it with `active()`. When that SDK is not built in and the start fails, it runs once more with `builtIn()`:
@@ -50,17 +55,17 @@ interface ClaudeSdkStore {
 - **The first attempt must leave no trace.** Hold back all its callbacks: `onEvent`, `onNativeSessionId`, `onChildPid`, `onProcessExit`, `onExit` and `onCliVersion`. Pass them on, in order, when the attempt starts, or when its error is the one being thrown; otherwise drop them. A leaked `onProcessExit` revokes the session's only token, and the retry would run without it. When the active SDK is the built-in one there is no holding back: the path stays as it is today.
 - The second attempt uses the original `ctx`, the same native or resume id included, after the first one's process tree is confirmed stopped, its read loop has ended, and `ctx.signal` is checked again.
 - Today a synchronous throw from `query()` (`claude-driver.ts:2466`) only closes the prompt queue. A module can spawn Claude and then throw, so send that case through the same cleanup as the asynchronous one, `SdkStartupTeardownError` and its recovery hooks included.
-- Call `onCliVersion` with `claude_code_version` from the `init` message.
-- In `index.ts`: create the store, `await init()` before the driver is built, set `setUseBuiltIn` from settings, and call `follow` after the first agent detection, on `onVersionChanged("claude")`, on the 6-hour check, and from `onCliVersion`. Never await `follow` on a request path.
+- Call `onCliVersion` with `claude_code_version` from the session's first `init` message only. The CLI sends `init` at the start of every turn, and a session that outlived an update still reports the old version.
+- In `index.ts`: create the store before the driver, which is built before agents are detected. After `detectAgents()`, call `setUseBuiltIn` from settings and `await init(<Claude's detected version>)`; no session can start before that. In `onChecked`, call `follow` with Claude's version from the shared `agents` array: that covers the first check, the 6-hour one, updates and retries after a failed download. `onCliVersion` goes to `reportVersion("claude", …)`, never to `follow`: only a fresh probe of the installed CLI decides which SDK to use. Never await `follow` on a request path.
 - Provider limits (TSK-32) will read Claude usage through the SDK. If it has landed, make it use the store's `active().query`.
 
-- [ ] **Step 1: Failing tests:** a downloaded SDK that fails and a built-in that works gives one live session, no leaked events, and one `markBad`; both failing marks nothing and shows the second error; an abort never retries; a teardown error is thrown as is; a session started before a new `active()` keeps its own `query`; a `query` that spawns and then throws leaves no process and retries. In the session-lifecycle tests: after a retry the session is published once, its token works, its process id is the second one, and the first prompt is sent once.
+- [ ] **Step 1: Failing tests:** a downloaded SDK that fails and a built-in that works gives one live session, no leaked events, and one `markBad`; both failing marks nothing and shows the second error; an abort never retries; a teardown error is thrown as is; a session started before a new `active()` keeps its own `query`; `onCliVersion` is called once in a session of two turns; an old session's report never moves the SDK down; a `query` that spawns and then throws leaves no process and retries. In the session-lifecycle tests: after a retry the session is published once, its token works, its process id is the second one, and the first prompt is sent once.
 - [ ] **Step 2:** Implement; the whole `sdk/__tests__` folder passes, run in parallel groups; commit `feat(sdk): run Claude sessions on the matching SDK`.
 
 ## Task 5.3: Setting
 
 **Files:**
-- Modify: `packages/shared/src/constants.ts` and the settings types (`MSG.CLAUDE_SDK_INFO: "claude:sdk-info"`, request and broadcast, `{ version: string; builtIn: boolean }`), `packages/backend/src/handlers/provider-updates.ts` (register it), `packages/backend/src/index.ts` (broadcast when `active()` changes), `packages/ui/src/components/settings/SettingsModal.tsx`
+- Modify: `packages/shared/src/constants.ts` and the settings types (`MSG.CLAUDE_SDK_INFO: "claude:sdk-info"`, request and broadcast, `{ version: string; builtIn: boolean }`), `packages/backend/src/handlers/provider-updates.ts` (register it), `packages/backend/src/index.ts` (broadcast on `onActiveChanged`), `packages/ui/src/components/settings/SettingsModal.tsx`
 
 - A `SettingRow` with a `Switch` after `ClaudeOptions`, label `Use built-in SDK`, hint `SDK sessions use version 0.3.355, matched to your Claude CLI.` or, on the built-in one, `SDK sessions use the built-in version 0.3.355.` It applies to new sessions at once.
 - Show the row only after the primary backend answers `CLAUDE_SDK_INFO`. An older one saves unknown Claude settings without using them, so a successful save proves nothing.
@@ -72,6 +77,6 @@ interface ClaudeSdkStore {
 ## Task 5.4: Live check and review
 
 - [ ] **Step 1:** Build the compiled backend with the pin set to 0.3.341 in a throwaway copy, run it from outside the checkout, sandboxed against the installed Claude CLI, and confirm it downloads the matching SDK. In one Haiku session: prompt, tool approval, image, interrupt, resume after a restart.
-- [ ] **Step 2:** Replace `sdk.mjs` and its recorded hash, restart the backend (a loaded module stays cached), and start a session with a module whose `query` throws, then with one that spawns Claude and then throws. Each time, for a new and a resumed session, it still starts and the version is in `bad.json`. If Claude refuses the reused id of a new session, stop at the gate.
+- [ ] **Step 2:** Four cases: a module whose `query` throws, and one that spawns Claude and then throws, each with a new and a resumed session. Before every case put the changed `sdk.mjs` with its recorded hash in place again, remove the version from `bad.json`, write it back as the recorded choice, and restart the backend (a loaded module stays cached). Have the module write a marker file, so it is certain it ran. Each time the marker is there, the session starts, the first Claude process is gone and the version is in `bad.json`. If Claude refuses the reused id of a new session, stop at the gate.
 - [ ] **Step 3:** Codex reviews the Section 5 diff (`-m gpt-6.2-sol`, read-only). Verify findings, fix the real ones, commit.
 - [ ] **Step 4:** Delete the throwaway copy and the t3code clone. Update the handoff, move TSK-28 to `in-review`, and tell the owner what is left to check by hand.

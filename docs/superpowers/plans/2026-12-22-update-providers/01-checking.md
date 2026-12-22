@@ -78,7 +78,7 @@ Rules, by agent. `<path>` is `agent.path`, never a bare name:
 | antigravity | `<path> update`, `unsetEnv: ["AGY_CLI_DISABLE_AUTO_UPDATE"]` | `version` in `https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests/<target>.json` |
 
 - npm lookups read `version` and `engines.node` from `https://registry.npmjs.org/<package>/latest`.
-- Claude is native when the real path contains `/.local/share/claude/` or `/claude/versions/`. `<channel>` is `autoUpdatesChannel` (`latest` or `stable`) from `settings.json` in the Claude config folder, else `latest`. Skip t3code's managed-settings lookup.
+- Claude is native when the real path, with backslashes turned into slashes, contains `/.local/share/claude/` or `/claude/versions/`, or on Windows ends in `/.local/bin/claude.exe`. `<channel>` is `autoUpdatesChannel` (`latest` or `stable`) from `settings.json` in the Claude config folder, else `latest`. Skip t3code's managed-settings lookup.
 - Kimi is native only when the real path is exactly `<home>/.kimi-code/bin/kimi`, the vendor's default. A custom folder looks like any other `bin/kimi`, so it gets the manual reason.
 - `<target>`: port `antigravityCliTarget` from t3code's `antigravityCliRelease.ts`.
 - `nodePath`: from the real file's `#!` line. `env node` means `node` on the shared `PATH`; an absolute path means that file; anything else, native binaries included, means null.
@@ -92,7 +92,7 @@ Rules, by agent. `<path>` is `agent.path`, never a bare name:
 
 **Files:**
 - Create: `packages/backend/src/services/provider-updates/provider-checker.ts`, `__tests__/provider-checker.test.ts` beside the other
-- Modify: `packages/backend/src/api/routes/session-routes.ts`, `packages/backend/src/api/routes/flow-routes.ts`
+- Modify: `packages/backend/src/services/runtime-detector.ts` (split the one-agent part of `detectAgents` into an exported `detectAgent(type)`), `packages/backend/src/api/routes/session-routes.ts`, `packages/backend/src/api/routes/flow-routes.ts`
 
 **Consumes:** `resolveProviderPlan`, `readVersion`. Compare with `Bun.semver.order`.
 
@@ -101,16 +101,16 @@ Rules, by agent. `<path>` is `agent.path`, never a bare name:
 ```ts
 type ProviderCheck = Omit<ProviderStatus, "liveSessions" | "run"> & { command: ProviderCommand | null };
 interface ProviderChecker {
-    /** Detects again, updates the shared `agents` array in place, then looks up versions. Concurrent calls share one run. */
-    check(): Promise<void>;
-    /** Detects one agent again without a lookup; returns its version, "" when unreadable. */
-    redetect(type: AgentType): Promise<string>;
+    /** Detects again, updates the shared `agents` array in place, then looks up versions. Concurrent calls share one run. `except` is being updated: its entry and row stay as they are. */
+    check(except?: AgentType): Promise<void>;
+    /** Detects one agent again and resolves its plan. `version` is this probe's own answer, null when unreadable; `row` is recomputed, null when the CLI is gone. */
+    refresh(type: AgentType): Promise<{ version: string | null; row: ProviderCheck | null }>;
     list(): ProviderCheck[]; // available agents only
     lastCheckedAt(): number | null;
 }
 function createProviderChecker(deps: {
     agents: AgentAvailability[]; // the array index.ts already shares
-    detectAgents: () => Promise<AgentAvailability[]>;
+    detectAgent: (type: AgentType) => Promise<AgentAvailability>;
     resolvePlan: typeof resolveProviderPlan;
     nodeVersion: (nodePath: string) => Promise<string | null>;
     onAgentsChanged: () => void;
@@ -121,8 +121,10 @@ function createProviderChecker(deps: {
 - Availability: `unknown` when either version does not parse; `current` when installed >= latest; otherwise `blocked` with a reason, or `available`.
 - Blocked when the plan has no command (use its reason), or when `nodePath` and `nodeRange` are set and `Bun.semver.satisfies(node, range)` is false: `Needs Node 22.19.0 or newer (this machine uses 22.14.0). Restart Taskflow after updating Node.` For a range that is not a plain `>=X`, say `Needs Node <range> (this machine uses …)`. Unknown Node version: not blocked.
 - A `null` lookup keeps the previous `{ version, nodeRange }` when `latestSource` is unchanged, and recomputes availability from it. A changed source drops it.
-- A detection that times out (`version: ""`) keeps the known version. `available: false` removes the row.
+- `refresh` reuses the cached answer when `latestSource` is unchanged and looks up otherwise.
+- `check` and `refresh` run one after another, never at the same time, so a slow `check` cannot put back the version from before an update.
+- A detection that times out (`version: ""`) keeps the known version in the entry and the row. `available: false` removes the row.
 - `onAgentsChanged` fires only when an entry really changed. Entries are mutated, never replaced, because `routes.ts`, `remote-agent-service.ts` and `index.ts` hold the same objects. `api/routes/session-routes.ts:64` and `api/routes/flow-routes.ts:67` copy the available types once at startup: make both read `agents` when a request comes in.
 
-- [ ] **Step 1: Failing tests:** each availability; Pi's exact blocked text; the same range on a native binary stays available; a failed lookup after a good one keeps `available`, and keeps Pi `blocked`; `2.6.6-rc.1` is behind `2.6.6`; an agent that appears after startup can be launched through the REST route; two parallel `check()` calls do one lookup each; an upgraded CLI mutates the shared entry and fires `onAgentsChanged` once.
+- [ ] **Step 1: Failing tests:** each availability; Pi's exact blocked text; the same range on a native binary stays available; a failed lookup after a good one keeps `available`, and keeps Pi `blocked`; `2.6.6-rc.1` is behind `2.6.6`; an agent that appears after startup can be launched through the REST route; two parallel `check()` calls do one lookup per agent; a `refresh` called during a slow `check` ends with the newer version; `refresh` of an OpenCode that went from 1.x to 2.x looks up `@opencode/cli`; `check("kimi")` leaves Kimi's entry alone when its file is missing; an upgraded CLI mutates the shared entry and fires `onAgentsChanged` once.
 - [ ] **Step 2:** Implement; tests pass; commit `feat(updates): check agent CLIs for updates`. Update the handoff.
