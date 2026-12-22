@@ -35,6 +35,7 @@ interface TaskflowBridge {
     onNewTerminal(callback: () => void): () => void;
     onNewAgent(callback: () => void): () => void;
     onCloseTab(callback: () => void): () => void;
+    onReopenClosedChat(callback: () => void): () => void;
     onOpenSettings(callback: () => void): () => void;
     onOpenKeyboardShortcuts(callback: () => void): () => void;
     onOpenCommandPalette(callback: () => void): () => void;

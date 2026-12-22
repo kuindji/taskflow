@@ -1,6 +1,8 @@
 import { useCallback } from "react";
 import type { ShellListResponse } from "@taskflow/shared";
 import { MSG } from "@taskflow/shared";
+import { useClosedChatStore } from "@/stores/closed-chat-store";
+import { alert } from "@/stores/dialog-store";
 import { useSessionStore } from "@/stores/session-store";
 import { useSettingsStore } from "@/stores/settings-store";
 import { useTaskStore } from "@/stores/task-store";
@@ -22,6 +24,7 @@ interface TabOpsParams {
 
 interface TabOpsResult {
     handleCloseActiveTab: () => void;
+    handleReopenClosedChat: () => void;
     handleOpenNewTask: () => void;
     handleOpenDefaultTerminal: () => Promise<void>;
     handleOpenDefaultAgent: () => Promise<void>;
@@ -60,6 +63,19 @@ function useWorkspaceTabOps({
             setActiveProject(null);
         }
     }, [workspace.workspaceKey, workspace.scope, setActiveTask, setActiveProject]);
+
+    const handleReopenClosedChat = useCallback(() => {
+        if (!workspace.workspaceKey) return;
+        useClosedChatStore
+            .getState()
+            .restoreLast(workspace.workspaceKey)
+            .catch((error: unknown) =>
+                alert({
+                    title: "The chat can't be reopened",
+                    description: error instanceof Error ? error.message : String(error),
+                }),
+            );
+    }, [workspace.workspaceKey]);
 
     const handleOpenNewTask = useCallback(() => {
         requestNewTask();
@@ -145,6 +161,7 @@ function useWorkspaceTabOps({
 
     return {
         handleCloseActiveTab,
+        handleReopenClosedChat,
         handleOpenNewTask,
         handleOpenDefaultTerminal,
         handleOpenDefaultAgent,

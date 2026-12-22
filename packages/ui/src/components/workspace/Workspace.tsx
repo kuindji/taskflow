@@ -85,6 +85,7 @@ export function Workspace() {
 
     const {
         handleCloseActiveTab,
+        handleReopenClosedChat,
         handleOpenNewTask,
         handleOpenDefaultTerminal,
         handleOpenDefaultAgent,
@@ -96,6 +97,7 @@ export function Workspace() {
 
     useWorkspaceKeyboardShortcuts({
         handleCloseActiveTab,
+        handleReopenClosedChat,
         handleOpenNewTask,
         handleOpenDefaultTerminal,
         handleOpenDefaultAgent,

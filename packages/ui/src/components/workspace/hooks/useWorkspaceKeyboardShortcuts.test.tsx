@@ -4,6 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { setPrimary } from "@/lib/connection-registry";
 import { MASTER_WORKSPACE_KEY, useActiveWorkspace } from "@/hooks/useActiveWorkspace";
 import { setEditorDirty } from "@/components/panes/editor-dirty-state";
+import { useClosedChatStore } from "@/stores/closed-chat-store";
 import { useDialogStore } from "@/stores/dialog-store";
 import { useMarkdownInputStore } from "@/stores/markdown-input-store";
 import { useSessionStore, type Tab } from "@/stores/session-store";
@@ -112,5 +113,44 @@ describe("markdown input shortcut", () => {
         const editors = useMarkdownInputStore.getState().editors;
         expect(editors["s-right"]?.isOpen).toBe(true);
         expect(editors["s-left"]?.isOpen ?? false).toBe(false);
+    });
+});
+
+describe("reopen closed chat shortcut", () => {
+    const { restoreLast } = useClosedChatStore.getState();
+    let asked: string[] = [];
+
+    function answerWith(answer: () => Promise<void>) {
+        asked = [];
+        useClosedChatStore.setState({
+            restoreLast: (workspaceKey) => {
+                asked.push(workspaceKey);
+                return answer();
+            },
+        });
+    }
+
+    afterEach(() => {
+        useClosedChatStore.setState({ restoreLast });
+    });
+
+    it("restores in the open workspace and opens no terminal", () => {
+        answerWith(() => Promise.resolve());
+        press("T", "KeyT", true);
+        expect(asked).toEqual([MASTER_WORKSPACE_KEY]);
+        expect(useUIStore.getState().masterWorkspaceActive).toBe(true);
+        expect(useDialogStore.getState().open).toBe(false);
+    });
+
+    it("says why nothing came back", async () => {
+        answerWith(() => Promise.reject(new Error("The folder is gone.")));
+        press("T", "KeyT", true);
+        await act(async () => {});
+        expect(useDialogStore.getState()).toMatchObject({
+            open: true,
+            mode: "alert",
+            title: "The chat can't be reopened",
+            description: "The folder is gone.",
+        });
     });
 });

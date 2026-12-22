@@ -14,6 +14,7 @@ function toggleMarkdownInput(workspaceKey: string): void {
 
 interface KeyboardShortcutHandlers {
     handleCloseActiveTab: () => void;
+    handleReopenClosedChat: () => void;
     handleOpenNewTask: () => void;
     handleOpenDefaultTerminal: () => Promise<void>;
     handleOpenDefaultAgent: () => Promise<void>;
@@ -23,6 +24,7 @@ interface KeyboardShortcutHandlers {
 
 function useWorkspaceKeyboardShortcuts({
     handleCloseActiveTab,
+    handleReopenClosedChat,
     handleOpenNewTask,
     handleOpenDefaultTerminal,
     handleOpenDefaultAgent,
@@ -42,6 +44,7 @@ function useWorkspaceKeyboardShortcuts({
     useEffect(() => {
         const cleanupFns: Array<() => void> = [];
         const onCloseTab = isElectron ? window.taskflow?.onCloseTab : undefined;
+        const onReopenClosedChat = isElectron ? window.taskflow?.onReopenClosedChat : undefined;
         const onNewTask = isElectron ? window.taskflow?.onNewTask : undefined;
         const onNewTerminal = isElectron ? window.taskflow?.onNewTerminal : undefined;
         const onOpenSettings = isElectron ? window.taskflow?.onOpenSettings : undefined;
@@ -62,6 +65,9 @@ function useWorkspaceKeyboardShortcuts({
 
         if (onCloseTab) {
             cleanupFns.push(onCloseTab(runIfNoDialogOpen(handleCloseActiveTab)));
+        }
+        if (onReopenClosedChat) {
+            cleanupFns.push(onReopenClosedChat(runIfNoDialogOpen(handleReopenClosedChat)));
         }
         if (onNewTask) {
             cleanupFns.push(onNewTask(runIfNoDialogOpen(handleOpenNewTask)));
@@ -128,6 +134,7 @@ function useWorkspaceKeyboardShortcuts({
         }
 
         const needsCloseTabFallback = !onCloseTab;
+        const needsReopenClosedChatFallback = !onReopenClosedChat;
         const needsNewTaskFallback = !onNewTask;
         const needsNewTerminalFallback = !onNewTerminal;
         const needsNewAgentFallback = !onNewAgent;
@@ -165,6 +172,12 @@ function useWorkspaceKeyboardShortcuts({
             if (needsNewTaskFallback && e.key.toLowerCase() === "n") {
                 e.preventDefault();
                 handleOpenNewTask();
+                return;
+            }
+
+            if (needsReopenClosedChatFallback && e.shiftKey && e.code === "KeyT") {
+                e.preventDefault();
+                handleReopenClosedChat();
                 return;
             }
 
@@ -243,6 +256,7 @@ function useWorkspaceKeyboardShortcuts({
     }, [
         isElectron,
         handleCloseActiveTab,
+        handleReopenClosedChat,
         handleOpenDefaultTerminal,
         handleOpenDefaultAgent,
         handleOpenNewTask,

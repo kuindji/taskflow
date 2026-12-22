@@ -66,6 +66,13 @@ contextBridge.exposeInMainWorld("taskflow", {
             ipcRenderer.removeListener("close-tab", listener);
         };
     },
+    onReopenClosedChat: (callback: () => void) => {
+        const listener = () => callback();
+        ipcRenderer.on("reopen-closed-chat", listener);
+        return () => {
+            ipcRenderer.removeListener("reopen-closed-chat", listener);
+        };
+    },
     onOpenSettings: (callback: () => void) => {
         const listener = () => callback();
         ipcRenderer.on("open-settings", listener);

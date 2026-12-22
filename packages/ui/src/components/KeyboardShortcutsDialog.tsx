@@ -253,6 +253,16 @@ function KeyboardShortcutsDialog() {
                             keys={
                                 <>
                                     <Kbd>&#8984;</Kbd>
+                                    <Kbd>&#8679;</Kbd>
+                                    <Kbd className="text-xs">T</Kbd>
+                                </>
+                            }
+                            description="Reopen closed chat"
+                        />
+                        <ShortcutRow
+                            keys={
+                                <>
+                                    <Kbd>&#8984;</Kbd>
                                     <Kbd className="text-xs">E</Kbd>
                                 </>
                             }

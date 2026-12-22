@@ -297,6 +297,13 @@ function buildAppMenu(): void {
                     },
                 },
                 {
+                    label: "Reopen Closed Chat",
+                    accelerator: "CmdOrCtrl+Shift+T",
+                    click: () => {
+                        sendToMainWindow("reopen-closed-chat");
+                    },
+                },
+                {
                     label: "Focus Panel Left",
                     accelerator: "CmdOrCtrl+Shift+Left",
                     click: () => {
