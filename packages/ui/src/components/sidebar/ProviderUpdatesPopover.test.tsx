@@ -323,6 +323,24 @@ describe("the provider updates list", () => {
             "OpenCode2.0.29Update failed: disk full",
         ],
         [
+            "failed and blocked since",
+            {
+                availability: "blocked",
+                blockedReason: "Needs Node 22.19 or newer",
+                run: { state: "failed", message: "disk full" },
+            },
+            "OpenCode2.0.29 → 2.6.6Needs Node 22.19 or newerUpdate failed: disk full",
+        ],
+        [
+            "waiting to be confirmed and blocked since",
+            {
+                availability: "blocked",
+                blockedReason: "Needs Node 22.19 or newer",
+                run: { state: "confirm" },
+            },
+            "OpenCode2.0.29 → 2.6.6Needs Node 22.19 or newer",
+        ],
+        [
             "failed with no CLI left",
             {
                 installed: "",
@@ -449,6 +467,40 @@ describe("starting updates", () => {
         await click(buttons(dialog(), "Update")[0]);
 
         expect(sent).toEqual(["local:opencode:0", "local:codex:0", "local:codex:1"]);
+    });
+
+    test("a double click asks once", async () => {
+        answers = { opencode: [{ confirm: 3 }, { confirm: 3 }] };
+        await open(row("opencode"));
+        const update = buttons(popover(), "Update")[0];
+        await act(async () => {
+            update?.click();
+            update?.click();
+        });
+        expect(sent).toHaveLength(2);
+        await click(buttons(dialog(), "Cancel")[0]);
+
+        expect(dialog()).toBeNull();
+    });
+
+    test("cancelling a late question gives the focus back to where the user is", async () => {
+        const answer = Promise.withResolvers<{ confirm: number }>();
+        useProviderUpdateStore.setState({ updateProvider: () => answer.promise });
+        const input = document.createElement("input");
+        document.body.appendChild(input);
+        cleanups.push(() => input.remove());
+        await open(row("opencode"));
+        const update = buttons(popover(), "Update")[0];
+        act(() => update?.focus());
+        await click(update);
+        await click(icon());
+        await settleFocus();
+        act(() => input.focus());
+        await act(async () => answer.resolve({ confirm: 2 }));
+        await click(buttons(dialog(), "Cancel")[0]);
+        await settleFocus();
+
+        expect(document.activeElement).toBe(input);
     });
 
     test("the next question starts on Cancel, not on the button just pressed", async () => {

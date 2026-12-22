@@ -43,9 +43,13 @@ function isListed({ availability, run }: ProviderRow): boolean {
     return availability === "available" || availability === "blocked" || run !== undefined;
 }
 
+function rowKey({ backendId, type }: ProviderRow): string {
+    return `${backendId}:${type}`;
+}
+
 /** Names one result of one agent, null for a row without one. */
-function resultKey({ backendId, type, run }: ProviderRow): string | null {
-    return run?.state === "updated" ? `${backendId}:${type}:${run.version}` : null;
+function resultKey(row: ProviderRow): string | null {
+    return row.run?.state === "updated" ? `${rowKey(row)}:${row.run.version}` : null;
 }
 
 function plural(count: number, noun: string): string {
@@ -110,8 +114,12 @@ function ProviderUpdateRow({ row, onUpdate }: ProviderUpdateRowProps) {
                 )}
             </div>
             <div className="text-muted-foreground pl-5.5 text-xs">
-                {!run && availability === "blocked" && <p>{blockedReason}</p>}
-                {run?.state === "confirm" && <p>More sessions started. Confirm to update.</p>}
+                {availability === "blocked" && !isBusy(row) && run?.state !== "updated" && (
+                    <p>{blockedReason}</p>
+                )}
+                {run?.state === "confirm" && canStart(row) && (
+                    <p>More sessions started. Confirm to update.</p>
+                )}
                 {failed && (
                     <p className="text-destructive max-h-[6lh] overflow-y-auto wrap-anywhere whitespace-pre-wrap select-text">
                         Update failed: {run.message}
@@ -182,6 +190,7 @@ function ConfirmUpdateDialog({
     return (
         <AlertDialog open onOpenChange={(open) => !open && onClose()}>
             <AlertDialogContent
+                className="max-h-[calc(100%-2rem)] overflow-y-auto"
                 onCloseAutoFocus={(event) => {
                     event.preventDefault();
                     restoreFocus();
@@ -204,9 +213,9 @@ function ConfirmUpdateDialog({
                             </p>
                         ) : (
                             <div>
-                                <ul className="max-h-[40vh] overflow-y-auto">
+                                <ul>
                                     {affected.map((row) => (
-                                        <li key={`${row.backendId}:${row.type}`}>
+                                        <li key={rowKey(row)}>
                                             {nameMachines && `${machineName(row.backendId)} · `}
                                             {AGENT_DISPLAY_NAMES[row.type]}:{" "}
                                             {plural(row.liveSessions, "session")} running
@@ -286,7 +295,14 @@ function ProviderUpdatesButton() {
 
     const ask = (asked: ProviderRow[], opener: Element | null) => {
         const id = ++lastQuestionId.current;
-        setQuestions((previous) => [...previous, { id, rows: asked, opener }]);
+        // The button is gone when the list was closed before the backend answered.
+        const focused = opener?.isConnected ? opener : document.activeElement;
+        setQuestions((previous) => {
+            // A double click brings the same question twice.
+            const known = new Set(previous.flatMap((question) => question.rows.map(rowKey)));
+            const rows = asked.filter((row) => !known.has(rowKey(row)));
+            return rows.length > 0 ? [...previous, { id, rows, opener: focused }] : previous;
+        });
     };
 
     /** Sends the updates with the session counts their rows show. */
