@@ -14,6 +14,7 @@ import type {
     AppSettings,
     ClosedChatRestoreResponse,
     SdkAgentType,
+    Task,
     SdkSessionConfig,
     SdkStreamEvent,
     SdkUsageTotals,
@@ -3569,13 +3570,18 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
             }
             if (deletedIds.size > 0) await closedChats?.markOwnersDeleted([...deletedIds]);
             const result = await taskStore.withOwnerLocks(uniqueKeys, async () => {
-                // A task file that another instance was writing is missing from the first
-                // list. Its agents still run, so `work` must not take it along. A task
-                // created since has none: the fence of its parent or project covers it.
+                // A task file that could not be read is missing from the first list. Its
+                // agents still run and its history is not marked, so `work` must not take it
+                // along. A task created since has neither: the fence of its parent or
+                // project covers it.
                 for (const key of await listKeys()) {
                     if (uniqueKeys.includes(key)) continue;
-                    const refs = await listOwnedSessionRefs(ownerFromKey(key));
-                    if (refs.some((ref) => ref.instance === config.instanceId)) {
+                    const owner = ownerFromKey(key);
+                    const refs = await listOwnedSessionRefs(owner);
+                    if (
+                        refs.some((ref) => ref.instance === config.instanceId) ||
+                        closedChats?.list(owner).length
+                    ) {
                         throw new ConflictError("The tasks changed meanwhile. Try again.");
                     }
                 }
@@ -3598,6 +3604,23 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
         }
     }
 
+    /**
+     * The keys of these tasks, active and archived. A file that another instance is
+     * writing gets a moment to become readable: a removal must not miss its task.
+     */
+    async function listTaskKeys(belongs: (task: Task) => boolean): Promise<string[]> {
+        const deadline = Date.now() + UNREADABLE_OWNER_TIMEOUT_MS;
+        for (;;) {
+            const unreadable = new Set<string>();
+            const tasks = await taskStore.listTasks(undefined, unreadable);
+            tasks.push(...(await taskStore.listArchived(unreadable)));
+            if (unreadable.size === 0 || Date.now() >= deadline) {
+                return tasks.filter(belongs).map((task) => ownerKey({ taskId: task.id }));
+            }
+            await Bun.sleep(UNREADABLE_OWNER_POLL_MS);
+        }
+    }
+
     async function withTaskCascadeRemoval<T>(
         taskId: string,
         work: () => Promise<T>,
@@ -3608,15 +3631,10 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
         // can accept a launch or moved session between the snapshot and drain.
         addOwnerFence([parentKey]);
         try {
-            const listKeys = async () => {
-                const [subtasks, archived] = await Promise.all([
-                    taskStore.getSubtasks(taskId),
-                    taskStore.getArchivedSubtasks(taskId),
-                ]);
-                return [taskId, ...subtasks.map((t) => t.id), ...archived.map((t) => t.id)].map(
-                    (id) => ownerKey({ taskId: id }),
-                );
-            };
+            const listKeys = async () => [
+                parentKey,
+                ...(await listTaskKeys((task) => task.parentId === taskId)),
+            ];
             const keys = await taskStore.withOwnerLocks([parentKey], listKeys);
             return await withDrainedOwnersForRemoval(keys, listKeys, work, opts);
         } finally {
@@ -3630,14 +3648,10 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
         // can accept a launch or moved session between the snapshot and drain.
         addOwnerFence([projectKey]);
         try {
-            const listKeys = async () => {
-                const [tasks, archived] = await Promise.all([
-                    taskStore.listTasks(projectId),
-                    taskStore.listArchived(),
-                ]);
-                tasks.push(...archived.filter((task) => task.projectId === projectId));
-                return [projectKey, ...tasks.map((task) => ownerKey({ taskId: task.id }))];
-            };
+            const listKeys = async () => [
+                projectKey,
+                ...(await listTaskKeys((task) => task.projectId === projectId)),
+            ];
             const keys = await taskStore.withOwnerLocks([projectKey], listKeys);
             return await withDrainedOwnersForRemoval(keys, listKeys, work, { chats: "delete" });
         } finally {

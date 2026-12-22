@@ -580,11 +580,14 @@ describe("closing a chat into history", () => {
                 description: "",
             });
             const id = await startSdkChat({ taskId: subtask.id });
-            const getSubtasks = store.getSubtasks;
-            store.getSubtasks = () => {
-                store.getSubtasks = getSubtasks;
-                return Promise.resolve([]);
+            const listTasks = store.listTasks;
+            const missOnce = () => {
+                store.listTasks = () => {
+                    store.listTasks = listTasks;
+                    return Promise.resolve([]);
+                };
             };
+            missOnce();
             let archived = false;
             const archive = () =>
                 lifecycle.withTaskCascadeRemoval(taskId, async () => void (archived = true), {
@@ -595,6 +598,39 @@ describe("closing a chat into history", () => {
             expect(harness.sdkManager.isLive(id)).toBe(true);
             await archive();
             expect(harness.closedChats.get(id)).toBeDefined();
+
+            // Nor deletes one whose history it did not see.
+            missOnce();
+            await expectRejects(
+                lifecycle.withTaskCascadeRemoval(taskId, () => store.deleteTask(taskId), {
+                    chats: "delete",
+                }),
+                "The tasks changed meanwhile",
+            );
+            expect(harness.closedChats.get(id)).toBeDefined();
+        });
+
+        it("waits for a subtask file that is being written", async () => {
+            const { lifecycle, store, tempDir, closedChats } = harness;
+            const subtask = await store.createTask({
+                projectId,
+                parentId: taskId,
+                title: "Sub",
+                description: "",
+            });
+            const id = await startSdkChat({ taskId: subtask.id });
+            const file = join(tempDir, "tasks", `${subtask.id}.json`);
+            const whole = await readFile(file, "utf-8");
+            await writeFile(file, whole.slice(0, 40));
+            const archived = lifecycle.withTaskCascadeRemoval(
+                taskId,
+                () => store.archiveTask(taskId),
+                { chats: "keep" },
+            );
+            await Bun.sleep(30);
+            await writeFile(file, whole);
+            await archived;
+            expect(closedChats.get(id)).toBeDefined();
         });
 
         it("doesn't archive a task it could not read a moment ago", async () => {
