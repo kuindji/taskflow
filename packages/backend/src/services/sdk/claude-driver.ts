@@ -1264,6 +1264,10 @@ export class ClaudeSdkDriver implements SdkSessionDriver {
         let startupFailureMessage: string | null = null;
         let nativeSessionId: string | undefined =
             ctx.resumeNativeSessionId ?? ctx.initialNativeSessionId;
+        // Claude saves a conversation with its first turn. A chat that never had one can't be
+        // resumed, only started again under the same id.
+        const resumesConversation =
+            ctx.resumeNativeSessionId !== undefined && ctx.resumeHasPriorTurns !== false;
         let activeTurnId: string | null = null;
         let activePromptUuid: UUID | null = null;
         let activePromptIsSlashCommand = false;
@@ -1331,8 +1335,8 @@ export class ClaudeSdkDriver implements SdkSessionDriver {
         const activeSteerUuids = new Set<UUID>();
         // Resumed sessions start with an unknown prior spend/token baseline, so wait
         // for the first authoritative `result` before adding live message token deltas.
-        let lastKnownSessionCostUsd: number | null = ctx.resumeNativeSessionId ? null : 0;
-        let cumulativeSessionUsage: SdkUsageTotals | null = ctx.resumeNativeSessionId
+        let lastKnownSessionCostUsd: number | null = resumesConversation ? null : 0;
+        let cumulativeSessionUsage: SdkUsageTotals | null = resumesConversation
             ? null
             : { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 };
         let turnCompletedMessageUsage: SdkUsageTotals = {
@@ -2439,11 +2443,11 @@ export class ClaudeSdkDriver implements SdkSessionDriver {
                 : {
                       pathToClaudeCodeExecutable: descriptor.executablePath,
                   }),
-            ...(ctx.resumeNativeSessionId
-                ? { resume: ctx.resumeNativeSessionId }
-                : ctx.initialNativeSessionId
-                  ? { sessionId: ctx.initialNativeSessionId }
-                  : {}),
+            ...(nativeSessionId
+                ? resumesConversation
+                    ? { resume: nativeSessionId }
+                    : { sessionId: nativeSessionId }
+                : {}),
             ...(claudeOptions?.model ? { model: claudeOptions.model } : {}),
             ...(claudeOptions?.effort === "ultracode"
                 ? { settings: { ultracode: true } }

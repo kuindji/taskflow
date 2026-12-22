@@ -65,7 +65,8 @@ export interface SdkDriverStartContext {
      * When resuming an existing SDK session, indicates whether Taskflow's persisted
      * `.sdk.jsonl` transcript contains at least one prior turn/item. When explicitly
      * `false`, drivers whose backend defers native thread persistence until the first
-     * turn (e.g. Codex) may recover from a missing native rollout by starting a fresh thread.
+     * turn start a fresh thread: Codex when the native rollout is missing, Claude always
+     * (under the same id).
      */
     resumeHasPriorTurns?: boolean;
     /**

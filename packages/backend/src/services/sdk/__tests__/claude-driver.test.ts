@@ -1196,6 +1196,35 @@ describe("ClaudeSdkDriver", () => {
         await h2.close();
     });
 
+    test("resuming a chat that never had a turn starts its conversation under the same id", async () => {
+        const id = "00000000-0000-4000-8000-000000004321";
+        for (const [resumeHasPriorTurns, expected] of [
+            [false, { sessionId: id, resume: undefined }],
+            [true, { sessionId: undefined, resume: id }],
+            [undefined, { sessionId: undefined, resume: id }],
+        ] as const) {
+            const { queryFn, getLast } = createFakeQueryFn();
+            const driver = new ClaudeSdkDriver({
+                queryFn,
+                resolveExecutable: () => ({
+                    kind: "native",
+                    executablePath: "/usr/local/bin/claude",
+                }),
+            });
+            const handle = await driver.start(
+                makeStartCtx({
+                    resumeNativeSessionId: id,
+                    initialNativeSessionId: undefined,
+                    resumeHasPriorTurns,
+                }),
+                createEventCollector().callbacks,
+            );
+            const { sessionId, resume } = getLast().options ?? {};
+            expect({ sessionId, resume }).toEqual(expected);
+            await handle.close();
+        }
+    });
+
     test("setConfig updates model and permissionMode; force interrupt kills recorded PID via stopProcessTree", async () => {
         const stopped: Array<{ pid: number; registeredAt: string }> = [];
         const { queryFn, getLast } = createFakeQueryFn();

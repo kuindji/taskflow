@@ -1596,11 +1596,9 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
                                           resumeProposedPlans:
                                               extractOpenSdkProposedPlans(priorRecords),
                                       }
-                                    : sdkAgentType === "codex"
-                                      ? {
-                                            resumeHasPriorTurns: hasPriorSdkTurns(priorRecords),
-                                        }
-                                      : {}
+                                    : {
+                                          resumeHasPriorTurns: hasPriorSdkTurns(priorRecords),
+                                      }
                                 : {}),
                             initialNativeSessionId: newNativeSessionId,
                             signal: startAbort.signal,

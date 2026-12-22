@@ -1135,6 +1135,40 @@ describe("SDK session handlers, lifecycle, worktree states, and teardown", () =>
         });
     });
 
+    test("a resumed Claude chat's driver is told whether the chat had a turn", async () => {
+        const start = async (withTurn: boolean) => {
+            const task = await store.createTask({ projectId, title: "Chat", description: "" });
+            const id = await lifecycle.createSession({
+                owner: { taskId: task.id },
+                type: "claude",
+                mode: "sdk",
+            });
+            if (withTurn) {
+                driver.last().callbacks.onEvent({
+                    type: "turn.started",
+                    turnId: "t1",
+                    startedAt: new Date().toISOString(),
+                });
+            }
+            return id;
+        };
+        const unused = await start(false);
+        const used = await start(true);
+        await lifecycle.prepareForShutdown();
+
+        const rebooted = await createSdkSessionHarness("unused", { tempDir });
+        for (const [id, hadTurn] of [
+            [unused, false],
+            [used, true],
+        ] as const) {
+            await rebooted.lifecycle.resumeSession(id);
+            const { ctx } = rebooted.driver.last();
+            expect(ctx.resumeNativeSessionId).toBe(id);
+            expect(ctx.resumeHasPriorTurns).toBe(hadTurn);
+        }
+        await rebooted.sdkManager.stopAllSessions();
+    });
+
     describe("a chat created while sending is held", () => {
         /** Queue checkpoints wait for the gate; false makes them fail. */
         function gateQueueWrites() {
