@@ -1,4 +1,4 @@
-import type { ReactElement, ReactNode } from "react";
+import type { ComponentRef, ReactElement, ReactNode, Ref } from "react";
 import {
     Pressable,
     StyleSheet,
@@ -87,6 +87,8 @@ export interface GlassIconButtonProps {
     icon: MobilePenIconName;
     onPress: () => void;
     accessibilityLabel: string;
+    accessibilityExpanded?: boolean;
+    buttonRef?: Ref<ComponentRef<typeof Pressable>>;
     color?: string;
     turn?: PenIconTurn;
     /** Outer circular diameter in points (default `40`). */
@@ -104,6 +106,8 @@ export function GlassIconButton({
     icon,
     onPress,
     accessibilityLabel,
+    accessibilityExpanded,
+    buttonRef,
     color,
     turn,
     size = 40,
@@ -122,13 +126,18 @@ export function GlassIconButton({
         borderRadius: size / 2,
     };
     const iconColor = color ?? theme.foreground;
+    const accessibilityState =
+        accessibilityExpanded === undefined
+            ? { disabled }
+            : { disabled, expanded: accessibilityExpanded };
 
     if (omitSurface) {
         return (
             <Pressable
+                ref={buttonRef}
                 accessibilityRole="button"
                 accessibilityLabel={accessibilityLabel}
-                accessibilityState={{ disabled }}
+                accessibilityState={accessibilityState}
                 disabled={disabled}
                 hitSlop={hitSlop}
                 onPress={onPress}
@@ -146,9 +155,10 @@ export function GlassIconButton({
     return (
         <GlassSurface style={[circleStyle, disabled && styles.dimmed, style]}>
             <Pressable
+                ref={buttonRef}
                 accessibilityRole="button"
                 accessibilityLabel={accessibilityLabel}
-                accessibilityState={{ disabled }}
+                accessibilityState={accessibilityState}
                 disabled={disabled}
                 hitSlop={hitSlop}
                 onPress={onPress}
@@ -200,10 +210,7 @@ export function GlassPillButton({
                         style={[
                             styles.pillButtonLabel,
                             {
-                                color:
-                                    pressed && !disabled
-                                        ? theme.selectedForeground
-                                        : labelColor,
+                                color: pressed && !disabled ? theme.selectedForeground : labelColor,
                             },
                         ]}>
                         {label}

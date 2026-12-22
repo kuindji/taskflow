@@ -128,6 +128,23 @@ describe("computeDropdownPlacement", () => {
         expect(placement?.width).toBe(500);
     });
 
+    test("right-aligns end-aligned menus to compact icon triggers and clamps within safe bounds", () => {
+        const result = computeDropdownPlacement({
+            anchor: { x: 336, y: 54, width: 40, height: 40 },
+            hostSize: { width: 390, height: 844 },
+            safeInsets: { top: 44, bottom: 34, left: 0, right: 0 },
+            itemCount: 3,
+            minWidth: 216,
+            maxWidth: 264,
+            align: "end",
+        });
+        expect(result).not.toBeNull();
+        expect(result?.width).toBe(216);
+        expect(result?.left).toBe(336 + 40 - 216);
+        expect(result?.top).toBe(54 + 40 + 6);
+        expect(result?.flippedAbove).toBe(false);
+    });
+
     test("returns null for zero, negative, or non-finite rects and empty menus", () => {
         expect(
             computeDropdownPlacement({

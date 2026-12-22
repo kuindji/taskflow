@@ -457,4 +457,132 @@ describe("SdkTimeline hideWorkDetails", () => {
 
         expect(container.querySelector('[data-testid="sdk-minimal-working"]')).toBeNull();
     });
+
+    test("renders intermediate thought-process assistant messages muted and keeps the final answer normal", async () => {
+        const { container } = await mount([
+            { ...BASE, id: "u1", kind: "user_message", text: "Fix it" },
+            {
+                ...BASE,
+                id: "a1",
+                kind: "assistant_message",
+                text: "# Thinking\nChecking `foo.ts` first.",
+                streaming: false,
+            },
+            {
+                ...BASE,
+                id: "c1",
+                kind: "command_execution",
+                command: "bun test",
+                status: "completed",
+                output: "ok",
+            },
+            {
+                ...BASE,
+                id: "a2",
+                kind: "assistant_message",
+                text: "All done.",
+                streaming: false,
+            },
+        ]);
+
+        const intermediateRows = container.querySelectorAll("[data-assistant-intermediate]");
+        expect(intermediateRows).toHaveLength(1);
+        expect(intermediateRows[0]?.textContent).toContain("Checking foo.ts first.");
+        const markdown = intermediateRows[0]?.querySelector(".sdk-markdown");
+        expect(markdown?.className).toContain("text-muted-foreground");
+        expect(markdown?.className).toContain("text-xs");
+        expect(intermediateRows[0]?.querySelector("h1")?.className).toContain(
+            "text-muted-foreground",
+        );
+
+        const allMarkdown = Array.from(container.querySelectorAll(".sdk-markdown"));
+        const finalAnswer = allMarkdown.find((el) => el.textContent?.includes("All done."));
+        expect(finalAnswer?.className).toContain("text-foreground");
+        expect(finalAnswer?.className).toContain("text-sm");
+    });
+
+    test("keeps live unclassified narration muted before and after a tool arrives, then promotes a settled answer", async () => {
+        const { container } = await mount(
+            [
+                { ...BASE, id: "u1", kind: "user_message", text: "Check tests" },
+                {
+                    ...BASE,
+                    id: "a1",
+                    kind: "assistant_message",
+                    text: "Running the suite…",
+                    streaming: true,
+                },
+            ],
+            undefined,
+            { working: true },
+        );
+
+        // Before any tool arrives while turn-1 is active, narration is already provisionally muted.
+        expect(container.querySelectorAll("[data-assistant-intermediate]")).toHaveLength(1);
+
+        // Appending a tool event keeps the same row muted without flickering.
+        act(() => {
+            const current = useSdkSessionStore.getState().sessions[SESSION_KEY];
+            if (!current) throw new Error("missing session");
+            useSdkSessionStore.setState({
+                sessions: {
+                    [SESSION_KEY]: {
+                        ...current,
+                        itemOrder: ["u1", "a1", "c1"],
+                        itemsById: {
+                            ...current.itemsById,
+                            c1: {
+                                ...BASE,
+                                id: "c1",
+                                kind: "command_execution",
+                                command: "bun test",
+                                status: "running",
+                                output: "",
+                            },
+                        },
+                    },
+                },
+            });
+        });
+        expect(container.querySelectorAll("[data-assistant-intermediate]")).toHaveLength(1);
+
+        // Once a final answer arrives and the turn settles, the narration stays muted and the answer is prominent.
+        act(() => {
+            const current = useSdkSessionStore.getState().sessions[SESSION_KEY];
+            if (!current) throw new Error("missing session");
+            useSdkSessionStore.setState({
+                sessions: {
+                    [SESSION_KEY]: {
+                        ...current,
+                        snapshotMeta: {
+                            ...current.snapshotMeta,
+                            state: "idle",
+                            activeTurnId: null,
+                        },
+                        itemOrder: ["u1", "a1", "c1", "a2"],
+                        itemsById: {
+                            ...current.itemsById,
+                            a1: {
+                                ...BASE,
+                                id: "a1",
+                                kind: "assistant_message",
+                                text: "Running the suite…",
+                                streaming: false,
+                            },
+                            a2: {
+                                ...BASE,
+                                id: "a2",
+                                kind: "assistant_message",
+                                text: "Everything passed.",
+                                streaming: false,
+                            },
+                        },
+                    },
+                },
+            });
+        });
+        const intermediates = container.querySelectorAll("[data-assistant-intermediate]");
+        expect(intermediates).toHaveLength(1);
+        expect(intermediates[0]?.textContent).toContain("Running the suite…");
+    });
 });

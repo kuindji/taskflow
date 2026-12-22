@@ -60,6 +60,10 @@ export const sessionUi = {
     updateSubmit(sessionKey: string, change: (submit: SubmitState) => SubmitState): void {
         update(sessionKey, (ui) => setSubmit(ui, change(ui.submit)));
     },
+    /** The live stop state, for handlers that must not trust a stale render. */
+    getStop(sessionKey: string): ComposerStopState {
+        return (useStore.getState().byKey[sessionKey] ?? EMPTY_SESSION_UI).stop;
+    },
     updateStop(sessionKey: string, change: (stop: ComposerStopState) => ComposerStopState): void {
         update(sessionKey, (ui) => setStop(ui, change(ui.stop)));
     },

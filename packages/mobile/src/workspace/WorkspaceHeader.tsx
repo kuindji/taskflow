@@ -1,4 +1,4 @@
-import type { ReactElement } from "react";
+import type { ReactElement, ReactNode } from "react";
 import { StyleSheet, View } from "react-native";
 
 import type { WorkspaceModel } from "../lib/sidebar-model";
@@ -11,6 +11,7 @@ import { RADIUS } from "../ui/tokens";
 export function WorkspaceHeader(props: {
     workspace: WorkspaceModel;
     projectName: string;
+    right?: ReactNode;
 }): ReactElement {
     const theme = useTheme();
     const { workspace, projectName } = props;
@@ -85,6 +86,7 @@ export function WorkspaceHeader(props: {
                     {projectName}
                 </AppText>
             ) : null}
+            {props.right ?? null}
         </View>
     );
 }

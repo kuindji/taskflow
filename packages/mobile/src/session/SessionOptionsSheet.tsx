@@ -30,7 +30,6 @@ export interface SessionOptionsSheetProps {
     error: string | null;
     onRetryModels: () => void;
     onSetConfig: (patch: MobileConfigPatch) => void;
-    onCloseSession?: () => void;
     onClose: () => void;
 }
 
@@ -48,7 +47,6 @@ export function SessionOptionsSheet(props: SessionOptionsSheetProps): ReactEleme
         error,
         onRetryModels,
         onSetConfig,
-        onCloseSession,
         onClose,
     } = props;
 
@@ -314,17 +312,6 @@ export function SessionOptionsSheet(props: SessionOptionsSheetProps): ReactEleme
                                 </AppText>
                             </View>
                         ) : null}
-
-                        {onCloseSession ? (
-                            <View
-                                style={[styles.dangerSection, { borderTopColor: theme.hairline }]}>
-                                <Button
-                                    variant="danger"
-                                    label="Close session"
-                                    onPress={onCloseSession}
-                                />
-                            </View>
-                        ) : null}
                     </ScrollView>
                 </View>
             </View>
@@ -384,9 +371,5 @@ const styles = StyleSheet.create({
         borderRadius: RADIUS.md,
     },
     error: { flex: 1, fontSize: TYPE.caption, lineHeight: 18 },
-    dangerSection: {
-        borderTopWidth: StyleSheet.hairlineWidth,
-        paddingTop: 14,
-    },
     dim: { opacity: 0.5 },
 });

@@ -100,8 +100,6 @@ function SessionConversation(props: {
     sessionKey: string;
     sessionId: string;
     transport: SdkTransport;
-    projectId?: string;
-    account?: string;
     readOnly: boolean;
     focusRequestId: string | null;
     reconnecting: boolean;
@@ -109,7 +107,6 @@ function SessionConversation(props: {
     topInsetReady: boolean;
     /** Subscribes again after the first subscription failed. */
     onRetry?: () => void;
-    onCloseSession?: (onConfirm?: () => void) => void;
     footer?: ReactElement;
 }): ReactElement {
     const theme = useTheme();
@@ -165,9 +162,6 @@ function SessionConversation(props: {
                                     sessionKey={sessionKey}
                                     sessionId={sessionId}
                                     transport={transport}
-                                    projectId={props.projectId}
-                                    account={props.account}
-                                    onCloseSession={props.onCloseSession}
                                 />
                             )}
                         </View>
@@ -212,10 +206,6 @@ export function SessionScreen(props: {
         [projects, tasks, sessionId],
     );
     const ref = context?.ref;
-    const sessionAccount =
-        ref?.agentOptions?.type === "claude" || ref?.agentOptions?.type === "codex"
-            ? ref.agentOptions.account
-            : undefined;
     const view = resolveSessionView(ref, status, sdk);
     const synced = useSessionUi(sessionKey ?? "", (ui) => ui.synced);
     const holdKind = sessionHold(view).kind;
@@ -408,15 +398,12 @@ export function SessionScreen(props: {
                     sessionKey={sessionKey}
                     sessionId={sessionId}
                     transport={transport}
-                    projectId={context?.projectId}
-                    account={sessionAccount}
                     readOnly={false}
                     focusRequestId={props.focusRequestId ?? null}
                     reconnecting={reconnecting}
                     topInset={topInset}
                     topInsetReady={topInsetReady}
                     onRetry={retrySubscribe}
-                    onCloseSession={close}
                 />
             );
             break;

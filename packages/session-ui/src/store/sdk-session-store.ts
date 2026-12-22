@@ -178,7 +178,12 @@ export interface SdkSessionStoreState {
         sessionId: string,
         promptId: string,
     ) => Promise<void>;
-    interrupt: (transport: SdkTransport, sessionId: string, force?: boolean) => Promise<void>;
+    interrupt: (
+        transport: SdkTransport,
+        sessionId: string,
+        force?: boolean,
+        turnId?: string,
+    ) => Promise<void>;
     respondRequest: (
         transport: SdkTransport,
         payload: SdkSessionRespondRequestPayload,
@@ -1845,9 +1850,12 @@ export const useSdkSessionStore = create<SdkSessionStoreState>((set, get) => {
             await transport.sendRequest(MSG.SDK_SESSION_QUEUE_PROMOTE, payload);
         },
 
-        async interrupt(transport, sessionId, force) {
-            const payload: SdkSessionInterruptPayload =
-                force !== undefined ? { sessionId, force } : { sessionId };
+        async interrupt(transport, sessionId, force, turnId) {
+            const payload: SdkSessionInterruptPayload = {
+                sessionId,
+                ...(force !== undefined ? { force } : {}),
+                ...(turnId ? { turnId } : {}),
+            };
             await transport.sendRequest(MSG.SDK_SESSION_INTERRUPT, payload);
         },
 

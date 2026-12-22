@@ -21,8 +21,7 @@ const state = {
     deferMeasures: false,
     pendingMeasures: [] as MeasureCall[],
     layoutHandler: null as
-        | ((event: { nativeEvent: { layout: { width: number; height: number } } }) => void)
-        | null,
+        ((event: { nativeEvent: { layout: { width: number; height: number } } }) => void) | null,
     keyboardListeners: new Map<string, Set<() => void>>(),
     focusedEvents: [] as FocusRecord[],
 };
@@ -51,7 +50,9 @@ await mock.module("react-native", () => {
         useImperativeHandle(ref, () => ({
             __role: "view",
             __label: null,
-            measureInWindow: (cb: (x: number, y: number, width: number, height: number) => void) => {
+            measureInWindow: (
+                cb: (x: number, y: number, width: number, height: number) => void,
+            ) => {
                 if (state.deferMeasures) {
                     state.pendingMeasures.push({ callback: cb, isHost });
                     return;
@@ -176,6 +177,7 @@ await mock.module("react-native-svg", () => ({
 
 const { ThemeProvider } = await import("../theme/ThemeProvider");
 const { Dropdown, DropdownHost } = await import("./Dropdown");
+const { GlassMenuButton } = await import("./GlassMenuButton");
 
 const deusTheme = buildMobileTheme(
     bundledThemes.find((t) => t.id === "deus")?.source ?? bundledThemes[0].source,
@@ -484,5 +486,49 @@ describe("Dropdown and DropdownHost", () => {
         expect(container.querySelector('button[aria-label="Taskflow Fresh"]')).not.toBeNull();
         expect(container.querySelector('button[aria-label="Journal"]')).not.toBeNull();
         expect(container.querySelector('button[aria-label="TheFloorr"]')).toBeNull();
+    });
+
+    test("GlassMenuButton focuses the first enabled option and omits trigger focus restore on action select", async () => {
+        const picked: string[] = [];
+        const { container } = await mount(
+            <DropdownHost>
+                <GlassMenuButton
+                    accessibilityLabel="More actions"
+                    options={[
+                        { value: "new-task", label: "New task", icon: "plus", disabled: true },
+                        { value: "archived", label: "Archived tasks", icon: "archive" },
+                    ]}
+                    onSelect={(value) => picked.push(value)}
+                />
+            </DropdownHost>,
+        );
+
+        const trigger = container.querySelector('button[aria-label="More actions"]');
+        expect(trigger).not.toBeNull();
+        await act(async () => {
+            trigger?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+            await Promise.resolve();
+        });
+        await flushMicrotasks();
+
+        // Disabled option 0 ("New task") is skipped; focus lands on the first enabled option.
+        expect(state.focusedEvents).toEqual([
+            {
+                targetLabel: "Archived tasks",
+                targetRole: "button",
+                eventType: "focus",
+                backgroundHiddenAtFocusTime: true,
+            },
+        ]);
+
+        const archived = container.querySelector('button[aria-label="Archived tasks"]');
+        await act(async () => {
+            archived?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+            await Promise.resolve();
+        });
+
+        expect(picked).toEqual(["archived"]);
+        // Action mode does not restore focus to the trigger when selecting an action.
+        expect(state.focusedEvents).toHaveLength(1);
     });
 });

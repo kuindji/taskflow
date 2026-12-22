@@ -28,6 +28,8 @@ export interface DropdownPlacementInput {
     readonly maxHeight?: number;
     readonly minWidth?: number;
     readonly maxWidth?: number;
+    /** Horizontal alignment relative to the anchor (`"start"` aligns left edges; `"end"` aligns right edges). */
+    readonly align?: "start" | "end";
     readonly gap?: number;
     readonly edgeInset?: number;
 }
@@ -129,8 +131,9 @@ export function computeDropdownPlacement(input: DropdownPlacementInput): Dropdow
     }
     const width = Math.min(maxAllowedWidth, Math.max(1, desiredWidth));
 
+    const rawLeft = input.align === "end" ? anchor.x + anchor.width - width : anchor.x;
     const maxLeft = Math.max(safeLeft, safeRight - width);
-    const left = Math.min(maxLeft, Math.max(safeLeft, anchor.x));
+    const left = Math.min(maxLeft, Math.max(safeLeft, rawLeft));
 
     const count = Math.floor(itemCount);
     const dividers =

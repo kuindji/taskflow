@@ -180,6 +180,7 @@ function extractPlainText(node: ReactNode): string {
 }
 
 function FencedCodeBlock({ code, language }: { code: string; language?: string }) {
+    const { muted } = useContext(MarkdownMessageContext);
     const [copied, setCopied] = useState(false);
     const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -209,7 +210,11 @@ function FencedCodeBlock({ code, language }: { code: string; language?: string }
     }, [code]);
 
     return (
-        <div className="border-border/70 relative my-2 overflow-hidden rounded-lg border bg-[color-mix(in_srgb,var(--card)_96%,var(--foreground))]">
+        <div
+            className={cn(
+                "border-border/70 relative my-2 overflow-hidden rounded-lg border bg-[color-mix(in_srgb,var(--card)_96%,var(--foreground))]",
+                muted && "my-1.5 opacity-80",
+            )}>
             <div className="border-border/60 flex items-center justify-between border-b bg-[color-mix(in_srgb,var(--card)_91%,var(--foreground))] px-3 py-1 text-xs">
                 <span className="text-muted-foreground font-mono">{language || "code"}</span>
                 <button
@@ -235,11 +240,14 @@ function FencedCodeBlock({ code, language }: { code: string; language?: string }
 
 const LINK_CLASS =
     "text-accent decoration-accent/50 hover:decoration-accent underline underline-offset-2";
+const MUTED_LINK_CLASS =
+    "text-muted-foreground decoration-muted-foreground/50 hover:decoration-muted-foreground underline underline-offset-2";
 
 interface MarkdownMessageContextValue {
     /** The message's media, in order: the gallery its images and media links open in. */
     mediaItems: MediaItem[];
     onOpenFile?: (path: string, line?: number) => void;
+    muted?: boolean;
 }
 
 const MarkdownMessageContext = createContext<MarkdownMessageContextValue>({ mediaItems: [] });
@@ -251,7 +259,7 @@ function hasModifier(event: MouseEvent): boolean {
 }
 
 function FileLink({ href, children, ...props }: ComponentPropsWithoutRef<"a"> & { href: string }) {
-    const { onOpenFile } = useContext(MarkdownMessageContext);
+    const { onOpenFile, muted } = useContext(MarkdownMessageContext);
     const { path: filePath, line } = parseFileLinkTarget(href);
     if (onOpenFile && filePath) {
         return (
@@ -262,12 +270,16 @@ function FileLink({ href, children, ...props }: ComponentPropsWithoutRef<"a"> & 
                     event.preventDefault();
                     onOpenFile(filePath, line);
                 }}
-                className={LINK_CLASS}>
+                className={muted ? MUTED_LINK_CLASS : LINK_CLASS}>
                 {children}
             </a>
         );
     }
-    return <span className="text-foreground/90 font-mono">{children}</span>;
+    return (
+        <span className={cn(muted ? "text-muted-foreground" : "text-foreground/90", "font-mono")}>
+            {children}
+        </span>
+    );
 }
 
 /** A link to an image, video or audio file opens the viewer; with a modifier, the file or tab. */
@@ -278,7 +290,7 @@ function MediaLink({
     ...props
 }: ComponentPropsWithoutRef<"a"> & { href: string; item: MediaItem }) {
     const media = useSessionMedia();
-    const { mediaItems, onOpenFile } = useContext(MarkdownMessageContext);
+    const { mediaItems, onOpenFile, muted } = useContext(MarkdownMessageContext);
     const external = SAFE_EXTERNAL_SCHEME.test(href);
     const onClick = (event: MouseEvent<HTMLAnchorElement>) => {
         if (hasModifier(event)) {
@@ -305,15 +317,18 @@ function MediaLink({
             href={href}
             {...(external ? { target: "_blank", rel: "noopener noreferrer" } : {})}
             onClick={onClick}
-            className={LINK_CLASS}>
+            className={muted ? MUTED_LINK_CLASS : LINK_CLASS}>
             <InsideLinkContext.Provider value>{children}</InsideLinkContext.Provider>
         </a>
     );
 }
 
 function MarkdownLink({ href, children, ...props }: ComponentPropsWithoutRef<"a">) {
+    const { muted } = useContext(MarkdownMessageContext);
+    const linkClass = muted ? MUTED_LINK_CLASS : LINK_CLASS;
+    const plainClass = muted ? "text-muted-foreground" : "text-foreground";
     if (!href) {
-        return <span className="text-foreground">{children}</span>;
+        return <span className={plainClass}>{children}</span>;
     }
     if (href.startsWith("#")) {
         return (
@@ -321,7 +336,7 @@ function MarkdownLink({ href, children, ...props }: ComponentPropsWithoutRef<"a"
                 {...props}
                 href={href}
                 onClick={(event) => handleMarkdownFragmentClick(event, href)}
-                className={LINK_CLASS}>
+                className={linkClass}>
                 <InsideLinkContext.Provider value>{children}</InsideLinkContext.Provider>
             </a>
         );
@@ -341,13 +356,13 @@ function MarkdownLink({ href, children, ...props }: ComponentPropsWithoutRef<"a"
                 href={href}
                 target="_blank"
                 rel="noopener noreferrer"
-                className={LINK_CLASS}>
+                className={linkClass}>
                 <InsideLinkContext.Provider value>{children}</InsideLinkContext.Provider>
             </a>
         );
     }
     if (href.startsWith("//")) {
-        return <span className="text-foreground">{children}</span>;
+        return <span className={plainClass}>{children}</span>;
     }
     return (
         <FileLink {...props} href={href}>
@@ -393,6 +408,82 @@ function MarkdownImage({ src, alt = "" }: ComponentPropsWithoutRef<"img">) {
     }
 }
 
+function InlineCode({ className, children, ...props }: ComponentPropsWithoutRef<"code">) {
+    const { muted } = useContext(MarkdownMessageContext);
+    return (
+        <code
+            {...props}
+            className={cn(
+                muted
+                    ? "border-border/60 bg-muted/50 text-muted-foreground rounded border px-1 py-0.5 font-mono text-[0.85em] break-words"
+                    : "rounded border border-[color-mix(in_srgb,var(--ansi-cyan,var(--accent))_22%,transparent)] bg-[color-mix(in_srgb,var(--ansi-cyan,var(--accent))_12%,var(--card))] px-1 py-0.5 font-mono text-[0.85em] text-[var(--ansi-cyan,var(--accent))] break-words",
+                className,
+            )}>
+            {children}
+        </code>
+    );
+}
+
+function MarkdownBlockquote({ children, ...props }: ComponentPropsWithoutRef<"blockquote">) {
+    const { muted } = useContext(MarkdownMessageContext);
+    return (
+        <blockquote
+            {...props}
+            className={
+                muted
+                    ? "border-border/70 bg-muted/40 text-muted-foreground my-1.5 rounded-r-md border-l-2 py-1 pr-2.5 pl-2.5"
+                    : "text-foreground/85 my-2 rounded-r-md border-l-2 border-[var(--ansi-magenta,var(--accent))] bg-[color-mix(in_srgb,var(--ansi-magenta,var(--accent))_7%,transparent)] py-1.5 pr-3 pl-3"
+            }>
+            {children}
+        </blockquote>
+    );
+}
+
+function MarkdownH1({ children, ...props }: ComponentPropsWithoutRef<"h1">) {
+    const { muted } = useContext(MarkdownMessageContext);
+    return (
+        <h1
+            {...props}
+            className={
+                muted
+                    ? "text-muted-foreground mt-2 mb-1 text-xs font-semibold first:mt-0"
+                    : "mt-3 mb-1.5 text-base font-semibold text-[var(--ansi-accent,var(--accent))] first:mt-0"
+            }>
+            {children}
+        </h1>
+    );
+}
+
+function MarkdownH2({ children, ...props }: ComponentPropsWithoutRef<"h2">) {
+    const { muted } = useContext(MarkdownMessageContext);
+    return (
+        <h2
+            {...props}
+            className={
+                muted
+                    ? "text-muted-foreground mt-2 mb-1 text-xs font-semibold first:mt-0"
+                    : "mt-3 mb-1.5 text-sm font-semibold text-[var(--ansi-accent,var(--accent))] first:mt-0"
+            }>
+            {children}
+        </h2>
+    );
+}
+
+function MarkdownH3({ children, ...props }: ComponentPropsWithoutRef<"h3">) {
+    const { muted } = useContext(MarkdownMessageContext);
+    return (
+        <h3
+            {...props}
+            className={
+                muted
+                    ? "text-muted-foreground mt-1.5 mb-0.5 text-xs font-medium first:mt-0"
+                    : "mt-2.5 mb-1 text-sm font-medium first:mt-0"
+            }>
+            {children}
+        </h3>
+    );
+}
+
 const markdownComponents: Components = {
     pre({ children }) {
         if (isValidElement<{ className?: string; children?: ReactNode }>(children)) {
@@ -408,18 +499,7 @@ const markdownComponents: Components = {
             </pre>
         );
     },
-    code({ className, children, ...props }: ComponentPropsWithoutRef<"code">) {
-        return (
-            <code
-                {...props}
-                className={cn(
-                    "rounded border border-[color-mix(in_srgb,var(--ansi-cyan,var(--accent))_22%,transparent)] bg-[color-mix(in_srgb,var(--ansi-cyan,var(--accent))_12%,var(--card))] px-1 py-0.5 font-mono text-[0.85em] text-[var(--ansi-cyan,var(--accent))] break-words",
-                    className,
-                )}>
-                {children}
-            </code>
-        );
-    },
+    code: InlineCode,
     a: MarkdownLink,
     img: MarkdownImage,
     table({ children, ...props }: ComponentPropsWithoutRef<"table">) {
@@ -449,15 +529,7 @@ const markdownComponents: Components = {
             </td>
         );
     },
-    blockquote({ children, ...props }: ComponentPropsWithoutRef<"blockquote">) {
-        return (
-            <blockquote
-                {...props}
-                className="text-foreground/85 my-2 rounded-r-md border-l-2 border-[var(--ansi-magenta,var(--accent))] bg-[color-mix(in_srgb,var(--ansi-magenta,var(--accent))_7%,transparent)] py-1.5 pr-3 pl-3">
-                {children}
-            </blockquote>
-        );
-    },
+    blockquote: MarkdownBlockquote,
     ul({ children, ...props }: ComponentPropsWithoutRef<"ul">) {
         return (
             <ul {...props} className="my-1.5 list-disc space-y-1 pl-5">
@@ -479,31 +551,9 @@ const markdownComponents: Components = {
             </p>
         );
     },
-    h1({ children, ...props }: ComponentPropsWithoutRef<"h1">) {
-        return (
-            <h1
-                {...props}
-                className="mt-3 mb-1.5 text-base font-semibold text-[var(--ansi-accent,var(--accent))] first:mt-0">
-                {children}
-            </h1>
-        );
-    },
-    h2({ children, ...props }: ComponentPropsWithoutRef<"h2">) {
-        return (
-            <h2
-                {...props}
-                className="mt-3 mb-1.5 text-sm font-semibold text-[var(--ansi-accent,var(--accent))] first:mt-0">
-                {children}
-            </h2>
-        );
-    },
-    h3({ children, ...props }: ComponentPropsWithoutRef<"h3">) {
-        return (
-            <h3 {...props} className="mt-2.5 mb-1 text-sm font-medium first:mt-0">
-                {children}
-            </h3>
-        );
-    },
+    h1: MarkdownH1,
+    h2: MarkdownH2,
+    h3: MarkdownH3,
     hr(props: ComponentPropsWithoutRef<"hr">) {
         return <hr {...props} className="border-border my-3" />;
     },
@@ -524,6 +574,8 @@ const MemoizedMarkdownBlock = memo(function MemoizedMarkdownBlock({ text }: { te
 export interface SdkMarkdownProps {
     text: string;
     isStreaming?: boolean;
+    /** Subdued typography for intermediate thought process / narration between work steps. */
+    muted?: boolean;
     className?: string;
     onOpenFile?: (path: string, line?: number) => void;
     /**
@@ -536,6 +588,7 @@ export interface SdkMarkdownProps {
 export const SdkMarkdown = memo(function SdkMarkdown({
     text,
     isStreaming = false,
+    muted = false,
     className,
     onOpenFile,
     mediaItems,
@@ -546,8 +599,8 @@ export const SdkMarkdown = memo(function SdkMarkdown({
     );
     const gallery = mediaItems ?? textMediaItems;
     const context = useMemo<MarkdownMessageContextValue>(
-        () => ({ mediaItems: gallery ?? [], onOpenFile }),
-        [gallery, onOpenFile],
+        () => ({ mediaItems: gallery ?? [], onOpenFile, muted }),
+        [gallery, onOpenFile, muted],
     );
     const blocks = useMemo(
         () => (isStreaming ? splitMarkdownBlocks(text) : null),
@@ -560,7 +613,8 @@ export const SdkMarkdown = memo(function SdkMarkdown({
         <MarkdownMessageContext.Provider value={context}>
             <div
                 className={cn(
-                    "sdk-markdown text-foreground min-w-0 text-sm break-words select-text",
+                    "sdk-markdown min-w-0 break-words select-text",
+                    muted ? "text-muted-foreground text-xs" : "text-foreground text-sm",
                     className,
                 )}>
                 {blocks && blocks.length > 1 ? (

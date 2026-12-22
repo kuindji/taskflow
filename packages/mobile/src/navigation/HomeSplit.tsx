@@ -1,4 +1,10 @@
-import { useMobileStore } from "@taskflow/mobile-core";
+import { useIsFocused } from "@react-navigation/native";
+import {
+    getInstalledSdkAgents,
+    launchSdkSession,
+    newLaunchId,
+    useMobileStore,
+} from "@taskflow/mobile-core";
 import * as Haptics from "expo-haptics";
 import {
     useCallback,
@@ -20,8 +26,16 @@ import {
     isRegularWidth,
     sidebarWidthBounds,
 } from "../lib/layout";
+import type { LaunchRequest } from "../lib/launch-retry";
 import type { SavedMachine } from "../lib/machines";
-import { buildSidebar, findWorkspace, type WorkspaceModel } from "../lib/sidebar-model";
+import { partitionNewSessionAgents } from "../lib/new-session-agents";
+import {
+    buildSidebar,
+    countHiddenProjects,
+    findWorkspace,
+    getSelectableProjects,
+    type WorkspaceModel,
+} from "../lib/sidebar-model";
 import {
     activeTabFor,
     defaultProjectIdForSelection,
@@ -29,10 +43,11 @@ import {
     reduceSelection,
 } from "../lib/workspace-selection";
 import { getCachedSidebarWidth, loadSidebarWidth, saveSidebarWidth } from "../native/preferences";
-import { NewSessionSheet } from "../session/NewSessionSheet";
+import { NewSessionSheet, type InitialFailedLaunch } from "../session/NewSessionSheet";
 import { NewTaskSheet } from "../sidebar/NewTaskSheet";
 import { SidebarScreen } from "../sidebar/SidebarScreen";
 import { useTheme } from "../theme/useTheme";
+import { DropdownHost } from "../ui/Dropdown";
 import { WorkspacePane } from "../workspace/WorkspacePane";
 import { workspaceTarget } from "./workspace-target";
 
@@ -105,10 +120,11 @@ export function HomeSplit(props: {
     onOpenSession: (sessionId: string) => void;
 }): ReactElement {
     const theme = useTheme();
+    const isFocused = useIsFocused();
     const { width } = useWindowDimensions();
     const insets = useSafeAreaInsets();
     const regular = isRegularWidth(width);
-    const { refreshArchived, setTaskWorkspaceOpen } = useConnection();
+    const { transport, refreshArchived, setTaskWorkspaceOpen } = useConnection();
 
     const [preferredSidebarWidth, setPreferredSidebarWidth] = useState<number>(
         () => getCachedSidebarWidth() ?? DEFAULT_SIDEBAR_WIDTH,
@@ -147,10 +163,23 @@ export function HomeSplit(props: {
     const projects = useMobileStore((s) => s.projects);
     const tasks = useMobileStore((s) => s.tasks);
     const archivedTasks = useMobileStore((s) => s.archivedTasks);
+    const agents = useMobileStore((s) => s.agents);
+    const settings = useMobileStore((s) => s.settings);
     const changeStats = useMobileStore((s) => s.changeStats);
     const sessionStatuses = useMobileStore((s) => s.sessionStatuses);
     const pendingCountsBySession = useMobileStore((s) => s.pendingCountsBySession);
     const pendingKindBySession = useMobileStore((s) => s.pendingKindBySession);
+
+    const [showArchivedProjects, setShowArchivedProjects] = useState(false);
+
+    const archivedProjectCount = useMemo(
+        () => countHiddenProjects(projects, tasks),
+        [projects, tasks],
+    );
+    const canCreateTask = useMemo(
+        () => getSelectableProjects(projects, tasks).length > 0,
+        [projects, tasks],
+    );
 
     const sections = useMemo(
         () =>
@@ -162,6 +191,7 @@ export function HomeSplit(props: {
                 sessionStatuses,
                 pendingCountsBySession,
                 pendingKindBySession,
+                showArchivedProjects,
             }),
         [
             projects,
@@ -171,12 +201,20 @@ export function HomeSplit(props: {
             sessionStatuses,
             pendingCountsBySession,
             pendingKindBySession,
+            showArchivedProjects,
         ],
     );
 
     const [selection, dispatch] = useReducer(reduceSelection, INITIAL_WORKSPACE_SELECTION);
     const [newTaskOpen, setNewTaskOpen] = useState(false);
+    const [newTaskPresented, setNewTaskPresented] = useState(false);
     const [newSessionWorkspace, setNewSessionWorkspace] = useState<WorkspaceModel | null>(null);
+    const [newSessionInitialFailure, setNewSessionInitialFailure] =
+        useState<InitialFailedLaunch | null>(null);
+    const [pendingQuickFailure, setPendingQuickFailure] = useState<{
+        workspace: WorkspaceModel;
+        failure: InitialFailedLaunch;
+    } | null>(null);
     const [revealRequest, setRevealRequest] = useState<{ workspaceId: string; seq: number } | null>(
         null,
     );
@@ -186,8 +224,44 @@ export function HomeSplit(props: {
     );
     const revealSeqRef = useRef(0);
     const prevRegularRef = useRef(regular);
+    const regularRef = useRef(regular);
     const sectionsRef = useRef(sections);
     const selectedIdRef = useRef(selection.selectedId);
+    const onOpenSessionRef = useRef(props.onOpenSession);
+    const transportRef = useRef(transport);
+    const newTaskOpenRef = useRef(newTaskOpen);
+    const newTaskPresentedRef = useRef(newTaskPresented);
+    const isFocusedRef = useRef(isFocused);
+    const quickLaunchingRef = useRef(false);
+    const mountedRef = useRef(true);
+
+    useEffect(() => {
+        mountedRef.current = true;
+        return () => {
+            mountedRef.current = false;
+            if (quickLaunchingRef.current) {
+                quickLaunchingRef.current = false;
+                workspaceTarget.setSheetBusy("new-session", false);
+            }
+        };
+    }, []);
+
+    useEffect(() => {
+        regularRef.current = regular;
+        onOpenSessionRef.current = props.onOpenSession;
+        transportRef.current = transport;
+        newTaskOpenRef.current = newTaskOpen;
+        newTaskPresentedRef.current = newTaskPresented;
+        isFocusedRef.current = isFocused;
+    }, [regular, props.onOpenSession, transport, newTaskOpen, newTaskPresented, isFocused]);
+
+    // Present a deferred quick-launch retry sheet once competing modal dismissal and navigation clear.
+    useEffect(() => {
+        if (!pendingQuickFailure || newTaskOpen || newTaskPresented || !isFocused) return;
+        setNewSessionInitialFailure(pendingQuickFailure.failure);
+        setNewSessionWorkspace(pendingQuickFailure.workspace);
+        setPendingQuickFailure(null);
+    }, [pendingQuickFailure, newTaskOpen, newTaskPresented, isFocused]);
 
     const requestReveal = useCallback((workspaceId: string) => {
         revealSeqRef.current += 1;
@@ -267,6 +341,7 @@ export function HomeSplit(props: {
         // A sheet would cover what the tap opens.
         setNewTaskOpen(false);
         setNewSessionWorkspace(null);
+        setNewSessionInitialFailure(null);
         if (!target.reveal) return;
         const entry = findWorkspace(sectionsRef.current, target.workspaceId);
         if (!entry) return;
@@ -303,22 +378,90 @@ export function HomeSplit(props: {
         [regular],
     );
 
-    const handleNewSession = useCallback((workspace: WorkspaceModel) => {
-        setNewSessionWorkspace(workspace);
+    const openCreatedSession = useCallback((workspace: WorkspaceModel, sessionId: string) => {
+        if (regularRef.current) {
+            dispatch({ type: "select", workspaceId: workspace.id });
+            dispatch({ type: "select-tab", workspaceId: workspace.id, sessionId });
+            return;
+        }
+        onOpenSessionRef.current(sessionId);
     }, []);
+
+    const handleNewSession = useCallback(
+        (workspace: WorkspaceModel) => {
+            if (quickLaunchingRef.current) return;
+            const installed = getInstalledSdkAgents(agents);
+            const { autoLaunchAgent } = partitionNewSessionAgents(installed, settings);
+            if (autoLaunchAgent !== null && transport) {
+                const originTransport = transport;
+                const request: LaunchRequest = {
+                    owner:
+                        workspace.kind === "project"
+                            ? { projectId: workspace.projectId }
+                            : { taskId: workspace.taskId ?? workspace.id },
+                    agentType: autoLaunchAgent,
+                };
+                const launchId = newLaunchId();
+                quickLaunchingRef.current = true;
+                workspaceTarget.setSheetBusy("new-session", true);
+                void launchSdkSession(originTransport, { ...request, launchId }).then(
+                    (sessionId) => {
+                        quickLaunchingRef.current = false;
+                        workspaceTarget.setSheetBusy("new-session", false);
+                        if (
+                            !mountedRef.current ||
+                            transportRef.current !== originTransport ||
+                            newTaskOpenRef.current ||
+                            !isFocusedRef.current
+                        ) {
+                            return;
+                        }
+                        openCreatedSession(workspace, sessionId);
+                    },
+                    (failure: unknown) => {
+                        quickLaunchingRef.current = false;
+                        if (!mountedRef.current || transportRef.current !== originTransport) {
+                            workspaceTarget.setSheetBusy("new-session", false);
+                            return;
+                        }
+                        const initialFailure: InitialFailedLaunch = {
+                            request: JSON.stringify(request),
+                            launchId,
+                            agent: autoLaunchAgent,
+                            error: failure instanceof Error ? failure.message : String(failure),
+                        };
+                        // If another modal is open/dismissing or another screen is active, defer
+                        // presenting the retry sheet so iOS does not drop overlapping modals.
+                        if (
+                            newTaskOpenRef.current ||
+                            newTaskPresentedRef.current ||
+                            !isFocusedRef.current
+                        ) {
+                            workspaceTarget.setSheetBusy("new-session", false);
+                            setPendingQuickFailure({ workspace, failure: initialFailure });
+                            return;
+                        }
+                        // Hand off to NewSessionSheet with the same launchId so retry is idempotent;
+                        // NewSessionSheet's busy effect takes over the sheet-busy flag on mount.
+                        setNewSessionInitialFailure(initialFailure);
+                        setNewSessionWorkspace(workspace);
+                    },
+                );
+                return;
+            }
+            setNewSessionInitialFailure(null);
+            setNewSessionWorkspace(workspace);
+        },
+        [agents, settings, transport, openCreatedSession],
+    );
 
     const handleSessionCreated = useCallback(
         (sessionId: string) => {
             const workspace = newSessionWorkspace;
             if (!workspace) return;
-            if (regular) {
-                dispatch({ type: "select", workspaceId: workspace.id });
-                dispatch({ type: "select-tab", workspaceId: workspace.id, sessionId });
-                return;
-            }
-            props.onOpenSession(sessionId);
+            openCreatedSession(workspace, sessionId);
         },
-        [newSessionWorkspace, regular, props],
+        [newSessionWorkspace, openCreatedSession],
     );
 
     const handleTaskOpened = useCallback(
@@ -353,8 +496,15 @@ export function HomeSplit(props: {
             mode={regular ? "split" : "compact"}
             revealRequest={revealRequest}
             onRevealHandled={handleRevealHandled}
+            showArchivedProjects={showArchivedProjects}
+            archivedProjectCount={archivedProjectCount}
+            canCreateTask={canCreateTask}
+            onToggleArchivedProjects={() => setShowArchivedProjects((prev) => !prev)}
             onMachines={props.onMachines}
-            onNewTask={() => setNewTaskOpen(true)}
+            onNewTask={() => {
+                setNewTaskPresented(true);
+                setNewTaskOpen(true);
+            }}
             onArchived={props.onArchived}
             onToggleFold={handleToggleFold}
             onPressWorkspace={handlePressWorkspace}
@@ -367,108 +517,119 @@ export function HomeSplit(props: {
         <SafeAreaView
             edges={["left", "right"]}
             style={[styles.root, { backgroundColor: theme.background }]}>
-            <View style={regular ? styles.split : styles.root}>
-                <View
-                    style={
-                        regular
-                            ? [
-                                  styles.side,
-                                  {
-                                      width: sidebarWidth,
-                                      borderRightColor: resizing ? theme.accent : theme.hairline,
-                                  },
-                              ]
-                            : styles.root
-                    }>
-                    {sidebar}
-                </View>
-                {regular ? (
-                    <>
-                        <View
-                            accessible
-                            accessibilityRole="adjustable"
-                            accessibilityLabel="Resize sidebar"
-                            accessibilityValue={{
-                                min: sidebarBounds.min,
-                                max: sidebarBounds.max,
-                                now: sidebarWidth,
-                            }}
-                            accessibilityActions={[
-                                { name: "increment", label: "Widen sidebar" },
-                                { name: "decrement", label: "Narrow sidebar" },
-                            ]}
-                            onAccessibilityAction={(event) => {
-                                const step =
-                                    event.nativeEvent.actionName === "increment"
-                                        ? SIDEBAR_RESIZE_STEP
-                                        : event.nativeEvent.actionName === "decrement"
-                                          ? -SIDEBAR_RESIZE_STEP
-                                          : 0;
-                                if (step === 0) return;
-                                resizeController.markEdited();
-                                const next = clampSidebarWidth(
-                                    sidebarWidth + step,
-                                    splitAvailableWidth,
-                                );
-                                setPreferredSidebarWidth(next);
-                                void saveSidebarWidth(next);
-                            }}
-                            style={[
-                                styles.resizeHandle,
-                                { left: sidebarWidth - RESIZE_HANDLE_WIDTH / 2 },
-                            ]}
-                            {...resizeController.panHandlers}>
+            <DropdownHost style={styles.root}>
+                <View style={regular ? styles.split : styles.root}>
+                    <View
+                        style={
+                            regular
+                                ? [
+                                      styles.side,
+                                      {
+                                          width: sidebarWidth,
+                                          borderRightColor: resizing
+                                              ? theme.accent
+                                              : theme.hairline,
+                                      },
+                                  ]
+                                : styles.root
+                        }>
+                        {sidebar}
+                    </View>
+                    {regular ? (
+                        <>
                             <View
-                                pointerEvents="none"
-                                style={[
-                                    styles.resizeGrip,
-                                    {
-                                        backgroundColor: resizing
-                                            ? theme.accent
-                                            : theme.mutedForeground,
-                                        opacity: resizing ? 0.9 : 0.3,
-                                    },
+                                accessible
+                                accessibilityRole="adjustable"
+                                accessibilityLabel="Resize sidebar"
+                                accessibilityValue={{
+                                    min: sidebarBounds.min,
+                                    max: sidebarBounds.max,
+                                    now: sidebarWidth,
+                                }}
+                                accessibilityActions={[
+                                    { name: "increment", label: "Widen sidebar" },
+                                    { name: "decrement", label: "Narrow sidebar" },
                                 ]}
-                            />
-                        </View>
-                        <View style={styles.main}>
-                            <WorkspacePane
-                                workspace={selectedEntry?.workspace ?? null}
-                                projectName={selectedEntry?.projectName ?? ""}
-                                activeSessionId={activeSessionId}
-                                obscured={newTaskOpen || newSessionWorkspace !== null}
-                                focusRequestId={
-                                    paneFocus !== null && paneFocus.sessionId === activeSessionId
-                                        ? paneFocus.requestId
-                                        : null
-                                }
-                                onSelectTab={(sessionId) => {
-                                    if (!selectedEntry) return;
-                                    setPaneFocus(null);
-                                    dispatch({
-                                        type: "select-tab",
-                                        workspaceId: selectedEntry.workspace.id,
-                                        sessionId,
-                                    });
+                                onAccessibilityAction={(event) => {
+                                    const step =
+                                        event.nativeEvent.actionName === "increment"
+                                            ? SIDEBAR_RESIZE_STEP
+                                            : event.nativeEvent.actionName === "decrement"
+                                              ? -SIDEBAR_RESIZE_STEP
+                                              : 0;
+                                    if (step === 0) return;
+                                    resizeController.markEdited();
+                                    const next = clampSidebarWidth(
+                                        sidebarWidth + step,
+                                        splitAvailableWidth,
+                                    );
+                                    setPreferredSidebarWidth(next);
+                                    void saveSidebarWidth(next);
                                 }}
-                                onNewSession={() => {
-                                    if (selectedEntry) handleNewSession(selectedEntry.workspace);
-                                }}
-                            />
-                        </View>
-                    </>
-                ) : null}
-            </View>
+                                style={[
+                                    styles.resizeHandle,
+                                    { left: sidebarWidth - RESIZE_HANDLE_WIDTH / 2 },
+                                ]}
+                                {...resizeController.panHandlers}>
+                                <View
+                                    pointerEvents="none"
+                                    style={[
+                                        styles.resizeGrip,
+                                        {
+                                            backgroundColor: resizing
+                                                ? theme.accent
+                                                : theme.mutedForeground,
+                                            opacity: resizing ? 0.9 : 0.3,
+                                        },
+                                    ]}
+                                />
+                            </View>
+                            <View style={styles.main}>
+                                <WorkspacePane
+                                    workspace={selectedEntry?.workspace ?? null}
+                                    projectName={selectedEntry?.projectName ?? ""}
+                                    activeSessionId={activeSessionId}
+                                    obscured={newTaskOpen || newSessionWorkspace !== null}
+                                    focusRequestId={
+                                        paneFocus !== null &&
+                                        paneFocus.sessionId === activeSessionId
+                                            ? paneFocus.requestId
+                                            : null
+                                    }
+                                    onSelectTab={(sessionId) => {
+                                        if (!selectedEntry) return;
+                                        setPaneFocus(null);
+                                        dispatch({
+                                            type: "select-tab",
+                                            workspaceId: selectedEntry.workspace.id,
+                                            sessionId,
+                                        });
+                                    }}
+                                    onNewSession={() => {
+                                        if (selectedEntry)
+                                            handleNewSession(selectedEntry.workspace);
+                                    }}
+                                />
+                            </View>
+                        </>
+                    ) : null}
+                </View>
+            </DropdownHost>
 
             <NewSessionSheet
                 workspace={newSessionWorkspace}
-                onClose={() => setNewSessionWorkspace(null)}
+                initialFailure={newSessionInitialFailure}
+                onClose={() => {
+                    setNewSessionWorkspace(null);
+                    setNewSessionInitialFailure(null);
+                }}
                 onCreated={handleSessionCreated}
             />
             <NewTaskSheet
                 open={newTaskOpen}
                 defaultProjectId={defaultProjectId}
                 onClose={() => setNewTaskOpen(false)}
+                onDismiss={() => setNewTaskPresented(false)}
                 onOpened={handleTaskOpened}
             />
         </SafeAreaView>

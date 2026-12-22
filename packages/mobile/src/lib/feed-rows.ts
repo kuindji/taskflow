@@ -13,6 +13,7 @@ import {
     buildTimelineSegments,
     collectWorkGroupMedia,
     collectWorkGroupRenders,
+    findIntermediateAssistantIds,
     matchPlanApprovalsToItems,
     messageMediaItems,
     shouldShowMinimalWorkingIndicator,
@@ -38,6 +39,8 @@ type AssistantRow = {
     text: string;
     streaming: boolean;
     truncated: boolean;
+    /** True for intermediate thought process / narration between work steps rather than the answer. */
+    intermediate: boolean;
     /** The item's own array, as `UserRow.attachments`. */
     generatedImages: SdkAssistantMessageItem["generatedImages"];
 };
@@ -103,6 +106,11 @@ export function buildFeedRows(
     const hideWorkDetails = options.hideWorkDetails === true;
     const readOnly = options.readOnly === true;
     const { itemOrder, itemsById, pendingRequests } = state;
+    const intermediateAssistantIds = findIntermediateAssistantIds(
+        itemOrder,
+        itemsById,
+        sessionWorking ? state.snapshotMeta.activeTurnId : null,
+    );
     const segments = buildTimelineSegments(
         itemOrder,
         itemOrder.map((id) => itemsById[id]?.kind),
@@ -180,6 +188,7 @@ export function buildFeedRows(
                     text: item.text,
                     streaming: item.streaming,
                     truncated: item.textTruncated === true,
+                    intermediate: intermediateAssistantIds.has(item.id),
                     generatedImages: item.generatedImages,
                 });
                 break;
@@ -289,6 +298,7 @@ export function sameAssistantRow(a: AssistantRow, b: AssistantRow): boolean {
         a.text === b.text &&
         a.streaming === b.streaming &&
         a.truncated === b.truncated &&
+        a.intermediate === b.intermediate &&
         a.generatedImages === b.generatedImages
     );
 }

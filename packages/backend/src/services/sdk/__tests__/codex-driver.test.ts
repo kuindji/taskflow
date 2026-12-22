@@ -4120,7 +4120,10 @@ describe("CodexAppServerDriver generated images", () => {
         const upserts = assistantUpserts(t.cb.events);
         expect(upserts.map((item) => item.id)).toEqual(["msg-1", "msg-1", "msg-1"]);
         expect("generatedImages" in upserts[0]).toBe(false);
-        expect(upserts[1]).toMatchObject({ generatedImages: [{ path: "/tmp/fox.png" }] });
+        expect(upserts[1]).toMatchObject({
+            phase: "final_answer",
+            generatedImages: [{ path: "/tmp/fox.png" }],
+        });
         expect(upserts[2]).toMatchObject({
             text: "Drawing it now.",
             generatedImages: [{ path: "/tmp/fox.png" }, { path: "/tmp/fox-2.png" }],
@@ -4170,6 +4173,7 @@ describe("CodexAppServerDriver generated images", () => {
         expect(standaloneIdx).toBeLessThan(indexOfTurnCompleted(t.cb.events));
         const commentary = upserts.find((item) => item.id === "msg-c");
         expect(commentary !== undefined && "generatedImages" in commentary).toBe(false);
+        expect(commentary?.kind === "assistant_message" && commentary.phase).toBe("commentary");
         await t.handle.close();
     });
 

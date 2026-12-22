@@ -25,6 +25,7 @@ export {
     FORCE_STOP_AFTER_MS,
     buildTimelineSegments,
     describeWorkItemPreview,
+    findIntermediateAssistantIds,
     isItemActive,
     isWorkLogKind,
     shouldShowMinimalWorkingIndicator,

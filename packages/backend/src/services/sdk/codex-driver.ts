@@ -1682,8 +1682,14 @@ export class CodexAppServerDriver implements SdkSessionDriver {
                     const existing = activeItemsById.get(rawId);
                     const existingText =
                         existing?.kind === "assistant_message" ? existing.text : "";
+                    const existingPhase =
+                        existing?.kind === "assistant_message" ? existing.phase : undefined;
                     const rawText = asString(rawItem.text) ?? "";
                     const text = rawText.length > 0 ? rawText : existingText;
+                    const phase =
+                        rawItem.phase === "commentary" || rawItem.phase === "final_answer"
+                            ? rawItem.phase
+                            : existingPhase;
                     const item: SdkAssistantMessageItem = {
                         id: rawId,
                         turnId,
@@ -1691,11 +1697,12 @@ export class CodexAppServerDriver implements SdkSessionDriver {
                         kind: "assistant_message",
                         text,
                         streaming: !completed,
+                        ...(phase ? { phase } : {}),
                     };
                     if (completed) {
                         activeItemsById.delete(rawId);
                         itemCreatedAt.delete(rawId);
-                        completeAnswer(item, rawItem.phase);
+                        completeAnswer(item, rawItem.phase ?? existingPhase);
                     } else {
                         activeItemsById.set(rawId, item);
                         emitEvent({ type: "item.upsert", item });

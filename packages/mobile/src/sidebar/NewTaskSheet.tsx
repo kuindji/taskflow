@@ -5,7 +5,12 @@ import {
     type TaskLaunchFlow,
     type TaskLaunchFlowState,
 } from "@taskflow/mobile-core";
-import { AGENT_DISPLAY_NAMES, mixColors, supportsSdkMode, type SdkAgentType } from "@taskflow/shared";
+import {
+    AGENT_DISPLAY_NAMES,
+    mixColors,
+    supportsSdkMode,
+    type SdkAgentType,
+} from "@taskflow/shared";
 import { useEffect, useMemo, useRef, useState, type ReactElement } from "react";
 import {
     ActivityIndicator,
@@ -68,6 +73,8 @@ export function NewTaskSheet(props: {
     open: boolean;
     defaultProjectId?: string;
     onClose: () => void;
+    /** Fires after the native iOS sheet dismissal animation completes. */
+    onDismiss?: () => void;
     onOpened: (taskId: string, sessionId?: string) => void;
 }): ReactElement {
     const theme = useTheme();
@@ -262,6 +269,7 @@ export function NewTaskSheet(props: {
             visible={props.open}
             animationType="slide"
             presentationStyle="pageSheet"
+            onDismiss={props.onDismiss}
             onRequestClose={handleClose}>
             <SafeAreaView style={[styles.sheet, { backgroundColor: theme.background }]}>
                 <DropdownHost style={styles.flex}>
@@ -341,7 +349,10 @@ export function NewTaskSheet(props: {
                                         numberOfLines={3}
                                         textAlignVertical="top"
                                         placeholder="What should the agent work on?"
-                                        inputStyle={[styles.textarea, inputsLocked && styles.dimmed]}
+                                        inputStyle={[
+                                            styles.textarea,
+                                            inputsLocked && styles.dimmed,
+                                        ]}
                                     />
 
                                     <ListSection style={styles.worktreeSection}>
@@ -399,8 +410,7 @@ export function NewTaskSheet(props: {
                                     />
                                 </>
                             ) : flowState.phase === "waiting-worktree" ? (
-                                <View
-                                    style={[styles.statusCard, { backgroundColor: theme.card }]}>
+                                <View style={[styles.statusCard, { backgroundColor: theme.card }]}>
                                     <View style={styles.spinnerRow}>
                                         <ActivityIndicator color={theme.accent} />
                                         <AppText
@@ -427,8 +437,7 @@ export function NewTaskSheet(props: {
                                     />
                                 </View>
                             ) : flowState.phase === "launching-session" ? (
-                                <View
-                                    style={[styles.statusCard, { backgroundColor: theme.card }]}>
+                                <View style={[styles.statusCard, { backgroundColor: theme.card }]}>
                                     <View style={styles.spinnerRow}>
                                         <ActivityIndicator color={theme.accent} />
                                         <AppText
@@ -509,8 +518,7 @@ export function NewTaskSheet(props: {
                                     />
                                 </View>
                             ) : flowState.phase === "main-checkout-ready" ? (
-                                <View
-                                    style={[styles.statusCard, { backgroundColor: successTint }]}>
+                                <View style={[styles.statusCard, { backgroundColor: successTint }]}>
                                     <View style={styles.kickerRow}>
                                         <PenIcon name="check" color={theme.ansiGreen} size={16} />
                                         <AppText

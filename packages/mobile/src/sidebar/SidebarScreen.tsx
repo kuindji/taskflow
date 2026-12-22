@@ -13,14 +13,18 @@ import { useTheme } from "../theme/useTheme";
 import { AppText } from "../ui/AppText";
 import { Button } from "../ui/Button";
 import { AmbientGlow, GradientEdgeHeader } from "../ui/Chrome";
+import { EnsureDropdownHost } from "../ui/Dropdown";
+import type { DropdownOption } from "../ui/dropdown-context";
+import { GlassMenuButton } from "../ui/GlassMenuButton";
 import { GlassIconButton, GlassPillGroup } from "../ui/GlassSurface";
-import { ListSection } from "../ui/ListSection";
 import { PenIcon } from "../ui/PenIcon";
 import { RADIUS, SPACING } from "../ui/tokens";
 import { TYPE } from "../ui/type";
 import { ProjectRow } from "./ProjectRow";
 import { StatusDot } from "./StatusDot";
 import { TaskCard } from "./TaskCard";
+
+type SidebarMenuAction = "new-task" | "archived-tasks" | "toggle-archived-projects";
 
 type SidebarItem =
     | {
@@ -38,12 +42,11 @@ type SidebarItem =
           expanded: boolean;
           selected: boolean;
       }
-    | { kind: "empty"; key: "empty" }
-    | { kind: "archived"; key: "archived" };
+    | { kind: "empty"; key: "empty" };
 
 /**
  * The home sidebar: floating gradient header with machine switcher + glass actions,
- * pull-to-refresh, flattened project/task LegendList, and Archived tasks section at the end.
+ * pull-to-refresh, and flattened project/task LegendList.
  */
 export function SidebarScreen(props: {
     machine: SavedMachine;
@@ -52,6 +55,10 @@ export function SidebarScreen(props: {
     mode: "compact" | "split";
     revealRequest?: { workspaceId: string; seq: number } | null;
     onRevealHandled?: (seq: number) => void;
+    showArchivedProjects?: boolean;
+    archivedProjectCount?: number;
+    canCreateTask?: boolean;
+    onToggleArchivedProjects?: () => void;
     onMachines: () => void;
     onNewTask: () => void;
     onArchived: () => void;
@@ -140,7 +147,6 @@ export function SidebarScreen(props: {
         if (list.length === 0 && initialLoaded && !loading && !loadError) {
             list.push({ kind: "empty", key: "empty" });
         }
-        list.push({ kind: "archived", key: "archived" });
         return list;
     }, [props.sections, props.selection, props.mode, initialLoaded, loading, loadError]);
 
@@ -218,32 +224,59 @@ export function SidebarScreen(props: {
                     </View>
                 );
             }
-            if (item.kind === "empty") {
-                return (
-                    <AppText style={[styles.empty, { color: theme.mutedForeground }]}>
-                        No projects on {props.machine.label} yet. Add one on the Mac.
-                    </AppText>
-                );
-            }
             return (
-                <ListSection style={styles.archivedSection}>
-                    <Pressable
-                        accessibilityRole="button"
-                        accessibilityLabel="Archived tasks"
-                        onPress={props.onArchived}
-                        style={({ pressed }) => [styles.archivedRow, pressed && styles.pressed]}>
-                        <PenIcon name="archive" color={theme.mutedForeground} size={18} />
-                        <AppText
-                            weight="medium"
-                            style={[styles.archivedText, { color: theme.foreground }]}>
-                            Archived tasks
-                        </AppText>
-                        <PenIcon name="chevron" color={theme.mutedForeground} size={13} />
-                    </Pressable>
-                </ListSection>
+                <AppText style={[styles.empty, { color: theme.mutedForeground }]}>
+                    No projects on {props.machine.label} yet. Add one on the Mac.
+                </AppText>
             );
         },
         [isUnreachable, props, theme],
+    );
+
+    const archivedProjectCount = props.archivedProjectCount ?? 0;
+    const showArchivedProjects = props.showArchivedProjects ?? false;
+    const canCreateTask = props.canCreateTask ?? props.sections.length > 0;
+    const menuOptions = useMemo<DropdownOption<SidebarMenuAction>[]>(() => {
+        const list: DropdownOption<SidebarMenuAction>[] = [
+            {
+                value: "new-task",
+                label: "New task",
+                icon: "plus",
+                iconColor: theme.accent,
+                disabled: !transport || !canCreateTask,
+            },
+            {
+                value: "archived-tasks",
+                label: "Archived tasks",
+                icon: "archive",
+                dividerBefore: true,
+            },
+        ];
+        if (props.onToggleArchivedProjects && (archivedProjectCount > 0 || showArchivedProjects)) {
+            list.push({
+                value: "toggle-archived-projects",
+                label: showArchivedProjects ? "Hide archived projects" : "Show archived projects",
+                icon: "archive",
+                meta: archivedProjectCount > 0 ? String(archivedProjectCount) : undefined,
+            });
+        }
+        return list;
+    }, [
+        theme.accent,
+        transport,
+        canCreateTask,
+        props.onToggleArchivedProjects,
+        archivedProjectCount,
+        showArchivedProjects,
+    ]);
+
+    const handleMenuSelect = useCallback(
+        (action: SidebarMenuAction) => {
+            if (action === "new-task") props.onNewTask();
+            else if (action === "archived-tasks") props.onArchived();
+            else if (action === "toggle-archived-projects") props.onToggleArchivedProjects?.();
+        },
+        [props],
     );
 
     const listHeader =
@@ -289,7 +322,7 @@ export function SidebarScreen(props: {
         ) : null;
 
     return (
-        <View style={[styles.screen, { backgroundColor: theme.background }]}>
+        <EnsureDropdownHost style={[styles.screen, { backgroundColor: theme.background }]}>
             <AmbientGlow />
             <LegendList
                 ref={listRef}
@@ -346,22 +379,20 @@ export function SidebarScreen(props: {
                     </Pressable>
                     <GlassPillGroup>
                         <GlassIconButton
-                            icon="plus"
-                            color={theme.accent}
-                            accessibilityLabel="New task"
-                            disabled={!transport || props.sections.length === 0}
-                            onPress={props.onNewTask}
-                        />
-                        <GlassIconButton
                             icon="monitor"
                             color={theme.foreground}
                             accessibilityLabel="Machines"
                             onPress={props.onMachines}
                         />
+                        <GlassMenuButton
+                            accessibilityLabel="More actions"
+                            options={menuOptions}
+                            onSelect={handleMenuSelect}
+                        />
                     </GlassPillGroup>
                 </View>
             </GradientEdgeHeader>
-        </View>
+        </EnsureDropdownHost>
     );
 }
 
@@ -405,16 +436,4 @@ const styles = StyleSheet.create({
         lineHeight: 21,
         textAlign: "center",
     },
-    archivedSection: {
-        marginTop: SPACING.md,
-        marginHorizontal: SPACING.md,
-    },
-    archivedRow: {
-        flexDirection: "row",
-        alignItems: "center",
-        gap: 10,
-        paddingHorizontal: 14,
-        minHeight: 48,
-    },
-    archivedText: { flex: 1, fontSize: 15, lineHeight: 20 },
 });

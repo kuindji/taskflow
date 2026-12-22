@@ -83,7 +83,9 @@ type SidebarInput = Pick<
     | "sessionStatuses"
     | "pendingCountsBySession"
     | "pendingKindBySession"
->;
+> & {
+    showArchivedProjects?: boolean;
+};
 
 function buildPills(
     sessions: readonly SessionRef[],
@@ -176,6 +178,16 @@ export function getSelectableProjects(
     );
 }
 
+/** Count of archived (hidden) projects omitted from the default sidebar view. */
+export function countHiddenProjects(projects: readonly Project[], tasks: readonly Task[]): number {
+    const visibleIds = new Set(getSelectableProjects(projects, tasks).map((project) => project.id));
+    let hidden = 0;
+    for (const project of projects) {
+        if (!visibleIds.has(project.id)) hidden += 1;
+    }
+    return hidden;
+}
+
 export function buildSidebar(input: SidebarInput): ProjectSection[] {
     const {
         projects,
@@ -185,6 +197,7 @@ export function buildSidebar(input: SidebarInput): ProjectSection[] {
         sessionStatuses,
         pendingCountsBySession,
         pendingKindBySession,
+        showArchivedProjects = false,
     } = input;
 
     const topLevelActiveByProject = new Map<string, Task[]>();
@@ -211,7 +224,9 @@ export function buildSidebar(input: SidebarInput): ProjectSection[] {
         }
     }
 
-    const visibleProjects = getSelectableProjects(projects, tasks);
+    const visibleProjects = showArchivedProjects
+        ? projects
+        : getSelectableProjects(projects, tasks);
     const sections: ProjectSection[] = [];
     for (const project of visibleProjects) {
         const rawProjectTasks = topLevelActiveByProject.get(project.id) ?? [];

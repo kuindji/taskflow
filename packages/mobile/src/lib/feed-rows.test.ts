@@ -114,6 +114,27 @@ describe("buildFeedRows", () => {
         ]);
         const rows = buildFeedRows(state, false, SUPPORTED);
         expect(rows.map((r) => r.kind)).toEqual(["assistant", "work", "assistant"]);
+        expect(rows[0]?.kind === "assistant" && rows[0].intermediate).toBe(true);
+        expect(rows[2]?.kind === "assistant" && rows[2].intermediate).toBe(false);
+        const before = buildFeedRows(sdkState([assistant("a1")]), true, SUPPORTED)[0];
+        const after = rows[0];
+        if (before?.kind !== "assistant" || after?.kind !== "assistant") {
+            throw new Error("expected assistant rows");
+        }
+        expect(sameAssistantRow(before, after)).toBe(false);
+
+        // While turn t1 is active, live unclassified narration is muted both before and after a tool call.
+        const liveState = sdkState([assistant("a1", { streaming: true })]);
+        liveState.snapshotMeta.activeTurnId = "t1";
+        const liveBeforeTool = buildFeedRows(liveState, true, SUPPORTED)[0];
+        expect(liveBeforeTool?.kind === "assistant" && liveBeforeTool.intermediate).toBe(true);
+        const liveWithTool = sdkState([
+            assistant("a1", { streaming: false }),
+            command("c1", "running"),
+        ]);
+        liveWithTool.snapshotMeta.activeTurnId = "t1";
+        const liveAfterTool = buildFeedRows(liveWithTool, true, SUPPORTED)[0];
+        expect(liveAfterTool?.kind === "assistant" && liveAfterTool.intermediate).toBe(true);
         const work = rows[1];
         expect(work?.kind === "work" && work.count).toBe(6);
         expect(work?.kind === "work" && work.counts).toEqual({

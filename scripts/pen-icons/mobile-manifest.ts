@@ -10,6 +10,7 @@ export const MOBILE_PEN_ICON_MANIFEST: readonly PenIconEntry[] = [
     { name: "chevron", folder: "" },
     { name: "close", folder: "" },
     { name: "help", folder: "" },
+    { name: "more", folder: "" },
     { name: "notes", folder: "" },
     { name: "plus", folder: "" },
     { name: "qr", folder: "" },

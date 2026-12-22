@@ -7,6 +7,7 @@ import {
 } from "@taskflow/session-ui/core";
 import { bundledThemes } from "@taskflow/shared";
 
+import type { ConnectionContextValue } from "../connection/useConnection";
 import { act, createElement, createRoot } from "../lib/test-react";
 import { buildMobileTheme } from "../lib/theme-build";
 import { sessionUi } from "./session-ui-store";
@@ -139,16 +140,11 @@ await mock.module("./media/ComposerAttachments", () => ({
     ComposerAttachments: () => null,
 }));
 
-await mock.module("./SessionOptionsSheet", () => ({
-    SessionOptionsSheet: () => null,
-}));
-
-await mock.module("../connection/useConnection", () => ({
-    useConnection: () => ({ backendId: "b1", media: null }),
-}));
-
+const { ConnectionContext } = await import("../connection/useConnection");
 const { ThemeProvider } = await import("../theme/ThemeProvider");
 const { Composer } = await import("./Composer");
+
+const mockConnection = { backendId: "b1", media: null } as unknown as ConnectionContextValue;
 
 const theme = buildMobileTheme(bundledThemes[0].source);
 const cleanups: (() => void)[] = [];
@@ -172,9 +168,11 @@ function mountComposer(transport: SdkTransport, sessionId = "s1") {
     const root = createRoot(container);
     act(() => {
         root.render(
-            <ThemeProvider theme={theme}>
-                <Composer sessionKey={sessionKey} sessionId={sessionId} transport={transport} />
-            </ThemeProvider>,
+            <ConnectionContext.Provider value={mockConnection}>
+                <ThemeProvider theme={theme}>
+                    <Composer sessionKey={sessionKey} sessionId={sessionId} transport={transport} />
+                </ThemeProvider>
+            </ConnectionContext.Provider>,
         );
     });
     cleanups.push(() => act(() => root.unmount()));

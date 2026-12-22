@@ -30,11 +30,15 @@ export interface SdkUserMessageItem extends SdkTurnItemBase {
     attachments?: SdkImageAttachment[];
 }
 
+type SdkAssistantMessagePhase = "commentary" | "final_answer";
+
 export interface SdkAssistantMessageItem extends SdkTurnItemBase {
     kind: "assistant_message";
     text: string;
     textTruncated?: boolean;
     streaming: boolean;
+    /** Optional provider classification separating intermediate commentary from final answers (Codex). */
+    phase?: SdkAssistantMessagePhase;
     /** Images the agent generated (Codex), ≤ 8. Kept apart from `text` so truncation can't hide them. */
     generatedImages?: { path: string }[];
 }
@@ -451,6 +455,8 @@ export interface SdkSessionQueuePromotePayload {
 export interface SdkSessionInterruptPayload {
     sessionId: string;
     force?: boolean;
+    /** Optional expected active turn id so a late interrupt does not stop a newer turn. */
+    turnId?: string;
 }
 
 /** Marks an SDK session's unseen outcome seen: the user is looking at the session. */

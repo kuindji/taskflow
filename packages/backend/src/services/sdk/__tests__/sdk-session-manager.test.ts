@@ -1799,6 +1799,31 @@ describe("SdkSessionManager", () => {
         expect(stoppedPids).toContain(42422);
     });
 
+    test("ignores interrupt when expected turnId does not match the active turn", async () => {
+        owners.set("s-turn-guard", { taskId: "t1" });
+        const handle = new FakeHandle();
+        let interrupts = 0;
+        handle.interrupt = async () => {
+            interrupts += 1;
+        };
+        const cb = manager.registerLiveSession({
+            sessionId: "s-turn-guard",
+            agentType: "claude",
+            handle,
+        });
+        cb.onEvent({
+            type: "turn.started",
+            turnId: "turn-2",
+            startedAt: "2026-12-22T10:00:00.000Z",
+        });
+
+        await manager.interrupt("s-turn-guard", { force: false, turnId: "turn-1" });
+        expect(interrupts).toBe(0);
+
+        await manager.interrupt("s-turn-guard", { force: false, turnId: "turn-2" });
+        expect(interrupts).toBe(1);
+    });
+
     test("retains SDK session for retry when process termination fails and revalidates mobile access after async eligibility lookup", async () => {
         // 1) Process termination failure surfaces error, keeps session tracked, and allows retry
         let stopperShouldFail = true;

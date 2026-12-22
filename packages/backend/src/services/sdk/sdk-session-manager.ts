@@ -4524,7 +4524,7 @@ export class SdkSessionManager {
 
     async interrupt(
         sessionId: string,
-        opts?: { force?: boolean },
+        opts?: { force?: boolean; turnId?: string },
         callerCtx?: ClientContext,
     ): Promise<void> {
         const session = this.requireMutableSession(sessionId);
@@ -4536,6 +4536,9 @@ export class SdkSessionManager {
             throw new Error(`SDK session restarted: ${sessionId}`);
         }
         this.assertAndBindMobileMutationSync(sessionId, callerCtx);
+        if (opts?.turnId && session.activeTurnId !== opts.turnId) {
+            return;
+        }
 
         session.stoppingCount += 1;
         session.stopGeneration += 1;
@@ -4566,6 +4569,9 @@ export class SdkSessionManager {
             }
             if (callerCtx?.principal === "mobile") {
                 this.assertMobileMutationSync(sessionId, callerCtx);
+            }
+            if (opts?.turnId && session.activeTurnId !== opts.turnId) {
+                return;
             }
             if (opts?.force) {
                 if (session.handle.managesProcessTree) {

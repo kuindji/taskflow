@@ -1,5 +1,5 @@
 import * as Clipboard from "expo-clipboard";
-import { memo, useEffect, useMemo, useRef, useState, type ReactElement } from "react";
+import { memo, useContext, useEffect, useMemo, useRef, useState, type ReactElement } from "react";
 import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 
 import { codeRoleColor, highlightCode } from "../lib/highlight";
@@ -7,6 +7,7 @@ import { FONT_CODE } from "../theme/ThemeProvider";
 import { useTheme } from "../theme/useTheme";
 import { AppText } from "../ui/AppText";
 import { TYPE } from "../ui/type";
+import { MarkdownMutedContext } from "./markdown-style";
 
 const COPIED_MS = 1500;
 
@@ -16,6 +17,7 @@ export const CodeBlock = memo(function CodeBlock(props: {
     language: string;
 }): ReactElement {
     const theme = useTheme();
+    const muted = useContext(MarkdownMutedContext);
     const [copied, setCopied] = useState(false);
     const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
     const lines = useMemo(
@@ -39,7 +41,7 @@ export const CodeBlock = memo(function CodeBlock(props: {
     };
 
     return (
-        <View style={[styles.block, { backgroundColor: theme.card }]}>
+        <View style={[styles.block, { backgroundColor: muted ? theme.subtleSurface : theme.card }]}>
             <View style={[styles.head, { borderBottomColor: theme.hairline }]}>
                 <AppText mono style={[styles.language, { color: theme.mutedForeground }]}>
                     {props.language || "code"}
@@ -52,25 +54,36 @@ export const CodeBlock = memo(function CodeBlock(props: {
                     style={styles.copy}>
                     <AppText
                         weight="semibold"
-                        style={[styles.copyLabel, { color: theme.accent }]}>
+                        style={[
+                            styles.copyLabel,
+                            { color: muted ? theme.mutedForeground : theme.accent },
+                        ]}>
                         {copied ? "Copied" : "Copy"}
                     </AppText>
                 </Pressable>
             </View>
             <ScrollView horizontal showsHorizontalScrollIndicator={false}>
-                <Text selectable style={[styles.code, { color: theme.foreground }]}>
-                    {lines.map((line, lineIndex) => (
-                        <Text key={lineIndex}>
-                            {line.map((span, spanIndex) => (
-                                <Text
-                                    key={spanIndex}
-                                    style={{ color: codeRoleColor(span.role, theme) }}>
-                                    {span.text}
-                                </Text>
-                            ))}
-                            {lineIndex < lines.length - 1 ? "\n" : ""}
-                        </Text>
-                    ))}
+                <Text
+                    selectable
+                    style={[
+                        styles.code,
+                        muted && styles.mutedCode,
+                        { color: muted ? theme.mutedForeground : theme.foreground },
+                    ]}>
+                    {muted
+                        ? props.code
+                        : lines.map((line, lineIndex) => (
+                              <Text key={lineIndex}>
+                                  {line.map((span, spanIndex) => (
+                                      <Text
+                                          key={spanIndex}
+                                          style={{ color: codeRoleColor(span.role, theme) }}>
+                                          {span.text}
+                                      </Text>
+                                  ))}
+                                  {lineIndex < lines.length - 1 ? "\n" : ""}
+                              </Text>
+                          ))}
                 </Text>
             </ScrollView>
         </View>
@@ -99,5 +112,9 @@ const styles = StyleSheet.create({
         lineHeight: 20,
         paddingHorizontal: 14,
         paddingVertical: 12,
+    },
+    mutedCode: {
+        fontSize: 12,
+        lineHeight: 18,
     },
 });

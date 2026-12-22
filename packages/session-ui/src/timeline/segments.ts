@@ -200,6 +200,75 @@ export function buildTimelineSegments(
 }
 
 /**
+ * Identifies assistant messages that represent intermediate thought process / narration rather
+ * than the agent's answer to the user:
+ * - Explicit `phase === "commentary"` (Codex) is always intermediate.
+ * - Explicit `phase === "final_answer"` (Codex) is never intermediate.
+ * - While a turn is running (`activeTurnId`), unclassified assistant text in that turn stays
+ *   provisionally muted until the turn settles or the provider marks it `final_answer`, so
+ *   Claude narration does not flash at answer prominence before its first tool call arrives.
+ * - Once settled, an unclassified assistant message followed in the same turn by any tool item
+ *   or reasoning item stays intermediate. Empty turn IDs are treated as unknown boundaries and
+ *   never merge across explicit turns.
+ */
+export function findIntermediateAssistantIds(
+    itemOrder: readonly string[],
+    itemsById: Readonly<Record<string, SdkTurnItem | undefined>>,
+    activeTurnId?: string | null,
+): Set<string> {
+    const intermediate = new Set<string>();
+    const liveTurnId = activeTurnId?.trim() || null;
+    let currentTurnId: string | null = null;
+    let hasUnknownTurn = false;
+    let sawSubsequentWork = false;
+
+    const resetTurn = () => {
+        currentTurnId = null;
+        hasUnknownTurn = false;
+        sawSubsequentWork = false;
+    };
+
+    for (let i = itemOrder.length - 1; i >= 0; i -= 1) {
+        const id = itemOrder[i];
+        const item = id ? itemsById[id] : undefined;
+        if (!item) continue;
+
+        if (item.kind === "user_message") {
+            resetTurn();
+            continue;
+        }
+
+        const itemTurnId = item.turnId.trim();
+        if (itemTurnId === "") {
+            if (currentTurnId !== null) {
+                resetTurn();
+            }
+            hasUnknownTurn = true;
+        } else {
+            if (hasUnknownTurn || (currentTurnId !== null && itemTurnId !== currentTurnId)) {
+                resetTurn();
+            }
+            currentTurnId = itemTurnId;
+        }
+
+        if (item.kind === "assistant_message") {
+            if (item.phase === "commentary") {
+                intermediate.add(item.id);
+            } else if (item.phase !== "final_answer") {
+                const provisionalLive = liveTurnId !== null && itemTurnId === liveTurnId;
+                if (sawSubsequentWork || provisionalLive) {
+                    intermediate.add(item.id);
+                }
+            }
+        } else if (isToolItem(item) || item.kind === "reasoning") {
+            sawSubsequentWork = true;
+        }
+    }
+
+    return intermediate;
+}
+
+/**
  * In minimal chat mode (work details hidden), shows a single "Working…" indicator while a turn
  * is active unless the agent is waiting on a user request or already streaming a visible reply.
  */
@@ -215,6 +284,7 @@ export function shouldShowMinimalWorkingIndicator(
     if (
         lastItem?.kind === "assistant_message" &&
         lastItem.streaming &&
+        lastItem.phase !== "commentary" &&
         (lastItem.text.trim().length > 0 || (lastItem.generatedImages?.length ?? 0) > 0)
     ) {
         return false;

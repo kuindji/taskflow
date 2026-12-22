@@ -21,6 +21,7 @@ import { SdkProposedPlanCard } from "./SdkProposedPlanCard";
 import { SdkToolCallCard } from "./SdkToolCallCard";
 import {
     buildTimelineSegments,
+    findIntermediateAssistantIds,
     isToolItem,
     shouldShowMinimalWorkingIndicator,
     summarizeWorkGroup,
@@ -48,6 +49,7 @@ const AUTO_FOLLOW_THRESHOLD_PX = 32;
 
 const EMPTY_ITEM_ORDER: string[] = [];
 const EMPTY_PENDING_REQUESTS: SdkPendingRequest[] = [];
+const EMPTY_ID_SET: ReadonlySet<string> = new Set();
 /** The viewed-images strip under a work group draws images at most 10rem tall. */
 const VIEWED_STRIP_MAX_PX = 160;
 /** A lone attached image is at most 12rem tall (`loneImageFrameSize`'s default). */
@@ -458,6 +460,7 @@ const WorkLogGroupRow = memo(function WorkLogGroupRow({
 const TimelineItemLeafRow = memo(function TimelineItemLeafRow({
     sessionKey,
     itemId,
+    intermediate = false,
     pendingPlanApproval,
     isRespondingToPlan,
     onOpenFile,
@@ -466,6 +469,7 @@ const TimelineItemLeafRow = memo(function TimelineItemLeafRow({
 }: {
     sessionKey: string;
     itemId: string;
+    intermediate?: boolean;
     pendingPlanApproval?: SdkPendingApprovalRequest;
     isRespondingToPlan?: boolean;
     onOpenFile?: (path: string, line?: number) => void;
@@ -532,10 +536,15 @@ const TimelineItemLeafRow = memo(function TimelineItemLeafRow({
                 return media?.kind === "image" ? [media] : [];
             });
             return (
-                <div className="py-1.5">
+                <div
+                    data-assistant-intermediate={intermediate ? "" : undefined}
+                    className={
+                        intermediate ? "border-border/70 my-0.5 border-l-2 py-0.5 pl-3" : "py-1.5"
+                    }>
                     <SdkMarkdown
                         text={item.text}
                         isStreaming={item.streaming}
+                        muted={intermediate}
                         onOpenFile={onOpenFile}
                         mediaItems={gallery}
                     />
@@ -726,6 +735,17 @@ export const SdkTimeline = memo(function SdkTimeline({
         if (!session) return "";
         return serializePlanItemRefs(session.itemOrder, session.itemsById);
     });
+    const intermediateIdsKey = useSdkSessionStore((state) => {
+        const session = state.sessions[sessionKey];
+        if (!session) return "";
+        return [
+            ...findIntermediateAssistantIds(
+                session.itemOrder,
+                session.itemsById,
+                session.snapshotMeta.activeTurnId,
+            ),
+        ].join("\0");
+    });
 
     const scrollerRef = useRef<HTMLDivElement>(null);
     const pinnedRef = useRef(true);
@@ -735,6 +755,10 @@ export const SdkTimeline = memo(function SdkTimeline({
     const segments = useMemo(
         () => buildTimelineSegments(itemOrder, itemKinds),
         [itemOrder, itemKinds],
+    );
+    const intermediateAssistantIds = useMemo(
+        () => (intermediateIdsKey ? new Set(intermediateIdsKey.split("\0")) : EMPTY_ID_SET),
+        [intermediateIdsKey],
     );
 
     const fallbackPlanApprovals = useMemo(() => {
@@ -840,6 +864,7 @@ export const SdkTimeline = memo(function SdkTimeline({
                                     key={segment.itemId}
                                     sessionKey={sessionKey}
                                     itemId={segment.itemId}
+                                    intermediate={intermediateAssistantIds.has(segment.itemId)}
                                     pendingPlanApproval={linkedPlan}
                                     isRespondingToPlan={
                                         linkedPlan

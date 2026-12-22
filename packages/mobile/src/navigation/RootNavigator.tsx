@@ -11,14 +11,14 @@ import { RevokedScreen } from "../connection/RevokedScreen";
 import { useConnection } from "../connection/useConnection";
 import { isRegularWidth } from "../lib/layout";
 import { findSessionContext } from "../lib/session-lookup";
-import { confirmAndCloseSession } from "../session/close-session";
+import { SessionMenuButton } from "../session/SessionMenuButton";
 import { SessionScreen } from "../session/SessionScreen";
 import { LicenseScreen, LicensesScreen } from "../settings/LicensesScreen";
 import { ArchivedScreen } from "../sidebar/ArchivedScreen";
 import { StatusDot } from "../sidebar/StatusDot";
 import { useTheme } from "../theme/useTheme";
 import { AppText } from "../ui/AppText";
-import { GlassIconButton } from "../ui/GlassSurface";
+import { DropdownHost } from "../ui/Dropdown";
 import { NavBar } from "../ui/NavBar";
 import { PenIcon } from "../ui/PenIcon";
 import { agentPenIconName } from "../ui/pen-icon-names";
@@ -80,16 +80,22 @@ function HomeRoute({ navigation }: RootScreenProps<"Home">): ReactElement {
 
 function SessionRoute({ navigation, route }: RootScreenProps<"Session">): ReactElement {
     const theme = useTheme();
-    const { transport } = useConnection();
     const { sessionId, requestId } = route.params;
     const projects = useMobileStore((s) => s.projects);
     const tasks = useMobileStore((s) => s.tasks);
     const status = useMobileStore((s) => s.sessionStatuses[sessionId] ?? "idle");
-    const refreshTasks = useMobileStore((s) => s.refreshTasks);
     const [headerHeight, setHeaderHeight] = useState(0);
+    const [blurNonce, setBlurNonce] = useState(0);
     const context = useMemo(
         () => findSessionContext(projects, tasks, sessionId),
         [projects, tasks, sessionId],
+    );
+    useEffect(
+        () =>
+            navigation.addListener("blur", () => {
+                setBlurNonce((n) => n + 1);
+            }),
+        [navigation],
     );
     // A regular width shows sessions in the split's pane: when the window widens (Split View,
     // rotation), hand this chat to the pane, with its tab selected, and leave the stack.
@@ -130,7 +136,7 @@ function SessionRoute({ navigation, route }: RootScreenProps<"Session">): ReactE
         <SafeAreaView
             edges={["left", "right"]}
             style={[styles.fill, { backgroundColor: theme.background }]}>
-            <View style={styles.fill}>
+            <DropdownHost style={styles.fill}>
                 <SessionScreen
                     sessionId={sessionId}
                     focusRequestId={requestId ?? null}
@@ -145,28 +151,17 @@ function SessionRoute({ navigation, route }: RootScreenProps<"Session">): ReactE
                     subtitle={subtitle}
                     onBack={() => navigation.goBack()}
                     right={
-                        transport && context?.ref.mode === "sdk" ? (
-                            <GlassIconButton
-                                icon="close"
-                                color={theme.mutedForeground}
-                                accessibilityLabel="Close session"
-                                onPress={() =>
-                                    confirmAndCloseSession({
-                                        transport,
-                                        sessionId,
-                                        label: context.ref.label,
-                                        interrupted: context.ref.state === "interrupted",
-                                        refreshTasks,
-                                        onClosed: () => {
-                                            if (navigation.canGoBack()) navigation.goBack();
-                                        },
-                                    })
-                                }
-                            />
-                        ) : null
+                        <SessionMenuButton
+                            key={sessionId}
+                            sessionId={sessionId}
+                            dismissKey={blurNonce}
+                            onClosed={() => {
+                                if (navigation.canGoBack()) navigation.goBack();
+                            }}
+                        />
                     }
                 />
-            </View>
+            </DropdownHost>
         </SafeAreaView>
     );
 }

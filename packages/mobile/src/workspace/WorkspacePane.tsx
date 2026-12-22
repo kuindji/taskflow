@@ -5,11 +5,13 @@ import { StyleSheet, View } from "react-native";
 import { useConnection } from "../connection/useConnection";
 import type { WorkspaceModel } from "../lib/sidebar-model";
 import { confirmAndCloseSession } from "../session/close-session";
+import { SessionMenuButton } from "../session/SessionMenuButton";
 import { SessionScreen } from "../session/SessionScreen";
 import { FailedWorktreeRecoveryBox } from "../sidebar/FailedWorktreeRecoveryBox";
 import { useTheme } from "../theme/useTheme";
 import { AppText } from "../ui/AppText";
 import { GradientEdgeHeader } from "../ui/Chrome";
+import { EnsureDropdownHost } from "../ui/Dropdown";
 import { TYPE } from "../ui/type";
 import { TabBar } from "./TabBar";
 import { WorkspaceHeader } from "./WorkspaceHeader";
@@ -52,7 +54,7 @@ export function WorkspacePane(props: {
     const activePill = workspace.pills.find((pill) => pill.sessionId === props.activeSessionId);
 
     return (
-        <View style={[styles.pane, { backgroundColor: theme.background }]}>
+        <EnsureDropdownHost style={[styles.pane, { backgroundColor: theme.background }]}>
             {activePill ? (
                 <SessionScreen
                     key={activePill.sessionId}
@@ -66,7 +68,18 @@ export function WorkspacePane(props: {
                 <View style={styles.pane} />
             )}
             <GradientEdgeHeader onMeasuredHeight={setPaneHeaderHeight}>
-                <WorkspaceHeader workspace={workspace} projectName={props.projectName} />
+                <WorkspaceHeader
+                    workspace={workspace}
+                    projectName={props.projectName}
+                    right={
+                        activePill?.mode === "sdk" ? (
+                            <SessionMenuButton
+                                key={activePill.sessionId}
+                                sessionId={activePill.sessionId}
+                            />
+                        ) : undefined
+                    }
+                />
                 {workspace.recovery ? (
                     <View style={styles.recoveryWrap}>
                         <FailedWorktreeRecoveryBox
@@ -94,7 +107,7 @@ export function WorkspacePane(props: {
                     onNewSession={props.onNewSession}
                 />
             </GradientEdgeHeader>
-        </View>
+        </EnsureDropdownHost>
     );
 }
 

@@ -5,6 +5,8 @@ import type { MobilePenIconName } from "./pen-icons.generated";
 
 export type DropdownViewRef = ComponentRef<typeof View>;
 
+type DropdownOptionTone = "default" | "warning" | "destructive";
+
 export interface DropdownOption<T extends string = string> {
     readonly value: T;
     readonly label: string;
@@ -16,6 +18,8 @@ export interface DropdownOption<T extends string = string> {
     readonly icon?: MobilePenIconName;
     /** Optional tint for `icon`. */
     readonly iconColor?: string;
+    /** Optional semantic colour for the option label and default icon. */
+    readonly tone?: DropdownOptionTone;
     /** Render a subtle horizontal divider directly above this option. */
     readonly dividerBefore?: boolean;
     readonly disabled?: boolean;
@@ -29,6 +33,11 @@ export interface OpenDropdownRequest {
     readonly options: readonly DropdownOption[];
     readonly onSelect: (value: string) => void;
     readonly maxHeight?: number;
+    readonly minWidth?: number;
+    readonly maxWidth?: number;
+    readonly align?: "start" | "end";
+    /** `"select"` shows the selected checkmark column and restores trigger focus; `"action"` omits it. */
+    readonly mode?: "select" | "action";
 }
 
 export interface DropdownHostContextValue {

@@ -4,13 +4,14 @@ import {
     newLaunchId,
     useMobileStore,
 } from "@taskflow/mobile-core";
-import { AGENT_DISPLAY_NAMES, supportsSdkMode, type SdkAgentType } from "@taskflow/shared";
+import { AGENT_DISPLAY_NAMES, type SdkAgentType } from "@taskflow/shared";
 import { useEffect, useMemo, useRef, useState, type ReactElement } from "react";
 import { Modal, Pressable, ScrollView, StyleSheet, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 
 import { useConnection } from "../connection/useConnection";
 import { launchIdFor, type LaunchRequest } from "../lib/launch-retry";
+import { partitionNewSessionAgents } from "../lib/new-session-agents";
 import type { WorkspaceModel } from "../lib/sidebar-model";
 import { workspaceTarget } from "../navigation/workspace-target";
 import { useTheme } from "../theme/useTheme";
@@ -27,10 +28,19 @@ function errorMessage(error: unknown): string {
     return error instanceof Error ? error.message : String(error);
 }
 
+export interface InitialFailedLaunch {
+    readonly request: string;
+    readonly launchId: string;
+    readonly agent: SdkAgentType;
+    readonly error: string;
+}
+
 /** Page sheet that starts an SDK session in a task or project workspace. */
 export function NewSessionSheet(props: {
     /** The workspace to start in; the sheet is open while it is set. */
     workspace: WorkspaceModel | null;
+    /** Pre-seeded failure when a skipped single-agent quick launch failed and needs retry. */
+    initialFailure?: InitialFailedLaunch | null;
     onClose: () => void;
     onCreated: (sessionId: string) => void;
 }): ReactElement {
@@ -39,15 +49,13 @@ export function NewSessionSheet(props: {
     const agents = useMobileStore((s) => s.agents);
     const settings = useMobileStore((s) => s.settings);
     const installed = useMemo(() => getInstalledSdkAgents(agents), [agents]);
-    const defaultAgent = useMemo<SdkAgentType | null>(() => {
-        const configured = settings?.general.defaultAgent;
-        if (configured && supportsSdkMode(configured) && installed.includes(configured)) {
-            return configured;
-        }
-        return installed[0] ?? null;
-    }, [settings, installed]);
+    const { primary, more, defaultAgent, fallbackAgent } = useMemo(
+        () => partitionNewSessionAgents(installed, settings),
+        [installed, settings],
+    );
 
     const [agent, setAgent] = useState<SdkAgentType | null>(defaultAgent);
+    const [showMore, setShowMore] = useState(false);
     const [creating, setCreating] = useState(false);
     const onCreatedRef = useRef(props.onCreated);
     useEffect(() => {
@@ -57,26 +65,49 @@ export function NewSessionSheet(props: {
     const lastFailed = useRef<{ request: string; launchId: string } | null>(null);
     const wasOpen = useRef(false);
     const open = props.workspace !== null;
+    const initialFailure = props.initialFailure ?? null;
 
-    // A fresh open starts from the default agent; a failed launch from before is forgotten.
+    // A fresh open starts from the default agent (or seeds a failed quick-launch for retry).
     useEffect(() => {
         const opened = open && !wasOpen.current;
         wasOpen.current = open;
         if (!opened) return;
-        setAgent(defaultAgent);
         setCreating(false);
+        if (initialFailure && installed.includes(initialFailure.agent)) {
+            setAgent(initialFailure.agent);
+            setShowMore(more.includes(initialFailure.agent));
+            setError(initialFailure.error);
+            lastFailed.current = {
+                request: initialFailure.request,
+                launchId: initialFailure.launchId,
+            };
+            return;
+        }
+        setAgent(defaultAgent);
+        setShowMore(false);
         setError(null);
         lastFailed.current = null;
-    }, [open, defaultAgent]);
+    }, [open, defaultAgent, initialFailure, installed, more]);
 
-    // The chosen agent can stop being installed while the sheet is open.
+    // Reconcile availability and desktop toolbar changes while the sheet is open.
     useEffect(() => {
-        if (open && agent !== null && !installed.includes(agent)) setAgent(defaultAgent);
-    }, [open, agent, installed, defaultAgent]);
+        if (!open) return;
+        if (agent !== null && !installed.includes(agent)) {
+            setAgent(showMore ? fallbackAgent : defaultAgent);
+            return;
+        }
+        if (agent === null && defaultAgent !== null && !showMore) {
+            setAgent(defaultAgent);
+            return;
+        }
+        if (agent !== null && !showMore && more.includes(agent)) {
+            setShowMore(true);
+        }
+    }, [open, agent, installed, defaultAgent, fallbackAgent, more, showMore]);
 
     // A launch in flight, or a failed one whose retry reuses its launch id, isn't dropped by an
     // alert tap (see `workspaceTarget`).
-    const busy = open && (creating || error !== null);
+    const busy = open && (creating || error !== null || initialFailure !== null);
     useEffect(() => {
         workspaceTarget.setSheetBusy("new-session", busy);
         return () => workspaceTarget.setSheetBusy("new-session", false);
@@ -109,6 +140,23 @@ export function NewSessionSheet(props: {
         }
     };
 
+    const visibleAgents = showMore ? [...primary, ...more] : primary;
+
+    const toggleMore = () => {
+        if (creating) return;
+        if (!showMore) {
+            setShowMore(true);
+            if (agent === null && fallbackAgent !== null) {
+                setAgent(fallbackAgent);
+            }
+            return;
+        }
+        setShowMore(false);
+        if (agent !== null && !primary.includes(agent)) {
+            setAgent(defaultAgent);
+        }
+    };
+
     const ctaLabel = creating
         ? "Starting…"
         : error
@@ -133,12 +181,12 @@ export function NewSessionSheet(props: {
                     contentContainerStyle={styles.body}
                     showsVerticalScrollIndicator={false}>
                     <View style={[styles.workspaceBanner, { backgroundColor: theme.card }]}>
-                        <View
-                            style={[styles.bannerIconWell, { backgroundColor: theme.secondary }]}>
+                        <View style={[styles.bannerIconWell, { backgroundColor: theme.secondary }]}>
                             <PenIcon name="git-branch" color={theme.accent} size={16} />
                         </View>
                         <View style={styles.bannerCopy}>
-                            <AppText style={[styles.bannerKicker, { color: theme.mutedForeground }]}>
+                            <AppText
+                                style={[styles.bannerKicker, { color: theme.mutedForeground }]}>
                                 Workspace
                             </AppText>
                             <AppText
@@ -150,7 +198,9 @@ export function NewSessionSheet(props: {
                         </View>
                     </View>
 
-                    <AppText weight="semibold" style={[styles.label, { color: theme.mutedForeground }]}>
+                    <AppText
+                        weight="semibold"
+                        style={[styles.label, { color: theme.mutedForeground }]}>
                         Agent
                     </AppText>
                     {installed.length === 0 ? (
@@ -160,64 +210,107 @@ export function NewSessionSheet(props: {
                             </AppText>
                         </View>
                     ) : (
-                        <View
-                            accessibilityRole="radiogroup"
-                            accessibilityLabel="Agent"
-                            style={styles.grid}>
-                            {installed.map((type) => {
-                                const active = type === agent;
-                                const iconColor = active
-                                    ? theme.accent
-                                    : type === "claude"
-                                      ? theme.agentClaudeText
-                                      : theme.agentCodexText;
-                                return (
-                                    <Pressable
-                                        key={type}
-                                        accessibilityRole="radio"
-                                        accessibilityState={{ checked: active, disabled: creating }}
-                                        disabled={creating}
-                                        onPress={() => setAgent(type)}
-                                        style={({ pressed }) => [
-                                            styles.tile,
-                                            {
-                                                backgroundColor: active
-                                                    ? theme.selected
-                                                    : theme.card,
-                                            },
-                                            (pressed || creating) && styles.dimmed,
+                        <>
+                            {visibleAgents.length === 0 ? (
+                                <View style={[styles.emptyCard, { backgroundColor: theme.card }]}>
+                                    <AppText
+                                        style={[styles.hint, { color: theme.mutedForeground }]}>
+                                        No toolbar agents enabled on desktop.
+                                    </AppText>
+                                </View>
+                            ) : (
+                                <View
+                                    accessibilityRole="radiogroup"
+                                    accessibilityLabel="Agent"
+                                    style={styles.grid}>
+                                    {visibleAgents.map((type) => {
+                                        const active = type === agent;
+                                        const iconColor = active
+                                            ? theme.accent
+                                            : type === "claude"
+                                              ? theme.agentClaudeText
+                                              : theme.agentCodexText;
+                                        return (
+                                            <Pressable
+                                                key={type}
+                                                accessibilityRole="radio"
+                                                accessibilityState={{
+                                                    checked: active,
+                                                    disabled: creating,
+                                                }}
+                                                disabled={creating}
+                                                onPress={() => setAgent(type)}
+                                                style={({ pressed }) => [
+                                                    styles.tile,
+                                                    {
+                                                        backgroundColor: active
+                                                            ? theme.selected
+                                                            : theme.card,
+                                                    },
+                                                    (pressed || creating) && styles.dimmed,
+                                                ]}>
+                                                <View style={styles.tileTop}>
+                                                    <PenIcon
+                                                        name={agentPenIconName(type)}
+                                                        color={iconColor}
+                                                        size={20}
+                                                    />
+                                                    {active ? (
+                                                        <PenIcon
+                                                            name="check"
+                                                            color={theme.accent}
+                                                            size={14}
+                                                        />
+                                                    ) : null}
+                                                </View>
+                                                <AppText
+                                                    weight={active ? "semibold" : "medium"}
+                                                    numberOfLines={1}
+                                                    style={[
+                                                        styles.tileLabel,
+                                                        {
+                                                            color: active
+                                                                ? theme.selectedForeground
+                                                                : theme.cardForeground,
+                                                        },
+                                                    ]}>
+                                                    {AGENT_DISPLAY_NAMES[type]}
+                                                </AppText>
+                                            </Pressable>
+                                        );
+                                    })}
+                                </View>
+                            )}
+                            {more.length > 0 ? (
+                                <Pressable
+                                    accessibilityRole="button"
+                                    accessibilityState={{ expanded: showMore, disabled: creating }}
+                                    disabled={creating}
+                                    onPress={toggleMore}
+                                    style={({ pressed }) => [
+                                        styles.moreToggle,
+                                        { backgroundColor: theme.secondary },
+                                        (pressed || creating) && styles.dimmed,
+                                    ]}>
+                                    <AppText
+                                        weight="medium"
+                                        style={[
+                                            styles.moreLabel,
+                                            { color: theme.secondaryForeground },
                                         ]}>
-                                        <View style={styles.tileTop}>
-                                            <PenIcon
-                                                name={agentPenIconName(type)}
-                                                color={iconColor}
-                                                size={20}
-                                            />
-                                            {active ? (
-                                                <PenIcon
-                                                    name="check"
-                                                    color={theme.accent}
-                                                    size={14}
-                                                />
-                                            ) : null}
-                                        </View>
-                                        <AppText
-                                            weight={active ? "semibold" : "medium"}
-                                            numberOfLines={1}
-                                            style={[
-                                                styles.tileLabel,
-                                                {
-                                                    color: active
-                                                        ? theme.selectedForeground
-                                                        : theme.cardForeground,
-                                                },
-                                            ]}>
-                                            {AGENT_DISPLAY_NAMES[type]}
-                                        </AppText>
-                                    </Pressable>
-                                );
-                            })}
-                        </View>
+                                        {showMore
+                                            ? "Show fewer agents"
+                                            : `More agents (${more.length})`}
+                                    </AppText>
+                                    <PenIcon
+                                        name="chevron"
+                                        turn={showMore ? "up" : "down"}
+                                        color={theme.secondaryMutedForeground}
+                                        size={13}
+                                    />
+                                </Pressable>
+                            ) : null}
+                        </>
                     )}
 
                     {error ? (
@@ -300,6 +393,15 @@ const styles = StyleSheet.create({
         justifyContent: "space-between",
     },
     tileLabel: { fontSize: TYPE.second, lineHeight: 20 },
+    moreToggle: {
+        minHeight: 42,
+        paddingHorizontal: 14,
+        borderRadius: RADIUS.md,
+        flexDirection: "row",
+        alignItems: "center",
+        justifyContent: "space-between",
+    },
+    moreLabel: { fontSize: TYPE.caption, lineHeight: 18 },
     errorCard: {
         flexDirection: "row",
         alignItems: "center",

@@ -1,8 +1,5 @@
 import {
-    ensureConfigOptionPresent,
-    resolvePermissionFieldValue,
     sessionTurnKey,
-    useSdkComposerConfigOptions,
     useSdkSessionStore,
     type AttachmentDraft,
     type SdkTransport,
@@ -18,7 +15,6 @@ import {
 } from "@taskflow/shared";
 import { launchImageLibraryAsync } from "expo-image-picker";
 import {
-    useCallback,
     useEffect,
     useMemo,
     useRef,
@@ -40,14 +36,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { useConnection } from "../connection/useConnection";
 import { prepareComposerImage } from "../lib/composer-images";
-import {
-    attachPhotos,
-    canSendComposer,
-    composerMode,
-    errorMessage,
-    sendComposer,
-    type ComposerStopState,
-} from "../lib/composer-state";
+import { attachPhotos, canSendComposer, errorMessage, sendComposer } from "../lib/composer-state";
 import { composerImageDeps } from "../native/composer-image-deps";
 import { localFileHolds } from "../native/local-file-holds-store";
 import { StatusDot } from "../sidebar/StatusDot";
@@ -59,8 +48,8 @@ import { RADIUS } from "../ui/tokens";
 import { TYPE } from "../ui/type";
 import { attachmentDrafts } from "./attachment-drafts-store";
 import { ComposerAttachments } from "./media/ComposerAttachments";
-import { SessionOptionsSheet, type MobileConfigPatch } from "./SessionOptionsSheet";
 import { sessionUi, useSessionUi } from "./session-ui-store";
+import { useSessionStopMode } from "./use-session-stop-mode";
 
 const MAX_LINES = 6;
 const LINE_HEIGHT = 22;
@@ -86,23 +75,18 @@ function useKeyboardVisible(): boolean {
     return visible;
 }
 
-/** Send beside the stop control (Interrupt → Force stop), the draft, and a session-options button. */
+/** Message draft, optional photo picker, and send/resume button. Session options, stop, and close live in the header `…` menu. */
 export function Composer(props: {
     sessionKey: string;
     sessionId: string;
     transport: SdkTransport;
-    projectId?: string;
-    account?: string;
-    onCloseSession?: (onConfirm?: () => void) => void;
 }): ReactElement {
     const theme = useTheme();
     const insets = useSafeAreaInsets();
     const keyboardVisible = useKeyboardVisible();
-    const { sessionKey, sessionId, transport, projectId, account, onCloseSession } = props;
-    const { backendId, media } = useConnection();
+    const { sessionKey, sessionId, transport } = props;
+    const { media } = useConnection();
     const meta = useSdkSessionStore((s) => s.sessions[sessionKey]?.snapshotMeta);
-    const [optionsOpen, setOptionsOpen] = useState(false);
-    const [optionsError, setOptionsError] = useState<string | null>(null);
     const [inputHeight, setInputHeight] = useState(0);
     const [inputReset, setInputReset] = useState<{ nonce: number; autoFocus: boolean }>({
         nonce: 0,
@@ -111,31 +95,14 @@ export function Composer(props: {
     const [prevSessionKey, setPrevSessionKey] = useState(sessionKey);
     if (prevSessionKey !== sessionKey) {
         setPrevSessionKey(sessionKey);
-        setOptionsOpen(false);
-        setOptionsError(null);
         setInputHeight(0);
         setInputReset((prev) => (prev.autoFocus ? { ...prev, autoFocus: false } : prev));
     }
-    // The interrupt names no turn, so the stop control waits until the subscription has caught up:
-    // a remount while the desktop moved on could otherwise stop a newer turn than the one shown.
-    const connectionReady = useSdkSessionStore(
-        (s) => s.sessions[sessionKey]?.connectionState === "ready",
-    );
-    const synced = useSessionUi(sessionKey, (ui) => ui.synced);
-    const subscriptionCurrent = connectionReady && synced;
     const draft = useSdkSessionStore((s) => s.draftsBySession[sessionKey] ?? "");
     const setDraft = useSdkSessionStore((s) => s.setDraft);
     const sending = useSessionUi(sessionKey, (ui) => ui.sending);
     const error = useSessionUi(sessionKey, (ui) => ui.composerError);
     const setError = (message: string | null) => sessionUi.setComposerError(sessionKey, message);
-    const stop = useSessionUi(sessionKey, (ui) => ui.stop);
-    const setStop = (
-        change: ComposerStopState | ((current: ComposerStopState) => ComposerStopState),
-    ) =>
-        sessionUi.updateStop(sessionKey, (current) =>
-            typeof change === "function" ? change(current) : change,
-        );
-    const [now, setNow] = useState(() => Date.now());
     const inputRef = useRef<ComponentRef<typeof TextInput> | null>(null);
     const inputNonceRef = useRef(0);
     const activeSessionKeyRef = useRef(sessionKey);
@@ -149,7 +116,7 @@ export function Composer(props: {
     const contextLabel = formatSdkContextUsage(meta?.usage);
     // Dragging the feed also hides it, but a short chat on an iPad has little to drag.
     const showHideKeyboard = keyboardVisible && Platform.OS === "ios" && Platform.isPad;
-    const mode = composerMode(turnKey, stop, now);
+    const mode = useSessionStopMode(sessionKey, turnKey);
     const closed = meta?.state === "closed";
 
     const attachEnabled =
@@ -174,43 +141,6 @@ export function Composer(props: {
         session?.subscribe ?? noSubscription,
         session ? session.preparing : notPreparing,
     );
-
-    // Re-render once a second only while waiting for Force stop to unlock.
-    useEffect(() => {
-        if (mode !== "interrupting") return undefined;
-        const timer = setInterval(() => setNow(Date.now()), 1000);
-        return () => clearInterval(timer);
-    }, [mode]);
-
-    const { configOptions, modelsLoading, modelsError, retryModels } = useSdkComposerConfigOptions({
-        backendId,
-        transport,
-        agentType: meta?.agentType,
-        currentModel: meta?.config?.model,
-        projectId,
-        account,
-        enabled: optionsOpen && !closed,
-    });
-
-    const permissionField = configOptions?.permissionField ?? "permissionMode";
-    const currentPermissionValue = resolvePermissionFieldValue(
-        meta?.config,
-        permissionField,
-        configOptions?.permissionModes,
-    );
-    const modelOptions = ensureConfigOptionPresent(configOptions?.models, meta?.config?.model);
-    const effortOptions = ensureConfigOptionPresent(configOptions?.efforts, meta?.config?.effort);
-    const permissionOptions = ensureConfigOptionPresent(
-        configOptions?.permissionModes,
-        currentPermissionValue,
-    );
-    const hasOptions =
-        modelOptions.length > 0 ||
-        modelsLoading ||
-        modelsError ||
-        effortOptions.length > 0 ||
-        permissionOptions.length > 0 ||
-        onCloseSession !== undefined;
 
     const canSend = canSendComposer({ text: draft, drafts, preparing, sending, closed });
     const followUpBehavior = useMobileStore(
@@ -327,70 +257,9 @@ export function Composer(props: {
         if (messages !== null) setError(messages.length > 0 ? messages.join("\n") : null);
     };
 
-    const pressStop = async () => {
-        if (turnKey === null) return;
-        setError(null);
-        if (mode === "interrupt") {
-            setNow(Date.now());
-            setStop({
-                interruptedTurnKey: turnKey,
-                interruptedAt: Date.now(),
-                forceSentTurnKey: null,
-            });
-            try {
-                await useSdkSessionStore.getState().interrupt(transport, sessionId, false);
-            } catch (failure) {
-                // Keep the stop state: a timed-out or refused soft interrupt is exactly when
-                // Force stop must stay reachable for this turn.
-                setError(errorMessage(failure));
-            }
-        } else if (mode === "force-stop") {
-            setStop((s) => ({ ...s, forceSentTurnKey: turnKey }));
-            try {
-                await useSdkSessionStore.getState().interrupt(transport, sessionId, true);
-            } catch (failure) {
-                setStop((s) =>
-                    s.forceSentTurnKey === turnKey ? { ...s, forceSentTurnKey: null } : s,
-                );
-                setError(errorMessage(failure));
-            }
-        }
-    };
-
-    const openOptions = () => {
-        if (closed) return;
-        Keyboard.dismiss();
-        setOptionsError(null);
-        setOptionsOpen(true);
-    };
-
-    const handleSetConfig = useCallback(
-        (patch: MobileConfigPatch) => {
-            setOptionsError(null);
-            useSdkSessionStore
-                .getState()
-                .setConfig(transport, { sessionId, ...patch })
-                .catch((failure: unknown) => setOptionsError(errorMessage(failure)));
-        },
-        [transport, sessionId],
-    );
-
-    const stopLabel =
-        mode === "interrupt"
-            ? "Stop"
-            : mode === "interrupting" || mode === "stopping"
-              ? "Stopping…"
-              : mode === "force-stop"
-                ? "Force stop"
-                : null;
     const isStopping = mode === "interrupting" || mode === "stopping";
-    const stopForeground = mode === "force-stop" ? theme.destructiveForeground : theme.warning;
-    const currentPermissionLabel = currentPermissionValue
-        ? (permissionOptions.find((option) => option.value === currentPermissionValue)?.label ??
-          currentPermissionValue)
-        : undefined;
-    // Plan stops the agent from editing, so it stays visible on the closed button.
-    const planActive = currentPermissionValue === "plan";
+    // Plan stops the agent from editing, so keep a clear visual signal on the composer.
+    const planActive = meta?.config?.permissionMode === "plan" || meta?.config?.mode === "plan";
     const planPillFill = mixColors(theme.planAccent, theme.planTint, 0.16);
     const expandedCapsule =
         drafts.length > 0 ||
@@ -405,7 +274,7 @@ export function Composer(props: {
                     paddingBottom: keyboardVisible ? 8 : Math.max(insets.bottom, 8),
                 },
             ]}>
-            {turnKey !== null || contextLabel || showHideKeyboard ? (
+            {turnKey !== null || planActive || contextLabel || showHideKeyboard ? (
                 <View style={styles.statusRow}>
                     {turnKey !== null ? (
                         <View style={styles.whisper} accessibilityLiveRegion="polite">
@@ -414,6 +283,15 @@ export function Composer(props: {
                                 weight="medium"
                                 style={[styles.whisperText, { color: theme.mutedForeground }]}>
                                 {isStopping ? "Stopping…" : "Working…"}
+                            </AppText>
+                        </View>
+                    ) : null}
+                    {planActive ? (
+                        <View style={[styles.planBadge, { backgroundColor: planPillFill }]}>
+                            <AppText
+                                weight="semibold"
+                                style={[styles.planBadgeLabel, { color: theme.planAccent }]}>
+                                Plan
                             </AppText>
                         </View>
                     ) : null}
@@ -468,52 +346,11 @@ export function Composer(props: {
                     </View>
                 ) : null}
                 <View style={styles.boxRow}>
-                    {hasOptions ? (
-                        <Pressable
-                            accessibilityRole="button"
-                            accessibilityLabel={
-                                currentPermissionLabel
-                                    ? `Session options, permissions: ${currentPermissionLabel}`
-                                    : "Session options"
-                            }
-                            accessibilityState={{ disabled: closed }}
-                            disabled={closed}
-                            hitSlop={{ left: 11, right: 1 }}
-                            onPress={openOptions}
-                            style={[
-                                styles.options,
-                                !planActive && styles.optionsIconOnly,
-                                closed && styles.dim,
-                            ]}>
-                            <View
-                                style={[
-                                    styles.optionsInner,
-                                    planActive && {
-                                        backgroundColor: planPillFill,
-                                        borderRadius: RADIUS.pill,
-                                        paddingHorizontal: 10,
-                                    },
-                                ]}>
-                                <PenIcon
-                                    name="settings"
-                                    color={planActive ? theme.planAccent : theme.mutedForeground}
-                                    size={18}
-                                />
-                                {planActive && currentPermissionLabel ? (
-                                    <AppText
-                                        weight="semibold"
-                                        style={[styles.optionsLabel, { color: theme.planAccent }]}>
-                                        {currentPermissionLabel}
-                                    </AppText>
-                                ) : null}
-                            </View>
-                        </Pressable>
-                    ) : null}
                     {attachEnabled ? (
                         <Pressable
                             accessibilityRole="button"
                             accessibilityLabel="Attach photos"
-                            hitSlop={{ left: 1, right: 4 }}
+                            hitSlop={{ left: 8, right: 4 }}
                             onPress={() => void attach()}
                             style={styles.attach}>
                             <PenIcon name="photo-add" color={theme.mutedForeground} size={18} />
@@ -545,34 +382,10 @@ export function Composer(props: {
                         placeholderTextColor={theme.mutedForeground}
                         style={[
                             styles.input,
+                            !attachEnabled && styles.inputLeadingPad,
                             { color: theme.foreground, fontFamily: FONT_SANS.regular },
                         ]}
                     />
-                    {stopLabel ? (
-                        <Pressable
-                            accessibilityRole="button"
-                            accessibilityLabel={stopLabel}
-                            disabled={isStopping || !subscriptionCurrent}
-                            hitSlop={{ top: 4, bottom: 4, left: 0, right: 0 }}
-                            onPress={() => void pressStop()}
-                            style={[
-                                styles.stop,
-                                {
-                                    backgroundColor:
-                                        mode === "force-stop"
-                                            ? theme.destructive
-                                            : theme.warningTint,
-                                },
-                                (isStopping || !subscriptionCurrent) && styles.dim,
-                            ]}>
-                            <PenIcon name="stop" color={stopForeground} size={13} />
-                            <AppText
-                                weight="semibold"
-                                style={[styles.stopLabel, { color: stopForeground }]}>
-                                {stopLabel}
-                            </AppText>
-                        </Pressable>
-                    ) : null}
                     <Pressable
                         accessibilityRole="button"
                         accessibilityLabel={showResume ? "Resume queue" : "Send"}
@@ -598,25 +411,6 @@ export function Composer(props: {
                     {error}
                 </AppText>
             ) : null}
-            {hasOptions ? (
-                <SessionOptionsSheet
-                    visible={optionsOpen}
-                    disabled={closed}
-                    config={meta?.config}
-                    configOptions={configOptions}
-                    modelsLoading={modelsLoading}
-                    modelsError={modelsError}
-                    error={optionsError}
-                    onRetryModels={retryModels}
-                    onSetConfig={handleSetConfig}
-                    onCloseSession={
-                        onCloseSession
-                            ? () => onCloseSession(() => setOptionsOpen(false))
-                            : undefined
-                    }
-                    onClose={() => setOptionsOpen(false)}
-                />
-            ) : null}
         </View>
     );
 }
@@ -626,10 +420,17 @@ const styles = StyleSheet.create({
     statusRow: {
         flexDirection: "row",
         alignItems: "center",
+        gap: 8,
         paddingHorizontal: 10,
         marginBottom: 6,
     },
     whisper: { flexDirection: "row", alignItems: "center", gap: 6 },
+    planBadge: {
+        paddingHorizontal: 8,
+        paddingVertical: 1,
+        borderRadius: RADIUS.pill,
+    },
+    planBadgeLabel: { fontSize: 11, lineHeight: 15 },
     statusEnd: { flexDirection: "row", alignItems: "center", gap: 16, marginLeft: "auto" },
     contextText: { fontSize: 11, lineHeight: 16, fontVariant: ["tabular-nums"] },
     hideKeyboard: { flexDirection: "row", alignItems: "center", gap: 4 },
@@ -649,27 +450,13 @@ const styles = StyleSheet.create({
         alignItems: "flex-end",
         gap: 2,
     },
-    options: {
-        minHeight: 44,
-        alignItems: "center",
-        justifyContent: "center",
-    },
-    // The icons sit 32 pt apart; `hitSlop` gives back the tap width this takes.
-    optionsIconOnly: { width: 30, marginLeft: 7 },
-    optionsInner: {
-        minHeight: 34,
-        flexDirection: "row",
-        alignItems: "center",
-        justifyContent: "center",
-        gap: 5,
-    },
     attach: {
-        width: 30,
+        width: 34,
         height: 44,
+        marginLeft: 4,
         alignItems: "center",
         justifyContent: "center",
     },
-    optionsLabel: { fontSize: TYPE.caption },
     input: {
         flex: 1,
         minHeight: 44,
@@ -680,16 +467,9 @@ const styles = StyleSheet.create({
         paddingTop: 11,
         paddingBottom: 11,
     },
-    stop: {
-        minHeight: 36,
-        marginBottom: 4,
-        paddingHorizontal: 12,
-        borderRadius: RADIUS.pill,
-        flexDirection: "row",
-        alignItems: "center",
-        gap: 5,
+    inputLeadingPad: {
+        paddingLeft: 14,
     },
-    stopLabel: { fontSize: TYPE.caption },
     sendHit: {
         width: 44,
         height: 44,

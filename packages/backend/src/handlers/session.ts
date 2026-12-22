@@ -484,8 +484,9 @@ export function registerSessionHandlers(deps: SessionHandlerDeps): void {
     });
 
     router.register(MSG.SDK_SESSION_INTERRUPT, async (payload, ctx) => {
-        const { sessionId, force } = payload as SdkSessionInterruptPayload;
-        await requireSdkManager().interrupt(sessionId, { force }, ctx);
+        const { sessionId, force, turnId } = payload as SdkSessionInterruptPayload;
+        const expectedTurnId = typeof turnId === "string" && turnId.length > 0 ? turnId : undefined;
+        await requireSdkManager().interrupt(sessionId, { force, turnId: expectedTurnId }, ctx);
         return { success: true };
     });
 
