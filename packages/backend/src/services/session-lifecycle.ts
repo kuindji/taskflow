@@ -2106,6 +2106,21 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
                         sessionId,
                         "Mobile session was revoked before the first prompt was sent",
                     );
+                } else if (prompt && !opts.resumeSession && manager.isSendingHeld()) {
+                    // The caller is told that the chat starts later, so the prompt must be safe.
+                    try {
+                        await manager.sendPrompt(sessionId, prompt, callerCtx, {
+                            skipAsyncEligibilityCheck: true,
+                        });
+                    } catch (err) {
+                        await closeClientSession(sessionId).catch((closeErr: unknown) => {
+                            console.error(
+                                `[sdk] Failed to remove session ${sessionId} after its first prompt couldn't be queued:`,
+                                closeErr,
+                            );
+                        });
+                        throw err;
+                    }
                 } else if (prompt && !opts.resumeSession) {
                     void manager
                         .sendPrompt(sessionId, prompt, callerCtx, {

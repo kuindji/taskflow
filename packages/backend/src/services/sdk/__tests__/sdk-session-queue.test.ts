@@ -1963,8 +1963,10 @@ describe("SdkSessionManager queued prompts and steering", () => {
 
     /** Lets queued microtasks, drains and disk writes run. */
     async function settle(): Promise<void> {
-        await Bun.sleep(15);
-        await queue.drain();
+        for (let i = 0; i < 6; i += 1) {
+            await Bun.sleep(3);
+            await queue.drain();
+        }
     }
 
     function activityOf(sessionId: string) {
@@ -2093,6 +2095,17 @@ describe("SdkSessionManager queued prompts and steering", () => {
             expect(activityOf("a-closing")).toMatchObject({ state: "starting" });
             closing.resolve();
             await stop;
+            expect(manager.listActivity()).toEqual([]);
+        });
+
+        test("leaves out a chat that couldn't be stopped", async () => {
+            const { handle, reg } = startSession("a-stuck");
+            startTurn(reg);
+            handle.close = async () => {
+                throw new Error("still running");
+            };
+            await expectRejects(manager.stopSession("a-stuck"), "still running");
+            expect(manager.has("a-stuck")).toBe(true);
             expect(manager.listActivity()).toEqual([]);
         });
 
@@ -2308,6 +2321,152 @@ describe("SdkSessionManager queued prompts and steering", () => {
             expect(summary((await queueStateOf("c-queued")).prompts)).toEqual([
                 ["queued", "uncertain"],
             ]);
+        });
+    });
+
+    describe("while sending is held", () => {
+        const HELD = "Taskflow is about to restart. This message will be sent afterwards.";
+        const desktop = { clientId: "ui", principal: "local" as const };
+        const texts = (handle: QueueFakeHandle) => handle.prompts.map((p) => p.text);
+
+        test("a prompt to an idle chat is queued and goes out once on release", async () => {
+            const { handle } = startSession("h-idle");
+            // Without mode and clientMessageId: a chat's first prompt from the desktop.
+            const first = startSession("h-first");
+            manager.setSendingHeld(true);
+            expect(manager.isSendingHeld()).toBe(true);
+            const sent = await manager.sendPrompt("h-idle", "hi", undefined, { mode: "queue" });
+            const firstSent = await manager.sendPrompt("h-first", "start", desktop);
+            expect([sent.disposition, firstSent.disposition]).toEqual(["queued", "queued"]);
+            await settle();
+            expect([...texts(handle), ...texts(first.handle)]).toEqual([]);
+
+            manager.setSendingHeld(false);
+            await settle();
+            expect(manager.isSendingHeld()).toBe(false);
+            expect(texts(handle)).toEqual(["hi"]);
+            expect(texts(first.handle)).toEqual(["start"]);
+        });
+
+        test("prompts sent during a turn are queued, steers and older clients too, and go out in order", async () => {
+            const { handle, reg } = startSession("h-turn", { activeSteering: true });
+            startTurn(reg);
+            manager.setSendingHeld(true);
+            const steer = await manager.sendPrompt("h-turn", "one", undefined, { mode: "steer" });
+            const legacy = await manager.sendPrompt("h-turn", "two", desktop);
+            expect([steer.disposition, legacy.disposition]).toEqual(["queued", "queued"]);
+            endTurn(reg);
+            await settle();
+            expect(handle.steers).toEqual([]);
+            expect(texts(handle)).toEqual([]);
+            expect(activityOf("h-turn")).toMatchObject({ state: null, queueHeld: false });
+
+            manager.setSendingHeld(false);
+            await settle();
+            expect(texts(handle)).toEqual(["one", "two"]);
+        });
+
+        test("a steer the agent turns down is queued instead of starting a turn", async () => {
+            for (const ErrorType of [SdkSteerUnsupportedError, SdkDefinitivePreDeliveryError]) {
+                const id = `h-steer-${ErrorType.name}`;
+                const { handle, reg } = startSession(id, { activeSteering: true });
+                startTurn(reg);
+                handle.steerImpl = async () => {
+                    manager.setSendingHeld(true);
+                    endTurn(reg);
+                    throw new ErrorType("no active turn");
+                };
+                const sent = await manager.sendPrompt(id, "late", undefined, { mode: "steer" });
+                expect(sent.disposition).toBe("queued");
+                expect(texts(handle)).toEqual([]);
+                manager.setSendingHeld(false);
+                await settle();
+                expect(texts(handle)).toEqual(["late"]);
+            }
+        });
+
+        test("Stop still holds the queue, and release sends nothing", async () => {
+            const { handle, reg } = startSession("h-stop");
+            startTurn(reg);
+            manager.setSendingHeld(true);
+            await manager.sendPrompt("h-stop", "next", undefined, { mode: "queue" });
+            await manager.interrupt("h-stop");
+            endTurn(reg, "t1", "interrupted");
+            await settle();
+            expect(activityOf("h-stop").queueHeld).toBe(true);
+            manager.setSendingHeld(false);
+            await settle();
+            expect(texts(handle)).toEqual([]);
+        });
+
+        test("an unconfirmed message reaching the front puts the queue on hold only after release", async () => {
+            const { handle, reg } = startSession("h-uncertain", { activeSteering: true });
+            startTurn(reg);
+            await manager.sendPrompt("h-uncertain", "first", undefined, { mode: "queue" });
+            handle.steerImpl = async () => {
+                throw new Error("hiccup");
+            };
+            await expectRejects(
+                manager.sendPrompt("h-uncertain", "second", undefined, { mode: "steer" }),
+                "Couldn't confirm",
+            );
+            endTurn(reg);
+            await settle();
+            handle.sendImpl = async (text) => {
+                handle.prompts.push({ text });
+                startTurn(reg, "t2");
+            };
+            await manager.resumeQueue("h-uncertain");
+            manager.setSendingHeld(true);
+            endTurn(reg, "t2");
+            await settle();
+            expect((await queueStateOf("h-uncertain")).held).toBe(false);
+
+            manager.setSendingHeld(false);
+            await settle();
+            expect((await queueStateOf("h-uncertain")).held).toBe(true);
+            expect(texts(handle)).toEqual(["first"]);
+        });
+
+        test("sending a queued message now is refused", async () => {
+            const { handle } = startSession("h-now");
+            manager.setSendingHeld(true);
+            const queued = await manager.sendPrompt("h-now", "one", undefined, { mode: "queue" });
+            await expectRejects(manager.resumeQueue("h-now"), HELD);
+            await expectRejects(
+                manager.promoteQueuedPrompt("h-now", queued.queuedPromptId ?? ""),
+                HELD,
+            );
+            await settle();
+            expect(texts(handle)).toEqual([]);
+            expect((await queueStateOf("h-now")).held).toBe(false);
+        });
+
+        test("edit-and-send saves the edit in place and says why it wasn't sent", async () => {
+            const { handle } = startSession("h-edit");
+            manager.setSendingHeld(true);
+            await manager.sendPrompt("h-edit", "one", undefined, { mode: "queue" });
+            const two = await manager.sendPrompt("h-edit", "two", undefined, { mode: "queue" });
+            const edited = await manager.editQueuedPrompt("h-edit", {
+                promptId: two.queuedPromptId ?? "",
+                text: "two, edited",
+                promote: true,
+            });
+            expect(edited).toEqual({ success: true, committedRevision: 2, promoteError: HELD });
+            await settle();
+            expect(texts(handle)).toEqual([]);
+            const { held, prompts } = await queueStateOf("h-edit");
+            expect(held).toBe(false);
+            expect(prompts.map((p) => p.text)).toEqual(["one", "two, edited"]);
+        });
+
+        test("a full queue still says so", async () => {
+            startSession("h-full");
+            manager.setSendingHeld(true);
+            for (let i = 0; i < SDK_MAX_QUEUED_PROMPTS; i += 1) {
+                await manager.sendPrompt("h-full", `m${i}`, undefined, { mode: "queue" });
+            }
+            await expectRejects(manager.sendPrompt("h-full", "extra", desktop), "Queue is full");
         });
     });
 

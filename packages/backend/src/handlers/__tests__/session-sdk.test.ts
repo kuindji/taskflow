@@ -1135,6 +1135,83 @@ describe("SDK session handlers, lifecycle, worktree states, and teardown", () =>
         });
     });
 
+    describe("a chat created while sending is held", () => {
+        /** Queue checkpoints wait for the gate; false makes them fail. */
+        function gateQueueWrites() {
+            const append = store.appendSdkSessionEvents.bind(store);
+            const reached = Promise.withResolvers<void>();
+            const gate = Promise.withResolvers<boolean>();
+            store.appendSdkSessionEvents = async (ownerId, sessionId, lines) => {
+                if (lines.some((line) => line.includes('"queue.checkpoint"'))) {
+                    reached.resolve();
+                    if (!(await gate.promise)) throw new Error("disk full");
+                }
+                await append(ownerId, sessionId, lines);
+            };
+            return { reached: reached.promise, finish: gate.resolve };
+        }
+
+        test("is reported as created only once its first prompt is saved", async () => {
+            const task = await store.createTask({ projectId, title: "Held", description: "" });
+            sdkManager.setSendingHeld(true);
+            const writes = gateQueueWrites();
+            let created: string | null = null;
+            const creating = lifecycle
+                .createSession({
+                    owner: { taskId: task.id },
+                    type: "claude",
+                    mode: "sdk",
+                    prompt: "first",
+                })
+                .then((id) => (created = id));
+            await writes.reached;
+            await Bun.sleep(5);
+            expect(created).toBeNull();
+            writes.finish(true);
+            const sessionId = await creating;
+            expect(driver.last().handle.prompts).toEqual([]);
+            expect((await store.getTask(task.id))?.sessions.map((s) => s.id)).toEqual([sessionId]);
+
+            sdkManager.setSendingHeld(false);
+            await Bun.sleep(15);
+            expect(driver.last().handle.prompts).toEqual(["first"]);
+        });
+
+        test("fails and leaves nothing behind when its first prompt can't be saved", async () => {
+            const task = await store.createTask({ projectId, title: "Held", description: "" });
+            sdkManager.setSendingHeld(true);
+            gateQueueWrites().finish(false);
+            await expectRejects(
+                lifecycle.createSession({
+                    owner: { taskId: task.id },
+                    type: "claude",
+                    mode: "sdk",
+                    prompt: "first",
+                }),
+                "disk full",
+            );
+            expect((await store.getTask(task.id))?.sessions).toEqual([]);
+            expect(sdkManager.listActivity()).toEqual([]);
+            expect(driver.last().handle.closed).toBe(true);
+        });
+
+        test("doesn't wait for the driver when sending isn't held", async () => {
+            const task = await store.createTask({ projectId, title: "Normal", description: "" });
+            const reply = Promise.withResolvers<void>();
+            driver.configureHandle = (handle) => {
+                handle.promptGate = reply.promise;
+            };
+            await lifecycle.createSession({
+                owner: { taskId: task.id },
+                type: "claude",
+                mode: "sdk",
+                prompt: "first",
+            });
+            expect(driver.last().handle.prompts).toEqual(["first"]);
+            reply.resolve();
+        });
+    });
+
     test("moving SDK session updates GET /api/sessions/:id/owner and scoped task-log access", async () => {
         const taskA = await store.createTask({ projectId, title: "Task A", description: "" });
         const taskB = await store.createTask({ projectId, title: "Task B", description: "" });
