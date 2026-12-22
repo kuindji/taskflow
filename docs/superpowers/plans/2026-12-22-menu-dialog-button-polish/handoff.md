@@ -4,10 +4,10 @@
 
 - Owner picked look A ("Quiet") and approved the spec on 2026-12-22.
 - Owner on 2026-12-22: after the plan is written and reviewed, go straight to implementation without asking. Claude implements, Sol reviews, chained in Taskflow.
-- Plan review by Sol. Round 1: 10 findings, all confirmed. Round 2: 7, all confirmed. Most came from keeping closed Radix content mounted for the fade, so that approach was dropped for an inert copy (Section 1, Task 1). Left as a follow-up: the media and approval menus in `session-ui` never register as overlays, so a browser view beside them can cover them. True before this work too.
+- Plan review by Sol. Round 1: 10 findings, all confirmed. Round 2: 7, all confirmed. Most came from keeping closed Radix content mounted for the fade, so that approach was dropped for an inert copy (Section 1, Task 1). Round 3: 6 P2, all details of the copy, all fixed in the plan. No round 4: Section 1 gets Sol's review on the real code. Left as a follow-up: the media and approval menus in `session-ui` never register as overlays, so a browser view beside them can cover them. True before this work too.
 - Sections 1–4: not started.
 
-**Next step:** plan review.
+**Next step:** Section 1.
 
 ## Facts
 

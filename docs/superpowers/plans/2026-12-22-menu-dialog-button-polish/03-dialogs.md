@@ -34,5 +34,6 @@ Dialogs rendered only while their data exists (`TrustHostKeyDialog`, `FlowInputD
 
 - [ ] Create `packages/ui/src/hooks/useLastValue.ts`: `useLastValue<T>(value: T | null): T | null` returns the current value, or the last non-null one. Use it in both hosts for display only. Resolving, dismissing and the buttons' handlers keep using the live state.
 - [ ] Tests, with an animation name stubbed: after dismissing, the ghost still shows the original title and text, for a notification, an alert and a confirm. A second confirm raised straight after shows its own text.
-- [ ] Go through the other dialogs for the same pattern: open one, close it, compare the ghost's text with the open text.
+- [ ] Forms that clear their fields in the close handler blank out the same way: `NewTaskDialog.tsx:189` and `ConnectBackendDialog.tsx:33`. Move the reset into a `useEffect` that runs when `open` turns false. Radix has unmounted the content by then, so the copy has the typed values, and the state is still cleared straight after. Test both: the ghost's fields hold the typed text, and reopening shows empty ones.
+- [ ] Go through the other dialogs for both patterns: open one, type into it, close it, compare the ghost's text and field values with the open state.
 - [ ] Commit: `fix(ui): keep dialog text while it fades out`

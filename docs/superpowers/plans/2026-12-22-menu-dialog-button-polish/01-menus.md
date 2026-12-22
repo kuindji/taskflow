@@ -6,24 +6,35 @@ Run each test file on its own (`bun test <file>`), because `mock.module` leaks b
 
 **Files:** create `packages/ui/src/lib/exit-ghost.ts` and `exit-ghost.test.ts`; modify `packages/ui/src/lib/overlay-registry.ts` (`useOverlayRef`), `styles/global.css`.
 
-**Produces:** `leaveExitGhost(el: HTMLElement, rect: DOMRect): HTMLElement | null`. It returns the copy, or null when there is nothing to animate. `useOverlayRef` calls it, so every surface using that hook gets it: menus, submenus, select, popover, dialogs and backdrops.
+**Produces:** `leaveExitGhost(el: HTMLElement, rect: DOMRect, marker: Comment): HTMLElement | null`. It returns the copy, or null when there is nothing to animate. `useOverlayRef` calls it, so every surface using that hook gets it: menus, submenus, select, popover, dialogs and backdrops.
 
 Verified on 2026-12-22 with the installed React and Radix: when a surface closes, its ref cleanup runs while the element is still connected, and in the microtask after it the element is detached with its content intact. Cleanup can run **twice** for one close, and also runs without a close whenever the ref changes identity on a re-render.
 
-- [ ] `useOverlayRef` cleanup: record `getBoundingClientRect()` and the scroll offsets of scrolled descendants, then in `queueMicrotask`:
-  - element connected again: a re-render, not a close. Do nothing.
-  - otherwise leave one ghost per element, however many cleanups ran.
-  - Keep the old element registered until that microtask and register the ghost before unregistering it, so `overlayRects()` is never empty in between. A re-attached element must end up registered exactly once.
-- [ ] `leaveExitGhost`: `cloneNode(true)`, then on the copy: `inert`, `aria-hidden="true"`, `data-exit-ghost`, no `id` and no `data-state` on the root, `iframe`, `webview`, `video` and `audio` emptied of their source. Fix it at `rect` with inline `position: fixed`, left, top, width, height, `margin: 0`, `max-height: none`, `transform: none`, `translate: none`. Append it to `document.body` and restore scroll offsets.
+- [ ] `useOverlayRef` cleanup, synchronously:
+  - Record `getBoundingClientRect()` and the scroll offsets of the element itself and its scrolled descendants. Menus are their own scroll container.
+  - Put a marker comment in `document.body`, right after the body-level ancestor of the element. The copy goes there, so it stays above what it covered and below anything that opened in its place, such as the confirmation behind Delete.
+  - Keep the element registered. While its cleanup is pending, `overlayRects()` reports the recorded rectangle for it.
+- [ ] Then in `queueMicrotask`:
+  - element connected again: a re-render, not a close. Remove the marker, keep exactly one registration, leave no copy.
+  - otherwise leave one copy per element, however many cleanups ran. Register the copy, then unregister the element, notifying subscribers only once both are done.
+- [ ] `overlayRects()` stops skipping `data-state="closed"`. Radix sets that a moment before it unmounts and may re-attach the ref then, and the skip would report a gap.
+- [ ] `leaveExitGhost(el, rect, marker)`: `cloneNode(true)`, then on the copy: `inert`, `aria-hidden="true"`, `data-exit-ghost`, no `data-state` on the root, `iframe`, `webview`, `video` and `audio` emptied of their source. Rename every `id` in the copy and the references to it inside the copy (`url(#…)`, `href`, `aria-*`, `for`): removing them would break the icons' clip paths, and keeping them would let a new dialog take its label from the old one. Fix it at `rect` with inline `position: fixed`, left, top, width, height, `margin: 0`, `max-height: none`, `transform: none`, `translate: none`. Replace the marker with it and restore scroll offsets.
 - [ ] CSS in `global.css`: `[data-exit-ghost]` gets `pointer-events: none` and a 90ms ease-out fade to 0 that holds its end state, with `!important` on the animation so the copy's own opening classes don't run. Descendants of a ghost don't animate.
-- [ ] Remove the ghost on its own `animationend` or `animationcancel`, and after 200ms in any case (a hidden window may never fire them). If its computed `animation-name` is `none`, as in happy-dom, remove it at once and return null. Unregister it when removed.
+- [ ] Remove the ghost on its own `animationend` or `animationcancel`, and in any case 100ms after its computed animation duration is up (a hidden window may never fire them). If its computed `animation-name` is `none`, as in happy-dom, remove it at once and return null. Unregister it when removed.
 - [ ] Tests (stub `getComputedStyle` to report an animation name where a ghost is expected):
   - closing a `ContextMenu` leaves one inert ghost with the row text, and `finish` removes it
   - re-rendering an open menu with a new inline `ref` leaves no ghost, and the overlay is still registered once
   - during a close and until the ghost is gone, `overlayRects()` is never empty, checked from a `subscribeOverlays` callback too. No SDK visit is sent in that time.
-  - right-clicking the same row while its ghost fades opens a menu at the new point with focus inside it
+  - right-clicking the same row while its ghost fades opens a menu at the new point, and focus is still inside it after timers have run
+  - selecting an item in a default dropdown and focusing an outside input right after the close: the input still has focus after timers have run
+  - closing one alert dialog and opening another during the fade: the new one's `aria-labelledby` and `aria-describedby` resolve to its own elements
+  - a menu whose item opens a dialog: the menu's ghost comes before the dialog in the document
+  - a scrolled menu keeps its scroll offset in the ghost
   - a dialog rendered as `{value && <Dialog open>}` leaves a ghost with its text
   - without an animation name, nothing is left in the document
+- [ ] Focus after closing. Radix calls `onCloseAutoFocus` from a timer, which is already a race today:
+  - `context-menu.tsx`: count opens in `openAt`. A callback from an earlier opening must return before it reads or resets the shared focus refs, still preventing the default.
+  - `dropdown-menu.tsx`: add `onCloseAutoFocus`: call the caller's handler, then `preventDefault()` if focus has already moved to something other than the body or the closed menu.
 - [ ] Remove the `data-[state=closed]:*` animation classes from `dialog.tsx`, `alert-dialog.tsx`, `select.tsx` and `popover.tsx`, so Radix unmounts them at once and the ghost takes over.
 - [ ] `overlay-registry.test.ts`, `sdk-session-visits.test.ts`, `HostedBrowserPane.test.tsx` and `menu-primitives.test.tsx` pass unchanged. Commit: `feat(ui): fade closed overlays with an inert copy`
 
