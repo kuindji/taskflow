@@ -28,6 +28,7 @@ import type { BroadcastOptions } from "../ws/terminal-broadcaster";
 import type { PtyManager } from "./pty-manager";
 import type { TaskStore } from "./task-store";
 import type { ClosedChatEntry, ClosedChatStore } from "./closed-chat-store";
+import type { ChatNamer } from "./chat-namer";
 import { belongsInHistory, closedChatEntry } from "./closed-chat-policy";
 import { settleOpenChat } from "./closed-chat-repair";
 import type { SettingsStore } from "./settings-store";
@@ -56,6 +57,7 @@ import type { fetchCodexModels, fetchPiModels } from "./runtime-detector";
 import { normalizeClaudeLaunchOptions } from "./claude-options";
 import { KIMI_LOCAL_BUILTIN_COMMANDS, parseKimiSlashCommand } from "./sdk/acp-protocol";
 import { hasPriorSdkTurns } from "./sdk/prior-turns";
+import { firstMessageFromTranscript } from "./first-message";
 import {
     acquireNativeSessionLaunchLock,
     captureNativeSessionIds,
@@ -250,6 +252,38 @@ interface SessionLifecycleDeps {
     nativeSessionDiscovery?: NativeSessionDiscovery;
     /** Tests answer this without the real agent homes. */
     nativeConversationExists?: typeof nativeConversationExists;
+    /** Names new chats. Without it they keep their default name. */
+    chatNamer?: ChatNamer;
+}
+
+/** A chat, open or in history. */
+export interface FoundChat {
+    ref: SessionRef;
+    owner: SessionOwner;
+    isOpen: boolean;
+}
+
+/** Where the label of a session comes from that is about to start. */
+function startLabelSource({
+    label,
+    resumeSession,
+}: CreateSessionOpts): Pick<SessionRef, "labelSource"> {
+    if (resumeSession) return { labelSource: resumeSession.labelSource };
+    return { labelSource: label ? "fixed" : "default" };
+}
+
+/**
+ * What a resume writes, `next`, with what changed on the chat while its agent was
+ * starting: its name, and the conversation a terminal chat reported.
+ */
+function keepChanges(next: SessionRef, current: SessionRef): SessionRef {
+    const { label, labelSource, nativeSessionId } = current;
+    return {
+        ...next,
+        label,
+        labelSource,
+        ...(next.mode !== "sdk" && nativeSessionId && { nativeSessionId }),
+    };
 }
 
 interface ResumeReservation {
@@ -1063,6 +1097,11 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
         sessionId: string,
         patch: Partial<SessionRef>,
     ): Promise<void> {
+        // What clients see of a chat that is resuming.
+        const prior = priorInterruptedRefs.get(sessionId);
+        if (prior) {
+            priorInterruptedRefs.set(sessionId, { ...prior, ref: { ...prior.ref, ...patch } });
+        }
         if (owner.master) {
             await taskStore.updateMasterSession(sessionId, patch);
         } else {
@@ -1213,6 +1252,8 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
         await discardOutputLog(owner, sessionId);
         await broadcastOwner(owner);
         broadcastClosedChats(owner);
+        // Nobody waits for this: the name comes when the chat is in history.
+        deps.chatNamer?.nameFromAgentFiles(sessionId);
     }
 
     /**
@@ -1235,18 +1276,18 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
     }
 
     /** Look for the conversation of a terminal chat that was used, now that its agent is quiet. */
-    function lookForConversation(sessionId: string): void {
+    async function lookForConversation(sessionId: string): Promise<void> {
         const launch = cliLaunches.get(sessionId);
         if (!launch?.search) return;
-        conversationFinder
-            .look(launch.search, (nativeSessionId) =>
+        try {
+            await conversationFinder.look(launch.search, (nativeSessionId) =>
                 sessionQueue.run(sessionId, () =>
                     claimNativeIdQueued(sessionId, launch, nativeSessionId),
                 ),
-            )
-            .catch((error: unknown) => {
-                console.error(`[session] Failed to find the conversation of ${sessionId}:`, error);
-            });
+            );
+        } catch (error) {
+            console.error(`[session] Failed to find the conversation of ${sessionId}:`, error);
+        }
     }
 
     /** The last look of a chat that closes. The caller holds the session's queue. */
@@ -1763,7 +1804,8 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
                 });
                 sdkLaunchRegistered = true;
 
-                if (opts.resumeSession) {
+                // Set by the reservation, and maybe renamed since.
+                if (opts.resumeSession && !priorInterruptedRefs.has(sessionId)) {
                     priorInterruptedRefs.set(sessionId, {
                         ref: { ...opts.resumeSession },
                         ownerKey: targetOwnerKey,
@@ -2136,6 +2178,7 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
                         opts.label ??
                         opts.resumeSession?.label ??
                         getDefaultSessionLabel(type, accountName),
+                    ...startLabelSource(opts),
                     createdAt: opts.resumeSession?.createdAt ?? new Date().toISOString(),
                     instance: config.instanceId,
                     bootId: config.bootId,
@@ -2189,14 +2232,7 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
 
                 const rollbackPersistedRef = async (): Promise<void> => {
                     if (opts.resumeSession) {
-                        const originalRef = opts.resumeSession;
-                        if (master) {
-                            await taskStore.updateMasterSession(sessionId, originalRef);
-                        } else {
-                            await updateOwnerSessions(spawnOwner, (sessions) =>
-                                sessions.map((s) => (s.id === sessionId ? originalRef : s)),
-                            );
-                        }
+                        await replaceResumedRef(spawnOwner, opts.resumeSession);
                     } else {
                         if (master) {
                             await taskStore.removeMasterSession(sessionId);
@@ -2224,40 +2260,10 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
                             // Write tentative live ref (still hidden by generation gate until published!).
                             let wroteRef = false;
                             try {
-                                const requireResumedRef = (sessions: SessionRef[]): void => {
-                                    if (!sessions.some((s) => s.id === sessionId)) {
-                                        throw new Error("Session was closed while it was resuming");
-                                    }
-                                };
-                                const withResumedRef = (sessions: SessionRef[]): SessionRef[] => {
-                                    requireResumedRef(sessions);
-                                    return sessions.map((s) =>
-                                        s.id === sessionId ? sessionRef : s,
-                                    );
-                                };
-
-                                if (master) {
-                                    if (opts.resumeSession) {
-                                        requireResumedRef(taskStore.getMasterSessions());
-                                        await taskStore.updateMasterSession(sessionId, sessionRef);
-                                    } else {
-                                        await taskStore.addMasterSession(sessionRef);
-                                    }
-                                } else if (task) {
-                                    await taskStore.updateTask(task.id, (currentTask) => ({
-                                        sessions: opts.resumeSession
-                                            ? withResumedRef(currentTask.sessions)
-                                            : [...currentTask.sessions, sessionRef],
-                                    }));
+                                if (opts.resumeSession) {
+                                    await replaceResumedRef(spawnOwner, sessionRef);
                                 } else {
-                                    await taskStore.updateProject(
-                                        resolvedProjectId,
-                                        (currentProject) => ({
-                                            sessions: opts.resumeSession
-                                                ? withResumedRef(currentProject.sessions)
-                                                : [...currentProject.sessions, sessionRef],
-                                        }),
-                                    );
+                                    await addOwnedSessionRef(spawnOwner, sessionRef);
                                 }
                                 wroteRef = true;
                             } catch (error) {
@@ -2299,6 +2305,11 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
                             priorInterruptedRefs.delete(sessionId);
                             inFlight.settledSessionId = sessionId;
 
+                            // A restart may have come before the chat had its name.
+                            const firstMessage = firstMessageFromTranscript(priorRecords);
+                            if (firstMessage) {
+                                deps.chatNamer?.noteMessage(sessionId, firstMessage);
+                            }
                             for (const ev of earlyEvents.splice(0)) {
                                 liveRegistration.onEvent(ev);
                             }
@@ -2660,6 +2671,7 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
                                     opts.label ??
                                     opts.resumeSession?.label ??
                                     getDefaultSessionLabel(type, accountName),
+                                ...startLabelSource(opts),
                                 createdAt:
                                     opts.resumeSession?.createdAt ?? new Date().toISOString(),
                                 instance: config.instanceId,
@@ -2682,73 +2694,28 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
                                 ...(opts.remoteControl &&
                                     type === "claude" && { remoteControl: true }),
                             };
-                            const requireResumedRef = (sessions: SessionRef[]): void => {
-                                if (!sessions.some((session) => session.id === sessionId)) {
-                                    throw new Error("Session was closed while it was resuming");
-                                }
-                            };
-                            const withResumedRef = (sessions: SessionRef[]): SessionRef[] => {
-                                requireResumedRef(sessions);
-                                return sessions.map((session) =>
-                                    session.id === sessionId ? sessionRef : session,
-                                );
-                            };
                             if (opts.resumeSession) {
                                 // Hide the tentative live CLI ref from concurrent readers until
                                 // post-write validation commits or rollback restores interrupted.
                                 priorInterruptedRefs.set(sessionId, {
-                                    ref: opts.resumeSession,
+                                    ref:
+                                        (await findOwnedSessionRef(spawnOwner, sessionId)) ??
+                                        opts.resumeSession,
                                     ownerKey: targetOwnerKey,
                                 });
                             }
                             try {
-                                if (master) {
-                                    if (opts.resumeSession) {
-                                        requireResumedRef(taskStore.getMasterSessions());
-                                        await taskStore.updateMasterSession(sessionId, sessionRef);
-                                    } else {
-                                        await taskStore.addMasterSession(sessionRef);
-                                    }
-                                } else if (task) {
-                                    await taskStore.updateTask(task.id, (currentTask) => ({
-                                        sessions: opts.resumeSession
-                                            ? withResumedRef(currentTask.sessions)
-                                            : [...currentTask.sessions, sessionRef],
-                                    }));
+                                if (opts.resumeSession) {
+                                    await replaceResumedRef(spawnOwner, sessionRef);
                                 } else {
-                                    await taskStore.updateProject(
-                                        resolvedProjectId,
-                                        (currentProject) => ({
-                                            sessions: opts.resumeSession
-                                                ? withResumedRef(currentProject.sessions)
-                                                : [...currentProject.sessions, sessionRef],
-                                        }),
-                                    );
+                                    await addOwnedSessionRef(spawnOwner, sessionRef);
                                 }
 
                                 if (
                                     opts.resumeSession &&
                                     (cliExitedBeforePublish || !ptyManager.has(sessionId))
                                 ) {
-                                    const originalRef = opts.resumeSession;
-                                    if (master) {
-                                        await taskStore.updateMasterSession(sessionId, originalRef);
-                                    } else if (task) {
-                                        await taskStore.updateTask(task.id, (currentTask) => ({
-                                            sessions: currentTask.sessions.map((s) =>
-                                                s.id === sessionId ? originalRef : s,
-                                            ),
-                                        }));
-                                    } else {
-                                        await taskStore.updateProject(
-                                            resolvedProjectId,
-                                            (currentProject) => ({
-                                                sessions: currentProject.sessions.map((s) =>
-                                                    s.id === sessionId ? originalRef : s,
-                                                ),
-                                            }),
-                                        );
-                                    }
+                                    await replaceResumedRef(spawnOwner, opts.resumeSession);
                                     startingOwners.delete(sessionId);
                                     throw new Error(EXITED_BEFORE_PUBLICATION);
                                 }
@@ -2801,6 +2768,8 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
                             broadcastCurrentCliStatus(sessionId);
                         });
                     });
+                    if (opts.resumeSession) deps.chatNamer?.nameFromAgentFiles(sessionId);
+                    else if (prompt) deps.chatNamer?.noteMessage(sessionId, prompt);
                 } else {
                     startingOwners.delete(sessionId);
                 }
@@ -3240,7 +3209,6 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
                 owner: reservation.owner,
                 type: reservation.session.type,
                 mode: reservation.session.mode ?? "cli",
-                label: reservation.session.label,
                 cwd: reservation.session.cwd,
                 agentOptions: reservation.session.agentOptions,
                 flow: reservation.session.flow,
@@ -4183,6 +4151,58 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
         }
     }
 
+    /**
+     * Put what a resume writes in the place of the chat's ref. The caller holds the
+     * session's queue. Throws when the chat is no longer listed.
+     */
+    async function replaceResumedRef(owner: SessionOwner, next: SessionRef): Promise<void> {
+        const replaceIn = (sessions: SessionRef[]): SessionRef[] => {
+            if (!sessions.some((session) => session.id === next.id)) {
+                throw new Error("Session was closed while it was resuming");
+            }
+            return sessions.map((session) =>
+                session.id === next.id ? keepChanges(next, session) : session,
+            );
+        };
+        if (owner.master) {
+            for (const session of replaceIn(taskStore.getMasterSessions())) {
+                if (session.id === next.id) await taskStore.updateMasterSession(next.id, session);
+            }
+        } else {
+            await updateOwnerSessions(owner, replaceIn);
+        }
+    }
+
+    async function findChat(sessionId: string): Promise<FoundChat | null> {
+        const open = await findSession(sessionId);
+        if (open) return { ref: open.session, owner: open.owner, isOpen: true };
+        const entry = closedChats?.get(sessionId);
+        return entry ? { ref: entry.ref, owner: entry.owner, isOpen: false } : null;
+    }
+
+    /** Change a chat where it is listed, and tell every client. The caller holds its queue. */
+    async function patchChat(
+        { ref, owner, isOpen }: FoundChat,
+        patch: Partial<SessionRef>,
+    ): Promise<void> {
+        if (isOpen) return patchOwnedSessionRef(owner, ref.id, patch);
+        await closedChats?.patch(ref.id, (current) => ({
+            ...current,
+            ref: { ...current.ref, ...patch },
+        }));
+        broadcastClosedChats(owner);
+    }
+
+    /** Store a generated name, unless the chat has another one by now or is gone. */
+    function applyGeneratedLabel(sessionId: string, label: string): Promise<boolean> {
+        return sessionQueue.run(sessionId, async () => {
+            const chat = await findChat(sessionId);
+            if (chat?.ref.labelSource !== "default") return false;
+            await patchChat(chat, { label, labelSource: "generated" });
+            return true;
+        });
+    }
+
     /** Relabel a session wherever it is listed and tell every client. False when no owner lists it. */
     function renameSession(
         sessionId: string,
@@ -4193,7 +4213,7 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
             const found = await findSession(sessionId);
             if (!found) return false;
             await assertMobileChatAccess(callerCtx, found.session, found.owner, "renamed");
-            await patchOwnedSessionRef(found.owner, sessionId, { label });
+            await patchOwnedSessionRef(found.owner, sessionId, { label, labelSource: "fixed" });
             return true;
         });
     }
@@ -4205,22 +4225,16 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
      */
     function reportConversation(
         sessionId: string,
-        { launchId, nativeSessionId }: ConversationReport,
+        { launchId, nativeSessionId, prompt }: ConversationReport,
     ): Promise<boolean> {
         return sessionQueue.run(sessionId, async () => {
-            const open = await findSession(sessionId);
-            const entry = open ? undefined : closedChats?.get(sessionId);
-            const ref = open?.session ?? entry?.ref;
-            if (!ref) return false;
+            const chat = await findChat(sessionId);
+            if (!chat) return false;
             if (lastLaunchIds.get(sessionId) !== launchId) return true;
-            if (ref.nativeSessionId === nativeSessionId) return true;
-            if (open) await patchOwnedSessionRef(open.owner, sessionId, { nativeSessionId });
-            else {
-                await closedChats?.patch(sessionId, (current) => ({
-                    ...current,
-                    ref: { ...current.ref, nativeSessionId },
-                }));
+            if (chat.ref.nativeSessionId !== nativeSessionId) {
+                await patchChat(chat, { nativeSessionId });
             }
+            if (prompt) deps.chatNamer?.noteMessage(sessionId, prompt);
             return true;
         });
     }
@@ -4235,7 +4249,10 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
 
     trayStateTracker.onStatusChange((sessionId, status) => {
         broadcastActivityStatus(sessionId, status);
-        if (status === "attention") lookForConversation(sessionId);
+        if (status !== "attention" || !cliLaunches.has(sessionId)) return;
+        void lookForConversation(sessionId).then(() => {
+            deps.chatNamer?.nameFromAgentFiles(sessionId);
+        });
     });
 
     return {
@@ -4257,6 +4274,8 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
         withProjectRemoval,
         moveSession,
         renameSession,
+        applyGeneratedLabel,
+        findChat,
         reportConversation,
         getSessionOwner,
         getLiveOrStartingOwner,

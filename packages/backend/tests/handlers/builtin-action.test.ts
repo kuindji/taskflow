@@ -30,7 +30,7 @@ it("lists, saves and resets built-in actions", async () => {
         MSG.BUILTIN_ACTIONS_LIST,
         {},
     )) as BuiltinActionsListResponse;
-    expect(listed.actions).toHaveLength(4);
+    expect(listed.actions).toHaveLength(5);
 
     const saved = (await router.handle(MSG.BUILTIN_ACTION_SAVE, {
         id: "builtin:schedule-name",

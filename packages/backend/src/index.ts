@@ -73,6 +73,7 @@ import { errorResponse } from "./api/routes/response-helpers";
 import { ThemeService } from "./services/theme-service";
 import { ApiRouter } from "./api/router";
 import { registerApiRoutes } from "./api/routes";
+import { createChatNamer } from "./services/chat-namer";
 import { createTitleGenerator } from "./services/title-generator";
 import { createWorktreeSetup } from "./services/worktree-setup";
 import { ChangeTracker } from "./services/change-tracker";
@@ -371,6 +372,14 @@ async function main() {
         mobileRefs.tailscaleServe = tailscaleServe;
 
         const sessionQueue = new KeyedQueue();
+        const chatNamer = createChatNamer({
+            findChat: (sessionId) => sessionLifecycle.findChat(sessionId),
+            applyLabel: (sessionId, label) =>
+                sessionLifecycle.applyGeneratedLabel(sessionId, label),
+            taskStore: store,
+            builtinActionRunner,
+            track: (work) => dataDirGate.track(work),
+        });
         const sessionLifecycle = createSessionLifecycle({
             apiToken,
             ptyManager,
@@ -386,6 +395,7 @@ async function main() {
             htmlRenderService,
             mediaSinkFor: (sessionId) =>
                 createToolImageSink(mediaStore, sessionId, htmlRenderService.previewImages),
+            chatNamer,
         });
         mobileRefs.sessionLifecycle = sessionLifecycle;
         // The attachment store needs the manager (uploadTarget), so it is built after it.
@@ -403,6 +413,7 @@ async function main() {
                 sessionLifecycle.isSessionMobileEligible(sessionId),
             loadTranscript: (sessionId, callerCtx, build) =>
                 sessionLifecycle.loadSdkTranscript(sessionId, callerCtx, build),
+            onUserMessage: (sessionId, text) => chatNamer.noteMessage(sessionId, text),
             drivers: [
                 new ClaudeSdkDriver(),
                 new CodexAppServerDriver(),

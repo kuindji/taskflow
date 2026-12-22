@@ -29,10 +29,11 @@ const titleOverride = {
 };
 
 describe("builtin actions", () => {
-    it("lists all four defaults, unmodified, in catalogue order", async () => {
+    it("lists all five defaults, unmodified, in catalogue order", async () => {
         const list = await createBuiltinActions({ flowStore }).list();
         expect(list.map((a) => a.id)).toEqual([
             "builtin:task-title",
+            "builtin:chat-name",
             "builtin:schedule-name",
             "builtin:commit-message",
             "builtin:commit",

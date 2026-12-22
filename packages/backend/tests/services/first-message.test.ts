@@ -305,4 +305,20 @@ describe("the first message in an SDK transcript", () => {
         expect(firstMessageFromTranscript(records)).toBe("/Users/me/app.ts has a bug");
         expect(firstMessageFromTranscript(records.slice(0, 5))).toBeNull();
     });
+
+    it("is found when the message was too long for one record", () => {
+        const delta = (itemId: string, text: string) =>
+            JSON.stringify({
+                v: 1,
+                event: { type: "item.delta", itemId, field: "text", delta: text },
+            });
+        const records = [
+            upsert({ id: "u1", kind: "user_message", text: "" }),
+            delta("a1", "An answer"),
+            delta("u1", "A very long"),
+            delta("u1", " message"),
+            upsert({ id: "u2", kind: "user_message", text: "Another" }),
+        ];
+        expect(firstMessageFromTranscript(records)).toBe("A very long");
+    });
 });

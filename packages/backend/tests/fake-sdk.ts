@@ -3,6 +3,8 @@ import { tmpdir } from "os";
 import { join } from "path";
 import type { WsEvent } from "@taskflow/shared";
 import { config } from "../src/config";
+import { createChatNamer } from "../src/services/chat-namer";
+import type { readFirstNativeMessage } from "../src/services/first-message";
 import { createClosedChatStore } from "../src/services/closed-chat-store";
 import { TaskStore } from "../src/services/task-store";
 import { SettingsStore } from "../src/services/settings-store";
@@ -193,6 +195,10 @@ export async function createSdkSessionHarness(
         nativeConversationExists?: SessionLifecycleDeps["nativeConversationExists"];
         /** The conversations on disk. Without it, no agent ever writes one. */
         nativeSessionDiscovery?: SessionLifecycleDeps["nativeSessionDiscovery"];
+        /** The agent that names chats. Without it, no chat gets a name. */
+        generateChatName?: (message: string) => Promise<string>;
+        /** The first message in an agent's own files. Without it, there is none. */
+        readFirstNativeMessage?: typeof readFirstNativeMessage;
     } = {},
 ) {
     const tempDir = opts.tempDir ?? (await realpath(await mkdtemp(join(tmpdir(), prefix))));
@@ -225,6 +231,24 @@ export async function createSdkSessionHarness(
     const activeMobileSessions = new Set(["mob-1"]);
     const router = new TestRouter();
 
+    const { generateChatName } = opts;
+    const namingWork = new Set<Promise<void>>();
+    const chatNamer = generateChatName
+        ? createChatNamer({
+              findChat: (id) => lifecycle.findChat(id),
+              applyLabel: (id, label) => lifecycle.applyGeneratedLabel(id, label),
+              taskStore: store,
+              builtinActionRunner: {
+                  runHeadless: (_id, vars) =>
+                      generateChatName("message" in vars ? vars.message : ""),
+              },
+              readFirstNativeMessage: opts.readFirstNativeMessage ?? (async () => null),
+              track: (work) => {
+                  namingWork.add(work);
+                  return work.finally(() => namingWork.delete(work));
+              },
+          })
+        : undefined;
     const lifecycle = createSessionLifecycle({
         apiToken: "master-token-secret",
         ptyManager: ptyManager as unknown as PtyManager,
@@ -241,6 +265,7 @@ export async function createSdkSessionHarness(
         // CLI launches never touch the real agent homes under $HOME.
         nativeSessionDiscovery: opts.nativeSessionDiscovery ?? NO_CONVERSATIONS,
         nativeConversationExists: opts.nativeConversationExists ?? (async () => null),
+        chatNamer,
     });
     ptyManager.onInput = (id, data) => lifecycle.noteSessionInput(id, data);
     const sdkManager = new SdkSessionManager({
@@ -259,6 +284,7 @@ export async function createSdkSessionHarness(
         drivers: [driver],
         coalesceWindowMs: 10,
         claimAttachments: opts.claimAttachments,
+        onUserMessage: (id, text) => chatNamer?.noteMessage(id, text),
     });
     lifecycle.setSdkSessionManager(sdkManager);
     registerSessionHandlers({
@@ -285,5 +311,9 @@ export async function createSdkSessionHarness(
         router,
         sdkManager,
         lifecycle,
+        /** Every chat that was to get a name has it. */
+        async namingSettled() {
+            while (namingWork.size > 0) await Promise.all(namingWork);
+        },
     };
 }

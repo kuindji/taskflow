@@ -1,4 +1,5 @@
 import { describe, expect, it } from "bun:test";
+import { BUILTIN_ACTION_IDS } from "../types/builtin-action";
 import {
     BUILTIN_ACTION_DEFAULTS,
     builtinActionFollowsDefaultAgent,
@@ -43,6 +44,19 @@ describe("ids", () => {
     it("only the commit built-in follows the default agent", () => {
         expect(builtinActionFollowsDefaultAgent("builtin:commit")).toBe(true);
         expect(builtinActionFollowsDefaultAgent("builtin:task-title")).toBe(false);
+    });
+});
+
+describe("the chat name built-in", () => {
+    it("runs Haiku on the message, which its prompt must contain", () => {
+        expect(BUILTIN_ACTION_IDS).toHaveLength(5);
+        const def = BUILTIN_ACTION_DEFAULTS["builtin:chat-name"];
+        expect(def.mode).toBe("headless");
+        expect(def.agentOptions).toEqual({ type: "claude", model: "haiku" });
+        expect(missingPromptVariables("Name it", def.variables)).toEqual(["message"]);
+        expect(renderPromptTemplate(def.prompt, { message: "Hello" })).toEndWith(
+            "Do not answer the message.\n\nMessage: Hello",
+        );
     });
 });
 

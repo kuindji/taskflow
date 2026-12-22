@@ -1410,16 +1410,21 @@ describe("taskflow-cli", () => {
 describe("taskflow-cli authentication", () => {
     const token = "T".repeat(43);
 
-    it("every curl call in the script goes through tf_curl", async () => {
+    it("every curl call but the hook's goes through tf_curl", async () => {
         const script = await readFile(
             join(import.meta.dir, "../../src/services/taskflow-cli.sh"),
             "utf8",
         );
         const lines = script.split("\n").filter((line) => !/^\s*#/.test(line));
         const curlLines = lines.filter((line) => /(^|[^_a-zA-Z])curl /.test(line));
-        expect(curlLines).toHaveLength(2);
+        expect(curlLines).toHaveLength(3);
         const wrapper = script.match(/tf_curl\(\) \{([\s\S]*?)\n\}/)?.[1] ?? "";
-        for (const line of curlLines) expect(wrapper).toContain(line);
+        const [hookCall, ...others] = curlLines;
+        for (const line of others) expect(wrapper).toContain(line);
+        // Its body takes stdin, so the token comes on another descriptor: not in argv either.
+        expect(hookCall).toContain("-K /dev/fd/3");
+        const tokenLines = lines.filter((line) => line.includes("Bearer"));
+        expect(tokenLines[0]).toStartWith("header = ");
     });
 
     it("with TASKFLOW_API_TOKEN set, a plain command sends Authorization: Bearer <token>", async () => {

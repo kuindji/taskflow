@@ -16,6 +16,16 @@ const BUILTIN_ACTION_DEFAULTS: Record<BuiltinActionId, BuiltinActionDefault> = {
         agentOptions: { type: "claude", model: "haiku" },
         variables: [{ name: "description", description: "The task description" }],
     },
+    "builtin:chat-name": {
+        id: "builtin:chat-name",
+        name: "Generate chat name",
+        description: "Names a new chat from its first message.",
+        mode: "headless",
+        prompt: "Generate a concise name (3-7 words) for a chat that starts with this message. Output ONLY the name, nothing else. No quotes, no punctuation at the end. Do not answer the message.\n\nMessage: {{message}}",
+        sessionType: "claude",
+        agentOptions: { type: "claude", model: "haiku" },
+        variables: [{ name: "message", description: "The chat's first message" }],
+    },
     "builtin:schedule-name": {
         id: "builtin:schedule-name",
         name: "Generate schedule name",

@@ -1,0 +1,141 @@
+import { isAgentType } from "@taskflow/shared";
+import type { SessionOwnerRef } from "@taskflow/shared";
+import type { BuiltinActionRunner } from "./builtin-action-runner";
+import { isWrittenMessage, readFirstNativeMessage } from "./first-message";
+import type { FoundChat } from "./session-lifecycle";
+import type { TaskStore } from "./task-store";
+
+const MAX_MESSAGE_LENGTH = 2_000;
+const MAX_NAME_LENGTH = 80;
+const MAX_FALLBACK_LENGTH = 60;
+
+interface ChatNamerDeps {
+    /** The chat, open or in history. */
+    findChat: (sessionId: string) => Promise<FoundChat | null>;
+    /** Stores the name unless the chat got another one meanwhile. */
+    applyLabel: (sessionId: string, label: string) => Promise<boolean>;
+    taskStore: Pick<TaskStore, "getTask" | "getProject">;
+    builtinActionRunner: BuiltinActionRunner;
+    readFirstNativeMessage?: typeof readFirstNativeMessage;
+    /** Told about work nobody waits for. */
+    track?: (work: Promise<void>) => Promise<void>;
+}
+
+/** Names chats that still have their default name, after the first message sent in them. */
+interface ChatNamer {
+    /** A message of the user. Ignored unless it is the first one with text. */
+    noteMessage: (sessionId: string, text: string) => void;
+    /** A terminal chat whose messages nobody reports: look in its agent's files. */
+    nameFromAgentFiles: (sessionId: string) => void;
+}
+
+const characters = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+
+/** Cut between characters, so that no emoji is torn in two. */
+function cut(text: string, maxLength: number): string {
+    if (text.length <= maxLength) return text;
+    let end = 0;
+    let count = 0;
+    for (const { index, segment } of characters.segment(text)) {
+        if (count++ === maxLength) break;
+        end = index + segment.length;
+    }
+    return text.slice(0, end).trim();
+}
+
+function firstLine(text: string): string {
+    return (
+        text
+            .split("\n")
+            .map((line) => line.trim())
+            .find(Boolean) ?? ""
+    );
+}
+
+function cleanName(output: string): string {
+    const name = firstLine(output)
+        .replace(/^["'`“”]+|["'`“”]+$/g, "")
+        .replace(/\.+$/, "");
+    return cut(name, MAX_NAME_LENGTH);
+}
+
+export function createChatNamer(deps: ChatNamerDeps): ChatNamer {
+    const { findChat, applyLabel, taskStore, builtinActionRunner } = deps;
+    const readFirstMessage = deps.readFirstNativeMessage ?? readFirstNativeMessage;
+    const naming = new Set<string>();
+    /** Chats that have a name, so that later messages cost nothing. */
+    const named = new Set<string>();
+
+    /** The chat, if it still waits for a name. */
+    async function findUnnamed(sessionId: string) {
+        const chat = await findChat(sessionId);
+        if (!chat) return null;
+        if (chat.ref.labelSource === "default" && isAgentType(chat.ref.type)) return chat;
+        named.add(sessionId);
+        return null;
+    }
+
+    async function findProject({ taskId, projectId }: SessionOwnerRef) {
+        const id = taskId ? (await taskStore.getTask(taskId))?.projectId : projectId;
+        return id ? taskStore.getProject(id) : null;
+    }
+
+    async function generate(message: string, owner: SessionOwnerRef): Promise<string> {
+        try {
+            const output = await builtinActionRunner.runHeadless(
+                "builtin:chat-name",
+                { message },
+                { project: await findProject(owner) },
+            );
+            return cleanName(output);
+        } catch {
+            // The runner logged why.
+            return "";
+        }
+    }
+
+    async function nameAfter(sessionId: string, text: string): Promise<void> {
+        const chat = await findUnnamed(sessionId);
+        if (!chat) return;
+        const message = cut(text.trim(), MAX_MESSAGE_LENGTH);
+        const name =
+            (await generate(message, chat.owner)) || cut(firstLine(message), MAX_FALLBACK_LENGTH);
+        await applyLabel(sessionId, name);
+        named.add(sessionId);
+    }
+
+    function runInBackground(sessionId: string, work: Promise<void>): void {
+        const settled = work.catch((error: unknown) => {
+            console.error(`[chat-namer] Failed to name ${sessionId}:`, error);
+        });
+        void (deps.track?.(settled) ?? settled);
+    }
+
+    function noteMessage(sessionId: string, text: string): void {
+        if (naming.has(sessionId) || named.has(sessionId) || !isWrittenMessage(text)) return;
+        naming.add(sessionId);
+        runInBackground(
+            sessionId,
+            nameAfter(sessionId, text).finally(() => naming.delete(sessionId)),
+        );
+    }
+
+    async function lookInAgentFiles(sessionId: string): Promise<void> {
+        const chat = await findUnnamed(sessionId);
+        if (!chat || chat.ref.mode === "sdk" || !chat.ref.nativeSessionId) return;
+        const { type, nativeSessionId, agentHomeDir } = chat.ref;
+        if (!isAgentType(type)) return;
+        const text = await readFirstMessage(type, nativeSessionId, { homeDir: agentHomeDir });
+        if (text) noteMessage(sessionId, text);
+    }
+
+    return {
+        noteMessage,
+        nameFromAgentFiles(sessionId) {
+            if (naming.has(sessionId) || named.has(sessionId)) return;
+            runInBackground(sessionId, lookInAgentFiles(sessionId));
+        },
+    };
+}
+
+export type { ChatNamer };

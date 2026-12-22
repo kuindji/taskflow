@@ -191,6 +191,8 @@ export interface SdkSessionManagerDeps {
     isSessionMobileEligibleSync?: (sessionId: string) => boolean;
     /** Reads a non-live session's persisted transcript (see `SdkTranscriptLoader`). */
     loadTranscript?: SdkTranscriptLoader;
+    /** Called with each message of the user that a transcript records. */
+    onUserMessage?: (sessionId: string, text: string) => void;
     stopProcess?: StopProcess;
     coalesceWindowMs?: number;
     stopTimeoutMs?: number;
@@ -1599,6 +1601,10 @@ export class SdkSessionManager {
         this.enqueuePersistRecord(session, effectiveEvent, timestamp);
         this.emitLiveEvent(session, effectiveEvent, timestamp);
         this.updateStatusAndPendingBroadcasts(session, effectiveEvent);
+
+        if (effectiveEvent.type === "item.upsert" && effectiveEvent.item.kind === "user_message") {
+            this.deps.onUserMessage?.(session.sessionId, effectiveEvent.item.text);
+        }
 
         if (effectiveEvent.type === "turn.completed") {
             if (effectiveEvent.status === "completed") {

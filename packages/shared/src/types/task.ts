@@ -8,6 +8,11 @@ export interface SessionRef {
     id: string;
     type: "claude" | "codex" | "opencode" | "pi" | "kimi" | "antigravity" | "shell" | "editor";
     label: string;
+    /**
+     * Where the label came from. Only a `default` one is replaced by a name generated
+     * from the first message. Absent on records from before this field: like `fixed`.
+     */
+    labelSource?: "default" | "generated" | "fixed";
     createdAt: string;
     instance?: string;
     trayExclude?: boolean;

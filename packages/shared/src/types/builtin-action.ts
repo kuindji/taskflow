@@ -2,6 +2,7 @@ import type { AgentLaunchOptions, AgentType } from "./agent";
 
 const BUILTIN_ACTION_IDS = [
     "builtin:task-title",
+    "builtin:chat-name",
     "builtin:schedule-name",
     "builtin:commit-message",
     "builtin:commit",
@@ -23,6 +24,7 @@ interface BuiltinActionVariable {
 /** What each built-in's prompt receives at run time, keyed by placeholder name. */
 interface BuiltinActionVariableValues {
     "builtin:task-title": { description: string };
+    "builtin:chat-name": { message: string };
     "builtin:schedule-name": { prompt: string };
     "builtin:commit-message": { diff: string };
     "builtin:commit": { instructions: string };

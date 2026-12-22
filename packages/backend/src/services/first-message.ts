@@ -119,13 +119,23 @@ function firstOpenCodeMessage(db: Database, id: string): string | null {
     return null;
 }
 
-/** From an SDK transcript: the first user message with text. */
+/**
+ * From an SDK transcript: the first user message with text. One too long for a record
+ * is stored empty, with its text in the records after it; then this is its first part.
+ */
 export function firstMessageFromTranscript(records: readonly string[]): string | null {
+    const emptyIds = new Set<unknown>();
     for (const line of records) {
         const event = asRecord(parseRecord(line).event);
         const item = asRecord(event.item);
-        if (event.type !== "item.upsert" || item.kind !== "user_message") continue;
-        if (typeof item.text === "string" && isWrittenMessage(item.text)) return item.text;
+        let text: unknown;
+        if (event.type === "item.upsert" && item.kind === "user_message") {
+            text = item.text;
+            if (text === "") emptyIds.add(item.id);
+        } else if (event.type === "item.delta" && emptyIds.delete(event.itemId)) {
+            text = event.delta;
+        }
+        if (typeof text === "string" && isWrittenMessage(text)) return text;
     }
     return null;
 }
