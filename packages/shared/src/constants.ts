@@ -303,6 +303,9 @@ export const MSG = {
     DEV_SERVER_LIST: "devserver:list",
     DEV_SERVER_STOP: "devserver:stop",
 
+    // Usage limits
+    USAGE_LIMITS_GET: "usage-limits:get",
+
     // Master workspace
     MASTER_SESSIONS_LIST: "master:sessions-list",
 

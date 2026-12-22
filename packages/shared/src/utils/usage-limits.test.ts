@@ -1,0 +1,161 @@
+import { describe, expect, test } from "bun:test";
+import type { UsageLimitAccount, UsageLimitWeekly } from "../types/usage-limits";
+import {
+    usageAsOfLabel,
+    usageBand,
+    usageErrorLine,
+    usageMeter,
+    usagePercentLabel,
+    usageResetsLabel,
+} from "./usage-limits";
+
+const RESETS_AT = "2026-12-27T07:00:00.000Z";
+const HALFWAY = new Date("2026-12-23T19:00:00.000Z");
+const SEVENTHS = [1, 2, 3, 4, 5, 6].map((day) => day / 7);
+
+function weekly(usedPercent: number, resetsAt: string | null = RESETS_AT): UsageLimitWeekly {
+    return { usedPercent, resetsAt, windowMinutes: 10_080 };
+}
+
+function account(patch: Partial<UsageLimitAccount>): UsageLimitAccount {
+    return {
+        id: "claude:default",
+        agent: "claude",
+        label: "Claude",
+        plan: null,
+        weekly: null,
+        readAt: null,
+        error: null,
+        ...patch,
+    };
+}
+
+function expectSevenths(fractions: number[]) {
+    expect(fractions).toHaveLength(6);
+    fractions.forEach((fraction, index) => expect(fraction).toBeCloseTo(SEVENTHS[index], 10));
+}
+
+describe("usageBand", () => {
+    test("changes at 70 and 90", () => {
+        expect(usageBand(69.9)).toBe("normal");
+        expect(usageBand(70)).toBe("warning");
+        expect(usageBand(89.9)).toBe("warning");
+        expect(usageBand(90)).toBe("critical");
+    });
+});
+
+describe("usageMeter", () => {
+    test("shows the even pace and one mark per day while behind it", () => {
+        const meter = usageMeter(weekly(32), HALFWAY);
+        expect(meter.fill).toBeCloseTo(0.32, 10);
+        expect(meter.ghost).toBeCloseTo(0.5, 10);
+        expect(meter.overBudgetFrom).toBeNull();
+        expectSevenths(meter.markers.map((marker) => marker.fraction));
+        expect(meter.markers.map((marker) => marker.phase)).toEqual([
+            "past",
+            "past",
+            "past",
+            "current",
+            "future",
+            "future",
+        ]);
+    });
+
+    test("hides the ghost past even pace, inside today's share", () => {
+        const meter = usageMeter(weekly(55), HALFWAY);
+        expect(meter.ghost).toBeNull();
+        expect(meter.overBudgetFrom).toBeNull();
+    });
+
+    test("marks where fill goes past today's share", () => {
+        const meter = usageMeter(weekly(60), HALFWAY);
+        expect(meter.ghost).toBeNull();
+        expect(meter.overBudgetFrom).toBeCloseTo(4 / 7, 10);
+    });
+
+    test("has no budget line on the last day", () => {
+        const meter = usageMeter(weekly(99), new Date("2026-12-26T19:00:00.000Z"));
+        expect(meter.markers.map((marker) => marker.phase)).toEqual(SEVENTHS.map(() => "past"));
+        expect(meter.overBudgetFrom).toBeNull();
+    });
+
+    test("keeps only the fill once the window has reset or has no reset time", () => {
+        const bare = { fill: 0.6, ghost: null, overBudgetFrom: null, markers: [] };
+        expect(usageMeter(weekly(60), new Date(RESETS_AT))).toEqual(bare);
+        expect(usageMeter(weekly(60), new Date("2026-12-28T00:00:00.000Z"))).toEqual(bare);
+        expect(usageMeter(weekly(60, null), HALFWAY)).toEqual(bare);
+        expect(usageMeter(weekly(60, "soon"), HALFWAY)).toEqual(bare);
+    });
+
+    test("treats a time before the window as its first day", () => {
+        const meter = usageMeter(weekly(0), new Date("2026-12-19T00:00:00.000Z"));
+        expect(meter.ghost).toBeNull();
+        expect(meter.markers[0].phase).toBe("current");
+    });
+
+    test("fills to the nearest end outside 0-100 and keeps the marks", () => {
+        const over = usageMeter(weekly(140), HALFWAY);
+        expect(over.fill).toBe(1);
+        expect(over.ghost).toBeNull();
+        expect(over.markers).toHaveLength(6);
+
+        const under = usageMeter(weekly(-5), HALFWAY);
+        expect(under.fill).toBe(0);
+        expect(under.ghost).toBeCloseTo(0.5, 10);
+        expect(under.markers).toHaveLength(6);
+
+        expect(usageMeter(weekly(Number.NaN), HALFWAY).fill).toBe(0);
+    });
+
+    test("is empty without a reading", () => {
+        expect(usageMeter(null, HALFWAY)).toEqual({
+            fill: 0,
+            ghost: null,
+            overBudgetFrom: null,
+            markers: [],
+        });
+    });
+});
+
+describe("labels", () => {
+    test("rounds the percentage", () => {
+        expect(usagePercentLabel(60.6)).toBe("61%");
+        expect(usagePercentLabel(-0.2)).toBe("0%");
+        expect(usagePercentLabel(null)).toBe("—");
+        expect(usagePercentLabel(Number.NaN)).toBe("—");
+    });
+
+    test("shows local 24-hour times", () => {
+        expect(usageResetsLabel(new Date(2026, 11, 26, 21, 11).toISOString())).toBe(
+            "resets Sat 21:11",
+        );
+        expect(usageAsOfLabel(new Date(2026, 11, 22, 9, 7).toISOString())).toBe("as of 09:07");
+    });
+});
+
+describe("usageErrorLine", () => {
+    test("says nothing without a failure", () => {
+        expect(usageErrorLine([account({})])).toBeNull();
+        expect(
+            usageErrorLine([
+                account({ error: { kind: "signed-out", message: "Not signed in", retryAt: null } }),
+            ]),
+        ).toBeNull();
+    });
+
+    test("joins failures and says when the next try is allowed", () => {
+        const message = "Couldn't read limits";
+        const retryAt = new Date(2026, 11, 22, 17, 5).toISOString();
+        expect(
+            usageErrorLine([
+                account({ error: { kind: "failed", message, retryAt } }),
+                account({
+                    id: "codex:default",
+                    agent: "codex",
+                    label: "Codex",
+                    error: { kind: "failed", message, retryAt: null },
+                }),
+            ]),
+        ).toBe("Claude: Couldn't read limits. Next try at 17:05 · Codex: Couldn't read limits");
+    });
+});
