@@ -18,9 +18,9 @@ interface SpawnOptions {
     rows?: number;
     env?: Record<string, string>;
     /**
-     * Text to type into the PTY once startup output goes quiet — for agents
-     * with no CLI flag for an initial prompt (kimi). Sent as a bracketed
-     * paste followed by Enter.
+     * Text to type into the PTY once it accepts pastes and startup output goes
+     * quiet — for agents with no CLI flag for an initial prompt (kimi). Sent as
+     * a bracketed paste followed by Enter.
      */
     initialInput?: string;
     /** Previously persisted output used to seed a resumed terminal snapshot. */
@@ -273,8 +273,11 @@ export class PtyManager {
             quietTimer = setTimeout(inject, INITIAL_INPUT_QUIET_MS);
         };
 
+        // Silence alone is not enough: Kimi prints a query, loads without a word, and drops
+        // what is typed until it has switched pastes on. ConPTY may keep that switch to itself.
+        const acceptsPaste = () => isWindows() || headless.modes.bracketedPasteMode;
+
         const batcher = new DataBatcher((batchedData) => {
-            scheduleQuietInject();
             lastSequence += 1;
             if (sessionEntry) sessionEntry.lastSequence = lastSequence;
             scrollback.push(batchedData);
@@ -286,6 +289,7 @@ export class PtyManager {
             const sequence = lastSequence;
             this.parse(headless, batchedData, () => {
                 markParsed(sequence);
+                if (acceptsPaste()) scheduleQuietInject();
             });
             options.onData(batchedData, sequence);
         });

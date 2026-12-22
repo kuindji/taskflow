@@ -171,7 +171,7 @@ describe("PtyManager initialInput", () => {
                 command: "/bin/sh",
                 args: [
                     "-c",
-                    "stty -echo; echo booting; IFS= read -r line; printf 'got:%s\\n' \"$line\"",
+                    "stty -echo; printf 'booting\\033[?2004h\\n'; IFS= read -r line; printf 'got:%s\\n' \"$line\"",
                 ],
                 cwd: testCwd,
                 onData: (data) => {
@@ -188,6 +188,26 @@ describe("PtyManager initialInput", () => {
             expect(output).toMatch(/got:.*hello injected world/);
         },
     );
+
+    it.skipIf(isWindows)("waits through a silent start until pastes are accepted", async () => {
+        let output = "";
+        manager.spawn({
+            // Kimi: one query, silence while it loads, and only then an input box.
+            command: "/bin/sh",
+            args: [
+                "-c",
+                "printf 'loading'; sleep 1; printf '\\033[?2004hready'; IFS= read -r line",
+            ],
+            cwd: testCwd,
+            onData: (data) => {
+                output += data;
+            },
+            onExit: () => {},
+            initialInput: "echoed input",
+        });
+        await new Promise((resolve) => setTimeout(resolve, 2500));
+        expect(output).toMatch(/loading.*ready.*echoed input/s);
+    });
 
     it.skipIf(isWindows)("does not write when no initialInput is given", async () => {
         let output = "";
@@ -210,7 +230,7 @@ describe("PtyManager initialInput", () => {
             let output = "";
             const id = manager.spawn({
                 command: "/bin/sh",
-                args: ["-c", "echo booting; exec cat"],
+                args: ["-c", "printf 'booting\\033[?2004h\\n'; exec cat"],
                 cwd: testCwd,
                 onData: (data) => {
                     output += data;
