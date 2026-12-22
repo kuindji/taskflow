@@ -31,11 +31,10 @@ interface UpdateCommandResult {
 }
 
 function updateEnv({ env, unsetEnv = [] }: ProviderCommand): Record<string, string | undefined> {
+    const inherited = Object.entries(process.env).filter(([name]) => !name.startsWith("TASKFLOW_"));
     const dropped = new Set(["CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT", ...unsetEnv]);
-    const inherited = Object.entries(process.env).filter(
-        ([name]) => !dropped.has(name) && !name.startsWith("TASKFLOW_"),
-    );
-    return { ...Object.fromEntries(inherited), PATH: buildShellPath(), NO_COLOR: "1", ...env };
+    const all = { ...Object.fromEntries(inherited), PATH: buildShellPath(), NO_COLOR: "1", ...env };
+    return Object.fromEntries(Object.entries(all).filter(([name]) => !dropped.has(name)));
 }
 
 /** The end of the output as a terminal would show it. */

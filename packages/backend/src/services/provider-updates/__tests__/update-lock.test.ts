@@ -107,6 +107,18 @@ describe("update lock", () => {
         expect(await createUpdateLock(file).holder()).toBeNull();
     });
 
+    test("is held even when its temporary file can't be removed", async () => {
+        const lock = createUpdateLock(file, {
+            removeTemp: () => Promise.reject(new Error("read-only")),
+        });
+        const logged = spyOn(console, "error").mockImplementation(() => {});
+        const held = await mustAcquire(lock, "kimi");
+        expect(logged).toHaveBeenCalledTimes(1);
+        logged.mockRestore();
+        await held.release();
+        expect(await createUpdateLock(file).holder()).toBeNull();
+    });
+
     test("that could not be released is removed the next time it is read", async () => {
         let broken = false;
         const lock = createUpdateLock(file, {

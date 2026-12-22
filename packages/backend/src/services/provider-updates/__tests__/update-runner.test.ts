@@ -132,7 +132,7 @@ describe("the command", () => {
                             'echo "[$TASKFLOW_API_TOKEN$CLAUDECODE$CLAUDE_CODE_ENTRYPOINT$UPDATE_TEST_UNSET]"\necho "$UPDATE_TEST_KEPT $UPDATE_TEST_OWN"',
                         ),
                     ],
-                    env: { UPDATE_TEST_OWN: "own" },
+                    env: { UPDATE_TEST_OWN: "own", UPDATE_TEST_UNSET: "2" },
                     unsetEnv: ["UPDATE_TEST_UNSET"],
                 },
                 { logFile, beforeRun: () => Promise.resolve(true) },
@@ -221,18 +221,25 @@ describe("when the backend goes away", () => {
                 { logFile: ${JSON.stringify(logFile)}, beforeRun: ${beforeRun} },
             );`,
         );
-        return Bun.spawn([process.execPath, driver], { stdout: "inherit", stderr: "inherit" });
+        // A plain shell: this process looks up its PATH again, and the user's may start slowly.
+        const env = { ...process.env, SHELL: "/bin/sh" };
+        return Bun.spawn([process.execPath, driver], { env, stdout: "inherit", stderr: "inherit" });
     }
 
     test("a running update finishes", async () => {
         const started = join(dir, "started");
         const release = join(dir, "release");
+        const group = join(dir, "group");
         const marker = join(dir, "marker");
         const command = await script(
-            `touch "${started}"; while [ ! -e "${release}" ]; do sleep 0.05; done; echo a; echo b >&2; echo done > "${marker}"`,
+            `ps -o pgid= -p $$ > "${group}"; echo $$ > "${started}"; n=0; while [ ! -e "${release}" ] && [ $n -lt 400 ]; do n=$((n + 1)); sleep 0.05; done; echo a; echo b >&2; echo done > "${marker}"`,
         );
         const backend = await startBackend(command, "async () => true");
-        await until(() => Bun.file(started).exists());
+        await until(() => Bun.file(started).size > 0);
+        // A group of its own: a signal to the backend's group doesn't reach it.
+        expect((await readFile(group, "utf-8")).trim()).toBe(
+            (await readFile(started, "utf-8")).trim(),
+        );
         backend.kill("SIGKILL");
         await backend.exited;
         await Bun.write(release, "");

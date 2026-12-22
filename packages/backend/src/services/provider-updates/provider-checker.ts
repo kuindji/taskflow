@@ -15,8 +15,8 @@ type ProviderCheck = Omit<ProviderStatus, "liveSessions" | "run"> & {
 
 /** What the checker asks and tells its owner. */
 interface ProviderCheckerHooks {
-    /** That agent's files are being replaced right now. */
-    isUpdating: (type: AgentType) => boolean;
+    /** That agent's files are being replaced right now. Asked before a probe and after it. */
+    isUpdating: (type: AgentType) => boolean | Promise<boolean>;
     onAgentsChanged: () => void;
     /**
      * After every finished check or refresh: the versions its own probes read.
@@ -40,9 +40,13 @@ interface ProviderChecker {
     check(): Promise<void>;
     /**
      * Detects one CLI again. `version` is this probe's own answer, null when unreadable;
-     * `row` is recomputed, null when the CLI is gone.
+     * `row` is recomputed, null when the CLI is gone. When `isObsolete` says so after the
+     * probe, nothing is stored and both are null.
      */
-    refresh(type: AgentType): Promise<{ version: string | null; row: ProviderCheck | null }>;
+    refresh(
+        type: AgentType,
+        isObsolete?: () => Promise<boolean>,
+    ): Promise<{ version: string | null; row: ProviderCheck | null }>;
     /** Installed CLIs only. */
     list(): ProviderCheck[];
     lastCheckedAt(): number | null;
@@ -169,9 +173,9 @@ function createProviderChecker(deps: ProviderCheckerDeps): ProviderChecker {
         let changed = false;
         const results = await Promise.allSettled(
             agents.map(async (entry) => {
-                if (deps.isUpdating(entry.type)) return;
+                if (await deps.isUpdating(entry.type)) return;
                 const found = await probe(entry, false);
-                if (deps.isUpdating(entry.type)) return;
+                if (await deps.isUpdating(entry.type)) return;
                 if (store(entry, found)) changed = true;
                 if (found.version) versions[entry.type] = found.version;
             }),
@@ -190,11 +194,12 @@ function createProviderChecker(deps: ProviderCheckerDeps): ProviderChecker {
             });
             return sharedCheck;
         },
-        refresh: (type) =>
+        refresh: (type, isObsolete) =>
             runNext(async () => {
                 const entry = agents.find((agent) => agent.type === type);
                 if (!entry) return { version: null, row: null };
                 const found = await probe(entry, true);
+                if (await isObsolete?.()) return { version: null, row: null };
                 if (store(entry, found)) deps.onAgentsChanged();
                 deps.onChecked(found.version ? { [type]: found.version } : {});
                 return { version: found.version, row: found.row };

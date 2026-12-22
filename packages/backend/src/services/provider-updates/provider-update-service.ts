@@ -94,7 +94,10 @@ function createProviderUpdateService(deps: ProviderUpdateServiceDeps): ProviderU
     const isForeign = (type: AgentType) => foreign?.type === type || ending.includes(type);
 
     const checker = deps.createChecker({
-        isUpdating: (type) => active === type || isForeign(type),
+        async isUpdating(type) {
+            await readForeign();
+            return active === type || isForeign(type);
+        },
         onAgentsChanged: () => deps.broadcast({ type: MSG.AGENTS_LIST, payload: { agents } }),
         onChecked(versions) {
             publish();
@@ -145,7 +148,11 @@ function createProviderUpdateService(deps: ProviderUpdateServiceDeps): ProviderU
 
     async function detectAgain(type: AgentType): Promise<void> {
         try {
-            await checker.refresh(type);
+            // Another backend may be replacing it again. The end of that is seen as well.
+            await checker.refresh(type, async () => {
+                await readForeign();
+                return foreign?.type === type;
+            });
         } catch (error) {
             console.error(`[updates] Could not detect ${type} again:`, error);
         }
@@ -173,12 +180,6 @@ function createProviderUpdateService(deps: ProviderUpdateServiceDeps): ProviderU
             reading = null;
         });
         return reading;
-    }
-
-    /** Knows which agent to leave alone before it probes them. */
-    async function checkAfterForeign(): Promise<void> {
-        await readForeign();
-        startCheck();
     }
 
     async function readHolder(): Promise<void> {
@@ -311,7 +312,7 @@ function createProviderUpdateService(deps: ProviderUpdateServiceDeps): ProviderU
             const response = { providers: currentList() };
             const checkedAt = checker.lastCheckedAt();
             if (recheck && (checkedAt === null || now() - checkedAt > CHECK_FRESH_MS)) {
-                void checkAfterForeign();
+                startCheck();
             }
             return Promise.resolve(response);
         },

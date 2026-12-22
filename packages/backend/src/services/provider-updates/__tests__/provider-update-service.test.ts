@@ -680,6 +680,46 @@ describe("a check while another backend updates", () => {
         expect(broadcasts.some(({ type }) => type === MSG.AGENTS_LIST)).toBe(false);
     });
 
+    test("drops what it found when that update began meanwhile", async () => {
+        const { machine, startChecked, row, tick, broadcasts } = setup({ kimi: "0.29.2" });
+        await startChecked();
+        broadcasts.length = 0;
+        const detecting = Promise.withResolvers<null>();
+        machine.beforeDetect = () => detecting.promise;
+        machine.installed.delete("kimi");
+        await tick(6 * HOUR);
+        machine.holder = foreign("other", "kimi");
+        detecting.resolve(null);
+        await settle();
+        expect(await row("kimi")).toMatchObject({ installed: "0.29.2" });
+        expect(broadcasts.some(({ type }) => type === MSG.AGENTS_LIST)).toBe(false);
+    });
+
+    test("after an earlier one drops what it found too", async () => {
+        const { machine, startChecked, row, tick, broadcasts } = setup({ kimi: "0.29.2" });
+        await startChecked();
+        machine.holder = foreign("one", "kimi");
+        await tick();
+        broadcasts.length = 0;
+        const detecting = Promise.withResolvers<null>();
+        machine.beforeDetect = () => detecting.promise;
+        machine.installed.delete("kimi");
+        machine.holder = null;
+        await tick();
+        machine.holder = foreign("two", "kimi");
+        detecting.resolve(null);
+        await settle();
+        expect(await row("kimi")).toMatchObject({
+            installed: "0.29.2",
+            run: { state: "updating" },
+        });
+        expect(broadcasts.some(({ type }) => type === MSG.AGENTS_LIST)).toBe(false);
+        machine.installed.set("kimi", "2.10.2");
+        machine.holder = null;
+        await tick();
+        expect(await row("kimi")).toMatchObject({ installed: "2.10.2" });
+    });
+
     test("waits for it for an opened list too, whose answer does not", async () => {
         const { service, machine, calls, startChecked } = setup({ kimi: "0.29.2" });
         await startChecked();

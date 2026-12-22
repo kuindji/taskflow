@@ -40,6 +40,7 @@ interface UpdateLockDeps {
     /** The backend's own process. */
     pid?: number;
     guard?: typeof acquireFileMutationLock;
+    removeTemp?: (path: string) => Promise<void>;
 }
 
 function errorCode(error: unknown): unknown {
@@ -71,6 +72,7 @@ function createUpdateLock(file: string, deps: UpdateLockDeps = {}): UpdateLock {
         startTime = createPosixProcessOps().startTime,
         pid: ownPid = process.pid,
         guard = acquireFileMutationLock,
+        removeTemp = (path) => rm(path, { force: true }),
     } = deps;
     /** Our acquisitions that are over. A record that could not be removed then goes later. */
     const released = new Set<string>();
@@ -92,6 +94,13 @@ function createUpdateLock(file: string, deps: UpdateLockDeps = {}): UpdateLock {
         const temp = `${file}.${randomUUID()}.tmp`;
         await writeFile(temp, JSON.stringify(record), { mode: 0o600 });
         return temp;
+    }
+
+    /** Never fails: the lock is what it is by then, and its owner must hear of it. */
+    async function dropTemp(temp: string): Promise<void> {
+        await removeTemp(temp).catch((error: unknown) => {
+            console.error("[updates] Could not remove a temporary file:", error);
+        });
     }
 
     /** Changes the file only while `isExpected` still accepts it. False: it no longer did. */
@@ -150,7 +159,7 @@ function createUpdateLock(file: string, deps: UpdateLockDeps = {}): UpdateLock {
                         throw new Error("The update lock is no longer held");
                     }
                 } finally {
-                    await rm(temp, { force: true });
+                    await dropTemp(temp);
                 }
             },
             async release() {
@@ -182,7 +191,7 @@ function createUpdateLock(file: string, deps: UpdateLockDeps = {}): UpdateLock {
                     if (await holder()) return null;
                 }
             } finally {
-                await rm(temp, { force: true });
+                await dropTemp(temp);
             }
         },
     };
