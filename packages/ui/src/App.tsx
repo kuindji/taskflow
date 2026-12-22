@@ -19,6 +19,7 @@ import { TaskSidebar } from "@/components/sidebar/TaskSidebar";
 import { FileExplorer } from "@/components/panels/FileExplorer";
 import { SearchPanel } from "@/components/panels/SearchPanel";
 import { WikiPanel } from "@/components/panels/WikiPanel";
+import { ChatsPanel } from "@/components/panels/ChatsPanel";
 import { TaskInfoPanel } from "@/components/panels/TaskInfoPanel";
 import { FlowPanel } from "@/components/flows/FlowPanel";
 import { Workspace } from "@/components/workspace/Workspace";
@@ -135,6 +136,7 @@ export function App() {
                         fileExplorer={<FileExplorer />}
                         searchPanel={<SearchPanel />}
                         wikiPanel={<WikiPanel />}
+                        chatsPanel={<ChatsPanel />}
                         flowPanel={
                             flowPanelOpen && activeFlowRun && activeOwnerId ? (
                                 <FlowPanel

@@ -64,6 +64,7 @@ interface UIStore {
     fileExplorerOpen: boolean;
     searchPanelOpen: boolean;
     wikiPanelOpen: boolean;
+    chatsPanelOpen: boolean;
     taskInfoOpen: boolean;
     settingsOpen: boolean;
     flowPanelOpen: boolean;
@@ -88,6 +89,7 @@ interface UIStore {
     toggleFileExplorer(): void;
     toggleSearchPanel(): void;
     toggleWikiPanel(): void;
+    toggleChatsPanel(): void;
     toggleTaskInfo(): void;
     openSettings(): void;
     toggleSettings(): void;
@@ -139,6 +141,19 @@ interface UIStore {
     forgetRecords(dropped: DroppedRecords): void;
 }
 
+/** The panels that share the slot beside the sidebar: one is open at a time. */
+const SIDE_PANELS_CLOSED = {
+    fileExplorerOpen: false,
+    searchPanelOpen: false,
+    wikiPanelOpen: false,
+    chatsPanelOpen: false,
+};
+type SidePanels = typeof SIDE_PANELS_CLOSED;
+
+function toggledSidePanel(open: SidePanels, panel: keyof SidePanels): SidePanels {
+    return { ...SIDE_PANELS_CLOSED, [panel]: !open[panel] };
+}
+
 export const useUIStore = create<UIStore>((set, get) => ({
     activeProjectId: null,
     masterWorkspaceActive: false,
@@ -146,6 +161,7 @@ export const useUIStore = create<UIStore>((set, get) => ({
     fileExplorerOpen: false,
     searchPanelOpen: false,
     wikiPanelOpen: false,
+    chatsPanelOpen: false,
     wikiRailOpen: true,
     wikiRailWidth: 220,
     taskInfoOpen: false,
@@ -170,22 +186,16 @@ export const useUIStore = create<UIStore>((set, get) => ({
     collapsedProjectIds: [],
     splitByWorkspace: {},
     toggleFileExplorer() {
-        set((s) => ({
-            fileExplorerOpen: !s.fileExplorerOpen,
-            ...(!s.fileExplorerOpen ? { searchPanelOpen: false, wikiPanelOpen: false } : {}),
-        }));
+        set((s) => toggledSidePanel(s, "fileExplorerOpen"));
     },
     toggleSearchPanel() {
-        set((s) => ({
-            searchPanelOpen: !s.searchPanelOpen,
-            ...(!s.searchPanelOpen ? { fileExplorerOpen: false, wikiPanelOpen: false } : {}),
-        }));
+        set((s) => toggledSidePanel(s, "searchPanelOpen"));
     },
     toggleWikiPanel() {
-        set((s) => ({
-            wikiPanelOpen: !s.wikiPanelOpen,
-            ...(!s.wikiPanelOpen ? { fileExplorerOpen: false, searchPanelOpen: false } : {}),
-        }));
+        set((s) => toggledSidePanel(s, "wikiPanelOpen"));
+    },
+    toggleChatsPanel() {
+        set((s) => toggledSidePanel(s, "chatsPanelOpen"));
     },
     toggleTaskInfo() {
         set((s) => ({ taskInfoOpen: !s.taskInfoOpen }));

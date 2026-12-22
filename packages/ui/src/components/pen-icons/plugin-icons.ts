@@ -8,6 +8,7 @@ export const PLUGIN_ICONS = {
     "arrow-up-from-line": ["lucide", "arrow-up-from-line"],
     bell: ["lucide", "bell"],
     "case-sensitive": ["lucide", "case-sensitive"],
+    chats: ["lucide", "message-circle"],
     check: ["lucide", "check"],
     chevron: ["lucide", "chevron-right"],
     close: ["lucide", "x"],

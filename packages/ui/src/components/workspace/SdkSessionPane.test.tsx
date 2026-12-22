@@ -932,6 +932,25 @@ describe("SdkSessionPane", () => {
         expect(close).toBeTruthy();
     });
 
+    test("a restored chat that can't be continued says why and stays readable", async () => {
+        await attach(() => ({}));
+        const restored: Tab = {
+            ...sdkTab,
+            sessionState: "interrupted",
+            resumeAvailable: true,
+            restoreError: "The folder /gone no longer exists.",
+        };
+        const el = showTabs([restored], restored.id);
+        await settle();
+        const banner = el.querySelector<HTMLElement>('[data-testid="sdk-interrupted-banner"]');
+        expect(banner?.querySelector("h2")?.textContent).toBe("Conversation can't be continued");
+        expect(banner?.textContent).toContain("The folder /gone no longer exists.");
+        expect(banner?.textContent).toContain("You can still read it here.");
+        expect(banner?.textContent).not.toContain("backend restarted");
+        expect(findButton(el, "Resume Session")).toBeTruthy();
+        expect(findButton(el, "Close")).toBeTruthy();
+    });
+
     test("switching away and back before the first subscribe reply keeps the stream subscribed", async () => {
         let releaseFirst: () => void = () => {};
         let subscribes = 0;

@@ -7,6 +7,7 @@ describe("wiki panel toggle", () => {
             fileExplorerOpen: false,
             searchPanelOpen: false,
             wikiPanelOpen: false,
+            chatsPanelOpen: false,
         });
     });
 
@@ -35,5 +36,26 @@ describe("wiki panel toggle", () => {
         useUIStore.getState().toggleWikiPanel();
         useUIStore.getState().toggleWikiPanel();
         expect(useUIStore.getState().wikiPanelOpen).toBe(false);
+    });
+});
+
+describe("the side panels", () => {
+    const panels = {
+        fileExplorerOpen: "toggleFileExplorer",
+        searchPanelOpen: "toggleSearchPanel",
+        wikiPanelOpen: "toggleWikiPanel",
+        chatsPanelOpen: "toggleChatsPanel",
+    } as const;
+    const names = Object.keys(panels) as (keyof typeof panels)[];
+    const openPanels = () => names.filter((name) => useUIStore.getState()[name]);
+
+    it.each(names)("%s is the only one open once toggled, and closes itself", (name) => {
+        for (const other of names) {
+            useUIStore.setState(Object.fromEntries(names.map((n) => [n, n === other])));
+            if (other !== name) useUIStore.getState()[panels[name]]();
+            expect(openPanels()).toEqual([name]);
+        }
+        useUIStore.getState()[panels[name]]();
+        expect(openPanels()).toEqual([]);
     });
 });

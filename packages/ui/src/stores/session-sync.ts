@@ -52,6 +52,7 @@ function syncPaneTabs(existing: Tab[], sessionsById: Map<string, SessionRef>): T
             tab.autoTitle !== true ? normalizeSessionLabel(session.type, session.label) : tab.label;
         const sessionState = session.state;
         const resumeAvailable = sessionState === "interrupted" && Boolean(session.nativeSessionId);
+        const restoreError = session.restoreError;
         const movable = isMovableSession(session) ? true : undefined;
         const cwd = session.cwd;
         const shell = session.shell;
@@ -61,6 +62,7 @@ function syncPaneTabs(existing: Tab[], sessionsById: Map<string, SessionRef>): T
             tab.label === label &&
             tab.sessionState === sessionState &&
             tab.resumeAvailable === resumeAvailable &&
+            tab.restoreError === restoreError &&
             tab.movable === movable &&
             tab.cwd === cwd &&
             tab.shell === shell &&
@@ -74,6 +76,7 @@ function syncPaneTabs(existing: Tab[], sessionsById: Map<string, SessionRef>): T
                 type: session.type,
                 sessionState,
                 resumeAvailable,
+                restoreError,
                 movable,
                 cwd,
                 shell,

@@ -48,6 +48,7 @@ import {
     sessionsOwnedBy,
 } from "./session-activity";
 import { initSessionSubscriptions } from "./session-subscriptions";
+import { noteRunningClose } from "./running-closes";
 import { registerBackendReset } from "./store-reset";
 
 /**
@@ -379,53 +380,58 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
             };
         });
     },
-    async closeTab(workspaceKey, tabId) {
+    closeTab(workspaceKey, tabId) {
         const tab = (get().tabsByWorkspace[workspaceKey] ?? []).find((entry) => entry.id === tabId);
-        if (tab?.browserTabId) {
-            const backendId = workspaceBackendId(workspaceKey);
-            if (!backendId) throw new Error("Browser tab backend is not attached");
-            await sendRequest(backendId, MSG.BROWSER_TAB_CLOSE, { id: tab.browserTabId });
-            return;
-        }
-        if (tab?.simTabId) {
-            const backendId = tab.simBackendId ?? workspaceBackendId(workspaceKey);
-            if (!backendId) throw new Error("Simulator tab backend is not attached");
-            await sendRequest(backendId, MSG.SIM_TAB_CLOSE, { id: tab.simTabId });
-            return;
-        }
-        if (tab?.sessionId) {
-            try {
-                await get().closeSession(tab.sessionId);
-            } catch (error) {
-                // A tab whose machine is gone is stale and goes. One whose
-                // machine is attached but did not take the close stays: its
-                // process may live on, and the next sync settles it.
-                const detached =
-                    error instanceof BackendDetachedError || !sessionBackend(tab.sessionId);
-                if (!detached) throw error;
+        const close = async (): Promise<void> => {
+            if (tab?.browserTabId) {
+                const backendId = workspaceBackendId(workspaceKey);
+                if (!backendId) throw new Error("Browser tab backend is not attached");
+                await sendRequest(backendId, MSG.BROWSER_TAB_CLOSE, { id: tab.browserTabId });
+                return;
             }
-            exitedSessions.delete(tab.sessionId);
-        }
-        set((s) => {
-            const tabs = (s.tabsByWorkspace[workspaceKey] ?? []).filter((t) => t.id !== tabId);
-            const activeId =
-                s.activeTabByWorkspace[workspaceKey] === tabId
-                    ? (tabs[tabs.length - 1]?.id ?? "")
-                    : s.activeTabByWorkspace[workspaceKey];
-            const { [tab?.sessionId ?? ""]: _, ...remainingStatus } = s.sessionStatus;
-            const { [tab?.sessionId ?? ""]: _pending, ...remainingPending } =
-                s.pendingRequestsBySession;
-            const { [tab?.sessionId ?? ""]: _outcome, ...remainingOutcomes } = s.sdkOutcomes;
-            return {
-                tabsByWorkspace: { ...s.tabsByWorkspace, [workspaceKey]: tabs },
-                activeTabByWorkspace: { ...s.activeTabByWorkspace, [workspaceKey]: activeId },
-                sessionStatus: tab?.sessionId ? remainingStatus : s.sessionStatus,
-                pendingRequestsBySession: tab?.sessionId
-                    ? remainingPending
-                    : s.pendingRequestsBySession,
-                sdkOutcomes: tab?.sessionId ? remainingOutcomes : s.sdkOutcomes,
-            };
-        });
+            if (tab?.simTabId) {
+                const backendId = tab.simBackendId ?? workspaceBackendId(workspaceKey);
+                if (!backendId) throw new Error("Simulator tab backend is not attached");
+                await sendRequest(backendId, MSG.SIM_TAB_CLOSE, { id: tab.simTabId });
+                return;
+            }
+            if (tab?.sessionId) {
+                try {
+                    await get().closeSession(tab.sessionId);
+                } catch (error) {
+                    // A tab whose machine is gone is stale and goes. One whose
+                    // machine is attached but did not take the close stays: its
+                    // process may live on, and the next sync settles it.
+                    const detached =
+                        error instanceof BackendDetachedError || !sessionBackend(tab.sessionId);
+                    if (!detached) throw error;
+                }
+                exitedSessions.delete(tab.sessionId);
+            }
+            set((s) => {
+                const tabs = (s.tabsByWorkspace[workspaceKey] ?? []).filter((t) => t.id !== tabId);
+                const activeId =
+                    s.activeTabByWorkspace[workspaceKey] === tabId
+                        ? (tabs[tabs.length - 1]?.id ?? "")
+                        : s.activeTabByWorkspace[workspaceKey];
+                const { [tab?.sessionId ?? ""]: _, ...remainingStatus } = s.sessionStatus;
+                const { [tab?.sessionId ?? ""]: _pending, ...remainingPending } =
+                    s.pendingRequestsBySession;
+                const { [tab?.sessionId ?? ""]: _outcome, ...remainingOutcomes } = s.sdkOutcomes;
+                return {
+                    tabsByWorkspace: { ...s.tabsByWorkspace, [workspaceKey]: tabs },
+                    activeTabByWorkspace: { ...s.activeTabByWorkspace, [workspaceKey]: activeId },
+                    sessionStatus: tab?.sessionId ? remainingStatus : s.sessionStatus,
+                    pendingRequestsBySession: tab?.sessionId
+                        ? remainingPending
+                        : s.pendingRequestsBySession,
+                    sdkOutcomes: tab?.sessionId ? remainingOutcomes : s.sdkOutcomes,
+                };
+            });
+        };
+        const closing = close();
+        if (tab?.sessionId) noteRunningClose(workspaceKey, tab.sessionId, closing);
+        return closing;
     },
     setActiveTab(workspaceKey, tabId) {
         set((s) => {

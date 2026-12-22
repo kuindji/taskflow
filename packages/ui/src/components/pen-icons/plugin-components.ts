@@ -6,6 +6,7 @@ import LucideArrowDownToLine from "pen-icons/react/lucide/arrow-down-to-line";
 import LucideArrowUpFromLine from "pen-icons/react/lucide/arrow-up-from-line";
 import LucideBell from "pen-icons/react/lucide/bell";
 import LucideCaseSensitive from "pen-icons/react/lucide/case-sensitive";
+import LucideMessageCircle from "pen-icons/react/lucide/message-circle";
 import LucideCheck from "pen-icons/react/lucide/check";
 import LucideChevronRight from "pen-icons/react/lucide/chevron-right";
 import LucideX from "pen-icons/react/lucide/x";
@@ -72,6 +73,7 @@ export const PLUGIN_COMPONENTS: Readonly<Record<keyof typeof PLUGIN_ICONS, PenIc
     "arrow-up-from-line": LucideArrowUpFromLine,
     bell: LucideBell,
     "case-sensitive": LucideCaseSensitive,
+    chats: LucideMessageCircle,
     check: LucideCheck,
     chevron: LucideChevronRight,
     close: LucideX,

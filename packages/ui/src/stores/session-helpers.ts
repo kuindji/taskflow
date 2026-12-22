@@ -33,6 +33,8 @@ interface Tab {
     trayExclude?: boolean;
     sessionState?: SessionRef["state"];
     resumeAvailable?: boolean;
+    /** Why the conversation of a chat restored from history can't be continued. */
+    restoreError?: string;
     /** Agent session tab that can be dragged onto another task or project. */
     movable?: true;
     /** The session's recorded working directory; it does not change when the session moves. */
@@ -97,6 +99,7 @@ function createSessionTab(session: SessionRef): Tab {
         ...(session.mode && { sessionMode: session.mode }),
         sessionState: session.state,
         resumeAvailable: session.state === "interrupted" && Boolean(session.nativeSessionId),
+        ...(session.restoreError && { restoreError: session.restoreError }),
         ...(session.type === "shell" && { autoTitle: true }),
         ...(session.trayExclude && { trayExclude: true }),
         ...(isMovableSession(session) && { movable: true }),
@@ -122,6 +125,15 @@ function setWindowFocused(value: boolean): void {
     windowFocused = value;
 }
 
+/** The open workspace, for code outside a component. */
+function activeWorkspaceKey(): string | null {
+    const { activeProjectId, masterWorkspaceActive } = useUIStore.getState();
+    const { activeTaskId } = useTaskStore.getState();
+    if (activeTaskId) return getTaskWorkspaceKey(activeTaskId);
+    if (activeProjectId) return getProjectWorkspaceKey(activeProjectId);
+    return masterWorkspaceActive ? "master" : null;
+}
+
 /**
  * Check whether a session's tab is currently visible (active task + active tab + window focused).
  * Requires a getter for the session store to avoid circular imports.
@@ -134,16 +146,7 @@ function isSessionFocused(
     },
 ): boolean {
     if (!windowFocused) return false;
-    const activeTaskId = useTaskStore.getState().activeTaskId;
-    const activeProjectId = useUIStore.getState().activeProjectId;
-    const masterWorkspaceActive = useUIStore.getState().masterWorkspaceActive;
-    const workspaceKey = activeTaskId
-        ? getTaskWorkspaceKey(activeTaskId)
-        : activeProjectId
-          ? getProjectWorkspaceKey(activeProjectId)
-          : masterWorkspaceActive
-            ? "master"
-            : null;
+    const workspaceKey = activeWorkspaceKey();
     if (!workspaceKey) return false;
     const store = getSessionState();
     for (const key of [workspaceKey, `${workspaceKey}:right`]) {
@@ -242,6 +245,7 @@ export {
     exitedSessions,
     isSessionExited,
     isSessionFocused,
+    activeWorkspaceKey,
     baseWorkspaceKey,
     getSessionTab,
     usesTerminalActivityStatus,

@@ -235,12 +235,18 @@ function InterruptedSessionBanner({
             className="border-warning/40 bg-warning/10 flex shrink-0 flex-wrap items-center gap-x-4 gap-y-2 border-b px-4 py-3">
             <div className="flex min-w-0 flex-1 flex-col gap-0.5">
                 <h2 className="text-warning text-sm font-semibold">
-                    {resuming ? "Resuming session…" : "Session interrupted"}
+                    {resuming
+                        ? "Resuming session…"
+                        : tab.restoreError
+                          ? "Conversation can't be continued"
+                          : "Session interrupted"}
                 </h2>
                 <p className="text-muted-foreground text-xs leading-relaxed">
-                    {canResume
-                        ? `${tab.label} stopped when the backend restarted. Resume to continue this conversation, or close it.`
-                        : `${tab.label} stopped when the backend restarted and cannot be resumed.`}
+                    {tab.restoreError
+                        ? `${tab.restoreError} You can still read it here.`
+                        : canResume
+                          ? `${tab.label} stopped when the backend restarted. Resume to continue this conversation, or close it.`
+                          : `${tab.label} stopped when the backend restarted and cannot be resumed.`}
                 </p>
                 {error && (
                     <p role="alert" className="text-destructive text-xs break-words">

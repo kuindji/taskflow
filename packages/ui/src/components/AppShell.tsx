@@ -12,6 +12,7 @@ interface AppShellProps {
     fileExplorer: ReactNode;
     searchPanel: ReactNode;
     wikiPanel: ReactNode;
+    chatsPanel: ReactNode;
     flowPanel?: ReactNode;
     workspace: ReactNode;
     taskInfo: ReactNode;
@@ -35,6 +36,7 @@ export function AppShell({
     fileExplorer,
     searchPanel,
     wikiPanel,
+    chatsPanel,
     flowPanel,
     workspace,
     taskInfo,
@@ -42,6 +44,17 @@ export function AppShell({
     const fileExplorerOpen = useUIStore((s) => s.fileExplorerOpen);
     const searchPanelOpen = useUIStore((s) => s.searchPanelOpen);
     const wikiPanelOpen = useUIStore((s) => s.wikiPanelOpen);
+    const chatsPanelOpen = useUIStore((s) => s.chatsPanelOpen);
+    const sidePanel = fileExplorerOpen
+        ? fileExplorer
+        : searchPanelOpen
+          ? searchPanel
+          : wikiPanelOpen
+            ? wikiPanel
+            : chatsPanelOpen
+              ? chatsPanel
+              : null;
+    const sidePanelOpen = sidePanel !== null;
     const taskInfoOpen = useUIStore((s) => s.taskInfoOpen);
     const sidebarWidth = useUIStore((s) => s.sidebarWidth);
     const fileExplorerWidth = useUIStore((s) => s.fileExplorerWidth);
@@ -139,11 +152,11 @@ export function AppShell({
     // Register/unregister conditional panels so cycleFocus skips hidden ones.
     // Sidebar and workspace are always registered (initial state in ui-store).
     useEffect(() => {
-        if (fileExplorerOpen || searchPanelOpen || wikiPanelOpen) {
+        if (sidePanelOpen) {
             registerPanel("fileexplorer");
             return () => unregisterPanel("fileexplorer");
         }
-    }, [fileExplorerOpen, searchPanelOpen, wikiPanelOpen, registerPanel, unregisterPanel]);
+    }, [sidePanelOpen, registerPanel, unregisterPanel]);
 
     useEffect(() => {
         if (taskInfoOpen) {
@@ -211,7 +224,7 @@ export function AppShell({
                     align="end"
                 />
 
-                {(fileExplorerOpen || searchPanelOpen || wikiPanelOpen) && (
+                {sidePanelOpen && (
                     <div
                         className={cn(
                             "bg-card border-border/50 panel-shadow flex shrink-0 flex-col overflow-hidden rounded-(--window-radius) border",
@@ -223,15 +236,11 @@ export function AppShell({
                         onPointerDown={handlePanelPointerDown}
                         onClick={() => handlePanelClick("fileexplorer")}
                         style={{ width: fileExplorerWidth }}>
-                        {fileExplorerOpen
-                            ? fileExplorer
-                            : searchPanelOpen
-                              ? searchPanel
-                              : wikiPanel}
+                        {sidePanel}
                     </div>
                 )}
 
-                {(fileExplorerOpen || searchPanelOpen || wikiPanelOpen) && (
+                {sidePanelOpen && (
                     <ResizeHandle
                         onResize={handleFileExplorerResize}
                         onResizeEnd={handleResizeEnd}

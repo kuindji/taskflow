@@ -473,3 +473,24 @@ describe("session-store SDK lifecycle", () => {
         expect(useSessionStore.getState().getTaskStatus("t1")).toBe("attention");
     });
 });
+
+describe("restoreError", () => {
+    const sync = (session: SessionRef) =>
+        useSessionStore.getState().syncWithTasks("machine", [makeTask("t1", [session])]);
+    const tab = () => useSessionStore.getState().tabsByWorkspace["task:t1"]?.[0];
+
+    test("follows the record: set by a restore, gone once the chat resumes", () => {
+        const failed = makeSdkSession("s1", { state: "interrupted", restoreError: "Folder gone" });
+        expect(createSessionTab(failed).restoreError).toBe("Folder gone");
+
+        sync(makeSdkSession("s1", { state: "interrupted" }));
+        expect(tab()?.restoreError).toBeUndefined();
+        sync(failed);
+        expect(tab()?.restoreError).toBe("Folder gone");
+        const before = tab();
+        sync(failed);
+        expect(tab()).toBe(before);
+        sync(makeSdkSession("s1"));
+        expect(tab()?.restoreError).toBeUndefined();
+    });
+});
