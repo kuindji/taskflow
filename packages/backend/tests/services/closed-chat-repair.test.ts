@@ -501,6 +501,36 @@ describe("repairClosedChats", () => {
             );
         });
 
+        it("gives the chat back when that unarchive crashed before its last step", async () => {
+            await archiveWith(ref("s1"));
+            await writeFile(sessionLog("s1"), TRANSCRIPT);
+            const task = await readFile(join(dir, "archive", `${taskId}.json`), "utf-8");
+            await expectOpen(
+                await startUp(undefined, ({ store }) => {
+                    const put = store.put.bind(store);
+                    store.put = async (value) => {
+                        await put(value);
+                        await writeFile(join(dir, "tasks", `${taskId}.json`), task);
+                    };
+                }),
+            );
+        });
+
+        it("drops the ref a crashed move left behind, so it can't claim the chat later", async () => {
+            await archiveWith(ref("s1"));
+            const { taskStore: before } = await open();
+            const other = await before.createTask({ projectId: "p", title: "B", description: "" });
+            await before.updateTask(other.id, { sessions: [ref("s1")] });
+            await writeFile(sessionLog("s1", other.id), TRANSCRIPT);
+
+            const { taskStore, store } = await startUp();
+
+            expect(await archivedIds(taskStore)).toEqual([]);
+            expect((await taskStore.getTask(other.id))?.sessions.map((s) => s.id)).toEqual(["s1"]);
+            expect(store.all()).toEqual([]);
+            expect(await content(sessionLog("s1", other.id))).toBe(TRANSCRIPT);
+        });
+
         it("finds the transcript a crashed move left under another task", async () => {
             await archiveWith(ref("s1"));
             await writeFile(sessionLog("s1", "move-target"), TRANSCRIPT);

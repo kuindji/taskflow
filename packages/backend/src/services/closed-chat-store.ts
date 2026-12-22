@@ -53,7 +53,10 @@ export interface ClosedChatStore {
     cancelReturn(sessionId: string): Promise<void>;
     /** Drops the entry after a restore. The media stays. */
     forget(sessionId: string): Promise<void>;
-    /** Deletes the entry, its transcript and its media. */
+    /**
+     * Deletes the entry, its transcript and its media. Also finishes a `forget`
+     * that failed, so call it for an open chat that is deleted, too.
+     */
     remove(sessionId: string): Promise<ClosedChatEntry | undefined>;
     ofOwners(ownerIds: ReadonlySet<string>): ClosedChatEntry[];
     /** Tells every instance that these owners are being deleted. Call before deleting them. */
@@ -116,6 +119,8 @@ export function createClosedChatStore(deps: ClosedChatStoreDeps): ClosedChatStor
     const unreadable = new Set<string>();
     /** Chats whose last `entry.json` write failed: only their `entry.next.json` is sure to be whole. */
     const torn = new Set<string>();
+    /** Out of the index, but `forget` could not delete the files. */
+    const forgotten = new Set<string>();
 
     const chatDir = (sessionId: string) => {
         assertPathSafe(sessionId);
@@ -177,6 +182,12 @@ export function createClosedChatStore(deps: ClosedChatStoreDeps): ClosedChatStor
     async function dropFiles(sessionId: string): Promise<void> {
         await deleteEntry(sessionId);
         await deleteLeftovers(sessionId);
+    }
+
+    async function dropForgotten(sessionId: string): Promise<void> {
+        forgotten.add(sessionId);
+        await dropFiles(sessionId);
+        forgotten.delete(sessionId);
     }
 
     async function readEntry(
@@ -260,6 +271,7 @@ export function createClosedChatStore(deps: ClosedChatStoreDeps): ClosedChatStor
             entries.clear();
             unreadable.clear();
             torn.clear();
+            forgotten.clear();
             await mkdir(instanceDir, { recursive: true });
             const ids = (await readdir(instanceDir)).filter((name) => PATH_SAFE_ID.test(name));
             await Promise.all(ids.map(loadEntry));
@@ -293,6 +305,7 @@ export function createClosedChatStore(deps: ClosedChatStoreDeps): ClosedChatStor
                 throw error;
             }
             unreadable.delete(sessionId);
+            forgotten.delete(sessionId);
             entries.set(sessionId, entry);
         },
         patch,
@@ -314,11 +327,14 @@ export function createClosedChatStore(deps: ClosedChatStoreDeps): ClosedChatStor
         async forget(sessionId) {
             // First, so a failed deletion can't leave an open chat to expiry or Delete.
             entries.delete(sessionId);
-            await dropFiles(sessionId);
+            await dropForgotten(sessionId);
         },
         async remove(sessionId) {
             const entry = entries.get(sessionId);
-            if (!entry) return undefined;
+            if (!entry) {
+                if (forgotten.has(sessionId)) await dropForgotten(sessionId);
+                return undefined;
+            }
             // First, so a crash can't leave a chat to restore without its transcript or media.
             await deleteEntry(sessionId);
             entries.delete(sessionId);

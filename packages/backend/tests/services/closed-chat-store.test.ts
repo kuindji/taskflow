@@ -368,6 +368,25 @@ describe("ClosedChatStore", () => {
         expect(store.expired(Date.now())).toEqual([]);
     });
 
+    it("remove also deletes an entry that a failed forget left on disk", async () => {
+        let failing = true;
+        const { store } = await setup({
+            storeFiles: {
+                ...defaultFileOperations,
+                unlink: (path) =>
+                    failing ? Promise.reject(new Error("disk error")) : unlink(path),
+            },
+        });
+        await store.put(entry("s1"));
+        await expectRejects(store.forget("s1"), "disk error");
+
+        failing = false;
+        expect(await store.remove("s1")).toBeUndefined();
+
+        const { store: next } = await setup();
+        expect(next.all()).toEqual([]);
+    });
+
     it("forget leaves the media, remove deletes it", async () => {
         const { store } = await setup();
         for (const id of ["s1", "s2"]) {
