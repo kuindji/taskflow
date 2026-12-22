@@ -6,7 +6,7 @@ import {
     usageErrorLine,
     usageMeter,
     usagePercentLabel,
-    usageResetsLabel,
+    usageStatusLabel,
 } from "./usage-limits";
 
 const RESETS_AT = "2026-12-27T07:00:00.000Z";
@@ -126,10 +126,26 @@ describe("labels", () => {
     });
 
     test("shows local 24-hour times", () => {
-        expect(usageResetsLabel(new Date(2026, 11, 26, 21, 11).toISOString())).toBe(
+        const resetsAt = new Date(2026, 11, 26, 21, 11).toISOString();
+        expect(usageStatusLabel(account({ weekly: weekly(61, resetsAt) }))).toBe(
             "resets Sat 21:11",
         );
         expect(usageAsOfLabel(new Date(2026, 11, 22, 9, 7).toISOString())).toBe("as of 09:07");
+    });
+});
+
+describe("usageStatusLabel", () => {
+    const readAt = "2026-12-22T15:18:00.000Z";
+
+    test("says nothing about a reading without a reset, or without a reading", () => {
+        expect(usageStatusLabel(account({ weekly: weekly(61, null), readAt }))).toBeNull();
+        expect(usageStatusLabel(account({}))).toBeNull();
+    });
+
+    test("tells a missing limit from a missing sign-in", () => {
+        const error = { kind: "signed-out", message: "Not signed in", retryAt: null } as const;
+        expect(usageStatusLabel(account({ readAt }))).toBe("No weekly limit");
+        expect(usageStatusLabel(account({ error, readAt }))).toBe("Not signed in");
     });
 });
 

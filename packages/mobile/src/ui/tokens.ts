@@ -32,7 +32,11 @@ export const TAB_HEADER = {
         paddingBottom: 10,
     },
     title: { fontSize: 23, lineHeight: 28, flexShrink: 1 },
+    subtitle: { fontSize: 12.5, lineHeight: 16, flexShrink: 1 },
 } as const;
+
+/** The column that holds a main tab's cards on a wide screen. */
+export const TAB_COLUMN = { width: "100%", maxWidth: 600, alignSelf: "center" } as const;
 
 /**
  * Unified 44 pt sidebar left rail with non-overlapping touch targets:

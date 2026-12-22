@@ -74,13 +74,20 @@ function clockTime(date: Date): string {
     return `${pad(date.getHours())}:${pad(date.getMinutes())}`;
 }
 
-export function usageResetsLabel(resetsAt: string): string {
+function usageResetsLabel(resetsAt: string): string {
     const date = new Date(resetsAt);
     return `resets ${WEEKDAYS[date.getDay()]} ${clockTime(date)}`;
 }
 
 export function usageAsOfLabel(readAt: string): string {
     return `as of ${clockTime(new Date(readAt))}`;
+}
+
+/** What a row says about its account. One that was never read has nothing to say. */
+export function usageStatusLabel({ weekly, readAt, error }: UsageLimitAccount): string | null {
+    if (weekly) return weekly.resetsAt && usageResetsLabel(weekly.resetsAt);
+    if (error?.kind === "signed-out") return "Not signed in";
+    return readAt && "No weekly limit";
 }
 
 /** Failures of all accounts in one line. Signed-out accounts say so on their own row. */

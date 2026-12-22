@@ -11,6 +11,7 @@ import { useConnection } from "../connection/useConnection";
 import { homeChrome, startsConnection, type HomeTab } from "../lib/home-tabs";
 import { isRegularWidth } from "../lib/layout";
 import { findSessionContext } from "../lib/session-lookup";
+import { LimitsScreen } from "../limits/LimitsScreen";
 import { SessionMenuButton } from "../session/SessionMenuButton";
 import { SessionScreen } from "../session/SessionScreen";
 import { LicenseScreen, LicensesScreen } from "../settings/LicensesScreen";
@@ -92,6 +93,7 @@ function HomeRoute({ navigation }: RootScreenProps<"Home">): ReactElement {
                     onSelect={setSelected}
                     screens={{
                         projects,
+                        limits: <LimitsScreen selected={selected === "limits"} />,
                         settings: (
                             <SettingsScreen
                                 onPair={() => navigation.navigate("Pair")}

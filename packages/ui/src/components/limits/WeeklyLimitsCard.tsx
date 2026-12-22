@@ -5,7 +5,7 @@ import {
     usageErrorLine,
     usageMeter,
     usagePercentLabel,
-    usageResetsLabel,
+    usageStatusLabel,
 } from "@taskflow/shared";
 import type {
     UsageBand,
@@ -97,16 +97,9 @@ function LimitBar({ weekly, now }: { weekly: UsageLimitWeekly | null; now: Date 
     );
 }
 
-/** The left of the second line. An account that was never read has nothing to say there. */
-function limitStatus({ weekly, readAt, error }: UsageLimitAccount): string | null {
-    if (weekly) return weekly.resetsAt && usageResetsLabel(weekly.resetsAt);
-    if (error?.kind === "signed-out") return "Not signed in";
-    return readAt && "No weekly limit";
-}
-
 function LimitRow({ account, now }: { account: UsageLimitAccount; now: Date }) {
     const { agent, label, plan, weekly, readAt } = account;
-    const status = limitStatus(account);
+    const status = usageStatusLabel(account);
     return (
         <li className="space-y-1.5 px-3 py-2">
             <div className="flex items-center gap-1.5 text-[13px]">

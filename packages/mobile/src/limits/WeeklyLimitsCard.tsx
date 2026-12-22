@@ -1,0 +1,228 @@
+import {
+    usageAsOfLabel,
+    usageBand,
+    usageErrorLine,
+    usageMeter,
+    usagePercentLabel,
+    usageStatusLabel,
+    type UsageBand,
+    type UsageDayMarker,
+    type UsageLimitAccount,
+    type UsageLimitWeekly,
+} from "@taskflow/shared";
+import { useEffect, useState, type ReactElement, type ReactNode } from "react";
+import { StyleSheet, View, type DimensionValue } from "react-native";
+
+import { limitRowLabel } from "../lib/limits-view";
+import type { MobileTheme } from "../lib/theme-build";
+import { useTheme } from "../theme/useTheme";
+import { AppText } from "../ui/AppText";
+import { ListSection } from "../ui/ListSection";
+import { PenIcon } from "../ui/PenIcon";
+import { agentPenIconName } from "../ui/pen-icon-names";
+import { SPACING } from "../ui/tokens";
+import { TYPE } from "../ui/type";
+
+const MINUTE_MS = 60_000;
+const BAR_HEIGHT = 5;
+const MARK_WIDTH = 1.5;
+
+function bandFill(theme: MobileTheme, band: UsageBand): string {
+    if (band === "normal") return theme.accent;
+    return band === "warning" ? theme.warning : theme.destructive;
+}
+
+function bandText(theme: MobileTheme, band: UsageBand): string {
+    if (band === "normal") return theme.chatAccent;
+    return band === "warning" ? theme.ansiYellow : theme.ansiRed;
+}
+
+function markColor(theme: MobileTheme, phase: UsageDayMarker["phase"]): string {
+    if (phase === "current") return theme.cardForeground;
+    return phase === "past" ? theme.mutedForeground : theme.secondaryForeground;
+}
+
+/** Moves the pace and drops it at the reset without a fetch. */
+function useMinuteClock(running: boolean): Date {
+    const [now, setNow] = useState(() => new Date());
+    useEffect(() => {
+        if (!running) return undefined;
+        setNow(new Date());
+        const timer = setInterval(() => setNow(new Date()), MINUTE_MS);
+        return () => clearInterval(timer);
+    }, [running]);
+    return now;
+}
+
+const share = (fraction: number): DimensionValue => `${fraction * 100}%`;
+
+function LimitBar({ weekly, now }: { weekly: UsageLimitWeekly | null; now: Date }): ReactElement {
+    const theme = useTheme();
+    const { fill, ghost, overBudgetFrom, markers } = usageMeter(weekly, now);
+    return (
+        <View style={[styles.track, { backgroundColor: theme.muted }]}>
+            {ghost !== null ? (
+                <View
+                    style={[
+                        styles.layer,
+                        styles.ghost,
+                        { width: share(ghost), backgroundColor: theme.accent },
+                    ]}
+                />
+            ) : null}
+            <View
+                style={[
+                    styles.layer,
+                    {
+                        width: share(fill),
+                        backgroundColor: bandFill(theme, usageBand(weekly?.usedPercent ?? 0)),
+                    },
+                ]}
+            />
+            {overBudgetFrom !== null ? (
+                <View
+                    style={[
+                        styles.layer,
+                        styles.over,
+                        {
+                            left: share(overBudgetFrom),
+                            width: share(fill - overBudgetFrom),
+                            backgroundColor: theme.destructive,
+                        },
+                    ]}
+                />
+            ) : null}
+            {markers.map(({ fraction, phase }) => (
+                <View
+                    key={fraction}
+                    style={[
+                        styles.mark,
+                        { left: share(fraction), backgroundColor: markColor(theme, phase) },
+                    ]}
+                />
+            ))}
+        </View>
+    );
+}
+
+function LimitRow({ account, now }: { account: UsageLimitAccount; now: Date }): ReactElement {
+    const theme = useTheme();
+    const { agent, label, plan, weekly, readAt } = account;
+    const status = usageStatusLabel(account);
+    const quiet = { color: theme.cardMutedForeground };
+    return (
+        <View accessible accessibilityLabel={limitRowLabel(account)} style={styles.row}>
+            <View style={styles.titleRow}>
+                <PenIcon name={agentPenIconName(agent)} color={theme.cardForeground} size={16} />
+                <AppText
+                    weight="medium"
+                    numberOfLines={1}
+                    style={[styles.name, { color: theme.cardForeground }]}>
+                    {label}
+                </AppText>
+                {plan ? <AppText style={[styles.plan, quiet]}>{plan}</AppText> : null}
+                <AppText
+                    weight="semibold"
+                    style={[
+                        styles.percent,
+                        weekly ? { color: bandText(theme, usageBand(weekly.usedPercent)) } : quiet,
+                    ]}>
+                    {usagePercentLabel(weekly?.usedPercent ?? null)}
+                </AppText>
+            </View>
+            <LimitBar weekly={weekly} now={now} />
+            {status || readAt ? (
+                <View style={styles.noteRow}>
+                    <AppText style={[styles.note, quiet]}>{status}</AppText>
+                    {readAt ? (
+                        <AppText style={[styles.note, quiet]}>{usageAsOfLabel(readAt)}</AppText>
+                    ) : null}
+                </View>
+            ) : null}
+        </View>
+    );
+}
+
+/** Each account's weekly limit; the desktop dialog shows the same card. */
+export function WeeklyLimitsCard(props: {
+    accounts: readonly UsageLimitAccount[];
+    /** On screen, so the pace moves. */
+    live: boolean;
+    /** A line above the rows, for a problem that isn't one account's. */
+    notice: string | null;
+    /** Shown instead of rows while there are none. */
+    placeholder: ReactNode;
+}): ReactElement {
+    const { accounts, notice } = props;
+    const theme = useTheme();
+    const now = useMinuteClock(props.live);
+    const errors = usageErrorLine(accounts);
+    return (
+        <View>
+            {[notice, errors].map((line, i) =>
+                line ? (
+                    <AppText
+                        key={i}
+                        accessibilityRole="alert"
+                        style={[styles.error, { color: theme.ansiRed }]}>
+                        {line}
+                    </AppText>
+                ) : null,
+            )}
+            <ListSection title="Weekly limits">
+                {accounts.length > 0
+                    ? accounts.map((account) => (
+                          <LimitRow key={account.id} account={account} now={now} />
+                      ))
+                    : props.placeholder}
+            </ListSection>
+        </View>
+    );
+}
+
+const styles = StyleSheet.create({
+    row: {
+        paddingHorizontal: SPACING.md,
+        paddingVertical: 14,
+        gap: 9,
+    },
+    titleRow: { flexDirection: "row", alignItems: "center", gap: 7 },
+    name: { fontSize: TYPE.second, lineHeight: 20, flexShrink: 1 },
+    plan: { fontSize: TYPE.caption, lineHeight: 18 },
+    percent: {
+        fontSize: TYPE.second,
+        lineHeight: 20,
+        marginLeft: "auto",
+        paddingLeft: SPACING.sm,
+        fontVariant: ["tabular-nums"],
+    },
+    track: {
+        height: BAR_HEIGHT,
+        borderRadius: BAR_HEIGHT / 2,
+        overflow: "hidden",
+    },
+    layer: {
+        position: "absolute",
+        top: 0,
+        bottom: 0,
+        left: 0,
+        borderRadius: BAR_HEIGHT / 2,
+    },
+    ghost: { opacity: 0.35 },
+    over: { borderTopLeftRadius: 0, borderBottomLeftRadius: 0 },
+    mark: {
+        position: "absolute",
+        top: 0,
+        bottom: 0,
+        width: MARK_WIDTH,
+        marginLeft: -MARK_WIDTH / 2,
+    },
+    noteRow: { flexDirection: "row", justifyContent: "space-between", gap: SPACING.sm },
+    note: { fontSize: TYPE.xs, lineHeight: 16, fontVariant: ["tabular-nums"] },
+    error: {
+        fontSize: TYPE.caption,
+        lineHeight: 18,
+        marginBottom: 12,
+        paddingHorizontal: SPACING.xs,
+    },
+});

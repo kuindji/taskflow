@@ -5,7 +5,7 @@ import { Pressable, RefreshControl, StyleSheet, View } from "react-native";
 
 import { UnreachableNotice } from "../connection/UnreachableNotice";
 import { useConnection } from "../connection/useConnection";
-import { useSocketStatus } from "../connection/useSocketStatus";
+import { useSocketUp } from "../connection/useSocketUp";
 import type { SavedMachine } from "../lib/machines";
 import type { PillModel, PillStatus, ProjectSection, WorkspaceModel } from "../lib/sidebar-model";
 import type { WorkspaceSelection } from "../lib/workspace-selection";
@@ -77,7 +77,7 @@ export function SidebarScreen(props: {
     const [refreshing, setRefreshing] = useState(false);
     const [headerHeight, setHeaderHeight] = useState(0);
     const tabBarClearance = useTabBarClearance();
-    const socketStatus = useSocketStatus();
+    const socketUp = useSocketUp();
     const listRef = useRef<LegendListRef | null>(null);
     const lastRevealSeqRef = useRef(0);
 
@@ -172,9 +172,7 @@ export function SidebarScreen(props: {
     }, [revealRequest, headerHeight, onRevealHandled, rows]);
 
     const isUnreachable = state.kind === "unreachable";
-    const isReconnecting =
-        state.kind === "connecting" ||
-        (state.kind === "connected" && socketStatus !== null && socketStatus !== "connected");
+    const isReconnecting = state.kind === "connecting" || (state.kind === "connected" && !socketUp);
     const online = state.kind === "connected" && !isReconnecting;
 
     const connectionLine = isUnreachable
@@ -376,7 +374,7 @@ export function SidebarScreen(props: {
                             />
                             <AppText
                                 numberOfLines={1}
-                                style={[styles.connLine, { color: theme.mutedForeground }]}>
+                                style={[TAB_HEADER.subtitle, { color: theme.mutedForeground }]}>
                                 {connectionLine}
                             </AppText>
                         </View>
@@ -401,7 +399,6 @@ const styles = StyleSheet.create({
         gap: 6,
     },
     lineRow: { flexDirection: "row", alignItems: "center", gap: 6, marginTop: 3 },
-    connLine: { fontSize: 12.5, lineHeight: 16, flexShrink: 1 },
     pressed: { opacity: 0.6 },
     loadErrorStrip: {
         marginHorizontal: SPACING.md,

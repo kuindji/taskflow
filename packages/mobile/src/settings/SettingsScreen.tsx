@@ -9,11 +9,9 @@ import { AmbientGlow, GradientEdgeHeader } from "../ui/Chrome";
 import { GlassPillButton } from "../ui/GlassSurface";
 import { ListSection } from "../ui/ListSection";
 import { PenIcon } from "../ui/PenIcon";
-import { SPACING, TAB_HEADER } from "../ui/tokens";
+import { SPACING, TAB_COLUMN, TAB_HEADER } from "../ui/tokens";
 import { TYPE } from "../ui/type";
 import { MachinesSection } from "./MachinesSection";
-
-const CONTENT_MAX_WIDTH = 600;
 
 /** The Settings tab: machines, then about. */
 export function SettingsScreen(props: {
@@ -36,7 +34,7 @@ export function SettingsScreen(props: {
                     { paddingTop: headerHeight + 8, paddingBottom: tabBarClearance },
                 ]}
                 scrollIndicatorInsets={{ top: headerHeight }}>
-                <View style={styles.column}>
+                <View style={TAB_COLUMN}>
                     <MachinesSection
                         editing={editing}
                         onPair={props.onPair}
@@ -84,11 +82,6 @@ const styles = StyleSheet.create({
     screen: { flex: 1 },
     content: { paddingHorizontal: SPACING.md },
     title: { flex: 1 },
-    column: {
-        width: "100%",
-        maxWidth: CONTENT_MAX_WIDTH,
-        alignSelf: "center",
-    },
     pressed: { opacity: 0.65 },
     aboutSection: { marginTop: SPACING.lg },
     linkRow: {
