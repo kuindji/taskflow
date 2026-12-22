@@ -38,6 +38,7 @@ function setup(
         timeoutMs?: number;
         settings?: AppSettings;
         getSettings?: () => Promise<AppSettings>;
+        realpath?: (path: string) => Promise<string>;
     } = {},
 ) {
     const reads: Read[] = [];
@@ -66,6 +67,7 @@ function setup(
         isInstalled: (agent) =>
             (options.installed ?? ["claude", "codex", "antigravity"]).includes(agent),
         now: () => state.time,
+        realpath: options.realpath,
         timeoutMs: options.timeoutMs ?? 5_000,
     });
     return { service, state, reads };
@@ -308,6 +310,20 @@ describe("stopping", () => {
         answer(ok(99));
         await Bun.sleep(5);
         expect((await service.get()).accounts).toEqual(accounts);
+    });
+
+    it("doesn't wait for a folder on a stalled drive", async () => {
+        const stalled = { id: "w1", name: "Work", homeDir: join(dir, "stalled") };
+        const { service } = setup({
+            settings: settingsWith({ claude: [stalled] }),
+            realpath: (path) =>
+                path === stalled.homeDir ? new Promise(() => {}) : Promise.resolve(path),
+        });
+        const startedAt = Date.now();
+        const { accounts } = await service.get();
+        expect(accounts).toHaveLength(4);
+        // Twice one second: before the reads and in the check after them.
+        expect(Date.now() - startedAt).toBeLessThan(3_000);
     });
 
     it("dispose aborts a running read, waits for its cleanup and allows no new one", async () => {

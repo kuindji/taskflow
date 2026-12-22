@@ -8,7 +8,7 @@ import type {
     UsageLimitsResponse,
     UsageLimitWeekly,
 } from "@taskflow/shared";
-import { realpath } from "fs/promises";
+import { realpath as fsRealpath } from "fs/promises";
 import { resolve } from "path";
 import { headlessAgentEnv, resolveAgentAccount } from "../agent-accounts";
 import { READ_FAILED } from "./result";
@@ -21,6 +21,8 @@ const CLAUDE_FAILURE_WAITS_MS = [10 * MINUTE_MS, 30 * MINUTE_MS, 60 * MINUTE_MS]
 /** Clients give up on a request after 30 seconds. */
 const READ_TIMEOUT_MS = 25_000;
 const DISPOSE_TIMEOUT_MS = 2_000;
+/** A folder on a stalled network drive must not hold up the other accounts. */
+const PATH_TIMEOUT_MS = 1_000;
 
 interface UsageLimitsService {
     get(): Promise<UsageLimitsResponse>;
@@ -33,6 +35,7 @@ interface UsageLimitsServiceDeps {
     readers: Record<UsageLimitAgentType, UsageReader>;
     isInstalled: (agent: UsageLimitAgentType) => boolean;
     now?: () => number;
+    realpath?: (path: string) => Promise<string>;
     timeoutMs?: number;
 }
 
@@ -55,17 +58,28 @@ interface AccountState {
     notApplicable: boolean;
 }
 
-async function canonicalPath(path: string): Promise<string> {
+/** The real path, or the plain one when the folder is missing or doesn't answer. */
+async function canonicalPath(
+    path: string,
+    realpath: (path: string) => Promise<string>,
+): Promise<string> {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const fallback = new Promise<string>((settle) => {
+        timer = setTimeout(() => settle(resolve(path)), PATH_TIMEOUT_MS);
+    });
     try {
-        return await realpath(path);
+        return await Promise.race([realpath(path), fallback]);
     } catch {
         return resolve(path);
+    } finally {
+        clearTimeout(timer);
     }
 }
 
 async function accountTargets(
     type: AccountAgentType,
     settings: AppSettings,
+    realpath: (path: string) => Promise<string>,
 ): Promise<AccountTarget[]> {
     const accounts = [
         // Named explicitly: without it the configured default account would be used.
@@ -77,7 +91,7 @@ async function accountTargets(
             const options = { type, account: id };
             const { effectiveHomeDir } = resolveAgentAccount(type, options, null, settings);
             return {
-                key: `${type}:${await canonicalPath(effectiveHomeDir)}`,
+                key: `${type}:${await canonicalPath(effectiveHomeDir, realpath)}`,
                 id: `${type}:${id}`,
                 agent: type,
                 label: name,
@@ -92,6 +106,7 @@ function createUsageLimitsService({
     readers,
     isInstalled,
     now = Date.now,
+    realpath = fsRealpath,
     timeoutMs = READ_TIMEOUT_MS,
 }: UsageLimitsServiceDeps): UsageLimitsService {
     const states = new Map<string, AccountState>();
@@ -100,8 +115,9 @@ function createUsageLimitsService({
     let disposed = false;
 
     async function listTargets(settings: AppSettings): Promise<AccountTarget[]> {
-        const claude = isInstalled("claude") ? await accountTargets("claude", settings) : [];
-        const codex = isInstalled("codex") ? await accountTargets("codex", settings) : [];
+        const targetsOf = (type: AccountAgentType) =>
+            isInstalled(type) ? accountTargets(type, settings, realpath) : [];
+        const [claude, codex] = await Promise.all([targetsOf("claude"), targetsOf("codex")]);
         const antigravity: AccountTarget[] = isInstalled("antigravity")
             ? [
                   {
