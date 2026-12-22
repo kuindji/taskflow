@@ -1,6 +1,9 @@
 # Chain protocol
 
-One section per fresh Taskflow session, all in this worktree and branch.
+One section per fresh Taskflow session, all in this worktree and branch (owner, 2026-12-22).
+
+- **Implementer:** Claude Opus. The session writes the code itself.
+- **Reviewer:** Sol (`gpt-6.2-sol`, Codex CLI), after every section.
 
 1. Read `handoff.md`, the plan index, then only your section and the spec parts it covers.
 2. Do only the section under **Next step**. Check `git status --short` first; stop if someone else's changes are in your files.
@@ -10,12 +13,12 @@ One section per fresh Taskflow session, all in this worktree and branch.
 6. Chain on, then close this session:
 
    ```bash
-   taskflow-cli agent run claude --label "Slash commands · S<N>" \
+   taskflow-cli agent run claude --model opus --label "Slash commands · S<N>" \
      --prompt "Continue TSK-34. Follow docs/superpowers/plans/2026-12-22-sdk-slash-commands/chain.md: read handoff.md and do only the section under Next step."
    taskflow-cli session close
    ```
 
-   Model, effort and permissions come from the owner's Settings. Check that a session came back before closing.
+   Effort and permissions come from the owner's Settings, so don't pass them. Check that a session came back before closing.
 
 ## Review
 
