@@ -417,6 +417,18 @@ interface CodexPendingPrompt {
     images: SdkPromptImage[];
 }
 
+/** A `/compact` or `/review`, from its dispatch until its turn completes. */
+interface CodexCommandTurn {
+    kind: "compact" | "review";
+    /** What the user typed, shown as the turn's user message. */
+    typedText: string;
+    /** Null until Codex shows the turn exists. */
+    turnId: string | null;
+    /** Resolves when `turnId` is set; rejects when the session ends first. */
+    started: ReturnType<typeof Promise.withResolvers<undefined>>;
+    contextSizeReported: boolean;
+}
+
 /** `turn/start` input: a skill entry if any, the text (omitted when empty), then one `localImage` per image. */
 function buildTurnInput(
     text: string,
@@ -1100,6 +1112,7 @@ export class CodexAppServerDriver implements SdkSessionDriver {
         const pendingByRequestId = new Map<string, PendingCodexRequest>();
         const pendingByRpcKey = new Map<string, PendingCodexRequest>();
         const pendingPrompts: CodexPendingPrompt[] = [];
+        let commandTurn: CodexCommandTurn | null = null;
         let dispatchingTurn = false;
         let drainingQueue = false;
         let setConfigQueue: Promise<void> = Promise.resolve();
@@ -1278,6 +1291,44 @@ export class CodexAppServerDriver implements SdkSessionDriver {
                 turnId,
                 startedAt: startedAt ?? new Date().toISOString(),
             });
+        };
+
+        const createCommandTurn = (
+            kind: CodexCommandTurn["kind"],
+            typedText: string,
+        ): CodexCommandTurn => {
+            const started = Promise.withResolvers<undefined>();
+            // Nobody may be waiting any more when the session ends.
+            started.promise.catch(() => undefined);
+            return { kind, typedText, turnId: null, started, contextSizeReported: false };
+        };
+
+        /** The first evidence of a command's turn: Codex echoes no user message, so show the typed text. */
+        const bindCommandTurn = (
+            command: CodexCommandTurn,
+            turnId: string,
+            startedAt?: string,
+        ): void => {
+            if (command.turnId !== null) return;
+            command.turnId = turnId;
+            ensureTurnStarted(turnId, startedAt);
+            emitEvent({
+                type: "item.upsert",
+                item: {
+                    id: `user-${turnId}`,
+                    turnId,
+                    createdAt: startedAt ?? new Date().toISOString(),
+                    kind: "user_message",
+                    text: command.typedText,
+                },
+            });
+            command.started.resolve(undefined);
+        };
+
+        const failCommandStart = (): void => {
+            commandTurn?.started.reject(
+                new Error(`Codex stopped before /${commandTurn.kind} started`),
+            );
         };
 
         const cancelAllPendingRequests = (emitResolution: boolean): void => {
@@ -2082,6 +2133,29 @@ export class CodexAppServerDriver implements SdkSessionDriver {
             return route;
         };
 
+        /**
+         * Codex answers `thread/compact/start` before the turn exists, and names the turn only in
+         * `turn/started`. Like `turn/start`, this has no deadline of its own.
+         */
+        const dispatchCompact = async (typedText: string): Promise<void> => {
+            const command = createCommandTurn("compact", typedText);
+            commandTurn = command;
+            try {
+                await Promise.race([
+                    command.started.promise,
+                    rpc
+                        .request("thread/compact/start", { threadId })
+                        .then(() => command.started.promise),
+                ]);
+            } catch (err) {
+                commandTurn = null;
+                if (err instanceof JsonRpcError) {
+                    throw new SdkDefinitivePreDeliveryError(err.message, { cause: err });
+                }
+                throw err;
+            }
+        };
+
         const dispatchTurn = async (prompt: CodexPendingPrompt): Promise<void> => {
             if (!threadId) {
                 throw new Error("Codex thread is not initialized");
@@ -2091,6 +2165,7 @@ export class CodexAppServerDriver implements SdkSessionDriver {
             const route =
                 known.kind === "skills-needed" ? await routeAfterLoadingSkills(prompt) : known;
             if (route.kind === "refused") throw new SdkDefinitivePreDeliveryError(route.message);
+            if (route.kind === "compact") return dispatchCompact(text);
             const skill = route.kind === "skill" ? route.skill : undefined;
             const wireText =
                 route.kind === "skill" ? `$${route.skill.name} ${route.args}`.trim() : text;
@@ -2269,12 +2344,15 @@ export class CodexAppServerDriver implements SdkSessionDriver {
                     const turnId = asString(params.turn.id);
                     if (!turnId) return;
                     const startedAtSec = asNumber(params.turn.startedAt);
-                    ensureTurnStarted(
-                        turnId,
+                    const startedAt =
                         startedAtSec !== undefined
                             ? new Date(startedAtSec * 1000).toISOString()
-                            : undefined,
-                    );
+                            : undefined;
+                    if (commandTurn?.kind === "compact" && !startedTurnIds.has(turnId)) {
+                        bindCommandTurn(commandTurn, turnId, startedAt);
+                        return;
+                    }
+                    ensureTurnStarted(turnId, startedAt);
                     return;
                 }
                 case "turn/completed": {
@@ -2285,6 +2363,8 @@ export class CodexAppServerDriver implements SdkSessionDriver {
                     if (activeTurnId === turnId) {
                         activeTurnId = null;
                     }
+                    const command = commandTurn?.turnId === turnId ? commandTurn : null;
+                    if (command) commandTurn = null;
                     for (const id of [...runningToolItemIds]) {
                         const existing = activeItemsById.get(id);
                         if (!existing || existing.turnId === turnId) {
@@ -2314,6 +2394,24 @@ export class CodexAppServerDriver implements SdkSessionDriver {
                     settleUnfinishedItems(turnId, status, false);
                     evictTurnCache(turnId);
                     settleGeneratedImages(turnId, emitEvent);
+                    const compacted = command?.kind === "compact" && status === "completed";
+                    if (compacted) {
+                        emitEvent({
+                            type: "item.upsert",
+                            item: {
+                                id: `${turnId}:compacted`,
+                                turnId,
+                                createdAt: finishedAt,
+                                kind: "assistant_message",
+                                text: "Conversation compacted",
+                                streaming: false,
+                            },
+                        });
+                        // The old size is wrong now, and the new one unknown until the next turn.
+                        if (!command.contextSizeReported) {
+                            latestContextUsage = { ...latestContextUsage, contextTokens: 0 };
+                        }
+                    }
                     emitEvent({
                         type: "turn.completed",
                         turnId,
@@ -2322,7 +2420,7 @@ export class CodexAppServerDriver implements SdkSessionDriver {
                         ...(turnUsage ? { usage: turnUsage } : {}),
                         ...(errInfo ? { error: errInfo.message } : {}),
                     });
-                    if (latestTotalUsage) {
+                    if (latestTotalUsage || compacted) {
                         // Re-emit cumulative thread totals after turn.completed so
                         // SdkSessionManager preserves session totals separately from per-turn usage.
                         emitEvent({
@@ -2587,10 +2685,12 @@ export class CodexAppServerDriver implements SdkSessionDriver {
                     } else if (turnId && lastUsage) {
                         turnUsageByTurnId.set(turnId, lastUsage);
                     }
-                    latestContextUsage = {
-                        ...latestContextUsage,
-                        ...mapContextUsage(params.tokenUsage),
-                    };
+                    const contextUsage = mapContextUsage(params.tokenUsage);
+                    latestContextUsage = { ...latestContextUsage, ...contextUsage };
+                    if (commandTurn && commandTurn.turnId === turnId) {
+                        commandTurn.contextSizeReported ||=
+                            contextUsage.contextTokens !== undefined;
+                    }
                     if (totalUsage) {
                         latestTotalUsage = totalUsage;
                         emitEvent({
@@ -2956,6 +3056,7 @@ export class CodexAppServerDriver implements SdkSessionDriver {
                 clearCommandCaptureTimers();
                 this.activeClients.delete(rpc);
                 resolveTurnStartWaiters(null);
+                failCommandStart();
                 if (closing || !started || exitNotified) return;
                 closed = true;
                 pendingPrompts.length = 0;
@@ -3305,6 +3406,7 @@ export class CodexAppServerDriver implements SdkSessionDriver {
                     }
                     closed = true;
                     forceStopping = false;
+                    failCommandStart();
                     notifyProcessExit();
                     cancelAllPendingRequests(true);
                     settleUnfinishedItemsAndTurn("interrupted");
@@ -3652,6 +3754,7 @@ export class CodexAppServerDriver implements SdkSessionDriver {
                     closed = true;
                     pendingPrompts.length = 0;
                     resolveTurnStartWaiters(null);
+                    failCommandStart();
                     cancelAllPendingRequests(true);
                     try {
                         await rpc.close();

@@ -5036,4 +5036,235 @@ describe("CodexAppServerDriver commands", () => {
             expect(rpcMethods(h)).not.toContain("turn/start");
         });
     });
+
+    function notify(h: FakeRpcHarness, method: string, params: Record<string, unknown>) {
+        h.emitNotification(method, { threadId: THREAD, ...params });
+    }
+
+    function turnStarted(h: FakeRpcHarness, id: string, rootTurnId: string | null = id) {
+        notify(h, "turn/started", { turn: { id, rootTurnId, status: "inProgress", items: [] } });
+    }
+
+    function turnCompleted(h: FakeRpcHarness, id: string, status = "completed") {
+        notify(h, "turn/completed", { turn: { id, status, items: [] } });
+    }
+
+    function itemEvent(
+        h: FakeRpcHarness,
+        phase: "started" | "completed",
+        turnId: string,
+        item: Record<string, unknown>,
+    ) {
+        notify(h, `item/${phase}`, { turnId, item });
+    }
+
+    function tokenUsage(h: FakeRpcHarness, turnId: string, total: number, last: number) {
+        const count = (inputTokens: number) => ({
+            inputTokens,
+            cachedInputTokens: 0,
+            outputTokens: 0,
+            reasoningOutputTokens: 0,
+            totalTokens: inputTokens,
+        });
+        notify(h, "thread/tokenUsage/updated", {
+            turnId,
+            tokenUsage: { total: count(total), last: count(last), modelContextWindow: 200_000 },
+        });
+    }
+
+    function assistantTexts(events: SdkStreamEvent[]): string[] {
+        return events.flatMap((e) =>
+            e.type === "item.upsert" && e.item.kind === "assistant_message" ? [e.item.text] : [],
+        );
+    }
+
+    function ofType<T extends SdkStreamEvent["type"]>(events: SdkStreamEvent[], type: T) {
+        return events.filter((e): e is Extract<SdkStreamEvent, { type: T }> => e.type === type);
+    }
+
+    /** Whether `promise` has settled by now, one macrotask later. */
+    async function isSettled(promise: Promise<unknown>): Promise<boolean> {
+        let settled = false;
+        const mark = () => {
+            settled = true;
+        };
+        promise.then(mark, mark);
+        await Bun.sleep(1);
+        return settled;
+    }
+
+    describe("compact", () => {
+        const COMPACTION = { type: "contextCompaction", id: "item-compact" };
+
+        /** The recorded order of a compact, from `turn/started` on. */
+        function playCompact(
+            h: FakeRpcHarness,
+            opts: { status?: string; tokens?: boolean; turnId?: string } = {},
+        ) {
+            const turnId = opts.turnId ?? "T";
+            turnStarted(h, turnId);
+            itemEvent(h, "started", turnId, COMPACTION);
+            if (opts.tokens !== false) tokenUsage(h, turnId, 5_000, 1_200);
+            itemEvent(h, "completed", turnId, COMPACTION);
+            turnCompleted(h, turnId, opts.status);
+        }
+
+        test("resolves once the turn has started, and shows the typed text and the outcome", async () => {
+            const { cb, handle, h } = await startSession();
+            const sent = handle.sendPrompt("/compact");
+            expect(await isSettled(sent)).toBe(false);
+            const params = requestParams(h, "thread/compact/start");
+            expect(params).toEqual({ threadId: THREAD });
+            assertValidSchema(
+                params,
+                codexSchemasFixture.schemas["thread/compact/start"],
+                "thread/compact/start",
+            );
+
+            turnStarted(h, "T");
+            await sent;
+            expect(ofType(cb.events, "turn.started").map((e) => e.turnId)).toEqual(["T"]);
+            expect(userItems(cb.events)).toMatchObject([{ turnId: "T", text: "/compact" }]);
+            expect(assistantTexts(cb.events)).toEqual([]);
+
+            itemEvent(h, "started", "T", COMPACTION);
+            itemEvent(h, "completed", "T", COMPACTION);
+            expect(assistantTexts(cb.events)).toEqual([]);
+            turnCompleted(h, "T");
+            expect(assistantTexts(cb.events)).toEqual(["Conversation compacted"]);
+            const types = cb.events.map((e) => e.type);
+            expect(types.lastIndexOf("item.upsert")).toBeLessThan(types.indexOf("turn.completed"));
+            expect(ofType(cb.events, "turn.completed")).toMatchObject([
+                { turnId: "T", status: "completed" },
+            ]);
+
+            await handle.sendPrompt("next");
+            expect(rpcMethods(h).at(-1)).toBe("turn/start");
+            await handle.close();
+        });
+
+        test("the reply and the whole turn may arrive in one read", async () => {
+            const reply = Promise.withResolvers<unknown>();
+            const { cb, handle, h } = await startSession({
+                onRequest: (method) =>
+                    method === "thread/compact/start" ? reply.promise : undefined,
+            });
+            const sent = handle.sendPrompt("/compact");
+            reply.resolve({});
+            playCompact(h);
+            await sent;
+            expect(userItems(cb.events).length).toBe(1);
+            expect(assistantTexts(cb.events)).toEqual(["Conversation compacted"]);
+            expect(ofType(cb.events, "turn.completed").length).toBe(1);
+            await handle.sendPrompt("next");
+            expect(rpcMethods(h).at(-1)).toBe("turn/start");
+            await handle.close();
+        });
+
+        test("nothing claims success after a failed or interrupted compact", async () => {
+            for (const status of ["failed", "interrupted"]) {
+                const { cb, handle, h } = await startSession();
+                const sent = handle.sendPrompt("/compact");
+                playCompact(h, { status, tokens: false });
+                await sent;
+                expect(assistantTexts(cb.events)).toEqual([]);
+                expect(ofType(cb.events, "turn.completed")).toMatchObject([{ status }]);
+                expect(ofType(cb.events, "session.usage")).toEqual([]);
+                await handle.close();
+            }
+        });
+
+        test("Codex compacting on its own during a turn stays invisible", async () => {
+            const { cb, handle, h } = await startSession();
+            await handle.sendPrompt("long work");
+            itemEvent(h, "started", "turn-1", COMPACTION);
+            itemEvent(h, "completed", "turn-1", COMPACTION);
+            turnCompleted(h, "turn-1");
+            expect(assistantTexts(cb.events)).toEqual([]);
+            await handle.close();
+        });
+
+        test("the context size after a compact is published, or 0 when Codex reports none", async () => {
+            const { cb, handle, h } = await startSession();
+            await handle.sendPrompt("work");
+            tokenUsage(h, "turn-1", 4_000, 4_000);
+            turnCompleted(h, "turn-1");
+
+            const first = handle.sendPrompt("/compact");
+            playCompact(h);
+            await first;
+            expect(ofType(cb.events, "session.usage").at(-1)?.usage).toMatchObject({
+                inputTokens: 5_000,
+                contextTokens: 1_200,
+                contextWindowTokens: 200_000,
+            });
+
+            const second = handle.sendPrompt("/compact");
+            playCompact(h, { turnId: "T2", tokens: false });
+            await second;
+            expect(ofType(cb.events, "session.usage").at(-1)?.usage).toMatchObject({
+                inputTokens: 5_000,
+                contextTokens: 0,
+                contextWindowTokens: 200_000,
+            });
+            await handle.close();
+        });
+
+        test("a refusal is definitive, a transport failure is not", async () => {
+            for (const [failure, definitive] of [
+                [new JsonRpcError(-32600, "nothing to compact"), true],
+                [new Error("broken pipe"), false],
+            ] as const) {
+                const { cb, handle, h } = await startSession({
+                    onRequest: (method) => {
+                        if (method === "thread/compact/start") throw failure;
+                        return undefined;
+                    },
+                });
+                const err = await caught(handle.sendPrompt("/compact"));
+                expect(err instanceof SdkDefinitivePreDeliveryError).toBe(definitive);
+                expect((err as Error).message).toBe(failure.message);
+                expect(cb.events.some((e) => e.type === "turn.started")).toBe(false);
+                await handle.sendPrompt("next");
+                expect(rpcMethods(h).at(-1)).toBe("turn/start");
+                await handle.close();
+            }
+        });
+
+        test("Stop during a slow start interrupts once the turn has an id, or times out", async () => {
+            const { handle, h } = await startSession({ interruptTimeoutMs: 40 });
+            const sent = handle.sendPrompt("/compact");
+            await expectRejects(
+                handle.interrupt(),
+                "Codex interrupt timed out after 40ms while turn was starting",
+            );
+            const stopped = handle.interrupt();
+            turnStarted(h, "T");
+            await Promise.all([sent, stopped]);
+            expect(requestParams(h, "turn/interrupt")).toEqual({ threadId: THREAD, turnId: "T" });
+            await handle.close();
+        });
+
+        test("exit, close and force stop settle a compact that never started", async () => {
+            const endings: Array<
+                (s: Awaited<ReturnType<typeof startSession>>) => Promise<void> | undefined
+            > = [
+                ({ h }) => {
+                    h.triggerExit({ exitCode: 1, stderrTail: "", error: "crashed" });
+                    return undefined;
+                },
+                ({ handle }) => handle.close(),
+                ({ handle }) => handle.interrupt({ force: true }),
+            ];
+            for (const end of endings) {
+                const session = await startSession();
+                const sent = caught(session.handle.sendPrompt("/compact"));
+                expect(await isSettled(sent)).toBe(false);
+                await end(session);
+                const err = await sent;
+                expect(err).toBeInstanceOf(Error);
+                expect(err).not.toBeInstanceOf(SdkDefinitivePreDeliveryError);
+            }
+        });
+    });
 });
