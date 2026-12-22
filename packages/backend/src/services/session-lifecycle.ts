@@ -1,3 +1,4 @@
+import { ForbiddenError } from "./errors";
 import type { HtmlRenderService } from "./html-render/html-render-service";
 import {
     MSG,
@@ -67,6 +68,7 @@ import { buildShellPath } from "./shell-path";
 import type { ClientContext } from "../ws/router";
 import type { MediaAudience } from "./media/media-access";
 import { SdkSessionLiveError, type SdkSessionManager } from "./sdk/sdk-session-manager";
+import { limitToStartingSession } from "./sdk/session-access";
 import type {
     SdkDriverHandle,
     SdkMediaSink,
@@ -136,6 +138,8 @@ interface CreateSessionOpts {
     resumeSession?: SessionRef;
     /** WebSocket caller context (used for mobile pairing & ownership enforcement). */
     callerCtx?: ClientContext;
+    /** The SDK session that asked for this one; the new session inherits its phones. */
+    startedBySessionId?: string;
     /** Internal pre-registered launch handle from Phase 1 of `resumeSession`. */
     _preRegisteredLaunch?: InFlightLaunch;
 }
@@ -1149,6 +1153,16 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
             callerCtx,
         } = opts;
         const { taskId, projectId, master } = owner;
+        // Read before the first await: the starting session may close meanwhile, and its
+        // phones go with it.
+        const startingSession = opts.startedBySessionId
+            ? sdkSessionManager?.getStartingSession(opts.startedBySessionId)
+            : undefined;
+        const mobileSessionIds =
+            callerCtx?.principal === "mobile" && callerCtx.mobileSessionId
+                ? [callerCtx.mobileSessionId]
+                : (startingSession?.mobileSessionIds ?? []);
+        const arePhonesPaired = () => mobileSessionIds.every((id) => isMobilePairingActive(id));
 
         if (!acceptingLaunches) {
             throw new Error("Taskflow is shutting down");
@@ -1252,8 +1266,8 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
                 }
             }
 
-            if (callerCtx?.principal === "mobile") {
-                if (!isMobilePairingActive(callerCtx.mobileSessionId)) {
+            if (callerCtx?.principal === "mobile" || mobileSessionIds.length > 0) {
+                if (mobileSessionIds.length === 0 || !arePhonesPaired()) {
                     throw new Error("Mobile session has been revoked");
                 }
                 if (!(await isOwnerActiveForMobile(spawnOwner))) {
@@ -1331,6 +1345,13 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
                             defaultAgentOptions,
                             explicitAgentOptions,
                         );
+                        if (startingSession) {
+                            resolvedAgentOptions = limitToStartingSession(
+                                resolvedAgentOptions,
+                                explicitAgentOptions,
+                                startingSession.access,
+                            );
+                        }
                     }
                     if (resolvedAgentOptions?.type === "pi") {
                         resolvedAgentOptions = await normalizePiLaunchOptions(
@@ -1471,8 +1492,8 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
                 const ownerNow = (): SessionOwner => owners.get(sessionId) ?? spawnOwner;
 
                 manager.beginSessionLaunch(sessionId, {
-                    mobileSessionId:
-                        callerCtx?.principal === "mobile" ? callerCtx.mobileSessionId : undefined,
+                    mobileSessionIds,
+                    startedBySessionId: opts.startedBySessionId,
                 });
                 sdkLaunchRegistered = true;
 
@@ -1872,8 +1893,8 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
                     if (opts.resumeSession && !resumingSessionIds.has(sessionId)) {
                         return "Session resume reservation was invalidated";
                     }
-                    if (callerCtx?.principal === "mobile") {
-                        if (!isMobilePairingActive(callerCtx.mobileSessionId)) {
+                    if (mobileSessionIds.length > 0) {
+                        if (!arePhonesPaired()) {
                             return "Mobile session was revoked during launch";
                         }
                         if (!(await isOwnerActiveForMobile(spawnOwner))) {
@@ -1893,10 +1914,7 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
                     if (isAnyTargetRemoving()) {
                         return "Owner is being removed";
                     }
-                    if (
-                        callerCtx?.principal === "mobile" &&
-                        !isMobilePairingActive(callerCtx.mobileSessionId)
-                    ) {
+                    if (!arePhonesPaired()) {
                         return "Mobile session was revoked during launch";
                     }
                     return null;
@@ -2082,7 +2100,12 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
                     }
                 }
 
-                if (prompt && !opts.resumeSession) {
+                if (prompt && !opts.resumeSession && !arePhonesPaired()) {
+                    manager.reportSessionError(
+                        sessionId,
+                        "Mobile session was revoked before the first prompt was sent",
+                    );
+                } else if (prompt && !opts.resumeSession) {
                     void manager
                         .sendPrompt(sessionId, prompt, callerCtx, {
                             skipAsyncEligibilityCheck: true,
@@ -2805,8 +2828,10 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
             startingOwners.set(sessionId, owner);
             if (session.mode === "sdk") {
                 sdkSessionManager?.beginSessionLaunch(sessionId, {
-                    mobileSessionId:
-                        callerCtx?.principal === "mobile" ? callerCtx.mobileSessionId : undefined,
+                    mobileSessionIds:
+                        callerCtx?.principal === "mobile" && callerCtx.mobileSessionId
+                            ? [callerCtx.mobileSessionId]
+                            : [],
                 });
                 priorInterruptedRefs.set(sessionId, {
                     ref: { ...session },
@@ -3173,13 +3198,18 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
     }
 
     /**
-     * Non-reentrant three-phase `closeClientSession(sessionId, callerCtx?)`:
+     * Non-reentrant three-phase `closeClientSession(sessionId, callerCtx?, controllingSessionId?)`,
+     * where `controllingSessionId` is the SDK session asking for the close.
      * For SDK sessions:
-     * 1. Inside `sessionQueue`: check mobile eligibility, mark closing, revoke token, cancel pending requests, exit queue.
+     * 1. Inside `sessionQueue`: check mobile eligibility and the asking session's control, mark closing, revoke token, cancel pending requests, exit queue.
      * 2. Outside `sessionQueue`: await `stopSession` (`handle.close()` + drain `.sdk.jsonl`).
      * 3. Inside `sessionQueue`: remove ref, delete `.sdk.jsonl`, clear closing, broadcast owner update.
      */
-    async function closeClientSession(sessionId: string, callerCtx?: ClientContext): Promise<void> {
+    async function closeClientSession(
+        sessionId: string,
+        callerCtx?: ClientContext,
+        controllingSessionId?: string,
+    ): Promise<void> {
         const phase1 = await sessionQueue.run(sessionId, async () => {
             const liveOwner = currentOwnerOf(sessionId);
             const isLiveSdk = Boolean(sdkSessionManager?.has(sessionId));
@@ -3201,6 +3231,12 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
                 if (!ownerToCheck || !(await isOwnerActiveForMobile(ownerToCheck))) {
                     throw new Error("Session is not accessible from mobile");
                 }
+            }
+            if (
+                controllingSessionId &&
+                !sdkSessionManager?.canSessionControl(controllingSessionId, sessionId)
+            ) {
+                throw new ForbiddenError("This session may no longer close that one");
             }
 
             if (isSdk) {

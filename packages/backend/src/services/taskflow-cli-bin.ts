@@ -1409,6 +1409,7 @@ async function handleAgent(args: string[]): Promise<void> {
                 label: "string",
                 model: "string",
                 account: "string",
+                "session-mode": "string",
                 // Claude
                 "dangerously-skip-permissions": "boolean",
                 "permission-mode": "string",
@@ -1426,6 +1427,12 @@ async function handleAgent(args: string[]): Promise<void> {
                 mode: "string",
                 "remote-control": "boolean",
             });
+
+            const sessionMode = flags["session-mode"];
+            if (sessionMode !== undefined && sessionMode !== "cli" && sessionMode !== "sdk") {
+                process.stderr.write('Error: --session-mode must be "cli" or "sdk"\n');
+                process.exit(1);
+            }
 
             // An explicit --task carries its own project (the backend resolves
             // it), and an explicit --project starts a project-level session.
@@ -1445,6 +1452,7 @@ async function handleAgent(args: string[]): Promise<void> {
             if (agentType) body.type = agentType;
             if (flags.prompt) body.prompt = flags.prompt;
             if (flags.label) body.label = flags.label;
+            if (sessionMode) body.mode = sessionMode;
 
             // Build agentOptions
             const agentOptions: Record<string, unknown> = {};

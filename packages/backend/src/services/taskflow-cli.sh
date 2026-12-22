@@ -97,7 +97,7 @@ set_flow_owner() {
   fi
 }
 
-# Unlike `curl -sf` used elsewhere in this script, this prints the API's
+# Unlike `curl -sSf` used elsewhere in this script, this prints the API's
 # error body. Some writes fail for actionable reasons (duplicate attribute
 # name, an unmovable session, an invalid dev server) and an agent needs to
 # read them. It also sends the caller's context headers, which routes that
@@ -170,7 +170,7 @@ done
 for arg in "$@"; do
   case "$arg" in
     --help|-h)
-      tf_curl -sf "$TASKFLOW_API_URL/api/cli-help"
+      tf_curl -sSf "$TASKFLOW_API_URL/api/cli-help"
       exit 0
       ;;
   esac
@@ -208,7 +208,7 @@ case "$cmd" in
         esac
       done
       if [ "$disable" = true ]; then
-        tf_curl -sf -X PATCH "$TASKFLOW_API_URL/api/tasks/$TASKFLOW_TASK_ID/worktree" \
+        tf_curl -sSf -X PATCH "$TASKFLOW_API_URL/api/tasks/$TASKFLOW_TASK_ID/worktree" \
           -H "Content-Type: application/json" \
           -d "{\"enabled\":false}"
       else
@@ -220,9 +220,9 @@ case "$cmd" in
         echo "Error: TASKFLOW_PROJECT_ID is not set" >&2
         exit 1
       fi
-      tf_curl -sf "$TASKFLOW_API_URL/api/projects/$TASKFLOW_PROJECT_ID/tasks"
+      tf_curl -sSf "$TASKFLOW_API_URL/api/projects/$TASKFLOW_PROJECT_ID/tasks"
     elif [ "$subcmd" = "list-archived" ]; then
-      tf_curl -sf "$TASKFLOW_API_URL/api/tasks/archived"
+      tf_curl -sSf "$TASKFLOW_API_URL/api/tasks/archived"
     elif [ "$subcmd" = "create" ]; then
       shift
       description="${1:-}"
@@ -323,7 +323,7 @@ case "$cmd" in
       fi
       # Remove trailing comma
       payload=$(printf '%s' "$payload" | sed 's/,$//')
-      tf_curl -sf -X PATCH "$TASKFLOW_API_URL/api/tasks/$TASKFLOW_TASK_ID" \
+      tf_curl -sSf -X PATCH "$TASKFLOW_API_URL/api/tasks/$TASKFLOW_TASK_ID" \
         -H "Content-Type: application/json" \
         -d "{$payload}"
     elif [ "$subcmd" = "archive" ]; then
@@ -331,13 +331,13 @@ case "$cmd" in
         echo "Error: TASKFLOW_TASK_ID is not set" >&2
         exit 1
       fi
-      tf_curl -sf -X POST "$TASKFLOW_API_URL/api/tasks/$TASKFLOW_TASK_ID/archive"
+      tf_curl -sSf -X POST "$TASKFLOW_API_URL/api/tasks/$TASKFLOW_TASK_ID/archive"
     elif [ "$subcmd" = "unarchive" ]; then
       if [ -z "$TASKFLOW_TASK_ID" ]; then
         echo "Error: TASKFLOW_TASK_ID is not set" >&2
         exit 1
       fi
-      tf_curl -sf -X POST "$TASKFLOW_API_URL/api/tasks/$TASKFLOW_TASK_ID/unarchive"
+      tf_curl -sSf -X POST "$TASKFLOW_API_URL/api/tasks/$TASKFLOW_TASK_ID/unarchive"
     elif [ "$subcmd" = "delete" ]; then
       if [ -z "$TASKFLOW_TASK_ID" ]; then
         echo "Error: TASKFLOW_TASK_ID is not set" >&2
@@ -352,18 +352,18 @@ case "$cmd" in
         esac
       done
       if [ "$delete_worktree" = true ]; then
-        tf_curl -sf -X DELETE "$TASKFLOW_API_URL/api/tasks/$TASKFLOW_TASK_ID" \
+        tf_curl -sSf -X DELETE "$TASKFLOW_API_URL/api/tasks/$TASKFLOW_TASK_ID" \
           -H "Content-Type: application/json" \
           -d '{"deleteWorktree":true}'
       else
-        tf_curl -sf -X DELETE "$TASKFLOW_API_URL/api/tasks/$TASKFLOW_TASK_ID"
+        tf_curl -sSf -X DELETE "$TASKFLOW_API_URL/api/tasks/$TASKFLOW_TASK_ID"
       fi
     else
       if [ -z "$TASKFLOW_TASK_ID" ]; then
         echo "Error: TASKFLOW_TASK_ID is not set" >&2
         exit 1
       fi
-      tf_curl -sf "$TASKFLOW_API_URL/api/tasks/$TASKFLOW_TASK_ID"
+      tf_curl -sSf "$TASKFLOW_API_URL/api/tasks/$TASKFLOW_TASK_ID"
     fi
     ;;
 
@@ -394,7 +394,7 @@ case "$cmd" in
         "$(json_string "$log_message")" \
         "$(json_string "$TASKFLOW_SESSION_ID")" \
         "$(json_string "$hash")")
-      tf_curl -sf -X POST "$TASKFLOW_API_URL/api/tasks/$TASKFLOW_TASK_ID/log" \
+      tf_curl -sSf -X POST "$TASKFLOW_API_URL/api/tasks/$TASKFLOW_TASK_ID/log" \
         -H "Content-Type: application/json" \
         -d "$payload"
     else
@@ -402,7 +402,7 @@ case "$cmd" in
         "$(json_string "$log_type")" \
         "$(json_string "$log_message")" \
         "$(json_string "$TASKFLOW_SESSION_ID")")
-      tf_curl -sf -X POST "$TASKFLOW_API_URL/api/tasks/$TASKFLOW_TASK_ID/log" \
+      tf_curl -sSf -X POST "$TASKFLOW_API_URL/api/tasks/$TASKFLOW_TASK_ID/log" \
         -H "Content-Type: application/json" \
         -d "$payload"
     fi
@@ -562,12 +562,12 @@ case "$cmd" in
           "$owner_field" \
           "$(json_string "$TASKFLOW_FLOW_ID")" \
           "$(json_string "$TASKFLOW_SESSION_ID")")
-        tf_curl -sf -X POST "$TASKFLOW_API_URL/api/flow/action-complete" \
+        tf_curl -sSf -X POST "$TASKFLOW_API_URL/api/flow/action-complete" \
           -H "Content-Type: application/json" \
           -d "$payload"
         ;;
       list)
-        tf_curl -sf "$TASKFLOW_API_URL/api/flow-actions"
+        tf_curl -sSf "$TASKFLOW_API_URL/api/flow-actions"
         ;;
       get)
         action_id="${1:-}"
@@ -608,7 +608,7 @@ case "$cmd" in
         if [ -n "$TASKFLOW_PROJECT_ID" ]; then
           payload=$(printf '%s' "$payload" | sed "s/}$/,\"projectId\":$(json_string "$TASKFLOW_PROJECT_ID")}/")
         fi
-        tf_curl -sf -X POST "$TASKFLOW_API_URL/api/flow-actions" \
+        tf_curl -sSf -X POST "$TASKFLOW_API_URL/api/flow-actions" \
           -H "Content-Type: application/json" \
           -d "$payload"
         ;;
@@ -646,7 +646,7 @@ case "$cmd" in
           echo "Usage: taskflow-cli action delete <id>" >&2
           exit 1
         fi
-        tf_curl -sf -X DELETE "$TASKFLOW_API_URL/api/flow-actions/$action_id"
+        tf_curl -sSf -X DELETE "$TASKFLOW_API_URL/api/flow-actions/$action_id"
         ;;
       run)
         action_id="${1:-}"
@@ -679,7 +679,7 @@ case "$cmd" in
         if [ -n "$run_label" ]; then
           payload=$(printf '%s,"label":%s' "$payload" "$(json_string "$run_label")")
         fi
-        tf_curl -sf -X POST "$TASKFLOW_API_URL/api/flow-actions/$action_id/run" \
+        tf_curl -sSf -X POST "$TASKFLOW_API_URL/api/flow-actions/$action_id/run" \
           -H "Content-Type: application/json" \
           -d "{$payload}"
         ;;
@@ -732,7 +732,7 @@ case "$cmd" in
             "$(json_string "$TASKFLOW_SESSION_ID")" \
             "$(json_string "$artifact_type")" \
             "$(json_string "$artifact_path")")
-          tf_curl -sf -X POST "$TASKFLOW_API_URL/api/flow/artifact" \
+          tf_curl -sSf -X POST "$TASKFLOW_API_URL/api/flow/artifact" \
             -H "Content-Type: application/json" \
             -d "$payload"
         else
@@ -743,13 +743,13 @@ case "$cmd" in
             "$(json_string "$TASKFLOW_SESSION_ID")" \
             "$(json_string "$artifact_type")" \
             "$(json_string "$artifact_text")")
-          tf_curl -sf -X POST "$TASKFLOW_API_URL/api/flow/artifact" \
+          tf_curl -sSf -X POST "$TASKFLOW_API_URL/api/flow/artifact" \
             -H "Content-Type: application/json" \
             -d "$payload"
         fi
         ;;
       list)
-        tf_curl -sf "$TASKFLOW_API_URL/api/flow/artifact/$flow_owner_id/$TASKFLOW_FLOW_ID"
+        tf_curl -sSf "$TASKFLOW_API_URL/api/flow/artifact/$flow_owner_id/$TASKFLOW_FLOW_ID"
         ;;
       get)
         artifact_type="${1:-}"
@@ -757,7 +757,7 @@ case "$cmd" in
           echo "Usage: taskflow-cli artifact get <type>" >&2
           exit 1
         fi
-        tf_curl -sf "$TASKFLOW_API_URL/api/flow/artifact/$flow_owner_id/$TASKFLOW_FLOW_ID/$(url_encode "$artifact_type")"
+        tf_curl -sSf "$TASKFLOW_API_URL/api/flow/artifact/$flow_owner_id/$TASKFLOW_FLOW_ID/$(url_encode "$artifact_type")"
         ;;
       *)
         echo "Usage: taskflow-cli artifact <save|list|get>" >&2
@@ -787,7 +787,7 @@ case "$cmd" in
           "$owner_field" \
           "$(json_string "$TASKFLOW_FLOW_ID")" \
           "$(json_string "$TASKFLOW_SESSION_ID")")
-        tf_curl -sf -X POST "$TASKFLOW_API_URL/api/flow/complete" \
+        tf_curl -sSf -X POST "$TASKFLOW_API_URL/api/flow/complete" \
           -H "Content-Type: application/json" \
           -d "$payload"
         ;;
@@ -799,16 +799,16 @@ case "$cmd" in
         set_flow_owner
         input_id="${1:-}"
         if [ -z "$input_id" ]; then
-          tf_curl -sf "$TASKFLOW_API_URL/api/flow/input/$flow_owner_id/$TASKFLOW_FLOW_ID"
+          tf_curl -sSf "$TASKFLOW_API_URL/api/flow/input/$flow_owner_id/$TASKFLOW_FLOW_ID"
         else
-          tf_curl -sf "$TASKFLOW_API_URL/api/flow/input/$flow_owner_id/$TASKFLOW_FLOW_ID/$input_id"
+          tf_curl -sSf "$TASKFLOW_API_URL/api/flow/input/$flow_owner_id/$TASKFLOW_FLOW_ID/$input_id"
         fi
         ;;
       list)
-        tf_curl -sf "$TASKFLOW_API_URL/api/flows"
+        tf_curl -sSf "$TASKFLOW_API_URL/api/flows"
         ;;
       actions)
-        tf_curl -sf "$TASKFLOW_API_URL/api/flow-actions"
+        tf_curl -sSf "$TASKFLOW_API_URL/api/flow-actions"
         ;;
       start)
         flow_id="${1:-}"
@@ -852,7 +852,7 @@ case "$cmd" in
           payload=$(printf '%s,"inputValues":{%s}' "$payload" "$input_fields")
         fi
 
-        tf_curl -sf -X POST "$TASKFLOW_API_URL/api/flows/start" \
+        tf_curl -sSf -X POST "$TASKFLOW_API_URL/api/flows/start" \
           -H "Content-Type: application/json" \
           -d "{$payload}"
         ;;
@@ -863,7 +863,7 @@ case "$cmd" in
           echo "Usage: taskflow-cli flow stop <flowId>" >&2
           exit 1
         fi
-        tf_curl -sf -X POST "$TASKFLOW_API_URL/api/flows/$flow_owner_id/$flow_id/stop"
+        tf_curl -sSf -X POST "$TASKFLOW_API_URL/api/flows/$flow_owner_id/$flow_id/stop"
         ;;
       pause)
         set_flow_owner
@@ -872,7 +872,7 @@ case "$cmd" in
           echo "Usage: taskflow-cli flow pause <flowId>" >&2
           exit 1
         fi
-        tf_curl -sf -X POST "$TASKFLOW_API_URL/api/flows/$flow_owner_id/$flow_id/pause"
+        tf_curl -sSf -X POST "$TASKFLOW_API_URL/api/flows/$flow_owner_id/$flow_id/pause"
         ;;
       resume)
         set_flow_owner
@@ -881,7 +881,7 @@ case "$cmd" in
           echo "Usage: taskflow-cli flow resume <flowId>" >&2
           exit 1
         fi
-        tf_curl -sf -X POST "$TASKFLOW_API_URL/api/flows/$flow_owner_id/$flow_id/resume"
+        tf_curl -sSf -X POST "$TASKFLOW_API_URL/api/flows/$flow_owner_id/$flow_id/resume"
         ;;
       skip)
         set_flow_owner
@@ -890,7 +890,7 @@ case "$cmd" in
           echo "Usage: taskflow-cli flow skip <flowId>" >&2
           exit 1
         fi
-        tf_curl -sf -X POST "$TASKFLOW_API_URL/api/flows/$flow_owner_id/$flow_id/skip"
+        tf_curl -sSf -X POST "$TASKFLOW_API_URL/api/flows/$flow_owner_id/$flow_id/skip"
         ;;
       jump)
         set_flow_owner
@@ -903,7 +903,7 @@ case "$cmd" in
         case "$action_index" in
           *[!0-9]*) echo "Error: actionIndex must be a non-negative integer" >&2; exit 1 ;;
         esac
-        tf_curl -sf -X POST "$TASKFLOW_API_URL/api/flows/$flow_owner_id/$flow_id/jump" \
+        tf_curl -sSf -X POST "$TASKFLOW_API_URL/api/flows/$flow_owner_id/$flow_id/jump" \
           -H "Content-Type: application/json" \
           -d "{\"actionIndex\":$action_index}"
         ;;
@@ -911,9 +911,9 @@ case "$cmd" in
         set_flow_owner
         flow_id="${1:-}"
         if [ -z "$flow_id" ]; then
-          tf_curl -sf "$TASKFLOW_API_URL/api/flow-runs/$flow_owner_id"
+          tf_curl -sSf "$TASKFLOW_API_URL/api/flow-runs/$flow_owner_id"
         else
-          tf_curl -sf "$TASKFLOW_API_URL/api/flow-runs/$flow_owner_id/$flow_id"
+          tf_curl -sSf "$TASKFLOW_API_URL/api/flow-runs/$flow_owner_id/$flow_id"
         fi
         ;;
       get)
@@ -984,7 +984,7 @@ case "$cmd" in
         if [ -n "$flow_loop" ]; then
           payload=$(printf '%s' "$payload" | sed "s/}$/,\"loop\":$flow_loop}/")
         fi
-        tf_curl -sf -X POST "$TASKFLOW_API_URL/api/flows" \
+        tf_curl -sSf -X POST "$TASKFLOW_API_URL/api/flows" \
           -H "Content-Type: application/json" \
           -d "$payload"
         ;;
@@ -1015,7 +1015,7 @@ case "$cmd" in
           echo "Usage: taskflow-cli flow delete <id>" >&2
           exit 1
         fi
-        tf_curl -sf -X DELETE "$TASKFLOW_API_URL/api/flows/$flow_id"
+        tf_curl -sSf -X DELETE "$TASKFLOW_API_URL/api/flows/$flow_id"
         ;;
       *)
         echo "Usage: taskflow-cli flow <list|get|actions|create|update|delete|start|stop|pause|resume|skip|jump|run|runs|input|complete>" >&2
@@ -1039,7 +1039,7 @@ case "$cmd" in
       exit 1
     fi
     payload=$(printf '{"message":%s}' "$(json_string "$message")")
-    tf_curl -sf -X POST "$TASKFLOW_API_URL/api/notifications" \
+    tf_curl -sSf -X POST "$TASKFLOW_API_URL/api/notifications" \
       -H "Content-Type: application/json" \
       -H "X-Taskflow-Project-Id: $TASKFLOW_PROJECT_ID" \
       -H "X-Taskflow-Session-Id: $TASKFLOW_SESSION_ID" \
@@ -1154,7 +1154,7 @@ case "$cmd" in
     shift 2>/dev/null || true
     case "$subcmd" in
       list)
-        tf_curl -sf "$TASKFLOW_API_URL/api/projects"
+        tf_curl -sSf "$TASKFLOW_API_URL/api/projects"
         ;;
       add)
         proj_path="${1:-}"
@@ -1174,7 +1174,7 @@ case "$cmd" in
         if [ -n "$proj_name" ]; then
           payload=$(printf '%s,"name":%s' "$payload" "$(json_string "$proj_name")")
         fi
-        tf_curl -sf -X POST "$TASKFLOW_API_URL/api/projects" \
+        tf_curl -sSf -X POST "$TASKFLOW_API_URL/api/projects" \
           -H "Content-Type: application/json" \
           -d "{$payload}"
         ;;
@@ -1184,7 +1184,7 @@ case "$cmd" in
           echo "Usage: taskflow-cli project remove <id>" >&2
           exit 1
         fi
-        tf_curl -sf -X DELETE "$TASKFLOW_API_URL/api/projects/$proj_id"
+        tf_curl -sSf -X DELETE "$TASKFLOW_API_URL/api/projects/$proj_id"
         ;;
       update)
         proj_id="${1:-}"
@@ -1226,7 +1226,7 @@ case "$cmd" in
           exit 1
         fi
         payload=$(printf '%s' "$payload" | sed 's/,$//')
-        tf_curl -sf -X PATCH "$TASKFLOW_API_URL/api/projects/$proj_id" \
+        tf_curl -sSf -X PATCH "$TASKFLOW_API_URL/api/projects/$proj_id" \
           -H "Content-Type: application/json" \
           -d "{$payload}"
         ;;
@@ -1249,7 +1249,7 @@ case "$cmd" in
         if [ -n "$folder" ]; then
           payload=$(printf '%s,"folderName":%s' "$payload" "$(json_string "$folder")")
         fi
-        tf_curl -sf -X POST "$TASKFLOW_API_URL/api/projects/$proj_id/fork" \
+        tf_curl -sSf -X POST "$TASKFLOW_API_URL/api/projects/$proj_id/fork" \
           -H "Content-Type: application/json" \
           -d "{$payload}"
         ;;
@@ -1299,15 +1299,15 @@ case "$cmd" in
           exit 1
         fi
         payload=$(printf '{"sessionId":%s}' "$(json_string "$TASKFLOW_SESSION_ID")")
-        tf_curl -sf -X POST "$TASKFLOW_API_URL/api/schedules/complete" \
+        tf_curl -sSf -X POST "$TASKFLOW_API_URL/api/schedules/complete" \
           -H "Content-Type: application/json" \
           -d "$payload"
         ;;
       list)
         if [ -n "$TASKFLOW_PROJECT_ID" ]; then
-          tf_curl -sf "$TASKFLOW_API_URL/api/schedules?projectId=$TASKFLOW_PROJECT_ID"
+          tf_curl -sSf "$TASKFLOW_API_URL/api/schedules?projectId=$TASKFLOW_PROJECT_ID"
         else
-          tf_curl -sf "$TASKFLOW_API_URL/api/schedules"
+          tf_curl -sSf "$TASKFLOW_API_URL/api/schedules"
         fi
         ;;
       create)
@@ -1360,7 +1360,7 @@ case "$cmd" in
         if [ -n "$sched_agent_type" ]; then
           payload=$(printf '%s,"agentType":%s' "$payload" "$(json_string "$sched_agent_type")")
         fi
-        tf_curl -sf -X POST "$TASKFLOW_API_URL/api/schedules" \
+        tf_curl -sSf -X POST "$TASKFLOW_API_URL/api/schedules" \
           -H "Content-Type: application/json" \
           -d "{$payload}"
         ;;
@@ -1394,7 +1394,7 @@ case "$cmd" in
           exit 1
         fi
         payload=$(printf '%s' "$payload" | sed 's/,$//')
-        tf_curl -sf -X PATCH "$TASKFLOW_API_URL/api/schedules/$sched_id" \
+        tf_curl -sSf -X PATCH "$TASKFLOW_API_URL/api/schedules/$sched_id" \
           -H "Content-Type: application/json" \
           -d "{$payload}"
         ;;
@@ -1404,7 +1404,7 @@ case "$cmd" in
           echo "Usage: taskflow-cli schedule delete <id>" >&2
           exit 1
         fi
-        tf_curl -sf -X DELETE "$TASKFLOW_API_URL/api/schedules/$sched_id"
+        tf_curl -sSf -X DELETE "$TASKFLOW_API_URL/api/schedules/$sched_id"
         ;;
       trigger)
         sched_id="${1:-}"
@@ -1412,7 +1412,7 @@ case "$cmd" in
           echo "Usage: taskflow-cli schedule trigger <id>" >&2
           exit 1
         fi
-        tf_curl -sf -X POST "$TASKFLOW_API_URL/api/schedules/$sched_id/trigger"
+        tf_curl -sSf -X POST "$TASKFLOW_API_URL/api/schedules/$sched_id/trigger"
         ;;
       *)
         echo "Usage: taskflow-cli schedule <complete|list|create|update|delete|trigger>" >&2
@@ -1426,7 +1426,7 @@ case "$cmd" in
     shift 2>/dev/null || true
     case "$subcmd" in
       list)
-        tf_curl -sf "$TASKFLOW_API_URL/api/agents"
+        api_request GET "$TASKFLOW_API_URL/api/agents"
         ;;
       run)
         # First positional arg is agent type (optional — if it starts with --, it's a flag)
@@ -1444,6 +1444,7 @@ case "$cmd" in
         agent_label=""
         agent_model=""
         agent_account=""
+        agent_session_mode=""
         # Claude-specific
         agent_permission_mode=""
         agent_effort=""
@@ -1467,6 +1468,12 @@ case "$cmd" in
             --label) agent_label="${2:-}"; shift 2 ;;
             --model) agent_model="${2:-}"; shift 2 ;;
             --account) agent_account="${2:-}"; shift 2 ;;
+            --session-mode)
+              case "${2:-}" in
+                cli|sdk) agent_session_mode="$2"; shift 2 ;;
+                *) echo 'Error: --session-mode must be "cli" or "sdk"' >&2; exit 1 ;;
+              esac
+              ;;
             # Claude / Antigravity
             --dangerously-skip-permissions) agent_skip_permissions="true"; shift ;;
             --permission-mode) agent_permission_mode="${2:-}"; shift 2 ;;
@@ -1489,6 +1496,7 @@ case "$cmd" in
             # Antigravity
             --mode) agent_mode="${2:-}"; shift 2 ;;
             --remote-control) agent_remote_control="true"; shift ;;
+            --*) echo "Error: unknown flag \"$1\"" >&2; exit 1 ;;
             *) shift ;;
           esac
         done
@@ -1521,6 +1529,9 @@ case "$cmd" in
         fi
         if [ -n "$agent_label" ]; then
           payload=$(printf '%s,"label":%s' "$payload" "$(json_string "$agent_label")")
+        fi
+        if [ -n "$agent_session_mode" ]; then
+          payload=$(printf '%s,"mode":%s' "$payload" "$(json_string "$agent_session_mode")")
         fi
         # Build agentOptions based on agent type
         agent_opts=""
@@ -1615,7 +1626,7 @@ case "$cmd" in
           echo "Usage: taskflow-cli session rename <sessionId> <label>" >&2
           exit 1
         fi
-        tf_curl -sf -X POST "$TASKFLOW_API_URL/api/sessions/$sess_id/rename" \
+        tf_curl -sSf -X POST "$TASKFLOW_API_URL/api/sessions/$sess_id/rename" \
           -H "Content-Type: application/json" \
           -d "$(printf '{"label":%s}' "$(json_string "$sess_label")")"
         ;;
@@ -1625,7 +1636,7 @@ case "$cmd" in
           echo "Usage: taskflow-cli session snapshot <sessionId>" >&2
           exit 1
         fi
-        tf_curl -sf "$TASKFLOW_API_URL/api/sessions/$sess_id/snapshot"
+        tf_curl -sSf "$TASKFLOW_API_URL/api/sessions/$sess_id/snapshot"
         ;;
       close)
         sess_id="${1:-$TASKFLOW_SESSION_ID}"
@@ -1634,7 +1645,7 @@ case "$cmd" in
           echo "  If no sessionId is provided, closes the current session (using TASKFLOW_SESSION_ID)." >&2
           exit 1
         fi
-        tf_curl -sf -X POST "$TASKFLOW_API_URL/api/sessions/$sess_id/done"
+        api_request POST "$TASKFLOW_API_URL/api/sessions/$sess_id/done"
         ;;
       status)
         sess_id="${1:-}"
@@ -1642,7 +1653,7 @@ case "$cmd" in
           echo "Usage: taskflow-cli session status <sessionId>" >&2
           exit 1
         fi
-        tf_curl -sf "$TASKFLOW_API_URL/api/sessions/$sess_id/status"
+        api_request GET "$TASKFLOW_API_URL/api/sessions/$sess_id/status"
         ;;
       input)
         sess_id="${1:-}"
@@ -1661,7 +1672,7 @@ case "$cmd" in
           echo "Usage: taskflow-cli session input <sessionId> <message> [--raw]" >&2
           exit 1
         fi
-        tf_curl -sf -X POST "$TASKFLOW_API_URL/api/sessions/$sess_id/input" \
+        tf_curl -sSf -X POST "$TASKFLOW_API_URL/api/sessions/$sess_id/input" \
           -H "Content-Type: application/json" \
           -d "$(printf '{"data":%s,"raw":%s}' "$(json_string "$sess_msg")" "$raw_flag")"
         ;;
@@ -1686,7 +1697,7 @@ case "$cmd" in
           echo "Usage: taskflow-cli session tail <sessionId> [--lines N]" >&2
           exit 1
         fi
-        tf_curl -sf "$TASKFLOW_API_URL/api/sessions/$sess_id/tail?lines=$tail_lines"
+        tf_curl -sSf "$TASKFLOW_API_URL/api/sessions/$sess_id/tail?lines=$tail_lines"
         ;;
       move)
         move_body=""
@@ -1724,9 +1735,9 @@ case "$cmd" in
   system)
     subcmd="${1:-}"
     case "$subcmd" in
-      info) tf_curl -sf "$TASKFLOW_API_URL/api/system/info" ;;
-      shells) tf_curl -sf "$TASKFLOW_API_URL/api/shells" ;;
-      runtimes) tf_curl -sf "$TASKFLOW_API_URL/api/runtimes" ;;
+      info) tf_curl -sSf "$TASKFLOW_API_URL/api/system/info" ;;
+      shells) tf_curl -sSf "$TASKFLOW_API_URL/api/shells" ;;
+      runtimes) tf_curl -sSf "$TASKFLOW_API_URL/api/runtimes" ;;
       *)
         echo "Usage: taskflow-cli system <info|shells|runtimes>" >&2
         exit 1
@@ -1739,7 +1750,7 @@ case "$cmd" in
     shift 2>/dev/null || true
     case "$subcmd" in
       get)
-        tf_curl -sf "$TASKFLOW_API_URL/api/settings"
+        tf_curl -sSf "$TASKFLOW_API_URL/api/settings"
         ;;
       *)
         echo "Usage: taskflow-cli settings <get>" >&2
@@ -1882,15 +1893,15 @@ case "$cmd" in
     ;;
 
   app-name)
-    tf_curl -sf "$TASKFLOW_API_URL/api/app-name"
+    tf_curl -sSf "$TASKFLOW_API_URL/api/app-name"
     ;;
 
   help|--help|-h)
-    tf_curl -sf "$TASKFLOW_API_URL/api/cli-help"
+    tf_curl -sSf "$TASKFLOW_API_URL/api/cli-help"
     ;;
 
   *)
-    tf_curl -sf "$TASKFLOW_API_URL/api/cli-help" >&2
+    tf_curl -sSf "$TASKFLOW_API_URL/api/cli-help" >&2
     exit 1
     ;;
 esac

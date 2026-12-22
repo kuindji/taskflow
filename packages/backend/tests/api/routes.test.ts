@@ -76,6 +76,8 @@ const sharedTestDeps = {
             moveCalls.push({ sessionId, target });
         },
         renameSession: async () => false,
+        isSdkSession: async () => false,
+        closeClientSession: async () => {},
         getSessionOwner: async (sessionId: string): Promise<SessionOwnerRef | null> =>
             sessionId === "session-1" ? { taskId: "t1", projectId: "p1" } : null,
     },

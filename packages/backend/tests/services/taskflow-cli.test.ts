@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from "bun:test";
 import { chmod, mkdir, mkdtemp, readFile, realpath, rm, stat, writeFile } from "fs/promises";
+import { existsSync } from "fs";
 import { join, delimiter } from "path";
 import { tmpdir } from "os";
 import { spawnSync } from "child_process";
@@ -73,7 +74,7 @@ while [ $# -gt 0 ]; do
       write_status=1
       shift 2
       ;;
-    -s|-f|-sf)
+    -s|-f|-sf|-sSf)
       shift
       ;;
     *)
@@ -1104,6 +1105,60 @@ describe("taskflow-cli", () => {
             });
 
             expect(result.status).toBe(0);
+        });
+
+        it("sends --session-mode apart from Antigravity's own --mode", async () => {
+            const { result, captureFile } = await runAgent([
+                "antigravity",
+                "--session-mode",
+                "sdk",
+                "--mode",
+                "plan",
+            ]);
+
+            expect(result.status).toBe(0);
+            expect(JSON.parse((await readCapturedRequest(captureFile)).data)).toMatchObject({
+                mode: "sdk",
+                agentOptions: { mode: "plan" },
+            });
+        });
+
+        it("rejects a missing, empty or unknown --session-mode", async () => {
+            for (const args of [
+                ["claude", "--session-mode"],
+                ["claude", "--session-mode", ""],
+                ["claude", "--session-mode", "chat"],
+            ]) {
+                const { result, captureFile } = await runAgent(args);
+                expect(result.status).toBe(1);
+                expect(String(result.stderr)).toContain('--session-mode must be "cli" or "sdk"');
+                expect(existsSync(captureFile)).toBe(false);
+            }
+        });
+
+        it("rejects an unknown flag instead of starting without it", async () => {
+            const { result, captureFile } = await runAgent(["claude", "--session-mode=sdk"]);
+            expect(result.status).toBe(1);
+            expect(String(result.stderr)).toContain('unknown flag "--session-mode=sdk"');
+            expect(existsSync(captureFile)).toBe(false);
+        });
+
+        it("explains a refused list, status and close", async () => {
+            const { cliPath, env } = await setupCliHarness();
+            for (const args of [
+                ["agent", "list"],
+                ["session", "status", "s2"],
+                ["session", "close", "s2"],
+            ]) {
+                const result = runCli(cliPath, args, {
+                    ...env,
+                    CURL_RESPONSE: '{"error":"Not available to SDK sessions"}',
+                    CURL_STATUS: "403",
+                });
+                expect(result.status).toBe(1);
+                expect(String(result.stdout)).toContain("Not available to SDK sessions");
+                expect(String(result.stderr)).toContain("returned 403");
+            }
         });
 
         it("surfaces the backend refusal", async () => {

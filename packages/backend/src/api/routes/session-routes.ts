@@ -1,4 +1,4 @@
-import type { ApiRouter } from "../router";
+import type { ApiRequestContext, ApiRouter } from "../router";
 import type { TaskStore } from "../../services/task-store";
 import type { PtyManager } from "../../services/pty-manager";
 import type { SettingsStore } from "../../services/settings-store";
@@ -10,9 +10,13 @@ import type {
     SessionStatus,
     WsEvent,
 } from "@taskflow/shared";
-import { MSG } from "@taskflow/shared";
+import { MSG, supportsSdkMode } from "@taskflow/shared";
 import type { CreateSessionOpts } from "../../services/session-lifecycle";
+import { ForbiddenError } from "../../services/errors";
 import { jsonResponse, errorResponse } from "./response-helpers";
+
+/** Lets the answer reach a session that closes itself before its process stops. */
+const SELF_CLOSE_DELAY_MS = 300;
 
 interface SessionRouteLifecycle {
     createSession: (opts: CreateSessionOpts) => Promise<string>;
@@ -24,6 +28,12 @@ interface SessionRouteLifecycle {
     moveSession: (sessionId: string, target: SessionOwnerRef) => Promise<void>;
     renameSession: (sessionId: string, label: string) => Promise<boolean>;
     getSessionOwner: (sessionId: string) => Promise<SessionOwnerRef | null>;
+    isSdkSession: (sessionId: string) => Promise<boolean>;
+    closeClientSession: (
+        sessionId: string,
+        callerCtx?: undefined,
+        controllingSessionId?: string,
+    ) => Promise<void>;
     getLiveOrStartingOwner?: (sessionId: string) => SessionOwnerRef | null;
 }
 
@@ -52,6 +62,33 @@ function registerSessionRoutes(deps: SessionRouteDeps): void {
 
     const allowedSessionStatuses = new Set<SessionStatus>(["working", "attention", "initializing"]);
     const availableAgentTypes = new Set(agents.filter((a) => a.available).map((a) => a.type));
+
+    /**
+     * An SDK session's token is limited, a CLI session's is not, so an SDK session may only
+     * start SDK sessions, and only in its own project. Returns the refusal, or null.
+     */
+    async function refuseSdkAgentLaunch(
+        ctx: Extract<ApiRequestContext, { principal: "sdk-agent" }>,
+        targetProjectId: string,
+    ): Promise<Response | null> {
+        const currentOwner = () => (ctx.revalidateOwner ? ctx.revalidateOwner() : ctx.owner);
+        const owner = currentOwner();
+        const ownProjectId = owner?.taskId
+            ? (await taskStore.getTask(owner.taskId))?.projectId
+            : owner?.projectId;
+        // Checked again after the lookup: the session may have moved or lost its token.
+        const ownerNow = currentOwner();
+        if (
+            !ownProjectId ||
+            ownerNow?.taskId !== owner?.taskId ||
+            ownerNow?.projectId !== owner?.projectId
+        ) {
+            return errorResponse("This session may not start sessions", 403);
+        }
+        return ownProjectId === targetProjectId
+            ? null
+            : errorResponse("An SDK session may only start sessions in its own project", 403);
+    }
 
     apiRouter.register("GET", "/api/sessions/:sessionId/status", async (_req, params) => {
         const status = trayStateTracker.getSessionStatus(params.sessionId);
@@ -88,15 +125,36 @@ function registerSessionRoutes(deps: SessionRouteDeps): void {
         return jsonResponse({ success: true });
     });
 
-    apiRouter.register("POST", "/api/sessions/:sessionId/done", async (_req, params) => {
+    apiRouter.register("POST", "/api/sessions/:sessionId/done", async (_req, params, ctx) => {
         const { sessionId } = params;
 
-        if (!ptyManager.has(sessionId)) {
-            return errorResponse(`Session not found: ${sessionId}`, 404);
+        if (ptyManager.has(sessionId)) {
+            ptyManager.close(sessionId);
+            return jsonResponse({ success: true });
         }
 
-        ptyManager.close(sessionId);
-        return jsonResponse({ success: true });
+        const running = sessionLifecycle.getLiveOrStartingOwner?.(sessionId) ?? null;
+        if (!running || !(await sessionLifecycle.isSdkSession(sessionId))) {
+            return errorResponse(`Session not found: ${sessionId}`, 404);
+        }
+        const controllingSessionId = ctx?.principal === "sdk-agent" ? ctx.sessionId : undefined;
+        const close = () =>
+            sessionLifecycle.closeClientSession(sessionId, undefined, controllingSessionId);
+        if (controllingSessionId === sessionId) {
+            setTimeout(() => {
+                close().catch((error: unknown) => {
+                    console.error(`[api] Session ${sessionId} failed to close itself:`, error);
+                });
+            }, SELF_CLOSE_DELAY_MS);
+            return jsonResponse({ success: true });
+        }
+        try {
+            await close();
+            return jsonResponse({ success: true });
+        } catch (err) {
+            if (err instanceof ForbiddenError) return errorResponse(err.message, 403);
+            return errorResponse(err instanceof Error ? err.message : "Unknown error", 500);
+        }
     });
 
     apiRouter.register("POST", "/api/sessions/:sessionId/input", async (req, params) => {
@@ -122,7 +180,7 @@ function registerSessionRoutes(deps: SessionRouteDeps): void {
         return jsonResponse({ success: true });
     });
 
-    apiRouter.register("POST", "/api/sessions", async (req) => {
+    apiRouter.register("POST", "/api/sessions", async (req, _params, ctx) => {
         let body: Record<string, unknown>;
         try {
             body = (await req.json()) as Record<string, unknown>;
@@ -135,7 +193,11 @@ function registerSessionRoutes(deps: SessionRouteDeps): void {
         if (mode !== undefined && mode !== "cli" && mode !== "sdk") {
             return errorResponse('Field "mode" must be "cli" or "sdk"', 400);
         }
-        const resolvedMode = mode === "sdk" ? "sdk" : "cli";
+        const sdkCaller = ctx?.principal === "sdk-agent" ? ctx : null;
+        if (sdkCaller && mode === "cli") {
+            return errorResponse("An SDK session may only start sessions in SDK mode", 403);
+        }
+        const resolvedMode = mode === "sdk" || sdkCaller ? "sdk" : "cli";
 
         // A task names its own project, so projectId is only required for a
         // project-level session. When both are given they must agree.
@@ -161,8 +223,16 @@ function registerSessionRoutes(deps: SessionRouteDeps): void {
             }
         }
 
+        if (resolvedMode === "sdk" && !supportsSdkMode(resolvedType)) {
+            return errorResponse(`SDK mode is not supported for agent type: ${resolvedType}`, 400);
+        }
+
         if (taskId !== undefined && typeof taskId !== "string") {
             return errorResponse('Field "taskId" must be a string', 400);
+        }
+        // The id becomes a file name, so it must not lead out of the tasks folder.
+        if (taskId !== undefined && !/^[\w-]+$/.test(taskId)) {
+            return errorResponse('Field "taskId" is not a task id', 400);
         }
         if (prompt !== undefined && typeof prompt !== "string") {
             return errorResponse('Field "prompt" must be a string', 400);
@@ -174,6 +244,7 @@ function registerSessionRoutes(deps: SessionRouteDeps): void {
         try {
             let resolvedPrompt = typeof prompt === "string" ? prompt : undefined;
             let owner: SessionOwnerRef;
+            let targetProjectId: string;
 
             if (typeof taskId === "string") {
                 const task = await taskStore.getTask(taskId);
@@ -190,17 +261,25 @@ function registerSessionRoutes(deps: SessionRouteDeps): void {
                     resolvedPrompt = task.description;
                 }
                 owner = { taskId };
+                targetProjectId = task.projectId;
             } else if (typeof projectId === "string") {
                 if (!(await taskStore.getProject(projectId))) {
                     return errorResponse(`Project not found: ${projectId}`, 404);
                 }
                 owner = { projectId };
+                targetProjectId = projectId;
             } else {
                 return errorResponse('Field "projectId" or "taskId" is required', 400);
             }
 
+            if (sdkCaller) {
+                const refusal = await refuseSdkAgentLaunch(sdkCaller, targetProjectId);
+                if (refusal) return refusal;
+            }
+
             const sessionId = await sessionLifecycle.createSession({
                 owner,
+                startedBySessionId: sdkCaller?.sessionId,
                 type: resolvedType,
                 mode: resolvedMode,
                 prompt: resolvedPrompt,
@@ -218,6 +297,7 @@ function registerSessionRoutes(deps: SessionRouteDeps): void {
 
             return jsonResponse({ sessionId }, 201);
         } catch (err) {
+            if (err instanceof ForbiddenError) return errorResponse(err.message, 403);
             const message = err instanceof Error ? err.message : "Unknown error";
             console.error("[api] POST /api/sessions failed:", err);
             return errorResponse(message, 500);

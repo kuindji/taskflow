@@ -414,6 +414,9 @@ async function main() {
         mobileRefs.sdkSessionManager = sdkSessionManager;
         sessionLifecycle.setSdkSessionManager(sdkSessionManager);
         agentTokenVerifier.current = (token) => sdkSessionManager.verifyAgentToken(token);
+        apiRouter.setSessionControlCheck((caller, target) =>
+            sdkSessionManager.canSessionControl(caller, target),
+        );
         router.setPrincipalGuard(
             createMobileWsGuard({
                 taskStore: store,

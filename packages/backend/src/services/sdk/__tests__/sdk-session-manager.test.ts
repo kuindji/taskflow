@@ -378,6 +378,8 @@ describe("SdkSessionManager", () => {
                 removeSessionFromOwner: async () => {},
                 moveSession: async () => {},
                 renameSession: async () => false,
+                isSdkSession: async () => false,
+                closeClientSession: async () => {},
                 getSessionOwner: async () => null,
                 getLiveOrStartingOwner: (id) => owners.get(id) ?? null,
             },
@@ -436,7 +438,7 @@ describe("SdkSessionManager", () => {
         try {
             // Starting phase (before publication): owner exists only in startup reservation map
             owners.set("sdk-1", { taskId: taskA.id });
-            manager.beginSessionLaunch("sdk-1", { mobileSessionId: "mob-1" });
+            manager.beginSessionLaunch("sdk-1", { mobileSessionIds: ["mob-1"] });
             const agentToken = manager.mintAgentToken("sdk-1");
             const headers = { Authorization: `Bearer ${agentToken}` };
 
@@ -1025,7 +1027,7 @@ describe("SdkSessionManager", () => {
 
     test("atomic mobile pairing revocation blocks token minting, revokes live/starting tokens, and unsubscribes on move to master", async () => {
         owners.set("s-start", { taskId: "t1" });
-        manager.beginSessionLaunch("s-start", { mobileSessionId: "mob-1" });
+        manager.beginSessionLaunch("s-start", { mobileSessionIds: ["mob-1"] });
         activeMobileSessions.delete("mob-1");
         expect(() => manager.mintAgentToken("s-start")).toThrow("revoked");
         manager.endSessionLaunch("s-start", { cleanupToken: true });
@@ -1690,6 +1692,8 @@ describe("SdkSessionManager", () => {
                 removeSessionFromOwner: async () => {},
                 moveSession: async () => {},
                 renameSession: async () => false,
+                isSdkSession: async () => false,
+                closeClientSession: async () => {},
                 getSessionOwner: async () => null,
                 getLiveOrStartingOwner: (id) => owners.get(id) ?? null,
             },

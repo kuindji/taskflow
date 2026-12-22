@@ -189,6 +189,34 @@ describe("taskflow-cli binary: session owner", () => {
     });
 });
 
+describe("taskflow-cli binary: agent run", () => {
+    it("sends --session-mode apart from Antigravity's own --mode", async () => {
+        const requests = startServer(null);
+        const result = await runBin(
+            ["agent", "run", "antigravity", "--session-mode", "sdk", "--mode", "plan"],
+            { TASKFLOW_PROJECT_ID: "p1" },
+        );
+
+        expect(result.status).toBe(0);
+        expect(JSON.parse(requests.at(-1)?.body ?? "")).toMatchObject({
+            mode: "sdk",
+            agentOptions: { mode: "plan" },
+        });
+    });
+
+    it("rejects a missing, empty or unknown --session-mode", async () => {
+        const requests = startServer(null);
+        for (const args of [["--session-mode"], ["--session-mode", ""], ["--session-mode", "x"]]) {
+            const result = await runBin(["agent", "run", "claude", ...args], {
+                TASKFLOW_PROJECT_ID: "p1",
+            });
+            expect(result.status).toBe(1);
+            expect(result.stderr).toContain('--session-mode must be "cli" or "sdk"');
+        }
+        expect(requests.filter((r) => r.path === "/api/sessions")).toEqual([]);
+    });
+});
+
 describe("taskflow-cli binary: flow context", () => {
     const flowEnv = {
         TASKFLOW_FLOW_ID: "flow-1",

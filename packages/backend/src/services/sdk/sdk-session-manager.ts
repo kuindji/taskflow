@@ -40,6 +40,7 @@ import {
     type WsEvent,
     pickSdkContextUsage,
 } from "@taskflow/shared";
+import { ForbiddenError } from "../errors";
 import type { ClientContext, WsPrincipal } from "../../ws/router";
 import type { SendToClientOptions } from "../../ws/server";
 import type { TaskStore } from "../task-store";
@@ -1039,6 +1040,8 @@ export class SdkSessionManager {
     private readonly liveSessions = new Map<string, LiveSdkSession>();
     private readonly closingSessionIds = new Set<string>();
     private readonly associatedMobileSessionIds = new Map<string, Set<string>>();
+    /** Session id → the SDK session that started it. */
+    private readonly startedBySessionIds = new Map<string, string>();
     private readonly agentTokenBySession = new Map<string, string>();
     private readonly agentSessionByToken = new Map<string, string>();
     private readonly agentTokenGenerationBySession = new Map<string, string>();
@@ -1129,18 +1132,54 @@ export class SdkSessionManager {
 
     // --- Launch tracking & scoped sdk-agent tokens ---
 
-    beginSessionLaunch(sessionId: string, opts?: { mobileSessionId?: string }): void {
+    beginSessionLaunch(
+        sessionId: string,
+        opts?: { mobileSessionIds?: readonly string[]; startedBySessionId?: string },
+    ): void {
         this.startingSessionIds.add(sessionId);
-        if (opts?.mobileSessionId) {
-            this.recordAssociatedMobileSession(sessionId, opts.mobileSessionId);
+        for (const mobileSessionId of opts?.mobileSessionIds ?? []) {
+            this.recordAssociatedMobileSession(sessionId, mobileSessionId);
         }
+        if (opts?.startedBySessionId) {
+            this.startedBySessionIds.set(sessionId, opts.startedBySessionId);
+        }
+    }
+
+    /** What a session passes on to one it starts: the phones it acts for, and its access. */
+    getStartingSession(sessionId: string): {
+        mobileSessionIds: string[];
+        access: { agentType: SdkAgentType; config: SdkSessionConfig };
+    } {
+        const session = this.liveSessions.get(sessionId);
+        // Without a token the session was closed or revoked, and its links may be gone.
+        if (!session || !this.agentTokenBySession.has(sessionId)) {
+            throw new ForbiddenError("The starting session has ended");
+        }
+        return {
+            mobileSessionIds: [...(this.associatedMobileSessionIds.get(sessionId) ?? [])],
+            access: { agentType: session.agentType, config: { ...session.config } },
+        };
+    }
+
+    /** An SDK session controls itself and the sessions it started, while its token is valid. */
+    canSessionControl(callerSessionId: string, targetSessionId: string): boolean {
+        return (
+            this.agentTokenBySession.has(callerSessionId) &&
+            (callerSessionId === targetSessionId ||
+                this.startedBySessionIds.get(targetSessionId) === callerSessionId)
+        );
+    }
+
+    private forgetLaunchLinks(sessionId: string): void {
+        this.associatedMobileSessionIds.delete(sessionId);
+        this.startedBySessionIds.delete(sessionId);
     }
 
     endSessionLaunch(sessionId: string, opts?: { cleanupToken?: boolean }): void {
         this.startingSessionIds.delete(sessionId);
         if (opts?.cleanupToken && !this.liveSessions.has(sessionId)) {
             this.revokeAgentToken(sessionId);
-            this.associatedMobileSessionIds.delete(sessionId);
+            this.forgetLaunchLinks(sessionId);
         }
     }
 
@@ -4780,7 +4819,7 @@ export class SdkSessionManager {
             this.closingSessionIds.add(sessionId);
             this.revokeAgentToken(sessionId);
             this.startingSessionIds.delete(sessionId);
-            this.associatedMobileSessionIds.delete(sessionId);
+            this.forgetLaunchLinks(sessionId);
             this.deps.trayStateTracker.clearSession(sessionId);
             try {
                 await this.deps.sessionQueue.run(sessionId, async () => {});
@@ -5015,7 +5054,7 @@ export class SdkSessionManager {
             session.ingestionClosed = true;
             session.coalescer.dispose();
             this.liveSessions.delete(sessionId);
-            this.associatedMobileSessionIds.delete(sessionId);
+            this.forgetLaunchLinks(sessionId);
             session.subscribers.clear();
             this.deps.trayStateTracker.clearSession(sessionId);
             this.closingSessionIds.delete(sessionId);
@@ -5038,7 +5077,7 @@ export class SdkSessionManager {
                 // generation owns the current token (never revoking a later retry's token).
                 if (this.agentTokenGenerationBySession.get(sessionId) === generation) {
                     this.revokeAgentToken(sessionId);
-                    this.associatedMobileSessionIds.delete(sessionId);
+                    this.forgetLaunchLinks(sessionId);
                 }
                 return;
             }
@@ -5048,7 +5087,7 @@ export class SdkSessionManager {
         }
         this.revokeAgentToken(sessionId);
         if (!session) {
-            this.associatedMobileSessionIds.delete(sessionId);
+            this.forgetLaunchLinks(sessionId);
             return;
         }
         if (session.stopPromise || this.closingSessionIds.has(sessionId)) {
@@ -5063,7 +5102,7 @@ export class SdkSessionManager {
         session.closed = true;
         session.ingestionClosed = true;
         session.coalescer.dispose();
-        this.associatedMobileSessionIds.delete(sessionId);
+        this.forgetLaunchLinks(sessionId);
         session.subscribers.clear();
         if (!session.published) {
             // Keep the unpublished session entry registered so publication rollback's

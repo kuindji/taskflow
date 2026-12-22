@@ -52,6 +52,9 @@ type PrincipalGuard = (
     ctx: ApiRequestContext,
 ) => Promise<boolean> | boolean;
 
+/** Whether an SDK session may check and close another session. */
+type SessionControlCheck = (callerSessionId: string, targetSessionId: string) => boolean;
+
 interface Route {
     method: string;
     pattern: RegExp;
@@ -62,14 +65,16 @@ interface Route {
 /**
  * Default policy for `principal === "sdk-agent"` tokens.
  * Restricts SDK child processes strictly to their current dynamic owner's
- * task/project/devserver `taskflow-cli` routes plus `GET /api/sessions/:sessionId/owner`
- * for their own sessionId.
+ * task/project/devserver `taskflow-cli` routes, `GET /api/sessions/:sessionId/owner`
+ * for their own sessionId, starting sessions, and checking or closing themselves and
+ * the sessions they started. `POST /api/sessions` limits what may be started.
  */
 async function isSdkAgentRouteAllowed(
     method: string,
     pathname: string,
     ctx: Extract<ApiRequestContext, { principal: "sdk-agent" }>,
     resolveTaskProjectId?: (taskId: string) => Promise<string | null>,
+    canControlSession?: SessionControlCheck,
 ): Promise<boolean> {
     if (
         pathname.startsWith("/api/browser") ||
@@ -91,6 +96,17 @@ async function isSdkAgentRouteAllowed(
     const sessionOwnerMatch = /^\/api\/sessions\/([^/]+)\/owner$/.exec(pathname);
     if (sessionOwnerMatch) {
         return method === "GET" && sessionOwnerMatch[1] === ctx.sessionId;
+    }
+
+    if (method === "GET" && pathname === "/api/agents") return true;
+    if (method === "POST" && pathname === "/api/sessions") return true;
+    const sessionControlMatch = /^\/api\/sessions\/([^/]+)\/(status|done)$/.exec(pathname);
+    if (sessionControlMatch) {
+        const [, targetId, action] = sessionControlMatch;
+        return (
+            method === (action === "status" ? "GET" : "POST") &&
+            (canControlSession?.(ctx.sessionId, targetId) ?? false)
+        );
     }
 
     if (pathname === "/api/dev-servers" || /^\/api\/dev-servers\/[^/]+$/.test(pathname)) {
@@ -157,6 +173,7 @@ export class ApiRouter {
     private guard: RouteGuard | null = null;
     private principalGuard: PrincipalGuard | null = null;
     private resolveTaskProjectId: ((taskId: string) => Promise<string | null>) | null = null;
+    private canControlSession: SessionControlCheck | null = null;
 
     setGuard(guard: RouteGuard): void {
         this.guard = guard;
@@ -168,6 +185,10 @@ export class ApiRouter {
 
     setTaskProjectResolver(resolver: (taskId: string) => Promise<string | null>): void {
         this.resolveTaskProjectId = resolver;
+    }
+
+    setSessionControlCheck(check: SessionControlCheck): void {
+        this.canControlSession = check;
     }
 
     register(method: string, path: string, handler: RouteHandler): void {
@@ -207,9 +228,10 @@ export class ApiRouter {
                 url.pathname,
                 ctx,
                 this.resolveTaskProjectId ?? undefined,
+                this.canControlSession ?? undefined,
             );
             if (!allowed) {
-                return errorResponse("Forbidden", 403);
+                return errorResponse("Not available to SDK sessions", 403);
             }
         }
 

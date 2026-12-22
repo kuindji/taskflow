@@ -1,4 +1,5 @@
 ## Session commands
+From an SDK session only `status` and `close` work, for your own session and the ones you started.
 `taskflow-cli session rename <sessionId> "New Label"` Rename a session tab.
 `taskflow-cli session snapshot <sessionId>` Get terminal snapshot of a session.
 `taskflow-cli session tail <sessionId>` Get last 100 lines of session output.

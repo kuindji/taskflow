@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { mkdir, rm } from "fs/promises";
-import { join } from "path";
+import { mkdir, rm, writeFile } from "fs/promises";
+import { join, relative } from "path";
 import {
     MSG,
     type SessionCreateResponse,
@@ -34,7 +34,7 @@ import type { GitService } from "../../services/git-service";
 import type { PtyManager } from "../../services/pty-manager";
 import { ApiRouter } from "../../api/router";
 import { registerApiRoutes } from "../../api/routes";
-import { Router } from "../../ws/router";
+import { Router, type ClientContext } from "../../ws/router";
 import { createServer } from "../../ws/server";
 import { parseUiOrigins } from "../../ws/auth";
 
@@ -52,6 +52,7 @@ describe("SDK session handlers, lifecycle, worktree states, and teardown", () =>
     let sdkManager: SdkSessionManager;
     let lifecycle: ReturnType<typeof createSessionLifecycle>;
     let projectId: string;
+    let activeMobileSessions: Set<string>;
 
     beforeEach(async () => {
         ({
@@ -67,6 +68,7 @@ describe("SDK session handlers, lifecycle, worktree states, and teardown", () =>
             router,
             sdkManager,
             lifecycle,
+            activeMobileSessions,
         } = await createSdkSessionHarness("taskflow-session-sdk-"));
 
         const browserTabService = { closeForOwner: async () => {} };
@@ -711,11 +713,12 @@ describe("SDK session handlers, lifecycle, worktree states, and teardown", () =>
         store.updateMasterSession = origUpdateMaster;
     });
 
-    test("moving SDK session updates GET /api/sessions/:id/owner and scoped task-log access", async () => {
-        const taskA = await store.createTask({ projectId, title: "Task A", description: "" });
-        const taskB = await store.createTask({ projectId, title: "Task B", description: "" });
-
+    /** The real HTTP API over this harness, with the master token `M…M` and live session tokens. */
+    async function startApi() {
         const apiRouter = new ApiRouter();
+        apiRouter.setSessionControlCheck((caller, target) =>
+            sdkManager.canSessionControl(caller, target),
+        );
         apiRouter.setTaskProjectResolver(
             async (tid) => (await store.getTask(tid))?.projectId ?? null,
         );
@@ -728,7 +731,10 @@ describe("SDK session handlers, lifecycle, worktree states, and teardown", () =>
             flowStore: {} as never,
             flowRunner: {} as never,
             gitService: {} as never,
-            agents: [{ type: "claude", available: true, path: "claude", version: "1" }],
+            agents: [
+                { type: "claude", available: true, path: "claude", version: "1" },
+                { type: "pi", available: true, path: "pi", version: "1" },
+            ],
             sessionLifecycle: lifecycle,
             schedulerService: {} as never,
             trayStateTracker: tray,
@@ -772,6 +778,353 @@ describe("SDK session handlers, lifecycle, worktree states, and teardown", () =>
             { instanceId: config.instanceId, backendUid: "uid-move" },
         );
         const started = await server.start();
+        const call = (token: string, method: string, path: string, body?: unknown) =>
+            fetch(`http://127.0.0.1:${started.port}${path}`, {
+                method,
+                headers: {
+                    Authorization: `Bearer ${token}`,
+                    "Content-Type": "application/json",
+                },
+                ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+            });
+        return { port: started.port, stop: started.stop, call };
+    }
+
+    describe("sessions started by an SDK session", () => {
+        const MASTER = "M".repeat(43);
+        let api: Awaited<ReturnType<typeof startApi>>;
+
+        beforeEach(async () => {
+            api = await startApi();
+        });
+        afterEach(() => api.stop());
+
+        async function startParent(ctx?: ClientContext) {
+            const task = await store.createTask({ projectId, title: "Parent", description: "" });
+            const { sessionId } = (await router.handle(
+                MSG.SESSION_CREATE,
+                { taskId: task.id, type: "claude", mode: "sdk" },
+                ctx,
+            )) as SessionCreateResponse;
+            reportMode("acceptEdits");
+            return { task, sessionId, token: driver.last().ctx.env.TASKFLOW_API_TOKEN };
+        }
+
+        /** What the driver reports once the agent is up. */
+        function reportMode(permissionMode: string) {
+            driver.last().callbacks.onEvent({ type: "session.config", config: { permissionMode } });
+        }
+
+        async function startChild(token: string, body: Record<string, unknown> = { projectId }) {
+            const res = await api.call(token, "POST", "/api/sessions", { type: "claude", ...body });
+            expect(res.status).toBe(201);
+            const { sessionId } = (await res.json()) as { sessionId: string };
+            reportMode("acceptEdits");
+            return { sessionId, token: driver.last().ctx.env.TASKFLOW_API_TOKEN };
+        }
+
+        async function until(done: () => boolean) {
+            for (let i = 0; i < 100 && !done(); i++) await Bun.sleep(20);
+            expect(done()).toBe(true);
+        }
+
+        test("start as SDK sessions with their own limited token, in the parent's project", async () => {
+            const parent = await startParent();
+            const child = await startChild(parent.token, { projectId, prompt: "next step" });
+
+            expect(sdkManager.has(child.sessionId)).toBe(true);
+            expect(ptyManager.has(child.sessionId)).toBe(false);
+            expect(driver.last().handle.prompts).toEqual(["next step"]);
+            expect(child.token).not.toBe(parent.token);
+            expect(child.token).not.toBe("master-token-secret");
+
+            const sibling = await store.createTask({ projectId, title: "Other", description: "" });
+            await startChild(parent.token, { taskId: sibling.id });
+            expect((await api.call(parent.token, "GET", "/api/agents")).status).toBe(200);
+        });
+
+        test("are refused as CLI sessions, whose token has no limits", async () => {
+            const parent = await startParent();
+            const started = driver.instances.length;
+            const res = await api.call(parent.token, "POST", "/api/sessions", {
+                projectId,
+                type: "claude",
+                mode: "cli",
+            });
+
+            expect(res.status).toBe(403);
+            expect(((await res.json()) as { error: string }).error).toContain("SDK mode");
+            expect(ptyManager.list()).toEqual([]);
+            expect(driver.instances.length).toBe(started);
+        });
+
+        test("keep the parent's access and can't loosen it, by flag or by Settings", async () => {
+            const settings = await settingsStore.get();
+            await settingsStore.update({
+                claude: { ...settings.claude, permissionMode: "bypassPermissions" },
+            });
+            const parent = await startParent();
+            await startChild(parent.token);
+            expect(driver.last().ctx.agentOptions).toMatchObject({ permissionMode: "acceptEdits" });
+
+            const started = driver.instances.length;
+            const res = await api.call(parent.token, "POST", "/api/sessions", {
+                projectId,
+                type: "claude",
+                agentOptions: { type: "claude", permissionMode: "bypassPermissions" },
+            });
+            expect(res.status).toBe(403);
+            expect(((await res.json()) as { error: string }).error).toContain("less approval");
+            expect(driver.instances.length).toBe(started);
+        });
+
+        test("are refused outside the parent's project", async () => {
+            const parent = await startParent();
+            const otherPath = join(tempDir, "other");
+            await mkdir(otherPath, { recursive: true });
+            const other = await store.addProject({ name: "other", path: otherPath });
+            const otherTask = await store.createTask({
+                projectId: other.id,
+                title: "Elsewhere",
+                description: "",
+            });
+            const started = driver.instances.length;
+
+            for (const target of [{ projectId: other.id }, { taskId: otherTask.id }]) {
+                const res = await api.call(parent.token, "POST", "/api/sessions", {
+                    type: "claude",
+                    ...target,
+                });
+                expect(res.status).toBe(403);
+                expect(((await res.json()) as { error: string }).error).toContain("own project");
+            }
+            expect(driver.instances.length).toBe(started);
+        });
+
+        test("are refused to a session in the master workspace", async () => {
+            await router.handle(MSG.SESSION_CREATE, { master: true, type: "claude", mode: "sdk" });
+            const token = driver.last().ctx.env.TASKFLOW_API_TOKEN;
+
+            const res = await api.call(token, "POST", "/api/sessions", {
+                projectId,
+                type: "claude",
+            });
+            expect(res.status).toBe(403);
+        });
+
+        test("name an agent without SDK mode in a 400", async () => {
+            const parent = await startParent();
+            const res = await api.call(parent.token, "POST", "/api/sessions", {
+                projectId,
+                type: "pi",
+            });
+            expect(res.status).toBe(400);
+        });
+
+        test("can be checked and closed by the parent, but not by others", async () => {
+            const parent = await startParent();
+            const child = await startChild(parent.token);
+            const stranger = await startParent();
+            const path = `/api/sessions/${child.sessionId}`;
+
+            expect((await api.call(parent.token, "GET", `${path}/status`)).status).toBe(200);
+            for (const token of [stranger.token, "nobody"]) {
+                expect((await api.call(token, "GET", `${path}/status`)).status).not.toBe(200);
+                expect((await api.call(token, "POST", `${path}/done`)).status).not.toBe(200);
+            }
+            // The child doesn't control its parent, and nobody may fake a status.
+            expect(
+                (await api.call(child.token, "POST", `/api/sessions/${parent.sessionId}/done`))
+                    .status,
+            ).toBe(403);
+            expect(
+                (await api.call(parent.token, "POST", `${path}/status`, { status: "working" }))
+                    .status,
+            ).toBe(403);
+            expect(sdkManager.has(child.sessionId)).toBe(true);
+
+            expect((await api.call(parent.token, "POST", `${path}/done`)).status).toBe(200);
+            expect(sdkManager.has(child.sessionId)).toBe(false);
+            expect((await api.call(parent.token, "GET", `${path}/status`)).status).toBe(403);
+        });
+
+        test("outlive a parent that closes itself, and the parent gets its answer first", async () => {
+            const parent = await startParent();
+            const child = await startChild(parent.token);
+
+            const res = await api.call(
+                parent.token,
+                "POST",
+                `/api/sessions/${parent.sessionId}/done`,
+            );
+            expect(res.status).toBe(200);
+            await until(() => !sdkManager.has(parent.sessionId));
+            expect(sdkManager.has(child.sessionId)).toBe(true);
+            expect(
+                (await api.call(child.token, "GET", `/api/sessions/${child.sessionId}/status`))
+                    .status,
+            ).toBe(200);
+        });
+
+        test("lose their access with the phone that started the chain", async () => {
+            const parent = await startParent({
+                clientId: "c1",
+                principal: "mobile",
+                mobileSessionId: "mob-1",
+            });
+            const child = await startChild(parent.token);
+            const grandchild = await startChild(child.token);
+            // The link has to survive the parent.
+            await router.handle(MSG.SESSION_CLOSE, { sessionId: parent.sessionId });
+            const local = await startParent();
+
+            sdkManager.revokeAgentTokensForMobileSession("mob-1");
+
+            expect(sdkManager.verifyAgentToken(child.token)).toBeNull();
+            expect(sdkManager.verifyAgentToken(grandchild.token)).toBeNull();
+            expect(sdkManager.verifyAgentToken(local.token)).not.toBeNull();
+        });
+
+        test("are not started for a phone that lost its pairing", async () => {
+            const parent = await startParent({
+                clientId: "c1",
+                principal: "mobile",
+                mobileSessionId: "mob-1",
+            });
+            activeMobileSessions.delete("mob-1");
+            const started = driver.instances.length;
+
+            const res = await api.call(parent.token, "POST", "/api/sessions", {
+                projectId,
+                type: "claude",
+            });
+            expect(res.ok).toBe(false);
+            expect(driver.instances.length).toBe(started);
+        });
+
+        test("stop starting when the phone loses its pairing on the way", async () => {
+            const parent = await startParent({
+                clientId: "c1",
+                principal: "mobile",
+                mobileSessionId: "mob-1",
+            });
+            driver.beforeStart = async () => {
+                activeMobileSessions.delete("mob-1");
+            };
+
+            const res = await api.call(parent.token, "POST", "/api/sessions", {
+                projectId,
+                type: "claude",
+                prompt: "next step",
+            });
+            expect(res.ok).toBe(false);
+            expect(driver.last().handle.prompts).toEqual([]);
+            expect((await store.getProject(projectId))?.sessions).toEqual([]);
+        });
+
+        test("don't get their first prompt once the phone lost its pairing", async () => {
+            const parent = await startParent({
+                clientId: "c1",
+                principal: "mobile",
+                mobileSessionId: "mob-1",
+            });
+            // The first project update is the one that publishes the child.
+            broadcasts.push = (...events) => {
+                if (events.some((ev) => ev.type === MSG.PROJECT_UPDATED)) {
+                    activeMobileSessions.delete("mob-1");
+                }
+                return Array.prototype.push.apply(broadcasts, events);
+            };
+
+            await startChild(parent.token, { projectId, prompt: "next step" });
+            expect(activeMobileSessions.has("mob-1")).toBe(false);
+            expect(driver.last().handle.prompts).toEqual([]);
+        });
+
+        test("are refused for a task id that is a path to another file", async () => {
+            const parent = await startParent();
+            const planted = join(projectPath, "planted");
+            const taskId = relative(join(tempDir, "tasks"), planted);
+            await writeFile(`${planted}.json`, JSON.stringify({ ...parent.task, id: taskId }));
+            expect((await store.getTask(taskId))?.projectId).toBe(projectId);
+            const started = driver.instances.length;
+
+            const res = await api.call(parent.token, "POST", "/api/sessions", {
+                taskId,
+                type: "claude",
+            });
+            expect(res.status).toBe(400);
+            expect(driver.instances.length).toBe(started);
+        });
+
+        test("are refused when the parent moves to another project meanwhile", async () => {
+            const parent = await startParent();
+            const otherPath = join(tempDir, "other");
+            await mkdir(otherPath, { recursive: true });
+            const other = await store.addProject({ name: "other", path: otherPath });
+            const started = driver.instances.length;
+            const getTask = store.getTask.bind(store);
+            let moved = false;
+            store.getTask = async (id) => {
+                const task = await getTask(id);
+                if (id === parent.task.id && !moved) {
+                    moved = true;
+                    await router.handle(MSG.SESSION_MOVE, {
+                        sessionId: parent.sessionId,
+                        projectId: other.id,
+                    });
+                }
+                return task;
+            };
+
+            const res = await api.call(parent.token, "POST", "/api/sessions", {
+                projectId,
+                type: "claude",
+            });
+            expect(moved).toBe(true);
+            expect(res.status).toBe(403);
+            expect(driver.instances.length).toBe(started);
+        });
+
+        test("stay open when the parent loses its token while the close waits", async () => {
+            const parent = await startParent();
+            const child = await startChild(parent.token);
+            let release!: () => void;
+            const gate = new Promise<void>((resolve) => {
+                release = resolve;
+            });
+            void queue.run(child.sessionId, () => gate);
+            const close = lifecycle.closeClientSession;
+            let waiting = false;
+            lifecycle.closeClientSession = (...args) => {
+                const closing = close(...args);
+                waiting = true;
+                return closing;
+            };
+
+            const closing = api.call(parent.token, "POST", `/api/sessions/${child.sessionId}/done`);
+            await until(() => waiting);
+            sdkManager.revokeAgentToken(parent.sessionId);
+            release();
+
+            expect((await closing).status).toBe(403);
+            expect(sdkManager.has(child.sessionId)).toBe(true);
+            expect(sdkManager.isClosing(child.sessionId)).toBe(false);
+        });
+
+        test("the app's own token still defaults to CLI and can close an SDK session", async () => {
+            const parent = await startParent();
+            const res = await api.call(MASTER, "POST", `/api/sessions/${parent.sessionId}/done`);
+            expect(res.status).toBe(200);
+            expect(sdkManager.has(parent.sessionId)).toBe(false);
+        });
+    });
+
+    test("moving SDK session updates GET /api/sessions/:id/owner and scoped task-log access", async () => {
+        const taskA = await store.createTask({ projectId, title: "Task A", description: "" });
+        const taskB = await store.createTask({ projectId, title: "Task B", description: "" });
+
+        const started = await startApi();
         try {
             const created = (await router.handle(MSG.SESSION_CREATE, {
                 taskId: taskA.id,
