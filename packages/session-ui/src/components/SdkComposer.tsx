@@ -529,6 +529,8 @@ export const SdkComposer = memo(function SdkComposer({
         }
     }, [disabled, sending, onResumeQueue]);
 
+    /** The last key the menu took, while it may still be held down. */
+    const slashHeldKeyRef = useRef<string | null>(null);
     /** The open menu's keys; false leaves the key to the composer. */
     const handleSlashKey = (event: React.KeyboardEvent<HTMLTextAreaElement>): boolean => {
         if (!slashOpen || slashWord === null) return false;
@@ -567,9 +569,16 @@ export const SdkComposer = memo(function SdkComposer({
     };
 
     const handleKeyDown = (event: React.KeyboardEvent<HTMLTextAreaElement>) => {
-        if (!event.nativeEvent.isComposing && handleSlashKey(event)) {
-            event.preventDefault();
-            return;
+        if (!event.nativeEvent.isComposing) {
+            // A key held past the menu's closing does nothing more: Enter must not go on to
+            // send the pick, nor Escape to interrupt.
+            const held = event.repeat && slashHeldKeyRef.current === event.key;
+            const taken = handleSlashKey(event) || held;
+            slashHeldKeyRef.current = taken ? event.key : null;
+            if (taken) {
+                event.preventDefault();
+                return;
+            }
         }
         const modPressed = isMac
             ? event.metaKey && !event.ctrlKey
@@ -606,8 +615,7 @@ export const SdkComposer = memo(function SdkComposer({
         if (event.key === "Escape" && !event.nativeEvent.isComposing) {
             if (editingQueued && onCancelEditingQueued) {
                 event.preventDefault();
-                // Holding the Escape that closed the `/` menu must not drop the edit too.
-                if (!event.repeat) onCancelEditingQueued();
+                onCancelEditingQueued();
                 return;
             }
             if (interruptOnEscape && isRunning) {

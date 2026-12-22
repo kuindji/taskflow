@@ -1260,6 +1260,27 @@ describe("SdkComposer slash menu", () => {
         expect(sent).toEqual([]);
     });
 
+    test("holding the key that picked neither sends nor moves the focus", async () => {
+        const { type, press, sent, textarea } = await renderMenu();
+        for (const key of ["Enter", "Tab"]) {
+            await type("/co");
+            await press(key);
+            expect(await press(key, { repeat: true })).toBe(true);
+            expect(textarea.value).toBe("/compact ");
+            expect(sent).toEqual([]);
+        }
+        await press("Enter");
+        expect(sent.map((s) => s.text)).toEqual(["/compact"]);
+    });
+
+    test("holding an arrow keeps moving the highlight", async () => {
+        const { type, press, textarea } = await renderMenu();
+        await type("/");
+        await press("ArrowDown");
+        await press("ArrowDown", { repeat: true });
+        expect(activeName(textarea)).toBe("usage");
+    });
+
     test("picking keeps the rest of the draft and puts the caret before it", async () => {
         const { type, press, textarea, moveCaret } = await renderMenu();
         await type("/co keep this", 3);
@@ -1367,7 +1388,7 @@ describe("SdkComposer slash menu", () => {
         const { type, press, sent, textarea } = await renderMenu();
         await type("/co");
         for (const key of ["Enter", "Tab", "ArrowDown", "Escape"]) {
-            await press(key, { isComposing: true });
+            expect(await press(key, { isComposing: true })).toBe(false);
             expect(activeName(textarea)).toBe("compact");
         }
         expect(await press("Enter", { shiftKey: true })).toBe(false);

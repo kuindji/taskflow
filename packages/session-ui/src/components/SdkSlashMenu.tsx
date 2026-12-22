@@ -1,5 +1,6 @@
 import { useLayoutEffect, useMemo, useRef } from "react";
-import { Popover } from "radix-ui";
+import { Portal } from "radix-ui";
+import { Popper } from "radix-ui/internal";
 import { slashOptionId, type SlashMenuRow } from "../commands/slash-menu";
 import { cn } from "../utils/cn";
 
@@ -80,21 +81,19 @@ export function SdkSlashMenu({
         );
     });
 
+    // Not a Popover: that would take Escape from an input method that is still composing.
     return (
-        <Popover.Root open>
-            <Popover.Anchor virtualRef={anchorRef} />
-            <Popover.Portal>
-                <Popover.Content
+        <Popper.Root>
+            <Popper.Anchor virtualRef={anchorRef} />
+            <Portal.Root asChild>
+                <Popper.Content
                     ref={scrollRef}
-                    role="presentation"
                     side="top"
                     align="start"
                     sideOffset={8}
-                    onOpenAutoFocus={(event) => event.preventDefault()}
-                    onCloseAutoFocus={(event) => event.preventDefault()}
                     // Keeps the focus, and with it the menu, in the textarea.
                     onMouseDown={(event) => event.preventDefault()}
-                    className="border-border bg-popover text-popover-foreground z-50 max-h-[min(16.5rem,var(--radix-popover-content-available-height))] w-(--radix-popover-trigger-width) overflow-y-auto rounded-xl border p-1 shadow-xl">
+                    className="border-border bg-popover text-popover-foreground z-50 max-h-[min(16.5rem,var(--radix-popper-available-height))] w-(--radix-popper-anchor-width) overflow-y-auto rounded-xl border p-1 shadow-xl">
                     {loading ? (
                         <div role="status" className="text-muted-foreground px-2.5 py-2 text-xs">
                             Loading commands…
@@ -104,8 +103,8 @@ export function SdkSlashMenu({
                             {list}
                         </div>
                     )}
-                </Popover.Content>
-            </Popover.Portal>
-        </Popover.Root>
+                </Popper.Content>
+            </Portal.Root>
+        </Popper.Root>
     );
 }
