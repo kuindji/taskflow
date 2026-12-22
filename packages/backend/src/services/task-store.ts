@@ -907,26 +907,19 @@ export class TaskStore {
         ]);
         const archivedForProject = archived.filter((task) => task.projectId === id);
 
+        // One after the other: `deleteTask` also takes the archived copy of a task that has both.
         await Promise.all(tasks.map((task) => this.deleteTask(task.id)));
-        await Promise.all(
-            (project?.sessions ?? []).map((session) => this.deleteSessionHistory(id, session.id)),
-        );
-        await Promise.all(
-            archivedForProject.map(async (task) => {
-                await this.withTaskMutation(task.id, async () => {
-                    await this.removeTaskRecord(this.archivePath(task.id), task.id);
-                });
-                await this.deleteTaskSessionHistory(task.id);
-                await this.removeMediaStores(task.sessions.map((session) => session.id));
-                await this.deleteTaskLog(task.id);
-            }),
-        );
+        await Promise.all(archivedForProject.map((task) => this.deleteArchived(task.id)));
 
         await this.withProjectsMutation(async () => {
             const projects = await this.listProjects();
             const filtered = projects.filter((p) => p.id !== id);
             await writeJsonAtomic(this.config.projectsFile, this.stripEphemeralFields(filtered));
         });
+        // Last: while the project can still stay, its chats need their transcripts.
+        await Promise.all(
+            (project?.sessions ?? []).map((session) => this.deleteSessionHistory(id, session.id)),
+        );
     }
 
     async reorderProjects(orderedIds: string[]): Promise<Project[]> {
@@ -3022,6 +3015,10 @@ export class TaskStore {
         let sessionIds: string[] = [];
         await this.withTaskMutation(id, async () => {
             const task = await this.readTask(filePath);
+            // Its transcripts are those of the active task now.
+            if (!task && !copyPath && (await this.readTask(this.taskPath(id)))) {
+                throw new ConflictError("The task was unarchived meanwhile");
+            }
             sessionIds = task?.sessions.map((session) => session.id) ?? [];
             // First, so a crash between the two can't leave only the copy.
             if (copyPath && (await this.readTaskRecord(copyPath)) !== "absent") {

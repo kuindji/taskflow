@@ -3013,7 +3013,9 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
         rows?: number,
         callerCtx?: ClientContext,
     ): Promise<string> {
-        const reservation = await sessionQueue.run(sessionId, async () => {
+        // Its old process would take the chat with it when it exits.
+        const isExiting = () => ptyManager.isExiting(sessionId);
+        const reservation = await runOnceClosed(sessionId, isExiting, async () => {
             const found = await findSession(sessionId);
             if (!found) throw new Error(`Session not found: ${sessionId}`);
             await assertMobileChatAccess(callerCtx, found.session, found.owner, "resumed");
@@ -3021,6 +3023,28 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
             return reserveResume(found, callerCtx);
         });
         return launchReserved(reservation, { cols, rows, callerCtx });
+    }
+
+    /** Run `work` in the session's queue at a moment when `isClosing` is false. */
+    async function runOnceClosed<T>(
+        sessionId: string,
+        isClosing: () => boolean,
+        work: () => Promise<T>,
+    ): Promise<T> {
+        const deadline = Date.now() + CLOSING_TIMEOUT_MS;
+        for (;;) {
+            while (isClosing()) {
+                if (Date.now() >= deadline) {
+                    throw new Error("The chat is still closing. Try again.");
+                }
+                await Bun.sleep(CLOSING_POLL_MS);
+            }
+            // It may have been closed while this waited for the queue.
+            const done = await sessionQueue.run(sessionId, async () =>
+                isClosing() ? null : { value: await work() },
+            );
+            if (done) return done.value;
+        }
     }
 
     /**
@@ -3156,26 +3180,19 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
         sessionId: string,
         opts: RestoreOptions = {},
     ): Promise<ClosedChatRestoreResponse> {
-        const deadline = Date.now() + CLOSING_TIMEOUT_MS;
-        for (;;) {
-            while (isStillClosing(sessionId)) {
-                if (Date.now() >= deadline) {
-                    throw new Error("The chat is still closing. Try again.");
-                }
-                await Bun.sleep(CLOSING_POLL_MS);
-            }
-            // Wrapped: the queue must not wait for a launch that needs the queue itself.
-            const answer = await sessionQueue.run(sessionId, () => restoreQueued(sessionId, opts));
-            if (answer) return answer.result;
-        }
+        const answer = await runOnceClosed(
+            sessionId,
+            () => isStillClosing(sessionId),
+            () => restoreQueued(sessionId, opts),
+        );
+        return answer.result;
     }
 
-    /** Null: the chat was being closed while this waited for the queue. */
+    /** The result is wrapped: the queue must not wait for a launch that needs the queue itself. */
     async function restoreQueued(
         sessionId: string,
         opts: RestoreOptions,
-    ): Promise<{ result: Promise<ClosedChatRestoreResponse> } | null> {
-        if (isStillClosing(sessionId)) return null;
+    ): Promise<{ result: Promise<ClosedChatRestoreResponse> }> {
         const open = await findSession(sessionId);
         const entry = closedChats?.get(sessionId);
         const session = open?.session ?? entry?.ref;
@@ -3496,6 +3513,14 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
         for (const owner of ownerKeys.map(ownerFromKey)) {
             for (const { id } of await listOwnedSessionRefs(owner)) {
                 await sessionQueue.run(id, () => retireQueued(id, owner));
+            }
+            // Another instance may have been writing the task while it was listed.
+            const left = await listOwnedSessionRefs(owner);
+            if (
+                left.some((ref) => ref.instance === config.instanceId) ||
+                (await taskStore.ownerRecordState(owner)) === "unreadable"
+            ) {
+                throw new Error("The task can't be read right now. Try again.");
             }
         }
     }

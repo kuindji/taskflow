@@ -75,6 +75,10 @@ class FakePtyManager {
 
     resize(): void {}
 
+    isExiting(): boolean {
+        return false;
+    }
+
     has(id: string): boolean {
         return this.sessions.has(id);
     }

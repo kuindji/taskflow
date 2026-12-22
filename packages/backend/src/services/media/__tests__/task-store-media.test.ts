@@ -3,6 +3,7 @@ import { mkdir, mkdtemp, readFile, realpath, rm, stat, utimes, writeFile } from 
 import { tmpdir } from "os";
 import { join } from "path";
 import type { SessionRef } from "@taskflow/shared";
+import { expectRejects } from "../../../../tests/expect-rejects";
 import { TaskStore } from "../../task-store";
 import { createMediaStore, type MediaStore } from "../media-store";
 
@@ -63,7 +64,9 @@ describe("TaskStore removes session media stores", () => {
     }
 
     async function makeTask(title: string, sessions: SessionRef[]) {
-        const project = await store.addProject({ name: `p-${title}`, path: projectPath });
+        const path = join(projectPath, title);
+        await mkdir(path);
+        const project = await store.addProject({ name: `p-${title}`, path });
         const task = await store.createTask({ projectId: project.id, title, description: "" });
         await store.updateTask(task.id, { sessions });
         return { project, task };
@@ -85,22 +88,38 @@ describe("TaskStore removes session media stores", () => {
         expect(await exists(other)).toBe(true);
     });
 
-    test("deleting a task spares a chat only an outdated archived copy names", async () => {
-        const { task, project } = await makeTask("copy", [ref("s-moved")]);
-        const target = await store.createTask({
-            projectId: project.id,
-            title: "Target",
-            description: "",
+    for (const [what, remove] of [
+        ["task", (taskId: string) => store.deleteTask(taskId)],
+        ["project", (_: string, projectId: string) => store.removeProject(projectId)],
+    ] as const) {
+        test(`deleting a ${what} spares a chat only an outdated archived copy names`, async () => {
+            const { task, project } = await makeTask("copy", [ref("s-moved")]);
+            const { task: target } = await makeTask("target", []);
+            const dir = await seedMedia("s-moved");
+            // What an unarchive that was cut short leaves.
+            const active = await readFile(join(tempDir, "tasks", `${task.id}.json`), "utf-8");
+            await store.archiveTask(task.id);
+            await writeFile(join(tempDir, "tasks", `${task.id}.json`), active);
+            await store.updateTask(task.id, { sessions: [] });
+            await store.updateTask(target.id, { sessions: [ref("s-moved")] });
+            await remove(task.id, project.id);
+            expect(await store.getArchived(task.id)).toBeNull();
+            expect(await exists(dir)).toBe(true);
         });
-        const dir = await seedMedia("s-moved");
-        // What an unarchive that was cut short leaves.
-        const active = await readFile(join(tempDir, "tasks", `${task.id}.json`), "utf-8");
-        await store.archiveTask(task.id);
-        await writeFile(join(tempDir, "tasks", `${task.id}.json`), active);
-        await store.updateTask(task.id, { sessions: [] });
-        await store.updateTask(target.id, { sessions: [ref("s-moved")] });
-        await store.deleteTask(task.id);
-        expect(await store.getArchived(task.id)).toBeNull();
+    }
+
+    test("a project that can't be removed keeps the media of its chats", async () => {
+        const { project } = await makeTask("stays", []);
+        await store.updateProject(project.id, { sessions: [ref("s-project")] });
+        const dir = await seedMedia("s-project");
+        const listProjects = store.listProjects.bind(store);
+        // Fails once it is about to be rewritten.
+        store.deleteTask = async () => {
+            store.listProjects = () => Promise.reject(new Error("locked"));
+        };
+        await expectRejects(store.removeProject(project.id), "locked");
+        store.listProjects = listProjects;
+        expect((await store.getProject(project.id))?.sessions).toHaveLength(1);
         expect(await exists(dir)).toBe(true);
     });
 

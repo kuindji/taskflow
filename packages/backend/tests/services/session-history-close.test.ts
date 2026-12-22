@@ -410,6 +410,8 @@ describe("closing a chat into history", () => {
             if (!entry) throw new Error("no entry");
             await closedChats.forget(id);
             await store.updateTask(taskId, { sessions: [{ ...entry.ref, state: "interrupted" }] });
+            // A resume waits for the old process. This is what holds if one gets past that.
+            ptyManager.isExiting = () => false;
             await lifecycle.resumeSession(id);
             tray.setSessionStatus(id, "working");
             broadcasts.length = 0;
@@ -424,6 +426,23 @@ describe("closing a chat into history", () => {
             expect(tray.getSessionStatus(id)).toBe("working");
             expect(broadcasts).toEqual([]);
             expect(closedChats.all()).toEqual([]);
+        });
+
+        it("resumes only once the old process of a chat that could not be stored is gone", async () => {
+            const { lifecycle, ptyManager, closedChats } = harness;
+            const id = await startCliChat({ prompt: "hello" });
+            ptyManager.holdExits = true;
+            const put = closedChats.put.bind(closedChats);
+            closedChats.put = () => Promise.reject(new Error("disk full"));
+            await expectRejects(lifecycle.closeClientSession(id), "disk full");
+            const resumed = lifecycle.resumeSession(id);
+            await Bun.sleep(30);
+            expect(ptyManager.spawns).toHaveLength(1);
+            ptyManager.releaseExits();
+            await resumed;
+            await settle();
+            expect((await refOf(id))?.state).toBe("live");
+            closedChats.put = put;
         });
 
         it("kills the process also when the chat can't be stored", async () => {
@@ -517,22 +536,50 @@ describe("closing a chat into history", () => {
             expect((await refOf(running))?.state).toBe("interrupted");
         });
 
-        it("keeps the history of a task that is still there after the deletion", async () => {
+        it("keeps the chats of a task that is unarchived while it is being deleted", async () => {
             const { lifecycle, store, closedChats } = harness;
             const id = await startSdkChat();
             await lifecycle.closeClientSession(id);
             await store.archiveTask(taskId);
-            await lifecycle.withTaskCascadeRemoval(
-                taskId,
-                async () => {
+            const remove = (work: () => Promise<void>) =>
+                lifecycle.withTaskCascadeRemoval(taskId, work, { chats: "delete" });
+            await expectRejects(
+                remove(async () => {
                     // Another client, before this one gets to the record.
-                    await store.unarchiveTask(taskId);
+                    const task = await store.unarchiveTask(taskId);
+                    await addRef(task);
                     await store.deleteArchived(taskId);
-                },
-                { chats: "delete" },
+                }),
+                "unarchived meanwhile",
             );
-            expect(await store.getTask(taskId)).not.toBeNull();
+            expect(await sessionsOf()).toEqual(["s1"]);
+            expect(await exists(logPath(taskId, "s1"))).toBe(true);
             expect(closedChats.get(id)).toBeDefined();
+
+            // And when it comes back right after its record was deleted.
+            await remove(async () => {});
+            expect(closedChats.get(id)).toBeDefined();
+        });
+
+        it("doesn't archive a task it could not read a moment ago", async () => {
+            const { lifecycle, store, closedChats } = harness;
+            const id = await startSdkChat();
+            const archive = () =>
+                lifecycle.withTaskCascadeRemoval(taskId, () => store.archiveTask(taskId), {
+                    chats: "keep",
+                });
+            const getTask = store.getTask;
+            harness.driver.last().handle.close = async () => {
+                store.getTask = () => {
+                    store.getTask = getTask;
+                    return Promise.resolve(null);
+                };
+            };
+            await expectRejects(archive(), "can't be read right now");
+            expect(await sessionsOf()).toEqual([id]);
+            await archive();
+            expect(closedChats.get(id)).toBeDefined();
+            expect((await store.getArchived(taskId))?.sessions).toEqual([]);
         });
 
         it("keeps nothing of a chat whose process exits after its task was deleted", async () => {
