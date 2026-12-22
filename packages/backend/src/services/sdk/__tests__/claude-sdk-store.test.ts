@@ -171,6 +171,17 @@ describe("Claude SDK store", () => {
             expect(store.active().version).toBe("0.3.358");
         });
 
+        test("an SDK made for a newer CLI than its number says is not kept for an older one", async () => {
+            await registry.publish("0.3.358", { claudeCodeVersion: "2.1.360" });
+            const store = open();
+            await store.follow("2.1.360");
+            expect(store.active().version).toBe("0.3.358");
+            expect((await reopen("2.1.359")).active().builtIn).toBe(true);
+            expect((await reopen("2.1.360")).active().version).toBe("0.3.358");
+            await store.follow("2.1.359");
+            expect(store.active().builtIn).toBe(true);
+        });
+
         test.each(["2.1.355", "2.1.300", "2.2.0", "3.1.360", "2.1.360-beta.1", "nonsense"])(
             "CLI %s uses the built-in SDK without a lookup",
             async (cliVersion) => {
@@ -555,6 +566,45 @@ describe("Claude SDK store", () => {
             await following;
             expect(store.active().builtIn).toBe(true);
             expect((await reopen("2.1.360")).active().builtIn).toBe(true);
+        });
+    });
+
+    describe("a version marked by another backend meanwhile", () => {
+        test("is not gone back to when the CLI is downgraded", async () => {
+            await registry.publish("0.3.358");
+            await registry.publish("0.3.360");
+            const store = open();
+            await store.follow("2.1.358");
+            await store.follow("2.1.360");
+            await open({ instanceId: "dev" }).markBad("0.3.358");
+            const seen: string[] = [];
+            store.onActiveChanged(() => seen.push(store.active().version));
+            await store.follow("2.1.359");
+            expect(seen).toEqual([BUILT_IN]);
+        });
+
+        test("is not restored when the mark comes while it loads", async () => {
+            const loading = join(dir, "..", "loading");
+            const go = join(dir, "..", "go");
+            const module = `
+                import { existsSync, writeFileSync } from "fs";
+                writeFileSync(${JSON.stringify(loading)}, "");
+                while (!existsSync(${JSON.stringify(go)})) await Bun.sleep(1);
+                export const query = () => {};`;
+            await mkdir(join(dir, "0.3.360"), { recursive: true });
+            await writeFile(join(dir, "0.3.360", "sdk.mjs"), module);
+            await writeFile(
+                join(dir, "0.3.360", "taskflow.json"),
+                JSON.stringify({ sha512: sha512(Buffer.from(module)).slice("sha512-".length) }),
+            );
+            await writeFile(join(dir, "state-main.json"), JSON.stringify({ active: "0.3.360" }));
+            const store = open();
+            const restored = store.init("2.1.360");
+            while (!existsSync(loading)) await Bun.sleep(1);
+            await open({ instanceId: "dev" }).markBad("0.3.360");
+            await writeFile(go, "");
+            await restored;
+            expect(store.active().builtIn).toBe(true);
         });
     });
 

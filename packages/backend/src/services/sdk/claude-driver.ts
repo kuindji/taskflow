@@ -2570,7 +2570,15 @@ export class ClaudeSdkDriver implements SdkSessionDriver {
                 } catch {
                     // Ignore close errors on a failed startup.
                 }
-                await runtime?.consumed.catch(() => undefined);
+                if (!runtime) return;
+                // A broken SDK may never end its messages. They are ignored by now.
+                let timer: ReturnType<typeof setTimeout> | undefined;
+                await Promise.race([
+                    runtime.consumed.catch(() => undefined),
+                    new Promise<void>((resolve) => {
+                        timer = setTimeout(resolve, this.stopTimeoutMs);
+                    }),
+                ]).finally(() => clearTimeout(timer));
             };
             const stopResult = await stopRecordedProcessTree();
             if (!stopResult.ok) {

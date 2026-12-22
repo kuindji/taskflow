@@ -10,7 +10,7 @@ function setup() {
     const updates: ProviderUpdatePayload[] = [];
     registerProviderUpdateHandlers({
         router,
-        claudeSdkInfo: () => ({ version: "0.3.360", builtIn: false }),
+        claudeSdkInfo: () => Promise.resolve({ version: "0.3.360", builtIn: false }),
         providerUpdates: {
             list(options) {
                 lists.push(options);

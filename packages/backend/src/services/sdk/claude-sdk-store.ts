@@ -78,6 +78,8 @@ interface Choice {
 
 interface Release {
     version: string;
+    /** What the manifest says the SDK is made for. */
+    claudeCodeVersion: string;
     tarball: string;
     integrity: string;
 }
@@ -144,6 +146,8 @@ function createClaudeSdkStore(deps: ClaudeSdkStoreDeps): ClaudeSdkStore {
     const bad = new Set<string>();
     /** Good downloads this process could not import. It would get the same failure again. */
     const unloadable = new Set<string>();
+    /** The CLI patch a version is made for, where its number says less than its manifest. */
+    const madeFor = new Map<string, number>();
     const listeners = new Set<() => void>();
 
     let wish: Wish = { cliVersion: null, useBuiltIn: false, online: false };
@@ -159,6 +163,7 @@ function createClaudeSdkStore(deps: ClaudeSdkStoreDeps): ClaudeSdkStore {
             cliPatch !== null &&
             patch > builtInPatch &&
             patch <= cliPatch &&
+            (madeFor.get(version) ?? patch) <= cliPatch &&
             !bad.has(version) &&
             !unloadable.has(version)
         );
@@ -245,11 +250,10 @@ function createClaudeSdkStore(deps: ClaudeSdkStoreDeps): ClaudeSdkStore {
         const folder = join(dir, version);
         const file = join(folder, MODULE_FILE);
         try {
-            const recorded = field(
-                JSON.parse(await readFile(join(folder, RECORD_FILE), "utf-8")),
-                "sha512",
-            );
-            if (recorded !== sha512(await readFile(file))) {
+            const record: unknown = JSON.parse(await readFile(join(folder, RECORD_FILE), "utf-8"));
+            const cliPatch = patchOf(field(record, "claudeCodeVersion"), CLI_LINE);
+            if (cliPatch !== null) madeFor.set(version, cliPatch);
+            if (field(record, "sha512") !== sha512(await readFile(file))) {
                 log(`SDK ${version} was changed on disk`, folder);
                 return "broken";
             }
@@ -288,8 +292,11 @@ function createClaudeSdkStore(deps: ClaudeSdkStoreDeps): ClaudeSdkStore {
         const active = await restore(choice.active, handled);
         const older = await restore(choice.previous, handled);
         if (older) previous = older;
-        const sdk = active ?? older;
-        if (sdk) activate(sdk, handled);
+        // Another backend may have marked one while they loaded.
+        await readBad();
+        for (const sdk of [active, older]) {
+            if (sdk && isUsable(sdk.version, handled)) return activate(sdk, handled);
+        }
     }
 
     /** null: there is no such thing. */
@@ -309,19 +316,19 @@ function createClaudeSdkStore(deps: ClaudeSdkStoreDeps): ClaudeSdkStore {
         return response.json();
     }
 
-    /** The release and the CLI patch it is made for; null when it can't be used. */
-    async function findRelease(
-        version: string,
-        signal: AbortSignal,
-    ): Promise<{ release: Release; cliPatch: number } | null> {
+    /** null when it can't be used. */
+    async function findRelease(version: string, signal: AbortSignal): Promise<Release | null> {
         const manifest = await lookup(`/${version}`, signal);
-        const cliPatch = patchOf(field(manifest, "claudeCodeVersion"), CLI_LINE);
+        const claudeCodeVersion = field(manifest, "claudeCodeVersion");
+        const cliPatch = patchOf(claudeCodeVersion, CLI_LINE);
         const dist = field(manifest, "dist");
         const tarball = field(dist, "tarball");
         const integrity = field(dist, "integrity");
         if (field(manifest, "version") !== version || cliPatch === null) return null;
+        if (typeof claudeCodeVersion !== "string") return null;
         if (typeof tarball !== "string" || typeof integrity !== "string") return null;
-        return { release: { version, tarball, integrity }, cliPatch };
+        madeFor.set(version, cliPatch);
+        return { version, claudeCodeVersion, tarball, integrity };
     }
 
     /** Better matches than the active SDK, best first: the exact one, then the nearest below it. */
@@ -332,8 +339,8 @@ function createClaudeSdkStore(deps: ClaudeSdkStoreDeps): ClaudeSdkStore {
     ): AsyncGenerator<Release> {
         const exact = `${SDK_LINE}.${cliPatch}`;
         if (isUsable(exact, handled)) {
-            const found = await findRelease(exact, signal);
-            if (found?.cliPatch === cliPatch) yield found.release;
+            const release = await findRelease(exact, signal);
+            if (release?.claudeCodeVersion === handled.cliVersion) yield release;
         }
         const listed = await lookup("", signal, {
             // The short form; the full one is many times larger.
@@ -345,8 +352,8 @@ function createClaudeSdkStore(deps: ClaudeSdkStoreDeps): ClaudeSdkStore {
         for (const version of versions) {
             if (version === current.version) return;
             if (!isUsable(version, handled)) continue;
-            const found = await findRelease(version, signal);
-            if (found && found.cliPatch <= cliPatch) yield found.release;
+            const release = await findRelease(version, signal);
+            if (release && isUsable(version, handled)) yield release;
         }
     }
 
@@ -368,7 +375,11 @@ function createClaudeSdkStore(deps: ClaudeSdkStoreDeps): ClaudeSdkStore {
     }
 
     /** Writes the files we keep, by our own names, into `folder`. */
-    async function unpack(tarball: Uint8Array, folder: string): Promise<void> {
+    async function unpack(
+        tarball: Uint8Array,
+        claudeCodeVersion: string,
+        folder: string,
+    ): Promise<void> {
         const tar = await promisify(gunzip)(tarball, { maxOutputLength: limits.unpacked });
         const files = await new Bun.Archive(tar).files();
         await mkdir(folder, { recursive: true });
@@ -383,7 +394,7 @@ function createClaudeSdkStore(deps: ClaudeSdkStoreDeps): ClaudeSdkStore {
                 if (bytes.byteLength > limits.module) throw new Error(`${name} is too large`);
                 await writeFile(
                     join(folder, RECORD_FILE),
-                    JSON.stringify({ sha512: sha512(bytes) }),
+                    JSON.stringify({ sha512: sha512(bytes), claudeCodeVersion }),
                 );
             }
             await writeFile(join(folder, name), bytes);
@@ -419,7 +430,7 @@ function createClaudeSdkStore(deps: ClaudeSdkStoreDeps): ClaudeSdkStore {
                 await rename(unpacked, join(dir, version));
                 sdk = await loadOrRemove(version);
             }
-            if (!sdk || wish !== handled) return false;
+            if (!sdk || wish !== handled || !isUsable(version, handled)) return false;
             const before = await readOwnChoice();
             const choice: Choice = {
                 active: version,
@@ -445,7 +456,7 @@ function createClaudeSdkStore(deps: ClaudeSdkStoreDeps): ClaudeSdkStore {
         const tarball = await download(release, signal);
         const folder = join(dir, `${TEMP_PREFIX}${randomUUID()}`);
         try {
-            await unpack(tarball, folder);
+            await unpack(tarball, release.claudeCodeVersion, folder);
             return await adopt(release.version, handled, folder);
         } finally {
             await rm(folder, { recursive: true, force: true });
@@ -454,11 +465,13 @@ function createClaudeSdkStore(deps: ClaudeSdkStoreDeps): ClaudeSdkStore {
 
     async function fulfil(handled: Wish, signal: AbortSignal): Promise<void> {
         const cliPatch = patchOf(handled.cliVersion, CLI_LINE);
-        // Before anything is read: what we know already rules an SDK out at once.
-        leaveUnusable();
+        try {
+            // First: the version we would go back to may be marked by now.
+            await readBad();
+        } finally {
+            leaveUnusable();
+        }
         if (handled.useBuiltIn || cliPatch === null || cliPatch <= builtInPatch) return;
-        await readBad();
-        leaveUnusable();
         if (current.builtIn) await restoreChoice(handled);
         if (!handled.online || current.version === `${SDK_LINE}.${cliPatch}`) return;
         for await (const release of findMatches(cliPatch, handled, signal)) {

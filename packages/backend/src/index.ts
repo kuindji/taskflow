@@ -381,7 +381,12 @@ async function main() {
             dir: config.claudeSdkDir,
             instanceId: config.instanceId,
         });
-        const useBuiltInClaudeSdk = async () => (await settingsStore.get()).claude.useBuiltInSdk;
+        /** Other backends change the settings file too, so it is read before every use. */
+        const useBuiltInClaudeSdk = async (): Promise<boolean> => {
+            const { useBuiltInSdk } = (await settingsStore.get()).claude;
+            claudeSdkStore.setUseBuiltIn(useBuiltInSdk);
+            return useBuiltInSdk;
+        };
         // The attachment store needs the manager (uploadTarget), so it is built after it.
         const attachmentsRef: { current?: AttachmentStore } = {};
         const sdkSessionManager = new SdkSessionManager({
@@ -698,7 +703,7 @@ async function main() {
         });
         registerAttributeHandlers({ router, store, broadcast: server.broadcast });
         const agents = await detectAgents();
-        claudeSdkStore.setUseBuiltIn(await useBuiltInClaudeSdk());
+        await useBuiltInClaudeSdk();
         await claudeSdkStore.init(
             readVersion(agents.find(({ type }) => type === "claude")?.version ?? ""),
         );
@@ -803,8 +808,7 @@ async function main() {
             broadcast: server.broadcast,
         });
         const followClaude = async (cliVersion: string | undefined) => {
-            // Another backend may have changed the settings file.
-            claudeSdkStore.setUseBuiltIn(await useBuiltInClaudeSdk());
+            await useBuiltInClaudeSdk();
             if (cliVersion) await claudeSdkStore.follow(cliVersion);
         };
         providerUpdates.onChecked(({ claude }) => {
@@ -819,7 +823,14 @@ async function main() {
         claudeSdkStore.onActiveChanged(() => {
             server.broadcast({ type: MSG.CLAUDE_SDK_INFO, payload: claudeSdkInfo() });
         });
-        registerProviderUpdateHandlers({ router, providerUpdates, claudeSdkInfo });
+        registerProviderUpdateHandlers({
+            router,
+            providerUpdates,
+            claudeSdkInfo: async () => {
+                await useBuiltInClaudeSdk();
+                return claudeSdkInfo();
+            },
+        });
         registerBrowserHandlers({ router, browserTabService });
         registerSimHandlers({ router, simTabService });
         const generateScheduleName = createScheduleNameGenerator({ builtinActionRunner });

@@ -10,7 +10,7 @@ import type { ProviderUpdateService } from "../services/provider-updates/provide
 interface ProviderUpdateHandlerDeps {
     router: Router;
     providerUpdates: Pick<ProviderUpdateService, "list" | "update">;
-    claudeSdkInfo: () => ClaudeSdkInfo;
+    claudeSdkInfo: () => Promise<ClaudeSdkInfo>;
 }
 
 function fieldsOf(payload: unknown): Record<string, unknown> {
@@ -26,7 +26,7 @@ function registerProviderUpdateHandlers({
         providerUpdates.list({ recheck: fieldsOf(payload).recheck === true }),
     );
 
-    router.register(MSG.CLAUDE_SDK_INFO, () => Promise.resolve(claudeSdkInfo()));
+    router.register(MSG.CLAUDE_SDK_INFO, claudeSdkInfo);
 
     router.register(MSG.PROVIDER_UPDATE, async (payload): Promise<ProviderUpdateResult> => {
         const { type, confirmedSessions } = fieldsOf(payload);

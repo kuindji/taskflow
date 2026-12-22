@@ -295,6 +295,25 @@ describe("ClaudeSdkDriver with a downloaded SDK", () => {
         expect(stops).toBe(2);
     });
 
+    test("an SDK that never ends its messages does not hold up the second attempt", async () => {
+        const hanging = failingSdk("protocol mismatch");
+        const builtIn = workingSdk();
+        const { driver, marked } = setUp({
+            downloaded: (params) => {
+                const started = hanging.queryFn(params);
+                hanging.getLast().onClose = () => {
+                    throw new Error("close failed too");
+                };
+                return started;
+            },
+            builtIn: builtIn.queryFn,
+            deps: { stopTimeoutMs: 20 },
+        });
+        const handle = await driver.start(makeStartCtx(), createEventCollector().callbacks);
+        expect(marked).toEqual([DOWNLOADED]);
+        await handle.close();
+    });
+
     test("a running session keeps its SDK when another becomes active", async () => {
         const first = workingSdk();
         const second = workingSdk();
