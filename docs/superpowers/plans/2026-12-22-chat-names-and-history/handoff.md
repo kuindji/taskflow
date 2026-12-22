@@ -9,7 +9,7 @@
 - **Section 1b (tasks 1.4–1.6): done 2026-12-22.** Commits `a651c931` close, `9f2db52f` restore, `49100f5b` requests, and the review fixes `e69eb1ab`, `1c1b02c6`, `0f0b89f7`, `406f1f4f`, `b7d07bd7`, `b9d60585`, `0be0acf2`, `788ac544`. The backend part of history works; nothing in the UI uses it yet.
 - 1b was reviewed eight times (7, 6, 5, 4, 2, 2, 3, 2 findings), the ceiling. Every P1 and P2 is fixed or accepted (below). The last fix, `788ac544`, was not reviewed again: include it in the review of 2. The owner said to go on with 2 (2026-12-22).
 - **Section 2 (tasks 2.1–2.4): done 2026-12-22.** Commits `c416647a` late id search, `ac1db618` Claude hook, `f8521272` first message, `3ffa4e5a` names, and the review fixes `0616639d`, `a9ffdddc`, `e7694083`, `3154068a`, `c202c692`, `1faea6d5`, `aa79c86b`, `3935302c`, `5a4ba816`, `88884eb8`. Chats get names; nothing in the UI changed.
-- 2 was reviewed eight times (9, 7, 7, 6, 5, 5, 5, 3 findings), the ceiling. Every P1 and P2 is fixed or accepted (below). The last fix, `88884eb8`, was not reviewed again: include it in the review of 3. Stopped there for the owner.
+- 2 was reviewed eight times (9, 7, 7, 6, 5, 5, 5, 3 findings), the ceiling. Every P1 and P2 is fixed or accepted (below). The last fix, `88884eb8`, was not reviewed again: include it in the review of 3. The owner said to go on with 3 (2026-12-22).
 - Sections 3–5: not started.
 - Plan approved by the owner on 2026-12-22: Claude implements, Sol reviews, chained Taskflow sessions. See `chain.md`.
 
