@@ -29,7 +29,7 @@ interface ClosedChatListResponse { chats: ClosedChat[] }                     // 
 interface ClosedChatRestorePayload { sessionId: string; cols?: number; rows?: number }
 interface ClosedChatRestoreResponse {
     sessionId: string;
-    /** resumed: live tab. read-only: SDK tab, interrupted, with the reason. not-restorable: still in history. */
+    /** resumed: the agent was started; a terminal chat can still fall back into history within 10 seconds (1.5). read-only: SDK tab, interrupted, with the reason. not-restorable: still in history. */
     outcome: "resumed" | "read-only" | "not-restorable";
     reason?: string;
 }
@@ -84,7 +84,9 @@ interface ClosedChatStore {
     cancelReturn(sessionId: string): Promise<void>;      // a failed return: history keeps the transcript
     forget(sessionId: string): Promise<void>;       // entry only, after a restore: media stays
     remove(sessionId: string): Promise<ClosedChatEntry | undefined>;   // entry, transcript and media
-    removeOwners(ownerIds: string[]): Promise<void>;     // in every instance's folder
+    ofOwners(ownerIds: ReadonlySet<string>): ClosedChatEntry[];
+    markOwnersDeleted(ownerIds: string[]): Promise<void>;   // before the owners are deleted
+    deletedOwners(now: number): Promise<Set<string>>;       // drops marks older than 31 days
     expired(now: number): ClosedChatEntry[];        // closed more than 30 days ago
 }
 function createClosedChatStore(deps: { root: string; instanceId: string; taskStore: TaskStore; mediaStore?: MediaStore }): ClosedChatStore
@@ -97,13 +99,15 @@ detachSdkTranscript(ownerId: string, sessionId: string, toPath: string): Promise
 attachSdkTranscript(fromPath: string, ownerId: string, sessionId: string): Promise<void>;
 ```
 
-Layout: `<root>/<instanceId>/<sessionId>/entry.json` and `transcript.sdk.jsonl`. Write JSON with `writeJsonAtomic`. The index is in memory: one process owns an instance's folder. Reject a session id that isn't `/^[\w-]+$/` (it becomes a path).
+Layout: `<root>/<instanceId>/<sessionId>/entry.json` and `transcript.sdk.jsonl`. The index is in memory: one process owns an instance's folder. Reject a session id that isn't `/^[\w-]+$/` (it becomes a path).
+
+**Entry writes.** In a Dropbox folder `writeJsonAtomic` overwrites in place, so a crash can leave a torn `entry.json`. Always write the new content to `entry.next.json` first, then to `entry.json`, then remove or empty `entry.next.json`. `init` uses `entry.next.json` when `entry.json` can't be parsed, and repairs it.
 
 **The store has no lock of its own.** Everything that changes one entry runs in the lifecycle's `sessionQueue` for that id (1.4–1.6), so a restore, a delete and an expiry can't interleave.
 
 **Transcript moves.** `renameSessionLog` falls back to a copy where the folder refuses renames (Dropbox), so a temp file plus rename is no way out. Make the fallback check the destination (same byte length and SHA-256) before it empties the source, and throw if it differs. Then the source is complete for as long as it has content. A crash can leave a partial destination beside it, and 1.3 picks the source.
 
-`removeOwners` deletes the matching entry folders under every instance's folder, because tasks and projects are shared between instances. It removes media only for its own; another instance's media sweep takes the rest once the entry is gone.
+**Deleted owners.** Tasks and projects are shared between instances, history isn't. `markOwnersDeleted` writes one small file per id, `<root>/deleted-owners/<ownerId>.json` with `{ deletedAt }`, that every instance reads. Each removes its own entries (1.4). Marks outlive the 30 days of any entry, so none is missed.
 
 - [ ] Write failing tests:
   - put then list: newest first, only that owner's; a task and a project with the same id string don't mix.
@@ -112,7 +116,8 @@ Layout: `<root>/<instanceId>/<sessionId>/entry.json` and `transcript.sdk.jsonl`.
   - `cancelReturn` after a failed return: entry listed, transcript complete in history, nothing in `session-logs`.
   - a new store on the same folder sees the entries; a corrupt `entry.json` is skipped and still on disk.
   - `expired(now)`: closed 30 days and 1 ms ago is in, 29 days ago is not.
-  - `removeOwners(["t1"])` removes entry, transcript and media of `t1` only, and `t1`'s entry in a second instance's folder.
+  - a torn `entry.json` beside a complete `entry.next.json`: the entry is loaded, with `returning` if it was set. A torn `entry.next.json` beside a good `entry.json`: the good one.
+  - a mark written by one store is seen by a second instance's store; after 31 days it is gone.
   - `forget` leaves the media folder in place; `remove` deletes it.
 - [ ] Run `bun test packages/backend/tests/services/closed-chat-store.test.ts`. Expected: FAIL, module not found.
 - [ ] Implement. Run again. Expected: PASS.
@@ -134,13 +139,13 @@ Layout: `<root>/<instanceId>/<sessionId>/entry.json` and `transcript.sdk.jsonl`.
 | set | the history copy if it has content, else the one in `session-logs` |
 | not set | the one in `session-logs` if it has content, else the history copy |
 
-This holds because of the write order: closing writes the entry, moves the transcript, then removes the ref; restoring adds the ref, marks `returning`, moves the transcript, then forgets the entry.
+This holds because of the write order: closing writes the entry, moves the transcript, then removes the ref; restoring adds the ref, marks `returning`, moves the transcript, reserves the resume, then forgets the entry.
 
 **Archived tasks:** a ref of this instance on an archived task goes into history, as in 1.4. It is there because another instance archived the task (or because of a crash).
 
-Do not delete entries because their owner can't be found: a torn or unreadable task file looks the same. A real deletion removes the entries itself (1.4); anything it missed goes when it expires.
+Do not delete entries because their owner can't be found: a torn or unreadable task file looks the same. A real deletion leaves a mark (1.2), and `purgeClosedChats` (1.4) acts on it.
 
-Start-up order in `index.ts`: `mediaStore.init()`, closed-chat `init()`, `repairClosedChats`, `repairMovedSessions`, `reconcileInterruptedSessions`, `sweepOrphanSessionLogs(ids of all entries)`, then the lifecycle's `expireClosedChats()` (1.4), and again every 24 hours. Clear that timer on shutdown.
+Start-up order in `index.ts`: `mediaStore.init()`, closed-chat `init()`, `repairClosedChats`, `repairMovedSessions`, `reconcileInterruptedSessions`, `sweepOrphanSessionLogs(ids of all entries)`, then the lifecycle's `purgeClosedChats()` (1.4), and again every 24 hours. Clear that timer on shutdown.
 
 - [ ] Write failing tests, each building the on-disk state by hand, then running repair, reconcile and the sweep:
   - crash after the entry was written, transcript not moved, ref present: ref is interrupted, transcript in `session-logs`, no entry.
@@ -148,7 +153,8 @@ Start-up order in `index.ts`: `mediaStore.init()`, closed-chat `init()`, `repair
   - **crash during a fallback copy**, closing (partial copy in history) and restoring (partial copy in `session-logs`, `returning` set): the complete transcript ends up in `session-logs`.
   - restore crashed after the ref was added: same result.
   - finished close (entry, no ref): entry and transcript untouched, and media older than 24 hours survives the sweep.
-  - entry whose task file is missing: kept.
+  - entry whose task file is missing: kept. With a deletion mark for that task: removed with transcript and media.
+  - crash while `returning` was being written (torn `entry.json`): the transcript is back in `session-logs`.
   - archived task with one ref of this instance and one of another: the first becomes an entry with its transcript; the second is untouched.
 - [ ] Run `bun test packages/backend/tests/services/closed-chat-repair.test.ts`. Expected: FAIL. Implement. Expected: PASS.
 - [ ] Commit: `feat(history): repair half-finished closes and restores at start-up`
@@ -159,13 +165,13 @@ Start-up order in `index.ts`: `mediaStore.init()`, closed-chat `init()`, `repair
 - Modify: `packages/backend/src/services/session-lifecycle.ts`, `packages/backend/src/services/pty-manager.ts`, `packages/backend/src/handlers/task.ts` and `api/routes/task-routes.ts` (archive, delete), `packages/backend/src/handlers/project.ts` and `api/routes/project-routes.ts` (removal), `packages/backend/src/index.ts`
 - Test: `packages/backend/tests/services/session-history-close.test.ts` (new), `packages/backend/tests/services/pty-manager.test.ts`; follow the fakes in `tests/fake-sdk.ts` and existing lifecycle tests
 
-**Produces:** `SessionLifecycleDeps.closedChats?: ClosedChatStore` (absent in old tests: behave as today); `expireClosedChats(): Promise<void>`; `withTaskCascadeRemoval` and `withProjectRemoval` take `chats: "keep" | "delete"` in their options; on `PtyManager`, `whenExited(id: string): Promise<void>` and a constructor option `onInput?(id: string, data: string): void`.
+**Produces:** `SessionLifecycleDeps.closedChats?: ClosedChatStore` (absent in old tests: behave as today); `purgeClosedChats(): Promise<void>`; `withTaskCascadeRemoval` and `withProjectRemoval` take `chats: "keep" | "delete"` in their options; on `PtyManager`, `whenExited(id: string): Promise<void>` and a constructor option `onInput?(id: string, data: string): void`.
 
-**Retiring.** `retireQueued(sessionId, owner?, { restoreError? })` replaces `removeSessionFromOwner` and the `deleteSessionHistory` after it, at every call site. **The caller already holds the session's queue**, and no owner lock:
+**Retiring.** `retireQueued(sessionId, owner?, { restoreError?, closedAt? })` replaces `removeSessionFromOwner` and the `deleteSessionHistory` after it, at every call site. **The caller already holds the session's queue**, and no owner lock:
 
 1. Find the ref in its owner, active or archived. None: if history has an entry, do nothing; otherwise clean the logs as today. A second call is harmless.
 2. Delete as today when: owner is master, not an agent type, `remoteControl`, the owner is being removed with `chats: "delete"`, or nothing was sent. "Nothing was sent" is `!hasPriorSdkTurns(records)` for SDK, and for CLI `ref.messaged === false` with no sent flag on its launch. `undefined` is kept. Never touch a ref of another instance.
-3. Otherwise `closedChats.put({ ref, owner, closedAt: ref.closedAt ?? now, restoreError })`, with `closedAt`, `restoreError` and `flow` removed from the stored ref, then remove the ref from its owner, then delete the PTY log.
+3. Otherwise `closedChats.put({ ref, owner, closedAt: opts.closedAt ?? ref.closedAt ?? now, restoreError: opts.restoreError ?? ref.restoreError })`, with `closedAt`, `restoreError` and `flow` removed from the stored ref, then remove the ref from its owner, then delete the PTY log.
 4. Broadcast the owner update as today, then `CLOSED_CHATS_CHANGED`.
 
 If `put` fails, keep the ref as `interrupted`, log it and throw. Losing the chat is the worse outcome.
@@ -176,13 +182,13 @@ If `put` fails, keep the ref as `interrupted`, log it and throw. Losing the chat
 - `PtyManager`: the exit cleanup touches the map entry only if it is still its own. `close` keeps the launch's exit promise until the process is gone; `whenExited(id)` waits for all of them and resolves at once when there are none.
 - `closeClientSession` retires a CLI chat, then closes the PTY. It also cancels a CLI launch still in flight, as it does for SDK. `/done` and the flow runner keep calling `ptyManager.close`: the exit then retires the chat, and until that point it is still in the open list.
 
-**Was anything sent.** `PtyManager.write` calls `onInput` with the bytes it writes, so every input path is covered, including the `\r` the HTTP route adds. On `\r` or the kitty Enter `\x1b[13u`, set `sent` at once, then patch `messaged: true` in the background. CLI refs start with `messaged: Boolean(prompt)`, and `sent` the same; a resumed one gets `true`.
+**Was anything sent.** `PtyManager.write` calls `onInput` with the bytes it writes, so every input path is covered, including the `\r` the HTTP route adds. On `\r` or the kitty Enter `\x1b[13u`, set `sent` at once, then patch `messaged: true` in the background. Both start as `Boolean(prompt)`. A resumed chat's ref keeps `messaged: true`, but its `sent` starts `false`: it means "sent during this launch", which 1.5 needs.
 
 **Archive and delete.** `drainOwnerSessionsForRemoval` already stops sessions behind the fence and before the owner locks. That is the only safe place: a move holds the session's queue while it waits for owner locks.
 - `"keep"` (archive): after the stops, re-read the owners' refs and retire each of this instance's in its queue. One failure aborts the archive, with the chats that are left still open. The handlers then no longer clear `sessions` or delete logs. Refs of other instances stay in the archived record for 1.3.
-- `"delete"`: after `work` succeeded, still behind the fence, call `closedChats.removeOwners` for the owner, its subtasks and, for a project, all its tasks, active and archived. Collect those ids before `work`.
+- `"delete"`: before `work`, collect the ids of the owner, its subtasks and, for a project, all its tasks, active and archived, and call `markOwnersDeleted`. After `work` succeeded, still behind the fence but outside the owner locks, remove this instance's entries of those owners.
 
-`expireClosedChats` takes `expired(now)` and, for each, checks again and removes it in its session's queue, then broadcasts per owner.
+`purgeClosedChats` runs at start-up and every 24 hours. It takes `expired(now)`, plus the entries whose owner has a deletion mark **and no record any more**: the mark of a deletion that failed must not cost a living task its history. Each entry is checked again and removed in its session's queue, then broadcast per owner. This is also how other instances, running or not, learn of a deletion.
 
 - [ ] Write failing tests:
   - SDK chat with a turn, closed: in history with label, `nativeSessionId`, `agentOptions`, `agentHomeDir`, `cwd`; not in the task; transcript moved; media kept.
@@ -195,6 +201,8 @@ If `put` fails, keep the ref as `interrupted`, log it and throw. Losing the chat
   - a flow step's entry has no `flow`.
   - closing an interrupted chat: entry.
   - archive (WebSocket and HTTP): entries for task and subtask, and still listed after unarchiving. Another instance's ref is still in the archived record. Delete: none left, no transcript or media on disk, also for a project's archived task.
+  - crash after the task record is gone, before its entries are: `purgeClosedChats` removes them. A second, running instance removes its own on its next purge. A deletion that failed: the history stays.
+  - closing a chat that opened read-only: the entry keeps `restoreError` and the first `closedAt`.
   - **archive while a move of one of its chats is waiting:** both finish.
   - `put` rejects: the ref is still in the task; for an archive, the task is still active.
   - **stale exit:** close a CLI chat, start a new launch for the same id, then let the first process exit: the new ref, the new PTY entry and its tray status stay, and no `SESSION_EXITED` is sent. The first launch's `onSessionExited` ran.
@@ -227,11 +235,11 @@ Split `resumeSession` into `reserveResume(found, callerCtx)` (its phase 1, queue
    - no entry: throw "This chat is no longer in history."
    - the owner is gone, archived, or it or an ancestor is being removed: throw ("This task is archived. Unarchive it to restore its chats.").
    - no `nativeSessionId`, no folder, or `nativeConversationExists` is `false`: the conversation can't continue. CLI: patch the entry's `restoreError`, return `not-restorable`. SDK: do the transfer below without a reservation, with `restoreError` on the ref, return `read-only`.
-   - otherwise the transfer: add the ref with `state: "interrupted"` and the entry's `closedAt`, `returnTranscript`, `forget`, then `reserveResume`, all in this one queued step. Broadcast. A Resume pressed on another device now gets "already in progress".
-   - If the transfer throws: remove the ref, `cancelReturn`, rethrow. If that fails too, start-up repair settles it.
+   - otherwise the transfer: add the ref with `state: "interrupted"` and the entry's `closedAt`, `returnTranscript`, `reserveResume`, and `forget` **last**, all in this one queued step. Broadcast. A Resume pressed on another device now gets "already in progress".
+   - If anything before `forget` throws, which includes an archive that set its fence meanwhile: `cancelReturn`, then remove the ref, then rethrow. If that fails too, start-up repair settles it. If only `forget` fails, log it and go on: the open list wins.
 3. Outside the queue: `launchReserved`. A published ref carries neither `closedAt` nor `restoreError`.
 4. If the launch fails, go back into the queue and act only if the ref is still open and still from this restore (the user may have closed it meanwhile). SDK: patch `restoreError`, return `read-only`. CLI: `retireQueued` with `restoreError`, return `not-restorable`.
-5. CLI: keep `{ token, startedAt, closedAt }` in memory for the restore. An exit of that launch with a non-zero code within 10 seconds, with nothing sent, is a failed restore: retire it with "The agent couldn't reopen this conversation." and the original `closedAt`.
+5. CLI: keep `{ token, startedAt, closedAt }` in memory for the restore. An exit of that launch with a non-zero code within 10 seconds, with nothing sent, is a failed restore: retire it with "The agent couldn't reopen this conversation." and the original `closedAt`, both passed in. The caller already got `resumed` by then: waiting 10 seconds before every answer would be worse, and the row in history says what happened.
 
 `nativeConversationExists`: Pi is a file check, and it is essential, because `--session` with a missing file starts an empty chat and looks like success. Claude, Codex and Kimi: look for the id in the agent's folder (table in 2.3). OpenCode and Antigravity: `null`; rule 5 covers them. Section 5 tries a missing conversation with each agent.
 
@@ -245,6 +253,7 @@ Reasons are the existing error messages, except: no `nativeSessionId` → "The a
   - `resumeSession` right after the ref appears: refused, one launch. Closing it during the launch: back in history, no `restoreError`.
   - expiry and delete during a restore: they wait, then find nothing; media and transcript stay.
   - the transcript copy fails: the call throws, the chat is in history only.
+  - **an archive sets its fence between the transfer and the reservation:** the call throws, and the entry and its transcript are in history.
   - driver rejects "No conversation found": `read-only`, ref interrupted with `restoreError`; closing it again keeps the first `closedAt`.
   - Pi with its file missing: `not-restorable`, nothing was started.
   - CLI exit code 1 after 1 second: back in history, `restorable` false, first `closedAt`. Exit code 0 after 1 second: back in history with a new `closedAt` and no error.

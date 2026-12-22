@@ -3,7 +3,7 @@
 ## Status
 
 - Spec approved by the owner on 2026-12-22.
-- Plan written 2026-12-22, base `e8c63d42`. Codex review round 1: 15 findings, all confirmed in the code and fixed in the plan. Round 2: running.
+- Plan written 2026-12-22, base `e8c63d42`. Codex review round 1: 15 findings, all confirmed in the code and fixed in the plan. Round 2: 7 findings, fixed; one in part (a terminal restore answers `resumed` at start and may fall back within 10 seconds, on purpose). Round 3: running.
 - Sections 1–5: not started.
 - Plan approved by the owner on 2026-12-22: Claude implements, Sol reviews, chained Taskflow sessions. See `chain.md`.
 
