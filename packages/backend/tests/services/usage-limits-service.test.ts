@@ -314,14 +314,16 @@ describe("stopping", () => {
 
     it("doesn't wait for a folder on a stalled drive", async () => {
         const stalled = { id: "w1", name: "Work", homeDir: join(dir, "stalled") };
-        const { service } = setup({
+        const { service, reads } = setup({
             settings: settingsWith({ claude: [stalled] }),
             realpath: (path) =>
                 path === stalled.homeDir ? new Promise(() => {}) : Promise.resolve(path),
         });
         const startedAt = Date.now();
         const { accounts } = await service.get();
-        expect(accounts).toHaveLength(4);
+        // Read under a guessed folder, it would escape the waits kept for the real one.
+        expect(reads.map(({ home }) => home)).not.toContain(stalled.homeDir);
+        expect(accounts.map(({ label }) => label)).toEqual(["Claude", "Codex", "Antigravity"]);
         // Twice one second: before the reads and in the check after them.
         expect(Date.now() - startedAt).toBeLessThan(3_000);
     });

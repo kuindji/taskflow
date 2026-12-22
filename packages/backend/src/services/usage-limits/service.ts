@@ -58,17 +58,17 @@ interface AccountState {
     notApplicable: boolean;
 }
 
-/** The real path, or the plain one when the folder is missing or doesn't answer. */
+/** The real path, the plain one when the folder is missing, or null when it doesn't answer. */
 async function canonicalPath(
     path: string,
     realpath: (path: string) => Promise<string>,
-): Promise<string> {
+): Promise<string | null> {
     let timer: ReturnType<typeof setTimeout> | undefined;
-    const fallback = new Promise<string>((settle) => {
-        timer = setTimeout(() => settle(resolve(path)), PATH_TIMEOUT_MS);
+    const noAnswer = new Promise<null>((settle) => {
+        timer = setTimeout(settle, PATH_TIMEOUT_MS, null);
     });
     try {
-        return await Promise.race([realpath(path), fallback]);
+        return await Promise.race([realpath(path), noAnswer]);
     } catch {
         return resolve(path);
     } finally {
@@ -86,19 +86,25 @@ async function accountTargets(
         { id: DEFAULT_AGENT_ACCOUNT_ID, name: AGENT_DISPLAY_NAMES[type] },
         ...settings[type].accounts,
     ];
-    return Promise.all(
-        accounts.map(async ({ id, name }) => {
+    const targets = await Promise.all(
+        accounts.map(async ({ id, name }): Promise<AccountTarget[]> => {
             const options = { type, account: id };
             const { effectiveHomeDir } = resolveAgentAccount(type, options, null, settings);
-            return {
-                key: `${type}:${await canonicalPath(effectiveHomeDir, realpath)}`,
-                id: `${type}:${id}`,
-                agent: type,
-                label: name,
-                env: headlessAgentEnv(type, options, settings, null),
-            };
+            const home = await canonicalPath(effectiveHomeDir, realpath);
+            // Guessing the folder would give one account two keys, and so two sets of waits.
+            if (home === null) return [];
+            return [
+                {
+                    key: `${type}:${home}`,
+                    id: `${type}:${id}`,
+                    agent: type,
+                    label: name,
+                    env: headlessAgentEnv(type, options, settings, null),
+                },
+            ];
         }),
     );
+    return targets.flat();
 }
 
 function createUsageLimitsService({
