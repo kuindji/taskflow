@@ -45,7 +45,7 @@ How it is built (Claude's call):
 |---|---|
 | Menu surface | `--card`, hairline border, 8px radius, 4px padding, soft two-layer shadow, lighter on light themes |
 | Menu row | 12px on a 16px line, 5px 8px padding, 5px radius, 13px icons |
-| Row highlight | `fg 8%`, text colour unchanged. Delete rows: `--ansi-red` text, highlighted with a 14% tint of it |
+| Row highlight | `fg 8%`, text colour unchanged. Delete rows: `--destructive-text`, highlighted with `--destructive` at 14% |
 | Separator | hairline, inset 8px |
 | Dialog | `--card`, hairline border, 10px radius, 16px padding, 12px gaps |
 | Dialog text | title 13px semibold, body and labels 12px, labels in `--ansi-comment`. Labels lose the uppercase and wide tracking |
@@ -57,11 +57,15 @@ How it is built (Claude's call):
 
 Button colours:
 
-- **Main** (`default`): accent. The hand-written accent overrides in eight dialogs go away.
+- **Main** (`default`): accent, with text in `--accent-button-foreground`. The hand-written accent overrides in eight dialogs go away.
 - **Secondary**: `fg 8%`, hover `fg 13%`. Always used for Cancel.
 - **Outline**, **ghost**: hover `fg 8%`.
-- **Destructive**: `--ansi-red` text on a 10% tint of it, hover 14%. (Planned as 15% and 24% of `--destructive`, but that measured as
-  low as 2.5:1. `--ansi-red` and `--ansi-comment` are the theme's own contrast-corrected versions, good up to 14%.)
+- **Destructive**: `--destructive-text` on `--destructive` at 10%, hover 14%. The preview used 15% and 24% with plain
+  destructive text, which measured as low as 2.5:1.
+
+Two colours are worked out in the UI from the active theme, so text reaches 4.5:1 in every bundled theme:
+`--destructive-text` (the theme's red, corrected for its tint on both card and background) and
+`--accent-button-foreground` (the accent's text colour, corrected for the button and its hover).
 
 Dialog footers always use `sm` buttons.
 
@@ -77,13 +81,16 @@ Dialog footers always use `sm` buttons.
 
 Opening uses `cubic-bezier(.2, 0, 0, 1)`. With the system's Reduce Motion on, the drift goes and the fade stays.
 
+Two exceptions to closing with a fade: select lists and tooltips close at once. Radix removes a select list the moment
+it closes, and a tooltip that lingers gets in the way. A select list opened over its field fades without drift.
+
 ## Constraints
 
 - **Closing animation over the built-in browser.** Menus lost their closing animation on purpose
   (`9ed4bbb4`): `overlayRects()` ignores an element once it is `data-state="closed"`, so the browser view came
   back over a menu that was still fading. An overlay must count as covering until it unmounts. The browser then
   returns 90ms later than today.
-- A closing menu must not take clicks. Right-clicking another row while one menu fades must still open the new
+- A closing surface must not react to clicks or keys. Right-clicking another row while one menu fades must still open the new
   one at the pointer, with the right focus afterwards (`menu-primitives.test.tsx` covers the current behaviour).
 - Highlight, text and the tinted delete button must stay readable in all 17 bundled themes. Raise the tint
   or adjust the text colour if a theme falls short.
@@ -93,7 +100,8 @@ Opening uses `cubic-bezier(.2, 0, 0, 1)`. With the system's Reduce Motion on, th
 
 `context-menu`, `dropdown-menu`, `select` and `popover` read the shared module. The media menu
 (`MediaActions.tsx`) and the approval menu (`SdkPendingApprovalCard.tsx`) live in `session-ui`, which cannot
-import from `ui`, so they take the same values by hand.
+import from `ui`, so they take the same values by hand. Neither tells the browser view that it is open. That is so today and
+stays a follow-up.
 
 ## Claude's calls, for the owner to check
 

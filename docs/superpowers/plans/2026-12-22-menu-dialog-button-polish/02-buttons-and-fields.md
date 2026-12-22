@@ -5,16 +5,16 @@
 **Files:** modify `packages/ui/src/components/ui/button.tsx` (`buttonVariants`); create `packages/ui/src/components/ui/button.test.tsx`.
 
 - [ ] Write tests on the rendered `className`, and see them fail:
-  - default button has `bg-accent`, `text-accent-foreground`, `h-7`, `text-xs`, and not `transition-all`
+  - default button has `bg-accent`, `text-accent-button-foreground`, `h-7`, `text-xs`, and not `transition-all`
   - `size="sm"` has `h-6.5`; `size="xs"` has `h-5.5` and `text-[11px]`
-  - `variant="destructive"` has `bg-ansi-red/10` and `text-ansi-red`
+  - `variant="destructive"` has `bg-destructive/10` and `text-destructive-text`
 - [ ] Base: `text-xs font-medium rounded-md transition-colors duration-100`. Focus ring, disabled and invalid rules stay.
 - [ ] Variants:
 
 | Variant | Classes |
 |---|---|
-| `default` | `bg-accent text-accent-foreground`, hover: accent mixed with 10% foreground |
-| `destructive` | `bg-ansi-red/10 text-ansi-red hover:bg-ansi-red/14`, its focus ring stays |
+| `default` | `bg-accent text-accent-button-foreground`, hover: accent with 10% foreground mixed in, exactly as in `deriveUiColors` |
+| `destructive` | `bg-destructive/10 text-destructive-text hover:bg-destructive/14`, its focus ring stays |
 | `outline` | `border border-foreground/11 bg-transparent hover:bg-foreground/8`, no shadow |
 | `secondary` | `bg-foreground/8 text-foreground hover:bg-foreground/13` |
 | `ghost` | `text-foreground/90 hover:bg-foreground/8 hover:text-foreground` |

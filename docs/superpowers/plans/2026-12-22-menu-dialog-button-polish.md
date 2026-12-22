@@ -24,18 +24,18 @@ State lives in [handoff.md](2026-12-22-menu-dialog-button-polish/handoff.md).
 ## Global constraints
 
 - Exact sizes, colours and timings come from the spec's Look and Motion tables.
-- Tailwind spellings used throughout: hairline `border-foreground/11`, highlight `bg-foreground/8`, stronger hover `bg-foreground/13`, 12px `text-xs`, muted text `text-ansi-comment`, delete text `text-ansi-red`.
-- Tints of `ansi-red` never go above 14%: that is the limit the theme code guarantees at 4.5:1.
+- Tailwind spellings used throughout: hairline `border-foreground/11`, highlight `bg-foreground/8`, stronger hover `bg-foreground/13`, 12px `text-xs`, muted text `text-ansi-comment`, delete text `text-destructive-text`, main button text `text-accent-button-foreground`.
+- Destructive tints are `bg-destructive/10` and `/14`, never higher: `--destructive-text` is corrected for up to 14%.
 - No new dependencies. No `as any`. No export without a user. No disabled lint rules.
-- Mobile, TUI, theme JSON and `packages/shared` are not touched.
+- Mobile, TUI, theme JSON and `packages/shared` are not touched. Importing existing shared helpers is fine.
 - The layout inside Settings, Appearance, Schedules and Flows stays. So do hand-made `<button>` rows and tabs, and the chat composer and cards.
 - No animation library and no JS-driven animation: CSS classes only.
 - `FlowManagementDialog.backup.tsx` is an unused copy. Only touch it if the type check fails because of it.
 
 ## Review focus
 
-1. Right-clicking the same row again while its menu is fading: the menu opens at the new point and arrow keys work in it. (Section 1, Task 3)
-2. Choosing a dropdown item that moves focus elsewhere, such as opening a terminal: focus stays there when the fade ends. (Section 1, Task 3)
-3. Clicking a row of a menu that is already closing: nothing runs a second time. (Section 1, Task 3)
+1. Right-clicking the same row again while its menu is fading: the menu opens at the new point and arrow keys work in it. (Section 1, Task 4)
+2. Choosing a dropdown item that moves focus elsewhere, such as opening a terminal: focus stays there when the fade ends. (Section 1, Task 4)
+3. Clicking a row, or pressing Enter again, in a menu that is already closing: nothing runs a second time. (Section 1, Task 4)
 4. A menu closing over a browser tab: the browser doesn't cover it mid-fade. (Section 1, Task 1)
 5. Dialogs with long text or a small window: nothing is clipped, and buttons stay reachable. (Section 4)
