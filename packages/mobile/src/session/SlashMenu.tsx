@@ -111,7 +111,8 @@ const styles = StyleSheet.create({
     },
     row: { minHeight: ROW_HEIGHT, justifyContent: "center", paddingHorizontal: 14 },
     title: { flexDirection: "row", alignItems: "baseline", gap: 6 },
-    name: { flexShrink: 1, fontSize: TYPE.sm, lineHeight: 19 },
-    hint: { flexShrink: 2, fontSize: TYPE.xs, lineHeight: 16 },
+    // The hint gives way first, however long it is.
+    name: { flexShrink: 0, maxWidth: "100%", fontSize: TYPE.sm, lineHeight: 19 },
+    hint: { flexShrink: 1, fontSize: TYPE.xs, lineHeight: 16 },
     detail: { fontSize: TYPE.xs, lineHeight: 16 },
 });
