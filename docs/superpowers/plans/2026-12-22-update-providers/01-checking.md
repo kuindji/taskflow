@@ -101,8 +101,8 @@ Rules, by agent. `<path>` is `agent.path`, never a bare name:
 ```ts
 type ProviderCheck = Omit<ProviderStatus, "liveSessions" | "run"> & { command: ProviderCommand | null };
 interface ProviderChecker {
-    /** Detects again, updates the shared `agents` array in place, then looks up versions. Concurrent calls share one run. `except` is being updated: its entry and row stay as they are. */
-    check(except?: AgentType): Promise<void>;
+    /** Detects again, updates the shared `agents` array in place, then looks up versions. Concurrent calls share one run. */
+    check(): Promise<void>;
     /** Detects one agent again and resolves its plan. `version` is this probe's own answer, null when unreadable; `row` is recomputed, null when the CLI is gone. */
     refresh(type: AgentType): Promise<{ version: string | null; row: ProviderCheck | null }>;
     list(): ProviderCheck[]; // available agents only
@@ -113,7 +113,11 @@ function createProviderChecker(deps: {
     detectAgent: (type: AgentType) => Promise<AgentAvailability>;
     resolvePlan: typeof resolveProviderPlan;
     nodeVersion: (nodePath: string) => Promise<string | null>;
+    /** That agent's files are being replaced right now. */
+    isUpdating: (type: AgentType) => boolean;
     onAgentsChanged: () => void;
+    /** After every finished check or refresh: the versions its own probes read. Skipped and unreadable agents are absent. */
+    onChecked: (versions: Partial<Record<AgentType, string>>) => void;
     now?: () => number;
 }): ProviderChecker;
 ```
@@ -122,9 +126,10 @@ function createProviderChecker(deps: {
 - Blocked when the plan has no command (use its reason), or when `nodePath` and `nodeRange` are set and `Bun.semver.satisfies(node, range)` is false: `Needs Node 22.19.0 or newer (this machine uses 22.14.0). Restart Taskflow after updating Node.` For a range that is not a plain `>=X`, say `Needs Node <range> (this machine uses …)`. Unknown Node version: not blocked.
 - A `null` lookup keeps the previous `{ version, nodeRange }` when `latestSource` is unchanged, and recomputes availability from it. A changed source drops it.
 - `refresh` reuses the cached answer when `latestSource` is unchanged and looks up otherwise.
+- `check` asks `isUpdating` for each agent just before probing it and again before storing the result; when either is true, the entry and row stay as they are. `refresh` ignores it: it is called on purpose.
 - `check` and `refresh` run one after another, never at the same time, so a slow `check` cannot put back the version from before an update.
 - A detection that times out (`version: ""`) keeps the known version in the entry and the row. `available: false` removes the row.
 - `onAgentsChanged` fires only when an entry really changed. Entries are mutated, never replaced, because `routes.ts`, `remote-agent-service.ts` and `index.ts` hold the same objects. `api/routes/session-routes.ts:64` and `api/routes/flow-routes.ts:67` copy the available types once at startup: make both read `agents` when a request comes in.
 
-- [ ] **Step 1: Failing tests:** each availability; Pi's exact blocked text; the same range on a native binary stays available; a failed lookup after a good one keeps `available`, and keeps Pi `blocked`; `2.6.6-rc.1` is behind `2.6.6`; an agent that appears after startup can be launched through the REST route; two parallel `check()` calls do one lookup per agent; a `refresh` called during a slow `check` ends with the newer version; `refresh` of an OpenCode that went from 1.x to 2.x looks up `@opencode/cli`; `check("kimi")` leaves Kimi's entry alone when its file is missing; an upgraded CLI mutates the shared entry and fires `onAgentsChanged` once.
+- [ ] **Step 1: Failing tests:** each availability; Pi's exact blocked text; the same range on a native binary stays available; a failed lookup after a good one keeps `available`, and keeps Pi `blocked`; `2.6.6-rc.1` is behind `2.6.6`; an agent that appears after startup can be launched through the REST route; two parallel `check()` calls do one lookup per agent; a `refresh` called during a slow `check` ends with the newer version; `refresh` of an OpenCode that went from 1.x to 2.x looks up `@opencode/cli`; `check` leaves an agent alone when `isUpdating` is true before its probe or turns true during it; `onChecked` leaves out skipped and unreadable agents and fires when nothing changed; an upgraded CLI mutates the shared entry and fires `onAgentsChanged` once.
 - [ ] **Step 2:** Implement; tests pass; commit `feat(updates): check agent CLIs for updates`. Update the handoff.
