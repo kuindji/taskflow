@@ -418,7 +418,8 @@ export function SessionScreen(props: {
 
 const styles = StyleSheet.create({
     fill: { flex: 1 },
-    bottomDock: { position: "relative", zIndex: 2 },
+    // Shrinks to the room left, so the composer's `/` menu gives way instead of its input.
+    bottomDock: { flexShrink: 1, position: "relative", zIndex: 2 },
     banner: {
         marginHorizontal: 12,
         marginBottom: 8,

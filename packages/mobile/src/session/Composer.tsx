@@ -1,5 +1,8 @@
 import {
+    applySlashPick,
+    buildSlashMenu,
     sessionTurnKey,
+    slashQuery,
     useSdkSessionStore,
     type AttachmentDraft,
     type SdkTransport,
@@ -15,7 +18,9 @@ import {
 } from "@taskflow/shared";
 import { launchImageLibraryAsync } from "expo-image-picker";
 import {
+    useCallback,
     useEffect,
+    useLayoutEffect,
     useMemo,
     useRef,
     useState,
@@ -49,6 +54,7 @@ import { TYPE } from "../ui/type";
 import { attachmentDrafts } from "./attachment-drafts-store";
 import { ComposerAttachments } from "./media/ComposerAttachments";
 import { sessionUi, useSessionUi } from "./session-ui-store";
+import { SlashMenu } from "./SlashMenu";
 import { useSessionStopMode } from "./use-session-stop-mode";
 
 const MAX_LINES = 6;
@@ -92,11 +98,20 @@ export function Composer(props: {
         nonce: 0,
         autoFocus: false,
     });
+    const inputKey = `${sessionKey}:${inputReset.nonce}`;
+    /** The key of the input that has the focus: a replaced one can still report its blur. */
+    const [focusedInput, setFocusedInput] = useState<string | null>(null);
+    /** The last reported caret, with the text it was in. */
+    const [slashCaret, setSlashCaret] = useState<{ text: string; caret: number } | null>(null);
+    const [slashDismissed, setSlashDismissed] = useState(false);
     const [prevSessionKey, setPrevSessionKey] = useState(sessionKey);
     if (prevSessionKey !== sessionKey) {
         setPrevSessionKey(sessionKey);
         setInputHeight(0);
         setInputReset((prev) => (prev.autoFocus ? { ...prev, autoFocus: false } : prev));
+        setFocusedInput(null);
+        setSlashCaret(null);
+        setSlashDismissed(false);
     }
     const draft = useSdkSessionStore((s) => s.draftsBySession[sessionKey] ?? "");
     const setDraft = useSdkSessionStore((s) => s.setDraft);
@@ -118,6 +133,46 @@ export function Composer(props: {
     const showHideKeyboard = keyboardVisible && Platform.OS === "ios" && Platform.isPad;
     const mode = useSessionStopMode(sessionKey, turnKey);
     const closed = meta?.state === "closed";
+
+    if (slashDismissed && !draft.startsWith("/")) setSlashDismissed(false);
+    const slashWord =
+        focusedInput === inputKey && !slashDismissed && !closed && !sending
+            ? slashQuery(draft, slashCaret?.text === draft ? slashCaret.caret : draft.length)
+            : null;
+    const slashWanted = slashWord !== null;
+    useEffect(() => {
+        if (!slashWanted) return;
+        void useSdkSessionStore.getState().loadCommands(sessionKey, transport, sessionId);
+    }, [slashWanted, sessionKey, transport, sessionId]);
+    const commands = useSdkSessionStore((s) => s.commandsBySession[sessionKey]);
+    const slashRows = useMemo(
+        () =>
+            slashWord === null || !commands || commands.status === "failed"
+                ? []
+                : buildSlashMenu(commands.commands, slashWord),
+        [commands, slashWord],
+    );
+    const slashLoading =
+        slashWanted && commands?.status === "loading" && commands.commands.length === 0;
+
+    /** Where a pick puts the caret, once the input shows the picked text. */
+    const pickedCaretRef = useRef<{ text: string; caret: number } | null>(null);
+    useLayoutEffect(() => {
+        const picked = pickedCaretRef.current;
+        if (!picked || draft !== picked.text) return;
+        pickedCaretRef.current = null;
+        inputRef.current?.setSelection(picked.caret, picked.caret);
+    });
+    const pickSlashCommand = useCallback(
+        (name: string) => {
+            const live = useSdkSessionStore.getState().draftsBySession[sessionKey] ?? "";
+            const picked = applySlashPick(live, name);
+            pickedCaretRef.current = picked;
+            setSlashCaret(picked);
+            setDraft(sessionKey, picked.text);
+        },
+        [sessionKey, setDraft],
+    );
 
     const attachEnabled =
         meta?.imageInput === true && media?.attachmentsSupported === true && !closed;
@@ -198,6 +253,8 @@ export function Composer(props: {
                   : undefined;
         sessionUi.setSending(sessionKey, true);
         setError(null);
+        // Closed for good: a refused send must not bring the menu back over its error.
+        setSlashDismissed(true);
         try {
             await sendComposer({
                 text: liveText,
@@ -325,6 +382,15 @@ export function Composer(props: {
                     </View>
                 </View>
             ) : null}
+            {slashWord !== null && (slashLoading || slashRows.length > 0) ? (
+                // Keyed by the query, so each new list starts at its best match.
+                <SlashMenu
+                    key={slashWord}
+                    rows={slashRows}
+                    loading={slashLoading}
+                    onPick={pickSlashCommand}
+                />
+            ) : null}
             <View
                 style={[
                     styles.capsule,
@@ -357,7 +423,7 @@ export function Composer(props: {
                         </Pressable>
                     ) : null}
                     <TextInput
-                        key={`${sessionKey}:${inputReset.nonce}`}
+                        key={inputKey}
                         ref={inputRef}
                         accessibilityLabel="Message"
                         autoFocus={inputReset.autoFocus}
@@ -368,6 +434,18 @@ export function Composer(props: {
                             if (inputNonceRef.current !== inputReset.nonce) return;
                             setDraft(sessionKey, text);
                         }}
+                        onSelectionChange={({ nativeEvent: { selection } }) => {
+                            if (inputNonceRef.current !== inputReset.nonce) return;
+                            // iOS reports a new text before its caret, so this is the caret's text.
+                            const text =
+                                useSdkSessionStore.getState().draftsBySession[sessionKey] ?? "";
+                            // A selection has no caret; 0 keeps the menu closed.
+                            const caret = selection.start === selection.end ? selection.end : 0;
+                            // Only a draft that starts with a slash can open the menu.
+                            setSlashCaret(text.startsWith("/") ? { text, caret } : null);
+                        }}
+                        onFocus={() => setFocusedInput(inputKey)}
+                        onBlur={() => setFocusedInput((prev) => (prev === inputKey ? null : prev))}
                         onContentSizeChange={(event) => {
                             const next = Math.round(event.nativeEvent.contentSize.height);
                             if (next !== inputHeight) setInputHeight(next);
@@ -416,7 +494,7 @@ export function Composer(props: {
 }
 
 const styles = StyleSheet.create({
-    wrap: { paddingHorizontal: 12, paddingTop: 6 },
+    wrap: { flexShrink: 1, paddingHorizontal: 12, paddingTop: 6 },
     statusRow: {
         flexDirection: "row",
         alignItems: "center",
