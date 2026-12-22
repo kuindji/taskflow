@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 import { AGENT_DISPLAY_NAMES } from "@taskflow/shared";
 import type { ProviderStatus } from "@taskflow/shared";
 import { PenIcon } from "@/components/pen-icons/PenIcon";
@@ -21,6 +21,15 @@ import { useBackendStore } from "@/stores/backend-store";
 import { useProviderUpdateStore } from "@/stores/provider-update-store";
 
 type ProviderRow = Scoped<ProviderStatus>;
+
+/** Updates that wait for the user's answer. */
+interface Question {
+    id: number;
+    /** With the session counts to confirm. */
+    rows: ProviderRow[];
+    /** What had the focus when the user asked for them. */
+    opener: Element | null;
+}
 
 function isBusy({ run }: ProviderRow): boolean {
     return run?.state === "waiting" || run?.state === "updating";
@@ -126,7 +135,7 @@ function ProviderUpdateList({ rows, liveIds, onUpdate }: ProviderUpdateListProps
         return <div className="text-muted-foreground px-3 py-4 text-sm">No updates available</div>;
     }
     return (
-        <div className="max-h-80 overflow-y-auto py-1">
+        <div className="max-h-80 min-h-0 overflow-y-auto py-1">
             {liveIds.map((backendId) => {
                 const own = rows.filter((row) => row.backendId === backendId);
                 if (own.length === 0) return null;
@@ -152,20 +161,31 @@ function ProviderUpdateList({ rows, liveIds, onUpdate }: ProviderUpdateListProps
 }
 
 interface ConfirmUpdateDialogProps {
-    /** The updates asked about, with the session counts to confirm. */
     rows: ProviderRow[];
     nameMachines: boolean;
     onConfirm: () => void;
     onClose: () => void;
+    /** Called when the dialog is gone: Radix has no trigger to give the focus back to. */
+    restoreFocus: () => void;
 }
 
-function ConfirmUpdateDialog({ rows, nameMachines, onConfirm, onClose }: ConfirmUpdateDialogProps) {
+function ConfirmUpdateDialog({
+    rows,
+    nameMachines,
+    onConfirm,
+    onClose,
+    restoreFocus,
+}: ConfirmUpdateDialogProps) {
     const machineName = useMachineName();
     const affected = rows.filter((row) => row.liveSessions > 0);
     const [only] = rows.length === 1 ? rows : [];
     return (
         <AlertDialog open onOpenChange={(open) => !open && onClose()}>
-            <AlertDialogContent>
+            <AlertDialogContent
+                onCloseAutoFocus={(event) => {
+                    event.preventDefault();
+                    restoreFocus();
+                }}>
                 <AlertDialogHeader>
                     <AlertDialogTitle>
                         {only
@@ -217,8 +237,25 @@ function ProviderUpdatesButton() {
     const [open, setOpen] = useState(false);
     /** Results that were on screen when the list closed; they are not shown again. */
     const [seen, setSeen] = useState<ReadonlySet<string>>(() => new Set());
-    /** Updates waiting for the user's answer. The dialog asks about the first. */
-    const [questions, setQuestions] = useState<ProviderRow[][]>([]);
+    /** The dialog asks about the first. */
+    const [questions, setQuestions] = useState<Question[]>([]);
+    const lastQuestionId = useRef(0);
+    const popoverRef = useRef<HTMLDivElement>(null);
+
+    // Forget what no longer applies, so it can't come back later: results that are gone, and
+    // questions about machines that went offline.
+    const results = new Set(providers.map(resultKey));
+    if ([...seen].some((key) => !results.has(key))) {
+        setSeen(new Set([...seen].filter((key) => results.has(key))));
+    }
+    const isLive = (row: ProviderRow) => liveIds.includes(row.backendId);
+    if (questions.some((asked) => !asked.rows.every(isLive))) {
+        setQuestions(
+            questions
+                .map((asked) => ({ ...asked, rows: asked.rows.filter(isLive) }))
+                .filter((asked) => asked.rows.length > 0),
+        );
+    }
 
     const rows = useMemo(
         () =>
@@ -247,23 +284,33 @@ function ProviderUpdatesButton() {
         if (keys.length > 0) setSeen((previous) => new Set([...previous, ...keys]));
     };
 
-    const ask = (asked: ProviderRow[]) => setQuestions((previous) => [...previous, asked]);
+    const ask = (asked: ProviderRow[], opener: Element | null) => {
+        const id = ++lastQuestionId.current;
+        setQuestions((previous) => [...previous, { id, rows: asked, opener }]);
+    };
 
     /** Sends the updates with the session counts their rows show. */
-    const send = async (confirmed: ProviderRow[]) => {
-        const results = await Promise.all(
+    const send = async (confirmed: ProviderRow[], opener: Element | null) => {
+        const answers = await Promise.all(
             confirmed.map((row) => updateProvider(row, row.liveSessions)),
         );
         const again = confirmed.flatMap((row, index) => {
-            const result = results[index];
-            return result ? [{ ...row, liveSessions: result.confirm }] : [];
+            const answer = answers[index];
+            return answer ? [{ ...row, liveSessions: answer.confirm }] : [];
         });
-        if (again.length > 0) ask(again);
+        if (again.length > 0) ask(again, opener);
     };
 
     const start = (chosen: ProviderRow[]) => {
-        if (chosen.some((row) => row.liveSessions > 0)) ask(chosen);
-        else void send(chosen);
+        const opener = document.activeElement;
+        if (chosen.some((row) => row.liveSessions > 0)) ask(chosen, opener);
+        else void send(chosen, opener);
+    };
+
+    const restoreFocus = (opener: Element | null) => {
+        // The button that asked is gone once its update is accepted.
+        const target = opener?.isConnected ? opener : popoverRef.current;
+        if (target instanceof HTMLElement) target.focus();
     };
 
     // Stays while open, so finishing the last update doesn't pull the popover's anchor away.
@@ -293,12 +340,13 @@ function ProviderUpdatesButton() {
                         </Button>
                     </PopoverTrigger>
                     <PopoverContent
+                        ref={popoverRef}
                         side="top"
                         align="start"
                         sideOffset={8}
                         collisionPadding={8}
-                        className="w-96 max-w-(--radix-popover-content-available-width) p-0">
-                        <div className="border-border flex items-center justify-between border-b px-3 py-2">
+                        className="flex max-h-(--radix-popover-content-available-height) w-96 max-w-(--radix-popover-content-available-width) flex-col p-0">
+                        <div className="border-border flex shrink-0 items-center justify-between border-b px-3 py-2">
                             <span className="text-sm font-medium">Provider updates</span>
                             <Button
                                 variant="outline"
@@ -318,10 +366,13 @@ function ProviderUpdatesButton() {
                 </Popover>
             )}
             {question && (
+                // Keyed, so that the next question starts with the focus on Cancel again.
                 <ConfirmUpdateDialog
-                    rows={question}
+                    key={question.id}
+                    rows={question.rows}
                     nameMachines={liveIds.length > 1}
-                    onConfirm={() => void send(question)}
+                    onConfirm={() => void send(question.rows, question.opener)}
+                    restoreFocus={() => restoreFocus(question.opener)}
                     onClose={() => setQuestions((previous) => previous.slice(1))}
                 />
             )}

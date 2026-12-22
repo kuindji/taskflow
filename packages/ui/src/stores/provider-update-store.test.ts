@@ -122,10 +122,13 @@ describe("provider update store", () => {
     });
 
     test("a backend that does not know the message has no rows", async () => {
-        await connect("a", {
-            list: () => new Error(`No handler for message type: ${MSG.PROVIDER_UPDATES_LIST}`),
-        });
+        let answer: unknown = { providers: [status("codex")] };
+        await connect("a", { list: () => answer });
+        await fetchProviderUpdates("a");
+        expect(rows()).toEqual(["a:codex"]);
 
+        // The machine came back with an older backend.
+        answer = new Error(`No handler for message type: ${MSG.PROVIDER_UPDATES_LIST}`);
         await fetchProviderUpdates("a");
 
         expect(rows()).toEqual([]);

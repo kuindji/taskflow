@@ -125,6 +125,13 @@ async function click(button: HTMLButtonElement | null | undefined): Promise<void
     await act(async () => button.click());
 }
 
+/** Radix gives the focus back in a timer after a dialog is gone. */
+async function settleFocus(): Promise<void> {
+    await act(async () => {
+        await Bun.sleep(5);
+    });
+}
+
 /** Renders the button with these rows and opens its popover. */
 async function open(...rows: Row[]): Promise<void> {
     setRows(...rows);
@@ -237,6 +244,20 @@ describe("the provider updates list", () => {
         setRows(updated, row("codex"));
         await click(icon());
         expect(rowTexts()).toEqual(["Codex2.0.29 → 2.6.6Update"]);
+    });
+
+    test("a later update to the same version is shown again", async () => {
+        const updated = row("opencode", {
+            availability: "current",
+            run: { state: "updated", version: "2.6.6" },
+        });
+        await open(row("codex"), updated);
+        await click(icon());
+        setRows(row("codex"), row("opencode", { run: { state: "updating" } }));
+        setRows(row("codex"), updated);
+        await click(icon());
+
+        expect(rowTexts()).toContain("OpenCodeUpdated to 2.6.6");
     });
 
     test("a result that came while it was closed is still shown", async () => {
@@ -426,5 +447,59 @@ describe("starting updates", () => {
         await click(buttons(dialog(), "Update")[0]);
 
         expect(sent).toEqual(["local:opencode:0", "local:codex:0", "local:codex:1"]);
+    });
+
+    test("the next question starts on Cancel, not on the button just pressed", async () => {
+        answers = { opencode: [{ confirm: 3 }], codex: [{ confirm: 1 }] };
+        await open(row("opencode"), row("codex"));
+        await click(buttons(popover(), "Update")[0]);
+        await click(buttons(popover(), "Update")[1]);
+        const update = buttons(dialog(), "Update")[0];
+        act(() => update?.focus());
+        await click(update);
+        await settleFocus();
+
+        expect(dialog()?.textContent).toContain("Update Codex?");
+        expect(document.activeElement).toBe(buttons(dialog(), "Cancel")[0] ?? null);
+    });
+
+    test("Cancel gives the focus back to the button that asked", async () => {
+        await open(row("codex"), row("opencode", { liveSessions: 2 }));
+        const update = buttons(popover(), "Update")[1];
+        act(() => update?.focus());
+        await click(update);
+        await settleFocus();
+        expect(dialog()?.contains(document.activeElement)).toBe(true);
+
+        await click(buttons(dialog(), "Cancel")[0]);
+        await settleFocus();
+
+        expect(popover()).not.toBeNull();
+        expect(document.activeElement).toBe(update ?? null);
+    });
+
+    test("a machine that goes offline is no longer asked about", async () => {
+        const both = [machine("local", "MacBook"), machine("mini", "Mac mini")];
+        const offline = [machine("local", "MacBook"), machine("mini", "Mac mini", "offline")];
+        setMachines(...both);
+        await open(
+            row("opencode", { liveSessions: 2 }),
+            row("claude", { backendId: "mini", liveSessions: 1 }),
+        );
+        await click(buttons(popover(), "Update all")[0]);
+        setMachines(...offline);
+
+        expect(dialog()?.textContent).toContain("2 OpenCode sessions are running.");
+        await click(buttons(dialog(), "Update")[0]);
+        expect(sent).toEqual(["local:opencode:2"]);
+
+        setMachines(...both);
+        await click(buttons(popover(), "Update")[1]);
+        expect(dialog()?.textContent).toContain("Update Claude?");
+        setMachines(...offline);
+        expect(dialog()).toBeNull();
+        // Coming back must not bring up a question from before.
+        setMachines(...both);
+        expect(dialog()).toBeNull();
     });
 });

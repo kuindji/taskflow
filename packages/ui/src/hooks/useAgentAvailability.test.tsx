@@ -3,7 +3,7 @@ import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { MSG } from "@taskflow/shared";
 import type { AgentListResponse } from "@taskflow/shared";
-import { closeConnection, openConnection } from "@/lib/connection-registry";
+import { closeConnection, openConnection, sendRequest } from "@/lib/connection-registry";
 import { startTestServer, type TestServer } from "@/lib/test-ws-server";
 import { resetBackend } from "@/stores/store-reset";
 import { useAgentAvailability } from "./useAgentAvailability";
@@ -74,8 +74,9 @@ test("a fetch that started before a broadcast changes nothing when it answers", 
     server.broadcast(MSG.AGENTS_LIST, codex("2.0.0"));
     await waitUntil(() => shown() === "2.0.0");
     fetches[0]?.(codex("1.0.0"));
+    // Answers arrive in order: after this one, the older list was handled.
     await act(async () => {
-        await Bun.sleep(50);
+        await sendRequest(BACKEND, "marker", {});
     });
 
     expect(shown()).toBe("2.0.0");
