@@ -29,6 +29,8 @@ Part 1 ships first and works without Part 2.
 
 - Automatic CLI updates, installing a missing CLI, choosing a version, or downgrading.
 - Any UI in the mobile app or the TUI.
+- Running updates on Windows. An outdated CLI there says which command to run by hand
+  (my call, after the plan review).
 - Updating Taskflow itself, or Cursor, Grok and other CLIs Taskflow does not run.
 - Following SDKs for other agents. They run through their CLI, so Part 1 covers them.
 
@@ -58,12 +60,12 @@ Each backend checks the CLIs `detectAgents()` finds: `claude`, `codex`, `opencod
 - `kimi upgrade` only updates after a prompt answered in a terminal; otherwise it prints a
   manual command and exits 0. For a native macOS or Linux install, Taskflow runs the
   command that prompt runs: `curl -fsSL https://code.kimi.com/kimi-code/install.sh | bash`,
-  aimed at the existing folder and told not to edit shell files. Any other Kimi install
+  told not to edit shell files. Native means the vendor's default folder, `~/.kimi-code`. Any other Kimi install
   shows "Update it in a terminal with kimi upgrade" and has no button (my call).
 - Lookups send only the package name or manifest URL.
 - An update that cannot work here is **blocked**, not available (my call). When a CLI runs
   on Node and the latest package's `engines.node` rules out the Node it runs on, the row
-  says so and has no button. Pi is in this state on this Mac: 1.11.0 needs Node 22.19 and
+  says so, asks for a Taskflow restart after Node is updated, and has no button. Pi is in this state on this Mac: 1.11.0 needs Node 22.19 and
   the only Node installed is 22.14.0. Standalone binaries are not checked.
 
 ### Icon
@@ -107,8 +109,9 @@ The owner chose to warn and then allow.
   files they may be using." **Update all** asks once and names every affected agent.
 - Nothing is stopped or restarted. Running sessions keep the old version where the
   installer allows it; new sessions use the new one.
-- The backend counts again when the request arrives. If sessions started since the user
-  was asked, it refuses and the UI asks again (my call).
+- The backend counts again when the request arrives. It counts once more when a waiting update's
+  turn comes. If sessions started since the user was asked, nothing runs and the UI asks
+  again (my call).
 - The count covers one backend. A dev backend or a terminal outside Taskflow using the
   same CLI is not counted.
 

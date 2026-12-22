@@ -19,8 +19,8 @@
 | 1 | [01-checking.md](2026-12-22-update-providers/01-checking.md) | Shared types, latest-version lookups, what is outdated or blocked | none |
 | 2 | [02-updating.md](2026-12-22-update-providers/02-updating.md) | Lock, runner, service, requests and broadcasts | 1 |
 | 3 | [03-desktop.md](2026-12-22-update-providers/03-desktop.md) | Store, sidebar icon, list, confirmations | 2 |
-| 4 | [04-part-1-check.md](2026-12-22-update-providers/04-part-1-check.md) | Real updates on throwaway installs, Pi 1.x and Kimi 2.x with Taskflow, review | 3 |
-| 5 | [05-claude-sdk.md](2026-12-22-update-providers/05-claude-sdk.md) | SDK store, driver fallback, setting, live check, review | 2 |
+| 4 | [04-part-1-check.md](2026-12-22-update-providers/04-part-1-check.md) | Real updates on throwaway installs, Pi 1.x and Kimi 2.x with Taskflow, review. Part 1 may ship after this | 3 |
+| 5 | [05-claude-sdk.md](2026-12-22-update-providers/05-claude-sdk.md) | SDK store, driver fallback, setting, live check, review | 4 |
 
 How sessions run and hand over: [chain.md](2026-12-22-update-providers/chain.md).
 
@@ -31,6 +31,8 @@ State and facts for the next session: [handoff.md](2026-12-22-update-providers/h
 - Never run an update command or installer against the owner's real installs. Use the sandbox recipe in the handoff.
 - No timeout on a running update, and a backend shutdown must not kill it.
 - Checks: shortly after startup, every 6 hours, and on opening the list when the last check is over 10 minutes old. Startup never waits for one.
+- Taskflow runs updates on macOS and Linux only. On Windows an outdated CLI is `blocked` with `Update it in a terminal with <command>`: launcher shims and process identity there would need their own design.
+- Every probe and update uses the `PATH` from `buildShellPath()`, which is fixed until Taskflow restarts.
 - Lookups time out after 8 seconds and send nothing but the package name or URL.
 - Built-in SDK is the floor: never load an older SDK, never leave the `0.3` line.
 - Downloaded SDKs live under `config.baseDir`, never under the data directory.

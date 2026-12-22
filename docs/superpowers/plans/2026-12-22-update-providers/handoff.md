@@ -4,10 +4,10 @@
 
 - Spec approved by the owner on 2026-12-22. Kimi's update method was corrected afterwards, when testing showed `kimi upgrade` needs a terminal.
 - Built-in SDK bumped to 0.3.355: `bd0d0176`.
-- Plan written 2026-12-22 and approved by the owner: Opus implements, Sol reviews, chained Taskflow sessions (`chain.md`). Codex plan review: round 1 running.
+- Plan written 2026-12-22 and approved by the owner: Opus implements, Sol reviews, chained Taskflow sessions (`chain.md`). Codex plan review round 1: 18 findings, checked against the code and all fixed in the plan. Two were narrowed: Windows gets no update button instead of its own launcher design, and the shared `PATH` stays fixed until a restart, which the Node message says.
 - Sections 1–5: not started.
 
-**Next step:** finish the plan review, then Section 1.
+**Next step:** plan review round 2. Give Sol the spec, the plan and this list of round 1 changes (`git show` of the commit "docs: fix the plan after Sol's first review"); ask for problems in the changes and anything round 1 missed. Verify, fix, commit. Repeat only if a confirmed high finding changed the design of a task; otherwise set Next step to Section 1 and chain on.
 
 Update this file at the end of each section: what is done, commit hashes, anything that differs from the plan.
 
@@ -33,5 +33,7 @@ The plan index, then only your section's file, then the parts of the spec it cov
 - `mock.module` leaks between test files: run React component tests one file at a time.
 - The provider limits plan (TSK-32) also edits `SidebarToolbar.tsx`, `index.ts` and `constants.ts` on `main`. The updates button stays left-most.
 - Never bring an app to the front while testing.
+
+- The start gate in 2.2 was tried in a shell on 2026-12-22: with `go` the command keeps its arguments and runs; without it, exit 125 and nothing runs.
 
 ## Log
