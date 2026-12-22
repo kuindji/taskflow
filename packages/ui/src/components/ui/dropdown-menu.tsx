@@ -23,6 +23,7 @@ import {
     menuItem,
     menuLabel,
     menuSeparator,
+    menuSubTrigger,
     submenuMotion,
 } from "./overlay-styles";
 
@@ -269,8 +270,7 @@ function DropdownMenuSubTrigger({
             data-inset={inset}
             disabled={disabled}
             className={cn(
-                menuItem,
-                "data-[state=open]:bg-foreground/8",
+                menuSubTrigger,
                 onActivate && !disabled ? "cursor-pointer" : "cursor-default",
                 className,
             )}
