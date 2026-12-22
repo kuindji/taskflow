@@ -128,6 +128,33 @@ describe("naming a chat", () => {
         expect(messages).toEqual(["Now for real"]);
     });
 
+    it("takes what the user sent as it is, tags included", async () => {
+        await startSdk();
+        say("<skill>Why does it fail?</skill>");
+        await settle();
+        expect(messages).toEqual(["<skill>Why does it fail?</skill>"]);
+    });
+
+    it("never replaces a name another backend saves at the same moment", async () => {
+        const id = await startSdk();
+        const { store } = harness;
+        const update = store.updateTask.bind(store);
+        store.updateTask = async (...args: Parameters<typeof update>) => {
+            store.updateTask = update;
+            // Before this instance gets the lock of the task file.
+            await update(taskId, (task) => ({
+                sessions: task.sessions.map((ref) => ({
+                    ...ref,
+                    label: "Mine",
+                    labelSource: "fixed" as const,
+                })),
+            }));
+            return update(...args);
+        };
+        expect(await harness.lifecycle.applyGeneratedLabel(id, "Generated")).toBe(false);
+        expect(await refOf(id)).toMatchObject({ label: "Mine", labelSource: "fixed" });
+    });
+
     it("leaves a given name alone, and one from before names were recorded", async () => {
         const named = await startSdk("Step 1");
         expect((await refOf(named))?.labelSource).toBe("fixed");
@@ -225,6 +252,17 @@ describe("naming a chat", () => {
             await settle();
             expect(messages).toEqual(["Typed"]);
             expect(await labelOf(id)).toBe("Fix login test");
+        });
+
+        it("is named after the first message of the conversation it resumes", async () => {
+            const id = await startCli();
+            const launchId = harness.ptyManager.spawns[0]?.env?.TASKFLOW_LAUNCH_ID ?? "";
+            nativeMessage = "The first";
+            await harness.lifecycle.reportConversation(id, { launchId, nativeSessionId: "old" });
+            const next = { launchId, nativeSessionId: "old", prompt: "The next" };
+            await harness.lifecycle.reportConversation(id, next);
+            await settle();
+            expect(messages).toEqual(["The first"]);
         });
 
         it("is named from the agent's files when the agent falls silent", async () => {

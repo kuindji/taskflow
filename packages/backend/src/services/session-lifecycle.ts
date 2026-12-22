@@ -256,6 +256,13 @@ interface SessionLifecycleDeps {
     chatNamer?: ChatNamer;
 }
 
+/** A function sees the ref as it is when the change is written, whoever wrote it last. */
+type SessionRefPatch = Partial<SessionRef> | ((current: SessionRef) => Partial<SessionRef>);
+
+function patchRef(ref: SessionRef, patch: SessionRefPatch): SessionRef {
+    return { ...ref, ...(typeof patch === "function" ? patch(ref) : patch) };
+}
+
 /** A chat, open or in history. */
 export interface FoundChat {
     ref: SessionRef;
@@ -1095,19 +1102,22 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
     async function patchOwnedSessionRef(
         owner: SessionOwner,
         sessionId: string,
-        patch: Partial<SessionRef>,
+        patch: SessionRefPatch,
     ): Promise<void> {
         // What clients see of a chat that is resuming.
         const prior = priorInterruptedRefs.get(sessionId);
         if (prior) {
-            priorInterruptedRefs.set(sessionId, { ...prior, ref: { ...prior.ref, ...patch } });
+            priorInterruptedRefs.set(sessionId, { ...prior, ref: patchRef(prior.ref, patch) });
         }
         if (owner.master) {
-            await taskStore.updateMasterSession(sessionId, patch);
+            const session = await findOwnedSessionRef(owner, sessionId);
+            if (session) {
+                await taskStore.updateMasterSession(sessionId, patchRef(session, patch));
+            }
         } else {
             await updateOwnerSessions(owner, (sessions) =>
                 sessions.map((session) =>
-                    session.id === sessionId ? { ...session, ...patch } : session,
+                    session.id === sessionId ? patchRef(session, patch) : session,
                 ),
             );
         }
@@ -4204,12 +4214,12 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
     /** Change a chat where it is listed, and tell every client. The caller holds its queue. */
     async function patchChat(
         { ref, owner, isOpen }: FoundChat,
-        patch: Partial<SessionRef>,
+        patch: SessionRefPatch,
     ): Promise<void> {
         if (isOpen) return patchOwnedSessionRef(owner, ref.id, patch);
         await closedChats?.patch(ref.id, (current) => ({
             ...current,
-            ref: { ...current.ref, ...patch },
+            ref: patchRef(current.ref, patch),
         }));
         broadcastClosedChats(owner);
     }
@@ -4218,9 +4228,13 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
     function applyGeneratedLabel(sessionId: string, label: string): Promise<boolean> {
         return sessionQueue.run(sessionId, async () => {
             const chat = await findChat(sessionId);
-            if (chat?.ref.labelSource !== "default") return false;
-            await patchChat(chat, { label, labelSource: "generated" });
-            return true;
+            if (!chat) return false;
+            let isApplied = false;
+            await patchChat(chat, (current) => {
+                isApplied = current.labelSource === "default";
+                return isApplied ? { label, labelSource: "generated" } : {};
+            });
+            return isApplied;
         });
     }
 
@@ -4256,6 +4270,7 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
                 await patchChat(chat, { nativeSessionId });
             }
             if (prompt) deps.chatNamer?.noteMessage(sessionId, prompt);
+            else deps.chatNamer?.nameFromAgentFiles(sessionId);
             return true;
         });
     }

@@ -259,15 +259,12 @@ function claudeReportSettings(): string {
     return JSON.stringify({ hooks: { UserPromptSubmit: [report], SessionStart: [report] } });
 }
 
-const KIMI_PROMPT_SEPARATOR = "\n\n---\n\n";
+const KIMI_PROMPT_SEPARATOR = "\n\n---\n\n# The user's message\n\n";
 
-/**
- * What the user wrote in a message that Taskflow typed into Kimi along with its own
- * instructions. Taken after the last separator: the instructions can have some, too.
- */
+/** What the user wrote in a message that Taskflow typed into Kimi with its own instructions. */
 export function withoutKimiInstructions(message: string): string {
     if (!message.trimStart().startsWith(PROMPT_BASE.trimStart())) return message;
-    const end = message.lastIndexOf(KIMI_PROMPT_SEPARATOR);
+    const end = message.indexOf(KIMI_PROMPT_SEPARATOR);
     return end < 0 ? "" : message.slice(end + KIMI_PROMPT_SEPARATOR.length);
 }
 

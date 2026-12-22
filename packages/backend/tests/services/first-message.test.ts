@@ -290,7 +290,7 @@ describe("the first message in an agent's own files", () => {
     });
 
     it("reads from Kimi what the user wrote, not the instructions typed in with it", async () => {
-        const prompt = "Find the failing login test\n\nThanks";
+        const prompt = "Find the failing login test\n\n---\n\nStack trace follows";
         const { initialInput } = buildAgentLaunchSpec(
             "kimi",
             prompt,
@@ -336,10 +336,10 @@ describe("the first message in an SDK transcript", () => {
             upsert({ kind: "assistant_message", text: "Hi" }),
             upsert({ kind: "user_message", text: "", attachments: [{ id: "image" }] }),
             upsert({ kind: "user_message", text: "/compact" }),
-            upsert({ kind: "user_message", text: "/Users/me/app.ts has a bug" }),
+            upsert({ kind: "user_message", text: "<skill>Why does it fail?</skill>" }),
             upsert({ kind: "user_message", text: "Another" }),
         ];
-        expect(firstMessageFromTranscript(records)).toBe("/Users/me/app.ts has a bug");
+        expect(firstMessageFromTranscript(records)).toBe("<skill>Why does it fail?</skill>");
         expect(firstMessageFromTranscript(records.slice(0, 5))).toBeNull();
     });
 

@@ -39,9 +39,15 @@ const AGENT_TAGS = [
 ];
 const TAGGED_BLOCK = new RegExp(`<(${AGENT_TAGS.join("|")})(?:\\s[^>]*)?>[\\s\\S]*?</\\1>`, "g");
 
-/** What a person wrote in this message. Empty for a command, and when an agent added it all. */
+/** Whether a chat can be named after this: text that is no command. */
+export function isNamingText(text: string): boolean {
+    return text.trim() !== "" && !isSdkSlashCommandPrompt(text);
+}
+
+/** What a person wrote in a message that an agent stored. Empty when nothing of it names a chat. */
 export function writtenText(text: string): string {
-    return isSdkSlashCommandPrompt(text) ? "" : text.replace(TAGGED_BLOCK, "").trim();
+    const written = text.replace(TAGGED_BLOCK, "").trim();
+    return isNamingText(written) ? written : "";
 }
 
 function asRecord(value: unknown): JsonRecord {
@@ -162,8 +168,7 @@ export function firstMessageFromTranscript(records: readonly string[]): string |
         } else if (event.type === "item.delta" && emptyIds.delete(event.itemId)) {
             text = event.delta;
         }
-        const written = typeof text === "string" && writtenText(text);
-        if (written) return written;
+        if (typeof text === "string" && isNamingText(text)) return text;
     }
     return null;
 }
