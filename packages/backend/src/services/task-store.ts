@@ -411,6 +411,9 @@ export class TaskStore {
             for (const session of owner.sessions) referenced.add(`${owner.id}--${session.id}`);
         }
         for (const session of this.masterSessions) referenced.add(`master--${session.id}`);
+        // Only a chat whose repair failed is still listed there. Its transcript may
+        // be under another owner, where a crashed move left it.
+        const unsettled = new Set(archived.flatMap((task) => task.sessions.map(({ id }) => id)));
         if (unreadable.size === 0) {
             await this.sweepOrphanMediaStores(
                 [...tasks, ...archived, ...projects],
@@ -423,6 +426,7 @@ export class TaskStore {
             return (
                 parsed !== null &&
                 !referenced.has(`${parsed.ownerId}--${parsed.sessionId}`) &&
+                !unsettled.has(parsed.sessionId) &&
                 !unreadable.has(this.taskPath(parsed.ownerId)) &&
                 !unreadable.has(this.archivePath(parsed.ownerId))
             );
@@ -2459,14 +2463,16 @@ export class TaskStore {
      */
     async reclaimSdkTranscript(ownerId: string, sessionId: string): Promise<void> {
         const own = await this.readSdkTranscript(ownerId, sessionId);
+        let best: { ownerId: string; size: number } | undefined;
         for (const file of await readdir(this.config.sessionLogsDir)) {
             const parsed = parseSessionHistoryFile(file);
             if (parsed?.kind !== "sdk" || parsed.sessionId !== sessionId) continue;
             const other = await this.readSdkTranscript(parsed.ownerId, sessionId);
             if (other.length <= own.length || !other.subarray(0, own.length).equals(own)) continue;
-            await this.moveSessionHistory(parsed.ownerId, ownerId, sessionId);
-            return;
+            if (best && other.length <= best.size) continue;
+            best = { ownerId: parsed.ownerId, size: other.length };
         }
+        if (best) await this.moveSessionHistory(best.ownerId, ownerId, sessionId);
     }
 
     /** The transcript's bytes, empty when there is none. */

@@ -106,11 +106,10 @@ export async function repairClosedChats(
     deps: ClosedChatDeps & { instanceId: string },
 ): Promise<void> {
     const { store, taskStore, instanceId } = deps;
-    const [tasks, projects, archived] = await Promise.all([
-        taskStore.listTasks(),
-        taskStore.listProjects(),
-        taskStore.listArchived(),
-    ]);
+    // The archive first: a task another instance archives in between is then missed
+    // until the next start, instead of its chats being taken for open ones.
+    const archived = await taskStore.listArchived();
+    const [tasks, projects] = await Promise.all([taskStore.listTasks(), taskStore.listProjects()]);
     const isOwn = (session: SessionRef) => session.instance === instanceId;
     const open = new Map<string, SessionOwnerRef>();
     const note = (owner: SessionOwnerRef, sessions: SessionRef[]) => {
@@ -124,10 +123,20 @@ export async function repairClosedChats(
         const owner = open.get(entry.ref.id);
         if (owner) await attempt(entry.ref.id, () => settleOpenChat(deps, entry, owner));
     }
+    // A crashed move can leave a chat on two tasks. As in `repairMovedSessions`, the
+    // one with the transcript keeps it.
+    const keeper = new Map<string, string>();
+    for (const task of archived) {
+        for (const { id } of task.sessions.filter(isOwn)) {
+            const log = keeper.has(id) ? await taskStore.statSdkSessionLog(task.id, id) : null;
+            if (!keeper.has(id) || log?.size) keeper.set(id, task.id);
+        }
+    }
     for (const task of archived) {
         const own = task.sessions.filter(isOwn);
-        const refs = own.filter((ref) => !open.has(ref.id));
-        const stale = own.filter((ref) => open.has(ref.id));
+        const isStale = (ref: SessionRef) => open.has(ref.id) || keeper.get(ref.id) !== task.id;
+        const refs = own.filter((ref) => !isStale(ref));
+        const stale = own.filter(isStale);
         await attempt(task.id, () => closeArchivedChats(deps, task, refs, stale));
     }
 }

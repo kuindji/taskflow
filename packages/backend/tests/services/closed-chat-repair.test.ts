@@ -531,6 +531,87 @@ describe("repairClosedChats", () => {
             expect(await content(sessionLog("s1", other.id))).toBe(TRANSCRIPT);
         });
 
+        it("loses nothing when another instance archives the task meanwhile", async () => {
+            await giveTask(ref("s1"));
+            await writeFile(sessionLog("s1"), TRANSCRIPT);
+            const { taskStore: otherInstance } = await open();
+            let done = false;
+            await startUp(undefined, ({ taskStore }) => {
+                const [listTasks, listArchived] = [
+                    taskStore.listTasks.bind(taskStore),
+                    taskStore.listArchived.bind(taskStore),
+                ];
+                // Between the first look at the active tasks and the one at the archive,
+                // whichever way round they come.
+                let tasksRead!: () => void;
+                const afterTasks = new Promise<void>((resolve) => (tasksRead = resolve));
+                taskStore.listTasks = async (...args) => {
+                    const tasks = await listTasks(...args);
+                    if (!done) {
+                        done = true;
+                        await otherInstance.archiveTask(taskId);
+                    }
+                    tasksRead();
+                    return tasks;
+                };
+                taskStore.listArchived = async (...args) => {
+                    await Promise.race([afterTasks, Bun.sleep(100)]);
+                    return listArchived(...args);
+                };
+            });
+            // The next start, at the latest, has it in history.
+            const { store } = await startUp();
+            expect(store.list({ taskId }).map((e) => e.ref.id)).toEqual(["s1"]);
+            expect(await content(historyLog("s1"))).toBe(TRANSCRIPT);
+        });
+
+        it("the sweep spares a transcript that could not be reclaimed", async () => {
+            await archiveWith(ref("s1"));
+            const elsewhere = sessionLog("s1", "move-target");
+            await writeFile(elsewhere, TRANSCRIPT);
+            await startUp({
+                ...fileProvider,
+                writeFile: async (path, data) => {
+                    if (path !== sessionLog("s1")) return writeFile(path, data);
+                    await writeFile(path, PARTIAL);
+                    throw new Error("disk error");
+                },
+            });
+            expect(await content(elsewhere)).toBe(TRANSCRIPT);
+
+            await startUp();
+            expect(await content(historyLog("s1"))).toBe(TRANSCRIPT);
+            expect(await content(elsewhere)).toBeNull();
+        });
+
+        it.each([true, false])(
+            "gives a chat two archived tasks list to the one with its transcript (first: %p)",
+            async (ownFirst) => {
+                await archiveWith(ref("s1"));
+                const { taskStore: before } = await open();
+                const { id } = await before.createTask({
+                    projectId: "p",
+                    title: "B",
+                    description: "",
+                });
+                await before.updateTask(id, { sessions: [ref("s1")] });
+                await before.archiveTask(id);
+                await writeFile(sessionLog("s1", id), TRANSCRIPT);
+
+                const { taskStore, store } = await startUp(undefined, ({ taskStore: tasks }) => {
+                    const listArchived = tasks.listArchived.bind(tasks);
+                    tasks.listArchived = async (...args) =>
+                        (await listArchived(...args)).sort((a) =>
+                            (a.id === taskId) === ownFirst ? -1 : 1,
+                        );
+                });
+
+                expect(store.all().map((e) => e.owner)).toEqual([{ taskId: id }]);
+                expect(await content(historyLog("s1"))).toBe(TRANSCRIPT);
+                expect(await archivedIds(taskStore)).toEqual([]);
+            },
+        );
+
         it("finds the transcript a crashed move left under another task", async () => {
             await archiveWith(ref("s1"));
             await writeFile(sessionLog("s1", "move-target"), TRANSCRIPT);
@@ -542,7 +623,10 @@ describe("repairClosedChats", () => {
         it("prefers the complete transcript to what a crash copied of it", async () => {
             await archiveWith(ref("s1"));
             await writeFile(sessionLog("s1"), PARTIAL);
-            await writeFile(sessionLog("s1", "move-target"), TRANSCRIPT);
+            // Two moves: the first failed early, the second got the whole transcript.
+            await writeFile(sessionLog("s1", "a-target"), TRANSCRIPT.slice(0, 50));
+            await writeFile(sessionLog("s1", "b-target"), TRANSCRIPT);
+            await writeFile(sessionLog("s1", "c-target"), TRANSCRIPT.slice(0, 40));
             await startUp();
             expect(await content(historyLog("s1"))).toBe(TRANSCRIPT);
         });
