@@ -642,6 +642,58 @@ describe("repairClosedChats", () => {
             expect((await startUp()).store.list({ taskId })).toHaveLength(1);
         });
 
+        it("keeps the chat in history when the task file was written after all", async () => {
+            await archiveWith(ref("s1"));
+            await writeFile(sessionLog("s1"), TRANSCRIPT);
+
+            const { taskStore, store } = await startUp(undefined, ({ taskStore: tasks }) => {
+                const update = tasks.updateArchived.bind(tasks);
+                tasks.updateArchived = async (...args) => {
+                    await update(...args);
+                    throw new Error("could not remove the lock");
+                };
+            });
+
+            expect(await archivedIds(taskStore)).toEqual([]);
+            expect(store.list({ taskId }).map((e) => e.ref.id)).toEqual(["s1"]);
+            expect(await content(historyLog("s1"))).toBe(TRANSCRIPT);
+        });
+
+        it("clears the refs a crashed unarchive left in the archive", async () => {
+            await archiveWith(ref("s1"), ref("s2"), ref("s3", { instance: "dev-x" }));
+            const archived = JSON.parse(
+                await readFile(join(dir, "archive", `${taskId}.json`), "utf-8"),
+            ) as object;
+            await writeFile(
+                join(dir, "tasks", `${taskId}.json`),
+                JSON.stringify({ ...archived, status: "active", sessions: [ref("s1")] }),
+            );
+            for (const id of ["s1", "s2"]) await writeFile(sessionLog(id), TRANSCRIPT);
+
+            const { taskStore } = await startUp();
+
+            expect(await archivedIds(taskStore)).toEqual(["s3"]);
+            const task = await taskStore.getTask(taskId);
+            expect(task?.sessions.map((s) => s.id)).toEqual(["s1"]);
+            expect(await content(sessionLog("s1"))).toBe(TRANSCRIPT);
+        });
+
+        it("an outdated archive record doesn't decide where a chat belongs", async () => {
+            await archiveWith(ref("s1"));
+            await writeFile(sessionLog("s1"), TRANSCRIPT);
+            const { taskStore: before } = await open();
+            const other = await before.createTask({ projectId: "p", title: "B", description: "" });
+            await writeFile(
+                join(dir, "archive", `${other.id}.json`),
+                JSON.stringify({ ...other, status: "archived", sessions: [ref("s1")] }),
+            );
+            await before.appendSessionOutput(other.id, "s1", 1, "old output");
+
+            const { store } = await startUp();
+
+            expect(store.all().map((e) => e.owner)).toEqual([{ taskId }]);
+        });
+
         it("the sweep spares a transcript that could not be reclaimed", async () => {
             await archiveWith(ref("s1"));
             const elsewhere = sessionLog("s1", "move-target");
@@ -661,19 +713,26 @@ describe("repairClosedChats", () => {
             expect(await content(elsewhere)).toBeNull();
         });
 
-        it.each([true, false])(
-            "gives a chat two archived tasks list to the one with its transcript (first: %p)",
-            async (ownFirst) => {
-                await archiveWith(ref("s1"));
+        it.each([
+            ["SDK", true],
+            ["SDK", false],
+            ["terminal", true],
+            ["terminal", false],
+        ])(
+            "gives a %s chat two archived tasks list to the one with its log (first: %p)",
+            async (kind, ownFirst) => {
+                const chat = ref("s1", { mode: kind === "SDK" ? "sdk" : "cli" });
+                await archiveWith(chat);
                 const { taskStore: before } = await open();
                 const { id } = await before.createTask({
                     projectId: "p",
                     title: "B",
                     description: "",
                 });
-                await before.updateTask(id, { sessions: [ref("s1")] });
+                await before.updateTask(id, { sessions: [chat] });
                 await before.archiveTask(id);
-                await writeFile(sessionLog("s1", id), TRANSCRIPT);
+                if (kind === "SDK") await writeFile(sessionLog("s1", id), TRANSCRIPT);
+                else await before.appendSessionOutput(id, "s1", 1, "output");
 
                 const { taskStore, store } = await startUp(undefined, ({ taskStore: tasks }) => {
                     const listArchived = tasks.listArchived.bind(tasks);
@@ -684,7 +743,7 @@ describe("repairClosedChats", () => {
                 });
 
                 expect(store.all().map((e) => e.owner)).toEqual([{ taskId: id }]);
-                expect(await content(historyLog("s1"))).toBe(TRANSCRIPT);
+                if (kind === "SDK") expect(await content(historyLog("s1"))).toBe(TRANSCRIPT);
                 expect(await archivedIds(taskStore)).toEqual([]);
             },
         );

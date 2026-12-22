@@ -1139,6 +1139,22 @@ export class TaskStore {
         }
     }
 
+    /** Whether this owner's folder of logs has anything of the session, terminal or SDK. */
+    async hasSessionLog(ownerId: string, sessionId: string): Promise<boolean> {
+        const sizes = await Promise.all(
+            [
+                this.sessionLogPath(ownerId, sessionId),
+                this.sdkSessionLogPath(ownerId, sessionId),
+            ].map((path) =>
+                stat(path).then(
+                    (info) => info.size,
+                    () => 0,
+                ),
+            ),
+        );
+        return sizes.some((size) => size > 0);
+    }
+
     async readSdkSessionEvents(ownerId: string, sessionId: string): Promise<string[]> {
         const logPath = this.sdkSessionLogPath(ownerId, sessionId);
         let raw: string;
@@ -3063,6 +3079,22 @@ export class TaskStore {
             await this.writeTask(this.taskPath(id), restored);
             await this.removeTaskRecord(this.archivePath(id), id);
             return restored;
+        });
+    }
+
+    /**
+     * An unarchive that crashed leaves the task in both folders. The active one
+     * counts, so the archived one loses these sessions. Under the task's lock: while
+     * another instance is archiving the task, both are there for a moment too.
+     */
+    async dropArchivedRefsOfActiveTask(id: string, sessionIds: ReadonlySet<string>): Promise<void> {
+        await this.withTaskMutation(id, async () => {
+            if (!(await this.readTask(this.taskPath(id)))) return;
+            const archived = await this.readTask(this.archivePath(id));
+            if (!archived) return;
+            const sessions = archived.sessions.filter((session) => !sessionIds.has(session.id));
+            if (sessions.length === archived.sessions.length) return;
+            await this.writeTask(this.archivePath(id), { ...archived, sessions });
         });
     }
 

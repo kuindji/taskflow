@@ -56,6 +56,7 @@ async function closeArchivedChats(
 ): Promise<void> {
     const owner = { taskId: task.id };
     const closed = new Set(stale.map((ref) => ref.id));
+    const stored = new Set<string>();
     for (const ref of refs) {
         const done = await attempt(ref.id, async () => {
             // A `returning` entry is from an earlier close: a restore cut short put what
@@ -76,28 +77,26 @@ async function closeArchivedChats(
                     owner,
                 ),
             );
+            stored.add(ref.id);
         });
         if (done) closed.add(ref.id);
     }
     if (closed.size === 0) return;
-    const settle = async (sessions: Iterable<string>) => {
-        for (const id of sessions) {
-            const entry = closed.has(id) ? store.get(id) : undefined;
-            if (entry) await attempt(id, () => settleOpenChat({ store, taskStore }, entry, owner));
-        }
-    };
     try {
         await taskStore.updateArchived(task.id, (current) => ({
             sessions: current.sessions.filter((session) => !closed.has(session.id)),
         }));
     } catch (error) {
-        // The refs are still there, or another instance has unarchived the task.
-        await settle(closed);
-        throw error;
+        console.error(`[closed-chats] Failed to update archived task ${task.id}:`, error);
     }
-    // Another instance may have begun to unarchive it, and crashed with both records there.
-    const active = await taskStore.getTask(task.id);
-    await settle((active?.sessions ?? []).map((session) => session.id));
+    // Whatever happened, a chat that a record still lists is not closed: the write
+    // failed, or another instance is unarchiving the task. An error alone proves
+    // nothing, since the write may have worked.
+    const records = [await taskStore.getTask(task.id), await taskStore.getArchived(task.id)];
+    for (const { id } of records.flatMap((record) => record?.sessions ?? [])) {
+        const entry = stored.has(id) ? store.get(id) : undefined;
+        if (entry) await attempt(id, () => settleOpenChat({ store, taskStore }, entry, owner));
+    }
 }
 
 /**
@@ -127,23 +126,27 @@ export async function repairClosedChats(
         const owner = open.get(entry.ref.id);
         if (owner) await attempt(entry.ref.id, () => settleOpenChat(deps, entry, owner));
     }
-    // A crashed move can leave a chat on two tasks. As in `repairMovedSessions`, the
-    // one with the transcript keeps it.
-    const keeper = new Map<string, string>();
+    const activeIds = new Set(tasks.map((task) => task.id));
+    const onlyArchived = archived.filter((task) => !activeIds.has(task.id));
     for (const task of archived) {
+        if (!activeIds.has(task.id)) continue;
+        const ids = new Set(task.sessions.filter(isOwn).map((ref) => ref.id));
+        await attempt(task.id, () => taskStore.dropArchivedRefsOfActiveTask(task.id, ids));
+    }
+    // A crashed move can leave a chat on two tasks. As in `repairMovedSessions`, the
+    // one with the log keeps it.
+    const keeper = new Map<string, string>();
+    for (const task of onlyArchived) {
         for (const { id } of task.sessions.filter(isOwn)) {
-            const log = keeper.has(id) ? await taskStore.statSdkSessionLog(task.id, id) : null;
-            if (!keeper.has(id) || log?.size) keeper.set(id, task.id);
+            if (!keeper.has(id) || (await taskStore.hasSessionLog(task.id, id))) {
+                keeper.set(id, task.id);
+            }
         }
     }
-    for (const task of archived) {
+    for (const task of onlyArchived) {
         const own = task.sessions.filter(isOwn);
         const refs = own.filter((ref) => !open.has(ref.id) && keeper.get(ref.id) === task.id);
-        // Not a ref that is open on this same task: another instance may be archiving it.
-        const stale = own.filter((ref) => {
-            const openIn = open.get(ref.id);
-            return openIn ? openIn.taskId !== task.id : keeper.get(ref.id) !== task.id;
-        });
+        const stale = own.filter((ref) => !refs.includes(ref));
         await attempt(task.id, () => closeArchivedChats(deps, task, refs, stale));
     }
 }
