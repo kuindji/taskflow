@@ -201,7 +201,9 @@ export const SdkComposer = memo(function SdkComposer({
 
     /** The caret, with the text it was in: the host can swap the draft without a caret event. */
     const [slashCaret, setSlashCaret] = useState<{ text: string; caret: number } | null>(null);
-    const trackCaret = (nextText: string, caret: number) => {
+    const trackCaret = (textarea: HTMLTextAreaElement) => {
+        const { value: nextText, selectionStart, selectionEnd, selectionDirection } = textarea;
+        const caret = selectionDirection === "backward" ? selectionStart : selectionEnd;
         // Only a draft that starts with a slash can open the menu.
         setSlashCaret((prev) => {
             if (!nextText.startsWith("/")) return null;
@@ -1050,16 +1052,10 @@ export const SdkComposer = memo(function SdkComposer({
                             value={text}
                             disabled={disabled || sending}
                             onChange={(event) => {
-                                const { value: nextText, selectionEnd } = event.target;
-                                trackCaret(nextText, selectionEnd);
-                                updateText(nextText);
+                                trackCaret(event.target);
+                                updateText(event.target.value);
                             }}
-                            onSelect={(event) =>
-                                trackCaret(
-                                    event.currentTarget.value,
-                                    event.currentTarget.selectionEnd,
-                                )
-                            }
+                            onSelect={(event) => trackCaret(event.currentTarget)}
                             onFocus={() => setIsTextareaFocused(true)}
                             onBlur={() => setIsTextareaFocused(false)}
                             onKeyDown={handleKeyDown}

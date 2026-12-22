@@ -1250,11 +1250,16 @@ describe("agent commands", () => {
 
     test("two loads at once send one request, and both wait for it", async () => {
         const { requests, answers, load } = commandsTransport();
-        const both = Promise.all([load(), load()]);
+        const seen: Array<string | undefined> = [];
+        const both = [load(), load()].map((loading) =>
+            loading.then(() => seen.push(entry()?.status)),
+        );
         expect(requests).toHaveLength(1);
+        await Bun.sleep(0);
+        expect(seen).toEqual([]);
         answers[0]?.resolve({ commands: [compact] });
-        await both;
-        expect(entry()?.status).toBe("ready");
+        await Promise.all(both);
+        expect(seen).toEqual(["ready", "ready"]);
     });
 
     test("a failed load offers nothing, also when an older list was known", async () => {

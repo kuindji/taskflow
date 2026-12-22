@@ -1196,6 +1196,20 @@ describe("SdkComposer slash menu", () => {
         expect(listbox()).toBeNull();
     });
 
+    test("a selection's moving end is the caret", async () => {
+        const { type, textarea } = await renderMenu();
+        const select = (start: number, end: number, direction: "forward" | "backward") =>
+            act(async () => {
+                textarea.setSelectionRange(start, end, direction);
+                textarea.dispatchEvent(new KeyboardEvent("keyup", { key: "Shift", bubbles: true }));
+            });
+        await type("/co");
+        await select(0, 3, "backward");
+        expect(listbox()).toBeNull();
+        await select(1, 3, "forward");
+        expect(listbox()).not.toBeNull();
+    });
+
     test("text the host puts in the draft doesn't open the menu", async () => {
         const { render } = await renderMenu({ value: "/", onValueChange: () => {} });
         expect(listbox()).toBeNull();
