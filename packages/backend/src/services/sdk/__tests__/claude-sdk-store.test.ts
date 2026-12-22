@@ -408,6 +408,17 @@ describe("Claude SDK store", () => {
     });
 
     describe("after a restart", () => {
+        test("goes back up to a stored match without the network", async () => {
+            await registry.publish("0.3.358");
+            await registry.publish("0.3.360");
+            const store = open();
+            for (const patch of [358, 360, 359]) await store.follow(`2.1.${patch}`);
+            expect(store.active().version).toBe("0.3.358");
+            registry.offline = true;
+            await store.follow("2.1.360");
+            expect(store.active().version).toBe("0.3.360");
+        });
+
         test("loads the recorded choice without the network", async () => {
             await registry.publish("0.3.360");
             await open().follow("2.1.360");

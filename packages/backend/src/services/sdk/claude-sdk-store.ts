@@ -475,7 +475,10 @@ function createClaudeSdkStore(deps: ClaudeSdkStoreDeps): ClaudeSdkStore {
         }
         if (handled.useBuiltIn || cliPatch === null || cliPatch <= builtInPatch) return;
         if (current.builtIn) await restoreChoice(handled);
-        if (!handled.online || current.version === `${SDK_LINE}.${cliPatch}`) return;
+        const exact = `${SDK_LINE}.${cliPatch}`;
+        if (!handled.online || current.version === exact) return;
+        // It may be on disk already, and npm out of reach.
+        if (await adopt(exact, handled)) return;
         for await (const release of findMatches(cliPatch, handled, signal)) {
             if ((await fetchAndAdopt(release, handled, signal)) || wish !== handled) return;
         }
