@@ -10,12 +10,14 @@ import { WsContext } from "@/providers/ws-context";
 import { setPrimaryBackend, useBackendStore } from "@/stores/backend-store";
 import { resetBackend } from "@/stores/store-reset";
 import { useUIStore } from "@/stores/ui-store";
+import { useUsageLimitsStore } from "@/stores/usage-limits-store";
 import { LimitsDialog } from "./LimitsDialog";
 
 // @ts-expect-error react act env flag, no upstream type for this global
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 
 const UNREACHABLE = "Can't reach this machine.";
+const originalFetch = useUsageLimitsStore.getState().fetchUsageLimits;
 const cleanups: (() => void)[] = [];
 
 afterEach(() => {
@@ -27,6 +29,7 @@ afterEach(() => {
             resetBackend(id);
         }
         useBackendStore.setState({ primaryId: null });
+        useUsageLimitsStore.setState({ fetchUsageLimits: originalFetch });
     });
 });
 
@@ -73,6 +76,11 @@ async function until(predicate: () => boolean): Promise<void> {
     }
 }
 
+/** Long enough for a request or an answer on a local socket to land. */
+async function settle(): Promise<void> {
+    await act(() => new Promise<void>((resolve) => setTimeout(resolve, 50)));
+}
+
 /** The dialog renders in a portal, so the page is what the user reads. */
 function text(): string {
     return document.body.textContent ?? "";
@@ -95,16 +103,20 @@ function Harness() {
     );
 }
 
-function open(): void {
+function mount(): void {
     const container = document.createElement("div");
     document.body.appendChild(container);
     const root = createRoot(container);
     act(() => root.render(<Harness />));
-    act(() => useUIStore.getState().setLimitsOpen(true));
     cleanups.unshift(() => {
         act(() => root.unmount());
         container.remove();
     });
+}
+
+function open(): void {
+    mount();
+    act(() => useUIStore.getState().setLimitsOpen(true));
 }
 
 /** Opens the dialog on "a" with one row showing. */
@@ -122,7 +134,12 @@ describe("LimitsDialog", () => {
     test("asks for readings when it opens, not before", async () => {
         const a = await attach("a");
         act(() => setPrimaryBackend("a"));
-        open();
+        mount();
+        act(() => notifyBackendReady("a"));
+        await settle();
+        expect(a.requests()).toBe(0);
+
+        act(() => useUIStore.getState().setLimitsOpen(true));
         await until(() => a.requests() === 1);
         expect(text()).toContain("Reading limits…");
 
@@ -132,7 +149,7 @@ describe("LimitsDialog", () => {
 
         act(() => useUIStore.getState().setLimitsOpen(false));
         act(() => notifyBackendReady("a"));
-        await act(() => new Promise<void>((resolve) => setTimeout(resolve, 50)));
+        await settle();
         expect(a.requests()).toBe(1);
     });
 
@@ -160,24 +177,24 @@ describe("LimitsDialog", () => {
         act(() => setPrimaryBackend("b"));
         await until(() => b.requests() === 1);
         a.answer(["From A"]);
-        b.answer(["From B"]);
-
-        await until(() => text().includes("From B"));
+        await settle();
         expect(text()).not.toContain("From A");
+        expect(text()).toContain("Reading limits…");
+
+        b.answer(["From B"]);
+        await until(() => text().includes("From B"));
     });
 
     test("another machine's rows are never drawn, not even before the new fetch starts", async () => {
         await openWithRows();
         await attach("b");
-        const seen: string[] = [];
-        const observer = new MutationObserver(() => seen.push(text()));
-        observer.observe(document.body, { childList: true, subtree: true, characterData: true });
+        // Holds the store on A's rows, as it is in the render before the fetch starts.
+        act(() => useUsageLimitsStore.setState({ fetchUsageLimits: async () => {} }));
         act(() => setPrimaryBackend("b"));
-        await until(() => text().includes("Reading limits…"));
-        observer.disconnect();
 
+        expect(useUsageLimitsStore.getState().backendId).toBe("a");
         expect(text()).not.toContain("Work");
-        expect(seen.filter((page) => page.includes("Work"))).toEqual([]);
+        expect(text()).toContain("Reading limits…");
     });
 
     test("a failed first read says the machine can't be reached", async () => {
