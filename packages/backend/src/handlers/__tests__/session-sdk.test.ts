@@ -1291,7 +1291,7 @@ describe("SDK session handlers, lifecycle, worktree states, and teardown", () =>
             driver.last().callbacks.onExit(1);
             writes.finish(true);
             await expectRejects(creating, "exited before its first message was saved");
-            await Bun.sleep(15);
+            await queue.drain();
             expect((await store.getTask(task.id))?.sessions).toEqual([]);
         });
 
