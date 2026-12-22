@@ -37,6 +37,7 @@ import type {
     SdkOutputImage,
     SdkPendingApprovalRequest,
     SdkPendingUserInputRequest,
+    SdkCommand,
     SdkProposedPlanItem,
     SdkSessionConfig,
     SdkSessionRespondRequestPayload,
@@ -59,6 +60,7 @@ import { extractToolOutputImageBlocks } from "../media/tool-images";
 import { createProcessStopper, type StopCallOptions, type StopProcess } from "../process-stopper";
 import { buildShellPath } from "../shell-path";
 import { resolveClaudeLaunchDescriptor, type ClaudeLaunchDescriptor } from "./claude-executable";
+import { toSdkCommand } from "./sdk-commands";
 import type {
     SdkDriverCallbacks,
     SdkDriverHandle,
@@ -199,6 +201,29 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 function asString(value: unknown): string | undefined {
     return typeof value === "string" ? value : undefined;
+}
+
+/** Claude's command list for the menu; skips malformed, internal and removed entries. */
+function parseClaudeCommands(raw: readonly unknown[]): SdkCommand[] {
+    const commands: SdkCommand[] = [];
+    for (const entry of raw) {
+        if (!isRecord(entry)) continue;
+        const name = asString(entry.name);
+        const description = asString(entry.description);
+        if (!name || name.startsWith("__") || description?.startsWith("(removed)")) continue;
+        const aliases = Array.isArray(entry.aliases) ? entry.aliases : [];
+        commands.push(
+            toSdkCommand({
+                name,
+                // Shorter text meant for menus; not in the SDK's type.
+                description: asString(entry.menuDescription) || description,
+                argumentHint: asString(entry.argumentHint),
+                aliases: aliases.filter((alias) => typeof alias === "string" && alias.length > 0),
+                kind: entry.builtin === true ? "command" : "skill",
+            }),
+        );
+    }
+    return commands;
 }
 
 function asNumber(value: unknown): number | undefined {
@@ -1315,6 +1340,8 @@ export class ClaudeSdkDriver implements SdkSessionDriver {
         };
         let producerEchoesPromptUuid = false;
         let initHintsModernCli = false;
+        /** Null until Claude reports a list; an empty list is a report too. */
+        let agentCommands: SdkCommand[] | null = null;
         let producerIsLegacyNoUuid = false;
         let hasPendingBackgroundWork = false;
         let currentTurnMatchedActivePrompt = false;
@@ -3475,6 +3502,11 @@ export class ClaudeSdkDriver implements SdkSessionDriver {
                 return;
             }
 
+            if (msg.type === "system" && msg.subtype === "commands_changed") {
+                if (Array.isArray(msg.commands)) agentCommands = parseClaudeCommands(msg.commands);
+                return;
+            }
+
             if (msg.type === "system" && msg.subtype === "compact_boundary") {
                 // No model call follows a manual /compact; without a count, hide the old size.
                 emitContextUsage({ contextTokens: msg.compact_metadata.post_tokens ?? 0 });
@@ -3809,6 +3841,10 @@ export class ClaudeSdkDriver implements SdkSessionDriver {
                     initTimeoutPromise,
                 ]);
                 if (isRecord(initResult)) {
+                    // A `commands_changed` that came first is newer than this list.
+                    if (agentCommands === null && Array.isArray(initResult.commands)) {
+                        agentCommands = parseClaudeCommands(initResult.commands);
+                    }
                     const initMode = asString(initResult.current_permission_mode);
                     if (initMode && !currentConfig.permissionMode) {
                         currentConfig.permissionMode = initMode;
@@ -3907,6 +3943,7 @@ export class ClaudeSdkDriver implements SdkSessionDriver {
             managesProcessTree: true,
             imageInput: true,
             activeSteering: true,
+            listCommands: async () => agentCommands ?? [],
             sendPrompt: async (text: string, images: SdkPromptImage[] = []): Promise<void> => {
                 if (closed || forceStopping || pendingStopOps.size > 0 || treeStopConfirmed) {
                     throw new SdkDefinitivePreDeliveryError(

@@ -17,7 +17,7 @@ import type {
     SDKUserMessage,
     SpawnOptions,
 } from "@anthropic-ai/claude-agent-sdk";
-import type { SdkStreamEvent, SdkTurnItem } from "@taskflow/shared";
+import type { SdkCommand, SdkStreamEvent, SdkTurnItem } from "@taskflow/shared";
 import { expectRejects } from "../../../../tests/expect-rejects";
 import { ClaudeSdkDriver, type ClaudeQueryFn } from "../claude-driver";
 import type { SdkDriverCallbacks, SdkDriverStartContext, SdkPromptImage } from "../types";
@@ -1209,6 +1209,134 @@ describe("ClaudeSdkDriver", () => {
         expect(stopped[0].pid).toBe(8888);
 
         await handle.close();
+    });
+
+    describe("agent commands", () => {
+        const COMMANDS = [
+            {
+                name: "compact",
+                description: "Free up context",
+                argumentHint: "<instructions>",
+                builtin: true,
+            },
+            {
+                name: "dataviz",
+                description: "long text",
+                menuDescription: "Chart guidance",
+                argumentHint: "",
+                builtin: true,
+            },
+            {
+                name: "unslop",
+                description: "Cut AI tells (user)",
+                argumentHint: "",
+                source: "user",
+            },
+            {
+                name: "__remote-workflow",
+                description: "internal",
+                argumentHint: "",
+                builtin: true,
+            },
+            {
+                name: "agents",
+                description: "(removed) Ask Claude",
+                argumentHint: "",
+                builtin: true,
+            },
+        ];
+
+        function commandsChanged(commands: unknown[]): SDKMessage {
+            return {
+                type: "system",
+                subtype: "commands_changed",
+                commands,
+                uuid: "00000000-0000-4000-8000-000000000701",
+                session_id: "00000000-0000-4000-8000-000000000001",
+            } as unknown as SDKMessage;
+        }
+
+        function commandsDriver(initPromise: Promise<Record<string, unknown>>) {
+            const query = createFakeQueryFn(undefined, { initPromise });
+            const driver = new ClaudeSdkDriver({
+                queryFn: query.queryFn,
+                resolveExecutable: () => ({
+                    kind: "native",
+                    executablePath: "/usr/local/bin/claude",
+                }),
+            });
+            return { driver, getLast: query.getLast, collector: createEventCollector() };
+        }
+
+        test("lists commands and skills from initialization, without internal and removed ones", async () => {
+            const { driver, collector } = commandsDriver(Promise.resolve({ commands: COMMANDS }));
+            const handle = await driver.start(makeStartCtx(), collector.callbacks);
+
+            expect(await handle.listCommands?.()).toEqual([
+                {
+                    name: "compact",
+                    description: "Free up context",
+                    argumentHint: "<instructions>",
+                    kind: "command",
+                },
+                { name: "dataviz", description: "Chart guidance", kind: "command" },
+                { name: "unslop", description: "Cut AI tells (user)", kind: "skill" },
+            ]);
+            await handle.close();
+        });
+
+        test("commands_changed replaces the whole list silently and skips malformed entries", async () => {
+            const { driver, getLast, collector } = commandsDriver(
+                Promise.resolve({ commands: COMMANDS }),
+            );
+            const handle = await driver.start(makeStartCtx(), collector.callbacks);
+            const eventsBefore = collector.events.length;
+
+            getLast().pushMessage(
+                commandsChanged([
+                    { description: "nameless", argumentHint: "" },
+                    { name: "", description: "empty name", argumentHint: "" },
+                    null,
+                    "compact",
+                    {
+                        name: "usage",
+                        description: "Show usage",
+                        argumentHint: "",
+                        aliases: ["cost", 7, ""],
+                        builtin: true,
+                    },
+                ]),
+            );
+            await flushMicrotasks();
+
+            expect(await handle.listCommands?.()).toEqual([
+                { name: "usage", description: "Show usage", aliases: ["cost"], kind: "command" },
+            ]);
+            expect(collector.events).toHaveLength(eventsBefore);
+            await handle.close();
+        });
+
+        test("an update that arrives before initialization finishes wins over the initial list", async () => {
+            for (const [update, expected] of [
+                [
+                    [{ name: "fresh", description: "New", argumentHint: "" }],
+                    [{ name: "fresh", description: "New", kind: "skill" }],
+                ],
+                [[], []],
+            ]) {
+                const init = Promise.withResolvers<Record<string, unknown>>();
+                const { driver, getLast, collector } = commandsDriver(init.promise);
+                const starting = driver.start(makeStartCtx(), collector.callbacks);
+                await flushMicrotasks();
+                getLast().pushMessage(commandsChanged(update));
+                await flushMicrotasks();
+                init.resolve({ commands: COMMANDS });
+                const handle = await starting;
+
+                expect(await handle.listCommands?.()).toEqual(expected as SdkCommand[]);
+                await handle.close();
+            }
+        });
     });
 
     test("waits for initializationResult before resolving start() and rejects without calling onExit on startup failure", async () => {
