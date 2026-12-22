@@ -1,5 +1,5 @@
 import { useCallback, useLayoutEffect, type Ref, type RefObject } from "react";
-import { captureExit, leaveExitGhost, type ExitSnapshot } from "./exit-ghost";
+import { captureExit, leaveExitGhost, releaseExit, type ExitSnapshot } from "./exit-ghost";
 
 const overlays = new Set<HTMLElement>();
 const subscribers = new Set<() => void>();
@@ -78,7 +78,7 @@ function settleOverlay(el: HTMLElement, overlay: MountedOverlay): void {
     overlay.exit = null;
     overlay.settling = false;
     if (overlay.refs > 0) {
-        exit?.marker.remove();
+        if (exit) releaseExit(exit);
         return;
     }
     mounted.delete(el);
@@ -93,7 +93,7 @@ function settleOverlay(el: HTMLElement, overlay: MountedOverlay): void {
         }
     } finally {
         // A failed copy must not leave the closed overlay registered.
-        exit?.marker.remove();
+        if (exit) releaseExit(exit);
         if (overlay.untrack()) notifyOverlaysChanged();
     }
 }

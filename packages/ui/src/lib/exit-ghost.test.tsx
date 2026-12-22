@@ -42,6 +42,8 @@ beforeEach(() => {
 afterEach(async () => {
     unsubscribe?.();
     unsubscribe = undefined;
+    // One inside a dialog leaves the document with it, and only its timer would end it then.
+    ghosts().forEach(finish);
     await act(async () => root.unmount());
     ghosts().forEach(finish);
     restoreStyles();
@@ -123,6 +125,25 @@ function Confirm({ name, open }: { name: string; open: boolean }) {
                 <AlertDialogDescription>{name} text</AlertDialogDescription>
             </AlertDialogContent>
         </AlertDialog>
+    );
+}
+
+/** A picker whose list is rendered inside the dialog, as the font and model pickers do. */
+function PickerDialog({ picking = true }: { picking?: boolean }) {
+    const [dialog, setDialog] = useState<HTMLElement | null>(null);
+    return (
+        <Dialog open>
+            <DialogContent aria-describedby={undefined} ref={setDialog}>
+                <DialogTitle>Settings</DialogTitle>
+                <Popover open={picking}>
+                    <PopoverTrigger>Model</PopoverTrigger>
+                    <PopoverContent container={dialog}>
+                        <pre>models</pre>
+                    </PopoverContent>
+                </Popover>
+                <footer>Footer</footer>
+            </DialogContent>
+        </Dialog>
     );
 }
 
@@ -414,23 +435,6 @@ test("embedded pages and media in the copy have nothing to load", async () => {
 });
 
 test("closing a dialog with a scrolled picker inside it fades both, the picker on top", async () => {
-    function PickerDialog() {
-        const [dialog, setDialog] = useState<HTMLElement | null>(null);
-        return (
-            <Dialog open>
-                <DialogContent aria-describedby={undefined} ref={setDialog}>
-                    <DialogTitle>Settings</DialogTitle>
-                    <Popover open>
-                        <PopoverTrigger>Model</PopoverTrigger>
-                        <PopoverContent container={dialog}>
-                            <pre>models</pre>
-                        </PopoverContent>
-                    </Popover>
-                    <footer>Footer</footer>
-                </DialogContent>
-            </Dialog>
-        );
-    }
     await render(<PickerDialog />);
     const dialog = document.querySelector('[data-slot="dialog-content"]');
     const list = dialog?.querySelector("pre");
@@ -446,6 +450,59 @@ test("closing a dialog with a scrolled picker inside it fades both, the picker o
     expect(picker.querySelector("pre")?.scrollTop).toBe(30);
     expect(settings.querySelector("footer")?.scrollTop).toBe(7);
     expect(settings.compareDocumentPosition(picker)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    ghosts().forEach(finish);
+    expect(overlayRects()).toHaveLength(0);
+});
+
+test("a picker reopened inside its dialog during the fade sits above the old copy", async () => {
+    await render(<PickerDialog />);
+    const dialog = document.querySelector('[data-slot="dialog-content"]');
+    await render(<PickerDialog picking={false} />);
+    await render(<PickerDialog />);
+    const [ghost] = ghosts();
+    const list = document.querySelector('[data-slot="popover-content"]');
+    if (!list) throw new Error("no picker");
+    expect(ghosts()).toHaveLength(1);
+    expect(dialog?.contains(ghost)).toBe(true);
+    expect(ghost.compareDocumentPosition(list)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    finish(ghost);
+    // Two overlays of the dialog and the open list: no marker, copy or registration is left.
+    expect(overlayRects()).toHaveLength(3);
+    const comments = document.createTreeWalker(document.body, NodeFilter.SHOW_COMMENT);
+    expect(comments.nextNode()).toBeNull();
+});
+
+test("a copy inside a transformed dialog stays where the picker was", async () => {
+    await render(<PickerDialog />);
+    const list = document.querySelector<HTMLElement>('[data-slot="popover-content"]');
+    if (!list) throw new Error("no picker");
+    list.getBoundingClientRect = () => new DOMRect(300, 200, 100, 80);
+    // A transformed ancestor is what `position: fixed` counts from: here, one at (120, 50).
+    const real = HTMLElement.prototype.getBoundingClientRect;
+    HTMLElement.prototype.getBoundingClientRect = function () {
+        if (!this.hasAttribute("data-exit-ghost")) return real.call(this);
+        const { left, top } = this.style;
+        return new DOMRect(parseFloat(left) + 120, parseFloat(top) + 50, 100, 80);
+    };
+    try {
+        await render(<PickerDialog picking={false} />);
+        const [ghost] = ghosts();
+        expect(ghost.getBoundingClientRect().left).toBe(300);
+        expect(ghost.getBoundingClientRect().top).toBe(200);
+    } finally {
+        HTMLElement.prototype.getBoundingClientRect = real;
+    }
+});
+
+test("a dialog closed while a picker's copy fades inside it doesn't copy the copy", async () => {
+    await render(<PickerDialog />);
+    await render(<PickerDialog picking={false} />);
+    const [picker] = ghosts();
+    await render(null);
+    // The dialog and its backdrop.
+    expect(ghosts()).toHaveLength(2);
+    expect(ghosts().some((g) => g.querySelector("pre, [data-exit-ghost]"))).toBe(false);
+    finish(picker);
     ghosts().forEach(finish);
     expect(overlayRects()).toHaveLength(0);
 });
