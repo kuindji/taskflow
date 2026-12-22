@@ -695,6 +695,21 @@ describe("repairClosedChats", () => {
             await expectOpen(await startUp());
         });
 
+        it("deleting a task after a half-finished unarchive deletes both records", async () => {
+            await archiveWith(ref("s1"));
+            const archived = await readFile(join(dir, "archive", `${taskId}.json`), "utf-8");
+            await writeFile(
+                join(dir, "tasks", `${taskId}.json`),
+                archived.replace('"archived"', '"active"'),
+            );
+            const { taskStore } = await startUp();
+
+            await taskStore.deleteTask(taskId);
+
+            expect(await taskStore.getTask(taskId)).toBeNull();
+            expect(await taskStore.getArchived(taskId)).toBeNull();
+        });
+
         it("an outdated archive record doesn't decide where a chat belongs", async () => {
             await archiveWith(ref("s1"));
             await writeFile(sessionLog("s1"), TRANSCRIPT);

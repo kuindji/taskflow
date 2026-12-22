@@ -6,6 +6,10 @@ const isWindows = process.platform === "win32";
 const testShell = isWindows ? (process.env.COMSPEC ?? "cmd.exe") : "/bin/sh";
 const testCwd = isWindows ? tmpdir() : "/tmp";
 
+async function whenExited(manager: PtyManager, id: string): Promise<void> {
+    while (manager.isExiting(id)) await Bun.sleep(5);
+}
+
 describe("PtyManager", () => {
     const manager = new PtyManager();
 
@@ -250,14 +254,14 @@ describe.skipIf(isWindows)("PtyManager exits", () => {
         const manager = new PtyManager();
         const exits: boolean[] = [];
         await startSlow(manager, "a", (closed) => exits.push(closed));
-        await manager.whenExited("a");
+        await whenExited(manager, "a");
         expect(exits).toEqual([]);
 
         manager.close("a");
         expect(exits).toEqual([]);
-        await manager.whenExited("a");
+        await whenExited(manager, "a");
         expect(exits).toEqual([true]);
-        await manager.whenExited("a");
+        await whenExited(manager, "a");
     });
 
     it("leaves a new process with the same id alone when the old one exits", async () => {
@@ -273,12 +277,12 @@ describe.skipIf(isWindows)("PtyManager exits", () => {
             onData: () => {},
             onExit: () => {},
         });
-        await manager.whenExited("a");
+        await whenExited(manager, "a");
         expect(oldExited).toBe(true);
         expect(manager.has("a")).toBe(true);
         manager.write("a", "still here\n");
         manager.closeAll();
-        await manager.whenExited("a");
+        await whenExited(manager, "a");
     });
 
     it("says when a process ended by itself", async () => {

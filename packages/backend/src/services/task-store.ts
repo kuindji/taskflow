@@ -2997,8 +2997,9 @@ export class TaskStore {
         });
     }
 
+    /** Also takes the archived copy that an interrupted unarchive left: it could bring the task back. */
     async deleteTask(id: string): Promise<void> {
-        await this.deleteTaskRecordAndHistory(id, this.taskPath(id));
+        await this.deleteTaskRecordAndHistory(id, this.taskPath(id), this.archivePath(id));
     }
 
     async deleteArchived(id: string): Promise<void> {
@@ -3010,11 +3011,20 @@ export class TaskStore {
      * goes: a session that never wrote a transcript has no log to find it by,
      * but may still have media.
      */
-    private async deleteTaskRecordAndHistory(id: string, filePath: string): Promise<void> {
-        let sessionIds: string[] = [];
+    private async deleteTaskRecordAndHistory(
+        id: string,
+        filePath: string,
+        copyPath?: string,
+    ): Promise<void> {
+        const sessionIds: string[] = [];
         await this.withTaskMutation(id, async () => {
-            const task = await this.readTask(filePath);
-            sessionIds = task?.sessions.map((session) => session.id) ?? [];
+            const copy = copyPath ? await this.readTaskRecord(copyPath) : "absent";
+            for (const record of [await this.readTask(filePath), copy]) {
+                if (record === null || typeof record === "string") continue;
+                sessionIds.push(...record.sessions.map((session) => session.id));
+            }
+            // First, so a crash between the two can't leave only the copy.
+            if (copyPath && copy !== "absent") await this.removeTaskRecord(copyPath, id);
             await this.removeTaskRecord(filePath, id);
         });
         await this.deleteTaskSessionHistory(id);

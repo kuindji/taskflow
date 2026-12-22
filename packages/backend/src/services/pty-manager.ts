@@ -142,7 +142,7 @@ interface ScrollbackSnapshot {
 export class PtyManager {
     private sessions = new Map<string, Session>();
     /** Closed processes that have not exited yet. */
-    private readonly closing = new Map<string, Set<Promise<void>>>();
+    private readonly closing = new Map<string, number>();
 
     constructor(
         private readonly deps: {
@@ -438,19 +438,17 @@ export class PtyManager {
     }
 
     private trackClosing(id: string, exited: Promise<void>): void {
-        const closing = this.closing.get(id) ?? new Set<Promise<void>>();
-        closing.add(exited);
-        this.closing.set(id, closing);
+        this.closing.set(id, (this.closing.get(id) ?? 0) + 1);
         void exited.then(() => {
-            closing.delete(exited);
-            if (closing.size === 0 && this.closing.get(id) === closing) this.closing.delete(id);
+            const left = (this.closing.get(id) ?? 0) - 1;
+            if (left > 0) this.closing.set(id, left);
+            else this.closing.delete(id);
         });
     }
 
-    /** Resolves once every closed process of this session is gone; at once when there is none. */
-    async whenExited(id: string): Promise<void> {
-        const closing = this.closing.get(id);
-        if (closing) await Promise.all(closing);
+    /** Whether a closed process of this session is still running. */
+    isExiting(id: string): boolean {
+        return this.closing.has(id);
     }
 
     closeAll(): void {

@@ -112,7 +112,9 @@ class FakePtyManager {
     list(): string[] {
         return [...this.sessions.keys()];
     }
-    async whenExited(): Promise<void> {}
+    isExiting(): boolean {
+        return false;
+    }
     close(id: string): void {
         const s = this.sessions.get(id);
         this.sessions.delete(id);

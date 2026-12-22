@@ -255,6 +255,21 @@ describe("closing a chat into history", () => {
             expect(await sessionsOf()).toEqual([]);
         });
 
+        it("loses nothing while another instance is writing the task", async () => {
+            const { lifecycle, closedChats, tempDir } = harness;
+            const id = await startSdkChat();
+            const taskFile = join(tempDir, "tasks", `${taskId}.json`);
+            const whole = await readFile(taskFile, "utf-8");
+            await writeFile(taskFile, whole.slice(0, 40));
+            await expectRejects(lifecycle.closeClientSession(id), "can't be read right now");
+            await writeFile(taskFile, whole);
+            expect(await readFile(logPath(taskId, id), "utf-8")).toContain("turn.started");
+
+            await lifecycle.closeClientSession(id);
+            expect(closedChats.get(id)).toBeDefined();
+            expect(await sessionsOf()).toEqual([]);
+        });
+
         it("is only open when it was stored but the task can't be written", async () => {
             const { lifecycle, closedChats, store } = harness;
             const id = await startSdkChat();
@@ -443,6 +458,40 @@ describe("closing a chat into history", () => {
     });
 
     describe("archiving and deleting", () => {
+        it("keeps a terminal chat when deleting its task fails", async () => {
+            const { lifecycle, store, closedChats, driver } = harness;
+            const terminal = await startCliChat({ prompt: "hello" });
+            await startSdkChat();
+            driver.last().handle.close = async () => {
+                await Bun.sleep(20);
+                throw new Error("still running");
+            };
+            await expectRejects(
+                lifecycle.withTaskCascadeRemoval(taskId, () => store.deleteTask(taskId), {
+                    chats: "delete",
+                }),
+                "still running",
+            );
+            await settle();
+            expect(await store.getTask(taskId)).not.toBeNull();
+            expect(closedChats.get(terminal)).toBeDefined();
+            driver.last().handle.close = async () => {};
+        });
+
+        it("keeps nothing of a chat whose process exits after its task was deleted", async () => {
+            const { store, closedChats, ptyManager } = harness;
+            const id = await startCliChat({ prompt: "hello" });
+            const put = closedChats.put.bind(closedChats);
+            closedChats.put = async (entry) => {
+                await put(entry);
+                await store.deleteTask(taskId);
+            };
+            ptyManager.exit(id, 0);
+            await settle();
+            expect(closedChats.all()).toEqual([]);
+            expect(await exists(historyDir(id))).toBe(false);
+        });
+
         /** Sends the same request over the WebSocket or over HTTP. */
         function requests(via: "WebSocket" | "HTTP") {
             const { store, lifecycle, router, ptyManager, broadcasts } = harness;

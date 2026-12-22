@@ -105,6 +105,7 @@ const ENTER_INPUTS = ["\r", "\x1b[13u"];
 
 /** How long a restore waits for the chat's old process. */
 const CLOSING_TIMEOUT_MS = 5_000;
+const CLOSING_POLL_MS = 20;
 /** An agent that fails this soon after a restore did not find its conversation. */
 const RESTORE_PROBATION_MS = 10_000;
 
@@ -748,10 +749,11 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
     /** SDK sessions being stopped: whoever stops one retires its chat, not the driver's exit. */
     const stoppingSessions = new Set<string>();
     const cliLaunches = new Map<string, CliLaunch>();
-    /** Owners being deleted: their chats are not kept. */
-    const deletingOwners = new Set<string>();
     /** Restores whose agent is starting. */
-    const restoring = new Map<string, Promise<ClosedChatRestoreResponse>>();
+    const restoring = new Map<
+        string,
+        { inFlight: InFlightLaunch; result: Promise<ClosedChatRestoreResponse> }
+    >();
 
     // Live published owners & synchronous startup owner reservations.
     const owners = new Map<string, SessionOwner>();
@@ -1079,6 +1081,21 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
         return null;
     }
 
+    async function removeLocatedRef({
+        ref,
+        owner,
+        archived,
+    }: {
+        ref: SessionRef;
+        owner: SessionOwner;
+        archived: boolean;
+    }): Promise<void> {
+        if (!archived || !owner.taskId) return removeOwnedSessionRef(owner, ref.id);
+        await taskStore.updateArchived(owner.taskId, (task) => ({
+            sessions: task.sessions.filter((session) => session.id !== ref.id),
+        }));
+    }
+
     /**
      * Take a session that ended out of its owner: a chat goes into history, the
      * rest is deleted. The caller holds the session's queue and no owner lock.
@@ -1092,12 +1109,16 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
     ): Promise<void> {
         const located = await locateSessionRef(sessionId, knownOwner);
         if (!located) {
-            const owner = closedChats?.get(sessionId)?.owner;
-            // Its last output may have come after it was closed.
-            if (owner) await discardOutputLog(owner, sessionId);
-            else if (knownOwner) {
-                await taskStore.deleteSessionHistory(ownerIdOf(knownOwner), sessionId);
+            const retiredOwner = closedChats?.get(sessionId)?.owner;
+            const owner = retiredOwner ?? knownOwner;
+            if (!owner) return;
+            // Another instance may be writing the task: then the chat can still be in it.
+            if (!retiredOwner && (await taskStore.ownerRecordState(owner)) === "unreadable") {
+                throw new Error("The chat's task can't be read right now. Try again.");
             }
+            // Its last output may have come after it was closed. Nothing more: whatever
+            // deleted the ref deleted the rest, and the start-up sweep takes orphans.
+            await discardOutputLog(owner, sessionId);
             return;
         }
         const { owner, archived } = located;
@@ -1107,16 +1128,10 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
             ...failedRestore,
             ...(cliLaunches.get(sessionId)?.sent && { messaged: true }),
         };
-        const removeRef = () =>
-            archived && owner.taskId
-                ? taskStore.updateArchived(owner.taskId, (task) => ({
-                      sessions: task.sessions.filter((session) => session.id !== sessionId),
-                  }))
-                : removeOwnedSessionRef(owner, sessionId);
+        const removeRef = () => removeLocatedRef(located);
 
         if (
             !closedChats ||
-            deletingOwners.has(ownerKey(owner)) ||
             !(await belongsInHistory(ref, owner, { store: closedChats, taskStore }))
         ) {
             await removeRef();
@@ -1132,7 +1147,14 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
                 // The error alone proves nothing: the write may have worked.
                 const entry = closedChats.get(sessionId);
                 const again = await locateSessionRef(sessionId);
-                if (!entry || !again) return;
+                if (!entry) return;
+                if (!again) {
+                    // The owner was deleted meanwhile, and its history with it.
+                    if ((await taskStore.ownerRecordState(owner)) === "absent") {
+                        await closedChats.remove(sessionId);
+                    }
+                    return;
+                }
                 await settleOpenChat({ store: closedChats, taskStore }, entry, again.owner);
                 throw error;
             });
@@ -3111,26 +3133,14 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
         }
     }
 
-    /** Its old process may still be exiting, or a launch that closing it cancelled be ending. */
-    async function waitUntilClosed(sessionId: string): Promise<void> {
-        const waits: Array<Promise<unknown>> = [ptyManager.whenExited(sessionId)];
-        const inFlight = inFlightBySession.get(sessionId);
-        if (inFlight?.cancelled) {
-            waits.push(inFlight.done);
-            const restore = restoring.get(sessionId);
-            if (restore) waits.push(restore.catch(() => undefined));
-        }
-        let timer: ReturnType<typeof setTimeout> | undefined;
-        const timeout = new Promise<never>((_, reject) => {
-            timer = setTimeout(() => {
-                reject(new Error("The chat is still closing. Try again."));
-            }, CLOSING_TIMEOUT_MS);
-        });
-        try {
-            await Promise.race([Promise.all(waits), timeout]);
-        } finally {
-            clearTimeout(timer);
-        }
+    /** A close is still running: the driver, the old process or a launch it cancelled is ending. */
+    function isStillClosing(sessionId: string): boolean {
+        return Boolean(
+            ptyManager.isExiting(sessionId) ||
+            sdkSessionManager?.isClosing(sessionId) ||
+            inFlightBySession.get(sessionId)?.cancelled ||
+            restoring.get(sessionId)?.inFlight.cancelled,
+        );
     }
 
     /**
@@ -3141,31 +3151,47 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
         sessionId: string,
         opts: RestoreOptions = {},
     ): Promise<ClosedChatRestoreResponse> {
-        await waitUntilClosed(sessionId);
-        // Wrapped: the queue must not wait for a launch that needs the queue itself.
-        const { result } = await sessionQueue.run(sessionId, async () => {
-            const open = await findSession(sessionId);
-            const entry = closedChats?.get(sessionId);
-            const session = open?.session ?? entry?.ref;
-            const owner = open?.owner ?? entry?.owner;
-            if (!session || !owner) throw new Error(NOT_IN_HISTORY);
-            await assertMobileChatAccess(opts.callerCtx, session, owner, "restored");
-            const running = restoring.get(sessionId);
-            if (running) return { result: running };
-            if (open) {
-                await settleInterrupted(session, owner);
-                return { result: Promise.resolve(openChatResponse(session)) };
+        const deadline = Date.now() + CLOSING_TIMEOUT_MS;
+        for (;;) {
+            while (isStillClosing(sessionId)) {
+                if (Date.now() >= deadline) {
+                    throw new Error("The chat is still closing. Try again.");
+                }
+                await Bun.sleep(CLOSING_POLL_MS);
             }
-            if (!entry) throw new Error(NOT_IN_HISTORY);
-            const begun = await beginRestoreQueued(entry, opts.callerCtx);
-            if ("outcome" in begun) return { result: Promise.resolve(begun) };
-            const started = finishRestore(begun, opts).finally(() => {
-                restoring.delete(sessionId);
-            });
-            restoring.set(sessionId, started);
-            return { result: started };
+            // Wrapped: the queue must not wait for a launch that needs the queue itself.
+            const answer = await sessionQueue.run(sessionId, () => restoreQueued(sessionId, opts));
+            if (answer) return answer.result;
+        }
+    }
+
+    /** Null: the chat was being closed while this waited for the queue. */
+    async function restoreQueued(
+        sessionId: string,
+        opts: RestoreOptions,
+    ): Promise<{ result: Promise<ClosedChatRestoreResponse> } | null> {
+        if (isStillClosing(sessionId)) return null;
+        const open = await findSession(sessionId);
+        const entry = closedChats?.get(sessionId);
+        const session = open?.session ?? entry?.ref;
+        const owner = open?.owner ?? entry?.owner;
+        if (!session || !owner) throw new Error(NOT_IN_HISTORY);
+        await assertMobileChatAccess(opts.callerCtx, session, owner, "restored");
+        const running = restoring.get(sessionId);
+        if (running) return running;
+        if (open) {
+            await settleInterrupted(session, owner);
+            return { result: Promise.resolve(openChatResponse(session)) };
+        }
+        if (!entry) throw new Error(NOT_IN_HISTORY);
+        const begun = await beginRestoreQueued(entry, opts.callerCtx);
+        if ("outcome" in begun) return { result: Promise.resolve(begun) };
+        const result = finishRestore(begun, opts).finally(() => {
+            restoring.delete(sessionId);
         });
-        return result;
+        const started = { inFlight: begun.inFlight, result };
+        restoring.set(sessionId, started);
+        return started;
     }
 
     function openChatResponse(session: SessionRef): ClosedChatRestoreResponse {
@@ -3238,7 +3264,9 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
         try {
             await addOwnedSessionRef(owner, session);
             await closedChats.returnTranscript(ref.id);
-            if (problem) await assertOwnerTakesChats(owner);
+            // Another instance may have archived the task since, or the phone been unpaired.
+            await assertOwnerTakesChats(owner);
+            if (problem) await assertMobileChatAccess(callerCtx, session, owner, "restored");
             else reservation = await reserveResume({ session, owner }, callerCtx);
         } catch (error) {
             await undoRestore(closedChats, entry);
@@ -3266,7 +3294,8 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
     ): Promise<void> {
         try {
             await store.cancelReturn(ref.id);
-            await removeOwnedSessionRef(owner, ref.id);
+            const located = await locateSessionRef(ref.id);
+            if (located) await removeLocatedRef(located);
         } catch (error) {
             console.error(`[closed-chats] Failed to undo the restore of ${ref.id}:`, error);
             await broadcastOwner(owner).catch(() => undefined);
@@ -3301,6 +3330,10 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
             [ownerKey(owner), ...(inFlight.extraOwnerKeys ?? [])].some(isOwnerRemoving) ||
             (callerCtx?.principal === "mobile" &&
                 !isMobilePairingActive(callerCtx.mobileSessionId));
+        if (!open && (await locateSessionRef(session.id))?.archived) {
+            // Another instance archived the task: its chats belong in history.
+            await retireQueued(session.id, owner);
+        }
         // Closed, archived, shut down or unpaired meanwhile: that says nothing about the chat.
         if (!open || interfered) throw error;
         // Somebody pressed Resume since.
@@ -3320,9 +3353,12 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
     async function deleteClosedChat(sessionId: string, callerCtx?: ClientContext): Promise<void> {
         await sessionQueue.run(sessionId, async () => {
             const entry = closedChats?.get(sessionId);
-            if (!entry) throw new Error(NOT_IN_HISTORY);
+            if (!closedChats || !entry || (await findSession(sessionId))) {
+                throw new Error(NOT_IN_HISTORY);
+            }
+            // Last, so an unpaired phone can't get past it while something else is awaited.
             await assertMobileChatAccess(callerCtx, entry.ref, entry.owner, "deleted");
-            if (!(await deleteEntryQueued(sessionId))) throw new Error(NOT_IN_HISTORY);
+            await closedChats.remove(sessionId);
             broadcastClosedChats(entry.owner);
         });
     }
@@ -3485,7 +3521,6 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
     ): Promise<T> {
         const uniqueKeys = [...new Set(ownerKeys)];
         const deletedKeys = opts.chats === "delete" ? uniqueKeys : [];
-        for (const key of deletedKeys) deletingOwners.add(key);
         let releaseFence: (() => void) | undefined;
         try {
             releaseFence = await drainOwnerSessionsForRemoval(uniqueKeys);
@@ -3508,7 +3543,6 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
             return result;
         } finally {
             releaseFence?.();
-            for (const key of deletedKeys) deletingOwners.delete(key);
         }
     }
 

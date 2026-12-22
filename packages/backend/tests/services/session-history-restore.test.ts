@@ -114,6 +114,7 @@ describe("restoring a chat from history", () => {
     let taskId: string;
     let conversation: boolean | null;
     let lookups: unknown[][];
+    let whileLooking: () => void;
 
     const historyTranscript = (id = "s1") =>
         join(harness.tempDir, "closed-chats", config.instanceId, id, "transcript.sdk.jsonl");
@@ -175,10 +176,12 @@ describe("restoring a chat from history", () => {
     beforeEach(async () => {
         conversation = null;
         lookups = [];
+        whileLooking = () => {};
         harness = await createSdkSessionHarness("taskflow-history-restore-", {
             history: true,
             nativeConversationExists: async (...args) => {
                 lookups.push(args);
+                whileLooking();
                 return conversation;
             },
         });
@@ -321,6 +324,49 @@ describe("restoring a chat from history", () => {
             expect(closedChats.get("s1")?.restoreError).toBeUndefined();
             harness.driver.beforeStart = null;
             expect((await lifecycle.restoreClosedChat("s1")).outcome).toBe("resumed");
+        });
+
+        it("waits for a close that is still stopping the agent", async () => {
+            const { lifecycle, driver } = harness;
+            await addEntry();
+            await lifecycle.restoreClosedChat("s1");
+            let release!: () => void;
+            driver.last().handle.closeGate = new Promise((resolve) => (release = resolve));
+            const closed = lifecycle.closeClientSession("s1");
+            const restored = lifecycle.restoreClosedChat("s1");
+            await Bun.sleep(30);
+            release();
+            await closed;
+            expect((await restored).outcome).toBe("resumed");
+            expect(driver.instances).toHaveLength(2);
+        });
+
+        it("goes into history when another instance archives the task while it starts", async () => {
+            const { lifecycle, store, closedChats } = harness;
+            await addEntry();
+            const held = holdDriver();
+            const restored = outcomeOf(lifecycle.restoreClosedChat("s1"));
+            await held.starting;
+            await store.archiveTask(taskId);
+            held.release();
+            expect(await restored).toBeString();
+            expect(closedChats.get("s1")).toMatchObject({ closedAt: AT });
+            expect(await readFile(historyTranscript(), "utf-8")).toBe(TURN);
+            expect((await store.getArchived(taskId))?.sessions).toEqual([]);
+        });
+
+        it("stays in history when another instance archives the task during the move", async () => {
+            const { lifecycle, store, driver } = harness;
+            await addEntry();
+            const attach = store.attachSdkTranscript.bind(store);
+            store.attachSdkTranscript = async (...args) => {
+                await attach(...args);
+                await store.archiveTask(taskId);
+            };
+            await expectRejects(lifecycle.restoreClosedChat("s1"), "This task is archived");
+            await expectOnlyInHistory();
+            expect((await store.getArchived(taskId))?.sessions).toEqual([]);
+            expect(driver.instances).toHaveLength(0);
         });
 
         it("makes expiry and Delete wait, and then find nothing", async () => {
@@ -533,6 +579,31 @@ describe("restoring a chat from history", () => {
             });
         });
 
+        it("waits for the old process, also when the close has not reached it yet", async () => {
+            const { lifecycle, ptyManager, closedChats } = harness;
+            const id = await lifecycle.createSession({
+                owner: { taskId },
+                type: "claude",
+                mode: "cli",
+                prompt: "hello",
+            });
+            ptyManager.holdExits = true;
+            const put = closedChats.put.bind(closedChats);
+            let restored: Promise<{ outcome: string }> | undefined;
+            closedChats.put = async (entry) => {
+                restored ??= lifecycle.restoreClosedChat(id);
+                await Bun.sleep(10);
+                await put(entry);
+            };
+            await lifecycle.closeClientSession(id);
+            await Bun.sleep(30);
+            expect(ptyManager.spawns).toHaveLength(1);
+            ptyManager.releaseExits();
+            expect((await restored)?.outcome).toBe("resumed");
+            await settle();
+            expect((await openRef(id))?.state).toBe("live");
+        });
+
         it("waits for the old process to exit", async () => {
             const { lifecycle, ptyManager } = harness;
             const id = await lifecycle.createSession({
@@ -632,6 +703,28 @@ describe("restoring a chat from history", () => {
             await blocker;
             const revoked = "Error: Mobile session has been revoked";
             expect(await Promise.all(calls)).toEqual([revoked, revoked]);
+            expect(closedChats.get("s1")).toBeDefined();
+        });
+
+        it("refuses a pairing revoked while it looks for the conversation or the open ref", async () => {
+            const { lifecycle, closedChats, store, activeMobileSessions, driver } = harness;
+            await addEntry();
+            whileLooking = () => activeMobileSessions.delete("mob-1");
+            conversation = false;
+            await expectRejects(
+                lifecycle.restoreClosedChat("s1", { callerCtx: MOBILE }),
+                "revoked",
+            );
+            await expectOnlyInHistory();
+            expect(driver.instances).toHaveLength(0);
+
+            activeMobileSessions.add("mob-1");
+            const listTasks = store.listTasks.bind(store);
+            store.listTasks = (...args) => {
+                activeMobileSessions.delete("mob-1");
+                return listTasks(...args);
+            };
+            await expectRejects(lifecycle.deleteClosedChat("s1", MOBILE), "revoked");
             expect(closedChats.get("s1")).toBeDefined();
         });
 

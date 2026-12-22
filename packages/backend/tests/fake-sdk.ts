@@ -41,7 +41,7 @@ export class FakePtyManager {
     onInput: ((id: string, data: string) => void) | null = null;
     /** Closed processes stay alive until `releaseExits`, as real ones do for a moment. */
     holdExits = false;
-    private held: Array<{ id: string; exit: () => void; exited: Promise<void> }> = [];
+    private held: Array<{ id: string; exit: () => void }> = [];
 
     spawn(opts: FakeSpawn): string {
         this.sessions.set(opts.id, opts);
@@ -62,8 +62,8 @@ export class FakePtyManager {
     releaseExits(): void {
         for (const { exit } of this.held.splice(0)) exit();
     }
-    async whenExited(id: string): Promise<void> {
-        await Promise.all(this.held.filter((h) => h.id === id).map((h) => h.exited));
+    isExiting(id: string): boolean {
+        return this.held.some((held) => held.id === id);
     }
     resize(): void {}
     has(id: string): boolean {
@@ -81,14 +81,8 @@ export class FakePtyManager {
             s.onExit(0, true);
             return;
         }
-        let markExited!: () => void;
-        const exited = new Promise<void>((resolve) => (markExited = resolve));
-        const exit = () => {
-            // A process that was hung up.
-            s.onExit(129, true);
-            markExited();
-        };
-        this.held.push({ id, exit, exited });
+        // A process that was hung up.
+        this.held.push({ id, exit: () => s.onExit(129, true) });
     }
     closeAll(): void {
         for (const id of [...this.sessions.keys()]) this.close(id);
