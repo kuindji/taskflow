@@ -161,6 +161,8 @@ export interface ChatActivity {
     unread: boolean;
     /** The owner pressed Stop since this process started or resumed the chat. */
     stopped: boolean;
+    /** A turn failed or was interrupted since then. */
+    turnFailed: boolean;
     background: SdkBackgroundWork;
 }
 
@@ -1230,6 +1232,7 @@ export class SdkSessionManager {
                 queued: false,
                 unread: false,
                 stopped: false,
+                turnFailed: false,
                 background: { commands: 0, other: 0 },
             };
         }
@@ -1260,6 +1263,7 @@ export class SdkSessionManager {
             queued: session.queuedPrompts.length > 0,
             unread: session.unseenOutcomeId !== null,
             stopped: session.stopGeneration > 0,
+            turnFailed: session.turnFailed,
             background: session.handle.backgroundWork?.() ?? { commands: 0, other: 0 },
         };
     }

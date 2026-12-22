@@ -137,6 +137,13 @@ async function waitAtMost(
     }
 }
 
+function abortOf(signal: AbortSignal): Promise<"not-ready"> {
+    return new Promise((resolve) => {
+        if (signal.aborted) resolve("not-ready");
+        else signal.addEventListener("abort", () => resolve("not-ready"), { once: true });
+    });
+}
+
 /** Chats that need the owner first, then the oldest first; without a start time last. */
 function compareBlockers(a: RestartBlocker, b: RestartBlocker): number {
     const needsOwner = (blocker: RestartBlocker) =>
@@ -309,8 +316,9 @@ function createRestartCoordinator(deps: RestartCoordinatorDeps): RestartCoordina
                     entry.queueHeld = true;
                 } else {
                     entry.cutOff ||= earlier.cutOff;
-                    // Its queue is on hold from the resume; what counts is why it was before.
-                    entry.queueHeld = earlier.queueHeld || chat.sendUnconfirmed;
+                    // Its queue is on hold from the resume; what counts is why it was before,
+                    // and whether something held it since.
+                    entry.queueHeld = earlier.queueHeld || chat.sendUnconfirmed || chat.turnFailed;
                     entry.queued ||= earlier.queued;
                     entry.unread ||= earlier.unread;
                     entry.heldChats = [...new Set([...earlier.heldChats, ...entry.heldChats])];
@@ -351,12 +359,18 @@ function createRestartCoordinator(deps: RestartCoordinatorDeps): RestartCoordina
         };
     }
 
+    /** Does nothing more once the attempt is aborted; nobody waits for it then. */
     async function tryCommit(attempt: Attempt): Promise<AttemptOutcome> {
         const { force, withoutList } = attempt.options;
         const { signal } = attempt.abort;
         const isBlocked = (lookups: Lookups) => !force && listBlockers(lookups).length > 0;
+        // This way out must also work when something can't be read.
+        const lookUpIfUsed: typeof lookUp = async (resuming) =>
+            force && withoutList
+                ? { refs: new Map(), devServers: new Map(), scheduleNames: new Map() }
+                : lookUp(resuming);
 
-        const first = await lookUp();
+        const first = await lookUpIfUsed();
         if (signal.aborted || isBlocked(first)) return "not-ready";
 
         // Closed already: the data folder is moving, and a restart follows by itself.
@@ -378,7 +392,7 @@ function createRestartCoordinator(deps: RestartCoordinatorDeps): RestartCoordina
             limits.settleMs,
             signal,
         );
-        if (signal.aborted || isBlocked(await lookUp())) return "not-ready";
+        if (signal.aborted || isBlocked(await lookUpIfUsed())) return "not-ready";
         if (signal.aborted) return "not-ready";
 
         sessions.setLaunchFence(true);
@@ -391,7 +405,8 @@ function createRestartCoordinator(deps: RestartCoordinatorDeps): RestartCoordina
         }
         const id = randomUUID();
         for (let i = 0; i < MAX_LIST_TRIES; i++) {
-            const lookups = await lookUp(resuming);
+            const lookups = await lookUpIfUsed(resuming);
+            if (signal.aborted) return "not-ready";
             const content = withoutList ? null : buildList(lookups, resuming);
             if (content) await file.writePending({ id, ...content });
 
@@ -415,7 +430,8 @@ function createRestartCoordinator(deps: RestartCoordinatorDeps): RestartCoordina
     async function runAttempt(attempt: Attempt): Promise<RestartCommitResult> {
         let outcome: AttemptOutcome;
         try {
-            outcome = await tryCommit(attempt);
+            // A save that hangs must not keep an aborted attempt from being undone.
+            outcome = await Promise.race([tryCommit(attempt), abortOf(attempt.abort.signal)]);
         } catch (error) {
             console.error("[restart] Couldn't save the chats to resume:", error);
             outcome = { failure: errorMessage(error) };
@@ -426,7 +442,8 @@ function createRestartCoordinator(deps: RestartCoordinatorDeps): RestartCoordina
         if (attempt.fenced) sessions.setLaunchFence(false);
         if (attempt.pausedResumer && !quitting) resumer.unpause();
         if (gate.isHeldBy(attempt)) gate.open();
-        await file.discardPending().catch((error: unknown) => {
+        // Its turn comes after a write that hangs and before that of the next attempt.
+        void file.discardPending().catch((error: unknown) => {
             console.error("[restart] Couldn't delete the unused list of chats:", error);
         });
         running = null;

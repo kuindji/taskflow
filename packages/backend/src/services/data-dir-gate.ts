@@ -86,7 +86,8 @@ class DataDirGate {
         if (signal?.aborted) return false;
         this.closed = true;
         this.refusal = options.message;
-        this.holder = options.holder;
+        const holder = options.holder ?? {};
+        this.holder = holder;
         if (this.inFlight.size === 0) return true;
         let timer: ReturnType<typeof setTimeout> | undefined;
         let onIdle: (() => void) | undefined;
@@ -106,7 +107,8 @@ class DataDirGate {
         if (onAbort) signal?.removeEventListener("abort", onAbort);
         this.idleWaiters = this.idleWaiters.filter((waiter) => waiter !== onIdle);
         if (signal?.aborted || (!drained && !options.keepClosed)) {
-            this.open();
+            // After an abort, the holder may have opened it already, and someone else closed it.
+            if (this.isHeldBy(holder)) this.open();
             return false;
         }
         return drained;

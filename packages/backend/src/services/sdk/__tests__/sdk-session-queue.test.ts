@@ -2037,6 +2037,7 @@ describe("SdkSessionManager queued prompts and steering", () => {
                 queued: false,
                 unread: false,
                 stopped: false,
+                turnFailed: false,
                 background: { commands: 0, other: 0 },
             });
 
@@ -2085,7 +2086,11 @@ describe("SdkSessionManager queued prompts and steering", () => {
             expect(activityOf("a-marks")).toMatchObject({ queued: true, unread: false });
             manager.setSendingHeld(true);
             endTurn(reg);
-            expect(activityOf("a-marks")).toMatchObject({ queued: true, unread: true });
+            expect(activityOf("a-marks")).toMatchObject({
+                queued: true,
+                unread: true,
+                turnFailed: false,
+            });
         });
 
         test("settleSends waits for queue saves and driver sends, up to the limit", async () => {
@@ -2327,6 +2332,7 @@ describe("SdkSessionManager queued prompts and steering", () => {
                 if (cause === "failed") endTurn(reg, "t1", "failed");
                 expect(activityOf(id).queueHeld).toBe(true);
                 expect(activityOf(id).stopped).toBe(cause === "stop");
+                expect(activityOf(id).turnFailed).toBe(cause === "failed");
                 writes.release();
                 await stop;
                 await settle();

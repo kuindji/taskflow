@@ -285,29 +285,36 @@ function defaultProcessOps(): ProcessOps {
     return process.platform === "win32" ? createWindowsProcessOps() : createPosixProcessOps();
 }
 
+/** Long enough for repeated questions, too short for a pid to come round again. */
+const CONFIRMED_FOR_MS = 10_000;
+
 type RegisteredProcessCheck = (pid: number, registeredAt: string) => Promise<boolean>;
 
 /**
  * Whether a registered pid still runs and wasn't given to another process since. Made to be
- * asked again and again: the start time is read once for each process.
+ * asked again and again: a start time that was read counts for a while.
  */
 function createRegisteredProcessCheck(
     ops: Pick<ProcessOps, "startTime"> = defaultProcessOps(),
     kill: Kill = realKill,
+    now: () => number = Date.now,
 ): RegisteredProcessCheck {
-    const confirmed = new Set<string>();
+    /** When each process was last recognized by its start time. */
+    const confirmed = new Map<string, number>();
     return async (pid, registeredAt) => {
         const key = `${pid}:${registeredAt}`;
         if (!processExists(pid, kill)) {
             confirmed.delete(key);
             return false;
         }
-        if (confirmed.has(key)) return true;
+        const confirmedAt = confirmed.get(key);
+        if (confirmedAt !== undefined && now() - confirmedAt < CONFIRMED_FOR_MS) return true;
+        confirmed.delete(key);
         const started = await ops.startTime(pid).catch(() => undefined);
         // It exists, and nothing says that it is another process.
         if (started === undefined) return true;
         if (started === null || started > Math.floor(Date.parse(registeredAt) / 1000)) return false;
-        confirmed.add(key);
+        confirmed.set(key, now());
         return true;
     };
 }

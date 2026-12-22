@@ -1636,4 +1636,18 @@ describe("createRegisteredProcessCheck", () => {
         alive = false;
         expect(await isRunning(7, registeredAt)).toBe(false);
     });
+
+    it("notices after a while that the pid went to another process", async () => {
+        let started = registeredSec;
+        let now = 1_000;
+        const isRunning = createRegisteredProcessCheck(
+            { startTime: async () => started },
+            () => {},
+            () => now,
+        );
+        expect(await isRunning(7, registeredAt)).toBe(true);
+        started = registeredSec + 60;
+        now += 10_000;
+        expect(await isRunning(7, registeredAt)).toBe(false);
+    });
 });

@@ -9,6 +9,7 @@ import type {
     RestartCoordinator,
     RestartResumerControl,
 } from "../../src/services/restart-coordinator";
+import { KeyedQueue } from "../../src/services/keyed-queue";
 import { RestartResumeFile } from "../../src/services/restart-resume-file";
 import type {
     RestartReport,
@@ -24,13 +25,28 @@ const NORMAL = { force: false, withoutList: false };
 const FORCE = { force: true, withoutList: false };
 const owner: SessionOwnerRef = { taskId: "t1" };
 
-/** Lets a test act at a chosen step, before the file operation runs. */
+/** Lets a test act at a chosen step. Like a slow write, the hook holds up what comes after it. */
 class HookedFile extends RestartResumeFile {
     beforePending: ((list: RestartResumeList) => Promise<void> | void) | null = null;
+    private readonly steps = new KeyedQueue();
 
-    override async writePending(list: RestartResumeList): Promise<void> {
-        await this.beforePending?.(list);
-        await super.writePending(list);
+    override writePending(list: RestartResumeList): Promise<void> {
+        return this.steps.run("file", async () => {
+            await this.beforePending?.(list);
+            await super.writePending(list);
+        });
+    }
+
+    override discardPending(): Promise<void> {
+        return this.steps.run("file", () => super.discardPending());
+    }
+
+    override removeAll(): Promise<void> {
+        return this.steps.run("file", () => super.removeAll());
+    }
+
+    override read(): Promise<RestartResumeList | null> {
+        return this.steps.run("file", () => super.read());
     }
 }
 
@@ -52,6 +68,7 @@ let pauseResult: Promise<void>;
 let sendsSettled: Promise<void>;
 /** Holds up the look-ups of the save. */
 let lookupAfterFence: Promise<void>;
+let lookupFails: boolean;
 let lateTurns: string[];
 /** What the coordinator did, in order. */
 let log: string[];
@@ -69,6 +86,7 @@ function addChat(sessionId: string, patch: Partial<ChatActivity> = {}, saved = t
         queued: false,
         unread: false,
         stopped: false,
+        turnFailed: false,
         background: { commands: 0, other: 0 },
         ...patch,
     });
@@ -128,6 +146,8 @@ async function expectUndone(sendsHeld: boolean): Promise<void> {
         expect(log.lastIndexOf("unpause")).toBeGreaterThan(log.lastIndexOf("pause"));
     expect(gate.isClosed).toBe(false);
     expect(last("sends")).toBe(sendsHeld ? "sends held" : "sends free");
+    // Deleted once the write that was going on has ended.
+    await file.read();
     expect((await readdir(dir)).filter((name) => name.endsWith(".pending"))).toEqual([]);
 }
 
@@ -148,6 +168,7 @@ beforeEach(async () => {
     pauseResult = Promise.resolve();
     sendsSettled = Promise.resolve();
     lookupAfterFence = Promise.resolve();
+    lookupFails = false;
     lateTurns = [];
     log = [];
     const resumer: RestartResumerControl = {
@@ -182,7 +203,10 @@ beforeEach(async () => {
             listRuns: () => runs,
         },
         scheduleName: async (id) => `Schedule ${id}`,
-        listDevServerPids: async (ids) => new Map([...devServers].filter(([id]) => ids.has(id))),
+        listDevServerPids: async (ids) => {
+            if (lookupFails) throw new Error("EACCES");
+            return new Map([...devServers].filter(([id]) => ids.has(id)));
+        },
         isProcessAlive: (pid) => !exitedPids.has(pid),
         listTerminals: () => terminals,
         gate,
@@ -487,6 +511,16 @@ describe("a commit", () => {
         expect(log).toContain("shutdown");
     });
 
+    it("needs no look-ups when forced without a list", async () => {
+        addChat("a", working());
+        lookupFails = true;
+        expect(await coordinator.commit("w1", FORCE).catch(String)).toMatchObject({
+            outcome: "save-failed",
+        });
+        const without = { force: true, withoutList: true };
+        expect(await coordinator.commit("w1", without)).toEqual({ outcome: "committed" });
+    });
+
     it("doesn't wait longer than its limit for the resumer to pause", async () => {
         addChat("a");
         pauseResult = new Promise(() => {});
@@ -595,6 +629,24 @@ describe("cancel and quit during a commit", () => {
             expect(await file.read()).toEqual(older);
         });
     }
+
+    it("a cancel doesn't wait for a save that hangs", async () => {
+        addChat("a");
+        const older = await saveOlderList();
+        const write = deferred();
+        file.beforePending = () => write.promise;
+        await coordinator.begin("w1");
+        const commit = coordinator.commit("w1", FORCE);
+        await Bun.sleep(20);
+        expect(await coordinator.cancel("w1")).toEqual({ outcome: "cancelled" });
+        expect(await commit).toMatchObject({ outcome: "not-ready" });
+        expect(gate.isClosed).toBe(false);
+        expect(log.at(-1)).toBe("unpause");
+        write.resolve();
+        await Bun.sleep(20);
+        await expectUndone(false);
+        expect(await file.read()).toEqual(older);
+    });
 
     it("leaves the gate to a data folder change that closes it right after the cancel", async () => {
         const hang = deferred();
@@ -753,12 +805,14 @@ describe("the list", () => {
             entry("live", { unread: true, startedBySessionId: "waiting" }),
             entry("used", { queueHeld: false }),
             entry("stopped", { cutOff: true, startedBySessionId: "waiting" }),
+            entry("failed", { queued: true }),
         ];
         openReports = [report, { ...report, sessionId: "gone", kind: "not-resumed" }];
         // A resumed chat's queue is on hold until its hand-off.
         addChat("live", { queueHeld: true, queued: true, sendUnconfirmed: true, hasTurns: false });
         addChat("used", { queueHeld: true, ...working() });
         addChat("stopped", { stopped: true });
+        addChat("failed", { queueHeld: true, queued: true, turnFailed: true });
         await commitForced();
 
         expect(await savedEntry("waiting")).toEqual({ ...carried[0], tried: false });
@@ -770,6 +824,7 @@ describe("the list", () => {
             startedBySessionId: "waiting",
         });
         expect(await savedEntry("used")).toMatchObject({ cutOff: true, queueHeld: false });
+        expect(await savedEntry("failed")).toMatchObject({ queueHeld: true, queued: true });
         expect(await savedEntry("stopped")).toMatchObject({
             cutOff: false,
             queueHeld: true,
