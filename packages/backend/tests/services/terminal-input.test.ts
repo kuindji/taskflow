@@ -33,6 +33,9 @@ describe("createInputReader", () => {
             ["new", "\x1b[H", "/", "\r"],
             ["new", "\x01", "/", "\r"],
             ["ew", "\x1b[D", "\x1b[D", "/n", "\r"],
+            // Deleted at the cursor, which is not where the text ends.
+            ["newx", "\x1b[H", "/", "\x1b[F", "\x7f", "\r"],
+            ["new x", "\x1b[H", "/", "\x1b[F", "\x17", "\r"],
             // OpenCode's leader key.
             ["\x18", "n"],
         ]) {

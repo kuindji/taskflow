@@ -44,14 +44,18 @@ const BACKSPACES: ReadonlySet<string> = new Set(["\x7f", "\b"]);
 
 interface LineState {
     pickedFromMenu: boolean;
-    /** The cursor was moved within it. */
+    /** The cursor was moved within it, so the order of what was typed is unknown. */
     isEdited: boolean;
+    /** A slash was in it since. A deletion doesn't end that: it may have taken something else. */
+    mayHoldSlash: boolean;
 }
 
 /** Agents complete a command from a part of its name, so `/ne` counts as `/new`. */
-function isLeavingCommand(line: string, { pickedFromMenu, isEdited }: LineState): boolean {
-    // The order of what was typed is unknown then.
-    if (isEdited) return line.includes("/");
+function isLeavingCommand(
+    line: string,
+    { pickedFromMenu, isEdited, mayHoldSlash }: LineState,
+): boolean {
+    if (isEdited) return mayHoldSlash;
     const typed = /^\s*\/(\S*)/.exec(line)?.[1].toLowerCase();
     if (typed === undefined) return false;
     if (pickedFromMenu) return true;
@@ -71,12 +75,14 @@ export function createInputReader(): (data: string) => TerminalInput {
     let isPasting = false;
     let pickedFromMenu = false;
     let isEdited = false;
+    let mayHoldSlash = false;
     let previous = "";
 
     const clear = () => {
         line = "";
         pickedFromMenu = false;
         isEdited = false;
+        mayHoldSlash = false;
     };
 
     return (data) => {
@@ -87,7 +93,7 @@ export function createInputReader(): (data: string) => TerminalInput {
             else if (isPasting) line += key;
             else if (key === "\r" || key === KITTY_ENTER) {
                 input.isSent = true;
-                if (isLeavingCommand(line, { pickedFromMenu, isEdited }))
+                if (isLeavingCommand(line, { pickedFromMenu, isEdited, mayHoldSlash }))
                     input.mayLeaveConversation = true;
                 clear();
             } else if (previous === CTRL_X) {
@@ -98,6 +104,7 @@ export function createInputReader(): (data: string) => TerminalInput {
             else if (ARROWS.has(key)) pickedFromMenu ||= line.trimStart().startsWith("/");
             else if (CURSOR_CONTROLS.has(key) || CURSOR_KEYS.test(key)) isEdited ||= line !== "";
             else if (key >= " " && !key.startsWith(ESC)) line += key;
+            if (isEdited && line.includes("/")) mayHoldSlash = true;
             previous = key;
         }
         return input;
