@@ -87,7 +87,7 @@ What blocks:
 - A chat's state is its `ChatActivity.state`. When that is null and `max(0, commands - its live registered dev servers) + other` is above 0, it is `background`.
 - Schedule runs in progress, and any request the gate counts. The guards pass the message type or path as the label. The restart routes are ungated, so polling doesn't count itself.
 
-`begin` sets both holds (chats, schedules). It is refused while the gate is closed for a data folder change. `cancel` releases them and never touches the active list, which may belong to a resume still going on.
+`begin` sets both holds (chats, schedules). Whenever the chats' hold ends, `resumer.unpause()` is called after `setSendingHeld(false)`: a chat still on its way back waits for that, because `continueAfterRestart` answers `paused` while sending is held. It is refused while the gate is closed for a data folder change. `cancel` releases them and never touches the active list, which may belong to a resume still going on.
 
 `commit`, in this order:
 1. Without force, answer `not-ready` if anything blocks.
@@ -99,6 +99,7 @@ What blocks:
    - without force, check step 1 again;
    - build the list again; if it differs from the written one, go back to step 5, and after three tries answer `save-failed`;
    - `activatePending()`;
+   - call `beginStopping()` on the manager: nothing more goes to an agent, not even a send that was reserved, and a turn that starts anyway is named by `turnsStartedWhileStopping()`. There is no way back from it. `prepareForShutdown` calls it too, but only after other steps;
    - start `shutdown(0)`.
 
    Then answer `committed`.
@@ -112,7 +113,7 @@ There is one commit at a time. A repeated `commit` with the same `waitId` waits 
 The list:
 - Every chat that is live or starting at step 5. `cutOff` is `turnActive`, or background work left after the dev-server rule, or `sendUnconfirmed` when `hasTurns`. A starting chat is never cut off. `queueHeld` is the activity's `queueHeld`, or true with `sendUnconfirmed`, so nothing overtakes that message. Such a chat also gets a `check-message` report.
 - `heldChats`: live chats started by this one during the wait that have had no turn.
-- `resumer.unfinishedEntries()` are carried over and replace the live entry for the same chat, unless that chat is `stopped`: then the live entry counts, with its queue on hold. `resumer.openReports()` are carried over too, without duplicates.
+- `resumer.unfinishedEntries()` are carried over and replace the live entry for the same chat, unless that chat is `stopped`: then the live entry counts, with its queue on hold. A carried entry becomes `cutOff` when the live one is: the owner may have started a turn before the chat's hand-off. `resumer.openReports()` are carried over too, without duplicates.
 - `onSessionsStopped` writes the list once more if `turnsStartedWhileStopping()` names a chat that isn't `cutOff` yet (a chat's own timer fired in the last moment). It changes nothing else: holds caused by stopping the chats don't count. If that write fails, the first list stands.
 - An ordinary quit removes both files before the process exits.
 - A leftover pending file is deleted at boot. A missing or broken list reads as null, and a broken one is logged.

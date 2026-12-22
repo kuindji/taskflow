@@ -6,9 +6,10 @@
 - Reviewed by Codex (gpt-6.2-sol): round 1 found 13 points, round 2 another 13, round 3 nine, round 4 seven, round 5 four. All are worked in except the ones below. The fixes from round 5 weren't reviewed again. One half of a point was declined: a send already reserved when the wait starts may still go out, because it shows as `working`. Declined from round 5: the text of an unconfirmed message can be lost if the disk also fails during a forced restart; the owner is still told to check that chat.
 - Plan approved by the owner on 2026-12-22: Claude implements, Sol reviews, chained sessions. Protocol: [chain.md](chain.md).
 - Section 1: done on 2026-12-22, numbers below. No code, so no review.
-- Sections 2–7: not started.
+- Section 2: done on 2026-12-22, commits `50e55aa6` to `af9e317d`. See "Section 2 as built".
+- Sections 3–7: not started.
 
-**Next step:** Section 2.
+**Next step:** Section 3.
 
 Update this file at the end of each section: what is done, commit hashes, anything that differs from the plan.
 
@@ -33,6 +34,35 @@ The plan index, then only your section's file, then the parts of the spec it cov
 - React component tests: run one file at a time, `mock.module` leaks between files.
 - Sandboxed desktop UI: `VITE_BACKEND_TOKEN` (line 2 of the port file) and `TASKFLOW_UI_ORIGINS=http://localhost:<port>` on the backend.
 
+## Section 2 as built
+
+What Section 3 and 4 need to know beyond `02-chats.md`:
+
+- `beginStopping()` on the manager is new. It marks the start of a shutdown, holds sending for good and stops a reserved queued send right before the driver call. `prepareForShutdown` and `stopAllSessions` call it. The coordinator calls it in step 6, in the tick of the commit.
+- `ChatActivity` isn't exported yet because nothing imported it. Add `export` when the coordinator uses it.
+- A chat whose process couldn't be stopped is not in `listActivity()`; otherwise the wait would never end.
+- A direct send or steer that is unsettled when its chat stops is saved by the stop itself (`keepCutOffSends`), so it also works when the driver never answers. The sender gets `Couldn't confirm whether the message was delivered`.
+- From `beginStopping()` on, an agent that exits by itself goes through `stopSession` too, and the lifecycle keeps its chat as `interrupted` instead of deleting it.
+- Queue saves that must not fail may be up to 512 KB; new messages keep the old limits. Together with a full queue (128 KB), a direct message above about 384 KB that is unconfirmed when its chat stops can't be kept. It is logged; the restart list reports the chat, an ordinary quit doesn't.
+- `continueAfterRestart` answers `paused` while sending is held, too. If the first queued message is `uncertain`, the queue stays on hold even with `releaseQueue`. If the owner pressed Stop, the unread mark isn't set either.
+- While sending is held, creating a chat fails if its first message can't be saved or the agent exits before that.
+- If the owner already uses a chat when its hand-off comes, the continue message becomes the first one in its queue, where the owner sees it. `mayHandOff` returning true is still the moment of the hand-off. A turn that failed since the resume keeps the queue on hold; the message goes out anyway if the chat is idle.
+- A Codex process that is alive but never answers `turn/start` keeps its chat `working`, so the wait doesn't end by itself. Update now is the way out.
+- `src/index.ts` writes the port file well before it installs the SIGTERM handler. A SIGTERM in between kills the backend with code 143 and no cleanup. That was so before; keep it in mind when changing `shutdown`.
+
+Accepted, because each needs a rare coincidence and no message of the owner is lost:
+
+- A follow-up saved in the same milliseconds in which the owner's turn ends can go out before the continue message.
+- Two forced restarts during one turn can give the agent the continue text twice.
+- A turn started from a client without queue UI fails before the chat's hand-off, and a second restart follows before it too: the queue is then released although that turn failed.
+
+Tests:
+
+- Run them with `SHELL=/bin/bash`. With zsh, a stale pyenv lock made every login shell wait 60 s.
+- Fail without this section's changes too: `flow-runner` ("pauses and marks the action failed if session launch fails") and `stdio-bridge` ("backend bridge subcommand…").
+- Fail now and then on a busy machine, a different one each time: `wiki-index`, `file-watcher`, `platform` (the SIGTERM gap above), `session-sdk` (move racing archive), and older `sdk-session-queue` tests with short fixed waits. Run them alone before looking for a cause.
+- `bun fmt` on a folder also rewrites JSON fixtures. Format single files.
+
 ## Measured (Section 1, 2026-12-22)
 
 15 Claude chats (Haiku, SDK 0.3.341, one short turn each) in a sandboxed backend. The machine was busy with the owner's builds: load average 145–200 on 12 cores, 41–49% of memory free before each run. So these are times for a loaded machine.
@@ -56,4 +86,5 @@ The plan index, then only your section's file, then the parts of the spec it cov
 
 ## Log
 
+- 2026-12-22, Section 2: built and reviewed by Codex (five rounds; what the last one found is under "Accepted"). Changed because of it: `beginStopping()` in step 6 and `unpause()` after a hold in Section 3, the meaning of `paused` in Section 4. Resuming an unused Claude chat was checked with a real one.
 - 2026-12-22, Section 1: measured. Changed because of it: the limit in Section 4, the ACP part of Task 2.3, a Kimi check in 7.2.

@@ -90,10 +90,11 @@ restoreStartedBy(sessionId: string, startedBySessionId: string): void; // canSes
 ```
 
 A chat resumed with a queue has `queueHeld` true. Wait until no queue change is pending, then do all of this in one tick, with no `await` in between:
-1. `mayHandOff()` is false → return `paused`. Nothing has changed.
+1. `mayHandOff()` is false, or sending is held for a second restart → return `paused`. Nothing has changed.
 2. `stopGeneration` isn't 0: the owner pressed Stop since the resume → send nothing, keep the hold, return `done`.
-3. With `releaseQueue`, set `queueHeld = false` in memory and an in-memory `recoveryHold`, which makes `canAutoDrain` and `canSteerNow` false.
-4. Hand `message`, if any, straight to the driver (`dispatchingPrompt` set, no queue entry).
+3. If there is a `message` and the chat is busy again (the owner sent something since the resume), save the message as the first entry of the queue, release the queue in the same save under the conditions of the next step, and return `done`. Codex would take a message during a turn, keep it to itself and lose it in a stop.
+4. With `releaseQueue`, unless a turn has failed since the resume, set `queueHeld = false` in memory and an in-memory `recoveryHold`, which makes `canAutoDrain` and `canSteerNow` false.
+5. Hand `message`, if any, straight to the driver (`dispatchingPrompt` set, no queue entry).
 
 When the send settles, save the queue with its current `queueHeld` value, clear `recoveryHold` and schedule a drain. Because `queueHeld` is already false in memory, a Stop or a failed turn during the send sets it again through today's code, and the drain then releases nothing. Nothing needs saving before the send: a crash in between resumes with the queue on hold anyway. If the send fails, set `queueHeld` and reject, so the resumer reports the chat. Don't use `resumeQueue`: it would let the next message out first. An `uncertain` first entry stays on hold, and the message still goes out.
 

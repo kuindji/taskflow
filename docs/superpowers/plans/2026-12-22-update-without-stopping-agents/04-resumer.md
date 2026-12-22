@@ -26,9 +26,9 @@ const RESTART_RESUME_CONCURRENCY = 5; // measured in Section 1
 
 Order: cut-off, then `queued`, then the rest; chats with `heldChats` in a second pass. For each chat:
 1. Save `tried: true`. If that save fails, stop and report the remaining chats as not resumed: trying anyway could repeat them after a crash.
-2. Skip it silently if its session is gone or no longer `interrupted`.
+2. Skip it silently if its session is gone or no longer `interrupted`. The same goes for a chat the owner closes later in these steps: `continueAfterRestart` then rejects, but that is no `not-resumed` report.
 3. `resumeSession`, then `restoreStartedBy`.
-4. `continueAfterRestart` with `releaseQueue: !queueHeld`, `unread` and `mayHandOff: () => !paused`. The hand-off is the moment `mayHandOff` returns true. On `paused`, wait for `unpause()` and call it again.
+4. `continueAfterRestart` with `releaseQueue: !queueHeld`, `unread` and `mayHandOff: () => !paused`. The hand-off is the moment `mayHandOff` returns true. On `paused`, wait for the next `unpause()` and call it again. The answer is also `paused` while sending is held, without `pause()` having been called; the coordinator calls `unpause()` when it ends that hold.
 5. Remove its entry. After a failure in 3 or 4, the same save adds a `not-resumed` report.
 
 Entries found as `tried` at boot belong to a run that crashed midway. They become `not-resumed` reports and aren't tried again.
