@@ -145,6 +145,12 @@ describe("assertAccessAllowed", () => {
         const leave: AgentLaunchOptions = { type: "antigravity", sandbox: false };
         expect(allows(agy("sandbox"), leave, { sandbox: true })).toBe(false);
         expect(allows(agy(), leave)).toBe(false);
+        // A request can carry any JSON; the driver leaves these to Antigravity's own config.
+        for (const sandbox of [null, "off"]) {
+            const odd = { type: "antigravity", sandbox } as unknown as AgentLaunchOptions;
+            expect(allows(agy("sandbox"), odd, { sandbox: true })).toBe(false);
+            expect(allows(agy(), odd)).toBe(false);
+        }
         expect(allows(agy("none"), leave, { sandbox: true })).toBe(true);
         expect(allows(agy("sandbox"), leave, { sandbox: false })).toBe(true);
     });

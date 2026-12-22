@@ -170,7 +170,13 @@ function isWithin(options: AgentLaunchOptions, reference: AccessReference): bool
     const antigravitySandbox = agentType === "antigravity" && config.sandbox !== "none";
     let allowed = referenceAccess(reference);
     if (antigravitySandbox) {
-        if (options.type === "antigravity" && options.sandbox === false) return false;
+        if (
+            options.type === "antigravity" &&
+            options.sandbox !== true &&
+            (config.sandbox === "sandbox" || options.sandbox !== undefined)
+        ) {
+            return false;
+        }
         // Approving everything inside Antigravity's sandbox isn't full access outside it.
         if (!sameAgent && allowed === ACCESS.full) allowed = ACCESS.sandboxed;
     }
