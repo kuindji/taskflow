@@ -6,6 +6,7 @@ import { tmpdir } from "os";
 import { dirname, join } from "path";
 import {
     firstMessageFromTranscript,
+    isWrittenMessage,
     readFirstNativeMessage,
 } from "../../src/services/first-message";
 
@@ -285,6 +286,16 @@ describe("the first message in an agent's own files", () => {
         const message = { type: "message", message: { role: "user", content: "Hello there" } };
         await writeFile(path, `{"type":"mess\n${JSON.stringify(message)}`);
         expect(await readFirstNativeMessage("pi", path, { homeDir })).toBe("Hello there");
+    });
+});
+
+describe("isWrittenMessage", () => {
+    it("tells the user's own markup from what agents add", () => {
+        expect(isWrittenMessage("<div>Why does this overflow?</div>")).toBe(true);
+        expect(isWrittenMessage("<config><port>1</port></config>")).toBe(true);
+        for (const tag of ["command-name", "local-command-stdout", "environment_context"]) {
+            expect(isWrittenMessage(`<${tag}>text</${tag}>`)).toBe(false);
+        }
     });
 });
 

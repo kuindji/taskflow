@@ -2558,6 +2558,7 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
                         if (wasReplaced()) {
                             // The chat was closed and opened again since: what is there now
                             // belongs to the new process.
+                            if (search) conversationFinder.settle(search);
                             onSessionExited?.(sessionId, exitCode);
                             return;
                         }
@@ -2569,6 +2570,7 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
                             cliAbortedBeforePublish ||
                             (!cliPublished && Boolean(opts.resumeSession))
                         ) {
+                            if (search) conversationFinder.settle(search);
                             void sessionQueue.run(sessionId, async () => {
                                 owners.delete(sessionId);
                                 if (!wasReplaced()) cliLaunches.delete(sessionId);
@@ -2608,6 +2610,7 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
                                             : undefined,
                                     );
                                 } finally {
+                                    if (search) conversationFinder.settle(search);
                                     if (!wasReplaced()) cliLaunches.delete(sessionId);
                                 }
                             })
@@ -2638,7 +2641,7 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
                 });
             } catch (error) {
                 if (!wasReplaced()) cliLaunches.delete(sessionId);
-                if (search) conversationFinder.end(search);
+                if (search) conversationFinder.settle(search);
                 await releaseNativeLaunchLock?.();
                 throw error;
             }
@@ -3164,6 +3167,8 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
         }
 
         resumingSessionIds.add(sessionId);
+        // What the old agent still reports is about a conversation this resume doesn't open.
+        lastLaunchIds.delete(sessionId);
         const inFlight = createInFlightLaunch(
             sessionId,
             key,

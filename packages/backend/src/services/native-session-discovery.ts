@@ -282,31 +282,52 @@ function launchLockPath(type: AgentType, homeDir?: string): string {
     return join(tmpdir(), `taskflow-native-session-launch-${type}${homeKey}.lock`);
 }
 
+async function removeLock(path: string): Promise<void> {
+    await rm(path, { recursive: true, force: true });
+}
+
+/** A lock is a folder. Its release leaves the lock alone that somebody else took since. */
+async function takeLock(path: string): Promise<ReleaseLaunchLock | null> {
+    try {
+        await mkdir(path);
+        const { ino } = await stat(path);
+        return async () => {
+            const current = await stat(path).catch(() => null);
+            if (current?.ino === ino) await removeLock(path);
+        };
+    } catch {
+        return null;
+    }
+}
+
+/** Whether it was left behind, by a backend that crashed. */
+async function isStaleLock(path: string): Promise<boolean> {
+    const current = await stat(path).catch(() => null);
+    return current !== null && Date.now() - current.mtimeMs > LOCK_STALE_MS;
+}
+
 /** The launch lock, which works across instances, or null when it is taken. */
 async function tryAcquireNativeSessionLaunchLock(
     type: AgentType,
     homeDir?: string,
 ): Promise<ReleaseLaunchLock | null> {
     const lockPath = launchLockPath(type, homeDir);
-    const take = async (): Promise<ReleaseLaunchLock | null> => {
-        try {
-            await mkdir(lockPath);
-            return async () => {
-                await rm(lockPath, { recursive: true, force: true });
-            };
-        } catch {
-            return null;
-        }
-    };
-    const release = await take();
-    if (release) return release;
-    try {
-        if (Date.now() - (await stat(lockPath)).mtimeMs <= LOCK_STALE_MS) return null;
-        await rm(lockPath, { recursive: true, force: true });
-    } catch {
-        // Released since.
+    const release = await takeLock(lockPath);
+    if (release || !(await isStaleLock(lockPath))) return release;
+    // Only one may clear it, and looks again first: another may have cleared and
+    // taken it since.
+    const recoveryPath = `${lockPath}.recovery`;
+    const endRecovery = await takeLock(recoveryPath);
+    if (!endRecovery) {
+        if (await isStaleLock(recoveryPath)) await removeLock(recoveryPath);
+        return null;
     }
-    return take();
+    try {
+        if (await isStaleLock(lockPath)) await removeLock(lockPath);
+        return await takeLock(lockPath);
+    } finally {
+        await endRecovery();
+    }
 }
 
 async function acquireNativeSessionLaunchLock(

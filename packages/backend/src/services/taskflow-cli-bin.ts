@@ -17,17 +17,19 @@ const API_URL = process.env.TASKFLOW_API_URL;
  */
 if (process.argv[2] === "session" && process.argv[3] === "report-conversation") {
     const id = process.env.TASKFLOW_SESSION_ID;
+    setTimeout(() => process.exit(0), 2_000);
     if (API_URL && id) {
-        await fetch(`${API_URL}/api/sessions/${id}/conversation`, {
-            method: "POST",
-            headers: {
-                ...authHeaders(),
-                "Content-Type": "application/json",
-                "X-Taskflow-Launch": process.env.TASKFLOW_LAUNCH_ID ?? "",
-            },
-            body: await Bun.stdin.bytes(),
-            signal: AbortSignal.timeout(2_000),
-        }).catch(() => undefined);
+        const report = async () =>
+            fetch(`${API_URL}/api/sessions/${id}/conversation`, {
+                method: "POST",
+                headers: {
+                    ...authHeaders(),
+                    "Content-Type": "application/json",
+                    "X-Taskflow-Launch": process.env.TASKFLOW_LAUNCH_ID ?? "",
+                },
+                body: await Bun.stdin.bytes(),
+            });
+        await report().catch(() => undefined);
     }
     process.exit(0);
 }

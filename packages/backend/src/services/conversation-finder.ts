@@ -55,10 +55,12 @@ interface ConversationFinderDeps {
  */
 export function createConversationFinder(deps: ConversationFinderDeps) {
     const { discovery, taskStore, closedChats, instanceId } = deps;
-    /** The running launches, and the ended ones that a running one overlapped. */
+    /** The launches that may still get a conversation, and those one of them overlapped. */
     const searches = new Set<ConversationSearch>();
     /** Every conversation this backend's chats have had, those of deleted chats too. */
     const known = new Set<string>();
+    /** Launches that ended and were looked at for the last time. */
+    const settled = new WeakSet<ConversationSearch>();
     const locks = new Map<ConversationSearch, HeldLock>();
 
     const overlap = (a: ConversationSearch, b: ConversationSearch) =>
@@ -136,13 +138,19 @@ export function createConversationFinder(deps: ConversationFinderDeps) {
             return holdLock(search, () => Promise.resolve(release)).done;
         },
 
-        /** The process ended. */
+        /** The process ended. It still counts for the others, and may be looked at. */
         end(search: ConversationSearch): void {
             search.endedAt ??= Date.now();
-            const running = [...searches].filter((other) => other.endedAt === undefined);
+        },
+
+        /** Nobody will look for this one any more. */
+        settle(search: ConversationSearch): void {
+            search.endedAt ??= Date.now();
+            settled.add(search);
+            const waiting = [...searches].filter((other) => !settled.has(other));
             for (const other of searches) {
-                if (other.endedAt === undefined) continue;
-                if (!running.some((live) => overlap(live, other))) searches.delete(other);
+                if (!settled.has(other)) continue;
+                if (!waiting.some((open) => overlap(open, other))) searches.delete(other);
             }
         },
 

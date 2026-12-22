@@ -9,8 +9,11 @@ import { readLines } from "./read-lines";
 
 type JsonRecord = Record<string, unknown>;
 
-/** What agents put between the user's messages: `<command-name>`, `<environment_context>`… */
-const TAGGED_BLOCK = /<([\w-]+)(?:\s[^>]*)?>[\s\S]*?<\/\1>/g;
+/**
+ * What agents put between the user's messages: `<command-name>`, `<environment_context>`…
+ * Their tags are compound words, unlike those of HTML that a user pastes.
+ */
+const TAGGED_BLOCK = /<([a-z]+(?:[-_][a-z]+)+)(?:\s[^>]*)?>[\s\S]*?<\/\1>/gi;
 
 /** Whether this is something a person wrote, not a command or what an agent added. */
 export function isWrittenMessage(text: string): boolean {

@@ -114,6 +114,21 @@ describe("POST /api/sessions/:sessionId/conversation", () => {
         expect(await openId(id)).toBe(SECOND);
     });
 
+    it("ignores a report of the old launch while a restored chat starts", async () => {
+        const { lifecycle, ptyManager } = harness;
+        const id = await start();
+        ptyManager.write(id, "hello\r");
+        const launch = launchOf(id);
+        await lifecycle.closeClientSession(id);
+        await lifecycle.drainSessionOutput();
+        lifecycle.setRecoveredSessionResumeHandler(async () => {
+            expect(await report(id, launch, prompt(LATE))).toBe(204);
+            return undefined;
+        });
+        await lifecycle.restoreClosedChat(id);
+        expect(await openId(id)).toBe(id);
+    });
+
     it("refuses what it doesn't know, and an SDK session", async () => {
         const id = await start();
         expect(await report("missing", "launch", prompt(OLD))).toBe(404);

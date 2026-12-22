@@ -16,7 +16,7 @@ describe("naming a chat", () => {
     /** What the naming agent answers. */
     let generate: (message: string) => Promise<string>;
     let messages: string[];
-    let nativeMessage: string | null;
+    let nativeMessage: string | null | Promise<string | null>;
 
     beforeEach(async () => {
         messages = [];
@@ -341,6 +341,21 @@ describe("naming a chat", () => {
                     label: "Mine",
                     labelSource: "fixed",
                 });
+            });
+        }
+
+        for (const earlier of ["The first", null]) {
+            it(`prefers ${earlier ? "an earlier message" : "a new message over none"}`, async () => {
+                await addInterrupted("cli");
+                let found!: (text: string | null) => void;
+                nativeMessage = new Promise((resolve) => (found = resolve));
+                await harness.lifecycle.resumeSession("s1");
+                const launchId = harness.ptyManager.spawns[0]?.env?.TASKFLOW_LAUNCH_ID ?? "";
+                const report = { launchId, nativeSessionId: "native-1", prompt: "The next" };
+                await harness.lifecycle.reportConversation("s1", report);
+                found(earlier);
+                await settle();
+                expect(messages).toEqual([earlier ?? "The next"]);
             });
         }
 

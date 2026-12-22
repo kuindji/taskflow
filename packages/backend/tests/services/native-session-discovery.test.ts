@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from "bun:test";
-import { mkdtemp, mkdir, rm, writeFile } from "fs/promises";
+import { createHash } from "crypto";
+import { mkdtemp, mkdir, rm, utimes, writeFile } from "fs/promises";
 import { join } from "path";
 import { tmpdir } from "os";
 import { pathToFileURL } from "url";
@@ -351,5 +352,41 @@ describe("one look for a conversation", () => {
         const again = await tryAcquireNativeSessionLaunchLock("codex", homeDir);
         expect(again).not.toBeNull();
         await again?.();
+    });
+
+    describe("a launch lock that was left behind", () => {
+        /** A lock from a minute ago, and how to take it. */
+        async function staleLock() {
+            const homeDir = await codexHome();
+            const key = createHash("sha256").update(homeDir).digest("hex").slice(0, 12);
+            const path = join(tmpdir(), `taskflow-native-session-launch-codex-${key}.lock`);
+            dirs.push(path);
+            const take = () => tryAcquireNativeSessionLaunchLock("codex", homeDir);
+            const age = async () => {
+                const minuteAgo = new Date(Date.now() - 60_000);
+                await utimes(path, minuteAgo, minuteAgo);
+            };
+            const release = await take();
+            await age();
+            return { take, release };
+        }
+
+        it("goes to one of those who want it", async () => {
+            for (let round = 0; round < 20; round++) {
+                const { take } = await staleLock();
+                const taken = await Promise.all(Array.from({ length: 10 }, take));
+                expect(taken.filter(Boolean)).toHaveLength(1);
+            }
+        });
+
+        it("is not released by the one who lost it", async () => {
+            const { take, release } = await staleLock();
+            const next = await take();
+            expect(next).not.toBeNull();
+            await release?.();
+            expect(await take()).toBeNull();
+            await next?.();
+            expect(await take()).not.toBeNull();
+        });
     });
 });

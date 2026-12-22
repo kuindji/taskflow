@@ -122,6 +122,23 @@ describe("finding a terminal chat's conversation after its first message", () =>
         expect(await idOf(kimi)).toBe("conversation");
     });
 
+    it("gives nobody the only conversation when both chats end at once", async () => {
+        const a = await start({ prompt: "A" });
+        const b = await start({ prompt: "B" });
+        disk.push("one");
+        harness.ptyManager.exit(a, 0);
+        harness.ptyManager.exit(b, 0);
+        await harness.lifecycle.drainSessionOutput();
+        const ids = [a, b].map((id) => harness.closedChats.get(id)?.ref.nativeSessionId);
+        expect(ids).toEqual([undefined, undefined]);
+
+        // Later chats are not held up by them.
+        const c = await start({ prompt: "C" });
+        disk.push("two");
+        await answer(c);
+        expect(await idOf(c)).toBe("two");
+    });
+
     it("gives nobody the only conversation when two chats could have written it", async () => {
         const a = await start({ prompt: "A" });
         const b = await start({ prompt: "B" });

@@ -51,6 +51,20 @@ describe("taskflow-cli session report-conversation", () => {
 
     const silent = { stdout: "", stderr: "", status: 0 };
 
+    it("binary: gives up after two seconds when its input never ends", async () => {
+        const proc = Bun.spawn([...commands.binary(), "session", "report-conversation"], {
+            stdin: "pipe",
+            env: {
+                ...process.env,
+                TASKFLOW_API_URL: "http://127.0.0.1:9",
+                TASKFLOW_SESSION_ID: "s1",
+            },
+        });
+        const status = await Promise.race([proc.exited, Bun.sleep(4_000)]);
+        proc.kill();
+        expect(status).toBe(0);
+    });
+
     for (const [name, command] of Object.entries(commands)) {
         it(`${name}: posts what the hook got, unchanged, in one request`, async () => {
             const requests: Array<Record<string, string | null>> = [];

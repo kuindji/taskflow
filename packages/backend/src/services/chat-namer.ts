@@ -63,6 +63,8 @@ export function createChatNamer(deps: ChatNamerDeps): ChatNamer {
     const { findChat, applyLabel, taskStore, builtinActionRunner } = deps;
     const readFirstMessage = deps.readFirstNativeMessage ?? readFirstNativeMessage;
     const naming = new Set<string>();
+    /** Chats whose files are being read, with the message sent meanwhile: the files go first. */
+    const reading = new Map<string, { next?: string }>();
     /** Chats that have a name, so that later messages cost nothing. */
     const named = new Set<string>();
 
@@ -113,6 +115,11 @@ export function createChatNamer(deps: ChatNamerDeps): ChatNamer {
 
     function noteMessage(sessionId: string, text: string): void {
         if (naming.has(sessionId) || named.has(sessionId) || !isWrittenMessage(text)) return;
+        const read = reading.get(sessionId);
+        if (read) {
+            read.next ??= text;
+            return;
+        }
         naming.add(sessionId);
         runInBackground(
             sessionId,
@@ -120,19 +127,31 @@ export function createChatNamer(deps: ChatNamerDeps): ChatNamer {
         );
     }
 
-    async function lookInAgentFiles(sessionId: string): Promise<void> {
+    async function readFromAgentFiles(sessionId: string): Promise<string | null> {
         const chat = await findUnnamed(sessionId);
-        if (!chat || chat.ref.mode === "sdk" || !chat.ref.nativeSessionId) return;
+        if (!chat || chat.ref.mode === "sdk" || !chat.ref.nativeSessionId) return null;
         const { type, nativeSessionId, agentHomeDir } = chat.ref;
-        if (!isAgentType(type)) return;
-        const text = await readFirstMessage(type, nativeSessionId, { homeDir: agentHomeDir });
-        if (text) noteMessage(sessionId, text);
+        if (!isAgentType(type)) return null;
+        return readFirstMessage(type, nativeSessionId, { homeDir: agentHomeDir });
+    }
+
+    async function lookInAgentFiles(sessionId: string): Promise<void> {
+        const read: { next?: string } = {};
+        reading.set(sessionId, read);
+        let earlier: string | null = null;
+        try {
+            earlier = await readFromAgentFiles(sessionId);
+        } finally {
+            reading.delete(sessionId);
+            const text = earlier ?? read.next;
+            if (text) noteMessage(sessionId, text);
+        }
     }
 
     return {
         noteMessage,
         nameFromAgentFiles(sessionId) {
-            if (naming.has(sessionId) || named.has(sessionId)) return;
+            if (naming.has(sessionId) || named.has(sessionId) || reading.has(sessionId)) return;
             runInBackground(sessionId, lookInAgentFiles(sessionId));
         },
     };
