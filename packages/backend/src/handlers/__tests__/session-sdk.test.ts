@@ -10,6 +10,7 @@ import {
 } from "@taskflow/shared";
 import { config } from "../../config";
 import { TestRouter } from "../../../tests/test-router";
+import { deferred } from "../../../tests/deferred";
 import { expectRejects } from "../../../tests/expect-rejects";
 import { TaskStore } from "../../services/task-store";
 import { SettingsStore } from "../../services/settings-store";
@@ -1198,7 +1199,7 @@ describe("SDK session handlers, lifecycle, worktree states, and teardown", () =>
         /** Queue checkpoints wait for the gate; false makes them fail. */
         function gateQueueWrites() {
             const append = store.appendSdkSessionEvents.bind(store);
-            const reached = Promise.withResolvers<void>();
+            const reached = deferred();
             const gate = Promise.withResolvers<boolean>();
             store.appendSdkSessionEvents = async (ownerId, sessionId, lines) => {
                 if (lines.some((line) => line.includes('"queue.checkpoint"'))) {
@@ -1256,7 +1257,7 @@ describe("SDK session handlers, lifecycle, worktree states, and teardown", () =>
 
         test("doesn't wait for the driver when sending isn't held", async () => {
             const task = await store.createTask({ projectId, title: "Normal", description: "" });
-            const reply = Promise.withResolvers<void>();
+            const reply = deferred();
             driver.configureHandle = (handle) => {
                 handle.promptGate = reply.promise;
             };

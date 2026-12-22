@@ -10,6 +10,7 @@ import {
     type SessionOwnerRef,
     type WsEvent,
 } from "@taskflow/shared";
+import { deferred } from "../../../../tests/deferred";
 import { TaskStore } from "../../task-store";
 import { TrayStateTracker } from "../../tray-state-tracker";
 import { KeyedQueue } from "../../keyed-queue";
@@ -2089,7 +2090,7 @@ describe("SdkSessionManager queued prompts and steering", () => {
 
             const { handle, reg } = startSession("a-closing");
             startTurn(reg);
-            const closing = Promise.withResolvers<void>();
+            const closing = deferred();
             handle.close = () => closing.promise;
             const stop = manager.stopSession("a-closing");
             expect(activityOf("a-closing")).toMatchObject({ state: "starting" });
@@ -2126,7 +2127,7 @@ describe("SdkSessionManager queued prompts and steering", () => {
 
         test("reports a send the driver hasn't confirmed: direct, queued, steered and promoted", async () => {
             const { handle, reg } = startSession("a-send", { activeSteering: true });
-            let reply = Promise.withResolvers<void>();
+            let reply = deferred();
             handle.sendImpl = () => reply.promise;
             handle.steerImpl = () => reply.promise;
 
@@ -2143,7 +2144,7 @@ describe("SdkSessionManager queued prompts and steering", () => {
 
             await manager.sendPrompt("a-send", "two", undefined, { mode: "queue" });
             expect(activityOf("a-send").sendUnconfirmed).toBe(false);
-            reply = Promise.withResolvers<void>();
+            reply = deferred();
             endTurn(reg);
             await settle();
             expect(activityOf("a-send")).toMatchObject({
@@ -2156,14 +2157,14 @@ describe("SdkSessionManager queued prompts and steering", () => {
             await settle();
             expect(activityOf("a-send").sendUnconfirmed).toBe(false);
 
-            reply = Promise.withResolvers<void>();
+            reply = deferred();
             const steer = manager.sendPrompt("a-send", "three", undefined, { mode: "steer" });
             expect(activityOf("a-send").sendUnconfirmed).toBe(true);
             reply.resolve();
             await steer;
 
             const queued = await manager.sendPrompt("a-send", "four", undefined, { mode: "queue" });
-            reply = Promise.withResolvers<void>();
+            reply = deferred();
             const promote = manager.promoteQueuedPrompt("a-send", queued.queuedPromptId ?? "");
             await settle();
             expect(activityOf("a-send").sendUnconfirmed).toBe(true);
@@ -2208,7 +2209,7 @@ describe("SdkSessionManager queued prompts and steering", () => {
 
             manager.beginStopping();
             startTurn(late.reg);
-            const closed = Promise.withResolvers<void>();
+            const closed = deferred();
             closing.handle.close = () => closed.promise;
             const stop = manager.stopAllSessions();
             startTurn(closing.reg);
@@ -2228,7 +2229,7 @@ describe("SdkSessionManager queued prompts and steering", () => {
         for (const outcome of ["rejects", "never settles"] as const) {
             test(`is kept, unconfirmed and first in line, when the driver ${outcome}`, async () => {
                 const { handle } = startSession("c-1");
-                const reply = Promise.withResolvers<void>();
+                const reply = deferred();
                 handle.sendImpl = () => reply.promise;
                 handle.close = async () => {
                     if (outcome === "rejects") reply.reject(new Error("process gone"));
@@ -2264,7 +2265,7 @@ describe("SdkSessionManager queued prompts and steering", () => {
             for (const outcome of ["refused", "taken"] as const) {
                 const id = `c-${outcome}`;
                 const { handle } = startSession(id);
-                const reply = Promise.withResolvers<void>();
+                const reply = deferred();
                 handle.sendImpl = () => reply.promise;
                 handle.close = async () => {
                     if (outcome === "taken") reply.resolve();
@@ -2292,7 +2293,7 @@ describe("SdkSessionManager queued prompts and steering", () => {
             const { handle, reg } = startSession("c-steer", { activeSteering: true });
             startTurn(reg);
             await manager.sendPrompt("c-steer", "queued", undefined, { mode: "queue" });
-            const reply = Promise.withResolvers<void>();
+            const reply = deferred();
             handle.steerImpl = () => reply.promise;
             const steer = manager
                 .sendPrompt("c-steer", "steered", undefined, { mode: "steer" })
@@ -2311,7 +2312,7 @@ describe("SdkSessionManager queued prompts and steering", () => {
             const { handle, reg } = startSession("c-queued");
             startTurn(reg);
             await manager.sendPrompt("c-queued", "queued", undefined, { mode: "queue" });
-            const reply = Promise.withResolvers<void>();
+            const reply = deferred();
             handle.sendImpl = () => reply.promise;
             handle.close = async () => reply.reject(new Error("process gone"));
             endTurn(reg);
@@ -2602,8 +2603,8 @@ describe("SdkSessionManager queued prompts and steering", () => {
             for (const moment of ["send", "save"] as const) {
                 const id = `r-stop-${moment}`;
                 const { handle } = resumeWithQueue(id, AB);
-                const reply = Promise.withResolvers<void>();
-                const sent = Promise.withResolvers<void>();
+                const reply = deferred();
+                const sent = deferred();
                 handle.sendImpl = async (text) => {
                     handle.prompts.push({ text });
                     sent.resolve();
