@@ -27,12 +27,23 @@ interface AccountSettings {
     codex?: { accounts?: AgentAccount[] };
 }
 
-/** The folder behind each named account, by row id, as a string that is cheap to compare. */
+type NamedAccount = [rowId: string, homeDir: string, name: string];
+
+/** The settings behind the rows, as a string: when it changes, the rows need a new answer. */
 export function usageAccountsKey(settings: AccountSettings | null): string {
-    const folders = (["claude", "codex"] as const).flatMap((agent) =>
-        (settings?.[agent]?.accounts ?? []).map(({ id, homeDir }) => [`${agent}:${id}`, homeDir]),
+    const named = (["claude", "codex"] as const).flatMap((agent) =>
+        (settings?.[agent]?.accounts ?? []).map(({ id, homeDir, name }): NamedAccount => [
+            `${agent}:${id}`,
+            homeDir,
+            name,
+        ]),
     );
-    return JSON.stringify(folders);
+    return JSON.stringify(named);
+}
+
+function foldersOf(accountsKey: string): Map<string, string> {
+    const named = JSON.parse(accountsKey) as NamedAccount[];
+    return new Map(named.map(([rowId, homeDir]) => [rowId, homeDir]));
 }
 
 /**
@@ -44,8 +55,8 @@ export function withoutMovedAccounts(
     before: string,
     after: string,
 ): UsageLimitAccount[] | null {
-    const old = new Map(JSON.parse(before) as [string, string][]);
-    const current = new Map(JSON.parse(after) as [string, string][]);
+    const old = foldersOf(before);
+    const current = foldersOf(after);
     const kept = rows?.filter(({ id }) => old.get(id) === current.get(id));
     return kept?.length ? kept : null;
 }
@@ -120,10 +131,11 @@ export function usageStatusLabel({ weekly, readAt, error }: UsageLimitAccount): 
 }
 
 /** Failures of all accounts in one line. Signed-out accounts say so on their own row. */
-export function usageErrorLine(accounts: readonly UsageLimitAccount[]): string | null {
+export function usageErrorLine(accounts: readonly UsageLimitAccount[], now: Date): string | null {
     const parts = accounts.flatMap(({ label, error }) => {
         if (!error || error.kind === "signed-out") return [];
-        const retry = error.retryAt ? `. Next try at ${clockTime(new Date(error.retryAt))}` : "";
+        const retryAt = error.retryAt === null ? null : new Date(error.retryAt);
+        const retry = retryAt && retryAt > now ? `. Next try at ${clockTime(retryAt)}` : "";
         return [`${label}: ${error.message}${retry}`];
     });
     return parts.length > 0 ? parts.join(" · ") : null;

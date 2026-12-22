@@ -217,7 +217,7 @@ describe("shouldLoad", () => {
     });
 
     test("an account moved to another folder: loads, once the tab shows", () => {
-        const moved = { ...ready, accountsKey: '[["claude:1","/new"]]' };
+        const moved = { ...ready, accountsKey: '[["claude:1","/new","Work"]]' };
         expect(loads(ready, moved, { ...moved })).toEqual([true, true, false]);
         expect(loads(ready, { ...moved, active: false }, moved)).toEqual([true, false, true]);
     });

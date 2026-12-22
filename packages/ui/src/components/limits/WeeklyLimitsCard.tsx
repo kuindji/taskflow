@@ -147,7 +147,7 @@ function WeeklyLimitsCard({
     onRefresh,
 }: WeeklyLimitsCardProps) {
     const now = useMinuteClock();
-    const errors = usageErrorLine(accounts);
+    const errors = usageErrorLine(accounts, now);
     return (
         <section className="bg-card flex min-h-0 flex-col rounded-[10px]">
             <div className="flex h-9 shrink-0 items-center justify-between px-3">

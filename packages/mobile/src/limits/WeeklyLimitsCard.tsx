@@ -165,7 +165,7 @@ export function WeeklyLimitsCard(props: {
     const { accounts, notice } = props;
     const theme = useTheme();
     const now = useMinuteClock(props.live);
-    const errors = usageErrorLine(accounts);
+    const errors = usageErrorLine(accounts, now);
     return (
         <View>
             {[notice, errors].map((line, i) =>

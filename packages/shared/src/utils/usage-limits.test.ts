@@ -41,8 +41,9 @@ describe("usageAccountsKey", () => {
     const work = { id: "1", name: "Work", homeDir: "/work" };
     const claude = (...accounts: (typeof work)[]) => usageAccountsKey({ claude: { accounts } });
 
-    test("changes with an account's folder, not with its name", () => {
-        expect(claude({ ...work, name: "Job" })).toBe(claude(work));
+    test("changes with an account's folder and name", () => {
+        expect(claude({ ...work })).toBe(claude(work));
+        expect(claude({ ...work, name: "Job" })).not.toBe(claude(work));
         expect(claude({ ...work, homeDir: "/other" })).not.toBe(claude(work));
         expect(claude()).not.toBe(claude(work));
         expect(usageAccountsKey({ codex: { accounts: [work] } })).not.toBe(claude(work));
@@ -54,10 +55,10 @@ describe("usageAccountsKey", () => {
 });
 
 describe("withoutMovedAccounts", () => {
-    const key = (homeDir: string, codexHome = "/codex") =>
+    const key = (homeDir: string, name = "Work") =>
         usageAccountsKey({
-            claude: { accounts: [{ id: "work", name: "Work", homeDir }] },
-            codex: { accounts: [{ id: "work", name: "Work", homeDir: codexHome }] },
+            claude: { accounts: [{ id: "work", name, homeDir }] },
+            codex: { accounts: [{ id: "work", name: "Work", homeDir: "/codex" }] },
         });
     const rows = ["claude:default", "claude:work", "codex:work"].map((id) => account({ id }));
     const ids = (kept: UsageLimitAccount[] | null) => kept?.map(({ id }) => id) ?? null;
@@ -70,7 +71,7 @@ describe("withoutMovedAccounts", () => {
         expect(ids(withoutMovedAccounts(rows, key("/a"), usageAccountsKey(null)))).toEqual([
             "claude:default",
         ]);
-        expect(ids(withoutMovedAccounts(rows, key("/a"), key("/a")))).toEqual(ids(rows));
+        expect(ids(withoutMovedAccounts(rows, key("/a"), key("/a", "Job")))).toEqual(ids(rows));
     });
 
     test("nothing left is no answer, not a machine without agents", () => {
@@ -197,27 +198,29 @@ describe("usageStatusLabel", () => {
 
 describe("usageErrorLine", () => {
     test("says nothing without a failure", () => {
-        expect(usageErrorLine([account({})])).toBeNull();
-        expect(
-            usageErrorLine([
-                account({ error: { kind: "signed-out", message: "Not signed in", retryAt: null } }),
-            ]),
-        ).toBeNull();
+        expect(usageErrorLine([account({})], HALFWAY)).toBeNull();
+        const error = { kind: "signed-out", message: "Not signed in", retryAt: null } as const;
+        expect(usageErrorLine([account({ error })], HALFWAY)).toBeNull();
     });
 
     test("joins failures and says when the next try is allowed", () => {
         const message = "Couldn't read limits";
         const retryAt = new Date(2026, 11, 22, 17, 5).toISOString();
-        expect(
-            usageErrorLine([
-                account({ error: { kind: "failed", message, retryAt } }),
-                account({
-                    id: "codex:default",
-                    agent: "codex",
-                    label: "Codex",
-                    error: { kind: "failed", message, retryAt: null },
-                }),
-            ]),
-        ).toBe("Claude: Couldn't read limits. Next try at 17:05 · Codex: Couldn't read limits");
+        const failed = [
+            account({ error: { kind: "failed", message, retryAt } }),
+            account({
+                id: "codex:default",
+                agent: "codex",
+                label: "Codex",
+                error: { kind: "failed", message, retryAt: null },
+            }),
+        ];
+        expect(usageErrorLine(failed, new Date(2026, 11, 22, 17, 4))).toBe(
+            "Claude: Couldn't read limits. Next try at 17:05 · Codex: Couldn't read limits",
+        );
+        // The next try is allowed now.
+        expect(usageErrorLine(failed, new Date(retryAt))).toBe(
+            "Claude: Couldn't read limits · Codex: Couldn't read limits",
+        );
     });
 });
