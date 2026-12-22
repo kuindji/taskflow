@@ -193,6 +193,8 @@ interface LiveSdkSession extends SdkSessionState {
     dispatchingQueuePromptId: string | null;
     /** `continueAfterRestart` is handing over its message: the queue comes after it. */
     recoveryHold: boolean;
+    /** A turn failed or was interrupted since this process started or resumed the chat. */
+    turnFailed: boolean;
     /** Prevents scheduling redundant drain microtasks. */
     drainScheduled: boolean;
     /** Serializes all queue checkpoint writes and state commits for this session. */
@@ -1483,6 +1485,7 @@ export class SdkSessionManager {
             inFlightQueueOp: null,
             dispatchingQueuePromptId: null,
             recoveryHold: false,
+            turnFailed: false,
             drainScheduled: false,
             queueMutationChain: Promise.resolve(),
             pendingQueueMutations: 0,
@@ -1764,29 +1767,9 @@ export class SdkSessionManager {
         if (effectiveEvent.type === "turn.completed") {
             if (effectiveEvent.status === "completed") {
                 this.scheduleQueueDrain(session);
-            } else if (
-                // Also when it is held already: a pending change may be about to release it.
-                session.pendingQueueMutations > 0 ||
-                (session.queuedPrompts.length > 0 && !session.queueHeld)
-            ) {
-                void this.commitQueueChange(
-                    session,
-                    (cur) => ({
-                        queuedPrompts: cur.queuedPrompts,
-                        queueHeld: cur.queuedPrompts.length > 0 ? true : cur.queueHeld,
-                    }),
-                    {
-                        wantsHold: true,
-                        bypassAdmissionCap: true,
-                        commitInMemoryOnPersistFailure: true,
-                        skipIfUnchanged: true,
-                    },
-                ).catch((err: unknown) => {
-                    console.error(
-                        `[sdk] Failed to persist queue hold after ${effectiveEvent.status} turn for ${session.sessionId}:`,
-                        err,
-                    );
-                });
+            } else {
+                session.turnFailed = true;
+                this.holdQueueAfterFailedTurn(session, effectiveEvent.status);
             }
         } else if (
             effectiveEvent.type === "request.resolved" &&
@@ -2825,6 +2808,32 @@ export class SdkSessionManager {
             () => undefined,
         );
         return chained;
+    }
+
+    private holdQueueAfterFailedTurn(session: LiveSdkSession, status: string): void {
+        // Also when it is held already: a pending change may be about to release it.
+        const needed =
+            session.pendingQueueMutations > 0 ||
+            (session.queuedPrompts.length > 0 && !session.queueHeld);
+        if (!needed) return;
+        void this.commitQueueChange(
+            session,
+            (cur) => ({
+                queuedPrompts: cur.queuedPrompts,
+                queueHeld: cur.queuedPrompts.length > 0 ? true : cur.queueHeld,
+            }),
+            {
+                wantsHold: true,
+                bypassAdmissionCap: true,
+                commitInMemoryOnPersistFailure: true,
+                skipIfUnchanged: true,
+            },
+        ).catch((err: unknown) => {
+            console.error(
+                `[sdk] Failed to persist queue hold after ${status} turn for ${session.sessionId}:`,
+                err,
+            );
+        });
     }
 
     private canAutoDrain(session: LiveSdkSession): boolean {
@@ -4004,7 +4013,8 @@ export class SdkSessionManager {
     /**
      * Lets a chat that was resumed after a restart go on: hands `message` to the agent ahead
      * of the queue, then releases the queue. "paused" means nothing was sent or released,
-     * because of `mayHandOff` or because sending is held for the next restart.
+     * because of `mayHandOff` or because sending is held for the next restart. In a chat that
+     * is busy again, the message becomes the first one in the queue.
      */
     async continueAfterRestart(
         sessionId: string,
@@ -4037,19 +4047,42 @@ export class SdkSessionManager {
         const releases =
             opts.releaseQueue &&
             session.queueHeld &&
+            !session.turnFailed &&
             session.queuedPrompts[0]?.deliveryState !== "uncertain";
-        if (opts.message === null && !releases) return "done";
+        const { message } = opts;
+        if (message === null && !releases) return "done";
+
+        if (message !== null && this.activityOf(sessionId).state !== null) {
+            // The owner is already using the chat. Codex would take the message now, but keep it
+            // to itself until the turn ends, and lose it in a stop.
+            await this.commitQueueChange(
+                session,
+                (cur) => ({
+                    queuedPrompts: [
+                        {
+                            id: randomUUID(),
+                            revision: 1,
+                            text: message,
+                            createdAt: new Date().toISOString(),
+                        },
+                        ...cur.queuedPrompts,
+                    ],
+                    queueHeld: cur.queueHeld && !(releases && session.stopGeneration === 0),
+                }),
+                { bypassAdmissionCap: true },
+            );
+            return "done";
+        }
 
         // Released in memory only, so a Stop or a failed turn from now on sets the hold again.
         // Nothing needs saving first: after a crash the queue comes back on hold anyway.
         session.recoveryHold = true;
         if (releases) session.queueHeld = false;
         try {
-            if (opts.message !== null) {
-                const alreadyDispatching = session.dispatchingPrompt;
+            if (message !== null) {
                 session.dispatchingPrompt = true;
                 try {
-                    await session.handle.sendPrompt(opts.message);
+                    await session.handle.sendPrompt(message);
                 } catch (err) {
                     await this.commitQueueChange(
                         session,
@@ -4066,7 +4099,7 @@ export class SdkSessionManager {
                     ).catch(() => undefined);
                     throw err;
                 } finally {
-                    if (!alreadyDispatching) session.dispatchingPrompt = false;
+                    session.dispatchingPrompt = false;
                 }
             }
         } finally {

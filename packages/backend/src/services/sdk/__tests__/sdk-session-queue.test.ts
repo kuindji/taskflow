@@ -2772,6 +2772,76 @@ describe("SdkSessionManager queued prompts and steering", () => {
             expect(texts(handle)).toEqual([]);
         });
 
+        // Clients without queue UI start right away, also with the queue on hold.
+        test("a chat the owner already uses gets the message as the next one in its queue", async () => {
+            const { handle, finishTurn } = resumeWithQueue("r-busy", AB);
+            await manager.sendPrompt("r-busy", "hello");
+            const result = await manager.continueAfterRestart("r-busy", {
+                ...defaults,
+                message: "go on",
+                releaseQueue: true,
+            });
+            expect(result).toBe("done");
+            await settle();
+            expect(texts(handle)).toEqual(["hello"]);
+            expect((await queueStateOf("r-busy")).prompts.map((p) => p.text)).toEqual([
+                "go on",
+                "A",
+                "B",
+            ]);
+            await finishTurn();
+            expect(texts(handle)).toEqual(["hello", "go on"]);
+            await finishTurn();
+            expect(texts(handle)).toEqual(["hello", "go on", "A"]);
+        });
+
+        test("in a busy chat the queue stays on hold without a release, or when Stop follows", async () => {
+            for (const releaseQueue of [false, true]) {
+                const id = `r-busy-${releaseQueue}`;
+                const { handle, finishTurn } = resumeWithQueue(id, AB);
+                await manager.sendPrompt(id, "hello");
+                const opts = { ...defaults, message: "go on", releaseQueue };
+                await manager.continueAfterRestart(id, opts);
+                if (releaseQueue) await manager.interrupt(id);
+                await finishTurn();
+                expect(texts(handle)).toEqual(["hello"]);
+                await expectOnHold(id, ["go on", "A", "B"]);
+            }
+        });
+
+        test("the turn the restart itself cut off doesn't keep the queue on hold", async () => {
+            const { reg } = startSession("r-cut");
+            startTurn(reg);
+            await manager.sendPrompt("r-cut", "A", undefined, { mode: "queue" });
+            await manager.stopSession("r-cut");
+            const resumed = await resumeFromDisk("r-cut");
+            resumed.reg.markPublished();
+            await manager.continueAfterRestart("r-cut", {
+                ...defaults,
+                message: "go on",
+                releaseQueue: true,
+            });
+            startTurn(resumed.reg, "t2");
+            endTurn(resumed.reg, "t2");
+            await settle();
+            expect(texts(resumed.handle)).toEqual(["go on", "A"]);
+        });
+
+        test("a turn that failed since the resume keeps the queue on hold", async () => {
+            const { handle, reg, finishTurn } = resumeWithQueue("r-failed-before", AB);
+            await manager.sendPrompt("r-failed-before", "hello");
+            endTurn(reg, "t1", "failed");
+            await settle();
+            await manager.continueAfterRestart("r-failed-before", {
+                ...defaults,
+                message: "go on",
+                releaseQueue: true,
+            });
+            await finishTurn();
+            expect(texts(handle)).toEqual(["hello", "go on"]);
+            await expectOnHold("r-failed-before");
+        });
+
         test("waits while sending is held for the next restart", async () => {
             const { handle } = resumeWithQueue("r-held", AB);
             const opts = { ...defaults, message: "go on", releaseQueue: true, unread: true };
