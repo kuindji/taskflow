@@ -3571,9 +3571,10 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
             if (deletedIds.size > 0) await closedChats?.markOwnersDeleted([...deletedIds]);
             const result = await taskStore.withOwnerLocks(uniqueKeys, async () => {
                 // A task file that could not be read is missing from the first list. Its
-                // agents still run and its history is not marked, so `work` must not take it
-                // along. A task created since has neither: the fence of its parent or
-                // project covers it.
+                // agents still run, so `work` must not take it along. A task created since
+                // has none here: the fence of its parent or project covers it. Another
+                // instance may have chats of it.
+                const added: string[] = [];
                 for (const key of await listKeys()) {
                     if (uniqueKeys.includes(key)) continue;
                     const owner = ownerFromKey(key);
@@ -3584,6 +3585,10 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
                     ) {
                         throw new ConflictError("The tasks changed meanwhile. Try again.");
                     }
+                    added.push(ownerIdOf(owner));
+                }
+                if (opts.chats === "delete" && added.length > 0) {
+                    await closedChats?.markOwnersDeleted(added);
                 }
                 return work();
             });

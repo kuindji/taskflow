@@ -624,6 +624,31 @@ describe("closing a chat into history", () => {
             expect(await closedChats.deletedOwners(Date.now())).toContain(taskId);
         });
 
+        it("marks a task that was created while the agents were being stopped", async () => {
+            const { lifecycle, store, closedChats, driver } = harness;
+            await startSdkChat();
+            let created = "";
+            driver.last().handle.close = async () => {
+                created = (await store.createTask({ projectId, title: "New", description: "" })).id;
+            };
+            await lifecycle.withProjectRemoval(projectId, () => store.removeProject(projectId));
+            expect(await store.getTask(created)).toBeNull();
+            expect(await closedChats.deletedOwners(Date.now())).toContain(created);
+        });
+
+        it("removes a project's task that is unarchived while the tasks are listed", async () => {
+            const { store } = harness;
+            await store.archiveTask(taskId);
+            const listArchived = store.listArchived.bind(store);
+            store.listArchived = async (...args) => {
+                store.listArchived = listArchived;
+                await store.unarchiveTask(taskId);
+                return listArchived(...args);
+            };
+            await store.removeProject(projectId);
+            expect(await store.getTask(taskId)).toBeNull();
+        });
+
         it("waits for a subtask file that is being written", async () => {
             const { lifecycle, store, tempDir, closedChats } = harness;
             const subtask = await store.createTask({

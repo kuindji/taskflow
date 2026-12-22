@@ -900,15 +900,16 @@ export class TaskStore {
     }
 
     async removeProject(id: string): Promise<void> {
-        const [tasks, archived, project] = await Promise.all([
-            this.listTasks(id),
-            this.listArchived(),
-            this.getProject(id),
-        ]);
-        const archivedForProject = archived.filter((task) => task.projectId === id);
+        const project = await this.getProject(id);
+        // The active ones twice, so a task that is archived or unarchived meanwhile is seen.
+        const before = await this.listTasks(id);
+        const archivedForProject = (await this.listArchived()).filter(
+            (task) => task.projectId === id,
+        );
+        const taskIds = new Set([...before, ...(await this.listTasks(id))].map((task) => task.id));
 
         // One after the other: `deleteTask` also takes the archived copy of a task that has both.
-        await Promise.all(tasks.map((task) => this.deleteTask(task.id)));
+        await Promise.all([...taskIds].map((taskId) => this.deleteTask(taskId)));
         await Promise.all(archivedForProject.map((task) => this.deleteArchived(task.id)));
 
         await this.withProjectsMutation(async () => {
