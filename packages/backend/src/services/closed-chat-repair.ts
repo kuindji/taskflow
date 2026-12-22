@@ -34,12 +34,9 @@ export async function settleOpenChat(
     owner: SessionOwnerRef,
 ): Promise<void> {
     const sessionId = entry.ref.id;
-    const ownerId = ownerIdOf(owner);
-    const log = await taskStore.statSdkSessionLog(ownerId, sessionId);
+    const log = await taskStore.statSdkSessionLog(ownerIdOf(owner), sessionId);
     if (entry.returning || !log?.size) {
-        await store.returnTranscript(sessionId);
-        // It goes back to the owner it had; the chat may have been moved since.
-        await taskStore.moveSessionHistory(ownerIdOf(entry.owner), ownerId, sessionId);
+        await store.returnTranscript(sessionId, owner);
     }
     await attempt(sessionId, () => store.forget(sessionId));
 }
@@ -62,7 +59,7 @@ async function closeArchivedChats(
             if (!existing && ref.mode === "sdk") {
                 await taskStore.reclaimSdkTranscript(task.id, ref.id);
             }
-            if (!existing && !(await belongsInHistory(ref, owner, taskStore))) return;
+            if (!(await belongsInHistory(ref, owner, { store, taskStore }))) return;
             await store.put(
                 closedChatEntry(
                     {

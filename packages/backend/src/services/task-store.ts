@@ -385,7 +385,9 @@ export class TaskStore {
      * several paths (archive, restart reconciliation, internal sessions that
      * were never registered), so a boot-time sweep is what keeps the log
      * directory bounded regardless of which path leaked. Closed chats keep
-     * their media here, so the caller names them.
+     * their media here, so the caller names them. A crash can tear a task or
+     * projects file that is written in place: what such a file refers to is
+     * unknown, so it is left for a later sweep.
      */
     async sweepOrphanSessionLogs(extraKnownMediaIds?: ReadonlySet<string>): Promise<number> {
         let files: string[];
@@ -405,11 +407,22 @@ export class TaskStore {
             for (const session of owner.sessions) referenced.add(`${owner.id}--${session.id}`);
         }
         for (const session of this.masterSessions) referenced.add(`master--${session.id}`);
-        await this.sweepOrphanMediaStores([...tasks, ...archived, ...projects], extraKnownMediaIds);
+        if (await this.isProjectsFileUnreadable()) return 0;
+        const unreadable = await this.unreadableTaskIds();
+        if (unreadable.size === 0) {
+            await this.sweepOrphanMediaStores(
+                [...tasks, ...archived, ...projects],
+                extraKnownMediaIds,
+            );
+        }
 
         const orphans = files.filter((file) => {
             const parsed = parseSessionHistoryFile(file);
-            return parsed !== null && !referenced.has(`${parsed.ownerId}--${parsed.sessionId}`);
+            return (
+                parsed !== null &&
+                !referenced.has(`${parsed.ownerId}--${parsed.sessionId}`) &&
+                !unreadable.has(parsed.ownerId)
+            );
         });
         await Promise.all(
             orphans.map((file) => {
@@ -663,12 +676,17 @@ export class TaskStore {
     }
 
     private async readTask(filePath: string): Promise<Task | null> {
+        const record = await this.readTaskRecord(filePath);
+        return typeof record === "object" ? record : null;
+    }
+
+    private async readTaskRecord(filePath: string): Promise<Task | "absent" | "unreadable"> {
         let data: string;
         try {
             data = await readFile(filePath, "utf-8");
         } catch (error) {
             if (isMissingFileError(error)) {
-                return null;
+                return "absent";
             }
             throw error;
         }
@@ -676,7 +694,7 @@ export class TaskStore {
         try {
             const parsed = JSON.parse(data) as unknown;
             if (isTaskTombstone(parsed)) {
-                return null;
+                return "absent";
             }
             const task = parsed as Task;
             return {
@@ -693,8 +711,34 @@ export class TaskStore {
                 // real tasks. Leave it on disk so the next write repairs it and a
                 // genuinely corrupt file stays recoverable by hand.
                 console.error(`[task-store] Unparsable task file, skipping: ${filePath}`);
-                return null;
+                return "unreadable";
             }
+            throw error;
+        }
+    }
+
+    /** Tasks with a file that can't be parsed: what they refer to is unknown. */
+    private async unreadableTaskIds(): Promise<Set<string>> {
+        const ids = new Set<string>();
+        for (const dir of [this.config.tasksDir, this.config.archiveDir]) {
+            const files = (await readdir(dir)).filter((file) => file.endsWith(".json"));
+            const records = await Promise.all(
+                files.map((file) => this.readTaskRecord(join(dir, file))),
+            );
+            files.forEach((file, index) => {
+                if (records[index] === "unreadable") ids.add(basename(file, ".json"));
+            });
+        }
+        return ids;
+    }
+
+    private async isProjectsFileUnreadable(): Promise<boolean> {
+        try {
+            JSON.parse(await readFile(this.config.projectsFile, "utf-8"));
+            return false;
+        } catch (error) {
+            if (isJsonParseError(error)) return true;
+            if (isMissingFileError(error)) return false;
             throw error;
         }
     }
@@ -2424,17 +2468,21 @@ export class TaskStore {
 
     /**
      * A move that crashed can leave the transcript filed under the owner it was
-     * going to. Take it to the owner that lists the session, if that has none.
+     * going to. Take it to the owner that lists the session. Where both have
+     * one, the shorter is an unfinished copy of the longer.
      */
     async reclaimSdkTranscript(ownerId: string, sessionId: string): Promise<void> {
-        if ((await this.statSdkSessionLog(ownerId, sessionId))?.size) return;
+        let longest = ownerId;
+        let size = (await this.statSdkSessionLog(ownerId, sessionId))?.size ?? 0;
         for (const file of await readdir(this.config.sessionLogsDir)) {
             const parsed = parseSessionHistoryFile(file);
             if (parsed?.kind !== "sdk" || parsed.sessionId !== sessionId) continue;
-            if (!(await this.statSdkSessionLog(parsed.ownerId, sessionId))?.size) continue;
-            await this.moveSessionHistory(parsed.ownerId, ownerId, sessionId);
-            return;
+            const other = (await this.statSdkSessionLog(parsed.ownerId, sessionId))?.size ?? 0;
+            if (other <= size) continue;
+            longest = parsed.ownerId;
+            size = other;
         }
+        if (longest !== ownerId) await this.moveSessionHistory(longest, ownerId, sessionId);
     }
 
     /** Delete only the SDK transcript; the PTY log and the media stay. */

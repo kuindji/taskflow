@@ -44,8 +44,11 @@ export interface ClosedChatStore {
     /** Stores the entry, then takes the SDK transcript out of `session-logs`. */
     put(entry: ClosedChatEntry): Promise<void>;
     patch(sessionId: string, change: (entry: ClosedChatEntry) => ClosedChatEntry): Promise<void>;
-    /** Marks the entry `returning`, then moves the transcript back to `session-logs`. */
-    returnTranscript(sessionId: string): Promise<void>;
+    /**
+     * Marks the entry `returning`, then moves the transcript back to `session-logs`.
+     * `owner` is where the chat is open, when that is no longer the entry's owner.
+     */
+    returnTranscript(sessionId: string, owner?: SessionOwnerRef): Promise<void>;
     /** Undoes a return, finished or not: history has the transcript again. */
     cancelReturn(sessionId: string): Promise<void>;
     /** Drops the entry after a restore. The media stays. */
@@ -82,7 +85,8 @@ function isClosedChatEntry(value: unknown, sessionId: string): value is ClosedCh
     if (!isRecord(value) || value.version !== 1) return false;
     const { ref, owner, closedAt } = value;
     if (!isRecord(ref) || ref.id !== sessionId || !isRecord(owner)) return false;
-    if (typeof owner.taskId !== "string" && typeof owner.projectId !== "string") return false;
+    const { taskId, projectId, master } = owner;
+    if (typeof taskId !== "string" && typeof projectId !== "string" && !master) return false;
     return typeof closedAt === "string" && Number.isFinite(Date.parse(closedAt));
 }
 
@@ -110,6 +114,8 @@ export function createClosedChatStore(deps: ClosedChatStoreDeps): ClosedChatStor
     const deletedOwnersDir = join(deps.root, DELETED_OWNERS_DIR);
     const entries = new Map<string, ClosedChatEntry>();
     const unreadable = new Set<string>();
+    /** Chats whose last `entry.json` write failed: only their `entry.next.json` is sure to be whole. */
+    const torn = new Set<string>();
 
     const chatDir = (sessionId: string) => {
         assertPathSafe(sessionId);
@@ -127,14 +133,18 @@ export function createClosedChatStore(deps: ClosedChatStoreDeps): ClosedChatStor
     async function writeEntry(entry: ClosedChatEntry): Promise<void> {
         const sessionId = entry.ref.id;
         await mkdir(chatDir(sessionId), { recursive: true });
-        await writeJsonAtomic(nextEntryPath(sessionId), entry, fileOperations);
+        if (!torn.has(sessionId)) {
+            await writeJsonAtomic(nextEntryPath(sessionId), entry, fileOperations);
+        }
         await commitEntry(entry);
     }
 
     /** The second half of `writeEntry`: `entry.next.json` stays until `entry.json` is complete. */
     async function commitEntry(entry: ClosedChatEntry): Promise<void> {
         const sessionId = entry.ref.id;
+        torn.add(sessionId);
         await writeJsonAtomic(entryPath(sessionId), entry, fileOperations);
+        torn.delete(sessionId);
         await removeFileOrWrite(nextEntryPath(sessionId), "", fileOperations).catch(
             (error: unknown) => {
                 // It equals the entry, and the next write replaces it.
@@ -150,6 +160,7 @@ export function createClosedChatStore(deps: ClosedChatStoreDeps): ClosedChatStor
     async function deleteEntry(sessionId: string): Promise<void> {
         await removeFileOrWrite(nextEntryPath(sessionId), "", fileOperations);
         await removeFileOrWrite(entryPath(sessionId), "", fileOperations);
+        torn.delete(sessionId);
     }
 
     /** What stays without an entry. If this fails, the next start tries again. */
@@ -248,6 +259,7 @@ export function createClosedChatStore(deps: ClosedChatStoreDeps): ClosedChatStor
         async init() {
             entries.clear();
             unreadable.clear();
+            torn.clear();
             await mkdir(instanceDir, { recursive: true });
             const ids = (await readdir(instanceDir)).filter((name) => PATH_SAFE_ID.test(name));
             await Promise.all(ids.map(loadEntry));
@@ -284,8 +296,12 @@ export function createClosedChatStore(deps: ClosedChatStoreDeps): ClosedChatStor
             entries.set(sessionId, entry);
         },
         patch,
-        async returnTranscript(sessionId) {
-            await patch(sessionId, (entry) => ({ ...entry, returning: true }));
+        async returnTranscript(sessionId, owner) {
+            await patch(sessionId, (entry) => ({
+                ...entry,
+                owner: owner ?? entry.owner,
+                returning: true,
+            }));
             const entry = entries.get(sessionId);
             if (!entry) return;
             await taskStore.attachSdkTranscript(
@@ -307,7 +323,10 @@ export function createClosedChatStore(deps: ClosedChatStoreDeps): ClosedChatStor
             await deleteEntry(sessionId);
             entries.delete(sessionId);
             await deleteLeftovers(sessionId);
-            await mediaStore?.remove(sessionId);
+            await mediaStore?.remove(sessionId).catch((error: unknown) => {
+                // The chat is gone either way, and the orphan sweep takes its media.
+                console.error(`[closed-chats] Could not delete the media of ${sessionId}:`, error);
+            });
             return entry;
         },
         ofOwners: (ownerIds) =>

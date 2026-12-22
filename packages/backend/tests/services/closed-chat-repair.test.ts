@@ -246,6 +246,47 @@ describe("repairClosedChats", () => {
         expect(await content(sessionLog("s1", other.id))).toBe(TRANSCRIPT);
     });
 
+    it("a stale entry never moves an old log over the current owner's", async () => {
+        const { taskStore } = await open();
+        const other = await taskStore.createTask({ projectId: "p", title: "B", description: "" });
+        await taskStore.updateTask(other.id, { sessions: [ref("s1")] });
+        // Restored, but the entry could not be deleted; then a move back to its task crashed.
+        await writeEntry("s1", entry("s1", { returning: true }));
+        await writeFile(sessionLog("s1"), PARTIAL);
+        await writeFile(sessionLog("s1", other.id), TRANSCRIPT);
+
+        const { store } = await startUp();
+
+        expect(store.all()).toEqual([]);
+        expect(await content(sessionLog("s1", other.id))).toBe(TRANSCRIPT);
+    });
+
+    it("the sweep spares the chats of a task file it can't read", async () => {
+        const { taskStore } = await open();
+        const other = await taskStore.createTask({ projectId: "p", title: "B", description: "" });
+        await writeFile(join(dir, "archive", `${taskId}.json`), "{ torn");
+        await rm(join(dir, "tasks", `${taskId}.json`));
+        await writeFile(sessionLog("s1"), TRANSCRIPT);
+        await writeFile(sessionLog("s2", other.id), TRANSCRIPT);
+        const media = await oldMedia("s1");
+
+        await startUp();
+
+        expect(await content(sessionLog("s1"))).toBe(TRANSCRIPT);
+        expect(existsSync(media)).toBe(true);
+        // An owner that can be read, and doesn't list the chat, is still swept.
+        expect(await content(sessionLog("s2", other.id))).toBeNull();
+    });
+
+    it("the sweep waits while the projects file can't be read", async () => {
+        await writeFile(join(dir, "projects.json"), "[{ torn");
+        await writeFile(sessionLog("s1", "some-project"), TRANSCRIPT);
+        const media = await oldMedia("s1");
+        await startUp();
+        expect(await content(sessionLog("s1", "some-project"))).toBe(TRANSCRIPT);
+        expect(existsSync(media)).toBe(true);
+    });
+
     it("one chat that can't be repaired does not stop the others", async () => {
         await giveTask(ref("s0"), ref("s1"));
         for (const id of ["s0", "s1"]) {
@@ -426,6 +467,22 @@ describe("repairClosedChats", () => {
             await writeFile(sessionLog("s1", "move-target"), TRANSCRIPT);
             const { store } = await startUp();
             expect(store.list({ taskId }).map((e) => e.ref.id)).toEqual(["s1"]);
+            expect(await content(historyLog("s1"))).toBe(TRANSCRIPT);
+        });
+
+        it("prefers the complete transcript to what a crash copied of it", async () => {
+            await archiveWith(ref("s1"));
+            await writeFile(sessionLog("s1"), PARTIAL);
+            await writeFile(sessionLog("s1", "move-target"), TRANSCRIPT);
+            await startUp();
+            expect(await content(historyLog("s1"))).toBe(TRANSCRIPT);
+        });
+
+        it("keeps its own transcript when the copy elsewhere is the partial one", async () => {
+            await archiveWith(ref("s1"));
+            await writeFile(sessionLog("s1"), TRANSCRIPT);
+            await writeFile(sessionLog("s1", "move-target"), PARTIAL);
+            await startUp();
             expect(await content(historyLog("s1"))).toBe(TRANSCRIPT);
         });
 

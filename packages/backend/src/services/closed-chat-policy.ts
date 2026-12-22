@@ -1,6 +1,6 @@
 import type { SessionOwnerRef, SessionRef } from "@taskflow/shared";
 import { isAgentType } from "@taskflow/shared";
-import type { ClosedChatEntry } from "./closed-chat-store";
+import type { ClosedChatEntry, ClosedChatStore } from "./closed-chat-store";
 import { hasPriorSdkTurns } from "./sdk/prior-turns";
 import { ownerIdOf } from "./session-owner";
 import type { TaskStore } from "./task-store";
@@ -9,9 +9,11 @@ import type { TaskStore } from "./task-store";
 export async function belongsInHistory(
     ref: SessionRef,
     owner: SessionOwnerRef,
-    taskStore: TaskStore,
+    { store, taskStore }: { store: ClosedChatStore; taskStore: TaskStore },
 ): Promise<boolean> {
     if (owner.master || !isAgentType(ref.type) || ref.remoteControl) return false;
+    // Only a used chat gets an entry. Its transcript may still be there, not in `session-logs`.
+    if (store.get(ref.id)) return true;
     if (ref.mode === "sdk") {
         return hasPriorSdkTurns(await taskStore.readSdkSessionEvents(ownerIdOf(owner), ref.id));
     }

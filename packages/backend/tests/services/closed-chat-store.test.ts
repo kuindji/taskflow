@@ -411,6 +411,60 @@ describe("ClosedChatStore", () => {
         expect(existsSync(chatDir("s1"))).toBe(false);
     });
 
+    it("a removal is done when only the media can't be deleted: the sweep takes it", async () => {
+        const { store } = await setup();
+        await store.put(entry("s1"));
+        mediaStore.remove = () => Promise.reject(new Error("disk error"));
+        expect((await store.remove("s1"))?.ref.id).toBe("s1");
+        expect(existsSync(chatDir("s1"))).toBe(false);
+        expect([...store.sessionIds()]).toEqual([]);
+    });
+
+    it("trying a failed entry write again never leaves both copies torn", async () => {
+        let mode: "ok" | "tear entry" | "tear any" = "ok";
+        const tearing: FileOperations = {
+            ...fileProvider,
+            writeFile: async (path, data) => {
+                const tear =
+                    (mode === "tear entry" && path === entryFile("s1")) ||
+                    (mode === "tear any" && path.endsWith(".json"));
+                await writeFile(path, tear ? "" : data);
+                if (tear) throw new Error("crash");
+            },
+        };
+        const { store } = await setup({ storeFiles: tearing });
+        await writeFile(sessionLog("t1", "s1"), TRANSCRIPT);
+        await store.put(entry("s1"));
+
+        mode = "tear entry";
+        await expectRejects(store.returnTranscript("s1"), "crash");
+        mode = "tear any";
+        await expectRejects(store.returnTranscript("s1"), "crash");
+
+        const { store: next } = await setup();
+        expect(next.get("s1")?.returning).toBe(true);
+        expect(await content(historyLog("s1"))).toEqual(TRANSCRIPT);
+    });
+
+    it("returns the transcript to the owner the chat has now", async () => {
+        const { store } = await setup();
+        await writeFile(sessionLog("t1", "s1"), TRANSCRIPT);
+        await store.put(entry("s1"));
+        await store.returnTranscript("s1", { taskId: "t2" });
+        expect(await content(sessionLog("t2", "s1"))).toEqual(TRANSCRIPT);
+        await store.cancelReturn("s1");
+        expect(await content(historyLog("s1"))).toEqual(TRANSCRIPT);
+        expect(await content(sessionLog("t2", "s1"))).toBeNull();
+    });
+
+    it("still reads an entry on its way back to a chat in the master workspace", async () => {
+        const { store } = await setup();
+        await store.put(entry("s1"));
+        await store.returnTranscript("s1", { master: true });
+        const { store: next } = await setup();
+        expect(next.get("s1")?.owner).toEqual({ master: true });
+    });
+
     it("finishes a removal that a crash cut off after the entry was gone", async () => {
         await mkdir(chatDir("s1"), { recursive: true });
         await writeFile(historyLog("s1"), TRANSCRIPT);
