@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
+import { MSG } from "@taskflow/shared";
 import type { SessionRef } from "@taskflow/shared";
 import { readFile, rm, writeFile } from "fs/promises";
 import { join } from "path";
@@ -99,5 +100,554 @@ describe("resuming a chat whose entry is still in history", () => {
         expect(await resumed).toBe("Error: Owner is being removed");
         await archived;
         expect(driver.instances).toHaveLength(0);
+    });
+});
+
+describe("restoring a chat from history", () => {
+    const AT = "2026-12-20T10:00:00.000Z";
+    const GONE = "The agent no longer has this conversation.";
+    const NOT_REOPENED = "The agent couldn't reopen this conversation.";
+    const MOBILE = { clientId: "m1", principal: "mobile", mobileSessionId: "mob-1" } as const;
+
+    let harness: Awaited<ReturnType<typeof createSdkSessionHarness>>;
+    let projectId: string;
+    let taskId: string;
+    let conversation: boolean | null;
+    let lookups: unknown[][];
+
+    const historyTranscript = (id = "s1") =>
+        join(harness.tempDir, "closed-chats", config.instanceId, id, "transcript.sdk.jsonl");
+    const openRef = async (id = "s1") =>
+        (await harness.store.getTask(taskId))?.sessions.find((session) => session.id === id);
+    const settle = () => harness.lifecycle.drainSessionOutput();
+    const outcomeOf = (promise: Promise<unknown>) =>
+        promise.then(
+            (value) => value,
+            (error: unknown) => String(error),
+        );
+
+    /** A chat in history, written by hand. */
+    async function addEntry(overrides: Partial<SessionRef> = {}, owner = { taskId }) {
+        const ref: SessionRef = {
+            id: "s1",
+            type: "claude",
+            mode: "sdk",
+            label: "Named chat",
+            createdAt: "2026-12-01T10:00:00.000Z",
+            instance: config.instanceId,
+            nativeSessionId: "native-1",
+            cwd: harness.projectPath,
+            agentOptions: { type: "claude" },
+            ...overrides,
+        };
+        if (ref.mode === "sdk") {
+            await writeFile(
+                join(harness.tempDir, "session-logs", `${owner.taskId}--${ref.id}.sdk.jsonl`),
+                TURN,
+            );
+        }
+        await harness.closedChats.put({ version: 1, ref, owner, closedAt: AT });
+        return ref;
+    }
+
+    /** Holds the driver's start until `release`, which can also make it fail. */
+    function holdDriver() {
+        let release!: (error?: Error) => void;
+        const gate = new Promise<Error | undefined>((resolve) => (release = resolve));
+        let entered!: () => void;
+        const starting = new Promise<void>((resolve) => (entered = resolve));
+        let starts = 0;
+        harness.driver.beforeStart = async () => {
+            starts++;
+            entered();
+            const error = await gate;
+            if (error) throw error;
+        };
+        return { starting, release, starts: () => starts };
+    }
+
+    async function expectOnlyInHistory(id = "s1") {
+        expect(await openRef(id)).toBeUndefined();
+        expect(harness.closedChats.get(id)?.returning).toBeUndefined();
+        expect(await readFile(historyTranscript(id), "utf-8")).toBe(TURN);
+    }
+
+    beforeEach(async () => {
+        conversation = null;
+        lookups = [];
+        harness = await createSdkSessionHarness("taskflow-history-restore-", {
+            history: true,
+            nativeConversationExists: async (...args) => {
+                lookups.push(args);
+                return conversation;
+            },
+        });
+        const project = await harness.store.addProject({ name: "P", path: harness.projectPath });
+        projectId = project.id;
+        taskId = (await harness.store.createTask({ projectId, title: "T", description: "" })).id;
+    });
+    afterEach(async () => {
+        harness.ptyManager.releaseExits();
+        await harness.sdkManager.stopAllSessions();
+        await rm(harness.tempDir, { recursive: true, force: true });
+    });
+
+    describe("SDK chats", () => {
+        it("continues under the same id, with its label and transcript", async () => {
+            const { lifecycle, closedChats, store, driver, broadcasts } = harness;
+            await addEntry({ agentHomeDir: harness.tempDir });
+            broadcasts.length = 0;
+            expect(await lifecycle.restoreClosedChat("s1")).toEqual({
+                sessionId: "s1",
+                outcome: "resumed",
+            });
+            expect(lookups).toEqual([["claude", "native-1", { homeDir: harness.tempDir }]]);
+            expect(driver.instances).toHaveLength(1);
+            expect(driver.last().ctx.resumeNativeSessionId).toBe("native-1");
+            expect(closedChats.get("s1")).toBeUndefined();
+            expect((await store.readSdkSessionEvents(taskId, "s1"))[0]).toBe(TURN.trim());
+            const ref = await openRef();
+            expect(ref).toMatchObject({ label: "Named chat", state: "live" });
+            expect(ref?.closedAt).toBeUndefined();
+            expect(ref?.restoreError).toBeUndefined();
+            expect(
+                broadcasts
+                    .filter((event) => event.type === MSG.CLOSED_CHATS_CHANGED)
+                    .map((event) => event.payload),
+            ).toEqual([{ taskId }]);
+        });
+
+        it("brings a queued message back without sending it", async () => {
+            const { lifecycle, sdkManager, driver } = harness;
+            const { sessionId } = await lifecycle.createSessionWithMeta({
+                owner: { taskId },
+                type: "claude",
+                mode: "sdk",
+            });
+            await sdkManager.sendPrompt(sessionId, "first");
+            driver.last().callbacks.onEvent({ type: "turn.started", turnId: "t1", startedAt: AT });
+            await sdkManager.sendPrompt(sessionId, "later");
+            await lifecycle.closeClientSession(sessionId);
+
+            expect((await lifecycle.restoreClosedChat(sessionId)).outcome).toBe("resumed");
+            const answer = await sdkManager.subscribe("c1", sessionId);
+            if (answer.kind !== "snapshot") throw new Error("no snapshot");
+            expect(answer.snapshot.queuedPrompts?.map((prompt) => prompt.text)).toEqual(["later"]);
+            expect(answer.snapshot.queueHeld).toBe(true);
+            expect(driver.instances).toHaveLength(2);
+            expect(driver.last().handle.prompts).toEqual([]);
+        });
+
+        it("starts one agent for two calls, also when the entry is gone by the second", async () => {
+            const { lifecycle, closedChats } = harness;
+            await addEntry();
+            const held = holdDriver();
+            const first = lifecycle.restoreClosedChat("s1");
+            await held.starting;
+            expect(closedChats.get("s1")).toBeUndefined();
+            const second = lifecycle.restoreClosedChat("s1");
+            await Bun.sleep(10);
+            held.release();
+            const resumed = { sessionId: "s1", outcome: "resumed" as const };
+            expect(await Promise.all([first, second])).toEqual([resumed, resumed]);
+            expect(held.starts()).toBe(1);
+            // And once it runs.
+            expect(await lifecycle.restoreClosedChat("s1")).toEqual(resumed);
+            expect(held.starts()).toBe(1);
+        });
+
+        it("opens read-only for both calls when the agent doesn't start", async () => {
+            const { lifecycle, closedChats } = harness;
+            await addEntry();
+            const held = holdDriver();
+            const calls = [lifecycle.restoreClosedChat("s1")];
+            await held.starting;
+            calls.push(lifecycle.restoreClosedChat("s1"));
+            await Bun.sleep(10);
+            held.release(new Error("No conversation found with session ID: native-1"));
+            const readOnly = { sessionId: "s1", outcome: "read-only" as const, reason: GONE };
+            expect(await Promise.all(calls)).toEqual([readOnly, readOnly]);
+            expect(await openRef()).toMatchObject({
+                state: "interrupted",
+                restoreError: GONE,
+                closedAt: AT,
+            });
+
+            await lifecycle.closeClientSession("s1");
+            expect(closedChats.get("s1")).toMatchObject({ closedAt: AT, restoreError: GONE });
+        });
+
+        it("forgets the error once a later resume works", async () => {
+            const { lifecycle, driver } = harness;
+            await addEntry();
+            driver.beforeStart = () => Promise.reject(new Error("offline"));
+            expect(await lifecycle.restoreClosedChat("s1")).toMatchObject({
+                outcome: "read-only",
+                reason: "offline",
+            });
+            driver.beforeStart = null;
+            await lifecycle.resumeSession("s1");
+            const ref = await openRef();
+            expect(ref?.state).toBe("live");
+            expect(ref?.closedAt).toBeUndefined();
+            expect(ref?.restoreError).toBeUndefined();
+        });
+
+        it("refuses a Resume pressed elsewhere while it starts", async () => {
+            const { lifecycle } = harness;
+            await addEntry();
+            const held = holdDriver();
+            const restored = lifecycle.restoreClosedChat("s1");
+            await held.starting;
+            await expectRejects(lifecycle.resumeSession("s1"), "already in progress");
+            held.release();
+            expect((await restored).outcome).toBe("resumed");
+            expect(held.starts()).toBe(1);
+        });
+
+        it("goes back into history without an error when it is closed while it starts", async () => {
+            const { lifecycle, closedChats } = harness;
+            await addEntry();
+            const held = holdDriver();
+            const restored = outcomeOf(lifecycle.restoreClosedChat("s1"));
+            await held.starting;
+            const closed = lifecycle.closeClientSession("s1");
+            await Bun.sleep(10);
+            held.release();
+            await closed;
+            expect(await restored).toBeString();
+            expect(await openRef()).toBeUndefined();
+            expect(closedChats.get("s1")).toBeDefined();
+            expect(closedChats.get("s1")?.restoreError).toBeUndefined();
+            harness.driver.beforeStart = null;
+            expect((await lifecycle.restoreClosedChat("s1")).outcome).toBe("resumed");
+        });
+
+        it("makes expiry and Delete wait, and then find nothing", async () => {
+            const { lifecycle, store, closedChats } = harness;
+            await addEntry();
+            await closedChats.patch("s1", (entry) => ({
+                ...entry,
+                closedAt: "2020-01-01T10:00:00.000Z",
+            }));
+            const attach = store.attachSdkTranscript.bind(store);
+            let entered!: () => void;
+            const waiting = new Promise<void>((resolve) => (entered = resolve));
+            let release!: () => void;
+            const gate = new Promise<void>((resolve) => (release = resolve));
+            store.attachSdkTranscript = async (...args) => {
+                entered();
+                await gate;
+                await attach(...args);
+            };
+            const restored = lifecycle.restoreClosedChat("s1");
+            await waiting;
+            const deleted = outcomeOf(lifecycle.deleteClosedChat("s1"));
+            const purged = lifecycle.purgeClosedChats();
+            await Bun.sleep(10);
+            release();
+            expect((await restored).outcome).toBe("resumed");
+            expect(await deleted).toBe("Error: This chat is no longer in history.");
+            await purged;
+            expect(await openRef()).toBeDefined();
+            expect((await store.readSdkSessionEvents(taskId, "s1"))[0]).toBe(TURN.trim());
+        });
+
+        it("stays in history when the transcript can't be copied", async () => {
+            const { lifecycle, store, driver } = harness;
+            await addEntry();
+            store.attachSdkTranscript = () => Promise.reject(new Error("disk error"));
+            await expectRejects(lifecycle.restoreClosedChat("s1"), "disk error");
+            await expectOnlyInHistory();
+            expect(driver.instances).toHaveLength(0);
+        });
+
+        for (const known of [null, false]) {
+            it(`stays in history when an archive starts during the move (conversation: ${known})`, async () => {
+                const { lifecycle, store, driver } = harness;
+                await addEntry();
+                conversation = known;
+                const attach = store.attachSdkTranscript.bind(store);
+                let archived: Promise<unknown> | undefined;
+                store.attachSdkTranscript = async (...args) => {
+                    await attach(...args);
+                    archived = lifecycle.withTaskCascadeRemoval(
+                        taskId,
+                        () => store.archiveTask(taskId),
+                        { chats: "keep" },
+                    );
+                    await Bun.sleep(20);
+                };
+                await expectRejects(lifecycle.restoreClosedChat("s1"), "Owner is being removed");
+                await archived;
+                await expectOnlyInHistory();
+                expect((await store.getArchived(taskId))?.sessions).toEqual([]);
+                expect(driver.instances).toHaveLength(0);
+            });
+        }
+
+        it("is open when only the entry can't be deleted", async () => {
+            const { lifecycle, closedChats } = harness;
+            await addEntry();
+            const forget = closedChats.forget.bind(closedChats);
+            closedChats.forget = async (id) => {
+                await forget(id);
+                throw new Error("busy");
+            };
+            expect((await lifecycle.restoreClosedChat("s1")).outcome).toBe("resumed");
+        });
+
+        for (const [name, overrides, reason] of [
+            ["its conversation is gone", {}, GONE],
+            [
+                "it has no native id",
+                { nativeSessionId: undefined },
+                "The agent never reported its conversation.",
+            ],
+            [
+                "its folder is gone",
+                { cwd: "/nowhere/at/all" },
+                "The folder /nowhere/at/all no longer exists.",
+            ],
+        ] as const) {
+            it(`opens read-only when ${name}`, async () => {
+                const { lifecycle, closedChats, driver, store } = harness;
+                conversation = false;
+                await addEntry(overrides);
+                expect(await lifecycle.restoreClosedChat("s1")).toEqual({
+                    sessionId: "s1",
+                    outcome: "read-only",
+                    reason,
+                });
+                expect(driver.instances).toHaveLength(0);
+                expect(closedChats.get("s1")).toBeUndefined();
+                expect(await openRef()).toMatchObject({
+                    state: "interrupted",
+                    restoreError: reason,
+                    closedAt: AT,
+                });
+                expect((await store.readSdkSessionEvents(taskId, "s1"))[0]).toBe(TURN.trim());
+                // Clicking the row on another device that has not heard yet.
+                expect((await lifecycle.restoreClosedChat("s1")).reason).toBe(reason);
+            });
+        }
+    });
+
+    describe("terminal chats", () => {
+        const addCliEntry = (overrides: Partial<SessionRef> = {}) =>
+            addEntry({ mode: "cli", messaged: true, ...overrides });
+
+        it("resumes the agent's conversation", async () => {
+            const { lifecycle, ptyManager, closedChats } = harness;
+            await addCliEntry();
+            expect((await lifecycle.restoreClosedChat("s1", { cols: 90, rows: 30 })).outcome).toBe(
+                "resumed",
+            );
+            const args = ptyManager.spawns[0]?.args ?? [];
+            expect(args.join(" ")).toContain("--resume");
+            expect(args.join(" ")).toContain("native-1");
+            expect(closedChats.get("s1")).toBeUndefined();
+            const ref = await openRef();
+            expect(ref).toMatchObject({ state: "live", messaged: true });
+            expect(ref?.closedAt).toBeUndefined();
+        });
+
+        it("stays in history when Pi's file is missing", async () => {
+            const { lifecycle, ptyManager, closedChats, broadcasts } = harness;
+            await addCliEntry({
+                type: "pi",
+                nativeSessionId: join(harness.tempDir, "gone.jsonl"),
+                agentOptions: { type: "pi" },
+            });
+            conversation = false;
+            broadcasts.length = 0;
+            expect(await lifecycle.restoreClosedChat("s1")).toEqual({
+                sessionId: "s1",
+                outcome: "not-restorable",
+                reason: GONE,
+            });
+            expect(ptyManager.spawns).toHaveLength(0);
+            expect(closedChats.get("s1")).toMatchObject({ closedAt: AT, restoreError: GONE });
+            expect(await openRef()).toBeUndefined();
+            expect(broadcasts.map((event) => event.type)).toEqual([MSG.CLOSED_CHATS_CHANGED]);
+            // Trying again can still work.
+            conversation = true;
+            expect((await lifecycle.restoreClosedChat("s1")).outcome).toBe("resumed");
+        });
+
+        it("is back in history with a reason when the agent fails at once", async () => {
+            const { lifecycle, ptyManager, closedChats } = harness;
+            await addCliEntry();
+            await lifecycle.restoreClosedChat("s1");
+            ptyManager.exit("s1", 1);
+            await settle();
+            expect(await openRef()).toBeUndefined();
+            expect(closedChats.get("s1")).toMatchObject({
+                closedAt: AT,
+                restoreError: NOT_REOPENED,
+            });
+        });
+
+        it("is closed normally when the agent ends well, was used, or was closed", async () => {
+            const { lifecycle, ptyManager, closedChats } = harness;
+            const ends = {
+                well: (id: string) => ptyManager.exit(id, 0),
+                used: (id: string) => {
+                    ptyManager.write(id, "hi\r");
+                    ptyManager.exit(id, 1);
+                },
+                closed: (id: string) => {
+                    ptyManager.holdExits = true;
+                    ptyManager.close(id);
+                    ptyManager.releaseExits();
+                },
+            };
+            for (const [id, end] of Object.entries(ends)) {
+                await addCliEntry({ id });
+                await lifecycle.restoreClosedChat(id);
+                end(id);
+                await settle();
+                expect(closedChats.get(id)).toBeDefined();
+                expect(closedChats.get(id)?.restoreError).toBeUndefined();
+                expect(Date.parse(closedChats.get(id)?.closedAt ?? "")).toBeGreaterThan(
+                    Date.parse(AT),
+                );
+            }
+        });
+
+        it("is back in history with the error when the process can't start", async () => {
+            const { lifecycle, ptyManager, closedChats } = harness;
+            await addCliEntry();
+            ptyManager.spawn = () => {
+                throw new Error("no such command");
+            };
+            expect(await lifecycle.restoreClosedChat("s1")).toEqual({
+                sessionId: "s1",
+                outcome: "not-restorable",
+                reason: "no such command",
+            });
+            expect(await openRef()).toBeUndefined();
+            expect(closedChats.get("s1")).toMatchObject({
+                closedAt: AT,
+                restoreError: "no such command",
+            });
+        });
+
+        it("waits for the old process to exit", async () => {
+            const { lifecycle, ptyManager } = harness;
+            const id = await lifecycle.createSession({
+                owner: { taskId },
+                type: "claude",
+                mode: "cli",
+                prompt: "hello",
+            });
+            ptyManager.holdExits = true;
+            await lifecycle.closeClientSession(id);
+            const restored = lifecycle.restoreClosedChat(id);
+            await Bun.sleep(20);
+            expect(ptyManager.spawns).toHaveLength(1);
+            ptyManager.releaseExits();
+            expect((await restored).outcome).toBe("resumed");
+            expect(ptyManager.spawns).toHaveLength(2);
+        });
+    });
+
+    it("needs an owner that is open", async () => {
+        const { lifecycle, store } = harness;
+        await addEntry();
+        await expectRejects(lifecycle.restoreClosedChat("nope"), "no longer in history");
+        await store.archiveTask(taskId);
+        await expectRejects(
+            lifecycle.restoreClosedChat("s1"),
+            "This task is archived. Unarchive it to restore its chats.",
+        );
+        expect(harness.closedChats.get("s1")).toBeDefined();
+    });
+
+    it("refuses while the parent of its task is being removed", async () => {
+        const { lifecycle, store } = harness;
+        const subtask = await store.createTask({
+            projectId,
+            parentId: taskId,
+            title: "Sub",
+            description: "",
+        });
+        await addEntry({}, { taskId: subtask.id });
+        await lifecycle.withTaskCascadeRemoval(
+            taskId,
+            () => expectRejects(lifecycle.restoreClosedChat("s1"), "Owner is being removed"),
+            { chats: "keep" },
+        );
+        expect(harness.closedChats.get("s1")).toBeDefined();
+    });
+
+    it("deletes a chat for good", async () => {
+        const { lifecycle, closedChats, broadcasts } = harness;
+        await addEntry();
+        broadcasts.length = 0;
+        await lifecycle.deleteClosedChat("s1");
+        expect(closedChats.all()).toEqual([]);
+        expect(broadcasts).toEqual([{ type: MSG.CLOSED_CHATS_CHANGED, payload: { taskId } }]);
+        await expectRejects(lifecycle.deleteClosedChat("s1"), "no longer in history");
+    });
+
+    describe("from mobile", () => {
+        it("restores and deletes SDK chats only", async () => {
+            const { lifecycle, closedChats, ptyManager } = harness;
+            await addEntry();
+            await addEntry({ id: "s2" });
+            await addEntry({ id: "cli", mode: "cli", messaged: true });
+            expect((await lifecycle.restoreClosedChat("s1", { callerCtx: MOBILE })).outcome).toBe(
+                "resumed",
+            );
+            await lifecycle.deleteClosedChat("s2", MOBILE);
+            expect(closedChats.get("s2")).toBeUndefined();
+
+            const entry = closedChats.get("cli");
+            await expectRejects(
+                lifecycle.restoreClosedChat("cli", { callerCtx: MOBILE }),
+                "Only SDK sessions can be restored from mobile",
+            );
+            await expectRejects(
+                lifecycle.deleteClosedChat("cli", MOBILE),
+                "Only SDK sessions can be deleted from mobile",
+            );
+            expect(closedChats.get("cli")).toEqual(entry);
+            expect(ptyManager.spawns).toHaveLength(0);
+        });
+
+        it("refuses a pairing revoked while the call waits", async () => {
+            const { lifecycle, closedChats, queue, activeMobileSessions } = harness;
+            await addEntry();
+            let release!: () => void;
+            const gate = new Promise<void>((resolve) => (release = resolve));
+            const blocker = queue.run("s1", () => gate);
+            const calls = [
+                outcomeOf(lifecycle.restoreClosedChat("s1", { callerCtx: MOBILE })),
+                outcomeOf(lifecycle.deleteClosedChat("s1", MOBILE)),
+            ];
+            await Bun.sleep(10);
+            activeMobileSessions.delete("mob-1");
+            release();
+            await blocker;
+            const revoked = "Error: Mobile session has been revoked";
+            expect(await Promise.all(calls)).toEqual([revoked, revoked]);
+            expect(closedChats.get("s1")).toBeDefined();
+        });
+
+        it("refuses it for a restore that somebody else began, too", async () => {
+            const { lifecycle, activeMobileSessions } = harness;
+            await addEntry();
+            const held = holdDriver();
+            const restored = lifecycle.restoreClosedChat("s1");
+            await held.starting;
+            activeMobileSessions.delete("mob-1");
+            await expectRejects(
+                lifecycle.restoreClosedChat("s1", { callerCtx: MOBILE }),
+                "revoked",
+            );
+            held.release();
+            expect((await restored).outcome).toBe("resumed");
+        });
     });
 });

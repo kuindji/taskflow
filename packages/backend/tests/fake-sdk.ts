@@ -9,6 +9,7 @@ import { SettingsStore } from "../src/services/settings-store";
 import { TrayStateTracker } from "../src/services/tray-state-tracker";
 import { KeyedQueue } from "../src/services/keyed-queue";
 import { createSessionLifecycle } from "../src/services/session-lifecycle";
+import type { SessionLifecycleDeps } from "../src/services/session-lifecycle";
 import { SdkSessionManager } from "../src/services/sdk/sdk-session-manager";
 import type { PtyManager } from "../src/services/pty-manager";
 import { registerSessionHandlers } from "../src/handlers/session";
@@ -185,6 +186,8 @@ export async function createSdkSessionHarness(
         history?: boolean;
         /** Whose folder of closed chats to use, instead of this instance's. */
         historyInstanceId?: string;
+        /** Whether the agent still has a conversation. Without it, nobody can tell. */
+        nativeConversationExists?: SessionLifecycleDeps["nativeConversationExists"];
     } = {},
 ) {
     const tempDir = opts.tempDir ?? (await realpath(await mkdtemp(join(tmpdir(), prefix))));
@@ -236,6 +239,7 @@ export async function createSdkSessionHarness(
             capture: async () => new Set<string>(),
             discover: async () => null,
         },
+        nativeConversationExists: opts.nativeConversationExists ?? (async () => null),
     });
     ptyManager.onInput = (id, data) => lifecycle.noteSessionInput(id, data);
     const sdkManager = new SdkSessionManager({

@@ -8,6 +8,7 @@ import {
     acquireNativeSessionLaunchLock,
     captureNativeSessionIds,
     discoverNativeSessionId,
+    nativeConversationExists,
 } from "../../src/services/native-session-discovery";
 
 const dirs: string[] = [];
@@ -231,5 +232,55 @@ describe("native session discovery with account homes", () => {
         clearTimeout(timer);
         expect(Date.now() - started).toBeGreaterThan(50);
         await releaseB();
+    });
+});
+
+describe("whether an agent still has a conversation", () => {
+    const ID = "4f1c2d3e-0000-4000-8000-000000000001";
+
+    async function homeWith(...files: string[]): Promise<string> {
+        const home = await mkdtemp(join(tmpdir(), "taskflow-agent-home-"));
+        dirs.push(home);
+        for (const file of files) {
+            await mkdir(join(home, file, ".."), { recursive: true });
+            await writeFile(join(home, file), "{}\n");
+        }
+        return home;
+    }
+
+    it("looks for Pi's file", async () => {
+        const home = await homeWith("chat.jsonl");
+        expect(await nativeConversationExists("pi", join(home, "chat.jsonl"), {})).toBe(true);
+        expect(await nativeConversationExists("pi", join(home, "gone.jsonl"), {})).toBe(false);
+    });
+
+    it("looks in every project of Claude", async () => {
+        const homeDir = await homeWith("projects/-a/other.jsonl", `projects/-b/${ID}.jsonl`);
+        expect(await nativeConversationExists("claude", ID, { homeDir })).toBe(true);
+        expect(await nativeConversationExists("claude", "gone", { homeDir })).toBe(false);
+    });
+
+    it("finds a Codex rollout by the id in its name, compressed or not", async () => {
+        const homeDir = await homeWith(
+            `sessions/2026/12/01/rollout-2026-12-01T10-00-00-${ID}.jsonl.zst`,
+            "archived_sessions/rollout-2026-12-01T10-00-00-archived.jsonl",
+        );
+        expect(await nativeConversationExists("codex", ID, { homeDir })).toBe(true);
+        expect(await nativeConversationExists("codex", "archived", { homeDir })).toBeNull();
+        expect(await nativeConversationExists("codex", "gone", { homeDir })).toBe(false);
+    });
+
+    it("looks for Kimi's folder, and can't tell for an id of another kind", async () => {
+        const homeDir = await kimiHomeWithSession(`session_${ID}`);
+        expect(await nativeConversationExists("kimi", `session_${ID}`, { homeDir })).toBe(true);
+        expect(await nativeConversationExists("kimi", "session_gone", { homeDir })).toBe(false);
+        expect(await nativeConversationExists("kimi", ID, { homeDir })).toBeNull();
+    });
+
+    it("can't tell without the agent's folder, or for the other agents", async () => {
+        const homeDir = await homeWith();
+        for (const type of ["claude", "codex", "kimi", "opencode", "antigravity"] as const) {
+            expect(await nativeConversationExists(type, "session_x", { homeDir })).toBeNull();
+        }
     });
 });

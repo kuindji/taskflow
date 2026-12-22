@@ -1,13 +1,15 @@
 import { createHash, randomUUID } from "crypto";
 import { existsSync } from "fs";
 import { homedir, tmpdir } from "os";
-import { join, sep } from "path";
+import { basename, join, sep } from "path";
 import { fileURLToPath, pathToFileURL } from "url";
 import { mkdir, readdir, readFile, rm, stat } from "fs/promises";
 import type { Dirent } from "fs";
 import { Database } from "bun:sqlite";
 import type { AgentType } from "@taskflow/shared";
+import { inheritedAgentHome } from "./agent-accounts";
 import { buildShellPath } from "./shell-path";
+import { isMissingFileError } from "./task-store-helpers";
 
 interface NativeSessionCandidate {
     id: string;
@@ -124,6 +126,11 @@ function newPiSessionPath(cwd: string): string {
     );
 }
 
+function kimiSessionsDir(homeDir?: string): string {
+    const home = homeDir ?? (process.env.KIMI_CODE_HOME || join(homedir(), ".kimi-code"));
+    return join(home, "sessions");
+}
+
 /**
  * Kimi Code keeps each conversation in its own directory,
  * `<KIMI_CODE_HOME>/sessions/<workspace>/session_<uuid>/`, and `kimi --session`
@@ -131,8 +138,7 @@ function newPiSessionPath(cwd: string): string {
  * and its `state.json` records the conversation's `workDir`.
  */
 async function kimiCandidates(since: number, homeDir?: string): Promise<NativeSessionCandidate[]> {
-    const home = homeDir ?? (process.env.KIMI_CODE_HOME || join(homedir(), ".kimi-code"));
-    const files = await recentFiles(join(home, "sessions"), since);
+    const files = await recentFiles(kimiSessionsDir(homeDir), since);
     const byId = new Map<string, NativeSessionCandidate>();
     for (const file of files) {
         const parts = file.split(/[\\/]/);
@@ -327,9 +333,76 @@ async function captureNativeSessionIds(
     );
 }
 
+async function pathExists(path: string): Promise<boolean> {
+    try {
+        await stat(path);
+        return true;
+    } catch (error) {
+        if (isMissingFileError(error)) return false;
+        throw error;
+    }
+}
+
+/** Whether a folder in `root` contains `name`. Throws when `root` can't be read. */
+async function someFolderHas(root: string, name: string): Promise<boolean> {
+    for (const entry of await readdir(root, { withFileTypes: true })) {
+        if (entry.isDirectory() && (await pathExists(join(root, entry.name, name)))) return true;
+    }
+    return false;
+}
+
+/** Codex compresses older rollouts, so only the id in the name counts, not the extension. */
+async function hasCodexRollout(root: string, id: string): Promise<boolean> {
+    const files = await readdir(root, { recursive: true });
+    return files.some((file) => basename(file).includes(id));
+}
+
+/**
+ * Whether the agent still has a conversation it can resume. False only when it is
+ * certainly gone; null when this can't tell, and starting the agent will show.
+ */
+async function nativeConversationExists(
+    type: AgentType,
+    id: string,
+    { homeDir }: { homeDir?: string },
+): Promise<boolean | null> {
+    try {
+        switch (type) {
+            case "pi":
+                // The id is the file. Pi starts an empty chat, without an error, when it is gone.
+                return await pathExists(id);
+            case "claude":
+                return await someFolderHas(
+                    join(homeDir ?? inheritedAgentHome("claude"), "projects"),
+                    `${id}.jsonl`,
+                );
+            case "codex": {
+                const home = homeDir ?? inheritedAgentHome("codex");
+                if (await hasCodexRollout(join(home, "sessions"), id)) return true;
+                const archived = join(home, "archived_sessions");
+                return (await pathExists(archived)) && (await hasCodexRollout(archived, id))
+                    ? null
+                    : false;
+            }
+            case "kimi":
+                return id.startsWith("session_")
+                    ? await someFolderHas(kimiSessionsDir(homeDir), id)
+                    : null;
+            default:
+                return null;
+        }
+    } catch (error) {
+        if (!isMissingFileError(error)) {
+            console.error(`[session] Could not look for ${type} conversation ${id}:`, error);
+        }
+        return null;
+    }
+}
+
 export {
     acquireNativeSessionLaunchLock,
     captureNativeSessionIds,
     discoverNativeSessionId,
+    nativeConversationExists,
     newPiSessionPath,
 };

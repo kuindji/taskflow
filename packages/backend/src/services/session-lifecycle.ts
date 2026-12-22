@@ -12,6 +12,7 @@ import type {
     AgentLaunchOptions,
     AgentType,
     AppSettings,
+    ClosedChatRestoreResponse,
     SdkAgentType,
     SdkSessionConfig,
     SdkStreamEvent,
@@ -39,6 +40,7 @@ import {
 import { getEditorById } from "./editor-detector";
 import type { TrayStateTracker } from "./tray-state-tracker";
 import { mkdirSync } from "fs";
+import { stat } from "fs/promises";
 import { dirname } from "path";
 import { config } from "../config";
 import {
@@ -57,6 +59,7 @@ import {
     acquireNativeSessionLaunchLock,
     captureNativeSessionIds,
     discoverNativeSessionId,
+    nativeConversationExists,
     newPiSessionPath,
 } from "./native-session-discovery";
 import {
@@ -66,6 +69,7 @@ import {
     resumeAccountOverride,
 } from "./agent-accounts";
 import { KeyedQueue } from "./keyed-queue";
+import { isMissingFileError } from "./task-store-helpers";
 import { writeFileAtomic } from "./write-file-atomic";
 import { normalizeOwner, ownerFromKey, ownerIdOf, ownerKey, sameOwner } from "./session-owner";
 import { buildShellPath } from "./shell-path";
@@ -98,6 +102,32 @@ interface CliLaunch {
 
 /** What Enter sends: plainly, and in the kitty keyboard protocol. */
 const ENTER_INPUTS = ["\r", "\x1b[13u"];
+
+/** How long a restore waits for the chat's old process. */
+const CLOSING_TIMEOUT_MS = 5_000;
+/** An agent that fails this soon after a restore did not find its conversation. */
+const RESTORE_PROBATION_MS = 10_000;
+
+const NOT_IN_HISTORY = "This chat is no longer in history.";
+const CONVERSATION_GONE = "The agent no longer has this conversation.";
+const CONVERSATION_NOT_REOPENED = "The agent couldn't reopen this conversation.";
+const EXITED_BEFORE_PUBLICATION = "CLI session exited before publication";
+
+/** Why a restore failed, for the user. */
+function restoreFailureReason(error: unknown): string {
+    const message = error instanceof Error ? error.message : String(error);
+    if (message === EXITED_BEFORE_PUBLICATION) return CONVERSATION_NOT_REOPENED;
+    return message.includes("No conversation found") ? CONVERSATION_GONE : message;
+}
+
+/** False only when the folder is certainly gone. */
+async function folderExists(path: string): Promise<boolean> {
+    try {
+        return (await stat(path)).isDirectory();
+    } catch (error) {
+        return !isMissingFileError(error);
+    }
+}
 
 interface InFlightLaunch {
     sessionId: string;
@@ -199,6 +229,20 @@ interface SessionLifecycleDeps {
         capture: typeof captureNativeSessionIds;
         discover: typeof discoverNativeSessionId;
     };
+    /** Tests answer this without the real agent homes. */
+    nativeConversationExists?: typeof nativeConversationExists;
+}
+
+interface ResumeReservation {
+    session: SessionRef;
+    owner: SessionOwner;
+    inFlight: InFlightLaunch;
+}
+
+export interface RestoreOptions {
+    cols?: number;
+    rows?: number;
+    callerCtx?: ClientContext;
 }
 
 function settingsToAgentOptions(type: AgentType, settings: AppSettings): AgentLaunchOptions {
@@ -706,6 +750,8 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
     const cliLaunches = new Map<string, CliLaunch>();
     /** Owners being deleted: their chats are not kept. */
     const deletingOwners = new Set<string>();
+    /** Restores whose agent is starting. */
+    const restoring = new Map<string, Promise<ClosedChatRestoreResponse>>();
 
     // Live published owners & synchronous startup owner reservations.
     const owners = new Map<string, SessionOwner>();
@@ -2364,7 +2410,7 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
                             { dropOnBackpressure: true },
                         );
                     },
-                    onExit: (exitCode) => {
+                    onExit: (exitCode, closed) => {
                         if (wasReplaced()) {
                             // The chat was closed and opened again since: what is there now
                             // belongs to the new process.
@@ -2388,6 +2434,15 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
                             }
                             return;
                         }
+                        // Restored, and gone at once by itself: the conversation could not be
+                        // reopened. The caller was told `resumed` by then; history says what happened.
+                        const restoredClosedAt = opts.resumeSession?.closedAt;
+                        const restoreFailed =
+                            restoredClosedAt !== undefined &&
+                            exitCode !== 0 &&
+                            !closed &&
+                            !cliLaunch.sent &&
+                            Date.now() - cliLaunch.startedAt < RESTORE_PROBATION_MS;
                         // Read the owner before the queued cleanup below drops it.
                         const mobileVisible =
                             !opts.internal &&
@@ -2398,7 +2453,16 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
                                 const owner = ownerNow();
                                 owners.delete(sessionId);
                                 try {
-                                    await retireQueued(sessionId, owner);
+                                    await retireQueued(
+                                        sessionId,
+                                        owner,
+                                        restoreFailed
+                                            ? {
+                                                  closedAt: restoredClosedAt,
+                                                  restoreError: CONVERSATION_NOT_REOPENED,
+                                              }
+                                            : undefined,
+                                    );
                                 } finally {
                                     if (!wasReplaced()) cliLaunches.delete(sessionId);
                                 }
@@ -2448,7 +2512,7 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
                                 throw new Error("Owner is being removed");
                             }
                             if (opts.resumeSession && cliExitedBeforePublish) {
-                                throw new Error("CLI session exited before publication");
+                                throw new Error(EXITED_BEFORE_PUBLICATION);
                             }
                             // A resumed chat from before the field stays unknown.
                             const messaged =
@@ -2552,7 +2616,7 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
                                         );
                                     }
                                     startingOwners.delete(sessionId);
-                                    throw new Error("CLI session exited before publication");
+                                    throw new Error(EXITED_BEFORE_PUBLICATION);
                                 }
 
                                 if (ptyManager.has(sessionId)) {
@@ -2887,12 +2951,34 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
         );
     }
 
+    /** Refuses a mobile caller that may not act on this chat. `action`: "resumed", "restored"… */
+    async function assertMobileChatAccess(
+        callerCtx: ClientContext | undefined,
+        session: SessionRef,
+        owner: SessionOwner,
+        action: string,
+    ): Promise<void> {
+        if (callerCtx?.principal !== "mobile") return;
+        if (session.mode !== "sdk") {
+            throw new Error(`Only SDK sessions can be ${action} from mobile`);
+        }
+        const assertPaired = () => {
+            if (!isMobilePairingActive(callerCtx.mobileSessionId)) {
+                throw new Error("Mobile session has been revoked");
+            }
+        };
+        assertPaired();
+        if (!(await isOwnerActiveForMobile(owner))) {
+            throw new Error("Session is not accessible from mobile");
+        }
+        assertPaired();
+    }
+
     /**
-     * Non-reentrant three-phase `resumeSession` boundary:
-     * 1. Inside `sessionQueue.run(sessionId)`: locate ref, re-check eligibility/pairing/fence,
-     *    reserve `resumingSessionIds` + `startingByOwner` + `associatedMobileSessionIds`, then exit queue.
-     * 2. Outside `sessionQueue`: async driver/PTY startup (`createSessionWithMeta`).
-     * 3. Inside `sessionQueue.run(sessionId)` during persistence: revalidate and commit (or rollback).
+     * Resume an interrupted session, in three phases that never nest a queue:
+     * 1. In the session's queue: find the ref and reserve the launch (`reserveResume`).
+     * 2. Outside it: start the driver or the PTY (`launchReserved`).
+     * 3. In the queue again, while it is published: check everything once more and commit, or roll back.
      */
     async function resumeSession(
         sessionId: string,
@@ -2901,73 +2987,86 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
         callerCtx?: ClientContext,
     ): Promise<string> {
         const reservation = await sessionQueue.run(sessionId, async () => {
-            if (!acceptingLaunches) {
-                throw new Error("Taskflow is shutting down");
-            }
             const found = await findSession(sessionId);
             if (!found) throw new Error(`Session not found: ${sessionId}`);
-            const { session, owner } = found;
-            const key = ownerKey(owner);
-            const taskForOwner = owner.taskId ? await taskStore.getTask(owner.taskId) : null;
-            const extraFenceKeys = taskForOwner ? taskAncestorFenceKeys(taskForOwner) : [];
-            if ([key, ...extraFenceKeys].some((k) => isOwnerRemoving(k))) {
-                throw new Error("Owner is being removed");
-            }
-            if (!isAgentType(session.type)) throw new Error("Only agent sessions can be resumed");
-            if (session.instance !== config.instanceId) {
-                throw new Error("Session belongs to another Taskflow instance");
-            }
-            if (session.state !== "interrupted") throw new Error("Session is not interrupted");
-            if (!session.nativeSessionId) {
-                throw new Error(
-                    "The agent session identifier was not captured before interruption",
-                );
-            }
-            if (!session.cwd) throw new Error("The session working directory is unavailable");
-            if (callerCtx?.principal === "mobile") {
-                if (session.mode !== "sdk") {
-                    throw new Error("Only SDK sessions can be resumed from mobile");
-                }
-                if (!isMobilePairingActive(callerCtx.mobileSessionId)) {
-                    throw new Error("Mobile session has been revoked");
-                }
-                if (!(await isOwnerActiveForMobile(owner))) {
-                    throw new Error("Session is not accessible from mobile");
-                }
-            }
-            if (resumingSessionIds.has(sessionId)) {
-                throw new Error("Session resume is already in progress");
-            }
-            // A restore or a repair that failed halfway: the agent must not add to a
-            // transcript that the next start would replace with the one in history.
-            const unsettled = closedChats?.get(sessionId);
-            if (closedChats && unsettled) {
-                await settleOpenChat({ store: closedChats, taskStore }, unsettled, owner);
-            }
-
-            resumingSessionIds.add(sessionId);
-            const inFlight = createInFlightLaunch(
-                sessionId,
-                key,
-                extraFenceKeys.length > 0 ? extraFenceKeys : undefined,
-            );
-            registerInFlightLaunch(inFlight);
-            startingOwners.set(sessionId, owner);
-            if (session.mode === "sdk") {
-                sdkSessionManager?.beginSessionLaunch(sessionId, {
-                    mobileSessionIds:
-                        callerCtx?.principal === "mobile" && callerCtx.mobileSessionId
-                            ? [callerCtx.mobileSessionId]
-                            : [],
-                });
-                priorInterruptedRefs.set(sessionId, {
-                    ref: { ...session },
-                    ownerKey: key,
-                });
-            }
-            return { session, owner, inFlight };
+            await assertMobileChatAccess(callerCtx, found.session, found.owner, "resumed");
+            await settleInterrupted(found.session, found.owner);
+            return reserveResume(found, callerCtx);
         });
+        return launchReserved(reservation, { cols, rows, callerCtx });
+    }
 
+    /**
+     * A restore or a repair failed halfway and left an entry of this open chat. The
+     * agent must not add to a transcript that the next start would replace with
+     * the one in history. Not part of `reserveResume`: a restore still needs its
+     * entry when the reservation fails.
+     */
+    async function settleInterrupted(session: SessionRef, owner: SessionOwner): Promise<void> {
+        const entry = closedChats?.get(session.id);
+        if (!closedChats || !entry || session.state !== "interrupted") return;
+        await settleOpenChat({ store: closedChats, taskStore }, entry, owner);
+    }
+
+    /** Phase 1 of a resume. The caller holds the session's queue. */
+    async function reserveResume(
+        { session, owner }: { session: SessionRef; owner: SessionOwner },
+        callerCtx?: ClientContext,
+    ): Promise<ResumeReservation> {
+        const sessionId = session.id;
+        const key = ownerKey(owner);
+        const taskForOwner = owner.taskId ? await taskStore.getTask(owner.taskId) : null;
+        const extraFenceKeys = taskForOwner ? taskAncestorFenceKeys(taskForOwner) : [];
+        await assertMobileChatAccess(callerCtx, session, owner, "resumed");
+        // Nothing below waits, so an archive that sets its fence later finds this launch.
+        if (!acceptingLaunches) {
+            throw new Error("Taskflow is shutting down");
+        }
+        if ([key, ...extraFenceKeys].some((k) => isOwnerRemoving(k))) {
+            throw new Error("Owner is being removed");
+        }
+        if (!isAgentType(session.type)) throw new Error("Only agent sessions can be resumed");
+        if (session.instance !== config.instanceId) {
+            throw new Error("Session belongs to another Taskflow instance");
+        }
+        if (session.state !== "interrupted") throw new Error("Session is not interrupted");
+        if (!session.nativeSessionId) {
+            throw new Error("The agent session identifier was not captured before interruption");
+        }
+        if (!session.cwd) throw new Error("The session working directory is unavailable");
+        if (resumingSessionIds.has(sessionId)) {
+            throw new Error("Session resume is already in progress");
+        }
+
+        resumingSessionIds.add(sessionId);
+        const inFlight = createInFlightLaunch(
+            sessionId,
+            key,
+            extraFenceKeys.length > 0 ? extraFenceKeys : undefined,
+        );
+        registerInFlightLaunch(inFlight);
+        startingOwners.set(sessionId, owner);
+        if (session.mode === "sdk") {
+            sdkSessionManager?.beginSessionLaunch(sessionId, {
+                mobileSessionIds:
+                    callerCtx?.principal === "mobile" && callerCtx.mobileSessionId
+                        ? [callerCtx.mobileSessionId]
+                        : [],
+            });
+            priorInterruptedRefs.set(sessionId, {
+                ref: { ...session },
+                ownerKey: key,
+            });
+        }
+        return { session, owner, inFlight };
+    }
+
+    /** Phases 2 and 3 of a resume, outside the queue. */
+    async function launchReserved(
+        reservation: ResumeReservation,
+        { cols, rows, callerCtx }: RestoreOptions,
+    ): Promise<string> {
+        const sessionId = reservation.session.id;
         let rollback: (() => Promise<void>) | undefined;
         try {
             try {
@@ -3010,6 +3109,222 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
             startingOwners.delete(sessionId);
             unregisterInFlightLaunch(reservation.inFlight);
         }
+    }
+
+    /** Its old process may still be exiting, or a launch that closing it cancelled be ending. */
+    async function waitUntilClosed(sessionId: string): Promise<void> {
+        const waits: Array<Promise<unknown>> = [ptyManager.whenExited(sessionId)];
+        const inFlight = inFlightBySession.get(sessionId);
+        if (inFlight?.cancelled) {
+            waits.push(inFlight.done);
+            const restore = restoring.get(sessionId);
+            if (restore) waits.push(restore.catch(() => undefined));
+        }
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        const timeout = new Promise<never>((_, reject) => {
+            timer = setTimeout(() => {
+                reject(new Error("The chat is still closing. Try again."));
+            }, CLOSING_TIMEOUT_MS);
+        });
+        try {
+            await Promise.race([Promise.all(waits), timeout]);
+        } finally {
+            clearTimeout(timer);
+        }
+    }
+
+    /**
+     * Put a closed chat back in its owner under the same id and resume it. A second
+     * call while the agent starts gets the result of the first.
+     */
+    async function restoreClosedChat(
+        sessionId: string,
+        opts: RestoreOptions = {},
+    ): Promise<ClosedChatRestoreResponse> {
+        await waitUntilClosed(sessionId);
+        // Wrapped: the queue must not wait for a launch that needs the queue itself.
+        const { result } = await sessionQueue.run(sessionId, async () => {
+            const open = await findSession(sessionId);
+            const entry = closedChats?.get(sessionId);
+            const session = open?.session ?? entry?.ref;
+            const owner = open?.owner ?? entry?.owner;
+            if (!session || !owner) throw new Error(NOT_IN_HISTORY);
+            await assertMobileChatAccess(opts.callerCtx, session, owner, "restored");
+            const running = restoring.get(sessionId);
+            if (running) return { result: running };
+            if (open) {
+                await settleInterrupted(session, owner);
+                return { result: Promise.resolve(openChatResponse(session)) };
+            }
+            if (!entry) throw new Error(NOT_IN_HISTORY);
+            const begun = await beginRestoreQueued(entry, opts.callerCtx);
+            if ("outcome" in begun) return { result: Promise.resolve(begun) };
+            const started = finishRestore(begun, opts).finally(() => {
+                restoring.delete(sessionId);
+            });
+            restoring.set(sessionId, started);
+            return { result: started };
+        });
+        return result;
+    }
+
+    function openChatResponse(session: SessionRef): ClosedChatRestoreResponse {
+        if (session.state !== "interrupted") return { sessionId: session.id, outcome: "resumed" };
+        return {
+            sessionId: session.id,
+            outcome: "read-only",
+            ...(session.restoreError && { reason: session.restoreError }),
+        };
+    }
+
+    async function assertOwnerTakesChats(owner: SessionOwner): Promise<void> {
+        const fenceKeys = [ownerKey(owner)];
+        if (owner.taskId) {
+            const task = await taskStore.getTask(owner.taskId);
+            if (!task) {
+                throw new Error(
+                    (await taskStore.getArchived(owner.taskId))
+                        ? "This task is archived. Unarchive it to restore its chats."
+                        : "This task no longer exists.",
+                );
+            }
+            fenceKeys.push(...taskAncestorFenceKeys(task));
+        } else if (owner.projectId && !(await taskStore.getProject(owner.projectId))) {
+            throw new Error("This project no longer exists.");
+        }
+        if (fenceKeys.some((key) => isOwnerRemoving(key))) {
+            throw new Error("Owner is being removed");
+        }
+    }
+
+    /** Why the agent can't continue this chat, when that is certain before starting it. */
+    async function findRestoreProblem(ref: SessionRef): Promise<string | undefined> {
+        if (!ref.nativeSessionId) return "The agent never reported its conversation.";
+        if (!ref.cwd) return "The session working directory is unavailable";
+        if (!(await folderExists(ref.cwd))) return `The folder ${ref.cwd} no longer exists.`;
+        if (!isAgentType(ref.type)) return undefined;
+        const lookUp = deps.nativeConversationExists ?? nativeConversationExists;
+        const exists = await lookUp(ref.type, ref.nativeSessionId, { homeDir: ref.agentHomeDir });
+        return exists === false ? CONVERSATION_GONE : undefined;
+    }
+
+    /**
+     * Move the chat back to the open list and reserve its resume, in one queued
+     * step: a Resume pressed elsewhere then finds it taken. The entry goes last,
+     * because without it a failure here could not be undone. One that can't
+     * continue opens read-only (SDK) or stays where it is (terminal).
+     */
+    async function beginRestoreQueued(
+        entry: ClosedChatEntry,
+        callerCtx?: ClientContext,
+    ): Promise<ResumeReservation | ClosedChatRestoreResponse> {
+        const { ref, owner } = entry;
+        if (!closedChats) throw new Error(NOT_IN_HISTORY);
+        if (!acceptingLaunches) throw new Error("Taskflow is shutting down");
+        await assertOwnerTakesChats(owner);
+        const problem = await findRestoreProblem(ref);
+        if (problem && ref.mode !== "sdk") {
+            await closedChats.patch(ref.id, (current) => ({ ...current, restoreError: problem }));
+            broadcastClosedChats(owner);
+            return { sessionId: ref.id, outcome: "not-restorable", reason: problem };
+        }
+        const session: SessionRef = {
+            ...ref,
+            state: "interrupted",
+            closedAt: entry.closedAt,
+            ...(problem && { restoreError: problem }),
+        };
+        let reservation: ResumeReservation | undefined;
+        try {
+            await addOwnedSessionRef(owner, session);
+            await closedChats.returnTranscript(ref.id);
+            if (problem) await assertOwnerTakesChats(owner);
+            else reservation = await reserveResume({ session, owner }, callerCtx);
+        } catch (error) {
+            await undoRestore(closedChats, entry);
+            throw error;
+        }
+        // The open list wins from here on, whatever fails.
+        await closedChats.forget(ref.id).catch((error: unknown) => {
+            console.error(`[closed-chats] Failed to drop the entry of ${ref.id}:`, error);
+        });
+        await broadcastOwner(owner).catch((error: unknown) => {
+            console.error(`[session] Failed to announce restored chat ${ref.id}:`, error);
+        });
+        broadcastClosedChats(owner);
+        return reservation ?? openChatResponse(session);
+    }
+
+    /**
+     * The transcript goes first: a chat that is on neither list loses the one in
+     * `session-logs`. If this fails too, the chat stays open and is settled by the
+     * next resume or start.
+     */
+    async function undoRestore(
+        store: ClosedChatStore,
+        { ref, owner }: ClosedChatEntry,
+    ): Promise<void> {
+        try {
+            await store.cancelReturn(ref.id);
+            await removeOwnedSessionRef(owner, ref.id);
+        } catch (error) {
+            console.error(`[closed-chats] Failed to undo the restore of ${ref.id}:`, error);
+            await broadcastOwner(owner).catch(() => undefined);
+        }
+    }
+
+    async function finishRestore(
+        reservation: ResumeReservation,
+        opts: RestoreOptions,
+    ): Promise<ClosedChatRestoreResponse> {
+        const sessionId = reservation.session.id;
+        try {
+            await launchReserved(reservation, opts);
+            return { sessionId, outcome: "resumed" };
+        } catch (error) {
+            return sessionQueue.run(sessionId, () =>
+                failRestoreQueued(reservation, error, opts.callerCtx),
+            );
+        }
+    }
+
+    /** The agent did not start: say why on the chat, or put a terminal chat back into history. */
+    async function failRestoreQueued(
+        { session, owner, inFlight }: ResumeReservation,
+        error: unknown,
+        callerCtx?: ClientContext,
+    ): Promise<ClosedChatRestoreResponse> {
+        const open = await findOwnedSessionRef(owner, session.id);
+        const interfered =
+            inFlight.cancelled ||
+            !acceptingLaunches ||
+            [ownerKey(owner), ...(inFlight.extraOwnerKeys ?? [])].some(isOwnerRemoving) ||
+            (callerCtx?.principal === "mobile" &&
+                !isMobilePairingActive(callerCtx.mobileSessionId));
+        // Closed, archived, shut down or unpaired meanwhile: that says nothing about the chat.
+        if (!open || interfered) throw error;
+        // Somebody pressed Resume since.
+        if (resumingSessionIds.has(session.id) || open.closedAt !== session.closedAt) {
+            return openChatResponse(open);
+        }
+        const reason = restoreFailureReason(error);
+        if (session.mode === "sdk") {
+            await patchOwnedSessionRef(owner, session.id, { restoreError: reason });
+            return { sessionId: session.id, outcome: "read-only", reason };
+        }
+        await retireQueued(session.id, owner, { restoreError: reason });
+        return { sessionId: session.id, outcome: "not-restorable", reason };
+    }
+
+    /** Delete a chat from history for good. */
+    async function deleteClosedChat(sessionId: string, callerCtx?: ClientContext): Promise<void> {
+        await sessionQueue.run(sessionId, async () => {
+            const entry = closedChats?.get(sessionId);
+            if (!entry) throw new Error(NOT_IN_HISTORY);
+            await assertMobileChatAccess(callerCtx, entry.ref, entry.owner, "deleted");
+            if (!(await deleteEntryQueued(sessionId))) throw new Error(NOT_IN_HISTORY);
+            broadcastClosedChats(entry.owner);
+        });
     }
 
     async function stopSession(sessionId: string): Promise<void> {
@@ -3670,17 +3985,7 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
         return sessionQueue.run(sessionId, async () => {
             const found = await findSession(sessionId);
             if (!found) return false;
-            if (callerCtx?.principal === "mobile") {
-                if (found.session.mode !== "sdk") {
-                    throw new Error("Only SDK sessions can be renamed from mobile");
-                }
-                if (!isMobilePairingActive(callerCtx.mobileSessionId)) {
-                    throw new Error("Mobile session has been revoked");
-                }
-                if (!(await isOwnerActiveForMobile(found.owner))) {
-                    throw new Error("Session is not accessible from mobile");
-                }
-            }
+            await assertMobileChatAccess(callerCtx, found.session, found.owner, "renamed");
             await patchOwnedSessionRef(found.owner, sessionId, { label });
             return true;
         });
@@ -3703,6 +4008,8 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
         noteSessionInput,
         purgeClosedChats,
         resumeSession,
+        restoreClosedChat,
+        deleteClosedChat,
         readSessionHistory,
         drainSessionOutput,
         closeClientSession,
