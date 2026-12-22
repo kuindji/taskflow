@@ -9,6 +9,29 @@ import { ACCOUNT_AGENT_TYPES, INHERIT_AGENT_ACCOUNT, MASTER_OWNER_ID } from "@ta
 import type { ProjectAgentAccountsPatch, SessionOwnerRef } from "@taskflow/shared";
 
 const API_URL = process.env.TASKFLOW_API_URL;
+
+/**
+ * A hook of terminal Claude chats: tells the backend which conversation the chat
+ * is in. It must be quick and silent and never fail: what a hook prints goes into
+ * Claude's context. So it runs before everything else.
+ */
+if (process.argv[2] === "session" && process.argv[3] === "report-conversation") {
+    const id = process.env.TASKFLOW_SESSION_ID;
+    if (API_URL && id) {
+        await fetch(`${API_URL}/api/sessions/${id}/conversation`, {
+            method: "POST",
+            headers: {
+                ...authHeaders(),
+                "Content-Type": "application/json",
+                "X-Taskflow-Launch": process.env.TASKFLOW_LAUNCH_ID ?? "",
+            },
+            body: await Bun.stdin.bytes(),
+            signal: AbortSignal.timeout(2_000),
+        }).catch(() => undefined);
+    }
+    process.exit(0);
+}
+
 if (!API_URL) {
     process.stderr.write("Error: TASKFLOW_API_URL is not set\n");
     process.exit(1);

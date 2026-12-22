@@ -245,6 +245,20 @@ export async function writeAgentInstructionFile(
     return spec.path;
 }
 
+/**
+ * Claude adds these hooks to the user's own. They tell which conversation the
+ * chat is in, also after `/clear` and `/resume`. None is `async`: Claude waits
+ * for each, so the reports arrive in the order things happened.
+ */
+function claudeReportSettings(): string {
+    const report = {
+        hooks: [
+            { type: "command", command: "taskflow-cli session report-conversation", timeout: 5 },
+        ],
+    };
+    return JSON.stringify({ hooks: { UserPromptSubmit: [report], SessionStart: [report] } });
+}
+
 export function buildAgentLaunchSpec(
     type: AgentType,
     prompt: string | undefined,
@@ -303,6 +317,8 @@ export function buildAgentLaunchSpec(
                 "Bash(taskflow-cli*)",
                 "--append-system-prompt",
                 systemPrompt,
+                "--settings",
+                claudeReportSettings(),
                 ...(nativeSession?.mode === "resume" && nativeSession.id
                     ? ["--resume", nativeSession.id]
                     : nativeSession?.mode === "new" && nativeSession.id

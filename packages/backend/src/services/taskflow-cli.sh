@@ -6,6 +6,22 @@ set -e
 # When TASKFLOW_SESSION_ID is set, TASKFLOW_TASK_ID / TASKFLOW_PROJECT_ID are
 # replaced by the session's current owner, so a moved session acts on its new one.
 
+# A hook of terminal Claude chats: tells the backend which conversation the chat
+# is in. First of all commands, because a hook must be quick and silent, and must
+# never fail: its output goes into Claude's context. The body can be larger than a
+# command line, so stdin is taken and the token comes on another descriptor.
+if [ "${1:-}" = "session" ] && [ "${2:-}" = "report-conversation" ]; then
+  if [ -n "$TASKFLOW_API_URL" ] && [ -n "$TASKFLOW_SESSION_ID" ]; then
+    curl -s -m 2 -o /dev/null -K /dev/fd/3 -X POST \
+      -H "Content-Type: application/json" -H "X-Taskflow-Launch: $TASKFLOW_LAUNCH_ID" \
+      --data-binary @- "$TASKFLOW_API_URL/api/sessions/$TASKFLOW_SESSION_ID/conversation" \
+      3<<CONFIG >/dev/null 2>&1 || true
+header = "Authorization: Bearer $TASKFLOW_API_TOKEN"
+CONFIG
+  fi
+  exit 0
+fi
+
 if [ -z "$TASKFLOW_API_URL" ]; then
   echo "Error: TASKFLOW_API_URL is not set" >&2
   exit 1

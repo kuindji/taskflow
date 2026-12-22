@@ -11,7 +11,7 @@ import type {
     WsEvent,
 } from "@taskflow/shared";
 import { MSG, supportsSdkMode } from "@taskflow/shared";
-import type { CreateSessionOpts } from "../../services/session-lifecycle";
+import type { ConversationReport, CreateSessionOpts } from "../../services/session-lifecycle";
 import { ForbiddenError } from "../../services/errors";
 import { jsonResponse, errorResponse } from "./response-helpers";
 
@@ -23,6 +23,7 @@ interface SessionRouteLifecycle {
     resumeSession: (sessionId: string) => Promise<string>;
     moveSession: (sessionId: string, target: SessionOwnerRef) => Promise<void>;
     renameSession: (sessionId: string, label: string) => Promise<boolean>;
+    reportConversation?: (sessionId: string, report: ConversationReport) => Promise<boolean>;
     getSessionOwner: (sessionId: string) => Promise<SessionOwnerRef | null>;
     isSdkSession: (sessionId: string) => Promise<boolean>;
     closeClientSession: (
@@ -308,6 +309,38 @@ function registerSessionRoutes(deps: SessionRouteDeps): void {
         } catch (err) {
             const message = err instanceof Error ? err.message : "Unknown error";
             return errorResponse(message, message.startsWith("Session not found") ? 404 : 409);
+        }
+    });
+
+    // The hooks of a terminal Claude chat, through `taskflow-cli session report-conversation`.
+    apiRouter.register("POST", "/api/sessions/:sessionId/conversation", async (req, params) => {
+        let body: Record<string, unknown>;
+        try {
+            body = (await req.json()) as Record<string, unknown>;
+        } catch {
+            return errorResponse("Invalid JSON body", 400);
+        }
+        const { hook_event_name: event, session_id: nativeSessionId, source, prompt } = body;
+        if (typeof nativeSessionId !== "string" || !nativeSessionId) {
+            return errorResponse('Field "session_id" must be a non-empty string', 400);
+        }
+        // After a `/clear` the new conversation is empty and can't be resumed, so the
+        // earlier one counts until something is sent.
+        const isCurrent =
+            event === "UserPromptSubmit" || (event === "SessionStart" && source === "resume");
+        if (!isCurrent) return new Response(null, { status: 204 });
+        try {
+            const isKnown = await sessionLifecycle.reportConversation?.(params.sessionId, {
+                launchId: req.headers.get("x-taskflow-launch") ?? "",
+                nativeSessionId,
+                ...(event === "UserPromptSubmit" && typeof prompt === "string" && { prompt }),
+            });
+            return isKnown
+                ? new Response(null, { status: 204 })
+                : errorResponse(`Session not found: ${params.sessionId}`, 404);
+        } catch (err) {
+            console.error("[api] POST /api/sessions/:sessionId/conversation failed:", err);
+            return errorResponse(err instanceof Error ? err.message : "Unknown error", 500);
         }
     });
 

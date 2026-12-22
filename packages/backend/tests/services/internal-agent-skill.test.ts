@@ -211,7 +211,22 @@ describe("internal agent skill", () => {
             "Bash(taskflow-cli*)",
             "--append-system-prompt",
             taskPrompt,
+            "--settings",
+            expect.any(String),
         ]);
+        // Not `async`: Claude waits for each report, so they arrive in order.
+        const report = {
+            hooks: [
+                {
+                    type: "command",
+                    command: "taskflow-cli session report-conversation",
+                    timeout: 5,
+                },
+            ],
+        };
+        expect(JSON.parse(spec.args.at(-1) ?? "")).toEqual({
+            hooks: { UserPromptSubmit: [report], SessionStart: [report] },
+        });
     });
 
     it("throws on removed agent types smuggled through casts", () => {

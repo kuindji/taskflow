@@ -28,6 +28,7 @@ import type { MediaStore } from "../src/services/media/media-store";
 interface FakeSpawn {
     id: string;
     args?: string[];
+    env?: Record<string, string>;
     onData: (data: string, seq: number) => void;
     onExit: (code: number, closed: boolean) => void;
 }

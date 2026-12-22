@@ -99,6 +99,15 @@ interface OwnerRemovalOptions {
     beforeLocks?: () => Promise<void>;
 }
 
+/** What the hooks of a terminal Claude chat tell. */
+export interface ConversationReport {
+    /** `TASKFLOW_LAUNCH_ID` of the agent that reports. */
+    launchId: string;
+    nativeSessionId: string;
+    /** The message, when one was sent. */
+    prompt?: string;
+}
+
 /** One start of a terminal session. A later start of the same session replaces it. */
 interface CliLaunch {
     /** Something was sent during this launch. */
@@ -766,6 +775,8 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
     /** SDK sessions being stopped: whoever stops one retires its chat, not the driver's exit. */
     const stoppingSessions = new Set<string>();
     const cliLaunches = new Map<string, CliLaunch>();
+    /** The last launch of each terminal chat, also after its process ended. */
+    const lastLaunchIds = new Map<string, string>();
     /** Restores whose agent is starting. */
     const restoring = new Map<
         string,
@@ -2382,10 +2393,12 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
             }
 
             // --- CLI (PTY) launch path ---
+            const launchId = crypto.randomUUID();
             const taskflowEnv: Record<string, string> = {
                 TASKFLOW_API_URL: backendHttpOrigin(getPort()),
                 TASKFLOW_API_TOKEN: apiToken,
                 TASKFLOW_SESSION_ID: sessionId,
+                TASKFLOW_LAUNCH_ID: launchId,
             };
             if (task) taskflowEnv.TASKFLOW_TASK_ID = task.id;
             if (project) taskflowEnv.TASKFLOW_PROJECT_ID = project.id;
@@ -2467,6 +2480,7 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
             };
             const wasReplaced = () => cliLaunches.get(sessionId) !== cliLaunch;
             cliLaunches.set(sessionId, cliLaunch);
+            lastLaunchIds.set(sessionId, launchId);
             const search: ConversationSearch | undefined =
                 needsNativeDiscovery && isAgentType(type)
                     ? {
@@ -4184,6 +4198,33 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
         });
     }
 
+    /**
+     * Follow a terminal Claude chat into the conversation it is in now. One that was
+     * closed meanwhile has it in history. A report from before a restore is dropped.
+     * False when nobody knows the chat.
+     */
+    function reportConversation(
+        sessionId: string,
+        { launchId, nativeSessionId }: ConversationReport,
+    ): Promise<boolean> {
+        return sessionQueue.run(sessionId, async () => {
+            const open = await findSession(sessionId);
+            const entry = open ? undefined : closedChats?.get(sessionId);
+            const ref = open?.session ?? entry?.ref;
+            if (!ref) return false;
+            if (lastLaunchIds.get(sessionId) !== launchId) return true;
+            if (ref.nativeSessionId === nativeSessionId) return true;
+            if (open) await patchOwnedSessionRef(open.owner, sessionId, { nativeSessionId });
+            else {
+                await closedChats?.patch(sessionId, (current) => ({
+                    ...current,
+                    ref: { ...current.ref, nativeSessionId },
+                }));
+            }
+            return true;
+        });
+    }
+
     async function getSessionOwner(sessionId: string): Promise<SessionOwner | null> {
         const owner = getLiveOrStartingOwner(sessionId);
         if (!owner) return null;
@@ -4216,6 +4257,7 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
         withProjectRemoval,
         moveSession,
         renameSession,
+        reportConversation,
         getSessionOwner,
         getLiveOrStartingOwner,
         isSdkSession,
