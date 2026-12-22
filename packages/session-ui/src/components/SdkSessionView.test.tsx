@@ -1345,10 +1345,11 @@ describe("SdkSessionView slash commands", () => {
     });
 
     test("a backend without the request leaves typing alone", async () => {
-        const { container, textarea, type } = await renderView(() => {
+        const { container, textarea, type, commandRequests } = await renderView(() => {
             throw new Error("No handler for message type: sdk-session:commands");
         });
         await type("/co");
+        expect(commandRequests()).toHaveLength(1);
         expect(document.querySelector("[role='listbox']")).toBeNull();
         expect(document.body.textContent).not.toContain("Loading commands…");
         expect(container.querySelector("[role='alert']")).toBeNull();

@@ -1266,6 +1266,9 @@ describe("SdkComposer slash menu", () => {
             await type("/co");
             await press(key);
             expect(await press(key, { repeat: true })).toBe(true);
+            // A modifier tapped meanwhile doesn't end the hold.
+            await press("Shift");
+            expect(await press(key, { repeat: true })).toBe(true);
             expect(textarea.value).toBe("/compact ");
             expect(sent).toEqual([]);
         }
@@ -1279,6 +1282,36 @@ describe("SdkComposer slash menu", () => {
         await press("ArrowDown");
         await press("ArrowDown", { repeat: true });
         expect(activeName(textarea)).toBe("usage");
+    });
+
+    test("a refreshed list keeps the highlighted command, or starts over without it", async () => {
+        const { type, press, render, textarea } = await renderMenu();
+        const [compact, context, usage, unslop] = COMMANDS as [
+            SdkCommand,
+            SdkCommand,
+            SdkCommand,
+            SdkCommand,
+        ];
+        await type("/");
+        await press("ArrowDown");
+        expect(activeName(textarea)).toBe("context");
+        await render({
+            commands: { status: "ready", commands: [compact, usage, context, unslop] },
+        });
+        expect(activeName(textarea)).toBe("context");
+        await render({ commands: { status: "ready", commands: [compact, usage, unslop] } });
+        expect(activeName(textarea)).toBe("compact");
+    });
+
+    test("the highlight passes two commands with one name", async () => {
+        const [compact, context] = COMMANDS as [SdkCommand, SdkCommand];
+        const { type, press, textarea } = await renderMenu({
+            commands: { status: "ready", commands: [compact, compact, context] },
+        });
+        await type("/");
+        await press("ArrowDown");
+        await press("ArrowDown");
+        expect(activeName(textarea)).toBe("context");
     });
 
     test("picking keeps the rest of the draft and puts the caret before it", async () => {

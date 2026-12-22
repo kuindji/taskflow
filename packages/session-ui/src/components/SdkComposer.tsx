@@ -234,19 +234,31 @@ export const SdkComposer = memo(function SdkComposer({
     const slashLoading =
         slashWanted && commands?.status === "loading" && commands.commands.length === 0;
     const slashOpen = slashLoading || slashRows.length > 0;
-    const [slashHighlight, setSlashHighlight] = useState({ query: "", row: 0 });
-    const slashIndex =
-        slashHighlight.query === slashWord && slashRows[slashHighlight.row]?.type === "command"
-            ? slashHighlight.row
-            : slashRows.findIndex((row) => row.type === "command");
+    const slashNameAt = (row: number) => {
+        const entry = slashRows[row];
+        return entry?.type === "command" ? entry.command.name : null;
+    };
+    const [slashHighlight, setSlashHighlight] = useState({ query: "", row: 0, name: "" });
+    const findSlashIndex = () => {
+        const { query, row, name } = slashHighlight;
+        if (query === slashWord) {
+            if (slashNameAt(row) === name) return row;
+            // A refreshed list can move the command to another row.
+            const moved = slashRows.findIndex((_, index) => slashNameAt(index) === name);
+            if (moved !== -1) return moved;
+        }
+        return slashRows.findIndex((entry) => entry.type === "command");
+    };
+    const slashIndex = findSlashIndex();
     const highlightSlash = (row: number) => {
-        if (slashWord !== null) setSlashHighlight({ query: slashWord, row });
+        const name = slashNameAt(row);
+        if (slashWord !== null && name !== null) setSlashHighlight({ query: slashWord, row, name });
     };
     /** Moves the highlight one command up or down, over headings; it stays put at the ends. */
     const moveSlashHighlight = (step: 1 | -1) => {
         let row = slashIndex + step;
         while (slashRows[row]?.type === "heading") row += step;
-        if (slashRows[row]) highlightSlash(row);
+        highlightSlash(row);
     };
     const slashListboxId = useId();
 
@@ -529,7 +541,7 @@ export const SdkComposer = memo(function SdkComposer({
         }
     }, [disabled, sending, onResumeQueue]);
 
-    /** The last key the menu took, while it may still be held down. */
+    /** The last key the menu took; until it is pressed anew, its repeats are the same press. */
     const slashHeldKeyRef = useRef<string | null>(null);
     /** The open menu's keys; false leaves the key to the composer. */
     const handleSlashKey = (event: React.KeyboardEvent<HTMLTextAreaElement>): boolean => {
@@ -572,13 +584,17 @@ export const SdkComposer = memo(function SdkComposer({
         if (!event.nativeEvent.isComposing) {
             // A key held past the menu's closing does nothing more: Enter must not go on to
             // send the pick, nor Escape to interrupt.
-            const held = event.repeat && slashHeldKeyRef.current === event.key;
-            const taken = handleSlashKey(event) || held;
-            slashHeldKeyRef.current = taken ? event.key : null;
-            if (taken) {
+            const sameKey = slashHeldKeyRef.current === event.key;
+            if (handleSlashKey(event)) {
+                slashHeldKeyRef.current = event.key;
                 event.preventDefault();
                 return;
             }
+            if (sameKey && event.repeat) {
+                event.preventDefault();
+                return;
+            }
+            if (sameKey) slashHeldKeyRef.current = null;
         }
         const modPressed = isMac
             ? event.metaKey && !event.ctrlKey
