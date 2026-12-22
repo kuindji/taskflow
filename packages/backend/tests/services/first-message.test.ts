@@ -1,0 +1,308 @@
+import { afterEach, beforeEach, describe, expect, it } from "bun:test";
+import type { AgentType } from "@taskflow/shared";
+import { Database } from "bun:sqlite";
+import { mkdir, mkdtemp, rm, writeFile } from "fs/promises";
+import { tmpdir } from "os";
+import { dirname, join } from "path";
+import {
+    firstMessageFromTranscript,
+    readFirstNativeMessage,
+} from "../../src/services/first-message";
+
+const ID = "4f1c2d3e-0000-4000-8000-000000000001";
+const TEXT = "Why does the login test\nfail on Mondays?";
+
+const lines = (records: unknown[]) => records.map((record) => JSON.stringify(record)).join("\n");
+
+/** How one agent stores a chat: what surrounds the user's messages, and how one looks. */
+interface AgentFixture {
+    type: AgentType;
+    id?: string;
+    /** Every record that is not a message somebody typed. */
+    noise: unknown[];
+    message: (text: string) => unknown;
+    write: (home: string, records: unknown[]) => Promise<void>;
+}
+
+const writeLines = (path: string) => async (home: string, records: unknown[]) => {
+    await mkdir(dirname(join(home, path)), { recursive: true });
+    await writeFile(join(home, path), `${lines(records)}\n`);
+};
+
+async function writeOpenCode(
+    home: string,
+    schema: string[],
+    insert: (db: Database) => void,
+): Promise<void> {
+    await mkdir(home, { recursive: true });
+    const db = new Database(join(home, "opencode.db"));
+    try {
+        for (const statement of schema) db.run(statement);
+        insert(db);
+    } finally {
+        db.close();
+    }
+}
+
+const FIXTURES: Record<string, AgentFixture> = {
+    Claude: {
+        type: "claude",
+        noise: [
+            { type: "summary", summary: "Not this" },
+            {
+                type: "user",
+                isMeta: true,
+                isSidechain: false,
+                message: {
+                    role: "user",
+                    content: "<local-command-caveat>x</local-command-caveat>",
+                },
+            },
+            {
+                type: "user",
+                isSidechain: true,
+                message: { role: "user", content: "A helper's task" },
+            },
+            {
+                type: "user",
+                isSidechain: false,
+                message: {
+                    role: "user",
+                    content: "<command-name>/clear</command-name>\n  <command-args></command-args>",
+                },
+            },
+            {
+                type: "user",
+                isSidechain: false,
+                message: { role: "user", content: [{ type: "tool_result", content: "output" }] },
+            },
+        ],
+        message: (text) => ({
+            type: "user",
+            isSidechain: false,
+            message: { role: "user", content: [{ type: "text", text }] },
+        }),
+        write: writeLines(`projects/-work-repo/${ID}.jsonl`),
+    },
+    "Claude, plain text": {
+        type: "claude",
+        noise: [],
+        message: (text) => ({
+            type: "user",
+            isSidechain: false,
+            message: { role: "user", content: text },
+        }),
+        write: writeLines(`projects/-work-repo/${ID}.jsonl`),
+    },
+    Codex: {
+        type: "codex",
+        noise: [
+            { type: "session_meta", payload: { id: ID } },
+            {
+                type: "response_item",
+                payload: {
+                    type: "message",
+                    role: "developer",
+                    content: [{ type: "input_text", text: "You are Codex" }],
+                },
+            },
+            {
+                type: "response_item",
+                payload: {
+                    type: "message",
+                    role: "user",
+                    content: [
+                        { type: "input_text", text: "# AGENTS.md instructions\n\nBe nice" },
+                        {
+                            type: "input_text",
+                            text: "<environment_context>x</environment_context>",
+                        },
+                    ],
+                },
+            },
+            {
+                type: "response_item",
+                payload: {
+                    type: "message",
+                    role: "user",
+                    content: [{ type: "input_text", text: "Something injected later" }],
+                    internal_chat_message_metadata_passthrough: {
+                        content_item_kinds: ["environments.other"],
+                    },
+                },
+            },
+        ],
+        message: (text) => ({
+            type: "response_item",
+            payload: {
+                type: "message",
+                role: "user",
+                content: [{ type: "input_text", text }],
+                internal_chat_message_metadata_passthrough: { content_item_kinds: ["user.text"] },
+            },
+        }),
+        write: writeLines(`sessions/2026/12/22/rollout-2026-12-22T10-00-00-${ID}.jsonl`),
+    },
+    "Codex, before it named its parts": {
+        type: "codex",
+        noise: [{ type: "session_meta", payload: { id: ID } }],
+        message: (text) => ({
+            type: "response_item",
+            payload: { type: "message", role: "user", content: [{ type: "input_text", text }] },
+        }),
+        write: writeLines(`sessions/2026/12/22/rollout-2026-12-22T10-00-00-${ID}.jsonl`),
+    },
+    Pi: {
+        type: "pi",
+        noise: [
+            { type: "session", version: 3 },
+            { type: "message", message: { role: "assistant", content: [] } },
+        ],
+        message: (text) => ({
+            type: "message",
+            message: { role: "user", content: [{ type: "text", text }] },
+        }),
+        write: writeLines("chat.jsonl"),
+    },
+    Kimi: {
+        type: "kimi",
+        id: `session_${ID}`,
+        noise: [
+            { type: "metadata" },
+            {
+                type: "turn.prompt",
+                origin: { kind: "system" },
+                input: [{ type: "text", text: "Not typed" }],
+            },
+        ],
+        message: (text) => ({
+            type: "turn.prompt",
+            origin: { kind: "user" },
+            input: [{ type: "text", text }],
+        }),
+        write: writeLines(`sessions/wd_repo/session_${ID}/agents/main/wire.jsonl`),
+    },
+    Antigravity: {
+        type: "antigravity",
+        noise: [
+            { display: "Before it had an id", workspace: "/work/repo" },
+            { display: "Another chat", conversationId: "other" },
+            { display: "settings", conversationId: ID, type: "slash_command" },
+        ],
+        message: (text) => ({ display: text, conversationId: ID }),
+        write: writeLines("history.jsonl"),
+    },
+    OpenCode: {
+        type: "opencode",
+        noise: [
+            { type: "system", data: { text: "You are OpenCode" } },
+            { type: "synthetic", data: { text: "Continue" } },
+        ],
+        message: (text) => ({ type: "user", data: { text, files: [] } }),
+        write: (home, records) =>
+            writeOpenCode(
+                home,
+                [
+                    "CREATE TABLE session_message (session_id text, type text, seq integer, data text)",
+                ],
+                (db) => {
+                    const add = db.query("INSERT INTO session_message VALUES (?, ?, ?, ?)");
+                    add.run("other", "user", 0, JSON.stringify({ text: "Another chat" }));
+                    (records as Array<{ type: string; data: unknown }>).forEach((record, seq) =>
+                        add.run(ID, record.type, seq, JSON.stringify(record.data)),
+                    );
+                },
+            ),
+    },
+    "OpenCode 1": {
+        type: "opencode",
+        noise: [
+            { role: "assistant", part: { type: "text", text: "Hello" } },
+            { role: "user", part: { type: "text", text: "Continue", synthetic: true } },
+            { role: "user", part: { type: "compaction" } },
+        ],
+        message: (text) => ({ role: "user", part: { type: "text", text } }),
+        write: (home, records) =>
+            writeOpenCode(
+                home,
+                [
+                    "CREATE TABLE message (id text, session_id text, time_created integer, data text)",
+                    "CREATE TABLE part (id text, message_id text, data text)",
+                ],
+                (db) => {
+                    (records as Array<{ role: string; part: unknown }>).forEach((record, i) => {
+                        db.query("INSERT INTO message VALUES (?, ?, ?, ?)").run(
+                            `m${i}`,
+                            ID,
+                            i,
+                            JSON.stringify({ role: record.role }),
+                        );
+                        db.query("INSERT INTO part VALUES (?, ?, ?)").run(
+                            `p${i}`,
+                            `m${i}`,
+                            JSON.stringify(record.part),
+                        );
+                    });
+                },
+            ),
+    },
+};
+
+describe("the first message in an agent's own files", () => {
+    let homeDir: string;
+    beforeEach(async () => {
+        homeDir = await mkdtemp(join(tmpdir(), "taskflow-first-message-"));
+    });
+    afterEach(() => rm(homeDir, { recursive: true, force: true }));
+
+    for (const [name, fixture] of Object.entries(FIXTURES)) {
+        const read = () =>
+            readFirstNativeMessage(
+                fixture.type,
+                fixture.type === "pi" ? join(homeDir, "chat.jsonl") : (fixture.id ?? ID),
+                { homeDir },
+            );
+
+        it(`${name}: is the first one somebody typed`, async () => {
+            await fixture.write(homeDir, [
+                ...fixture.noise,
+                fixture.message("/model opus"),
+                fixture.message(TEXT),
+                fixture.message("The second"),
+            ]);
+            expect(await read()).toBe(TEXT);
+        });
+
+        it(`${name}: is null before there is one, and without the file`, async () => {
+            expect(await read()).toBeNull();
+            await fixture.write(homeDir, fixture.noise);
+            expect(await read()).toBeNull();
+        });
+    }
+
+    it("skips a torn line", async () => {
+        const path = join(homeDir, "chat.jsonl");
+        const message = { type: "message", message: { role: "user", content: "Hello there" } };
+        await writeFile(path, `{"type":"mess\n${JSON.stringify(message)}`);
+        expect(await readFirstNativeMessage("pi", path, { homeDir })).toBe("Hello there");
+    });
+});
+
+describe("the first message in an SDK transcript", () => {
+    const upsert = (item: unknown) =>
+        JSON.stringify({ v: 1, event: { type: "item.upsert", item } });
+
+    it("is the first user message with text that is no command", () => {
+        const records = [
+            "{torn",
+            JSON.stringify({ v: 1, kind: "queue.checkpoint" }),
+            upsert({ kind: "assistant_message", text: "Hi" }),
+            upsert({ kind: "user_message", text: "", attachments: [{ id: "image" }] }),
+            upsert({ kind: "user_message", text: "/compact" }),
+            upsert({ kind: "user_message", text: "/Users/me/app.ts has a bug" }),
+            upsert({ kind: "user_message", text: "Another" }),
+        ];
+        expect(firstMessageFromTranscript(records)).toBe("/Users/me/app.ts has a bug");
+        expect(firstMessageFromTranscript(records.slice(0, 5))).toBeNull();
+    });
+});

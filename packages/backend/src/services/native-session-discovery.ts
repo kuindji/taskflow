@@ -1,15 +1,14 @@
 import { createHash, randomUUID } from "crypto";
-import { existsSync } from "fs";
 import { homedir, tmpdir } from "os";
 import { basename, join, sep } from "path";
-import { fileURLToPath, pathToFileURL } from "url";
+import { fileURLToPath } from "url";
 import { mkdir, readdir, readFile, rm, stat } from "fs/promises";
 import type { Dirent } from "fs";
-import { Database } from "bun:sqlite";
 import type { AgentType } from "@taskflow/shared";
 import { inheritedAgentHome } from "./agent-accounts";
 import { buildShellPath } from "./shell-path";
 import { readFirstLine } from "./read-lines";
+import { queryReadOnly } from "./read-only-db";
 import { isMissingFileError } from "./task-store-helpers";
 
 interface NativeSessionCandidate {
@@ -198,30 +197,8 @@ interface AntigravitySummaryRow {
 const ANTIGRAVITY_SUMMARY_QUERY =
     "SELECT conversation_id, workspace_uris, last_modified_time FROM conversation_summaries WHERE parent_conversation_id = ''";
 
-function queryAntigravitySummaries(dbPath: string): AntigravitySummaryRow[] {
-    const readFrom = (target: string): AntigravitySummaryRow[] => {
-        const db = new Database(target, { readonly: true });
-        try {
-            return db.query<AntigravitySummaryRow, []>(ANTIGRAVITY_SUMMARY_QUERY).all();
-        } finally {
-            db.close();
-        }
-    };
-
-    try {
-        return readFrom(dbPath);
-    } catch {
-        // A cleanly closed WAL database has no -wal/-shm sidecars, so SQLite's
-        // plain readonly open fails with SQLITE_CANTOPEN trying to create -shm.
-        // Fall back to immutable only when no -wal sidecar exists so live WAL
-        // rows are never bypassed.
-        if (!existsSync(dbPath) || existsSync(`${dbPath}-wal`)) return [];
-        try {
-            return readFrom(`${pathToFileURL(dbPath).href}?mode=ro&immutable=1`);
-        } catch {
-            return [];
-        }
-    }
+function antigravityHome(homeDir?: string): string {
+    return homeDir ?? join(homedir(), ".gemini", "antigravity-cli");
 }
 
 /**
@@ -233,9 +210,11 @@ async function antigravityCandidates(
     since: number,
     homeDir?: string,
 ): Promise<NativeSessionCandidate[]> {
-    const home = homeDir ?? join(homedir(), ".gemini", "antigravity-cli");
-    const dbPath = join(home, "conversation_summaries.db");
-    const rows = queryAntigravitySummaries(dbPath);
+    const home = antigravityHome(homeDir);
+    const rows =
+        queryReadOnly(join(home, "conversation_summaries.db"), (db) =>
+            db.query<AntigravitySummaryRow, []>(ANTIGRAVITY_SUMMARY_QUERY).all(),
+        ) ?? [];
     const candidates: NativeSessionCandidate[] = [];
     for (const row of rows) {
         if (!row.conversation_id) continue;
@@ -401,18 +380,49 @@ async function pathExists(path: string): Promise<boolean> {
     }
 }
 
-/** Whether a folder in `root` contains `name`. Throws when `root` can't be read. */
-async function someFolderHas(root: string, name: string): Promise<boolean> {
+/** The path of `name` in one of the folders in `root`. Throws when `root` can't be read. */
+async function findInFolders(root: string, name: string): Promise<string | null> {
     for (const entry of await readdir(root, { withFileTypes: true })) {
-        if (entry.isDirectory() && (await pathExists(join(root, entry.name, name)))) return true;
+        const path = join(root, entry.name, name);
+        if (entry.isDirectory() && (await pathExists(path))) return path;
     }
-    return false;
+    return null;
 }
 
 /** Codex compresses older rollouts, so only the id in the name counts, not the extension. */
-async function hasCodexRollout(root: string, id: string): Promise<boolean> {
-    const files = await readdir(root, { recursive: true });
-    return files.some((file) => basename(file).includes(id));
+async function findCodexRollout(root: string, id: string): Promise<string | null> {
+    const files = (await readdir(root, { recursive: true })).filter((file) =>
+        basename(file).includes(id),
+    );
+    const found = files.find((file) => file.endsWith(".jsonl")) ?? files[0];
+    return found === undefined ? null : join(root, found);
+}
+
+/**
+ * The file an agent keeps this conversation in, or null when it is gone. Throws
+ * when the agent's folder can't be read.
+ */
+async function findConversationFile(
+    type: Exclude<AgentType, "opencode" | "antigravity">,
+    id: string,
+    homeDir?: string,
+): Promise<string | null> {
+    switch (type) {
+        case "pi":
+            // The id is the file.
+            return (await pathExists(id)) ? id : null;
+        case "claude":
+            return findInFolders(
+                join(homeDir ?? inheritedAgentHome("claude"), "projects"),
+                `${id}.jsonl`,
+            );
+        case "codex":
+            return findCodexRollout(join(homeDir ?? inheritedAgentHome("codex"), "sessions"), id);
+        case "kimi": {
+            const folder = await findInFolders(kimiSessionsDir(homeDir), id);
+            return folder && join(folder, "agents", "main", "wire.jsonl");
+        }
+    }
 }
 
 /**
@@ -424,31 +434,16 @@ async function nativeConversationExists(
     id: string,
     { homeDir }: { homeDir?: string },
 ): Promise<boolean | null> {
+    if (type === "opencode" || type === "antigravity") return null;
+    if (type === "kimi" && !id.startsWith("session_")) return null;
     try {
-        switch (type) {
-            case "pi":
-                // The id is the file. Pi starts an empty chat, without an error, when it is gone.
-                return await pathExists(id);
-            case "claude":
-                return await someFolderHas(
-                    join(homeDir ?? inheritedAgentHome("claude"), "projects"),
-                    `${id}.jsonl`,
-                );
-            case "codex": {
-                const home = homeDir ?? inheritedAgentHome("codex");
-                if (await hasCodexRollout(join(home, "sessions"), id)) return true;
-                const archived = join(home, "archived_sessions");
-                return (await pathExists(archived)) && (await hasCodexRollout(archived, id))
-                    ? null
-                    : false;
-            }
-            case "kimi":
-                return id.startsWith("session_")
-                    ? await someFolderHas(kimiSessionsDir(homeDir), id)
-                    : null;
-            default:
-                return null;
-        }
+        // Pi starts an empty chat, without an error, when its file is gone.
+        if (await findConversationFile(type, id, homeDir)) return true;
+        if (type !== "codex") return false;
+        const archived = join(homeDir ?? inheritedAgentHome("codex"), "archived_sessions");
+        return (await pathExists(archived)) && (await findCodexRollout(archived, id))
+            ? null
+            : false;
     } catch (error) {
         if (!isMissingFileError(error)) {
             console.error(`[session] Could not look for ${type} conversation ${id}:`, error);
@@ -460,8 +455,10 @@ async function nativeConversationExists(
 export {
     WRITES_AT_LAUNCH,
     acquireNativeSessionLaunchLock,
+    antigravityHome,
     captureNativeSessionIds,
     discoverNativeSessionId,
+    findConversationFile,
     findNativeSessionId,
     nativeConversationExists,
     newPiSessionPath,

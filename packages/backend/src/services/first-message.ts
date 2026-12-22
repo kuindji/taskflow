@@ -1,0 +1,164 @@
+import { isSdkSlashCommandPrompt } from "@taskflow/shared";
+import type { AgentType } from "@taskflow/shared";
+import type { Database } from "bun:sqlite";
+import { homedir } from "os";
+import { join } from "path";
+import { antigravityHome, findConversationFile } from "./native-session-discovery";
+import { queryReadOnly } from "./read-only-db";
+import { readLines } from "./read-lines";
+
+type JsonRecord = Record<string, unknown>;
+
+/** What agents put between the user's messages: `<command-name>`, `<environment_context>`… */
+const TAGGED_BLOCK = /<([\w-]+)(?:\s[^>]*)?>[\s\S]*?<\/\1>/g;
+
+/** Whether this is something a person wrote, not a command or what an agent added. */
+export function isWrittenMessage(text: string): boolean {
+    if (isSdkSlashCommandPrompt(text)) return false;
+    return text.replace(TAGGED_BLOCK, "").trim().length > 0;
+}
+
+function asRecord(value: unknown): JsonRecord {
+    return typeof value === "object" && value !== null && !Array.isArray(value)
+        ? (value as JsonRecord)
+        : {};
+}
+
+function parseRecord(line: string): JsonRecord {
+    try {
+        return asRecord(JSON.parse(line));
+    } catch {
+        // Torn, or still being written.
+        return {};
+    }
+}
+
+/** The text of a message whose content is a string or a list of typed parts. */
+function contentText(content: unknown, partType = "text"): string | null {
+    if (typeof content === "string") return content;
+    if (!Array.isArray(content)) return null;
+    const texts = content.map(asRecord).flatMap((part) => {
+        return part.type === partType && typeof part.text === "string" ? part.text : [];
+    });
+    return texts.join("\n") || null;
+}
+
+function claudeText(record: JsonRecord): string | null {
+    if (record.type !== "user" || record.isSidechain === true || record.isMeta === true) {
+        return null;
+    }
+    return contentText(asRecord(record.message).content);
+}
+
+/** Codex sends its instructions and its environment as messages of the user, too. */
+function codexText(record: JsonRecord): string | null {
+    const payload = asRecord(record.payload);
+    if (payload.type !== "message" || payload.role !== "user") return null;
+    const kinds = asRecord(payload.internal_chat_message_metadata_passthrough).content_item_kinds;
+    const parts = Array.isArray(payload.content) ? payload.content : [];
+    const written = parts.filter((part, index) => {
+        const kind: unknown = Array.isArray(kinds) ? kinds[index] : undefined;
+        if (typeof kind === "string") return kind.startsWith("user.");
+        const { text } = asRecord(part);
+        return typeof text === "string" && !text.startsWith("# AGENTS.md instructions");
+    });
+    return contentText(written, "input_text");
+}
+
+function piText(record: JsonRecord): string | null {
+    const message = asRecord(record.message);
+    return record.type === "message" && message.role === "user"
+        ? contentText(message.content)
+        : null;
+}
+
+function kimiText(record: JsonRecord): string | null {
+    return record.type === "turn.prompt" && asRecord(record.origin).kind === "user"
+        ? contentText(record.input)
+        : null;
+}
+
+async function firstInFile(
+    path: string,
+    textOf: (record: JsonRecord) => string | null,
+): Promise<string | null> {
+    for await (const line of readLines(path)) {
+        const text = textOf(parseRecord(line));
+        if (text && isWrittenMessage(text)) return text;
+    }
+    return null;
+}
+
+/** OpenCode keeps chats in `session_message` since version 2, before that in `message` and `part`. */
+function firstOpenCodeMessage(db: Database, id: string): string | null {
+    const hasTable = (name: string) =>
+        db.query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(name) !==
+        null;
+    if (hasTable("session_message")) {
+        const rows = db.query<{ data: string }, [string]>(
+            "SELECT data FROM session_message WHERE session_id = ? AND type = 'user' ORDER BY seq",
+        );
+        for (const { data } of rows.iterate(id)) {
+            const { text } = parseRecord(data);
+            if (typeof text === "string" && isWrittenMessage(text)) return text;
+        }
+    }
+    if (hasTable("message") && hasTable("part")) {
+        const rows = db.query<{ message: string; part: string }, [string]>(
+            `SELECT message.data AS message, part.data AS part
+             FROM message JOIN part ON part.message_id = message.id
+             WHERE message.session_id = ? ORDER BY message.time_created, message.id, part.id`,
+        );
+        for (const row of rows.iterate(id)) {
+            const part = parseRecord(row.part);
+            if (parseRecord(row.message).role !== "user" || part.synthetic === true) continue;
+            const text = contentText([part]);
+            if (text && isWrittenMessage(text)) return text;
+        }
+    }
+    return null;
+}
+
+/** From an SDK transcript: the first user message with text. */
+export function firstMessageFromTranscript(records: readonly string[]): string | null {
+    for (const line of records) {
+        const event = asRecord(parseRecord(line).event);
+        const item = asRecord(event.item);
+        if (event.type !== "item.upsert" || item.kind !== "user_message") continue;
+        if (typeof item.text === "string" && isWrittenMessage(item.text)) return item.text;
+    }
+    return null;
+}
+
+/** From the agent's own files. Null when missing, unreadable or without text. Never throws. */
+export async function readFirstNativeMessage(
+    type: AgentType,
+    nativeSessionId: string,
+    { homeDir }: { homeDir?: string },
+): Promise<string | null> {
+    try {
+        if (type === "opencode") {
+            const home = homeDir ?? join(homedir(), ".local", "share", "opencode");
+            return queryReadOnly(join(home, "opencode.db"), (db) =>
+                firstOpenCodeMessage(db, nativeSessionId),
+            );
+        }
+        if (type === "antigravity") {
+            // Its conversations are binary, but it keeps what was typed for its own history.
+            return await firstInFile(join(antigravityHome(homeDir), "history.jsonl"), (record) =>
+                record.conversationId === nativeSessionId &&
+                record.type !== "slash_command" &&
+                typeof record.display === "string"
+                    ? record.display
+                    : null,
+            );
+        }
+        const path = await findConversationFile(type, nativeSessionId, homeDir);
+        if (!path) return null;
+        const textOf = { claude: claudeText, codex: codexText, pi: piText, kimi: kimiText }[type];
+        return await firstInFile(path, textOf);
+    } catch {
+        // Not there yet, or not in the shape this knows: the chat keeps its name.
+        return null;
+    }
+}

@@ -204,7 +204,7 @@ describe("internal agent skill", () => {
         const spec = buildAgentLaunchSpec("claude", undefined, "/tmp/ignored/SKILL.md");
 
         expect(spec.command).toBe("claude");
-        expect(spec.args).toEqual([
+        expect(spec.args.slice(0, -1)).toEqual([
             "--allowedTools",
             `Read(/${dirname("/tmp/ignored/SKILL.md")}/**)`,
             "--allowedTools",
@@ -212,7 +212,6 @@ describe("internal agent skill", () => {
             "--append-system-prompt",
             taskPrompt,
             "--settings",
-            expect.any(String),
         ]);
         // Not `async`: Claude waits for each report, so they arrive in order.
         const report = {
