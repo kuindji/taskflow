@@ -10,7 +10,7 @@
 
 - Plan approved by the owner on 2026-12-22, to run as chained Taskflow sessions: Opus implements, Sol reviews.
 
-**Next step:** Section 3, once the owner says to go on: the chain stopped after Section 2's fifth review round.
+**Next step:** Section 3. The owner approved going on after Section 2's fifth review round (2026-12-22).
 
 ## From Section 1
 
