@@ -4,7 +4,7 @@ One section per fresh Taskflow session, so each keeps a small context (owner, 20
 
 - **Implementer:** Claude Opus, for every section. The session writes the code itself.
 - **Reviewer:** Sol (`gpt-6.2-sol`, Codex CLI) or Neon (`gemini-4-neon-high`, `agy`). Default: Sol for Sections 1, 3 and 5, Neon for 2 and 4. If one is out of quota or fails, use the other and note it in the handoff.
-- **The chain runs in CLI sessions.** SDK chat sessions may not start sessions (`isSdkAgentRouteAllowed` in `packages/backend/src/api/router.ts`). Don't work around that with the token in the port file.
+- **The chain runs in CLI or SDK sessions.** From an SDK session it needs a Taskflow build with `3086da45` (TSK-47); check with `taskflow-cli agent list`. If that is refused, stop and tell the owner. Don't work around it with the token in the port file.
 
 ## Every session
 
@@ -22,6 +22,8 @@ One section per fresh Taskflow session, so each keeps a small context (owner, 20
      --label "Limits + tabs · S<N>" \
      --prompt "Continue TSK-32/TSK-33. Follow docs/superpowers/plans/2026-12-22-provider-limits-and-main-tabs/chain.md: read handoff.md and do only the section under Next step."
    ```
+
+   From an SDK session leave out `--dangerously-skip-permissions`: the next session is an SDK session too and keeps your permissions, and a launch with looser ones is refused.
 
    Check that it returned a session, then `taskflow-cli session close`.
 
