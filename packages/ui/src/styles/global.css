@@ -199,6 +199,24 @@ body {
     outline: none;
 }
 
+/* The fading copy a closed overlay leaves behind (lib/exit-ghost.ts). */
+[data-exit-ghost] {
+    pointer-events: none !important;
+    animation: exit-ghost 90ms ease-out forwards !important;
+}
+
+[data-exit-ghost] *,
+[data-exit-ghost] *::before,
+[data-exit-ghost] *::after {
+    animation: none !important;
+}
+
+@keyframes exit-ghost {
+    to {
+        opacity: 0;
+    }
+}
+
 /* Native macOS-style overlay scrollbars */
 * {
     scrollbar-width: thin;

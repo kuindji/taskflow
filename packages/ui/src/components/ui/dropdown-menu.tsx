@@ -66,6 +66,7 @@ function DropdownMenuContent({
     ref,
     onKeyDown,
     onBlur,
+    onCloseAutoFocus,
     onPointerDownOutside,
     onInteractOutside,
     ...props
@@ -81,6 +82,18 @@ function DropdownMenuContent({
                     data-slot="dropdown-menu-content"
                     sideOffset={sideOffset}
                     collisionPadding={collisionPadding}
+                    onCloseAutoFocus={(event) => {
+                        onCloseAutoFocus?.(event);
+                        // Radix calls this from a timer. Leave focus alone if whatever the
+                        // menu opened has taken it by now.
+                        const active = document.activeElement;
+                        const unclaimed =
+                            active === null ||
+                            active === document.body ||
+                            (event.currentTarget instanceof Node &&
+                                event.currentTarget.contains(active));
+                        if (!unclaimed) event.preventDefault();
+                    }}
                     onKeyDownCapture={typeahead.recordKeyDown}
                     onKeyDown={onKeyDown}
                     onBlur={(event) => {

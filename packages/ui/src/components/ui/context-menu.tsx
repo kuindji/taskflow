@@ -24,14 +24,17 @@ let activeContextMenuCloser: (() => void) | null = null;
 
 interface ContextMenuState {
     open: boolean;
+    /** Counts how often the menu was opened, to tell a late callback from the current one. */
+    opening: number;
     openAt: (x: number, y: number, invoker: HTMLElement | null) => void;
     markOutsideInteraction: () => void;
     registerContentEl: (el: HTMLDivElement | null) => void;
-    getRestoreTarget: () => HTMLElement | null;
+    getRestoreTarget: (opening: number) => HTMLElement | null;
 }
 
 const ContextMenuStateContext = React.createContext<ContextMenuState>({
     open: false,
+    opening: 0,
     openAt: () => {},
     markOutsideInteraction: () => {},
     registerContentEl: () => {},
@@ -48,6 +51,8 @@ function ContextMenu({ children, onOpenChange, dir }: ContextMenuProps) {
     ensureModalityListeners();
     const [open, setOpen] = React.useState(false);
     const [point, setPoint] = React.useState({ x: 0, y: 0 });
+    const [opening, setOpening] = React.useState(0);
+    const openingRef = React.useRef(0);
     const invokerRef = React.useRef<HTMLElement | null>(null);
     const contentElRef = React.useRef<HTMLDivElement | null>(null);
     const interactedOutsideRef = React.useRef(false);
@@ -94,6 +99,8 @@ function ContextMenu({ children, onOpenChange, dir }: ContextMenuProps) {
             activeContextMenuCloser = closerRef.current;
             invokerRef.current = invoker;
             interactedOutsideRef.current = false;
+            openingRef.current += 1;
+            setOpening(openingRef.current);
             setPoint({ x, y });
             handleOpenChange(true);
         },
@@ -108,7 +115,10 @@ function ContextMenu({ children, onOpenChange, dir }: ContextMenuProps) {
         contentElRef.current = el;
     }, []);
 
-    const getRestoreTarget = React.useCallback((): HTMLElement | null => {
+    const getRestoreTarget = React.useCallback((forOpening: number): HTMLElement | null => {
+        // Radix calls back from a timer, so the menu may have been opened again since. The
+        // refs below are the new opening's then.
+        if (forOpening !== openingRef.current) return null;
         const outside = interactedOutsideRef.current;
         interactedOutsideRef.current = false;
         if (outside) return null;
@@ -125,12 +135,13 @@ function ContextMenu({ children, onOpenChange, dir }: ContextMenuProps) {
     const stateValue = React.useMemo<ContextMenuState>(
         () => ({
             open,
+            opening,
             openAt,
             markOutsideInteraction,
             registerContentEl,
             getRestoreTarget,
         }),
-        [open, openAt, markOutsideInteraction, registerContentEl, getRestoreTarget],
+        [open, opening, openAt, markOutsideInteraction, registerContentEl, getRestoreTarget],
     );
 
     const virtualAnchor = (
@@ -217,7 +228,7 @@ function ContextMenuContent({
 }: React.ComponentProps<typeof DropdownMenuPrimitive.Content>) {
     const overlayRef = useOverlayRef(ref);
     const typeahead = useMenuTypeaheadTracker();
-    const { markOutsideInteraction, registerContentEl, getRestoreTarget } =
+    const { opening, markOutsideInteraction, registerContentEl, getRestoreTarget } =
         React.useContext(ContextMenuStateContext);
     const composedRef = React.useCallback(
         (el: HTMLDivElement | null) => {
@@ -243,7 +254,7 @@ function ContextMenuContent({
                         onCloseAutoFocus?.(event);
                         // Never focus the hidden zero-size virtual pointer anchor.
                         event.preventDefault();
-                        const restoreTarget = getRestoreTarget();
+                        const restoreTarget = getRestoreTarget(opening);
                         if (restoreTarget) {
                             restoreTarget.focus();
                         }
