@@ -1255,6 +1255,24 @@ describe("SDK session handlers, lifecycle, worktree states, and teardown", () =>
             expect(driver.last().handle.closed).toBe(true);
         });
 
+        test("fails when the agent exits before its first prompt is saved", async () => {
+            const task = await store.createTask({ projectId, title: "Held", description: "" });
+            sdkManager.setSendingHeld(true);
+            const writes = gateQueueWrites();
+            const creating = lifecycle.createSession({
+                owner: { taskId: task.id },
+                type: "claude",
+                mode: "sdk",
+                prompt: "first",
+            });
+            await writes.reached;
+            driver.last().callbacks.onExit(1);
+            writes.finish(true);
+            await expectRejects(creating, "exited before its first message was saved");
+            await Bun.sleep(15);
+            expect((await store.getTask(task.id))?.sessions).toEqual([]);
+        });
+
         test("doesn't wait for the driver when sending isn't held", async () => {
             const task = await store.createTask({ projectId, title: "Normal", description: "" });
             const reply = deferred();

@@ -3483,6 +3483,8 @@ export class ClaudeSdkDriver implements SdkSessionDriver {
             }
 
             if (msg.type === "system" && msg.subtype === "background_tasks_changed") {
+                // A frame can still be buffered when the process, and its tasks, are gone.
+                if (processExitNotified) return;
                 // Always the full set, so it replaces what was known.
                 const tasks = msg.tasks.filter((task) => !task.ambient);
                 const commands = tasks.filter((task) => task.task_type === "local_bash").length;

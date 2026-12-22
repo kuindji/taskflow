@@ -7,6 +7,7 @@ import { rm } from "fs/promises";
 import { homedir, tmpdir } from "os";
 import { join } from "path";
 import type { SdkStreamEvent, SdkTurnItem } from "@taskflow/shared";
+import { deferred } from "../../../../tests/deferred";
 import { expectRejects } from "../../../../tests/expect-rejects";
 import {
     CodexAppServerDriver,
@@ -1264,6 +1265,34 @@ describe("CodexAppServerDriver lifecycle, streaming, approvals & config", () => 
             sandboxPolicy: { type: "readOnly" },
         });
 
+        await handle.close();
+    });
+
+    test("a send is settled only once turn/start is answered", async () => {
+        const reply = deferred();
+        const rpcFactory = createFakeRpcFactory(async (method) => {
+            if (method === "initialize") return {};
+            if (method === "thread/start") return { thread: { id: "thr-slow" } };
+            if (method === "turn/start") {
+                await reply.promise;
+                return { turn: { id: "turn-slow", status: "inProgress", items: [] } };
+            }
+            throw new Error(`Unexpected method: ${method}`);
+        });
+        const driver = new CodexAppServerDriver({
+            createRpcClient: rpcFactory.createRpcClient,
+            resolveExecutable: () => "/usr/local/bin/codex",
+            buildPath: () => "/usr/local/bin",
+        });
+        const handle = await driver.start(makeStartCtx(), makeCallbacks().callbacks);
+        let settled = false;
+        const send = handle.sendPrompt("Slow").then(() => (settled = true));
+        await Bun.sleep(5);
+        expect(rpcFactory.getHarness().requests.at(-1)?.method).toBe("turn/start");
+        expect(settled).toBe(false);
+        reply.resolve();
+        await send;
+        expect(settled).toBe(true);
         await handle.close();
     });
 

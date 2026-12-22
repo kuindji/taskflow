@@ -1758,10 +1758,7 @@ export class SdkSessionManager {
         if (effectiveEvent.type === "turn.completed") {
             if (effectiveEvent.status === "completed") {
                 this.scheduleQueueDrain(session);
-            } else if (
-                (session.queuedPrompts.length > 0 || session.pendingQueueMutations > 0) &&
-                !session.queueHeld
-            ) {
+            } else if (this.needsQueueHold(session)) {
                 void this.commitQueueChange(
                     session,
                     (cur) => ({
@@ -2633,6 +2630,8 @@ export class SdkSessionManager {
             silentLive?: boolean;
             /** This change puts the queue on hold; reported before it is saved. */
             wantsHold?: boolean;
+            /** Where to save if the chat's owner is no longer registered. */
+            lastKnownOwner?: SessionOwnerRef | null;
         },
     ): Promise<void> {
         const buildDiskRecord = (
@@ -2656,6 +2655,8 @@ export class SdkSessionManager {
                 queueHeld: hasInFlight ? true : held,
             };
         };
+        const ownerNow = () =>
+            this.deps.getLiveOrStartingOwner(session.sessionId) ?? opts?.lastKnownOwner ?? null;
         session.pendingQueueMutations += 1;
         if (opts?.wantsHold) session.pendingQueueHolds += 1;
         const run = async (): Promise<void> => {
@@ -2711,9 +2712,15 @@ export class SdkSessionManager {
                 opts?.setDispatchingQueuePromptId !== undefined
                     ? opts.setDispatchingQueuePromptId
                     : session.dispatchingQueuePromptId;
-            const record = buildDiskRecord(nextPrompts, nextHeld, nextDispatchingId);
-            const line = JSON.stringify(record);
-            if (Buffer.byteLength(line, "utf-8") > SDK_MAX_LIVE_EVENT_BYTES - 4096) {
+            const line = JSON.stringify(buildDiskRecord(nextPrompts, nextHeld, nextDispatchingId));
+            // A stop would add the unsettled direct sends to this record.
+            const unsettled = opts?.bypassAdmissionCap
+                ? []
+                : [...session.directSends].map((send) => send.entry);
+            const recoveryBytes =
+                Buffer.byteLength(line, "utf-8") +
+                (unsettled.length > 0 ? jsonByteLength(unsettled) : 0);
+            if (recoveryBytes > SDK_MAX_LIVE_EVENT_BYTES - 4096) {
                 throw new Error("Queued messages exceed the maximum queue size");
             }
 
@@ -2757,7 +2764,7 @@ export class SdkSessionManager {
                     if (opts?.callerCtx?.principal === "mobile") {
                         this.assertMobileMutationSync(session.sessionId, opts.callerCtx);
                     }
-                    const owner = this.deps.getLiveOrStartingOwner(session.sessionId);
+                    const owner = ownerNow();
                     if (!owner) return;
                     await this.deps.taskStore.appendSdkSessionEvents(
                         ownerIdOf(owner),
@@ -2775,7 +2782,7 @@ export class SdkSessionManager {
                     applyLive();
                     void this.deps.sessionQueue
                         .run(session.sessionId, async () => {
-                            const owner = this.deps.getLiveOrStartingOwner(session.sessionId);
+                            const owner = ownerNow();
                             if (!owner) return;
                             const retryLine = JSON.stringify(
                                 buildDiskRecord(
@@ -2810,6 +2817,14 @@ export class SdkSessionManager {
             () => undefined,
         );
         return chained;
+    }
+
+    /** Also when the queue is held already: a pending change may be about to release it. */
+    private needsQueueHold(session: LiveSdkSession): boolean {
+        return (
+            session.pendingQueueMutations > 0 ||
+            (session.queuedPrompts.length > 0 && !session.queueHeld)
+        );
     }
 
     private canAutoDrain(session: LiveSdkSession): boolean {
@@ -3972,7 +3987,9 @@ export class SdkSessionManager {
             await call();
         } catch (err) {
             const stopping =
-                session.stopPromise !== null || this.closingSessionIds.has(session.sessionId);
+                this.stopping ||
+                session.stopPromise !== null ||
+                this.closingSessionIds.has(session.sessionId);
             if (send.keptInQueue || (stopping && !(err instanceof SdkDefinitivePreDeliveryError))) {
                 throw new SendCutOffError(err);
             }
@@ -3984,7 +4001,8 @@ export class SdkSessionManager {
 
     /**
      * Lets a chat that was resumed after a restart go on: hands `message` to the agent ahead
-     * of the queue, then releases the queue. "paused" means nothing was sent or released.
+     * of the queue, then releases the queue. "paused" means nothing was sent or released,
+     * because of `mayHandOff` or because sending is held for the next restart.
      */
     async continueAfterRestart(
         sessionId: string,
@@ -4007,7 +4025,7 @@ export class SdkSessionManager {
         }
 
         // No `await` from here until the driver call.
-        if (!opts.mayHandOff()) return "paused";
+        if (this.sendingHeld || !opts.mayHandOff()) return "paused";
         // The owner pressed Stop since the resume.
         if (session.stopGeneration > 0) return "done";
         if (opts.unread) {
@@ -4871,10 +4889,7 @@ export class SdkSessionManager {
         session.stoppingCount += 1;
         session.stopGeneration += 1;
         try {
-            if (
-                (session.queuedPrompts.length > 0 || session.pendingQueueMutations > 0) &&
-                !session.queueHeld
-            ) {
+            if (this.needsQueueHold(session)) {
                 await this.commitQueueChange(
                     session,
                     (cur) => ({
@@ -5124,6 +5139,12 @@ export class SdkSessionManager {
 
         const runStop = async () => {
             this.closingSessionIds.add(sessionId);
+            const owner = this.deps.getLiveOrStartingOwner(sessionId);
+            // From here on, a queued message that is reserved but not with the driver stays put.
+            const sendNotIssued =
+                session.inFlightQueueOp !== null &&
+                !session.dispatchingPrompt &&
+                session.steeringPromptCount === 0;
             this.revokeAgentToken(sessionId);
             session.coalescer.flush();
             this.flushUnpersistedDeltas(session, new Date().toISOString());
@@ -5318,7 +5339,7 @@ export class SdkSessionManager {
                 }
             }
 
-            await this.keepCutOffSends(session);
+            await this.keepCutOffSends(session, owner, sendNotIssued);
 
             // Flush any final output or turn-completion events emitted during handle.close().
             session.coalescer.flush();
@@ -5388,6 +5409,13 @@ export class SdkSessionManager {
             // writes finish so concurrent stop calls await teardown and final events persist.
             return;
         }
+        if (this.stopping && session.directSends.size > 0) {
+            // The chat is resumed later: take the way out that keeps its unconfirmed messages.
+            void this.stopSession(sessionId).catch((err: unknown) => {
+                console.error(`[sdk] Failed to close exited session ${sessionId}:`, err);
+            });
+            return;
+        }
         session.coalescer.flush();
         this.flushUnpersistedDeltas(session, new Date().toISOString());
         this.cancelPendingRequests(session);
@@ -5427,11 +5455,17 @@ export class SdkSessionManager {
 
     /**
      * The chat is stopping and the driver never confirmed these messages: keep them in the
-     * queue, on hold and `uncertain`, so they are neither lost nor sent twice.
+     * queue, on hold and `uncertain`, so they are neither lost nor sent twice. With
+     * `sendNotIssued`, a queued message was marked `uncertain` on disk for a send that never
+     * began; saving the queue again takes that back.
      */
-    private async keepCutOffSends(session: LiveSdkSession): Promise<void> {
+    private async keepCutOffSends(
+        session: LiveSdkSession,
+        owner: SessionOwnerRef | null,
+        sendNotIssued: boolean,
+    ): Promise<void> {
         const sends = [...session.directSends];
-        if (sends.length === 0) return;
+        if (sends.length === 0 && !sendNotIssued) return;
         for (const send of sends) send.keptInQueue = true;
         session.directSends.clear();
         const entriesAt = (position: DirectSend["position"]) =>
@@ -5440,16 +5474,18 @@ export class SdkSessionManager {
             session,
             (cur) => ({
                 queuedPrompts: [...entriesAt("first"), ...cur.queuedPrompts, ...entriesAt("last")],
-                queueHeld: true,
+                queueHeld: sends.length > 0 || cur.queueHeld,
             }),
             {
                 bypassAdmissionCap: true,
                 commitInMemoryOnPersistFailure: true,
-                wantsHold: true,
+                wantsHold: sends.length > 0,
+                setDispatchingQueuePromptId: null,
+                lastKnownOwner: owner,
             },
         ).catch((err: unknown) => {
             console.error(
-                `[sdk] Failed to keep an unconfirmed message for ${session.sessionId}:`,
+                `[sdk] Failed to save the queue of ${session.sessionId} while closing it:`,
                 err,
             );
         });

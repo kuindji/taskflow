@@ -659,6 +659,36 @@ describe("ClaudeSdkDriver", () => {
         await handle.close();
     });
 
+    test("ignores background work reported after the process exited", async () => {
+        const fakeChild = createFakeChild(7778);
+        const q = createFakeQueryFn();
+        const driver = new ClaudeSdkDriver({
+            queryFn: q.queryFn,
+            resolveExecutable: () => ({ kind: "native", executablePath: "/usr/local/bin/claude" }),
+            spawnProcess: (() => fakeChild) as unknown as typeof import("child_process").spawn,
+            stopProcessTree: async () => ({ status: "stopped" }),
+        });
+        const handle = await driver.start(makeStartCtx(), createEventCollector().callbacks);
+        q.getLast().options?.spawnClaudeCodeProcess?.({
+            command: "/usr/local/bin/claude",
+            args: [],
+            cwd: "/tmp/project",
+            env: {},
+            signal: new AbortController().signal,
+        });
+        fakeChild.emit("exit", 0, null);
+        q.getLast().pushMessage({
+            type: "system",
+            subtype: "background_tasks_changed",
+            tasks: [{ task_id: "b0", task_type: "local_bash", description: "" }],
+            uuid: crypto.randomUUID(),
+            session_id: "s-bg-late",
+        } as unknown as SDKMessage);
+        await flushMicrotasks();
+        expect(handle.backgroundWork?.()).toEqual({ commands: 0, other: 0 });
+        await handle.close();
+    });
+
     test("reports context size from root messages only, and the limit of the root model", async () => {
         const { queryFn, getLast } = createFakeQueryFn();
         const driver = new ClaudeSdkDriver({

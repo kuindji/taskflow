@@ -2119,6 +2119,10 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
                         });
                         throw err;
                     }
+                    // The exit handler removes such a chat. A shutdown keeps it, with its prompt.
+                    if (!manager.isLive(sessionId) && !preservingSessionsForShutdown) {
+                        throw new Error("The agent exited before its first message was saved");
+                    }
                 } else if (prompt && !opts.resumeSession) {
                     void manager
                         .sendPrompt(sessionId, prompt, callerCtx, {

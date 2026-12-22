@@ -80,6 +80,7 @@ describe("SdkSessionManager queued prompts and steering", () => {
     let manager: SdkSessionManager;
     let resolvedDiskImages: Map<string, SdkPromptImage>;
     let discardedClaimedIds: string[];
+    let imagesReady: Promise<void>;
 
     beforeEach(async () => {
         tempDir = await mkdtemp(join(tmpdir(), "sdk-queue-test-"));
@@ -97,6 +98,7 @@ describe("SdkSessionManager queued prompts and steering", () => {
         clientEvents = [];
         resolvedDiskImages = new Map();
         discardedClaimedIds = [];
+        imagesReady = Promise.resolve();
 
         manager = new SdkSessionManager({
             taskStore,
@@ -132,6 +134,7 @@ describe("SdkSessionManager queued prompts and steering", () => {
                 return claimed;
             },
             resolveClaimedAttachments: async (_sessionId, ids) => {
+                await imagesReady;
                 return ids.map((id) => {
                     const img = resolvedDiskImages.get(id);
                     if (!img) throw new Error(`Attachment not found: ${id}`);
@@ -2173,6 +2176,61 @@ describe("SdkSessionManager queued prompts and steering", () => {
             expect(activityOf("a-send").sendUnconfirmed).toBe(false);
         });
 
+        test("is working while a queued message's images are looked up", async () => {
+            const { handle, reg } = startSession("a-images");
+            startTurn(reg);
+            await manager.sendPrompt("a-images", "look", undefined, {
+                mode: "queue",
+                attachments: ["pending-pic"],
+            });
+            await manager.interrupt("a-images");
+            await manager.stopSession("a-images");
+            const resumed = await resumeFromDisk("a-images");
+            const lookup = deferred();
+            imagesReady = lookup.promise;
+            const release = manager.resumeQueue("a-images");
+            await settle();
+            expect(activityOf("a-images")).toMatchObject({
+                state: "working",
+                turnActive: false,
+                sendUnconfirmed: false,
+            });
+            lookup.resolve();
+            await release;
+            expect(handle.prompts).toEqual([]);
+            expect(resumed.handle.prompts.map((p) => p.text)).toEqual(["look"]);
+            expect(activityOf("a-images").state).toBeNull();
+        });
+
+        test("a failed turn during a queue release puts the queue back on hold", async () => {
+            for (const release of ["resume", "edit"] as const) {
+                const id = `a-release-${release}`;
+                const { handle, reg } = startSession(id);
+                startTurn(reg);
+                const queued = await manager.sendPrompt(id, "next", undefined, { mode: "queue" });
+                await manager.interrupt(id);
+                endTurn(reg, "t1", "interrupted");
+                await settle();
+                const writes = pauseQueueWrites();
+                const releasing =
+                    release === "resume"
+                        ? manager.resumeQueue(id)
+                        : manager.editQueuedPrompt(id, {
+                              promptId: queued.queuedPromptId ?? "",
+                              text: "next",
+                              promote: true,
+                          });
+                await Bun.sleep(2);
+                startTurn(reg, "timer");
+                endTurn(reg, "timer", "failed");
+                writes.release();
+                await releasing;
+                await settle();
+                expect(handle.prompts).toEqual([]);
+                expect(activityOf(id).queueHeld).toBe(true);
+            }
+        });
+
         test("reports a queue hold as soon as it is wanted", async () => {
             for (const cause of ["failed", "stop"] as const) {
                 const id = `a-hold-${cause}`;
@@ -2260,6 +2318,72 @@ describe("SdkSessionManager queued prompts and steering", () => {
                 expect(resumed.handle.prompts).toEqual([]);
             });
         }
+
+        for (const order of ["the exit", "the failed send"] as const) {
+            test(`is kept when the agent exits by itself while Taskflow stops, ${order} first`, async () => {
+                const id = "c-exit";
+                const { handle } = startSession(id);
+                const reply = deferred();
+                handle.sendImpl = () => reply.promise;
+                const send = manager.sendPrompt(id, "direct").catch((err: unknown) => err);
+                await manager.sendPrompt(id, "after it", undefined, { mode: "queue" });
+                manager.beginStopping();
+                if (order === "the failed send") {
+                    reply.reject(new Error("process gone"));
+                    await send;
+                }
+                // What the lifecycle does when an agent exits during a shutdown.
+                manager.handleNaturalExit(id);
+                void queue.run(id, async () => void owners.delete(id));
+                reply.reject(new Error("process gone"));
+                expect(String(await send)).toContain("Couldn't confirm");
+                await manager.stopAllSessions();
+                expect(manager.has(id)).toBe(false);
+
+                owners.set(id, { taskId: "task-1" });
+                await resumeFromDisk(id);
+                const { held, prompts } = await queueStateOf(id);
+                expect(held).toBe(true);
+                expect(summary(prompts)).toEqual([
+                    ["direct", "uncertain"],
+                    ["after it", null],
+                ]);
+            });
+        }
+
+        test("always fits: a follow-up that would leave no room for it is refused", async () => {
+            const { handle } = startSession("c-big");
+            const reply = deferred();
+            handle.sendImpl = () => reply.promise;
+            const big = "x".repeat(200 * 1024);
+            const send = manager.sendPrompt("c-big", big).catch((err: unknown) => err);
+            await expectRejects(
+                manager.sendPrompt("c-big", "y".repeat(60 * 1024), undefined, { mode: "queue" }),
+                "maximum queue size",
+            );
+            await manager.sendPrompt("c-big", "small", undefined, { mode: "queue" });
+            await manager.stopSession("c-big");
+            reply.reject(new Error("process gone"));
+            await send;
+            await resumeFromDisk("c-big");
+            const { prompts } = await queueStateOf("c-big");
+            expect(prompts.map((p) => p.text.length)).toEqual([big.length, 5]);
+        });
+
+        test("a queued message whose send never began isn't marked unconfirmed", async () => {
+            const { handle, reg } = startSession("c-unsent");
+            startTurn(reg);
+            await manager.sendPrompt("c-unsent", "queued", undefined, { mode: "queue" });
+            const writes = pauseQueueWrites();
+            endTurn(reg);
+            await Bun.sleep(2);
+            const stop = manager.stopSession("c-unsent");
+            writes.release();
+            await stop;
+            expect(handle.prompts).toEqual([]);
+            await resumeFromDisk("c-unsent");
+            expect(summary((await queueStateOf("c-unsent")).prompts)).toEqual([["queued", null]]);
+        });
 
         test("is not kept when the driver definitely didn't take it, or took it", async () => {
             for (const outcome of ["refused", "taken"] as const) {
@@ -2543,6 +2667,22 @@ describe("SdkSessionManager queued prompts and steering", () => {
             expect(texts(handle)).toEqual(["go on", "A", "B"]);
             await finishTurn();
             expect(await queueStateOf("r-1")).toEqual({ held: false, prompts: [] });
+        });
+
+        test("waits while sending is held for the next restart", async () => {
+            const { handle } = resumeWithQueue("r-held", AB);
+            const opts = { ...defaults, message: "go on", releaseQueue: true, unread: true };
+            manager.setSendingHeld(true);
+            expect(await manager.continueAfterRestart("r-held", opts)).toBe("paused");
+            await settle();
+            expect(texts(handle)).toEqual([]);
+            expect(manager.getUnseenOutcomeId("r-held")).toBeNull();
+            await expectOnHold("r-held");
+
+            manager.setSendingHeld(false);
+            expect(await manager.continueAfterRestart("r-held", opts)).toBe("done");
+            await settle();
+            expect(texts(handle)).toEqual(["go on"]);
         });
 
         test("without a release only the message goes out", async () => {
