@@ -3,7 +3,6 @@ import { useState, type ReactElement } from "react";
 import { RefreshControl, ScrollView, StyleSheet, View } from "react-native";
 
 import { useConnection } from "../connection/useConnection";
-import { useSocketUp } from "../connection/useSocketUp";
 import { limitsNotice, limitsPlaceholder } from "../lib/limits-view";
 import { useForeground } from "../native/use-foreground";
 import { useTabBarClearance } from "../navigation/tab-bar-clearance";
@@ -20,7 +19,6 @@ import { WeeklyLimitsCard } from "./WeeklyLimitsCard";
 export function LimitsScreen(props: { selected: boolean }): ReactElement {
     const theme = useTheme();
     const { state, controller } = useConnection();
-    const socketUp = useSocketUp();
     const foreground = useForeground();
     const active = useIsFocused() && props.selected;
     const limits = useUsageLimits(active);
@@ -63,7 +61,11 @@ export function LimitsScreen(props: { selected: boolean }): ReactElement {
                     <WeeklyLimitsCard
                         accounts={accounts}
                         live={active && foreground}
-                        notice={accounts.length > 0 ? limitsNotice(state.kind, limits) : null}
+                        notice={
+                            accounts.length > 0
+                                ? limitsNotice(state.kind, limits.ready, limits)
+                                : null
+                        }
                         placeholder={
                             <View style={styles.placeholder}>
                                 <AppText
@@ -109,7 +111,7 @@ export function LimitsScreen(props: { selected: boolean }): ReactElement {
                                 styles.subtitle,
                                 { color: theme.mutedForeground },
                             ]}>
-                            {state.kind === "connected" && !socketUp
+                            {state.kind === "connected" && !limits.ready
                                 ? "Reconnecting…"
                                 : "machine" in state && state.machine.label}
                         </AppText>

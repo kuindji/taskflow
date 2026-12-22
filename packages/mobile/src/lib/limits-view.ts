@@ -43,14 +43,16 @@ export function limitsPlaceholder(
     return say(kind === "connecting" ? "Connecting…" : "Reading limits…");
 }
 
-/** The line above rows that couldn't be brought up to date. */
+/** The line above rows that couldn't be brought up to date. `ready` as above. */
 export function limitsNotice(
     kind: ConnectionState["kind"],
+    ready: boolean,
     { status }: UsageLimitsLoad,
 ): string | null {
     if (kind === "unreachable") return UNREACHABLE;
     if (status === "unsupported") return UNSUPPORTED;
-    return status === "failed" ? FAILED : null;
+    // The next handshake loads again by itself.
+    return status === "failed" && ready ? FAILED : null;
 }
 
 /** A whole row for VoiceOver. */

@@ -88,18 +88,23 @@ describe("limitsNotice", () => {
     const rows = [account()];
 
     test("says nothing while the rows are fine or being read", () => {
-        expect(limitsNotice("connected", { accounts: rows, status: "idle" })).toBeNull();
-        expect(limitsNotice("connected", { accounts: rows, status: "loading" })).toBeNull();
+        expect(limitsNotice("connected", true, { accounts: rows, status: "idle" })).toBeNull();
+        expect(limitsNotice("connected", true, { accounts: rows, status: "loading" })).toBeNull();
+    });
+
+    test("a refresh cut off by a drop is not a failure while the machine reconnects", () => {
+        expect(limitsNotice("connected", false, { accounts: rows, status: "failed" })).toBeNull();
+        expect(limitsNotice("connecting", false, { accounts: rows, status: "failed" })).toBeNull();
     });
 
     test("names what is wrong with rows that stay", () => {
-        expect(limitsNotice("unreachable", { accounts: rows, status: "idle" })).toBe(
+        expect(limitsNotice("unreachable", false, { accounts: rows, status: "idle" })).toBe(
             "Can't reach this machine.",
         );
-        expect(limitsNotice("connected", { accounts: rows, status: "failed" })).toBe(
+        expect(limitsNotice("connected", true, { accounts: rows, status: "failed" })).toBe(
             "Couldn't load limits.",
         );
-        expect(limitsNotice("connected", { accounts: rows, status: "unsupported" })).toBe(
+        expect(limitsNotice("connected", true, { accounts: rows, status: "unsupported" })).toBe(
             "Update Taskflow on this machine to see limits.",
         );
     });
