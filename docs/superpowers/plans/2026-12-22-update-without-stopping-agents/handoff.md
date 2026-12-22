@@ -7,9 +7,10 @@
 - Plan approved by the owner on 2026-12-22: Claude implements, Sol reviews, chained sessions. Protocol: [chain.md](chain.md).
 - Section 1: done on 2026-12-22, numbers below. No code, so no review.
 - Section 2: done on 2026-12-22, commits `50e55aa6` to `af9e317d`. See "Section 2 as built".
-- Sections 3–7: not started.
+- Section 3: done on 2026-12-22, commits `c727d386` to `e5761e90`. See "Section 3 as built".
+- Sections 4–7: not started.
 
-**Next step:** Section 3.
+**Next step:** Section 4.
 
 Update this file at the end of each section: what is done, commit hashes, anything that differs from the plan.
 
@@ -39,7 +40,6 @@ The plan index, then only your section's file, then the parts of the spec it cov
 What Section 3 and 4 need to know beyond `02-chats.md`:
 
 - `beginStopping()` on the manager is new. It marks the start of a shutdown, holds sending for good and stops a reserved queued send right before the driver call. `prepareForShutdown` and `stopAllSessions` call it. The coordinator calls it in step 6, in the tick of the commit.
-- `ChatActivity` isn't exported yet because nothing imported it. Add `export` when the coordinator uses it.
 - A chat whose process couldn't be stopped is not in `listActivity()`; otherwise the wait would never end.
 - A direct send or steer that is unsettled when its chat stops is saved by the stop itself (`keepCutOffSends`), so it also works when the driver never answers. The sender gets `Couldn't confirm whether the message was delivered`.
 - From `beginStopping()` on, an agent that exits by itself goes through `stopSession` too, and the lifecycle keeps its chat as `interrupted` instead of deleting it.
@@ -54,7 +54,6 @@ Accepted, because each needs a rare coincidence and no message of the owner is l
 
 - A follow-up saved in the same milliseconds in which the owner's turn ends can go out before the continue message.
 - Two forced restarts during one turn can give the agent the continue text twice.
-- A turn started from a client without queue UI fails before the chat's hand-off, and a second restart follows before it too: the queue is then released although that turn failed.
 
 Tests:
 
@@ -62,6 +61,31 @@ Tests:
 - Fail without this section's changes too: `flow-runner` ("pauses and marks the action failed if session launch fails") and `stdio-bridge` ("backend bridge subcommand…").
 - Fail now and then on a busy machine, a different one each time: `wiki-index`, `file-watcher`, `platform` (the SIGTERM gap above), `session-sdk` (move racing archive), and older `sdk-session-queue` tests with short fixed waits. Run them alone before looking for a cause.
 - `bun fmt` on a folder also rewrites JSON fixtures. Format single files.
+
+## Section 3 as built
+
+What Section 4 and 5 need to know beyond `03-coordinator.md`:
+
+- **For the resumer:** `RestartResumerControl` in `restart-coordinator.ts` is the part of it the coordinator uses. `index.ts` passes a stand-in that does nothing; replace that. `restartResumeFile` is created there too, and `discardPending()` already runs at boot.
+- `RestartResumeFile.update(id, …)` and `removeList(id)` do nothing when the active list has another id or is gone. An ordinary quit deletes the active list at once in `onShutdownRequest()`, so a resumer that is still working then saves nothing and gets no error.
+- `ChatActivity` has three new fields, `queued`, `unread` and `turnFailed`. `getResumableChat` in the lifecycle finds the saved ref, also while a chat is being resumed or moved.
+- What the list holds: chats being created are left out, because their creation is cancelled. Chats being resumed are in it with `queueHeld: true`. Closing chats are left out. An unfinished entry from the resumer is merged with the live chat: `heldChats` of both, `queueHeld` from the entry, or true if a message is unconfirmed, a turn failed since the resume, or the owner pressed Stop.
+- While launches are fenced, creating or resuming fails with `Taskflow is restarting. Try again in a moment.`
+- **For the desktop app:** `POST /api/system/restart` answers 200, 409 (`not-ready`), 500 (`save-failed`), 400 (invalid), 403 (not a local client) and, for `wait` while the data folder moves, 503.
+- A new `wait` replaces an older one with another id: the older id is refused from then on and its running commit is ended. While a wait is on, a commit with another id is `not-ready`. A commit without any wait works; it takes the holds and gives them back if it fails.
+- A cancel that wins answers as soon as everything is undone, even if a save or look-up still hangs. A forced commit without a list looks nothing up.
+- Any request in progress is a blocker, however short. The window should show it only once it is 2 s old, as planned in Section 6.
+- After a commit the backend waits at least 300 ms before it stops its server, so that the answer gets out.
+- A restart after a data folder change counts as an ordinary quit: no list.
+- A shutdown request that arrives while the backend still starts now waits for the shutdown function. Before, it ended the process at once, without cleanup.
+- Limits (drain 2 s, forced drain 5 s, settling 2 s) are in the coordinator's `limits` and can be shortened in tests.
+- `tests/restart.test.ts` runs the real backend with a fake Kimi CLI. It is a good start for a test of the whole way back in Section 4.
+
+Declined from the review:
+
+- A resume that reaches its last step while launches are fenced fails, even if the commit is undone afterwards. The plan asks for it; the chat stays resumable.
+- A commit with another id that arrives while the winning one runs is answered `committed`, because the restart is happening.
+- If a write to the config folder hangs for good, the next restart hangs too until it is cancelled. Nothing else in the app could save then either.
 
 ## Measured (Section 1, 2026-12-22)
 
@@ -86,5 +110,6 @@ Tests:
 
 ## Log
 
+- 2026-12-22, Section 3: built and reviewed by Codex (three rounds; what was declined is under "Section 3 as built"). No later section changed.
 - 2026-12-22, Section 2: built and reviewed by Codex (five rounds; what the last one found is under "Accepted"). Changed because of it: `beginStopping()` in step 6 and `unpause()` after a hold in Section 3, the meaning of `paused` in Section 4. Resuming an unused Claude chat was checked with a real one.
 - 2026-12-22, Section 1: measured. Changed because of it: the limit in Section 4, the ACP part of Task 2.3, a Kimi check in 7.2.
