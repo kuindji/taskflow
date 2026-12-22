@@ -3690,6 +3690,7 @@ export class CodexAppServerDriver implements SdkSessionDriver {
                     clearCommandCaptureTimers();
                     forceStopping = true;
                     releaseTurnWaits();
+                    failCommandStart();
                     try {
                         await rpc.close({ force: true });
                         this.activeClients.delete(rpc);
@@ -3699,7 +3700,6 @@ export class CodexAppServerDriver implements SdkSessionDriver {
                     }
                     closed = true;
                     forceStopping = false;
-                    failCommandStart();
                     notifyProcessExit();
                     cancelAllPendingRequests(true);
                     settleUnfinishedItemsAndTurn("interrupted");

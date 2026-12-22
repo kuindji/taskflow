@@ -4707,6 +4707,7 @@ describe("CodexAppServerDriver commands", () => {
             startCtx?: Partial<SdkDriverStartContext>;
             initTimeoutMs?: number;
             interruptTimeoutMs?: number;
+            closeError?: Error;
         } = {},
     ) {
         let turnCount = 0;
@@ -4721,7 +4722,7 @@ describe("CodexAppServerDriver commands", () => {
                 }
                 return {};
             },
-            { skillsList: opts.skillsList },
+            { skillsList: opts.skillsList, closeError: opts.closeError },
         );
         const driver = new CodexAppServerDriver({
             createRpcClient: rpcFactory.createRpcClient,
@@ -5424,6 +5425,15 @@ describe("CodexAppServerDriver commands", () => {
                 expect(err).toBeInstanceOf(Error);
                 expect(err).not.toBeInstanceOf(SdkDefinitivePreDeliveryError);
             }
+        });
+
+        test("a force stop that fails still settles a compact that never started", async () => {
+            const { handle } = await startSession({ closeError: new Error("kill failed") });
+            const sent = caught(handle.sendPrompt("/compact"));
+            expect(await isSettled(sent)).toBe(false);
+            await expectRejects(handle.interrupt({ force: true }), "kill failed");
+            expect(await isSettled(sent)).toBe(true);
+            expect(await sent).not.toBeInstanceOf(SdkDefinitivePreDeliveryError);
         });
     });
 
