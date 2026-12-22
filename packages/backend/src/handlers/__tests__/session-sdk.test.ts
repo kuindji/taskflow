@@ -1169,6 +1169,31 @@ describe("SDK session handlers, lifecycle, worktree states, and teardown", () =>
         await rebooted.sdkManager.stopAllSessions();
     });
 
+    test("a chat resumed before the one that started it can be given back to it", async () => {
+        const task = await store.createTask({ projectId, title: "Chain", description: "" });
+        const start = (startedBySessionId?: string) =>
+            lifecycle.createSession({
+                owner: { taskId: task.id },
+                type: "claude",
+                mode: "sdk",
+                startedBySessionId,
+            });
+        const parent = await start();
+        const child = await start(parent);
+        expect(sdkManager.getStartedBy(child)).toBe(parent);
+        expect(sdkManager.getStartedBy(parent)).toBeNull();
+        await lifecycle.prepareForShutdown();
+
+        const rebooted = await createSdkSessionHarness("chain", { tempDir });
+        await rebooted.lifecycle.resumeSession(child);
+        rebooted.sdkManager.restoreStartedBy(child, parent);
+        expect(rebooted.sdkManager.canSessionControl(parent, child)).toBe(false);
+        await rebooted.lifecycle.resumeSession(parent);
+        expect(rebooted.sdkManager.canSessionControl(parent, child)).toBe(true);
+        expect(rebooted.sdkManager.canSessionControl(child, parent)).toBe(false);
+        await rebooted.sdkManager.stopAllSessions();
+    });
+
     describe("a chat created while sending is held", () => {
         /** Queue checkpoints wait for the gate; false makes them fail. */
         function gateQueueWrites() {

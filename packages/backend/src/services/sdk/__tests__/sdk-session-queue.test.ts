@@ -2470,6 +2470,254 @@ describe("SdkSessionManager queued prompts and steering", () => {
         });
     });
 
+    describe("continuing after a restart", () => {
+        const texts = (handle: QueueFakeHandle) => handle.prompts.map((p) => p.text);
+        const defaults = {
+            message: null,
+            releaseQueue: false,
+            unread: false,
+            mayHandOff: () => true,
+        };
+
+        /** A chat resumed from saved records with these messages queued; each send starts a turn. */
+        function resumeWithQueue(
+            sessionId: string,
+            queued: Array<{ text: string; deliveryState?: "uncertain" }>,
+        ) {
+            owners.set(sessionId, { taskId: "task-1" });
+            const handle = new QueueFakeHandle();
+            const reg = manager.registerLiveSession({
+                sessionId,
+                agentType: "claude",
+                handle,
+                initialRecords: [
+                    JSON.stringify({
+                        v: 1,
+                        timestamp: new Date().toISOString(),
+                        kind: "queue.checkpoint",
+                        queuedPrompts: queued.map((entry, i) => ({
+                            id: `q${i}`,
+                            revision: 1,
+                            createdAt: new Date().toISOString(),
+                            ...entry,
+                        })),
+                        queueHeld: false,
+                    }),
+                ],
+            });
+            let turns = 0;
+            handle.sendImpl = async (text) => {
+                handle.prompts.push({ text });
+                turns += 1;
+                startTurn(reg, `t${turns}`);
+            };
+            const finishTurn = async () => {
+                endTurn(reg, `t${turns}`);
+                await settle();
+            };
+            return { handle, reg, finishTurn };
+        }
+
+        const AB = [{ text: "A" }, { text: "B" }];
+
+        async function expectOnHold(sessionId: string, left = ["A", "B"]) {
+            const { held, prompts } = await queueStateOf(sessionId);
+            expect(held).toBe(true);
+            expect(prompts.map((p) => p.text)).toEqual(left);
+        }
+
+        test("the message goes out before the queue, one per turn", async () => {
+            const { handle, finishTurn } = resumeWithQueue("r-1", AB);
+            const result = await manager.continueAfterRestart("r-1", {
+                ...defaults,
+                message: "go on",
+                releaseQueue: true,
+            });
+            expect(result).toBe("done");
+            await settle();
+            expect(texts(handle)).toEqual(["go on"]);
+            await finishTurn();
+            expect(texts(handle)).toEqual(["go on", "A"]);
+            await finishTurn();
+            expect(texts(handle)).toEqual(["go on", "A", "B"]);
+            await finishTurn();
+            expect(await queueStateOf("r-1")).toEqual({ held: false, prompts: [] });
+        });
+
+        test("without a release only the message goes out", async () => {
+            for (const early of [false, true]) {
+                const id = `r-keep-${early}`;
+                const { handle, reg, finishTurn } = resumeWithQueue(id, AB);
+                if (early) {
+                    // The turn is over before the driver answers the send.
+                    handle.sendImpl = async (text) => {
+                        handle.prompts.push({ text });
+                        startTurn(reg, "early");
+                        endTurn(reg, "early");
+                        await Bun.sleep(2);
+                    };
+                }
+                await manager.continueAfterRestart(id, { ...defaults, message: "go on" });
+                if (!early) await finishTurn();
+                await settle();
+                expect(texts(handle)).toEqual(["go on"]);
+                await expectOnHold(id);
+            }
+        });
+
+        test("without a message the queue is released, or nothing happens at all", async () => {
+            const released = resumeWithQueue("r-release", AB);
+            await manager.continueAfterRestart("r-release", { ...defaults, releaseQueue: true });
+            await settle();
+            expect(texts(released.handle)).toEqual(["A"]);
+            await released.finishTurn();
+            expect(texts(released.handle)).toEqual(["A", "B"]);
+
+            const kept = resumeWithQueue("r-nothing", AB);
+            await manager.continueAfterRestart("r-nothing", defaults);
+            await settle();
+            expect(texts(kept.handle)).toEqual([]);
+            await expectOnHold("r-nothing");
+        });
+
+        test("a turn that fails before the send settles keeps the queue on hold", async () => {
+            const { handle, reg } = resumeWithQueue("r-fail", AB);
+            handle.sendImpl = async (text) => {
+                handle.prompts.push({ text });
+                startTurn(reg, "t1");
+                endTurn(reg, "t1", "failed");
+                await Bun.sleep(2);
+            };
+            await manager.continueAfterRestart("r-fail", {
+                ...defaults,
+                message: "go on",
+                releaseQueue: true,
+            });
+            await settle();
+            expect(texts(handle)).toEqual(["go on"]);
+            await expectOnHold("r-fail");
+        });
+
+        test("Stop during the send or during the save after it keeps the queue on hold", async () => {
+            for (const moment of ["send", "save"] as const) {
+                const id = `r-stop-${moment}`;
+                const { handle } = resumeWithQueue(id, AB);
+                const reply = Promise.withResolvers<void>();
+                const sent = Promise.withResolvers<void>();
+                handle.sendImpl = async (text) => {
+                    handle.prompts.push({ text });
+                    sent.resolve();
+                    if (moment === "send") await reply.promise;
+                };
+                const writes = moment === "save" ? pauseQueueWrites() : null;
+                const continuing = manager.continueAfterRestart(id, {
+                    ...defaults,
+                    message: "go on",
+                    releaseQueue: true,
+                });
+                await sent.promise;
+                await Bun.sleep(1);
+                const stop = manager.interrupt(id);
+                reply.resolve();
+                writes?.release();
+                await Promise.all([continuing, stop]);
+                await settle();
+                expect(texts(handle)).toEqual(["go on"]);
+                await expectOnHold(id);
+            }
+        });
+
+        test("Stop before the hand-off means nothing is sent", async () => {
+            const { handle } = resumeWithQueue("r-stopped", AB);
+            await manager.interrupt("r-stopped");
+            const result = await manager.continueAfterRestart("r-stopped", {
+                ...defaults,
+                message: "go on",
+                releaseQueue: true,
+            });
+            await settle();
+            expect(result).toBe("done");
+            expect(texts(handle)).toEqual([]);
+            await expectOnHold("r-stopped");
+        });
+
+        test("pauses without changing anything, and can be called again", async () => {
+            const { handle, finishTurn } = resumeWithQueue("r-pause", AB);
+            const opts = { ...defaults, message: "go on", releaseQueue: true, unread: true };
+            expect(
+                await manager.continueAfterRestart("r-pause", { ...opts, mayHandOff: () => false }),
+            ).toBe("paused");
+            expect(manager.getUnseenOutcomeId("r-pause")).toBeNull();
+
+            // Asked only once pending queue changes are saved.
+            let allowed = true;
+            const writes = pauseQueueWrites();
+            const removal = manager.removeQueuedPrompt("r-pause", "gone");
+            const waiting = manager.continueAfterRestart("r-pause", {
+                ...opts,
+                mayHandOff: () => allowed,
+            });
+            await Bun.sleep(2);
+            allowed = false;
+            writes.release();
+            await removal;
+            expect(await waiting).toBe("paused");
+            await settle();
+            expect(texts(handle)).toEqual([]);
+            await expectOnHold("r-pause");
+
+            expect(await manager.continueAfterRestart("r-pause", opts)).toBe("done");
+            await finishTurn();
+            await finishTurn();
+            await finishTurn();
+            expect(texts(handle)).toEqual(["go on", "A", "B"]);
+        });
+
+        test("a failed send rejects and keeps the queue on hold", async () => {
+            const { handle } = resumeWithQueue("r-reject", AB);
+            handle.sendImpl = async () => {
+                throw new Error("agent is gone");
+            };
+            await expectRejects(
+                manager.continueAfterRestart("r-reject", {
+                    ...defaults,
+                    message: "go on",
+                    releaseQueue: true,
+                }),
+                "agent is gone",
+            );
+            await settle();
+            expect(texts(handle)).toEqual([]);
+            await expectOnHold("r-reject");
+        });
+
+        test("an unconfirmed first message stays on hold, and the message still goes out", async () => {
+            const { handle, finishTurn } = resumeWithQueue("r-uncertain", [
+                { text: "A", deliveryState: "uncertain" },
+                { text: "B" },
+            ]);
+            await manager.continueAfterRestart("r-uncertain", {
+                ...defaults,
+                message: "go on",
+                releaseQueue: true,
+            });
+            await finishTurn();
+            expect(texts(handle)).toEqual(["go on"]);
+            await expectOnHold("r-uncertain");
+        });
+
+        test("an unread result is marked again until someone views the chat", async () => {
+            resumeWithQueue("r-unread", []);
+            await manager.continueAfterRestart("r-unread", { ...defaults, unread: true });
+            expect(manager.getGlobalSessionStatus("r-unread")).toBe("attention");
+            await manager.visit("r-unread", manager.getUnseenOutcomeId("r-unread") ?? "", {
+                clientId: "ui",
+                principal: "local",
+            });
+            expect(manager.getGlobalSessionStatus("r-unread")).not.toBe("attention");
+        });
+    });
+
     test("mobile policy allows all 5 queue RPCs and queue-changed broadcast", async () => {
         const guard = createMobileWsGuard({
             taskStore,

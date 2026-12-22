@@ -141,7 +141,7 @@ interface DirectSend {
 }
 
 /** What a chat is doing, for deciding whether Taskflow can restart. */
-export interface ChatActivity {
+interface ChatActivity {
     sessionId: string;
     /** Ignores background work; the caller decides what that means. Null = nothing running. */
     state: Exclude<ChatBusyState, "background"> | null;
@@ -189,6 +189,8 @@ interface LiveSdkSession extends SdkSessionState {
     inFlightQueueOp: InFlightQueueOp | null;
     /** Prompt id currently handed off to the driver (stamped `uncertain` on disk checkpoints until settled). */
     dispatchingQueuePromptId: string | null;
+    /** `continueAfterRestart` is handing over its message: the queue comes after it. */
+    recoveryHold: boolean;
     /** Prevents scheduling redundant drain microtasks. */
     drainScheduled: boolean;
     /** Serializes all queue checkpoint writes and state commits for this session. */
@@ -1308,6 +1310,15 @@ export class SdkSessionManager {
         );
     }
 
+    getStartedBy(sessionId: string): string | null {
+        return this.startedBySessionIds.get(sessionId) ?? null;
+    }
+
+    /** After a resume: links a chat to the one that started it, which may not be live yet. */
+    restoreStartedBy(sessionId: string, startedBySessionId: string): void {
+        this.startedBySessionIds.set(sessionId, startedBySessionId);
+    }
+
     private forgetLaunchLinks(sessionId: string): void {
         this.associatedMobileSessionIds.delete(sessionId);
         this.startedBySessionIds.delete(sessionId);
@@ -1465,6 +1476,7 @@ export class SdkSessionManager {
             stopGeneration: 0,
             inFlightQueueOp: null,
             dispatchingQueuePromptId: null,
+            recoveryHold: false,
             drainScheduled: false,
             queueMutationChain: Promise.resolve(),
             pendingQueueMutations: 0,
@@ -2803,6 +2815,7 @@ export class SdkSessionManager {
     private canAutoDrain(session: LiveSdkSession): boolean {
         return (
             !this.sendingHeld &&
+            !session.recoveryHold &&
             !session.closed &&
             !session.ingestionClosed &&
             !this.closingSessionIds.has(session.sessionId) &&
@@ -2831,6 +2844,7 @@ export class SdkSessionManager {
                 session.inFlightQueueOp.promptId === ignoreReservationForPromptId);
         return (
             !this.sendingHeld &&
+            !session.recoveryHold &&
             session.activeSteering &&
             typeof session.handle.steerPrompt === "function" &&
             session.activeTurnId !== null &&
@@ -3966,6 +3980,77 @@ export class SdkSessionManager {
             throw err;
         }
         session.directSends.delete(send);
+    }
+
+    /**
+     * Lets a chat that was resumed after a restart go on: hands `message` to the agent ahead
+     * of the queue, then releases the queue. "paused" means nothing was sent or released.
+     */
+    async continueAfterRestart(
+        sessionId: string,
+        opts: {
+            message: string | null;
+            /** False keeps the queue on hold. */
+            releaseQueue: boolean;
+            /** Sets the "finished, not read yet" mark. */
+            unread: boolean;
+            /** Asked in the tick of the hand-off. */
+            mayHandOff: () => boolean;
+        },
+    ): Promise<"done" | "paused"> {
+        const session = this.requireMutableSession(sessionId);
+        while (session.pendingQueueMutations > 0) {
+            await session.queueMutationChain;
+        }
+        if (this.requireMutableSession(sessionId) !== session) {
+            throw new Error(`SDK session restarted: ${sessionId}`);
+        }
+
+        // No `await` from here until the driver call.
+        if (!opts.mayHandOff()) return "paused";
+        // The owner pressed Stop since the resume.
+        if (session.stopGeneration > 0) return "done";
+        if (opts.unread) {
+            session.unseenOutcomeId = randomUUID();
+            this.publishStatus(session);
+        }
+        const releases =
+            opts.releaseQueue &&
+            session.queueHeld &&
+            session.queuedPrompts[0]?.deliveryState !== "uncertain";
+        if (opts.message === null && !releases) return "done";
+
+        // Released in memory only, so a Stop or a failed turn from now on sets the hold again.
+        // Nothing needs saving first: after a crash the queue comes back on hold anyway.
+        session.recoveryHold = true;
+        if (releases) session.queueHeld = false;
+        try {
+            if (opts.message !== null) {
+                const alreadyDispatching = session.dispatchingPrompt;
+                session.dispatchingPrompt = true;
+                try {
+                    await session.handle.sendPrompt(opts.message);
+                } catch (err) {
+                    if (session.queuedPrompts.length > 0) session.queueHeld = true;
+                    throw err;
+                } finally {
+                    if (!alreadyDispatching) session.dispatchingPrompt = false;
+                }
+            }
+        } finally {
+            if (releases) {
+                await this.commitQueueChange(session, (cur) => cur, {
+                    bypassAdmissionCap: true,
+                    commitInMemoryOnPersistFailure: true,
+                    skipIfUnchanged: true,
+                }).catch((err: unknown) => {
+                    console.error(`[sdk] Failed to save the queue of ${sessionId}:`, err);
+                });
+            }
+            session.recoveryHold = false;
+            this.scheduleQueueDrain(session);
+        }
+        return "done";
     }
 
     async editQueuedPrompt(
