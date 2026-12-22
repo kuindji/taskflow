@@ -58,6 +58,7 @@ export const SlashMenu = memo(function SlashMenu(props: {
                                 accessibilityLabel={
                                     description ? `/${name}, ${description}` : `/${name}`
                                 }
+                                accessibilityHint={argumentHint}
                                 onPress={() => onPick(name)}
                                 style={({ pressed }) => [
                                     styles.row,

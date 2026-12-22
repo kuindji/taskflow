@@ -104,12 +104,14 @@ await mock.module("react-native", () => ({
         onPress?: () => void;
         disabled?: boolean;
         accessibilityLabel?: string;
+        accessibilityHint?: string;
     }) =>
         createElement(
             "button",
             {
                 type: "button",
                 "aria-label": props.accessibilityLabel,
+                "aria-description": props.accessibilityHint,
                 disabled: props.disabled,
                 onClick: props.disabled ? undefined : props.onPress,
             },
@@ -390,6 +392,13 @@ describe("Composer slash menu", () => {
         expect(container.textContent).toContain("Commands");
         expect(container.textContent).toContain("Skills");
         expect(container.textContent).toContain("<instructions>");
+        // The label replaces the row's text for VoiceOver, so the arguments go in the hint.
+        expect(
+            Array.from(container.querySelectorAll("[aria-description]")).map((row) => [
+                row.getAttribute("aria-label"),
+                row.getAttribute("aria-description"),
+            ]),
+        ).toEqual([["/compact, Summarize the conversation", "<instructions>"]]);
         await type("/com");
         expect(rowLabels(container)).toEqual(["/compact, Summarize the conversation"]);
         expect(commandRequests()).toEqual([{ type: MSG.SDK_SESSION_COMMANDS, sessionId: "s1" }]);
