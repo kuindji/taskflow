@@ -400,11 +400,12 @@ export class TaskStore {
         // Noted by the reads themselves: another instance may finish its write
         // between a first look at a file and a second.
         const unreadable = new Set<string>();
-        const [tasks, archived, projects] = await Promise.all([
-            this.listTasks(undefined, unreadable),
-            this.listArchived(unreadable),
-            this.listProjects(unreadable),
-        ]);
+        // The active tasks twice: a task that another instance archives or unarchives
+        // meanwhile is written to its new folder first, so one of the reads has it.
+        const tasks = await this.listTasks(undefined, unreadable);
+        const archived = await this.listArchived(unreadable);
+        tasks.push(...(await this.listTasks(undefined, unreadable)));
+        const projects = await this.listProjects(unreadable);
         if (unreadable.has(this.config.projectsFile)) return 0;
         const referenced = new Set<string>();
         for (const owner of [...tasks, ...archived, ...projects]) {

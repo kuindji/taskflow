@@ -306,6 +306,49 @@ describe("repairClosedChats", () => {
         expect(await content(sessionLog("s2", project.id))).toBe(TRANSCRIPT);
     });
 
+    it.each(["archives", "unarchives"])(
+        "the sweep finds a chat whose task another instance %s meanwhile",
+        async (change) => {
+            await giveTask(ref("s1"));
+            await writeFile(sessionLog("s1"), TRANSCRIPT);
+            const { taskStore: other } = await open();
+            if (change === "unarchives") await other.archiveTask(taskId);
+
+            const { taskStore } = await open();
+            const lists = {
+                listTasks: taskStore.listTasks.bind(taskStore),
+                listArchived: taskStore.listArchived.bind(taskStore),
+            };
+            // The task moves right after the folder it moves to was read.
+            let moved!: () => void;
+            const afterMove = new Promise<void>((resolve) => (moved = resolve));
+            let first = true;
+            const readThenMove = async () => {
+                if (!first) return;
+                first = false;
+                if (change === "archives") await other.archiveTask(taskId);
+                else await other.unarchiveTask(taskId);
+                moved();
+            };
+            const waitForMove = () => Promise.race([afterMove, Bun.sleep(100)]);
+            taskStore.listArchived = async (...args) => {
+                if (change === "unarchives") await waitForMove();
+                const archived = await lists.listArchived(...args);
+                if (change === "archives") await readThenMove();
+                return archived;
+            };
+            taskStore.listTasks = async (...args) => {
+                if (change === "archives") await waitForMove();
+                const tasks = await lists.listTasks(...args);
+                if (change === "unarchives") await readThenMove();
+                return tasks;
+            };
+
+            await taskStore.sweepOrphanSessionLogs();
+            expect(await content(sessionLog("s1"))).toBe(TRANSCRIPT);
+        },
+    );
+
     it("the sweep waits while the projects file can't be read", async () => {
         await writeFile(join(dir, "projects.json"), "[{ torn");
         await writeFile(sessionLog("s1", "some-project"), TRANSCRIPT);
@@ -563,6 +606,40 @@ describe("repairClosedChats", () => {
             const { store } = await startUp();
             expect(store.list({ taskId }).map((e) => e.ref.id)).toEqual(["s1"]);
             expect(await content(historyLog("s1"))).toBe(TRANSCRIPT);
+        });
+
+        it("loses nothing while another instance is between the two steps of archiving", async () => {
+            await giveTask(ref("s1"));
+            await writeFile(sessionLog("s1"), TRANSCRIPT);
+            const active = join(dir, "tasks", `${taskId}.json`);
+            await writeFile(join(dir, "archive", `${taskId}.json`), await readFile(active));
+
+            await startUp(undefined, ({ taskStore }) => {
+                const listTasks = taskStore.listTasks.bind(taskStore);
+                taskStore.listTasks = async (...args) => {
+                    const tasks = await listTasks(...args);
+                    await rm(active, { force: true });
+                    return tasks;
+                };
+            });
+
+            const { store } = await startUp();
+            expect(store.list({ taskId }).map((e) => e.ref.id)).toEqual(["s1"]);
+            expect(await content(historyLog("s1"))).toBe(TRANSCRIPT);
+        });
+
+        it("takes the chat out of history again when the task file can't be written", async () => {
+            await archiveWith(ref("s1"));
+            await writeFile(sessionLog("s1"), TRANSCRIPT);
+
+            const { taskStore, store } = await startUp(undefined, ({ taskStore: tasks }) => {
+                tasks.updateArchived = () => Promise.reject(new Error("disk error"));
+            });
+
+            expect(store.all()).toEqual([]);
+            expect(await content(sessionLog("s1"))).toBe(TRANSCRIPT);
+            expect(await archivedIds(taskStore)).toEqual(["s1"]);
+            expect((await startUp()).store.list({ taskId })).toHaveLength(1);
         });
 
         it("the sweep spares a transcript that could not be reclaimed", async () => {

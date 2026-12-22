@@ -69,7 +69,7 @@ async function closeArchivedChats(
             await store.put(
                 closedChatEntry(
                     {
-                        ...ref,
+                        ...(existing?.ref ?? ref),
                         closedAt: ref.closedAt ?? existing?.closedAt,
                         restoreError: ref.restoreError ?? existing?.restoreError,
                     },
@@ -80,20 +80,24 @@ async function closeArchivedChats(
         if (done) closed.add(ref.id);
     }
     if (closed.size === 0) return;
+    const settle = async (sessions: Iterable<string>) => {
+        for (const id of sessions) {
+            const entry = closed.has(id) ? store.get(id) : undefined;
+            if (entry) await attempt(id, () => settleOpenChat({ store, taskStore }, entry, owner));
+        }
+    };
     try {
         await taskStore.updateArchived(task.id, (current) => ({
             sessions: current.sessions.filter((session) => !closed.has(session.id)),
         }));
     } catch (error) {
-        // Another instance may have unarchived the task meanwhile: its chats are open again.
-        if (!(await taskStore.getTask(task.id))) throw error;
+        // The refs are still there, or another instance has unarchived the task.
+        await settle(closed);
+        throw error;
     }
-    // Or it began to, and crashed with both records there.
+    // Another instance may have begun to unarchive it, and crashed with both records there.
     const active = await taskStore.getTask(task.id);
-    for (const { id } of active?.sessions ?? []) {
-        const entry = closed.has(id) ? store.get(id) : undefined;
-        if (entry) await attempt(id, () => settleOpenChat({ store, taskStore }, entry, owner));
-    }
+    await settle((active?.sessions ?? []).map((session) => session.id));
 }
 
 /**
@@ -134,9 +138,12 @@ export async function repairClosedChats(
     }
     for (const task of archived) {
         const own = task.sessions.filter(isOwn);
-        const isStale = (ref: SessionRef) => open.has(ref.id) || keeper.get(ref.id) !== task.id;
-        const refs = own.filter((ref) => !isStale(ref));
-        const stale = own.filter(isStale);
+        const refs = own.filter((ref) => !open.has(ref.id) && keeper.get(ref.id) === task.id);
+        // Not a ref that is open on this same task: another instance may be archiving it.
+        const stale = own.filter((ref) => {
+            const openIn = open.get(ref.id);
+            return openIn ? openIn.taskId !== task.id : keeper.get(ref.id) !== task.id;
+        });
         await attempt(task.id, () => closeArchivedChats(deps, task, refs, stale));
     }
 }
