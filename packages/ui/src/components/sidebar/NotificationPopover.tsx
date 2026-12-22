@@ -115,7 +115,7 @@ function NotificationPopover({
                     </div>
                     <div className="max-h-80 overflow-y-auto">
                         {sorted.length === 0 ? (
-                            <div className="text-muted-foreground px-3 py-4 text-sm">
+                            <div className="text-ansi-comment px-3 py-4 text-sm">
                                 No notifications
                             </div>
                         ) : (
@@ -135,7 +135,7 @@ function NotificationPopover({
                                         <p className="text-foreground truncate text-sm">
                                             {notification.message}
                                         </p>
-                                        <p className="text-muted-foreground mt-0.5 text-xs">
+                                        <p className="text-ansi-comment mt-0.5 text-xs">
                                             {getProjectName(notification)} ·{" "}
                                             {formatRelativeTime(notification.createdAt)}
                                         </p>

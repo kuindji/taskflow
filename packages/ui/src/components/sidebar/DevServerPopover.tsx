@@ -95,9 +95,7 @@ function DevServerList() {
     );
 
     if (groups.length === 0) {
-        return (
-            <div className="text-muted-foreground px-3 py-4 text-sm">No dev servers running</div>
-        );
+        return <div className="text-ansi-comment px-3 py-4 text-sm">No dev servers running</div>;
     }
 
     return (
@@ -106,7 +104,7 @@ function DevServerList() {
                 <div key={group.key}>
                     <div
                         data-dev-server-group=""
-                        className="text-muted-foreground truncate px-3 pt-2 pb-1 text-xs">
+                        className="text-ansi-comment truncate px-3 pt-2 pb-1 text-xs">
                         {group.title}
                     </div>
                     <ul>
@@ -125,7 +123,7 @@ function DevServerList() {
                                             <p className="text-foreground truncate text-sm">
                                                 {server.label}
                                             </p>
-                                            <p className="text-muted-foreground text-xs">
+                                            <p className="text-ansi-comment text-xs">
                                                 pid {server.pid} ·{" "}
                                                 {formatRelativeTime(server.registeredAt)}
                                             </p>
@@ -140,7 +138,7 @@ function DevServerList() {
                                         </Button>
                                     </div>
                                     {error && (
-                                        <p className="text-destructive mt-1 pl-4 text-xs">
+                                        <p className="text-destructive-text mt-1 pl-4 text-xs">
                                             {error}
                                         </p>
                                     )}

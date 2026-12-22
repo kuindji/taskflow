@@ -28,7 +28,7 @@ export const menuSeparator = "bg-foreground/11 mx-2 my-1 h-px";
  * takes the full colour while the row is highlighted. The ring tells focus from selection.
  */
 export const popoverRow =
-    "hover:bg-foreground/8 focus-visible:bg-foreground/8 focus-visible:ring-ring focus-visible:ring-1 focus-visible:ring-inset hover:[&_.text-ansi-comment]:text-foreground focus-visible:[&_.text-ansi-comment]:text-foreground flex w-full cursor-default items-center rounded-[5px] px-2 py-[5px] text-left text-xs outline-hidden";
+    "hover:bg-foreground/8 focus-visible:bg-foreground/8 focus-visible:ring-foreground focus-visible:ring-1 focus-visible:ring-inset hover:[&_.text-ansi-comment]:text-foreground focus-visible:[&_.text-ansi-comment]:text-foreground flex w-full cursor-default items-center rounded-[5px] px-2 py-[5px] text-left text-xs outline-hidden";
 
 export const popoverRowSelected = "bg-foreground/8 [&_.text-ansi-comment]:text-foreground";
 
