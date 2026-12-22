@@ -3265,7 +3265,9 @@ export class SdkSessionManager {
     ): Promise<SdkSessionCommandsResponse> {
         const requireLive = (): LiveSdkSession => {
             const live = this.publishedLiveSession(sessionId);
-            if (!live || live.closed) throw new Error(`SDK session not found: ${sessionId}`);
+            if (!live || live.closed || this.closingSessionIds.has(sessionId)) {
+                throw new Error(`SDK session not found: ${sessionId}`);
+            }
             return live;
         };
         const session = requireLive();

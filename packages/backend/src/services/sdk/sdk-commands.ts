@@ -43,6 +43,11 @@ function shorten(text: string): string {
     return `${head}…`;
 }
 
+/** False for names that can't be sent as `/name`: blank, or led by whitespace or a slash. */
+export function isSendableCommandName(name: string): boolean {
+    return /^[^\s/]/.test(name);
+}
+
 export function toSdkCommand(raw: {
     name: string;
     description?: string;

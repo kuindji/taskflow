@@ -60,7 +60,7 @@ import { extractToolOutputImageBlocks } from "../media/tool-images";
 import { createProcessStopper, type StopCallOptions, type StopProcess } from "../process-stopper";
 import { buildShellPath } from "../shell-path";
 import { resolveClaudeLaunchDescriptor, type ClaudeLaunchDescriptor } from "./claude-executable";
-import { toSdkCommand } from "./sdk-commands";
+import { isSendableCommandName, toSdkCommand } from "./sdk-commands";
 import type {
     SdkDriverCallbacks,
     SdkDriverHandle,
@@ -210,7 +210,8 @@ function parseClaudeCommands(raw: readonly unknown[]): SdkCommand[] {
         if (!isRecord(entry)) continue;
         const name = asString(entry.name);
         const description = asString(entry.description);
-        if (!name || name.startsWith("__") || description?.startsWith("(removed)")) continue;
+        if (!name || !isSendableCommandName(name)) continue;
+        if (name.startsWith("__") || description?.startsWith("(removed)")) continue;
         const aliases = Array.isArray(entry.aliases) ? entry.aliases : [];
         commands.push(
             toSdkCommand({

@@ -1296,6 +1296,8 @@ describe("ClaudeSdkDriver", () => {
                 commandsChanged([
                     { description: "nameless", argumentHint: "" },
                     { name: "", description: "empty name", argumentHint: "" },
+                    { name: "   ", description: "blank name", argumentHint: "" },
+                    { name: "/compact", description: "slash in the name", argumentHint: "" },
                     null,
                     "compact",
                     {

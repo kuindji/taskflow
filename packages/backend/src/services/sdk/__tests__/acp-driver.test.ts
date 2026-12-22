@@ -2760,6 +2760,8 @@ describe("AcpDriver", () => {
             advertise([
                 { name: "goal", description: "Set a goal", input: { hint: "<goal>" } },
                 { name: "unslop", description: "Cut AI\ntells" },
+                { name: "   ", description: "blank name" },
+                { name: "/goal", description: "slash in the name" },
             ]);
             expect(await handle.listCommands?.()).toEqual([
                 {

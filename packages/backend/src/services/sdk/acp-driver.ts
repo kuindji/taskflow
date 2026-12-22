@@ -100,7 +100,7 @@ import {
     type ParsedAcpElicitationForm,
 } from "./acp-elicitation";
 
-import { isRootPathProse, toSdkCommand } from "./sdk-commands";
+import { isRootPathProse, isSendableCommandName, toSdkCommand } from "./sdk-commands";
 import { isPathInsideWorkspace, mergeAcpChangedPaths } from "./workspace-guard";
 
 export type AcpAgentType = AcpProtocolAgentType;
@@ -5382,6 +5382,7 @@ export class AcpDriver implements SdkSessionDriver {
             listCommands: async () => {
                 const commands: SdkCommand[] = [];
                 for (const command of availableCommands.values()) {
+                    if (!isSendableCommandName(command.name)) continue;
                     if (this.agentType === "opencode" && !OPENCODE_SAFE_COMMANDS.has(command.name))
                         continue;
                     const isKimiSkill =

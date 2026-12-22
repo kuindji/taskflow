@@ -4659,6 +4659,21 @@ describe("SdkSessionManager", () => {
             await rejected;
         });
 
+        test("a session that is still closing is not found", async () => {
+            const { handle, asked, release } = heldBackHandle();
+            let releaseClose!: () => void;
+            handle.closeGate = new Promise<void>((resolve) => (releaseClose = resolve));
+            startSession(handle);
+            const rejected = expectRejects(manager.listCommands("s-cmd"), "SDK session not found");
+            await asked;
+            const stopping = manager.stopSession("s-cmd");
+            release();
+            await rejected;
+            await expectRejects(manager.listCommands("s-cmd"), "SDK session not found");
+            releaseClose();
+            await stopping;
+        });
+
         test("an answer from a replaced generation is dropped", async () => {
             const { handle, asked, release } = heldBackHandle();
             startSession(handle);
