@@ -174,15 +174,60 @@ describe("naming a chat", () => {
         });
     }
 
+    async function otherTask() {
+        const task = await harness.store.getTask(taskId);
+        const projectId = task?.projectId ?? "";
+        return harness.store.createTask({ projectId, title: "Other", description: "" });
+    }
+
+    it("keeps the last of two names another backend saves while the chat moves", async () => {
+        const id = await startSdk();
+        const { store, lifecycle } = harness;
+        const target = await otherTask();
+        const move = store.moveSessionHistory.bind(store);
+        store.moveSessionHistory = async (...args: Parameters<typeof move>) => {
+            await move(...args);
+            await renameElsewhere("First");
+            const update = store.updateTask.bind(store);
+            store.updateTask = async (...change: Parameters<typeof update>) => {
+                const result = await update(...change);
+                if (change[0] !== taskId) return result;
+                // The chat has just left its old task.
+                store.updateTask = update;
+                await update(target.id, (task) => ({
+                    sessions: task.sessions.map((ref) => ({
+                        ...ref,
+                        label: "Final",
+                        labelSource: "fixed" as const,
+                    })),
+                }));
+                return result;
+            };
+        };
+        await lifecycle.moveSession(id, { taskId: target.id });
+        expect((await store.getTask(target.id))?.sessions).toMatchObject([{ id, label: "Final" }]);
+    });
+
+    it("renames a chat that another backend moves at the same moment", async () => {
+        const id = await startSdk();
+        const { store, lifecycle } = harness;
+        const target = await otherTask();
+        const update = store.updateTask.bind(store);
+        store.updateTask = async (...args: Parameters<typeof update>) => {
+            store.updateTask = update;
+            const { sessions = [] } = (await store.getTask(taskId)) ?? {};
+            await update(target.id, { sessions });
+            await update(taskId, { sessions: [] });
+            return update(...args);
+        };
+        expect(await lifecycle.renameSession(id, "Mine")).toBe(true);
+        expect((await store.getTask(target.id))?.sessions).toMatchObject([{ id, label: "Mine" }]);
+    });
+
     it("keeps a name another backend saves while the chat moves", async () => {
         const id = await startSdk();
         const { store, lifecycle } = harness;
-        const task = await store.getTask(taskId);
-        const target = await store.createTask({
-            projectId: task?.projectId ?? "",
-            title: "Other",
-            description: "",
-        });
+        const target = await otherTask();
         const move = store.moveSessionHistory.bind(store);
         store.moveSessionHistory = async (...args: Parameters<typeof move>) => {
             await move(...args);
@@ -261,6 +306,7 @@ describe("naming a chat", () => {
             ["is one line", "\nFix login\nBecause it fails", "Fix login"],
             ["has at most 80 characters", "word ".repeat(40), "word ".repeat(16).trim()],
             ["falls back to the message when empty", ' ""\n', "Why does the login test fail"],
+            ["falls back to the message when blank", '"  "', "Why does the login test fail"],
             [
                 "falls back to the message when the agent fails",
                 new Error("no agent"),

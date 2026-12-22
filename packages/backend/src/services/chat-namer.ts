@@ -1,5 +1,6 @@
 import { isAgentType } from "@taskflow/shared";
 import type { SessionOwnerRef } from "@taskflow/shared";
+import { tmpdir } from "os";
 import type { BuiltinActionRunner } from "./builtin-action-runner";
 import { isNamingText, readFirstNativeMessage } from "./first-message";
 import type { FoundChat } from "./session-lifecycle";
@@ -62,7 +63,8 @@ function firstLine(text: string): string {
 function cleanName(output: string): string {
     const name = firstLine(output)
         .replace(/^["'`“”]+|["'`“”]+$/g, "")
-        .replace(/\.+$/, "");
+        .replace(/\.+$/, "")
+        .trim();
     return cut(name, MAX_NAME_LENGTH);
 }
 
@@ -94,7 +96,8 @@ export function createChatNamer(deps: ChatNamerDeps): ChatNamer {
             const output = await builtinActionRunner.runHeadless(
                 "builtin:chat-name",
                 { message },
-                { project: await findProject(owner) },
+                // Some agents keep a conversation of this: not in a folder where chats run.
+                { project: await findProject(owner), cwd: tmpdir() },
             );
             return cleanName(output);
         } catch {

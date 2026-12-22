@@ -2,7 +2,7 @@ import { isSdkSlashCommandPrompt } from "@taskflow/shared";
 import type { AgentType } from "@taskflow/shared";
 import type { Database } from "bun:sqlite";
 import { homedir } from "os";
-import { join } from "path";
+import { join, resolve } from "path";
 import { withoutKimiInstructions } from "./internal-agent-skill";
 import { antigravityHome, findConversationFile } from "./native-session-discovery";
 import { queryReadOnly } from "./read-only-db";
@@ -120,6 +120,12 @@ async function firstInFile(
     return null;
 }
 
+function openCodeDbPath(homeDir?: string): string {
+    if (homeDir) return join(homeDir, "opencode.db");
+    const home = join(homedir(), ".local", "share", "opencode");
+    return resolve(home, process.env.OPENCODE_DB || "opencode.db");
+}
+
 /** OpenCode keeps chats in `session_message` since version 2, before that in `message` and `part`. */
 function firstOpenCodeMessage(db: Database, id: string): string | null {
     const hasTable = (name: string) =>
@@ -179,8 +185,7 @@ export async function readFirstNativeMessage(
 ): Promise<string | null> {
     try {
         if (type === "opencode") {
-            const home = homeDir ?? join(homedir(), ".local", "share", "opencode");
-            return queryReadOnly(join(home, "opencode.db"), (db) =>
+            return queryReadOnly(openCodeDbPath(homeDir), (db) =>
                 firstOpenCodeMessage(db, nativeSessionId),
             );
         }

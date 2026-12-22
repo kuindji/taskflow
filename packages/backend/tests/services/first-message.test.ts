@@ -309,6 +309,18 @@ describe("the first message in an agent's own files", () => {
         expect(await readFirstNativeMessage("pi", path, { homeDir })).toBe(text);
     });
 
+    it("finds OpenCode's database where the environment says", async () => {
+        await FIXTURES.OpenCode.write(homeDir, [FIXTURES.OpenCode.message("Hello there")]);
+        const before = process.env.OPENCODE_DB;
+        process.env.OPENCODE_DB = join(homeDir, "opencode.db");
+        try {
+            expect(await readFirstNativeMessage("opencode", ID, {})).toBe("Hello there");
+        } finally {
+            if (before === undefined) delete process.env.OPENCODE_DB;
+            else process.env.OPENCODE_DB = before;
+        }
+    });
+
     it("reads from Kimi what the user wrote, not the instructions typed in with it", async () => {
         const prompt = "Find the failing login test\n\n---\n\nStack trace follows";
         const { initialInput } = buildAgentLaunchSpec(

@@ -1107,11 +1107,13 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
         }
     }
 
+    /** False when the owner does not list the session any more. */
     async function patchOwnedSessionRef(
         owner: SessionOwner,
         sessionId: string,
         patch: SessionRefPatch,
-    ): Promise<void> {
+    ): Promise<boolean> {
+        let isListed = false;
         // What clients see of a chat that is resuming.
         const prior = priorInterruptedRefs.get(sessionId);
         if (prior) {
@@ -1120,16 +1122,20 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
         if (owner.master) {
             const session = await findOwnedSessionRef(owner, sessionId);
             if (session) {
+                isListed = true;
                 await taskStore.updateMasterSession(sessionId, patchRef(session, patch));
             }
         } else {
             await updateOwnerSessions(owner, (sessions) =>
-                sessions.map((session) =>
-                    session.id === sessionId ? patchRef(session, patch) : session,
-                ),
+                sessions.map((session) => {
+                    if (session.id !== sessionId) return session;
+                    isListed = true;
+                    return patchRef(session, patch);
+                }),
             );
         }
         await broadcastOwner(owner);
+        return isListed;
     }
 
     function broadcastClosedChats({ taskId, projectId }: SessionOwner): void {
@@ -4187,14 +4193,12 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
             }
             sdkSessionManager?.onSessionOwnerChanged(sessionId, destination);
             if (rename) {
-                await patchOwnedSessionRef(destination, sessionId, rename).catch(
-                    (error: unknown) => {
-                        console.error(
-                            `[session] Failed to keep the new name of ${sessionId}:`,
-                            error,
-                        );
-                    },
-                );
+                // Unless it was renamed again, at its new place.
+                await patchOwnedSessionRef(destination, sessionId, (current) =>
+                    renameSince(ref, current) ? {} : rename,
+                ).catch((error: unknown) => {
+                    console.error(`[session] Failed to keep the new name of ${sessionId}:`, error);
+                });
             }
             return source;
         });
@@ -4256,7 +4260,10 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
         { ref, owner, isOpen }: FoundChat,
         patch: SessionRefPatch,
     ): Promise<void> {
-        if (isOpen) return patchOwnedSessionRef(owner, ref.id, patch);
+        if (isOpen) {
+            await patchOwnedSessionRef(owner, ref.id, patch);
+            return;
+        }
         await closedChats?.patch(ref.id, (current) => ({
             ...current,
             ref: patchRef(current.ref, patch),
@@ -4285,11 +4292,14 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
         callerCtx?: ClientContext,
     ): Promise<boolean> {
         return sessionQueue.run(sessionId, async () => {
-            const found = await findSession(sessionId);
-            if (!found) return false;
-            await assertMobileChatAccess(callerCtx, found.session, found.owner, "renamed");
-            await patchOwnedSessionRef(found.owner, sessionId, { label, labelSource: "fixed" });
-            return true;
+            for (;;) {
+                const found = await findSession(sessionId);
+                if (!found) return false;
+                await assertMobileChatAccess(callerCtx, found.session, found.owner, "renamed");
+                const name = { label, labelSource: "fixed" as const };
+                if (await patchOwnedSessionRef(found.owner, sessionId, name)) return true;
+                // Another instance moved or closed it since: look again.
+            }
         });
     }
 
