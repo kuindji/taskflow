@@ -5,7 +5,7 @@
 - Spec approved by the owner on 2026-12-22.
 - Plan written 2026-12-22. Codex review round 1: 11 findings, all confirmed and fixed. Round 2: 7 findings, all confirmed and fixed. A live probe corrected one: Codex sends no `thread/settings/updated` when nothing changed, so the review gate compares with the last reported settings instead of always waiting. Round 3: 5 findings, all confirmed and fixed; among them the sandbox check, which now compares the whole policy. Round 4: 2 findings, both confirmed and fixed. Round 5 (last change only): 3 findings, all caused by a special deadline for compact. The deadline is gone: compact waits like an ordinary `turn/start`. No round 6, since this removed code paths and added none.
 - Section 1: done, commits `c986b4e7`..`5839d9d4`. Codex review, 4 rounds: 5 findings confirmed and fixed (closing session, unsendable names, Kimi names its parser misreads, Claude names listed twice, Kimi built-ins shadowed by a skill). One left as is: right after a Claude crash, while its process cleanup is pending, the list still answers; every prompt is refused then anyway.
-- Section 2: done, commits `3778eea8`..`6973db04`. Codex review, 5 rounds: 16 findings, 13 confirmed and fixed, 3 declined (last point under From Section 2). Round 5 still found one real problem (a failed force stop left `/compact` waiting). It is fixed with a test in `6973db04`, but no reviewer has seen that fix, because the chain allows five rounds.
+- Section 2: done, commits `3778eea8`..`6973db04`. Codex review, 5 rounds: 15 findings, 12 confirmed and fixed, 3 declined (last point under From Section 2). Round 5 still found one real problem (a failed force stop left `/compact` waiting). It is fixed with a test in `6973db04`, but no reviewer has seen that fix, because the chain allows five rounds.
 - Sections 3–5: not started.
 
 - Plan approved by the owner on 2026-12-22, to run as chained Taskflow sessions: Opus implements, Sol reviews.
@@ -27,7 +27,7 @@
 - `review/start` answers late, so it has no RPC timeout. The send stops waiting after `initTimeoutMs`; a later answer still counts. Until it comes, other prompts are refused with "Codex hasn't answered the last /review yet".
 - While the skill list is not loaded, `/run the tests` and other text that starts like a root folder waits for the list too, because a skill can have that name. A known skill name wins over the root-folder rule.
 - `/compact` also puts the chat's settings on the thread first, as the spec says; Task 2.3 left that out. A failed update does not stop it.
-- After a settings update with an unclear result, the driver treats the new settings as sent, so the next turn does not undo them.
+- After a settings update with an unclear result, the driver assumes Codex took the model and effort, so resetting them to a default Codex never named is refused, as after a normal turn.
 - `fixtures/codex-schemas.json` was regenerated whole from Codex 0.179.0 (it was 0.177.3).
 - Seen live: `thread/settings/updated` comes only when something changed, also for `turn/start` with changed settings, before its reply. `skills/changed` comes about 70 ms after `thread/start`.
 - The finished driver has not run against a live Codex yet; Section 5 does that.
