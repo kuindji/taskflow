@@ -122,8 +122,8 @@ async function firstInFile(
 
 function openCodeDbPath(homeDir?: string): string {
     if (homeDir) return join(homeDir, "opencode.db");
-    const home = join(homedir(), ".local", "share", "opencode");
-    return resolve(home, process.env.OPENCODE_DB || "opencode.db");
+    const dataHome = process.env.XDG_DATA_HOME || join(homedir(), ".local", "share");
+    return resolve(dataHome, "opencode", process.env.OPENCODE_DB || "opencode.db");
 }
 
 /** OpenCode keeps chats in `session_message` since version 2, before that in `message` and `part`. */

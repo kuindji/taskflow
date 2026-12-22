@@ -150,6 +150,57 @@ describe("finding a terminal chat's conversation after its first message", () =>
         expect(await idOf(b)).toBeUndefined();
     });
 
+    it("doesn't take the conversation that another chat started with a command", async () => {
+        const { ptyManager, lifecycle } = harness;
+        const a = await start({ prompt: "A" });
+        disk.push("first of a");
+        await answer(a);
+        expect(await idOf(a)).toBe("first of a");
+        const b = await start();
+        ptyManager.write(a, "/new\r");
+        ptyManager.write(a, "hello\r");
+        disk.push("second of a");
+        ptyManager.write(b, "\r");
+        await answer(b);
+        expect(await idOf(b)).toBeUndefined();
+        await lifecycle.closeClientSession(b);
+
+        // The same after it was closed and restored.
+        await lifecycle.closeClientSession(a);
+        await lifecycle.drainSessionOutput();
+        expect((await lifecycle.restoreClosedChat(a)).outcome).toBe("resumed");
+        disk = ["first of a", "second of a"];
+        const c = await start();
+        ptyManager.write(a, "/new\r");
+        disk.push("third of a");
+        ptyManager.write(c, "\r");
+        await answer(c);
+        expect(await idOf(c)).toBeUndefined();
+    });
+
+    it("doesn't take the conversation of a headless run in the same folder", async () => {
+        const chat = await start({ type: "opencode" });
+        const end = harness.lifecycle.noteHeadlessRun({
+            type: "opencode",
+            cwd: harness.projectPath,
+        });
+        disk.push("commit message");
+        end();
+        harness.ptyManager.write(chat, "\r");
+        await answer(chat);
+        expect(await idOf(chat)).toBeUndefined();
+
+        // One that ran before the chat was opened is in its baseline.
+        await harness.lifecycle.closeClientSession(chat);
+        await harness.lifecycle.drainSessionOutput();
+        await Bun.sleep(2);
+        const later = await start({ type: "opencode" });
+        enter(later);
+        disk.push("later");
+        await answer(later);
+        expect(await idOf(later)).toBe("later");
+    });
+
     it("gives nobody the only conversation when both chats end at once", async () => {
         const a = await start({ prompt: "A" });
         const b = await start({ prompt: "B" });

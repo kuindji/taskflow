@@ -32,6 +32,8 @@ export interface ConversationSearch {
     /** When its process ended. */
     endedAt?: number;
     wasUsed: () => boolean;
+    /** Whether it may have written more conversations than the one that was found. */
+    mayHaveLeft?: () => boolean;
     /** Once found. */
     nativeSessionId?: string;
 }
@@ -71,7 +73,7 @@ export function createConversationFinder(deps: ConversationFinderDeps) {
         return [...searches].some(
             (other) =>
                 other !== search &&
-                other.nativeSessionId === undefined &&
+                (other.nativeSessionId === undefined || other.mayHaveLeft?.()) &&
                 other.type === search.type &&
                 other.cwd === search.cwd &&
                 other.homeDir === search.homeDir &&
@@ -132,6 +134,11 @@ export function createConversationFinder(deps: ConversationFinderDeps) {
     }
 
     return {
+        /** Only so that the others know of it: this one isn't looked for. */
+        add(search: ConversationSearch): void {
+            searches.add(search);
+        },
+
         /** Call before the baseline is taken, with the launch lock held. Returns what lets go of it. */
         begin(search: ConversationSearch, release: ReleaseLaunchLock): () => Promise<void> {
             searches.add(search);

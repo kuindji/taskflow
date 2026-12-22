@@ -81,6 +81,7 @@ import { isMissingFileError } from "./task-store-helpers";
 import { writeFileAtomic } from "./write-file-atomic";
 import { normalizeOwner, ownerFromKey, ownerIdOf, ownerKey, sameOwner } from "./session-owner";
 import { buildShellPath } from "./shell-path";
+import { createInputReader } from "./terminal-input";
 import type { ClientContext } from "../ws/router";
 import type { MediaAudience } from "./media/media-access";
 import { SdkSessionLiveError, type SdkSessionManager } from "./sdk/sdk-session-manager";
@@ -114,15 +115,15 @@ export interface ConversationReport {
 interface CliLaunch {
     /** Something was sent during this launch. */
     sent: boolean;
+    /** A command was typed that may have opened another conversation. */
+    mayHaveLeft: boolean;
+    readInput: ReturnType<typeof createInputReader>;
     startedAt: number;
     /** Without a ref: a scheduled run. */
     isInternal: boolean;
     /** Only for an agent that doesn't say which conversation it writes. */
     search?: ConversationSearch;
 }
-
-/** What Enter sends: plainly, and in the kitty keyboard protocol. */
-const ENTER_INPUTS = ["\r", "\x1b[13u"];
 
 /** How long a restore waits for the chat's old process. */
 const CLOSING_TIMEOUT_MS = 5_000;
@@ -1368,10 +1369,25 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
         );
     }
 
+    /** An agent's one-shot run, whose conversation no chat may take. Returns what to call at its end. */
+    function noteHeadlessRun(run: { type: AgentType; cwd: string }): () => void {
+        const search: ConversationSearch = {
+            ...run,
+            baseline: new Set(),
+            startedAt: Date.now(),
+            wasUsed: () => true,
+        };
+        conversationFinder.add(search);
+        return () => conversationFinder.settle(search);
+    }
+
     /** Whatever a client types into a terminal session. */
     function noteSessionInput(sessionId: string, data: string): void {
         const launch = cliLaunches.get(sessionId);
-        if (!launch || launch.sent || !ENTER_INPUTS.some((enter) => data.includes(enter))) return;
+        if (!launch) return;
+        const input = launch.readInput(data);
+        if (input.mayLeaveConversation) launch.mayHaveLeft = true;
+        if (launch.sent || !input.isSent) return;
         launch.sent = true;
         void sessionQueue
             .run(sessionId, async () => {
@@ -2515,11 +2531,14 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
             }
             const cliLaunch: CliLaunch = {
                 sent: Boolean(prompt) && !opts.resumeSession,
+                mayHaveLeft: false,
+                readInput: createInputReader(),
                 startedAt: Date.now(),
                 isInternal: opts.internal ?? false,
             };
+            const resumedNativeId = opts.resumeSession?.nativeSessionId;
             const search: ConversationSearch | undefined =
-                needsNativeDiscovery && isAgentType(type)
+                isAgentType(type) && (needsNativeDiscovery || resumedNativeId)
                     ? {
                           type,
                           cwd,
@@ -2527,6 +2546,8 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
                           baseline: new Set(),
                           startedAt: cliLaunch.startedAt,
                           wasUsed: () => cliLaunch.sent,
+                          mayHaveLeft: () => cliLaunch.mayHaveLeft,
+                          ...(resumedNativeId && { nativeSessionId: resumedNativeId }),
                       }
                     : undefined;
             cliLaunch.search = search;
@@ -2536,8 +2557,9 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
                 search && acquiredNativeLaunchLock
                     ? conversationFinder.begin(search, acquiredNativeLaunchLock)
                     : null;
+            if (search && !releaseNativeLaunchLock) conversationFinder.add(search);
             try {
-                if (search) {
+                if (search && needsNativeDiscovery) {
                     search.baseline = await nativeSessionDiscovery.capture(
                         search.type,
                         cwd,
@@ -4345,6 +4367,7 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
         createSession,
         createSessionWithMeta,
         setSdkSessionManager,
+        noteHeadlessRun,
         noteSessionInput,
         purgeClosedChats,
         resumeSession,

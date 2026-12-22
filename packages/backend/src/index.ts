@@ -255,7 +255,11 @@ async function main() {
         const fileWatcher = new FileWatcher();
         const settingsStore = new SettingsStore(config.settingsFile);
         const builtinActions = createBuiltinActions({ flowStore });
-        const builtinActionRunner = createBuiltinActionRunner({ builtinActions, settingsStore });
+        const builtinActionRunner = createBuiltinActionRunner({
+            builtinActions,
+            settingsStore,
+            onConversation: (run) => sessionLifecycle.noteHeadlessRun(run),
+        });
         const trayStateTracker = new TrayStateTracker();
 
         const shells = await detectShells();

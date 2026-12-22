@@ -311,13 +311,20 @@ describe("the first message in an agent's own files", () => {
 
     it("finds OpenCode's database where the environment says", async () => {
         await FIXTURES.OpenCode.write(homeDir, [FIXTURES.OpenCode.message("Hello there")]);
-        const before = process.env.OPENCODE_DB;
-        process.env.OPENCODE_DB = join(homeDir, "opencode.db");
+        const { OPENCODE_DB, XDG_DATA_HOME } = process.env;
         try {
+            process.env.OPENCODE_DB = join(homeDir, "opencode.db");
             expect(await readFirstNativeMessage("opencode", ID, {})).toBe("Hello there");
+            delete process.env.OPENCODE_DB;
+            process.env.XDG_DATA_HOME = homeDir;
+            const dataDir = join(homeDir, "opencode");
+            await FIXTURES.OpenCode.write(dataDir, [FIXTURES.OpenCode.message("From XDG")]);
+            expect(await readFirstNativeMessage("opencode", ID, {})).toBe("From XDG");
         } finally {
-            if (before === undefined) delete process.env.OPENCODE_DB;
-            else process.env.OPENCODE_DB = before;
+            if (OPENCODE_DB === undefined) delete process.env.OPENCODE_DB;
+            else process.env.OPENCODE_DB = OPENCODE_DB;
+            if (XDG_DATA_HOME === undefined) delete process.env.XDG_DATA_HOME;
+            else process.env.XDG_DATA_HOME = XDG_DATA_HOME;
         }
     });
 

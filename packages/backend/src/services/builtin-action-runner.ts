@@ -1,5 +1,6 @@
 import { renderPromptTemplate } from "@taskflow/shared";
 import type {
+    AgentType,
     BuiltinActionVariableValues,
     HeadlessBuiltinActionId,
     Project,
@@ -7,7 +8,7 @@ import type {
 import type { BuiltinActions } from "./builtin-actions";
 import type { SettingsStore } from "./settings-store";
 import { headlessAgentEnv } from "./agent-accounts";
-import { runHeadlessAgent } from "./headless-agent";
+import { LEAVES_CONVERSATION, runHeadlessAgent } from "./headless-agent";
 
 interface BuiltinRunContext {
     cwd?: string;
@@ -26,11 +27,14 @@ interface BuiltinActionRunner {
 interface BuiltinActionRunnerDeps {
     builtinActions: Pick<BuiltinActions, "get">;
     settingsStore: SettingsStore;
+    /** A run starts that leaves a conversation in its folder. Returns what to call at its end. */
+    onConversation?: (run: { type: AgentType; cwd: string }) => () => void;
 }
 
 function createBuiltinActionRunner({
     builtinActions,
     settingsStore,
+    onConversation,
 }: BuiltinActionRunnerDeps): BuiltinActionRunner {
     return {
         async runHeadless(id, vars, context) {
@@ -44,13 +48,22 @@ function createBuiltinActionRunner({
                     await settingsStore.get(),
                     context.project,
                 );
-                return await runHeadlessAgent({
-                    type: action.sessionType,
-                    options: action.agentOptions,
-                    prompt: renderPromptTemplate(action.prompt, vars),
-                    cwd: context.cwd,
-                    env,
-                });
+                const { cwd = process.cwd() } = context;
+                const type = action.sessionType;
+                const end = LEAVES_CONVERSATION.has(type)
+                    ? onConversation?.({ type, cwd })
+                    : undefined;
+                try {
+                    return await runHeadlessAgent({
+                        type,
+                        options: action.agentOptions,
+                        prompt: renderPromptTemplate(action.prompt, vars),
+                        cwd,
+                        env,
+                    });
+                } finally {
+                    end?.();
+                }
             } catch (error) {
                 // Callers fall back silently; leave a trace for "why is my title wrong".
                 console.warn(

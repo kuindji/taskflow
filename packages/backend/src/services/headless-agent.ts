@@ -14,6 +14,13 @@ import { escapeTomlBasicString } from "./internal-agent-skill";
 
 const DEFAULT_HEADLESS_TIMEOUT_MS = 120_000;
 
+/** The agents whose one-shot runs, as built below, leave a conversation like a chat's. */
+const LEAVES_CONVERSATION: ReadonlySet<AgentType> = new Set<AgentType>([
+    "opencode",
+    "kimi",
+    "antigravity",
+]);
+
 interface HeadlessCommand {
     command: string;
     args: string[];
@@ -259,4 +266,4 @@ async function runHeadlessAgent(
     }
 }
 
-export { buildHeadlessCommand, runHeadlessAgent };
+export { LEAVES_CONVERSATION, buildHeadlessCommand, runHeadlessAgent };

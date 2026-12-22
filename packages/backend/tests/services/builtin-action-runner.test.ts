@@ -117,6 +117,31 @@ it("runs an overridden built-in on Codex with its prompt, model and cwd", async 
     expect(calls[0].options.cwd).toBe("/repo");
 });
 
+it("reports the runs that leave a conversation in their folder, until they end", async () => {
+    const reported: string[] = [];
+    for (const sessionType of ["opencode", "codex"] as const) {
+        const runner = createBuiltinActionRunner({
+            builtinActions: actionsReturning({
+                ...BUILTIN_ACTION_DEFAULTS["builtin:commit-message"],
+                sessionType,
+                agentOptions: undefined,
+                isModified: true,
+            }),
+            settingsStore,
+            onConversation: ({ type, cwd }) => {
+                reported.push(`${type} in ${cwd}, ${calls.length} spawned`);
+                return () => reported.push(`end, ${calls.length} spawned`);
+            },
+        });
+        await runner.runHeadless(
+            "builtin:commit-message",
+            { diff: "D" },
+            { cwd: "/repo", project: null },
+        );
+    }
+    expect(reported).toEqual(["opencode in /repo, 0 spawned", "end, 1 spawned"]);
+});
+
 it("refuses a headless run for a built-in without an agent", async () => {
     const runner = createBuiltinActionRunner({
         builtinActions: actionsReturning({
