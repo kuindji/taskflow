@@ -57,4 +57,8 @@ describe("mobile WS allowlist", () => {
         await guard(MSG.THEMES_LIST, {}, ctx);
         await guard(MSG.GIT_STATUS, {}, ctx);
     });
+
+    test("usage limits are allowed", async () => {
+        await guard(MSG.USAGE_LIMITS_GET, {}, ctx);
+    });
 });

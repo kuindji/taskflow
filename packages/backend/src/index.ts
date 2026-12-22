@@ -40,6 +40,7 @@ import { FileWatcher } from "./services/file-watcher";
 import { detectEditors } from "./services/editor-detector";
 import { detectShells, resolveSystemShellPath } from "./services/shell-detector";
 import {
+    AGENT_CLI_COMMANDS,
     detectRuntimes,
     detectAgents,
     fetchCodexModels,
@@ -99,6 +100,11 @@ import { registerNotificationHandlers } from "./handlers/notification";
 import { DevServerStore } from "./services/dev-server-store";
 import { createDevServerService } from "./services/dev-server-service";
 import { registerDevServerHandlers } from "./handlers/dev-server";
+import { registerUsageLimitsHandlers } from "./handlers/usage-limits";
+import { createAntigravityReader } from "./services/usage-limits/antigravity-reader";
+import { createClaudeReader } from "./services/usage-limits/claude-reader";
+import { createCodexReader } from "./services/usage-limits/codex-reader";
+import { createUsageLimitsService, type UsageLimitsService } from "./services/usage-limits/service";
 import { BrowserTabStore } from "./services/browser-tab-store";
 import { createBrowserHostClient } from "./services/browser-host-client";
 import { createBrowserTabService } from "./services/browser-tab-service";
@@ -145,6 +151,10 @@ async function main() {
     // Set once the stable port file names this backend, so a startup failure
     // after that point does not leave it pointing at a dead port.
     let advertisedPort: number | undefined;
+    // Exits can come before the service exists. Its child processes lead their own
+    // groups, so they would outlive a backend that doesn't stop them.
+    let usageLimitsService: UsageLimitsService | undefined;
+    const stopUsageReads = async () => usageLimitsService?.dispose();
 
     try {
         const mediaStore = createMediaStore(config.dataDir, config.instanceId);
@@ -261,10 +271,10 @@ async function main() {
         });
         // Replaced by a graceful shutdown once the server is up.
         let requestRestart = (): void => {
-            process.exit(BACKEND_RESTART_EXIT_CODE);
+            void stopUsageReads().finally(() => process.exit(BACKEND_RESTART_EXIT_CODE));
         };
         let requestShutdown = (): void => {
-            process.exit(0);
+            void stopUsageReads().finally(() => process.exit(0));
         };
         // Simulator teardown runs after the SDK drain; while it does, a quitting app keeps waiting.
         let simTeardownActive = false;
@@ -762,6 +772,17 @@ async function main() {
             broadcast: server.broadcast,
         });
         registerDevServerHandlers({ router, devServerService });
+        usageLimitsService = createUsageLimitsService({
+            getSettings: () => settingsStore.get(),
+            readers: {
+                claude: createClaudeReader(),
+                codex: createCodexReader(),
+                antigravity: createAntigravityReader(),
+            },
+            isInstalled: (agent) =>
+                Bun.which(AGENT_CLI_COMMANDS[agent], { PATH: buildShellPath() }) !== null,
+        });
+        registerUsageLimitsHandlers({ router, usageLimitsService });
         registerBrowserHandlers({ router, browserTabService });
         registerSimHandlers({ router, simTabService });
         const generateScheduleName = createScheduleNameGenerator({ builtinActionRunner });
@@ -982,6 +1003,7 @@ async function main() {
             const tailscaleShutdown = tailscaleServe.shutdown(1_500).catch((error: unknown) => {
                 console.error("Failed to shut down Tailscale Serve:", error);
             });
+            const usageReadsStopped = stopUsageReads();
             try {
                 await sessionLifecycle.prepareForShutdown();
             } catch (error) {
@@ -1002,6 +1024,7 @@ async function main() {
             await sessionLifecycle.drainSessionOutput();
             await Promise.allSettled([
                 tailscaleShutdown,
+                usageReadsStopped,
                 fileWatcher.stopAll(),
                 wikiIndex.stopAll(),
                 mobileAuth.flush(),
@@ -1057,6 +1080,7 @@ async function main() {
                 });
         }
     } catch (error) {
+        await stopUsageReads();
         if (advertisedPort !== undefined) {
             await releaseInstancePort(config.instancePortFile, advertisedPort, stop);
         } else {
