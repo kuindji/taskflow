@@ -14,6 +14,7 @@ import { SettingsModal } from "@/components/settings/SettingsModal";
 import { FlowManagementDialog } from "@/components/flows/FlowManagementDialog";
 import { ScheduleManagementDialog } from "@/components/schedules/ScheduleManagementDialog";
 import { AppearanceDialog } from "@/components/appearance/AppearanceDialog";
+import { LimitsDialog } from "@/components/limits/LimitsDialog";
 import { TaskCreationDialogHost } from "@/components/sidebar/TaskCreationDialogHost";
 import { TaskSidebar } from "@/components/sidebar/TaskSidebar";
 import { FileExplorer } from "@/components/panels/FileExplorer";
@@ -127,6 +128,7 @@ export function App() {
                 <FlowManagementDialog />
                 <ScheduleManagementDialog />
                 <AppearanceDialog />
+                <LimitsDialog />
                 <TaskCreationDialogHost />
                 <TooltipProvider>
                     <AppShell

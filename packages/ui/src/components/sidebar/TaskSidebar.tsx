@@ -59,6 +59,7 @@ export function TaskSidebar() {
     const toggleFlowManagement = useUIStore((s) => s.toggleFlowManagement);
     const toggleScheduleManagement = useUIStore((s) => s.toggleScheduleManagement);
     const toggleAppearance = useUIStore((s) => s.toggleAppearance);
+    const setLimitsOpen = useUIStore((s) => s.setLimitsOpen);
     const [newProjectOpen, setNewProjectOpen] = useState(false);
     const [projectError, setProjectError] = useState<string | null>(null);
     const [updateStatus, setUpdateStatus] = useState<DesktopUpdateState>({
@@ -537,6 +538,7 @@ export function TaskSidebar() {
                 <SidebarToolbar
                     onFlows={toggleFlowManagement}
                     onSchedules={toggleScheduleManagement}
+                    onLimits={() => setLimitsOpen(true)}
                     onAppearance={toggleAppearance}
                     onSettings={openSettings}
                 />
