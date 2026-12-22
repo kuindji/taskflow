@@ -1,7 +1,7 @@
 import { isAgentType } from "@taskflow/shared";
 import type { SessionOwnerRef } from "@taskflow/shared";
 import type { BuiltinActionRunner } from "./builtin-action-runner";
-import { isWrittenMessage, readFirstNativeMessage } from "./first-message";
+import { readFirstNativeMessage, writtenText } from "./first-message";
 import type { FoundChat } from "./session-lifecycle";
 import type { TaskStore } from "./task-store";
 
@@ -99,7 +99,7 @@ export function createChatNamer(deps: ChatNamerDeps): ChatNamer {
     async function nameAfter(sessionId: string, text: string): Promise<void> {
         const chat = await findUnnamed(sessionId);
         if (!chat) return;
-        const message = cut(text.trim(), MAX_MESSAGE_LENGTH);
+        const message = cut(text, MAX_MESSAGE_LENGTH);
         const name =
             (await generate(message, chat.owner)) || cut(firstLine(message), MAX_FALLBACK_LENGTH);
         await applyLabel(sessionId, name);
@@ -114,16 +114,17 @@ export function createChatNamer(deps: ChatNamerDeps): ChatNamer {
     }
 
     function noteMessage(sessionId: string, text: string): void {
-        if (naming.has(sessionId) || named.has(sessionId) || !isWrittenMessage(text)) return;
+        const message = writtenText(text);
+        if (!message || naming.has(sessionId) || named.has(sessionId)) return;
         const read = reading.get(sessionId);
         if (read) {
-            read.next ??= text;
+            read.next ??= message;
             return;
         }
         naming.add(sessionId);
         runInBackground(
             sessionId,
-            nameAfter(sessionId, text).finally(() => naming.delete(sessionId)),
+            nameAfter(sessionId, message).finally(() => naming.delete(sessionId)),
         );
     }
 

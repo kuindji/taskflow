@@ -1194,8 +1194,10 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
     ): Promise<void> {
         const located = await locateToRetire(sessionId, knownOwner);
         if (!located) {
-            const owner = closedChats?.get(sessionId)?.owner ?? knownOwner;
+            const entry = closedChats?.get(sessionId);
+            const owner = entry?.owner ?? knownOwner;
             if (!owner) return;
+            if (entry) await findLateConversation(entry);
             // Its last output may have come after it was closed. Nothing more: whatever
             // deleted the ref deleted the rest, and the start-up sweep takes orphans.
             await discardOutputLog(owner, sessionId);
@@ -1307,6 +1309,20 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
         } catch (error) {
             console.error(`[session] Failed to find the conversation of ${sessionId}:`, error);
         }
+    }
+
+    /**
+     * Its agent may have written the conversation of a closed chat just before it
+     * ended. The caller holds the session's queue.
+     */
+    async function findLateConversation({ ref, owner }: ClosedChatEntry): Promise<void> {
+        const launch = cliLaunches.get(ref.id);
+        if (!launch?.search || ref.nativeSessionId) return;
+        await lookBeforeRetiring(ref.id, launch, { owner, archived: true });
+        const { nativeSessionId } = launch.search;
+        if (!nativeSessionId) return;
+        await patchChat({ ref, owner, isOpen: false }, { nativeSessionId });
+        deps.chatNamer?.nameFromAgentFiles(ref.id);
     }
 
     /** Show a chat whose process is gone as one to resume or close. Best effort: a restart does it too. */

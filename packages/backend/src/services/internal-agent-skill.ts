@@ -259,6 +259,18 @@ function claudeReportSettings(): string {
     return JSON.stringify({ hooks: { UserPromptSubmit: [report], SessionStart: [report] } });
 }
 
+const KIMI_PROMPT_SEPARATOR = "\n\n---\n\n";
+
+/**
+ * What the user wrote in a message that Taskflow typed into Kimi along with its own
+ * instructions. Taken after the last separator: the instructions can have some, too.
+ */
+export function withoutKimiInstructions(message: string): string {
+    if (!message.trimStart().startsWith(PROMPT_BASE.trimStart())) return message;
+    const end = message.lastIndexOf(KIMI_PROMPT_SEPARATOR);
+    return end < 0 ? "" : message.slice(end + KIMI_PROMPT_SEPARATOR.length);
+}
+
 export function buildAgentLaunchSpec(
     type: AgentType,
     prompt: string | undefined,
@@ -398,7 +410,7 @@ export function buildAgentLaunchSpec(
                     : []),
             ],
             env: { KIMI_CODE_NO_AUTO_UPDATE: "1" },
-            initialInput: prompt ? `${systemPrompt}\n\n---\n\n${prompt}` : undefined,
+            initialInput: prompt ? `${systemPrompt}${KIMI_PROMPT_SEPARATOR}${prompt}` : undefined,
         };
     }
 

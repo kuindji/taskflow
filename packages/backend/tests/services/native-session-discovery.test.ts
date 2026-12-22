@@ -1,6 +1,6 @@
-import { afterEach, describe, expect, it } from "bun:test";
+import { afterEach, describe, expect, it, jest } from "bun:test";
 import { createHash } from "crypto";
-import { mkdtemp, mkdir, rm, utimes, writeFile } from "fs/promises";
+import { mkdtemp, mkdir, rm, stat, utimes, writeFile } from "fs/promises";
 import { join } from "path";
 import { tmpdir } from "os";
 import { pathToFileURL } from "url";
@@ -368,8 +368,21 @@ describe("one look for a conversation", () => {
             };
             const release = await take();
             await age();
-            return { take, release };
+            return { take, release, path };
         }
+
+        it("is never one that somebody still holds", async () => {
+            jest.useFakeTimers();
+            try {
+                const { take, release, path } = await staleLock();
+                jest.advanceTimersByTime(15_000);
+                while (Date.now() - (await stat(path)).mtimeMs > 30_000) await Promise.resolve();
+                expect(await take()).toBeNull();
+                await release?.();
+            } finally {
+                jest.useRealTimers();
+            }
+        });
 
         it("goes to one of those who want it", async () => {
             for (let round = 0; round < 20; round++) {

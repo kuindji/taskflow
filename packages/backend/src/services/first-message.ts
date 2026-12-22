@@ -3,22 +3,45 @@ import type { AgentType } from "@taskflow/shared";
 import type { Database } from "bun:sqlite";
 import { homedir } from "os";
 import { join } from "path";
+import { withoutKimiInstructions } from "./internal-agent-skill";
 import { antigravityHome, findConversationFile } from "./native-session-discovery";
 import { queryReadOnly } from "./read-only-db";
 import { readLines } from "./read-lines";
 
 type JsonRecord = Record<string, unknown>;
 
-/**
- * What agents put between the user's messages: `<command-name>`, `<environment_context>`…
- * Their tags are compound words, unlike those of HTML that a user pastes.
- */
-const TAGGED_BLOCK = /<([a-z]+(?:[-_][a-z]+)+)(?:\s[^>]*)?>[\s\S]*?<\/\1>/gi;
+/** What agents put into messages of the user, as `<tag>…</tag>`. */
+const AGENT_TAGS = [
+    // Claude
+    "bash-input",
+    "bash-stderr",
+    "bash-stdout",
+    "command-args",
+    "command-message",
+    "command-name",
+    "ide_opened_file",
+    "ide_selection",
+    "local-command-caveat",
+    "local-command-stderr",
+    "local-command-stdout",
+    "system-reminder",
+    "task-notification",
+    "teammate-message",
+    // Codex
+    "environment_context",
+    "image",
+    "skill",
+    "subagent_notification",
+    "turn_aborted",
+    "user_action",
+    "user_instructions",
+    "user_shell_command",
+];
+const TAGGED_BLOCK = new RegExp(`<(${AGENT_TAGS.join("|")})(?:\\s[^>]*)?>[\\s\\S]*?</\\1>`, "g");
 
-/** Whether this is something a person wrote, not a command or what an agent added. */
-export function isWrittenMessage(text: string): boolean {
-    if (isSdkSlashCommandPrompt(text)) return false;
-    return text.replace(TAGGED_BLOCK, "").trim().length > 0;
+/** What a person wrote in this message. Empty for a command, and when an agent added it all. */
+export function writtenText(text: string): string {
+    return isSdkSlashCommandPrompt(text) ? "" : text.replace(TAGGED_BLOCK, "").trim();
 }
 
 function asRecord(value: unknown): JsonRecord {
@@ -76,9 +99,9 @@ function piText(record: JsonRecord): string | null {
 }
 
 function kimiText(record: JsonRecord): string | null {
-    return record.type === "turn.prompt" && asRecord(record.origin).kind === "user"
-        ? contentText(record.input)
-        : null;
+    if (record.type !== "turn.prompt" || asRecord(record.origin).kind !== "user") return null;
+    const text = contentText(record.input);
+    return text && withoutKimiInstructions(text);
 }
 
 async function firstInFile(
@@ -86,8 +109,8 @@ async function firstInFile(
     textOf: (record: JsonRecord) => string | null,
 ): Promise<string | null> {
     for await (const line of readLines(path)) {
-        const text = textOf(parseRecord(line));
-        if (text && isWrittenMessage(text)) return text;
+        const text = writtenText(textOf(parseRecord(line)) ?? "");
+        if (text) return text;
     }
     return null;
 }
@@ -103,7 +126,8 @@ function firstOpenCodeMessage(db: Database, id: string): string | null {
         );
         for (const { data } of rows.iterate(id)) {
             const { text } = parseRecord(data);
-            if (typeof text === "string" && isWrittenMessage(text)) return text;
+            const written = typeof text === "string" && writtenText(text);
+            if (written) return written;
         }
     }
     if (hasTable("message") && hasTable("part")) {
@@ -115,8 +139,8 @@ function firstOpenCodeMessage(db: Database, id: string): string | null {
         for (const row of rows.iterate(id)) {
             const part = parseRecord(row.part);
             if (parseRecord(row.message).role !== "user" || part.synthetic === true) continue;
-            const text = contentText([part]);
-            if (text && isWrittenMessage(text)) return text;
+            const text = writtenText(contentText([part]) ?? "");
+            if (text) return text;
         }
     }
     return null;
@@ -138,7 +162,8 @@ export function firstMessageFromTranscript(records: readonly string[]): string |
         } else if (event.type === "item.delta" && emptyIds.delete(event.itemId)) {
             text = event.delta;
         }
-        if (typeof text === "string" && isWrittenMessage(text)) return text;
+        const written = typeof text === "string" && writtenText(text);
+        if (written) return written;
     }
     return null;
 }

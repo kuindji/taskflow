@@ -122,6 +122,19 @@ describe("finding a terminal chat's conversation after its first message", () =>
         expect(await idOf(kimi)).toBe("conversation");
     });
 
+    it("finds a conversation that was written while the chat was closing", async () => {
+        const { ptyManager, lifecycle, closedChats } = harness;
+        const chat = await start();
+        enter(chat);
+        ptyManager.holdExits = true;
+        await lifecycle.closeClientSession(chat);
+        expect(closedChats.get(chat)?.ref.nativeSessionId).toBeUndefined();
+        disk.push("conversation");
+        ptyManager.releaseExits();
+        await lifecycle.drainSessionOutput();
+        expect(closedChats.get(chat)?.ref.nativeSessionId).toBe("conversation");
+    });
+
     it("gives nobody the only conversation when both chats end at once", async () => {
         const a = await start({ prompt: "A" });
         const b = await start({ prompt: "B" });

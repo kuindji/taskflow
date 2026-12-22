@@ -2,7 +2,7 @@ import { createHash, randomUUID } from "crypto";
 import { homedir, tmpdir } from "os";
 import { basename, join, sep } from "path";
 import { fileURLToPath } from "url";
-import { mkdir, readdir, readFile, rm, stat } from "fs/promises";
+import { mkdir, readdir, readFile, rm, stat, utimes } from "fs/promises";
 import type { Dirent } from "fs";
 import type { AgentType } from "@taskflow/shared";
 import { inheritedAgentHome } from "./agent-accounts";
@@ -286,12 +286,21 @@ async function removeLock(path: string): Promise<void> {
     await rm(path, { recursive: true, force: true });
 }
 
-/** A lock is a folder. Its release leaves the lock alone that somebody else took since. */
+/**
+ * A lock is a folder, kept fresh while it is held. Its release leaves the lock alone
+ * that somebody else took since.
+ */
 async function takeLock(path: string): Promise<ReleaseLaunchLock | null> {
     try {
         await mkdir(path);
         const { ino } = await stat(path);
+        const refresh = setInterval(() => {
+            const now = new Date();
+            utimes(path, now, now).catch(() => clearInterval(refresh));
+        }, LOCK_STALE_MS / 3);
+        refresh.unref();
         return async () => {
+            clearInterval(refresh);
             const current = await stat(path).catch(() => null);
             if (current?.ino === ino) await removeLock(path);
         };
