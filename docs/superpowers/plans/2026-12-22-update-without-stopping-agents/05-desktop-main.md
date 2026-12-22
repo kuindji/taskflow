@@ -62,16 +62,17 @@ function createRestartWait(deps: {
    - `not-ready` → release, keep waiting, and don't commit again for 5 s.
    - `save-failed` → release, set `error`, stop trying automatically. The owner may `force` again or with `withoutList`.
    - `committed`, or the process has exited → go on.
-   - No answer, process alive: the backend may still commit, so **the cover stays**. With force → go on. Otherwise send the same `commit` again and set `backendUnreachable`; the cover then offers `Restart now` (force) and `Cancel`.
+   - No answer, process alive: the backend may still commit, so **the cover stays**. With force → go on. Otherwise send the same `commit` again (it gets the answer of the one in progress) and set `backendUnreachable`; the cover then offers `Restart now` (force) and `Cancel`.
 4. Phase `restarting`. `stopBackend()`, then `install()` or `relaunch()`. If it returns false, nothing is started: set `error` to `still-running`, and the cover offers `Try again`, which repeats this step.
 
 The backend is gone once this phase ends, so a failed install can't return to waiting. If `install()` returns false or throws, `installFailed` is called, or the app still runs 30 s after `install()`: `relaunch({ installFailed: true })`. The app opens again in the old version, resumes the chats and says so.
 
 **Cancelling.** In `waiting`, `cancel` goes idle at once and repeats its request every second until the backend confirms it; a new wait can't start before that. In `committing`, the cover stays until there is an answer: `cancelled` → release and idle; `committed`, or the process exits → the restart goes on. In `restarting`, `cancel` does nothing.
 
-**Quitting.** In `idle` and `waiting`, `allowQuit()` ends the wait and answers true: an ordinary quit. In `committing` it does what `cancel` does: `cancelled` → true; `committed` or exited → false, and the restart finishes; no answer within 5 s → true, and the normal quit stops the backend. In `restarting` it answers false until the restart's own quit, then true. The quit cleanup, including saving the window bounds, starts only after `allowQuit()` answered true.
+**Quitting.** In `idle` and `waiting`, `allowQuit()` ends the wait and answers true: an ordinary quit. In `committing` it does what `cancel` does: `cancelled` → true; `committed` or exited → false, and the restart finishes; no answer within 5 s → true: the app quits and never installs or relaunches, even if the commit still wins. The list then stays, and the chats resume at the next start. In `restarting` it answers false until the restart's own quit, then true. The quit cleanup, including saving the window bounds, starts only after `allowQuit()` answered true.
 
 - [ ] **Step 1: Failing tests** with a fake clock and fake backend, one per sentence above. Also:
+  - Quit with `cancel` unanswered for 5 s, and the backend commits afterwards → no install, no relaunch.
   - unsaved work appearing after the last chat finished holds the restart; so does unsaved work first reported by `freezeWindow`.
   - `force` confirmed at revision 3, `freezeWindow` answers revision 4 → no `commit` sent, `confirmUnsaved` set.
   - the backend exits without its `committed` reply arriving → install runs once.
@@ -88,7 +89,7 @@ The backend is gone once this phase ends, so a failed install can't return to wa
 
 - IPC: `get-restart-view`, `restart-view` (event), `begin-restart`, `cancel-restart`, `force-restart`, `set-unsaved-work`, `freeze-window` (request to the window, answered with an `UnsavedReport`), `release-window`. `quit-and-install-update` becomes `begin("update")`. Preload names: `getRestartView`, `onRestartView`, `beginRestart(reason)`, `cancelRestart`, `forceRestart(opts)`, `setUnsavedWork(report)`, `onFreezeWindow(handler)`, `onReleaseWindow(handler)`.
 - Menu: "Restart to Update to v…" and "Retry Update Installation" call `begin("update")`. New item `Restart Taskflow…` below it asks `Restart Taskflow? Chats finish their current turn first, then resume by themselves.` with Restart and Cancel, then `begin("restart")`. It is hidden while an update is ready, because updating restarts too. While waiting, both items are replaced by `Waiting to Restart…`, which shows the window and opens the dialog.
-- `relaunch()` sets `exitConfirmed`, then `app.relaunch()` and `app.quit()`, as the data folder change does today; share that code. The data folder change calls `freezeWindow()` before its relaunch too, so drafts are saved; the answer doesn't hold it up, because its backend has already exited. After a failed install it adds the argument `--update-install-failed`; the next start shows `The update couldn't be installed. Taskflow is running the previous version and will offer the update again.` and doesn't pass the argument on.
+- `relaunch()` sets `exitConfirmed`, then `app.relaunch()` and `app.quit()`, as the data folder change does today; share that code. (Its drafts are saved before the change is sent, see 6.3.) After a failed install it adds the argument `--update-install-failed`; the next start shows `The update couldn't be installed. Taskflow is running the previous version and will offer the update again.` and doesn't pass the argument on.
 - The backend exits before the app does. Its exit must not show an error or a reconnect message during `committing` and `restarting`, and the quit cleanup must work without it.
 - Key presses: `before-input-event` on the main window. Clear unsaved work when the window closes.
 - [ ] **Step 1:** Implement. **Step 2:** `bun run typecheck`, and the Electron tests pass.

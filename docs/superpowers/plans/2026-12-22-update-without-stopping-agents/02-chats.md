@@ -26,17 +26,18 @@ interface ChatActivity {
     turnActive: boolean;  // a turn is running or a request is open; queue writes alone don't count
     sendUnconfirmed: boolean; // a driver send was issued and hasn't settled
     hasTurns: boolean;    // the chat has had at least one turn
+    queueHeld: boolean;   // true from the moment a hold is wanted, also while its save is pending
+    stopped: boolean;     // the owner pressed Stop since this process started or resumed the chat
     background: SdkBackgroundWork;
 }
 listActivity(): ChatActivity[]; // starting, live and closing chats
 /** Chats whose turn started after stopping began (Section 3). */
 turnsStartedWhileStopping(): string[];
-/** Saves each issued direct send that hasn't settled as an `uncertain`, held queue entry. */
-saveUnconfirmedSends(): Promise<void>;
 ```
 
 - [ ] **Step 1: Failing driver tests.** `background_tasks_changed` with one `local_bash` and one `local_agent` → `{ commands: 1, other: 1 }`; the next message with `tasks: []` → zeros (it replaces the set); an `ambient: true` task isn't counted; zeros after the process exits.
-- [ ] **Step 2: Failing manager tests.** Open request → `needs-you`, also while a turn runs. Active turn, `dispatchingPrompt`, a steer in flight, `inFlightQueueOp` or a pending queue change → `working`. Starting or closing → `starting`. Idle → `null`. `since` is the turn's `startedAt`. A queue write that hangs on an unused chat → `working`, `turnActive: false`, `sendUnconfirmed: false`. A Codex `turn/start` whose reply is delayed → `working`, `sendUnconfirmed: true`, both for a direct send and for a queued one. `turn.started` arriving after stopping began and before the chat is closed → listed by `turnsStartedWhileStopping()`. `saveUnconfirmedSends()` with a delayed direct send → after a real close and resume, the text and its images are in the queue as `uncertain`, on hold, and nothing is sent. A queued send already has this checkpoint and isn't duplicated. Reuse the code for an uncertain steer.
+- [ ] **Step 2: Failing manager tests.** Open request → `needs-you`, also while a turn runs. Active turn, `dispatchingPrompt`, a steer in flight, `inFlightQueueOp` or a pending queue change → `working`. Starting or closing → `starting`. Idle → `null`. `since` is the turn's `startedAt`. A queue write that hangs on an unused chat → `working`, `turnActive: false`, `sendUnconfirmed: false`. A Codex `turn/start` whose reply is delayed → `working`, `sendUnconfirmed: true`, both for a direct send and for a queued one. `turn.started` arriving after stopping began and before the chat is closed → listed by `turnsStartedWhileStopping()`. A failed turn or Stop with a queue, its save paused → `queueHeld: true` at once.
+- [ ] **Step 2b: Failing test for a send cut off by a stop.** Direct send, driver reply delayed, chat stopped → after a resume the text and its images are in the queue as `uncertain`, on hold, and nothing is sent. An uncertain steer already does this when its session ends (the direct disk write in `sendPrompt`); share that code. A definitive failure still only rejects. A queued send has its own checkpoint and isn't duplicated.
 - [ ] **Step 3:** Implement. **Step 4:** Tests pass, `bun run typecheck` passes.
 - [ ] **Step 5:** Commit `feat(sdk): report what each chat is doing`.
 

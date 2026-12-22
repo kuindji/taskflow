@@ -3,7 +3,7 @@
 ## Status
 
 - Spec approved by the owner on 2026-12-22. Plan written the same day.
-- Reviewed by Codex (gpt-6.2-sol): round 1 found 13 points, round 2 another 13, round 3 nine; all are worked in. One half of a point was declined: a send already reserved when the wait starts may still go out, because it shows as `working`.
+- Reviewed by Codex (gpt-6.2-sol): round 1 found 13 points, round 2 another 13, round 3 nine, round 4 seven; all are worked in. One half of a point was declined: a send already reserved when the wait starts may still go out, because it shows as `working`.
 - Sections 1–7: not started.
 
 **Next step:** Section 1, after the owner approves the plan.
