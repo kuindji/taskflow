@@ -234,15 +234,18 @@ function TabItem({
         </div>
     );
 
-    if (!cutLabel && !tooltipPath) return tabElement;
-
+    // Always wrapped: a name that arrives during a rename must not mount the input anew.
     return (
         <Tooltip delayDuration={500}>
             <TooltipTrigger asChild>{tabElement}</TooltipTrigger>
-            <TooltipContent side="bottom">
-                {cutLabel && <div>{cutLabel}</div>}
-                {tooltipPath && <div className={cn(cutLabel && "opacity-70")}>{tooltipPath}</div>}
-            </TooltipContent>
+            {(cutLabel || tooltipPath) && !isEditing && (
+                <TooltipContent side="bottom">
+                    {cutLabel && <div>{cutLabel}</div>}
+                    {tooltipPath && (
+                        <div className={cn(cutLabel && "opacity-70")}>{tooltipPath}</div>
+                    )}
+                </TooltipContent>
+            )}
         </Tooltip>
     );
 }

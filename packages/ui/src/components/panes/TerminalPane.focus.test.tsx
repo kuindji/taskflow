@@ -48,15 +48,19 @@ void mock.module("@/components/panes/terminal/MarkdownInputHelper", () => ({
 }));
 
 const { TerminalPane } = await import("./TerminalPane");
+const { DndContext } = await import("@dnd-kit/core");
+const { TabContent } = await import("@/components/workspace/TabContent");
+const { useSessionStore } = await import("@/stores/session-store");
 const { useUIStore } = await import("@/stores/ui-store");
 
 const container = document.createElement("div");
 document.body.appendChild(container);
-const root = createRoot(container);
+let root = createRoot(container);
 
 afterEach(() => {
     act(() => root.unmount());
-    container.remove();
+    container.replaceChildren();
+    root = createRoot(container);
 });
 
 function frames() {
@@ -68,8 +72,20 @@ test("returning to a split workspace focuses only the active pane's terminal", a
     act(() =>
         root.render(
             <>
-                <TerminalPane sessionId="left" sessionType="shell" visible paneFocused />
-                <TerminalPane sessionId="right" sessionType="shell" visible paneFocused={false} />
+                <TerminalPane
+                    sessionId="left"
+                    sessionType="shell"
+                    visible
+                    paneFocused
+                    onClose={() => {}}
+                />
+                <TerminalPane
+                    sessionId="right"
+                    sessionType="shell"
+                    visible
+                    paneFocused={false}
+                    onClose={() => {}}
+                />
             </>,
         ),
     );
@@ -90,4 +106,38 @@ test("returning to a split workspace focuses only the active pane's terminal", a
     act(() => useUIStore.setState({ navigationMode: false }));
     await act(frames);
     expect(focused).toEqual(["left"]);
+});
+
+test("Close on an interrupted terminal closes the tab like its close button", async () => {
+    const { closeTab, closeSession } = useSessionStore.getState();
+    const closed: string[][] = [];
+    useSessionStore.setState({
+        closeTab: async (workspaceKey, tabId) => {
+            closed.push([workspaceKey, tabId]);
+        },
+        closeSession: async (sessionId) => {
+            closed.push([sessionId]);
+        },
+    });
+    const tab = { id: "c1", type: "claude", label: "c1", sessionId: "c1" } as const;
+    try {
+        act(() =>
+            root.render(
+                <DndContext>
+                    <TabContent
+                        tabs={[{ ...tab, sessionState: "interrupted" }]}
+                        activeTabId="c1"
+                        workspaceKey="task:t1"
+                        paneFocused
+                    />
+                </DndContext>,
+            ),
+        );
+        const buttons = [...container.querySelectorAll("button")];
+        const close = buttons.find((button) => button.textContent === "Close");
+        await act(async () => close?.click());
+        expect(closed).toEqual([["task:t1", "c1"]]);
+    } finally {
+        useSessionStore.setState({ closeTab, closeSession });
+    }
 });

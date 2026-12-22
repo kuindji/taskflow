@@ -132,6 +132,7 @@ function TabContent({ tabs, activeTabId, workspaceKey, paneFocused }: TabContent
                                     resumeAvailable={tab.resumeAvailable}
                                     visible={isActive}
                                     paneFocused={paneFocused}
+                                    onClose={() => requestCloseTab(workspaceKey, tab)}
                                 />
                             ) : (
                                 <div className="text-muted-foreground p-3">Session not found</div>
@@ -155,6 +156,7 @@ function TabContent({ tabs, activeTabId, workspaceKey, paneFocused }: TabContent
                                         resumeAvailable={tab.resumeAvailable}
                                         visible={isActive}
                                         paneFocused={paneFocused}
+                                        onClose={() => requestCloseTab(workspaceKey, tab)}
                                     />
                                 );
                                 break;

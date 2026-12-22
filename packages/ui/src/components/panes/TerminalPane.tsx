@@ -44,6 +44,8 @@ interface TerminalPaneProps {
     visible: boolean;
     /** False for the split pane that is not the active one: its terminal must not take focus. */
     paneFocused?: boolean;
+    /** Closes the pane's tab, from the notice of an interrupted session. */
+    onClose: () => void;
 }
 
 function TerminalPane({
@@ -56,6 +58,7 @@ function TerminalPane({
     resumeAvailable = false,
     visible,
     paneFocused = true,
+    onClose,
 }: TerminalPaneProps) {
     const containerRef = useRef<HTMLDivElement>(null);
     const termRef = useRef<Terminal | null>(null);
@@ -79,7 +82,6 @@ function TerminalPane({
     const sendInput = useSessionStore((s) => s.sendInput);
     const resizeTerminal = useSessionStore((s) => s.resizeTerminal);
     const resumeSession = useSessionStore((s) => s.resumeSession);
-    const closeSession = useSessionStore((s) => s.closeSession);
     const [resumeError, setResumeError] = useState<string | null>(null);
     const focusedPanel = useUIStore((s) => s.focusedPanel);
     const isLocal = useIsLocalBackend(useWorkspaceBackend());
@@ -562,7 +564,7 @@ function TerminalPane({
                                 size="sm"
                                 variant="outline"
                                 disabled={sessionState === "resuming"}
-                                onClick={() => void closeSession(sessionId)}>
+                                onClick={onClose}>
                                 Close
                             </Button>
                         </div>

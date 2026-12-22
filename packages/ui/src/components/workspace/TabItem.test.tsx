@@ -119,6 +119,11 @@ async function mountTab(tab: Tab, renamed: string[] = []): Promise<HTMLElement> 
     container = document.createElement("div");
     document.body.appendChild(container);
     root = createRoot(container);
+    await renderTab(tab, renamed);
+    return container;
+}
+
+async function renderTab(tab: Tab, renamed: string[]): Promise<void> {
     await act(async () => {
         root?.render(
             <DndContext>
@@ -137,7 +142,6 @@ async function mountTab(tab: Tab, renamed: string[] = []): Promise<HTMLElement> 
             </DndContext>,
         );
     });
-    return container;
 }
 
 async function tooltipText(mounted: HTMLElement): Promise<string | null> {
@@ -164,6 +168,18 @@ test("a long name is cut on the tab, whole in the tooltip and in the rename inpu
     expect(mounted.querySelector('[role="button"]')?.textContent).toBe(SHORT);
     expect(await tooltipText(mounted)).toBe(LONG);
     expect((await startRename(mounted, SHORT)).value).toBe(LONG);
+});
+
+test("a name that arrives while the tab is renamed leaves the input alone", async () => {
+    const renamed: string[] = [];
+    const mounted = await mountTab({ id: "t1", type: "claude", label: "Claude" }, renamed);
+    const input = await startRename(mounted, "Claude");
+    input.focus();
+    await renderTab({ id: "t1", type: "claude", label: LONG }, renamed);
+    expect(input.isConnected).toBe(true);
+    expect(document.activeElement).toBe(input);
+    expect(input.value).toBe("Claude");
+    expect(document.querySelector(".bg-foreground.text-xs")).toBeNull();
 });
 
 test("a dragged tab shows the cut name", async () => {
