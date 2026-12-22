@@ -432,12 +432,14 @@ function createClaudeSdkStore(deps: ClaudeSdkStoreDeps): ClaudeSdkStore {
             }
             if (!sdk || wish !== handled || !isUsable(version, handled)) return false;
             const before = await readOwnChoice();
+            // Ours first: after a downgrade the record still names the newer one.
+            const loaded = [current, previous].filter((each) => !each.builtIn);
+            const known = [...loaded.map((each) => each.version), before.active, before.previous];
             const choice: Choice = {
                 active: version,
                 previous:
-                    [before.active, before.previous].find(
-                        (known) => known !== null && known !== version && !bad.has(known),
-                    ) ?? null,
+                    known.find((each) => each !== null && each !== version && !bad.has(each)) ??
+                    null,
             };
             await writeJsonAtomic(stateFile, choice);
             activate(sdk, handled);
@@ -522,9 +524,12 @@ function createClaudeSdkStore(deps: ClaudeSdkStoreDeps): ClaudeSdkStore {
             bad.add(version);
             leaveUnusable();
             try {
+                // Not only under the lock, which can take long: another backend may have
+                // marked the version we went back to.
+                await readBad();
+                leaveUnusable();
                 await withLock(async () => {
                     await readBad();
-                    // The version we went back to may be marked by another backend.
                     leaveUnusable();
                     await writeJsonAtomic(badFile, { versions: [...bad].sort() });
                 });

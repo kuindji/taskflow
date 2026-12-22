@@ -594,6 +594,22 @@ describe("Claude SDK store", () => {
             expect(store.active().builtIn).toBe(true);
         });
 
+        test("is not kept while the store is locked", async () => {
+            await registry.publish("0.3.358");
+            await registry.publish("0.3.360");
+            const store = open();
+            await store.follow("2.1.358");
+            await store.follow("2.1.360");
+            await open({ instanceId: "dev" }).markBad("0.3.358");
+            await mkdir(join(dir, "store.lock"));
+            const marked = store.markBad("0.3.360");
+            for (let i = 0; i < 200 && !store.active().builtIn; i++) await Bun.sleep(5);
+            const { builtIn } = store.active();
+            await rm(join(dir, "store.lock"), { recursive: true });
+            await marked;
+            expect(builtIn).toBe(true);
+        });
+
         test("is not restored when the mark comes while it loads", async () => {
             const loading = join(dir, "..", "loading");
             const go = join(dir, "..", "go");
@@ -626,6 +642,18 @@ describe("Claude SDK store", () => {
             const store = open();
             for (const patch of [357, 358, 359]) await store.follow(`2.1.${patch}`);
             expect(await versionFolders()).toEqual(["0.3.356", "0.3.358", "0.3.359"]);
+        });
+
+        test("keeps the version it would go back to after a downgrade", async () => {
+            for (const patch of [358, 360, 361]) await registry.publish(`0.3.${patch}`);
+            const store = open();
+            for (const patch of [358, 360, 358, 361]) await store.follow(`2.1.${patch}`);
+            expect(await versionFolders()).toEqual(["0.3.358", "0.3.361"]);
+            const restarted = await reopen("2.1.361");
+            for (const each of [store, restarted]) {
+                void each.markBad("0.3.361");
+                expect(each.active().version).toBe("0.3.358");
+            }
         });
 
         test("removes only old temporary folders", async () => {
