@@ -13,6 +13,7 @@ import { openSession } from "../navigation/open-session";
 import type { RootStackParamList } from "../navigation/types";
 import { workspaceTarget } from "../navigation/workspace-target";
 import { AlertBanner } from "./AlertBanner";
+import { alertPreference } from "./alert-preference-store";
 
 function schedule(run: () => void, delayMs: number): () => void {
     const timer = setTimeout(run, delayMs);
@@ -30,7 +31,7 @@ interface BannerState {
 
 /**
  * Raises a banner with a haptic while the app is open, when a session on the machine needs the
- * owner (a request opens, a turn ends waiting). It owns the alert detector, which sees every live
+ * owner (a request opens, a turn ends waiting) and "Show notifications" is on. It owns the alert detector, which sees every live
  * event before the store applies it, and replaces it on a machine switch.
  */
 export function AlertProvider(props: {
@@ -56,7 +57,9 @@ export function AlertProvider(props: {
                     setBanner((prev) => ({ alert, more: prev ? prev.more + 1 : 0 }));
                 },
                 getState: useMobileStore.getState,
-                isForeground: () => AppState.currentState === "active",
+                // With alerts off the detector still follows statuses, but schedules nothing.
+                isForeground: () =>
+                    AppState.currentState === "active" && alertPreference.isEnabled(),
                 schedule,
                 newId: () => `alert-${++nextId}`,
             });
@@ -74,6 +77,12 @@ export function AlertProvider(props: {
         const sub = AppState.addEventListener("change", (next) => {
             if (next === "background") detector.backgrounded();
         });
+        const offPreference = alertPreference.subscribe(() => {
+            if (alertPreference.isEnabled()) return;
+            // Alerts already waiting to show, and the one showing.
+            detector.backgrounded();
+            setBanner(null);
+        });
         // A request can open before the reload lists its session's workspace.
         const offStore = useMobileStore.subscribe((state, prev) => {
             if (state.tasks !== prev.tasks || state.projects !== prev.projects) {
@@ -83,6 +92,7 @@ export function AlertProvider(props: {
         return () => {
             setEventTap(null);
             sub.remove();
+            offPreference();
             offStore();
             detector.dispose();
         };
