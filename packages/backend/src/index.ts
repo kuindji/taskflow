@@ -244,9 +244,6 @@ async function main() {
 
         const router = new Router();
         const apiRouter = new ApiRouter();
-        apiRouter.setTaskProjectResolver(
-            async (taskId) => (await store.getTask(taskId))?.projectId ?? null,
-        );
         // Closed while the data folder moves, then until the restart.
         const dataDirGate = new DataDirGate();
         router.setGuard((type, run) => (isUngatedMessage(type) ? run() : dataDirGate.run(run)));
@@ -414,9 +411,6 @@ async function main() {
         mobileRefs.sdkSessionManager = sdkSessionManager;
         sessionLifecycle.setSdkSessionManager(sdkSessionManager);
         agentTokenVerifier.current = (token) => sdkSessionManager.verifyAgentToken(token);
-        apiRouter.setSessionControlCheck((caller, target) =>
-            sdkSessionManager.canSessionControl(caller, target),
-        );
         router.setPrincipalGuard(
             createMobileWsGuard({
                 taskStore: store,

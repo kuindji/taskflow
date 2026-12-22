@@ -298,7 +298,11 @@ export function checkRequest(req: Request, url: URL, ctx: AuthContext): AuthVerd
     const bearer = /^Bearer (.+)$/i.exec(req.headers.get("authorization") ?? "");
     if (localOriginOk) {
         const localCandidates: string[] = [];
-        if (bearer) localCandidates.push(bearer[1]);
+        const agentCandidates: string[] = [];
+        if (bearer) {
+            localCandidates.push(bearer[1]);
+            agentCandidates.push(bearer[1]);
+        }
         if (isUpgradeRequest(req)) {
             const protocols = offeredProtocols(req);
             if (protocols.includes("taskflow")) {
@@ -315,7 +319,10 @@ export function checkRequest(req: Request, url: URL, ctx: AuthContext): AuthVerd
                 /^\/api\/flow\/artifact\/[^/]+\/[^/]+\/[^/]+\/raw$/.test(url.pathname))
         ) {
             const token = url.searchParams.get("token");
-            if (token !== null) localCandidates.push(token);
+            if (token !== null) {
+                localCandidates.push(token);
+                agentCandidates.push(token);
+            }
         }
         const cdpPath = /^\/cdp\/([^/]+)\/([^/]+)(?:\/|$)/.exec(url.pathname);
         if (
@@ -325,10 +332,10 @@ export function checkRequest(req: Request, url: URL, ctx: AuthContext): AuthVerd
             return { ok: true, kind: "authenticated", principal: "local" };
         }
 
-        if (bearer && ctx.verifyAgentToken) {
-            const verified = ctx.verifyAgentToken(bearer[1]);
+        for (const candidate of agentCandidates) {
+            const verified = ctx.verifyAgentToken?.(candidate);
             if (verified) {
-                // Scoped sdk-agent tokens may never upgrade to WebSocket or access /cdp/*.
+                // sdk-agent tokens may never upgrade to WebSocket. Tabs carry their own key for /cdp/*.
                 if (isUpgradeRequest(req) || url.pathname.startsWith("/cdp/")) {
                     return { ok: false, reason: "forbidden" };
                 }
