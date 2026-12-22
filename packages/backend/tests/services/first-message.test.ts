@@ -301,6 +301,9 @@ describe("the first message in an agent's own files", () => {
         expect(await claude(reminder)).toBeNull();
 
         const text = "<skill>Why does it fail?</skill>";
+        // Codex says that the user wrote it.
+        await FIXTURES.Codex.write(homeDir, [FIXTURES.Codex.message(text)]);
+        expect(await readFirstNativeMessage("codex", ID, { homeDir })).toBe(text);
         await FIXTURES.Pi.write(homeDir, [FIXTURES.Pi.message(text)]);
         const path = join(homeDir, "chat.jsonl");
         expect(await readFirstNativeMessage("pi", path, { homeDir })).toBe(text);

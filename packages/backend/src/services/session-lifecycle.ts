@@ -263,6 +263,14 @@ function patchRef(ref: SessionRef, patch: SessionRefPatch): SessionRef {
     return { ...ref, ...(typeof patch === "function" ? patch(ref) : patch) };
 }
 
+/** The name a chat got after `ref` was read, from the ref as it was when it was removed. */
+function renameSince(ref: SessionRef, removed?: SessionRef): Partial<SessionRef> | undefined {
+    if (!removed) return undefined;
+    const { label, labelSource } = removed;
+    if (label === ref.label && labelSource === ref.labelSource) return undefined;
+    return { label, labelSource };
+}
+
 /** A chat, open or in history. */
 export interface FoundChat {
     ref: SessionRef;
@@ -1176,7 +1184,6 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
         }
     }
 
-    /** Returns the ref as it was then: another instance may have renamed the chat. */
     async function removeLocatedRef({
         ref,
         owner,
@@ -1185,18 +1192,13 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
         ref: SessionRef;
         owner: SessionOwner;
         archived: boolean;
-    }): Promise<SessionRef> {
-        let removed = ref;
-        const without = (sessions: SessionRef[]): SessionRef[] => {
-            removed = sessions.find((session) => session.id === ref.id) ?? ref;
-            return sessions.filter((session) => session.id !== ref.id);
-        };
-        if (owner.master) await taskStore.removeMasterSession(ref.id);
-        else if (archived && owner.taskId) {
-            await taskStore.updateArchived(owner.taskId, (task) => ({
-                sessions: without(task.sessions),
-            }));
-        } else await updateOwnerSessions(owner, without);
+    }): Promise<SessionRef | undefined> {
+        if (!archived || !owner.taskId) return removeOwnedSessionRef(owner, ref.id);
+        let removed: SessionRef | undefined;
+        await taskStore.updateArchived(owner.taskId, (task) => {
+            removed = task.sessions.find((session) => session.id === ref.id);
+            return { sessions: task.sessions.filter((session) => session !== removed) };
+        });
         return removed;
     }
 
@@ -1254,22 +1256,22 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
                 // The error alone proves nothing: the write may have worked.
                 const entry = closedChats.get(sessionId);
                 const again = await locateSessionRef(sessionId);
-                if (!entry) return;
+                if (!entry) return undefined;
                 if (!again) {
                     // The owner was deleted meanwhile, and its history with it.
                     if ((await taskStore.ownerRecordState(owner)) === "absent") {
                         await closedChats.remove(sessionId);
                     }
-                    return;
+                    return undefined;
                 }
                 await settleOpenChat({ store: closedChats, taskStore }, entry, again.owner);
                 throw error;
             });
-            if (removed && removed.label !== ref.label) {
-                const { label, labelSource } = removed;
+            const rename = renameSince(ref, removed);
+            if (rename) {
                 await closedChats.patch(sessionId, (current) => ({
                     ...current,
-                    ref: patchRef(current.ref, { label, labelSource }),
+                    ref: patchRef(current.ref, rename),
                 }));
             }
         } catch (error) {
@@ -4069,14 +4071,21 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
         }
     }
 
-    async function removeOwnedSessionRef(owner: SessionOwner, sessionId: string): Promise<void> {
+    /** Returns the ref as it was then: another instance may have renamed the chat. */
+    async function removeOwnedSessionRef(
+        owner: SessionOwner,
+        sessionId: string,
+    ): Promise<SessionRef | undefined> {
+        let removed: SessionRef | undefined;
         if (owner.master) {
             await taskStore.removeMasterSession(sessionId);
         } else {
-            await updateOwnerSessions(owner, (sessions) =>
-                sessions.filter((session) => session.id !== sessionId),
-            );
+            await updateOwnerSessions(owner, (sessions) => {
+                removed = sessions.find((session) => session.id === sessionId);
+                return sessions.filter((session) => session !== removed);
+            });
         }
+        return removed;
     }
 
     async function assertOwnerExists(owner: SessionOwner): Promise<void> {
@@ -4089,7 +4098,7 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
     }
 
     /** Best-effort undo of a step a failed move already made. */
-    async function undoMoveStep(step: () => Promise<void>): Promise<void> {
+    async function undoMoveStep(step: () => Promise<unknown>): Promise<void> {
         await step().catch((error: unknown) => {
             console.error("[session] Failed to roll back a session move:", error);
         });
@@ -4154,10 +4163,12 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
             const fromId = ownerIdOf(source);
             const toId = ownerIdOf(destination);
             await taskStore.moveSessionHistory(fromId, toId, sessionId);
+            let rename: Partial<SessionRef> | undefined;
             try {
                 await addOwnedSessionRef(destination, ref);
                 try {
-                    await removeOwnedSessionRef(source, sessionId);
+                    const removed = await removeOwnedSessionRef(source, sessionId);
+                    rename = renameSince(ref, removed);
                 } catch (error) {
                     await undoMoveStep(() => removeOwnedSessionRef(destination, sessionId));
                     throw error;
@@ -4175,6 +4186,16 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
                 });
             }
             sdkSessionManager?.onSessionOwnerChanged(sessionId, destination);
+            if (rename) {
+                await patchOwnedSessionRef(destination, sessionId, rename).catch(
+                    (error: unknown) => {
+                        console.error(
+                            `[session] Failed to keep the new name of ${sessionId}:`,
+                            error,
+                        );
+                    },
+                );
+            }
             return source;
         });
     }

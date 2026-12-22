@@ -84,14 +84,16 @@ function codexText(record: JsonRecord): string | null {
     const payload = asRecord(record.payload);
     if (payload.type !== "message" || payload.role !== "user") return null;
     const kinds = asRecord(payload.internal_chat_message_metadata_passthrough).content_item_kinds;
-    const parts = Array.isArray(payload.content) ? payload.content : [];
-    const written = parts.filter((part, index) => {
+    const parts: unknown[] = Array.isArray(payload.content) ? payload.content : [];
+    const written = parts.flatMap((part, index) => {
         const kind: unknown = Array.isArray(kinds) ? kinds[index] : undefined;
-        if (typeof kind === "string") return kind.startsWith("user.");
-        const { text } = asRecord(part);
-        return typeof text === "string" && !text.startsWith("# AGENTS.md instructions");
+        if (typeof kind === "string") return kind.startsWith("user.") ? [part] : [];
+        // From before Codex named its parts.
+        const { type, text } = asRecord(part);
+        if (typeof text !== "string" || text.startsWith("# AGENTS.md instructions")) return [];
+        return [{ type, text: text.replace(CODEX_TAGS, "") }];
     });
-    return contentText(written, "input_text")?.replace(CODEX_TAGS, "") ?? null;
+    return contentText(written, "input_text");
 }
 
 function piText(record: JsonRecord): string | null {

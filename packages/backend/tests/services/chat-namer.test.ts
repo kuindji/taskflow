@@ -142,37 +142,56 @@ describe("naming a chat", () => {
         store.updateTask = async (...args: Parameters<typeof update>) => {
             store.updateTask = update;
             // Before this instance gets the lock of the task file.
-            await update(taskId, (task) => ({
-                sessions: task.sessions.map((ref) => ({
-                    ...ref,
-                    label: "Mine",
-                    labelSource: "fixed" as const,
-                })),
-            }));
+            await renameElsewhere("Mine");
             return update(...args);
         };
         expect(await harness.lifecycle.applyGeneratedLabel(id, "Generated")).toBe(false);
         expect(await refOf(id)).toMatchObject({ label: "Mine", labelSource: "fixed" });
     });
 
-    it("keeps a name another backend saves while the chat closes", async () => {
+    /** The owner chose this name in another backend. */
+    const renameElsewhere = (label: string) =>
+        harness.store.updateTask(taskId, (task) => ({
+            sessions: task.sessions.map((ref) => ({ ...ref, label, labelSource: "fixed" })),
+        }));
+
+    for (const label of ["Mine", "Claude"]) {
+        it(`keeps "${label}", saved by another backend while the chat closes`, async () => {
+            const finish = holdAnswer();
+            const id = await startSdk();
+            say("Hello");
+            await asked();
+            const { closedChats } = harness;
+            const put = closedChats.put.bind(closedChats);
+            closedChats.put = async (entry) => {
+                await put(entry);
+                await renameElsewhere(label);
+            };
+            await harness.lifecycle.closeClientSession(id);
+            finish();
+            await settle();
+            expect(closedChats.get(id)?.ref).toMatchObject({ label, labelSource: "fixed" });
+        });
+    }
+
+    it("keeps a name another backend saves while the chat moves", async () => {
         const id = await startSdk();
-        say("Hello");
-        await settle();
-        const { store, closedChats } = harness;
-        const put = closedChats.put.bind(closedChats);
-        closedChats.put = async (entry) => {
-            await put(entry);
-            await store.updateTask(taskId, (task) => ({
-                sessions: task.sessions.map((ref) => ({
-                    ...ref,
-                    label: "Mine",
-                    labelSource: "fixed" as const,
-                })),
-            }));
+        const { store, lifecycle } = harness;
+        const task = await store.getTask(taskId);
+        const target = await store.createTask({
+            projectId: task?.projectId ?? "",
+            title: "Other",
+            description: "",
+        });
+        const move = store.moveSessionHistory.bind(store);
+        store.moveSessionHistory = async (...args: Parameters<typeof move>) => {
+            await move(...args);
+            await renameElsewhere("Mine");
         };
-        await harness.lifecycle.closeClientSession(id);
-        expect(closedChats.get(id)?.ref).toMatchObject({ label: "Mine", labelSource: "fixed" });
+        await lifecycle.moveSession(id, { taskId: target.id });
+        expect((await store.getTask(target.id))?.sessions).toMatchObject([
+            { id, label: "Mine", labelSource: "fixed" },
+        ]);
     });
 
     it("finds the chat while it moves", async () => {
