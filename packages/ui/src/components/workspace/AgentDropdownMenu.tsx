@@ -306,7 +306,7 @@ function AgentDropdownMenu({
                                     }}>
                                     <PenIcon name="terminal" className="h-4 w-4" />
                                     Default Terminal
-                                    <span className="text-muted-foreground group-focus:text-accent-foreground/75 ml-auto text-xs">
+                                    <span className="text-ansi-comment group-focus:text-foreground ml-auto text-xs">
                                         {configuredShell === DEFAULT_TERMINAL_SHELL
                                             ? getShellNameFromPath(
                                                   defaultShellPath ?? systemShellPath ?? "",

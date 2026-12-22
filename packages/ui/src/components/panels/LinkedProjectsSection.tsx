@@ -7,6 +7,7 @@ import { useProjectStore } from "@/stores/project-store";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { popoverRow } from "@/components/ui/overlay-styles";
 
 interface LinkedProjectsSectionProps {
     project: Scoped<Project>;
@@ -228,7 +229,7 @@ function LinkedProjectsSection({ project }: LinkedProjectsSectionProps) {
                                 <button
                                     key={p.id}
                                     type="button"
-                                    className="hover:bg-accent w-full rounded-sm px-2 py-1.5 text-left text-sm transition-colors"
+                                    className={popoverRow}
                                     onClick={() => handleAdd(p.id)}>
                                     {p.name}
                                 </button>

@@ -8,6 +8,8 @@ import { PenIcon } from "@/components/pen-icons/PenIcon";
 import { sendRequest } from "@/lib/connection-registry";
 import { MSG } from "@taskflow/shared";
 import type { KimiModelInfo, KimiModelsResponse } from "@taskflow/shared";
+import { popoverRow, popoverRowSelected } from "@/components/ui/overlay-styles";
+import { cn } from "@/lib/utils";
 
 interface KimiModelSelectProps {
     /** The machine whose Kimi CLI lists the models. */
@@ -150,15 +152,15 @@ function KimiModelSelect({ backendId, value, onChange, inheritedLabel }: KimiMod
                             />
                         )}
                         {models === null ? (
-                            <div className="text-muted-foreground px-2 py-4 text-center text-sm">
+                            <div className="text-ansi-comment px-2 py-4 text-center text-xs">
                                 Loading models...
                             </div>
                         ) : models.length === 0 ? (
-                            <div className="text-muted-foreground px-2 py-4 text-center text-sm">
+                            <div className="text-ansi-comment px-2 py-4 text-center text-xs">
                                 No models available
                             </div>
                         ) : filtered.length === 0 ? (
-                            <div className="text-muted-foreground px-2 py-4 text-center text-sm">
+                            <div className="text-ansi-comment px-2 py-4 text-center text-xs">
                                 No matches — press Enter to use custom value
                             </div>
                         ) : (
@@ -166,12 +168,14 @@ function KimiModelSelect({ backendId, value, onChange, inheritedLabel }: KimiMod
                                 <button
                                     key={m.id}
                                     type="button"
-                                    className={`hover:bg-accent hover:text-accent-foreground flex w-full cursor-default flex-col items-start gap-0.5 rounded-sm px-2 py-1.5 text-left text-sm outline-hidden ${
-                                        m.id === value ? "bg-accent text-accent-foreground" : ""
-                                    }`}
+                                    className={cn(
+                                        popoverRow,
+                                        "flex-col items-start gap-0.5",
+                                        m.id === value && popoverRowSelected,
+                                    )}
                                     onClick={() => handleSelect(m.id)}>
                                     <span className="truncate">{m.displayName}</span>
-                                    <span className="text-muted-foreground truncate text-[11px]">
+                                    <span className="text-ansi-comment truncate text-[11px]">
                                         {m.contextWindow
                                             ? `${m.id} · ${m.contextWindow} ctx`
                                             : m.id}

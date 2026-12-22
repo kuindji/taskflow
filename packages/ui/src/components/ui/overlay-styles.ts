@@ -1,0 +1,30 @@
+/** Class strings shared by every floating surface, so they can't drift apart. */
+
+/** Drifts in from the trigger's side. A select opened over its field has no side: it only fades. */
+const slideFromTrigger =
+    "motion-safe:data-[side=bottom]:slide-in-from-top-[3px] motion-safe:data-[side=left]:slide-in-from-right-[3px] motion-safe:data-[side=right]:slide-in-from-left-[3px] motion-safe:data-[side=top]:slide-in-from-bottom-[3px]";
+
+export const floatingSurface =
+    "bg-card text-card-foreground border-foreground/11 overlay-shadow z-50 rounded-lg border";
+
+// Opening only: closing is a fading copy (`lib/exit-ghost.ts`). The animation is tied to the open
+// state because Radix keeps a closed surface mounted if it sees its animation change.
+export const floatingMotion = `data-[state=open]:animate-in fade-in-0 duration-130 ease-quiet ${slideFromTrigger}`;
+
+export const submenuMotion = `data-[state=open]:animate-in fade-in-0 duration-110 ease-quiet ${slideFromTrigger}`;
+
+export const menuItem =
+    "group relative flex cursor-default items-center gap-2 rounded-[5px] px-2 py-[5px] text-xs outline-hidden select-none focus:bg-foreground/8 data-[inset]:pl-8 data-[disabled]:pointer-events-none data-[disabled]:opacity-50 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-[13px] [&_svg:not([class*='text-'])]:text-ansi-comment focus:[&_svg:not([class*='text-'])]:text-foreground data-[variant=destructive]:text-destructive-text data-[variant=destructive]:focus:bg-destructive/14 data-[variant=destructive]:*:[svg]:text-destructive-text!";
+
+export const menuLabel = "text-ansi-comment px-2 py-[5px] text-xs font-medium data-inset:pl-8";
+
+export const menuSeparator = "bg-foreground/11 mx-2 my-1 h-px";
+
+/** A hand-made row in a popover list. It has no focus highlight of its own, so it uses hover. */
+export const popoverRow =
+    "hover:bg-foreground/8 flex w-full cursor-default items-center rounded-[5px] px-2 py-[5px] text-left text-xs outline-hidden";
+
+export const popoverRowSelected = "bg-foreground/8";
+
+export const tooltipSurface =
+    "bg-foreground text-background animate-in fade-in-0 max-w-[300px] rounded-md px-3 py-1.5 text-[11px] leading-4 text-balance duration-130";

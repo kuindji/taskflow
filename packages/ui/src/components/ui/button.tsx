@@ -8,6 +8,7 @@ import { useFloating, offset, flip, shift, arrow, type Placement } from "@floati
 import { createPortal } from "react-dom";
 
 import { cn } from "@/lib/utils";
+import { tooltipSurface } from "./overlay-styles";
 import {
     isScrollSuppressed,
     registerTooltip,
@@ -153,15 +154,7 @@ function InlineTooltip({
                 visibility: isPositioned ? "visible" : "hidden",
             }}
             className="pointer-events-none z-50 w-fit">
-            <div
-                className={cn(
-                    "bg-foreground text-background max-w-[300px] rounded-md px-3 py-1.5 text-xs text-balance",
-                    isPositioned && "animate-in fade-in-0 zoom-in-95",
-                    actualSide === "bottom" && "slide-in-from-top-2",
-                    actualSide === "left" && "slide-in-from-right-2",
-                    actualSide === "right" && "slide-in-from-left-2",
-                    actualSide === "top" && "slide-in-from-bottom-2",
-                )}>
+            <div className={tooltipSurface}>
                 {children}
                 <div
                     ref={setArrowEl}

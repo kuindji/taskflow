@@ -259,14 +259,16 @@ function MachinesMenu({ masterWorkspaceActive, onMasterWorkspace }: MachinesMenu
                     </DropdownMenuCheckboxItem>
                     <DropdownMenuSeparator />
                     {notice && (
-                        <DropdownMenuLabel className="text-destructive">{notice}</DropdownMenuLabel>
+                        <DropdownMenuLabel className="text-destructive-text">
+                            {notice}
+                        </DropdownMenuLabel>
                     )}
                     {rows.map((row) =>
                         row.checked === null ? (
                             <DropdownMenuItem key={row.id} onSelect={() => toggle(row)}>
                                 <PenIcon name="plus" />
                                 <span className="min-w-0 flex-1 truncate">Add {row.label}</span>
-                                <span className="text-muted-foreground group-focus:text-accent-foreground/75 text-xs">
+                                <span className="text-ansi-comment group-focus:text-foreground text-xs">
                                     {row.status}
                                 </span>
                             </DropdownMenuItem>
@@ -283,7 +285,7 @@ function MachinesMenu({ masterWorkspaceActive, onMasterWorkspace }: MachinesMenu
                                 <span className="min-w-0 flex-1 truncate">{row.label}</span>
                                 {row.status && (
                                     <span
-                                        className="text-muted-foreground group-focus:text-accent-foreground/75 max-w-40 truncate text-xs"
+                                        className="text-ansi-comment group-focus:text-foreground max-w-40 truncate text-xs"
                                         title={row.status}>
                                         {row.status}
                                     </span>
