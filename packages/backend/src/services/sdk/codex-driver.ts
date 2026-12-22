@@ -1163,6 +1163,8 @@ export class CodexAppServerDriver implements SdkSessionDriver {
 
         /** Null until loaded, and again whenever Codex reports a change. */
         let skills: CodexSkill[] | null = null;
+        /** The names last loaded, kept across changes to tell `/run the tests` from path-led prose. */
+        let lastSkillNames: ReadonlySet<string> = new Set();
         let skillsLoad: Promise<void> | null = null;
         let skillsRevision = 0;
 
@@ -1187,6 +1189,7 @@ export class CodexAppServerDriver implements SdkSessionDriver {
                     if (revision !== skillsRevision) continue;
                     if (loaded === null) throw failure;
                     skills = loaded;
+                    lastSkillNames = new Set(loaded.map((skill) => skill.name));
                     return;
                 }
             };
@@ -1195,6 +1198,16 @@ export class CodexAppServerDriver implements SdkSessionDriver {
             });
             return skillsLoad;
         };
+
+        /**
+         * One more try at the list for a caller that needs it; false when it can't be had in time.
+         * Loop on what you need: a change may drop the list again before the caller resumes.
+         */
+        const retrySkills = (deadline: number): Promise<boolean> =>
+            withDeadline(loadSkills(), deadline - Date.now(), "Codex skill lookup timed out").then(
+                () => true,
+                () => false,
+            );
 
         const clearPendingCommandCaptureTimer = (): void => {
             if (commandCaptureTimer !== undefined) {
@@ -1295,6 +1308,15 @@ export class CodexAppServerDriver implements SdkSessionDriver {
                 turnStartWaiters.delete(resolve);
                 resolve(turnId);
             }
+        };
+
+        /** A command was requested, but nothing yet says whether Codex runs it. */
+        const hasUnansweredCommand = (): boolean =>
+            commandTurn !== null && commandTurn.requested && commandTurn.turnId === null;
+
+        /** After a dispatch: whoever waits for a turn to start gives up if none can any more. */
+        const settleTurnStartWaiters = (): void => {
+            if (activeTurnId === null && !hasUnansweredCommand()) resolveTurnStartWaiters(null);
         };
 
         const notifyProcessExit = (): void => {
@@ -2266,6 +2288,10 @@ export class CodexAppServerDriver implements SdkSessionDriver {
                 }),
                 sandboxPolicy: resolveTurnSandboxPolicy(),
             };
+            const markOverridesSent = (): void => {
+                if (currentModel) modelSentOnPriorTurn = true;
+                if (currentEffort) effortSentOnPriorTurn = true;
+            };
             try {
                 await rpc.request(
                     "thread/settings/update",
@@ -2278,14 +2304,15 @@ export class CodexAppServerDriver implements SdkSessionDriver {
                     { timeoutMs: this.initTimeoutMs },
                 );
             } catch (err) {
+                // Without a refusal, Codex may have applied them all the same.
+                if (!(err instanceof JsonRpcError)) markOverridesSent();
                 const reason = err instanceof Error ? err.message : String(err);
                 throw new SdkDefinitivePreDeliveryError(
                     `Couldn't apply this chat's settings to the review: ${reason}`,
                     { cause: err },
                 );
             }
-            if (currentModel) modelSentOnPriorTurn = true;
-            if (currentEffort) effortSentOnPriorTurn = true;
+            markOverridesSent();
 
             while (!codexAccessMatches(access, reportedAccess)) {
                 assertOpen();
@@ -2324,7 +2351,10 @@ export class CodexAppServerDriver implements SdkSessionDriver {
                         bindCommandTurn(command, turnId, secondsToIso(turn.startedAt));
                     },
                     (err: unknown) => {
-                        if (command.turnId === null) commandTurn = null;
+                        if (command.turnId === null) {
+                            commandTurn = null;
+                            settleTurnStartWaiters();
+                        }
                         throw err;
                     },
                 );
@@ -2370,23 +2400,24 @@ export class CodexAppServerDriver implements SdkSessionDriver {
                 throw new Error("Codex thread is not initialized");
             }
             const { text, images } = prompt;
-            if (commandTurn?.requested && commandTurn.turnId === null) {
+            if (commandTurn && hasUnansweredCommand()) {
                 // It may still start, and its events must not be taken for this prompt's.
                 throw new SdkDefinitivePreDeliveryError(
                     `Codex hasn't answered the last /${commandTurn.kind} yet`,
                 );
             }
-            if (routeCodexPrompt(text, images.length > 0, skills).kind === "skills-needed") {
-                await loadSkills().catch(() => undefined);
-                assertOpen();
-            }
-            // Routed again after any wait: the skills may have changed since the lookup ended.
             let route = routeCodexPrompt(text, images.length > 0, skills);
-            if (route.kind === "skills-needed") {
-                if (parseSlashCommand(text)) {
+            const skillsDeadline = Date.now() + SKILLS_TIMEOUT_MS;
+            while (route.kind === "skills-needed") {
+                const loaded = await retrySkills(skillsDeadline);
+                assertOpen();
+                if (loaded) {
+                    route = routeCodexPrompt(text, images.length > 0, skills);
+                } else if (parseSlashCommand(text, (name) => lastSkillNames.has(name))) {
                     throw new SdkDefinitivePreDeliveryError("Couldn't load Codex skills");
+                } else {
+                    route = { kind: "turn" };
                 }
-                route = { kind: "turn" };
             }
             if (route.kind === "refused") throw new SdkDefinitivePreDeliveryError(route.message);
             if (route.kind === "compact") return dispatchCompact(text);
@@ -2468,9 +2499,7 @@ export class CodexAppServerDriver implements SdkSessionDriver {
                     }
                 }
             }
-            if (activeTurnId === null) {
-                resolveTurnStartWaiters(null);
-            }
+            settleTurnStartWaiters();
         };
 
         /**
@@ -2538,9 +2567,7 @@ export class CodexAppServerDriver implements SdkSessionDriver {
                         }
                     } finally {
                         dispatchingTurn = false;
-                        if (activeTurnId === null) {
-                            resolveTurnStartWaiters(null);
-                        }
+                        settleTurnStartWaiters();
                     }
                 }
             } finally {
@@ -3509,7 +3536,8 @@ export class CodexAppServerDriver implements SdkSessionDriver {
                 commandTurn !== null && (commandTurn.turnId !== null || dispatchingTurn),
 
             listCommands: async () => {
-                if (skills === null) await loadSkills().catch(() => undefined);
+                const deadline = Date.now() + SKILLS_TIMEOUT_MS;
+                while (skills === null && (await retrySkills(deadline)));
                 return buildCodexCommands(skills ?? []);
             },
 
@@ -3537,9 +3565,7 @@ export class CodexAppServerDriver implements SdkSessionDriver {
                     await dispatchTurn(prompt);
                 } finally {
                     dispatchingTurn = false;
-                    if (activeTurnId === null) {
-                        resolveTurnStartWaiters(null);
-                    }
+                    settleTurnStartWaiters();
                     if (
                         activeTurnId === null &&
                         pendingPrompts.length > 0 &&
@@ -3667,7 +3693,7 @@ export class CodexAppServerDriver implements SdkSessionDriver {
                         `Codex interrupt timed out after ${this.interruptTimeoutMs}ms while turn was starting`,
                     );
 
-                if (targetTurnId === null && dispatchingTurn) {
+                if (targetTurnId === null && (dispatchingTurn || hasUnansweredCommand())) {
                     const turnStart = Promise.withResolvers<string | null>();
                     turnStartWaiters.add(turnStart.resolve);
                     try {

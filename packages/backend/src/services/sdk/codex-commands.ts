@@ -67,7 +67,7 @@ export function buildCodexCommands(skills: readonly CodexSkill[]): SdkCommand[] 
     ];
 }
 
-export type CodexRoute =
+type CodexRoute =
     | { kind: "turn" }
     | { kind: "compact" }
     | { kind: "review"; instructions: string | null }

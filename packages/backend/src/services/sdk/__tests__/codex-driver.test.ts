@@ -5026,7 +5026,7 @@ describe("CodexAppServerDriver commands", () => {
             await handle.close();
         });
 
-        test("a change that lands just after the lookup never lets the old path out", async () => {
+        test("a change that lands just after the lookup: the refreshed list is used", async () => {
             for (let ticks = 0; ticks < 20; ticks += 1) {
                 const lookups: Array<ReturnType<typeof Promise.withResolvers<unknown>>> = [];
                 const { handle, h } = await startSession({
@@ -5036,20 +5036,20 @@ describe("CodexAppServerDriver commands", () => {
                         return lookup.promise;
                     },
                 });
-                const sent = handle.sendPrompt("/unslop").catch(() => undefined);
-                lookups[0]?.resolve(skillsReply(skill("unslop", "/old")));
+                const listed = handle.listCommands?.();
+                const sent = handle.sendPrompt("/unslop");
+                lookups[0]?.resolve(skillsReply(skill("unslop", "/old", { description: "old" })));
                 for (let i = 0; i < ticks; i += 1) await Promise.resolve();
                 const sentBeforeChange = rpcMethods(h).includes("turn/start");
                 h.emitNotification("skills/changed", {});
                 await Bun.sleep(1);
-                if (!sentBeforeChange) {
-                    const paths = h.requests
-                        .filter((r) => r.method === "turn/start")
-                        .map((r) => JSON.stringify(r.params));
-                    expect(paths.filter((params) => params.includes("/old"))).toEqual([]);
-                }
                 lookups[1]?.resolve(skillsReply(skill("unslop", "/new")));
                 await sent;
+                expect((await listed)?.map((c) => c.name)).toEqual(["compact", "review", "unslop"]);
+                expect(h.requests.filter((r) => r.method === "turn/start").length).toBe(1);
+                expect(requestParams(h, "turn/start")).toMatchObject({
+                    input: [{ path: sentBeforeChange ? "/old" : "/new" }, {}],
+                });
                 await handle.close();
             }
         });
@@ -5069,6 +5069,11 @@ describe("CodexAppServerDriver commands", () => {
                 throw new Error("broken");
             };
             await handle.sendPrompt("/tmp is still full");
+            turnCompleted(h, "turn-3");
+            // It was a skill when last seen, so it isn't quietly sent as text.
+            expect((await caught(handle.sendPrompt("/run the tests"))) as Error).toEqual(
+                new SdkDefinitivePreDeliveryError("Couldn't load Codex skills"),
+            );
             const inputs = h.requests
                 .filter((r) => r.method === "turn/start")
                 .map((r) => (r.params as { input: unknown }).input);
@@ -5564,23 +5569,26 @@ describe("CodexAppServerDriver commands", () => {
                 }
             });
 
-            test("an effort the thread already took can't be reset, even after a refused review", async () => {
-                const { handle } = await startReviewSession({
-                    startCtx: { agentOptions: { type: "codex" } },
-                    onRequest: (method) => {
-                        if (method === "review/start") {
-                            throw new JsonRpcError(-32600, "not a repository");
-                        }
-                        return undefined;
-                    },
-                });
-                await handle.setConfig?.({ effort: "low" });
-                expect(await caught(handle.sendPrompt("/review"))).toBeInstanceOf(
-                    SdkDefinitivePreDeliveryError,
-                );
-                const err = await caught(handle.setConfig?.({ effort: "" }));
-                expect((err as Error).message).toContain("Cannot reset Codex reasoningEffort");
-                await handle.close();
+            test("an effort the thread took, or may have taken, can't be reset after a refused review", async () => {
+                for (const [failing, failure] of [
+                    ["review/start", new JsonRpcError(-32600, "not a repository")],
+                    ["thread/settings/update", new Error("timed out")],
+                ] as const) {
+                    const { handle } = await startReviewSession({
+                        startCtx: { agentOptions: { type: "codex" } },
+                        onRequest: (method) => {
+                            if (method === failing) throw failure;
+                            return undefined;
+                        },
+                    });
+                    await handle.setConfig?.({ effort: "low" });
+                    expect(await caught(handle.sendPrompt("/review"))).toBeInstanceOf(
+                        SdkDefinitivePreDeliveryError,
+                    );
+                    const err = await caught(handle.setConfig?.({ effort: "" }));
+                    expect((err as Error).message).toContain("Cannot reset Codex reasoningEffort");
+                    await handle.close();
+                }
             });
         });
 
@@ -5795,6 +5803,38 @@ describe("CodexAppServerDriver commands", () => {
                     expect(userItems(cb.events)).toMatchObject([{ text: "/review" }]);
                     await handle.sendPrompt("next");
                     expect(rpcMethods(h).at(-1)).toBe("turn/start");
+                    await handle.close();
+                });
+
+                test("Stop still reaches it, whether pressed before or after the deadline", async () => {
+                    const reply = Promise.withResolvers<unknown>();
+                    const { handle, h } = await startReviewSession({
+                        initTimeoutMs: 20,
+                        onRequest: (method) =>
+                            method === "review/start" ? reply.promise : undefined,
+                    });
+                    const sent = caught(handle.sendPrompt("/review"));
+                    const before = handle.interrupt();
+                    await sent;
+                    const after = handle.interrupt();
+                    expect(await isSettled(Promise.race([before, after]))).toBe(false);
+                    turnStarted(h, "X", "R");
+                    await Promise.all([before, after]);
+                    const stops = h.requests.filter((r) => r.method === "turn/interrupt");
+                    expect(stops.map((r) => r.params)).toEqual([
+                        { threadId: THREAD, turnId: "X" },
+                        { threadId: THREAD, turnId: "X" },
+                    ]);
+                    await handle.close();
+                });
+
+                test("Stop has nothing to do once it is refused", async () => {
+                    const { handle, h, reply } = await startUnanswered();
+                    const stopped = handle.interrupt();
+                    expect(await isSettled(stopped)).toBe(false);
+                    reply.reject(new JsonRpcError(-32600, "not a repository"));
+                    await stopped;
+                    expect(rpcMethods(h)).not.toContain("turn/interrupt");
                     await handle.close();
                 });
 
