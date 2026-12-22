@@ -12,7 +12,7 @@ import {
     MSG,
     PROTOCOL_VERSION,
 } from "@taskflow/shared";
-import type { NetworkSettings, SystemClientsEvent } from "@taskflow/shared";
+import type { ClaudeSdkInfo, NetworkSettings, SystemClientsEvent } from "@taskflow/shared";
 import { createAdvertiser } from "@taskflow/shared/discovery";
 import appPackage from "../../../electron/package.json";
 import { ensureDirectories, config, readOrCreateMediaSigningKey } from "./config";
@@ -812,7 +812,14 @@ async function main() {
                 console.error("[claude-sdk] Could not follow the Claude CLI:", error);
             });
         });
-        registerProviderUpdateHandlers({ router, providerUpdates });
+        const claudeSdkInfo = (): ClaudeSdkInfo => {
+            const { version, builtIn } = claudeSdkStore.active();
+            return { version, builtIn };
+        };
+        claudeSdkStore.onActiveChanged(() => {
+            server.broadcast({ type: MSG.CLAUDE_SDK_INFO, payload: claudeSdkInfo() });
+        });
+        registerProviderUpdateHandlers({ router, providerUpdates, claudeSdkInfo });
         registerBrowserHandlers({ router, browserTabService });
         registerSimHandlers({ router, simTabService });
         const generateScheduleName = createScheduleNameGenerator({ builtinActionRunner });

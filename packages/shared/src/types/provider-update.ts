@@ -41,3 +41,10 @@ export type ProviderUpdateResult =
     | { ok: true }
     | { ok: false; reason: "sessions-changed"; liveSessions: number }
     | { ok: false; reason: "not-available" };
+
+/** The Claude Agent SDK new sessions run on. Request and broadcast. */
+export interface ClaudeSdkInfo {
+    version: string;
+    /** False: downloaded, to match the installed Claude CLI. */
+    builtIn: boolean;
+}

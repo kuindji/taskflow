@@ -10,6 +10,7 @@ function setup() {
     const updates: ProviderUpdatePayload[] = [];
     registerProviderUpdateHandlers({
         router,
+        claudeSdkInfo: () => ({ version: "0.3.360", builtIn: false }),
         providerUpdates: {
             list(options) {
                 lists.push(options);
@@ -32,6 +33,14 @@ describe("provider update handlers", () => {
         await router.handle(MSG.PROVIDER_UPDATES_LIST, { recheck: "yes" });
         await router.handle(MSG.PROVIDER_UPDATES_LIST, { recheck: true });
         expect(lists.map((options) => options?.recheck)).toEqual([false, false, false, true]);
+    });
+
+    test("tell which Claude SDK new sessions use", async () => {
+        const { router } = setup();
+        expect(await router.handle(MSG.CLAUDE_SDK_INFO, {})).toEqual({
+            version: "0.3.360",
+            builtIn: false,
+        });
     });
 
     test("update a known agent", async () => {

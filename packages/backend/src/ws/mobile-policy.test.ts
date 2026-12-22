@@ -28,11 +28,12 @@ describe("mobile WS allowlist", () => {
     });
 
     test("agent CLI updates are for the desktop only", async () => {
-        for (const type of [MSG.PROVIDER_UPDATES_LIST, MSG.PROVIDER_UPDATE]) {
+        for (const type of [MSG.PROVIDER_UPDATES_LIST, MSG.PROVIDER_UPDATE, MSG.CLAUDE_SDK_INFO]) {
             await expectRejects(guard(type, {}, ctx), /not permitted for mobile/);
         }
         const reachesMobile = createMobileBroadcastFilter(() => true);
         expect(reachesMobile({ type: MSG.PROVIDER_UPDATES_LIST, payload: {} })).toBe(false);
+        expect(reachesMobile({ type: MSG.CLAUDE_SDK_INFO, payload: {} })).toBe(false);
     });
 
     test("SDK visits are session-scoped: they need a sessionId the phone may see", async () => {

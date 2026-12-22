@@ -306,6 +306,7 @@ export const MSG = {
     // Agent CLI updates
     PROVIDER_UPDATES_LIST: "provider-updates:list",
     PROVIDER_UPDATE: "provider-updates:update",
+    CLAUDE_SDK_INFO: "claude:sdk-info",
 
     // Master workspace
     MASTER_SESSIONS_LIST: "master:sessions-list",
