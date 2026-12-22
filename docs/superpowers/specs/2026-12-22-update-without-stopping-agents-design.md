@@ -118,6 +118,7 @@ If a driver can't tell whether background work is running, it reports none. For 
 
 - Just before stopping, the backend writes a resume list to its own config folder. It is per instance and not in the data folder, which can be synced to another machine. For each live chat it records the session, whether it was cut off, whether its queue was on hold, whether it had an unread result, and which held chats it had started.
 - A queue counts as on hold if Stop, a failed turn or an earlier resume put it on hold, before or during the wait. The wait itself and the cut-off by Update now don't count. Otherwise a message could be sent after the owner pressed Stop.
+- Taskflow only restarts once the list is safely saved. If it can't be saved, the dialog says so and lets the owner try again or go on without resuming.
 - The list is only written for Update or Restart. An ordinary Quit writes none and behaves as today, including when it installs a downloaded update.
 - Unsent drafts and images waiting to be sent must survive the relaunch. This applies to every relaunch, not only this one, and to drafts for chats on remote machines (my call).
 - If installing fails before the app quits, the wait is cancelled as if the owner had pressed Cancel, and the existing "Update Installation Failed" message shows.
@@ -126,14 +127,14 @@ If a driver can't tell whether background work is running, it reports none. For 
 ### Resuming
 
 - Once the backend is up and flows have been recovered, it resumes the listed chats a few at a time in the background. The limit is the builder's choice, set by the measurement below. Cut-off chats go first, then chats with queued messages, then the rest. Chats that had started held chats go last, so their message can say which of those are running.
-- Each entry is removed from the list before its resume is tried, so a crash can't cause a loop. A chat gets one automatic try.
+- Each entry is marked as tried before its resume starts, so a crash can't cause a loop. A chat gets one automatic try. If Taskflow crashes during a try, that chat is named in the notification at the next start.
 - **A chat that was cut off** gets one message before anything in its queue (the owner decided it should continue by itself):
 
   > Taskflow restarted and stopped you partway through. Background commands you had started were stopped too. Check whether your last step finished before repeating it, then continue. If you were waiting for an answer or approval, ask again.
 
   It appears in the chat as a sent message, so the owner can see why the agent moved.
 - "Cut off" means that, when Taskflow stopped, a turn was running, an answer was awaited, or background work was still running after the turn. A chat that was only starting or resuming is not cut off; it just resumes.
-- **A chat that had started held chats** and is still open gets one short message: Taskflow has restarted and the chats it started are now running. If it was also cut off, this is added to the continue message.
+- **A chat that had started held chats** and is still open gets one short message: Taskflow has restarted, and which of the chats it started are now running. If it was also cut off, this is added to the continue message.
 - **Any other chat** gets no message and stays idle.
 - Then the queue continues in order, with two exceptions: a queue that was on hold stays on hold, and a message whose delivery is uncertain stays on hold for the owner, as today.
 - A chat that never had a turn has no saved agent conversation to resume. It must come back as a fresh conversation under the same session, with its queued first message. Codex handles this today; Claude and the ACP agents are under risk 2.

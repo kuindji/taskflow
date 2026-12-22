@@ -30,7 +30,8 @@ State and facts for the next session: [handoff.md](2026-12-22-update-without-sto
 
 - Only SDK chats are waited for and resumed. Terminals, CLI agents and flow steps keep today's behaviour.
 - An ordinary Quit never writes a resume list and never waits.
-- Each listed chat gets one automatic try. Its entry leaves the file before the try.
+- Each listed chat gets one automatic try. Its entry is marked as tried in the file before the try.
+- No restart unless the resume list is saved, or the owner chose to go on without it.
 - Wait controls: local principal only. Phones and SDK chats get 403.
 - No restart within 10 seconds of a key press in the window, unless nothing was unfinished at the start.
 - Continue message, exact text: `Taskflow restarted and stopped you partway through. Background commands you had started were stopped too. Check whether your last step finished before repeating it, then continue. If you were waiting for an answer or approval, ask again.`

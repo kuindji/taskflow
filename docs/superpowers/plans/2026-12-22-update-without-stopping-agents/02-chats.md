@@ -23,13 +23,14 @@ interface ChatActivity {
     /** Ignores background work; the caller decides what that means. Null = nothing running. */
     state: Exclude<ChatBusyState, "background"> | null;
     since: string | null; // ISO start of the running turn
+    turnActive: boolean;  // a turn is running or a request is open; queue writes alone don't count
     background: SdkBackgroundWork;
 }
 listActivity(): ChatActivity[]; // starting, live and closing chats
 ```
 
 - [ ] **Step 1: Failing driver tests.** `background_tasks_changed` with one `local_bash` and one `local_agent` → `{ commands: 1, other: 1 }`; the next message with `tasks: []` → zeros (it replaces the set); an `ambient: true` task isn't counted; zeros after the process exits.
-- [ ] **Step 2: Failing manager tests.** Open request → `needs-you`, also while a turn runs. Active turn, `dispatchingPrompt`, a steer in flight, `inFlightQueueOp` or a pending queue change → `working`. Starting or closing → `starting`. Idle → `null`. `since` is the turn's `startedAt`.
+- [ ] **Step 2: Failing manager tests.** Open request → `needs-you`, also while a turn runs. Active turn, `dispatchingPrompt`, a steer in flight, `inFlightQueueOp` or a pending queue change → `working`. Starting or closing → `starting`. Idle → `null`. `since` is the turn's `startedAt`. A queue write that hangs on an unused chat → `working` but `turnActive: false`.
 - [ ] **Step 3:** Implement. **Step 4:** Tests pass, `bun run typecheck` passes.
 - [ ] **Step 5:** Commit `feat(sdk): report what each chat is doing`.
 
@@ -43,11 +44,15 @@ While held:
 - `sendPrompt` always queues, for every client and mode. This includes prompts with neither `mode` nor `clientMessageId`, which are otherwise rejected when busy. Those would be stranded in a paused queue; here the queue moves again by itself.
 - `canAutoDrain` and `canSteerNow` are false.
 - `resumeQueue` and `promoteQueuedPrompt` throw `Taskflow is about to restart. This message will be sent afterwards.`
-- Interrupt, answers, queue edits and closing work as usual. `queueHeld` isn't touched.
+- `editQueuedPrompt` with `promote: true` (the composer's edit-and-send) saves the edit, keeps the queue as it was, and returns that text as `promoteError`.
+- Interrupt, answers, plain queue edits and closing work as usual. `queueHeld` isn't touched.
+- A send already reserved when the hold starts may go out. It shows as `working`, so the wait covers its turn.
 
 Releasing schedules a drain for every live chat.
 
-- [ ] **Step 1: Failing tests.** Idle chat, held, prompt sent → `disposition: "queued"`, driver not called; release → driver called once with it. The same with a `callerCtx` and no `clientMessageId` (a chat's first prompt from the desktop). `mode: "steer"` during a turn → queued. Turn completes while held with two queued → nothing sent; release → sent in order. Stop during the hold with a queue → `queueHeld` true, and release sends nothing. Promote and resume-queue reject with the text above. A full queue still answers `Queue is full`.
+`createSessionWithMeta` sends a chat's first prompt without awaiting it and only logs a failure. While held, it must await the queueing and fail the creation (removing the new session) if the queue can't be saved. Otherwise the starting agent is told the chat will start later, and the chat comes back empty.
+
+- [ ] **Step 1: Failing tests.** Idle chat, held, prompt sent → `disposition: "queued"`, driver not called; release → driver called once with it. The same with a `callerCtx` and no `clientMessageId` (a chat's first prompt from the desktop). `mode: "steer"` during a turn → queued. Turn completes while held with two queued → nothing sent; release → sent in order. Stop during the hold with a queue → `queueHeld` true, and release sends nothing. Promote and resume-queue reject with the text above. Edit with `promote: true` on an idle chat → edit saved, driver not called, `promoteError` set. A full queue still answers `Queue is full`. Through the real `createSession`, held: with the queue write paused, creation hasn't returned; with it failing, creation rejects and no session is left; not held, creation still returns before the driver finishes sending.
 - [ ] **Step 2:** Implement. **Step 3:** Tests pass.
 - [ ] **Step 4:** Commit `feat(sdk): hold sending while a restart is pending`.
 
@@ -73,18 +78,19 @@ continueAfterRestart(sessionId: string, opts: {
     unread: boolean;        // sets the "finished, not read yet" mark
 }): Promise<void>;
 getStartedBy(sessionId: string): string | null;
-// resumeSession gains a last parameter
-opts?: { startedBySessionId?: string } // restores canSessionControl links
+restoreStartedBy(sessionId: string, startedBySessionId: string): void; // canSessionControl link
 ```
 
-Put `message` at the head of the queue in one saved queue change, then dispatch that entry through `resumeQueue(sessionId, id)`. That call clears `queueHeld`, so when `releaseQueue` is false set it again before the turn can end. The admission limits don't apply to this message. An `uncertain` first entry stays on hold, and the message still goes out.
+A chat resumed with a queue has `queueHeld` true. Keep it true while `message` is handed straight to the driver (`dispatchingPrompt` set, no queue entry), and only then, when `releaseQueue` is true, clear it in one saved queue change. Don't use `resumeQueue`: it clears the hold first, and a turn that ends quickly would let the next message out. An `uncertain` first entry stays on hold, and the message still goes out.
+
+`restoreStartedBy` only sets the link. Don't pass `startedBySessionId` to `createSession` on resume: it calls `getStartingSession`, which throws unless the parent is already live, and children resume first.
 
 - [ ] **Step 1: Failing tests**, each on a chat hydrated from saved records with `queueHeld` true and queue [A, B]:
   - message + release → driver gets message, then A, then B, one per turn.
-  - message, no release → driver gets the message only; A and B stay, `queueHeld` true.
+  - message, no release → driver gets the message only; A and B stay, `queueHeld` true. Also with a driver that reports the turn completed before `sendPrompt` resolves.
   - no message + release → A, then B. No message, no release → nothing.
   - A is `uncertain`, message + release → message only; A stays on hold.
   - `unread: true`, no message → status `attention` until `visit`.
-  - Resumed with `startedBySessionId: P` → `canSessionControl(P, chat)` is true.
+  - Child resumed before its parent P through the real `resumeSession`, then `restoreStartedBy(child, P)` → once both are live, `canSessionControl(P, child)` is true.
 - [ ] **Step 2:** Implement, tests pass.
 - [ ] **Step 3:** Commit `feat(sdk): continue chats after a restart`.

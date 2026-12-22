@@ -16,6 +16,7 @@ interface RestartView {
     status: RestartWaitStatus | null;
     unsaved: UnsavedWork[];
     backendUnreachable: boolean;
+    error: string | null; // the resume list couldn't be saved
 }
 
 // electron
@@ -40,9 +41,12 @@ function createRestartWait(deps: {
 
 `UpdateController.install()` returns whether it started, and gets a dependency `onInstallFailed()` called from the install branch of `fail`.
 
-Behaviour: `begin` sends `wait` and polls the status every second, each request limited to 2 s. It is ready when there are no blockers, no unsaved work, and 10 s have passed since the last key press. The key-press rule is skipped if the first status had no blockers and there was no unsaved work. When ready, send `commit`; a 409 means keep waiting. After a commit the phase is `restarting`, then `install()` or `relaunch()`. If `install()` returns false or `installFailed` is called, send `cancel` and go to `idle`. Three failed polls in a row set `backendUnreachable`; one good poll clears it. `force` sends `commit` with `force: true`, limited to 12 s, and goes on even if that fails. A second `begin` while waiting does nothing.
+Behaviour: `begin` sends `wait` and polls the status every second, each request limited to 2 s. It is ready when there are no blockers, no unsaved work, and 10 s have passed since the last key press. The key-press rule is skipped if the first status had no blockers and there was no unsaved work. When ready, send `commit`; `not-ready` means keep waiting. `save-failed` stops the automatic restart, sets `error`, and leaves the choice to the owner. After a commit, check unsaved work and the last key press again, because they can change while the backend finishes requests. If they no longer allow a restart, send `wait` with the same id, which undoes the commit, and keep waiting. Otherwise the phase is `restarting`, then `install()` or `relaunch()`. If `install()` returns false or `installFailed` is called, cancel. Three failed polls in a row set `backendUnreachable`; one good poll clears it. `force` sends `commit` with `force: true`, limited to 15 s. If the backend answers `save-failed`, show `error`; a second `force` goes on without a list. If it doesn't answer at all, go on.
 
-- [ ] **Step 1: Failing tests** with a fake clock and fake backend, one per sentence above. Also: `cancel` during `restarting` does nothing; unsaved work appearing after the last chat finished holds the restart; an unreachable backend plus `force` still installs.
+Each `begin` makes a new `waitId`, sent with every action. `cancel` goes to `idle` at once and repeats the request every second until the backend confirms it, also while a new wait can't start yet. Answers for an old id are ignored.
+ A second `begin` while waiting does nothing.
+
+- [ ] **Step 1: Failing tests** with a fake clock and fake backend, one per sentence above. Also: `cancel` during `restarting` does nothing; unsaved work appearing after the last chat finished holds the restart; an unreachable backend plus `force` still installs. Typing, or a file becoming unsaved, while the `commit` answer is pending → no install, `wait` sent again. `cancel` with the backend down, then back → it is repeated until confirmed, and a late `committed` answer installs nothing.
 - [ ] **Step 2:** Implement, tests pass. **Step 3:** Commit `feat(electron): wait for chats before updating`.
 
 ## Task 5.2: Menu and IPC
