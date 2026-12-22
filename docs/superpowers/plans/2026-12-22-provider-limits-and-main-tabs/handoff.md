@@ -8,9 +8,10 @@
 - Section 1: done 2026-12-22, commits `65e38aca..73425be9`. Sol reviewed it in four rounds; no confirmed P1 or P2 is left. The last one-line fix (`73425be9`) came after round 4 and has a test but no fifth review.
 - Section 2: done 2026-12-22, commits `5f1e2295..cc7c3ea3`. Neon reviewed it in three rounds: no production bugs, five weak tests fixed, round 3 clean.
 - Section 3: done 2026-12-22, commits `e646f924..a316acd7`. Sol reviewed it in two rounds: one confirmed P2 (Home stayed on Settings after a revoked machine was removed or paired again), fixed. Two declined: the first incompatible handshake resets to Projects (the plan keeps `resetKey`), and the bar's `hitTest` ignores `pointerEvents` on its own host (nothing sets it). iPhone and iPad simulator checks passed.
-- Sections 4 and 5: not started.
+- Section 4: done 2026-12-22, commits `aefde8ee..c496164f`. Neon reviewed it in two rounds: two P2s (the tab said "Couldn't load limits." or "Reading limits…" while a reconnect was still under way), both fixed; round 2 clean. iPhone simulator checks passed.
+- Section 5: not started.
 
-**Next step:** Section 4.
+**Next step:** Section 5.
 
 Update this file at the end of each section: what is done, commit hashes, anything that differs from the plan.
 
@@ -90,5 +91,28 @@ The plan index, then only your section's file, then the parts of the spec it cov
 - Load a bundle with `xcrun simctl launch <udid> com.bearingkind.taskflow.dev --initialUrl http://127.0.0.1:8081`. On TF iPhone an old `com.kuindji.taskflow.mobile` app also answers `taskflow://`, so pair by typing the address and code.
 - agent-device works on the simulators, including `orientation landscape-left`, `gesture pan` for the resize handle, and dragging the window corner on the iPad.
 - Already on `main`, left alone: the project list opens scrolled down by the header's height; the SVG glow and gradients in `Chrome.tsx` keep their old size when their box grows (rotation, wider column), which also cuts the new fade under the bar short until a relaunch; in a small iPad window the system's window buttons cover the start of the title.
+
+## What Section 4 left
+
+- `lib/usage-limits-load.ts` has the loading rules, `lib/limits-view.ts` what the tab says in each state, `limits/` the hook, card and screen. `alerts/alert-preference-store.ts` holds the notification switch.
+- `usageStatusLabel` in `@taskflow/shared` is the row's status text for both apps; it was a local function in the desktop card.
+- Checked on the iPhone with fake limits: first load, rows in Journal dark and light, pull to refresh, return to the app, failed load, a backend without the request, unreachable, dropped and restarted backend, no agents. Notifications: banner with the switch on, cleared by turning it off, none while off, still off after a relaunch, and the sidebar still marks the request.
+- Not checked: the iPad, revoked and incompatible on the Limits tab, a live read, VoiceOver itself (the row labels were read from the accessibility tree), and the reconnect fix `c496164f` in the simulator (unit tests only).
+
+## Deviations in Section 4
+
+- VoiceOver rows also say "as of 16:18", since the row is one element and an old reading would otherwise sound current. An account never read says "no reading yet".
+- `isSocketUp` is shared through `connection/useSocketUp.ts`; `SidebarScreen` uses it too.
+- "Reconnecting…" stays in the body until the handshake is done, not only until the socket is back.
+- The approval in the check was an event sent by the sandbox backend for an idle SDK session, not a real agent asking.
+
+## Notes from Section 4
+
+- Fake limits without live reads: start the backend with `bun --preload <file>`, where a `Bun.plugin` `onLoad` for `packages/backend/src/index.ts` replaces the `registerUsageLimitsHandlers` call with a fake handler. The same hook can pass `server.broadcast` to a small control server, to send events. Use an empty `HOME`, so no CLI is signed in.
+- A sandbox restart drops seeded shell sessions; make a new one before testing alerts.
+- React Native's `Switch` aligns itself to the top of a row on iOS; set `alignSelf: "center"`.
+- agent-device `swipe` takes four numbers now, without a duration.
+- Run component tests from the repo root: inside `packages/mobile` they all fail. Two fail on `main` too: `ChatFeed` "keeps expanded full-screen modal open…" and `HtmlRender` "shows title and expand button…".
+- TF iPhone has two saved "IKMax.local" machines from Sections 3 and 4; both sandboxes are gone.
 
 ## Log
