@@ -2,7 +2,7 @@
 
 TaskTray: TSK-29.
 
-Status: draft, waiting for the owner's approval.
+Status: approved by the owner on 2026-12-22.
 
 "My call" marks a choice the owner has not made. Everything else is the owner's request,
 something the owner agreed to in conversation, or how the code works today.
@@ -92,8 +92,9 @@ comes later never gets an id. This is part of the work (my call):
 - If more than one conversation could match, don't guess. Restoring someone else's
   conversation is worse than not restoring.
 - In Claude, `/clear` and `/resume` switch to another conversation inside the same chat. Restore
-  must bring back the one that was on screen, so follow the switch. Claude's `SessionStart` hook
-  should report it; confirm that against the installed version first. For the other agents,
+  must bring back the one that was on screen, so follow the switch. Claude's `UserPromptSubmit`
+  hook reports the conversation and the message, `SessionStart` reports a `/resume`. After a
+  `/clear` with nothing sent since, the earlier conversation is restored: the new one is empty. For the other agents,
   restoring the conversation the chat started with is an accepted limit.
 
 **Tab length:** labels are cut at 24 characters with an ellipsis, for every tab type including
@@ -112,14 +113,16 @@ Renaming edits the full name. The cutting rule is shared code. The TUI's tab lab
 - Not shells, editors, the remote agent session, or chats where nothing was ever sent.
 - Not scheduled runs or other internal runs (my call). They have no tab or session record today,
   and a frequent schedule would bury the owner's own chats.
-- For a terminal chat, "something was sent" means it was launched with a prompt, a user message
-  was found in its conversation, or the agent was seen working after start-up. If that can't be
-  told, keep the chat (my call): a dead row is better than a lost chat.
+- For a terminal chat, "something was sent" means it was launched with a prompt or Enter was
+  pressed in it. The "working" status can't be used: start-up output sets it too. Chats from
+  before this ships don't have this record; keep them (my call): a dead row is better than a
+  lost chat.
 
 **What is kept:** everything needed to resume (session record, `nativeSessionId`, cwd, agent
 options, agent home folder), the name, the time it was closed, and for SDK chats the transcript
 and media. For terminal chats the output log is not kept (my call): the agent redraws its
-conversation on resume. Unsent drafts and queued messages are not kept.
+conversation on resume. Messages still queued in an SDK chat come back paused, as after a restart,
+and are never sent by themselves. Unsent drafts are not kept.
 
 **How long:** 30 days after closing. Restoring takes the chat out; closing it again starts a new
 30 days. Expiry is checked at start-up and at least daily, since the app runs for weeks.
@@ -133,9 +136,9 @@ conversation on resume. Unsent drafts and queued messages are not kept.
 
 **Storage constraints**
 
-- Several Taskflow builds (the installed app and dev instances) share one data folder. At
-  start-up, a build that doesn't know about history deletes any log in `session-logs` that no
-  session refers to. Closed transcripts must therefore live outside `session-logs`.
+- At start-up, a Taskflow version that doesn't know about history deletes any log in its own
+  `session-logs` folder that no session refers to. Closed transcripts must therefore live outside
+  `session-logs`, so going back to an older version doesn't erase them.
 - Media is kept per instance. This instance's own media sweep must know about closed chats.
 - An entry belongs to the instance that created it, like sessions do. An instance lists,
   restores and expires only its own.
