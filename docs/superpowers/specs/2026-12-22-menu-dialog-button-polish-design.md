@@ -45,10 +45,10 @@ How it is built (Claude's call):
 |---|---|
 | Menu surface | `--card`, hairline border, 8px radius, 4px padding, soft two-layer shadow, lighter on light themes |
 | Menu row | 12px on a 16px line, 5px 8px padding, 5px radius, 13px icons |
-| Row highlight | `fg 8%`, text colour unchanged. Delete rows: destructive at 13% |
+| Row highlight | `fg 8%`, text colour unchanged. Delete rows: `--ansi-red` text, highlighted with a 14% tint of it |
 | Separator | hairline, inset 8px |
 | Dialog | `--card`, hairline border, 10px radius, 16px padding, 12px gaps |
-| Dialog text | title 13px semibold, body and labels 12px. Labels lose the uppercase and wide tracking |
+| Dialog text | title 13px semibold, body and labels 12px, labels in `--ansi-comment`. Labels lose the uppercase and wide tracking |
 | Backdrop | black at 37% on dark themes, about 30% on light |
 | Fields | input, select and textarea: 28px high (textarea grows), 12px, 6px radius, `--background` fill, hairline border |
 | Buttons | default 28px, `sm` 26px, `xs` 22px, 12px text (`xs` 11px), 6px radius |
@@ -60,7 +60,8 @@ Button colours:
 - **Main** (`default`): accent. The hand-written accent overrides in eight dialogs go away.
 - **Secondary**: `fg 8%`, hover `fg 13%`. Always used for Cancel.
 - **Outline**, **ghost**: hover `fg 8%`.
-- **Destructive**: destructive text on a 15% tint, hover 24%.
+- **Destructive**: `--ansi-red` text on a 10% tint of it, hover 14%. (Planned as 15% and 24% of `--destructive`, but that measured as
+  low as 2.5:1. `--ansi-red` and `--ansi-comment` are the theme's own contrast-corrected versions, good up to 14%.)
 
 Dialog footers always use `sm` buttons.
 
