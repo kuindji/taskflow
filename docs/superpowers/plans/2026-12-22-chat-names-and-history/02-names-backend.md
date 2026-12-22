@@ -21,18 +21,18 @@ Add it to the injectable `nativeSessionDiscovery` deps as `find`. `exclude` is t
 
 `cliLaunches` (1.4) also keeps `{ baseline, startedAt, homeDir, cwd, endedAt? }` for a launch without an id. A look is due once something was sent: Enter, or a launch prompt. It runs when the status next changes to `attention`, so the agent has written its own conversation by then, and once more in `retireQueued`. The 15-second search at launch stays only for launches with a prompt, and follows the same rules; without one, release the launch lock right away.
 
-**A single new conversation isn't proof.** Another chat may have written it while this chat's isn't on disk yet. So a look claims nothing while there is a *rival*: another launch of the same agent, home folder and cwd that overlaps this one in time, has no id, and has sent something. A chat of another Taskflow instance counts too: an open ref in a task or project with another `instance`, the same agent, home folder and cwd, no id, and `messaged` not `false`. Keep the record of an ended launch until no launch it overlapped is left. If both chats sent something before either was identified, both stay without an id: they can't be restored, which is better than a wrong conversation.
+**A single new conversation isn't proof.** Another chat may have written it while this chat's isn't on disk yet. So a look claims nothing while there is a *rival*: another launch of the same agent, home folder and cwd that overlaps this one in time, has no id, and has sent something. A chat of another Taskflow instance counts too: an open ref in a task or project with another `instance`, the same agent, home folder and cwd, and no id, whether or not it sent anything (its `messaged` arrives late). Keep the record of an ended launch until no launch it overlapped is left. If both chats sent something before either was identified, both stay without an id: they can't be restored, which is better than a wrong conversation.
 
 `claimNativeIdQueued(sessionId, token, id)` stores the id and expects the caller to hold the session's queue. The launch search and the `attention` look enter the queue to call it; `retireQueued` already holds it and calls it directly, because queueing there would wait for itself. It stores nothing before checking again that the launch token is current, that no rival appeared, and that no open ref, of any instance, or entry holds the id. Finding none keeps the look due.
 
-Not covered: a master workspace chat of another instance, and the same agent started by hand in the same folder, outside Taskflow's chats, at the same moment.
+Not covered, and accepted: another instance's chat that is in its master workspace or was closed before it got an id, and the same agent started by hand in the same folder, outside Taskflow's chats, at the same moment.
 
 - [ ] Check per agent whether it writes its conversation at launch or at the first message. For one that writes at launch, a rival counts even if it sent nothing. Note the result in the handoff.
 - [ ] Write failing tests:
   - a conversation created 60 seconds after launch is found after Enter and `attention`.
   - no look before Enter; a launch prompt counts as Enter.
   - **two Codex chats in one folder, both sent, one file visible:** neither takes it, during the launch search, on `attention` and on close.
-  - a messaged chat without an id in another instance, same folder: no claim.
+  - a chat without an id in another instance, same folder: no claim.
   - the chat was closed and restored while a look was running: the late result is dropped.
   - **two Codex chats in one folder, only B used:** B gets the id, A never does, also when A's status changes.
   - two unclaimed candidates: null, and the chat stays without an id.

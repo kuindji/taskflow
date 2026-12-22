@@ -107,6 +107,10 @@ Layout: `<root>/<instanceId>/<sessionId>/entry.json` and `transcript.sdk.jsonl`.
 
 **Transcript moves.** `renameSessionLog` falls back to a copy where the folder refuses renames (Dropbox), so a temp file plus rename is no way out. Make the fallback check the destination (same byte length and SHA-256) before it empties the source, and throw if it differs. Then the source is complete for as long as it has content. A crash can leave a partial destination beside it, and 1.3 picks the source.
 
+**`cancelReturn`** must keep exactly one copy the good one at every step. History copy still has content (the copy out failed): empty the `session-logs` copy, then clear `returning`. History copy already empty (it had succeeded): clear `returning` **first**, then copy back.
+
+**`forget`** takes the entry out of the index before it touches the disk, so a failed deletion can't leave a restored chat open to expiry or Delete. Start-up repair removes what is left.
+
 **Deleted owners.** Tasks and projects are shared between instances, history isn't. `markOwnersDeleted` writes one small file per id, `<root>/deleted-owners/<ownerId>.json` with `{ deletedAt }`, that every instance reads. Each removes its own entries (1.4). Marks outlive the 30 days of any entry, so none is missed.
 
 - [ ] Write failing tests:
@@ -118,6 +122,7 @@ Layout: `<root>/<instanceId>/<sessionId>/entry.json` and `transcript.sdk.jsonl`.
   - `expired(now)`: closed 30 days and 1 ms ago is in, 29 days ago is not.
   - a torn `entry.json` beside a complete `entry.next.json`: the entry is loaded, with `returning` if it was set. A torn `entry.next.json` beside a good `entry.json`: the good one.
   - a mark written by one store is seen by a second instance's store; after 31 days it is gone.
+  - `forget` whose disk write fails: the entry is no longer in `list`, `get` or `expired`.
   - `forget` leaves the media folder in place; `remove` deletes it.
 - [ ] Run `bun test packages/backend/tests/services/closed-chat-store.test.ts`. Expected: FAIL, module not found.
 - [ ] Implement. Run again. Expected: PASS.
@@ -152,6 +157,7 @@ Start-up order in `index.ts`: `mediaStore.init()`, closed-chat `init()`, `repair
   - crash after the transcript moved, ref present: same result.
   - **crash during a fallback copy**, closing (partial copy in history) and restoring (partial copy in `session-logs`, `returning` set): the complete transcript ends up in `session-logs`.
   - restore crashed after the ref was added: same result.
+  - **crash while `cancelReturn` copies back** (partial copy in history, `returning` cleared): the complete transcript stays in `session-logs`.
   - finished close (entry, no ref): entry and transcript untouched, and media older than 24 hours survives the sweep.
   - entry whose task file is missing: kept. With a deletion mark for that task: removed with transcript and media.
   - crash while `returning` was being written (torn `entry.json`): the transcript is back in `session-logs`.
@@ -188,7 +194,7 @@ If `put` fails, keep the ref as `interrupted`, log it and throw. Losing the chat
 - `"keep"` (archive): after the stops, re-read the owners' refs and retire each of this instance's in its queue. One failure aborts the archive, with the chats that are left still open. The handlers then no longer clear `sessions` or delete logs. Refs of other instances stay in the archived record for 1.3.
 - `"delete"`: before `work`, collect the ids of the owner, its subtasks and, for a project, all its tasks, active and archived, and call `markOwnersDeleted`. After `work` succeeded, still behind the fence but outside the owner locks, remove this instance's entries of those owners.
 
-`purgeClosedChats` runs at start-up and every 24 hours. It takes `expired(now)`, plus the entries whose owner has a deletion mark **and no record any more**: the mark of a deletion that failed must not cost a living task its history. Each entry is checked again and removed in its session's queue, then broadcast per owner. This is also how other instances, running or not, learn of a deletion.
+`purgeClosedChats` runs at start-up and every 24 hours. It takes `expired(now)`, plus the entries whose owner has a deletion mark **and no record any more**: the mark of a deletion that failed must not cost a living task its history. "No record" needs a new `TaskStore.ownerRecordState(owner): Promise<"present" | "absent" | "unreadable">`: `absent` only when the task file is missing or a tombstone in both the active and the archive folder, or `projects.json` parses without the project. `getTask` returns null for a half-written file too, so it can't be used; `unreadable` waits for the next purge. Each entry is checked again, including that no open ref has its id, and removed in its session's queue, then broadcast per owner. This is also how other instances, running or not, learn of a deletion.
 
 - [ ] Write failing tests:
   - SDK chat with a turn, closed: in history with label, `nativeSessionId`, `agentOptions`, `agentHomeDir`, `cwd`; not in the task; transcript moved; media kept.
@@ -202,6 +208,8 @@ If `put` fails, keep the ref as `interrupted`, log it and throw. Losing the chat
   - closing an interrupted chat: entry.
   - archive (WebSocket and HTTP): entries for task and subtask, and still listed after unarchiving. Another instance's ref is still in the archived record. Delete: none left, no transcript or media on disk, also for a project's archived task.
   - crash after the task record is gone, before its entries are: `purgeClosedChats` removes them. A second, running instance removes its own on its next purge. A deletion that failed: the history stays.
+  - a deletion mark and a half-written task file: the history stays. The same with a tombstone: removed.
+  - an entry whose chat is open: purge and Delete leave its media alone.
   - closing a chat that opened read-only: the entry keeps `restoreError` and the first `closedAt`.
   - **archive while a move of one of its chats is waiting:** both finish.
   - `put` rejects: the ref is still in the task; for an archive, the task is still active.
