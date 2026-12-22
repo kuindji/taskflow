@@ -3,7 +3,7 @@
 ## Status
 
 - Spec approved by the owner on 2026-12-22.
-- Plan written 2026-12-22. Codex review round 1: 11 findings, all confirmed and fixed. One fixed differently: a compact that never starts is let go after a timeout, not fenced, so a chat cannot stay locked. Round 2: 7 findings, all confirmed and fixed. A live probe corrected one: Codex sends no `thread/settings/updated` when nothing changed, so the review gate compares with the last reported settings instead of always waiting.
+- Plan written 2026-12-22. Codex review round 1: 11 findings, all confirmed and fixed. Round 2: 7 findings, all confirmed and fixed. A live probe corrected one: Codex sends no `thread/settings/updated` when nothing changed, so the review gate compares with the last reported settings instead of always waiting. Round 3: 5 findings, all confirmed and fixed; the recovery from a compact that never starts was replaced by stopping the hung session, which can be resumed.
 - Sections 1–5: not started.
 
 **Next step:** owner approval of the plan, then Section 1.
