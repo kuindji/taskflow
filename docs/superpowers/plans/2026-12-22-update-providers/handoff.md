@@ -7,7 +7,9 @@
 - Plan written 2026-12-22 and approved by the owner: Opus implements, Sol reviews, chained Taskflow sessions (`chain.md`). Codex plan review round 1: 18 findings, checked against the code and all fixed in the plan. Two were narrowed: Windows gets no update button instead of its own launcher design, and the shared `PATH` stays fixed until a restart, which the Node message says.
 - Sections 1–5: not started.
 
-**Next step:** plan review round 2. Give Sol the spec, the plan and this list of round 1 changes (`git show` of the commit "docs: fix the plan after Sol's first review"); ask for problems in the changes and anything round 1 missed. Verify, fix, commit. Repeat only if a confirmed high finding changed the design of a task; otherwise set Next step to Section 1 and chain on.
+- Plan review done on 2026-12-22, three rounds with Sol: 18, 11 and 6 findings, all confirmed and fixed. The last fixes (lock changes under one mutex, `isUpdating` instead of a passed exclusion, a last session count just before `go`, one worker in the SDK store) were checked against the code but not sent to Sol again, because none changed a design. The section reviews cover them.
+
+**Next step:** Section 1 (`01-checking.md`), all three tasks, then its review.
 
 Update this file at the end of each section: what is done, commit hashes, anything that differs from the plan.
 
