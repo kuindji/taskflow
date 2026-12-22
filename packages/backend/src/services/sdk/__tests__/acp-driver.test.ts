@@ -2793,6 +2793,19 @@ describe("AcpDriver", () => {
             await handle.close();
         });
 
+        test("Kimi names its slash parser would misread are left out", async () => {
+            const { handle, advertise } = await startCommandsSession("kimi");
+            advertise([
+                { name: "compact project", description: "Runs /compact instead" },
+                { name: "skill:release/prod", description: "Sent as plain text instead" },
+                { name: "skill:ship", description: "Ship" },
+            ]);
+            expect(await handle.listCommands?.()).toEqual([
+                { name: "skill:ship", description: "Ship", kind: "skill" },
+            ]);
+            await handle.close();
+        });
+
         test("OpenCode lists only what validatePrompt lets through", async () => {
             const { handle, advertise } = await startCommandsSession("opencode");
             advertise([

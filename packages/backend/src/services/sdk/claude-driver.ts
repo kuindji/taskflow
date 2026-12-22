@@ -205,15 +205,18 @@ function asString(value: unknown): string | undefined {
 
 /** Claude's command list for the menu; skips malformed, internal and removed entries. */
 function parseClaudeCommands(raw: readonly unknown[]): SdkCommand[] {
-    const commands: SdkCommand[] = [];
+    const commands = new Map<string, SdkCommand>();
     for (const entry of raw) {
         if (!isRecord(entry)) continue;
         const name = asString(entry.name);
         const description = asString(entry.description);
         if (!name || !isSendableCommandName(name)) continue;
         if (name.startsWith("__") || description?.startsWith("(removed)")) continue;
+        // Older versions can list a name twice; `/name` then runs the built-in.
+        if (commands.has(name) && entry.builtin !== true) continue;
         const aliases = Array.isArray(entry.aliases) ? entry.aliases : [];
-        commands.push(
+        commands.set(
+            name,
             toSdkCommand({
                 name,
                 // Shorter text meant for menus; not in the SDK's type.
@@ -224,7 +227,7 @@ function parseClaudeCommands(raw: readonly unknown[]): SdkCommand[] {
             }),
         );
     }
-    return commands;
+    return [...commands.values()];
 }
 
 function asNumber(value: unknown): number | undefined {

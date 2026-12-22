@@ -1318,6 +1318,24 @@ describe("ClaudeSdkDriver", () => {
             await handle.close();
         });
 
+        test("a name listed twice shows once, as the built-in that would run", async () => {
+            const builtin = { name: "compact", description: "Built in", builtin: true };
+            const custom = { name: "compact", description: "Custom" };
+            const review = { name: "review", description: "Review" };
+            for (const commands of [
+                [builtin, custom, review],
+                [custom, builtin, review],
+            ]) {
+                const { driver, collector } = commandsDriver(Promise.resolve({ commands }));
+                const handle = await driver.start(makeStartCtx(), collector.callbacks);
+                expect(await handle.listCommands?.()).toEqual([
+                    { name: "compact", description: "Built in", kind: "command" },
+                    { name: "review", description: "Review", kind: "skill" },
+                ]);
+                await handle.close();
+            }
+        });
+
         test("an update that arrives before initialization finishes wins over the initial list", async () => {
             for (const [update, expected] of [
                 [

@@ -5383,6 +5383,12 @@ export class AcpDriver implements SdkSessionDriver {
                 const commands: SdkCommand[] = [];
                 for (const command of availableCommands.values()) {
                     if (!isSendableCommandName(command.name)) continue;
+                    // Kimi cuts the name at a space and takes one with a slash as plain text.
+                    if (
+                        this.agentType === "kimi" &&
+                        parseKimiSlashCommand(`/${command.name}`)?.commandName !== command.name
+                    )
+                        continue;
                     if (this.agentType === "opencode" && !OPENCODE_SAFE_COMMANDS.has(command.name))
                         continue;
                     const isKimiSkill =
