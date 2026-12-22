@@ -6,6 +6,7 @@ import type { FlowStore } from "../services/flow-store";
 import type { FlowRunner } from "../services/flow-runner";
 import type { GitService } from "../services/git-service";
 import type { ChangeTracker } from "../services/change-tracker";
+import type { OwnerRemovalOptions } from "../services/session-lifecycle";
 import type { TrayStateTracker } from "../services/tray-state-tracker";
 import type { NotificationStore } from "../services/notification-store";
 import type { DevServerService } from "../services/dev-server-service";
@@ -76,7 +77,7 @@ interface ApiRouteDeps {
     withTaskCascadeRemoval?: <T>(
         taskId: string,
         work: () => Promise<T>,
-        opts?: { beforeLocks?: () => Promise<void> },
+        opts: OwnerRemovalOptions,
     ) => Promise<T>;
     withProjectRemoval?: <T>(projectId: string, work: () => Promise<T>) => Promise<T>;
     requestShutdown?: () => void;

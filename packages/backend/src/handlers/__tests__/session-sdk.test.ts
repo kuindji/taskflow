@@ -1547,9 +1547,13 @@ describe("SDK session handlers, lifecycle, worktree states, and teardown", () =>
         expect(inst.handle.prompts).toEqual(["Run command requiring approval"]);
 
         // Owner removal must close the driver immediately without waiting on promptGate
-        await lifecycle.withTaskCascadeRemoval(task.id, async () => {
-            await store.deleteTask(task.id);
-        });
+        await lifecycle.withTaskCascadeRemoval(
+            task.id,
+            async () => {
+                await store.deleteTask(task.id);
+            },
+            { chats: "delete" },
+        );
         expect(inst.handle.closed).toBe(true);
         expect(sdkManager.activeSessionCount()).toBe(0);
         releasePrompt();
@@ -1650,9 +1654,13 @@ describe("SDK session handlers, lifecycle, worktree states, and teardown", () =>
             );
         await Bun.sleep(15);
 
-        await lifecycle.withTaskCascadeRemoval(stalledTask.id, async () => {
-            await store.deleteTask(stalledTask.id);
-        });
+        await lifecycle.withTaskCascadeRemoval(
+            stalledTask.id,
+            async () => {
+                await store.deleteTask(stalledTask.id);
+            },
+            { chats: "delete" },
+        );
         expect(startSignal?.aborted).toBe(true);
         const stalledErr = await stalledCreateError;
         expect(stalledErr).toBeInstanceOf(Error);
@@ -1884,6 +1892,7 @@ describe("SDK session handlers, lifecycle, worktree states, and teardown", () =>
                 await store.archiveTask(flowTask.id);
             },
             {
+                chats: "delete",
                 beforeLocks: async () => {
                     // Release flow to call createSession while still holding flowLock,
                     // then wait on flowLock just like flowRunner.failFlowByIds does.
@@ -2070,9 +2079,13 @@ describe("SDK session handlers, lifecycle, worktree states, and teardown", () =>
         await sameTurnEnteredPromise;
 
         // Trigger removal (which calls cancel()) and resolve start() in the exact same turn
-        const drainPromise = retryLifecycle.withTaskCascadeRemoval(raceTask.id, async () => {
-            await store.deleteTask(raceTask.id);
-        });
+        const drainPromise = retryLifecycle.withTaskCascadeRemoval(
+            raceTask.id,
+            async () => {
+                await store.deleteTask(raceTask.id);
+            },
+            { chats: "delete" },
+        );
         resolveSameTurn(sameTurnHandle);
         await drainPromise;
         await Bun.sleep(10);
@@ -2691,10 +2704,14 @@ describe("SDK session handlers, lifecycle, worktree states, and teardown", () =>
         await cancelTreeEntered;
 
         let removalWorkRan = false;
-        const removeP = cancelTreeLifecycle.withTaskCascadeRemoval(cancelTreeTask.id, async () => {
-            removalWorkRan = true;
-            await store.deleteTask(cancelTreeTask.id);
-        });
+        const removeP = cancelTreeLifecycle.withTaskCascadeRemoval(
+            cancelTreeTask.id,
+            async () => {
+                removalWorkRan = true;
+                await store.deleteTask(cancelTreeTask.id);
+            },
+            { chats: "delete" },
+        );
         await Bun.sleep(30);
         // Owner removal MUST NOT run until the driver's startup tree teardown completes!
         expect(removalWorkRan).toBe(false);
@@ -2935,9 +2952,13 @@ describe("SDK session handlers, lifecycle, worktree states, and teardown", () =>
         let unpubRemovalRan = false;
         // 1st removal cancels the unpublished launch and rejects on startup teardown failure
         await expectRejects(
-            unpubFailLifecycle.withTaskCascadeRemoval(unpubFailTask.id, async () => {
-                unpubRemovalRan = true;
-            }),
+            unpubFailLifecycle.withTaskCascadeRemoval(
+                unpubFailTask.id,
+                async () => {
+                    unpubRemovalRan = true;
+                },
+                { chats: "delete" },
+            ),
             /unpublished child still alive/,
         );
         await unpubLaunchP;
@@ -2950,9 +2971,13 @@ describe("SDK session handlers, lifecycle, worktree states, and teardown", () =>
         // 2nd removal retry (launch is no longer inFlight and never wrote a SessionRef!)
         // MUST STILL invoke retryTeardown and reject without running removal work!
         await expectRejects(
-            unpubFailLifecycle.withTaskCascadeRemoval(unpubFailTask.id, async () => {
-                unpubRemovalRan = true;
-            }),
+            unpubFailLifecycle.withTaskCascadeRemoval(
+                unpubFailTask.id,
+                async () => {
+                    unpubRemovalRan = true;
+                },
+                { chats: "delete" },
+            ),
             /unpublished child still alive/,
         );
         expect(unpubRetryCalls).toBe(1);
@@ -2960,9 +2985,13 @@ describe("SDK session handlers, lifecycle, worktree states, and teardown", () =>
 
         // 3rd removal retry succeeds once retryTeardown confirms teardown!
         allowUnpubRetrySuccess = true;
-        await unpubFailLifecycle.withTaskCascadeRemoval(unpubFailTask.id, async () => {
-            unpubRemovalRan = true;
-        });
+        await unpubFailLifecycle.withTaskCascadeRemoval(
+            unpubFailTask.id,
+            async () => {
+                unpubRemovalRan = true;
+            },
+            { chats: "delete" },
+        );
         expect(unpubRetryCalls).toBe(2);
         expect(unpubRemovalRan).toBe(true);
         expect(unpubFailLifecycle.unresolvedStartupTeardownCount()).toBe(0);
@@ -3048,9 +3077,13 @@ describe("SDK session handlers, lifecycle, worktree states, and teardown", () =>
         // Owner removal MUST discover the failed unpublished launch via ownerKeys and retry teardown!
         let rollbackArchiveRan = false;
         await expectRejects(
-            rollbackFailLifecycle.withTaskCascadeRemoval(rollbackFailTask.id, async () => {
-                rollbackArchiveRan = true;
-            }),
+            rollbackFailLifecycle.withTaskCascadeRemoval(
+                rollbackFailTask.id,
+                async () => {
+                    rollbackArchiveRan = true;
+                },
+                { chats: "delete" },
+            ),
             /rollback teardown failed/,
         );
         expect(rollbackCloseCalls).toBe(2);
@@ -3063,9 +3096,13 @@ describe("SDK session handlers, lifecycle, worktree states, and teardown", () =>
         expect(rollbackFailManager.activeSessionCount()).toBe(1);
         expect(await rollbackFailLifecycle.recheckUnresolvedStartupTeardowns()).toBe(0);
         expect(rollbackFailManager.activeSessionCount()).toBe(0);
-        await rollbackFailLifecycle.withTaskCascadeRemoval(rollbackFailTask.id, async () => {
-            rollbackArchiveRan = true;
-        });
+        await rollbackFailLifecycle.withTaskCascadeRemoval(
+            rollbackFailTask.id,
+            async () => {
+                rollbackArchiveRan = true;
+            },
+            { chats: "delete" },
+        );
         expect(rollbackCloseCalls).toBe(3);
         expect(rollbackArchiveRan).toBe(true);
 

@@ -1007,7 +1007,7 @@ describe("session handlers", () => {
         expect((await store.getTask(task.id))?.sessions).toEqual([]);
     });
 
-    it("closes the agent a resume started when its session was closed meanwhile", async () => {
+    it("starts no agent when the session is closed while it resumes", async () => {
         const task = await store.createTask({ projectId, title: "Task", description: "" });
         await store.updateTask(task.id, {
             sessions: [
@@ -1045,8 +1045,8 @@ describe("session handlers", () => {
         await router.handle(MSG.SESSION_CLOSE, { sessionId: "closing-resume" });
         openResume();
 
-        await expectRejects(resume, "closed");
-        expect(ptyManager.spawns).toHaveLength(1);
+        await expectRejects(resume, "cancelled");
+        expect(ptyManager.spawns).toHaveLength(0);
         expect(ptyManager.has("closing-resume")).toBe(false);
         expect((await store.getTask(task.id))?.sessions).toEqual([]);
     });

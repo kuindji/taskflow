@@ -13,7 +13,8 @@ interface SpawnOptions {
     args: string[];
     cwd: string;
     onData: (data: string, sequence: number) => void;
-    onExit: (exitCode: number) => void;
+    /** `closed`: the process ended because `close` was called, not by itself. */
+    onExit: (exitCode: number, closed: boolean) => void;
     cols?: number;
     rows?: number;
     env?: Record<string, string>;
@@ -129,6 +130,8 @@ interface Session {
     mouseEncoding: MouseEncoding;
     /** Cancels a pending initial-input injection; set only when spawned with initialInput. */
     cancelInitialInput?: () => void;
+    /** Settles once the process is gone and `onExit` has returned. */
+    exited: Promise<void>;
 }
 
 interface ScrollbackSnapshot {
@@ -138,12 +141,16 @@ interface ScrollbackSnapshot {
 
 export class PtyManager {
     private sessions = new Map<string, Session>();
+    /** Closed processes that have not exited yet. */
+    private readonly closing = new Map<string, Set<Promise<void>>>();
 
     constructor(
         private readonly deps: {
             write?: (terminal: HeadlessTerminal, data: string, done: () => void) => void;
             timeout?: (callback: () => void, ms: number) => () => void;
             log?: (message: string, sessionId: string) => void;
+            /** Everything `write` sends to a session. */
+            onInput?: (id: string, data: string) => void;
         } = {},
     ) {}
 
@@ -305,18 +312,27 @@ export class PtyManager {
             ...options.env,
         };
 
+        let markExited!: () => void;
+        const exited = new Promise<void>((resolve) => {
+            markExited = resolve;
+        });
         const cleanup = (exitCode: number) => {
             injected = true;
             cancelInjection();
             batcher.flush();
             batcher.dispose();
-            const session = this.sessions.get(id);
-            if (session) {
-                session.serializer.dispose();
-                session.headless.dispose();
+            // After `close` the id may already belong to a new process.
+            const closed = this.sessions.get(id) !== sessionEntry;
+            if (!closed) {
+                serializer.dispose();
+                headless.dispose();
+                this.sessions.delete(id);
             }
-            this.sessions.delete(id);
-            options.onExit(exitCode);
+            try {
+                options.onExit(exitCode, closed);
+            } finally {
+                markExited();
+            }
         };
 
         let pty: PtyHandle;
@@ -378,6 +394,7 @@ export class PtyManager {
             serializer,
             kitty,
             mouseEncoding,
+            exited,
             ...(initialInput !== undefined && {
                 cancelInitialInput: () => {
                     injected = true;
@@ -397,6 +414,7 @@ export class PtyManager {
     write(id: string, data: string): void {
         const session = this.sessions.get(id);
         if (!session) throw new Error(`Session not found: ${id}`);
+        this.deps.onInput?.(id, data);
         session.pty.write(data);
     }
 
@@ -413,9 +431,26 @@ export class PtyManager {
             session.cancelInitialInput?.();
             session.serializer.dispose();
             session.headless.dispose();
+            this.trackClosing(id, session.exited);
             session.pty.kill();
             this.sessions.delete(id);
         }
+    }
+
+    private trackClosing(id: string, exited: Promise<void>): void {
+        const closing = this.closing.get(id) ?? new Set<Promise<void>>();
+        closing.add(exited);
+        this.closing.set(id, closing);
+        void exited.then(() => {
+            closing.delete(exited);
+            if (closing.size === 0 && this.closing.get(id) === closing) this.closing.delete(id);
+        });
+    }
+
+    /** Resolves once every closed process of this session is gone; at once when there is none. */
+    async whenExited(id: string): Promise<void> {
+        const closing = this.closing.get(id);
+        if (closing) await Promise.all(closing);
     }
 
     closeAll(): void {

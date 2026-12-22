@@ -70,7 +70,6 @@ const sharedTestDeps = {
     sessionLifecycle: {
         createSession: async () => "",
         resumeSession: async (sessionId: string) => sessionId,
-        removeSessionFromOwner: async () => {},
         moveSession: async (sessionId: string, target: SessionOwnerRef) => {
             if (target.taskId === "archived") throw new Error("Task not found");
             moveCalls.push({ sessionId, target });

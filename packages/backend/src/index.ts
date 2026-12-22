@@ -138,6 +138,8 @@ import { homedir, hostname } from "os";
 const APP_VERSION: string = appPackage.version;
 /** The pending-upload sweep runs on this timer, not only when uploads arrive. */
 const ATTACHMENT_SWEEP_INTERVAL_MS = 15 * 60_000;
+/** Closed chats expire after 30 days, and the app runs for weeks. */
+const CLOSED_CHAT_PURGE_INTERVAL_MS = 24 * 60 * 60_000;
 
 async function main() {
     await ensureDirectories();
@@ -244,7 +246,9 @@ async function main() {
 
         const notificationStore = new NotificationStore(config.notificationsFile);
 
-        const ptyManager = new PtyManager();
+        const ptyManager = new PtyManager({
+            onInput: (sessionId, data) => sessionLifecycle.noteSessionInput(sessionId, data),
+        });
         const gitService = new GitService();
         const fileWatcher = new FileWatcher();
         const settingsStore = new SettingsStore(config.settingsFile);
@@ -478,6 +482,16 @@ async function main() {
             });
         }, ATTACHMENT_SWEEP_INTERVAL_MS);
         attachmentSweep.unref();
+        const purgeClosedChats = () => {
+            dataDirGate
+                .tryRun(() => sessionLifecycle.purgeClosedChats())
+                ?.catch((error: unknown) => {
+                    console.error("Failed to purge closed chats:", error);
+                });
+        };
+        purgeClosedChats();
+        const closedChatPurge = setInterval(purgeClosedChats, CLOSED_CHAT_PURGE_INTERVAL_MS);
+        closedChatPurge.unref();
 
         // One instance mints (MEDIA_URL_CREATE) and redeems (/api/media).
         const mediaAccess = createMediaAccess({
@@ -1006,6 +1020,7 @@ async function main() {
             connectivityService.shutdown();
             schedulerService.shutdown();
             clearInterval(attachmentSweep);
+            clearInterval(closedChatPurge);
             changeTracker.dispose();
             ptyManager.closeAll();
             simTeardownActive = true;

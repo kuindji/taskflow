@@ -2093,6 +2093,7 @@ describe("Mobile sees CLI session status, read-only", () => {
         const cli = await startCli(local, { taskId: task.id });
         let visibleDuringRemoval: boolean | null = null;
         await h.lifecycle.withTaskCascadeRemoval(task.id, async () => undefined, {
+            chats: "delete",
             beforeLocks: async () => {
                 visibleDuringRemoval = h?.lifecycle.isSessionVisibleToMobileBroadcast(cli) ?? null;
             },

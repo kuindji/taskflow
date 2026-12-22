@@ -25,7 +25,8 @@ import type {
 import type { BroadcastOptions } from "../ws/terminal-broadcaster";
 import type { PtyManager } from "./pty-manager";
 import type { TaskStore } from "./task-store";
-import type { ClosedChatStore } from "./closed-chat-store";
+import type { ClosedChatEntry, ClosedChatStore } from "./closed-chat-store";
+import { belongsInHistory, closedChatEntry } from "./closed-chat-policy";
 import { settleOpenChat } from "./closed-chat-repair";
 import type { SettingsStore } from "./settings-store";
 import {
@@ -66,7 +67,7 @@ import {
 } from "./agent-accounts";
 import { KeyedQueue } from "./keyed-queue";
 import { writeFileAtomic } from "./write-file-atomic";
-import { normalizeOwner, ownerIdOf, ownerKey, sameOwner } from "./session-owner";
+import { normalizeOwner, ownerFromKey, ownerIdOf, ownerKey, sameOwner } from "./session-owner";
 import { buildShellPath } from "./shell-path";
 import type { ClientContext } from "../ws/router";
 import type { MediaAudience } from "./media/media-access";
@@ -81,6 +82,22 @@ import type {
 import { DISABLED_MEDIA_SINK } from "./media/tool-images";
 
 type SessionOwner = SessionOwnerRef;
+
+/** What becomes of the chats of an owner that goes away: archived tasks keep them. */
+interface OwnerRemovalOptions {
+    chats: "keep" | "delete";
+    beforeLocks?: () => Promise<void>;
+}
+
+/** One start of a terminal session. A later start of the same session replaces it. */
+interface CliLaunch {
+    /** Something was sent during this launch. */
+    sent: boolean;
+    startedAt: number;
+}
+
+/** What Enter sends: plainly, and in the kitty keyboard protocol. */
+const ENTER_INPUTS = ["\r", "\x1b[13u"];
 
 interface InFlightLaunch {
     sessionId: string;
@@ -684,6 +701,11 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
         | ((session: SessionRef, owner: SessionOwner) => Promise<(() => Promise<void>) | undefined>)
         | undefined;
     const resumingSessionIds = new Set<string>();
+    /** SDK sessions being stopped: whoever stops one retires its chat, not the driver's exit. */
+    const stoppingSessions = new Set<string>();
+    const cliLaunches = new Map<string, CliLaunch>();
+    /** Owners being deleted: their chats are not kept. */
+    const deletingOwners = new Set<string>();
 
     // Live published owners & synchronous startup owner reservations.
     const owners = new Map<string, SessionOwner>();
@@ -977,69 +999,180 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
         await broadcastOwner(owner);
     }
 
-    async function removeSessionFromOwner(sessionId: string, owner?: SessionOwner): Promise<void> {
-        const targetTask = owner?.taskId ? await taskStore.getTask(owner.taskId) : null;
-        if (targetTask?.sessions.some((session) => session.id === sessionId)) {
-            await taskStore.updateTask(targetTask.id, (task) => ({
-                sessions: task.sessions.filter((session) => session.id !== sessionId),
-            }));
-            await taskStore.deleteSessionHistory(targetTask.id, sessionId);
-            await broadcastTaskUpdate(targetTask.id);
+    function broadcastClosedChats({ taskId, projectId }: SessionOwner): void {
+        broadcast({
+            type: MSG.CLOSED_CHATS_CHANGED,
+            payload: taskId ? { taskId } : { projectId },
+        });
+    }
+
+    /** Best effort: the start-up sweep clears a log that stays. */
+    async function discardOutputLog(owner: SessionOwner, sessionId: string): Promise<void> {
+        await taskStore
+            .discardSessionOutput(ownerIdOf(owner), sessionId)
+            .catch((error: unknown) => {
+                console.error(`[session] Failed to delete the output log of ${sessionId}:`, error);
+            });
+    }
+
+    /** The session's ref and where it is listed: `owner` first, then everywhere, the archive too. */
+    async function locateSessionRef(
+        sessionId: string,
+        owner?: SessionOwner,
+    ): Promise<{ ref: SessionRef; owner: SessionOwner; archived: boolean } | null> {
+        const known = owner && (await findOwnedSessionRef(owner, sessionId));
+        if (known) return { ref: known, owner, archived: false };
+        // Retired before: the usual case for a process that exits after its chat was closed.
+        if (owner && closedChats?.get(sessionId)) return null;
+        const open = await findSession(sessionId);
+        if (open) return { ref: open.session, owner: open.owner, archived: false };
+        for (const task of await taskStore.listArchived()) {
+            const ref = task.sessions.find((session) => session.id === sessionId);
+            if (ref) return { ref, owner: { taskId: task.id }, archived: true };
+        }
+        return null;
+    }
+
+    /**
+     * Take a session that ended out of its owner: a chat goes into history, the
+     * rest is deleted. The caller holds the session's queue and no owner lock.
+     * Harmless when the session was retired before. When the chat can't be stored
+     * it stays open, as interrupted, and this throws.
+     */
+    async function retireQueued(
+        sessionId: string,
+        knownOwner?: SessionOwner,
+        failedRestore: Pick<SessionRef, "closedAt" | "restoreError"> = {},
+    ): Promise<void> {
+        const located = await locateSessionRef(sessionId, knownOwner);
+        if (!located) {
+            const owner = closedChats?.get(sessionId)?.owner;
+            // Its last output may have come after it was closed.
+            if (owner) await discardOutputLog(owner, sessionId);
+            else if (knownOwner) {
+                await taskStore.deleteSessionHistory(ownerIdOf(knownOwner), sessionId);
+            }
+            return;
+        }
+        const { owner, archived } = located;
+        if (located.ref.instance && located.ref.instance !== config.instanceId) return;
+        const ref: SessionRef = {
+            ...located.ref,
+            ...failedRestore,
+            ...(cliLaunches.get(sessionId)?.sent && { messaged: true }),
+        };
+        const removeRef = () =>
+            archived && owner.taskId
+                ? taskStore.updateArchived(owner.taskId, (task) => ({
+                      sessions: task.sessions.filter((session) => session.id !== sessionId),
+                  }))
+                : removeOwnedSessionRef(owner, sessionId);
+
+        if (
+            !closedChats ||
+            deletingOwners.has(ownerKey(owner)) ||
+            !(await belongsInHistory(ref, owner, { store: closedChats, taskStore }))
+        ) {
+            await removeRef();
+            await taskStore.deleteSessionHistory(ownerIdOf(owner), sessionId);
+            await closedChats?.remove(sessionId);
+            await broadcastOwner(owner);
             return;
         }
 
-        const targetProject = owner?.projectId ? await taskStore.getProject(owner.projectId) : null;
-        if (targetProject?.sessions.some((session) => session.id === sessionId)) {
-            await taskStore.updateProject(targetProject.id, (project) => ({
-                sessions: project.sessions.filter((session) => session.id !== sessionId),
-            }));
-            await taskStore.deleteSessionHistory(targetProject.id, sessionId);
-            await broadcastProjectUpdate(targetProject.id);
-            return;
+        try {
+            await closedChats.put(closedChatEntry(ref, owner));
+            await removeRef().catch(async (error: unknown) => {
+                // The error alone proves nothing: the write may have worked.
+                const entry = closedChats.get(sessionId);
+                const again = await locateSessionRef(sessionId);
+                if (!entry || !again) return;
+                await settleOpenChat({ store: closedChats, taskStore }, entry, again.owner);
+                throw error;
+            });
+        } catch (error) {
+            console.error(`[session] Failed to move chat ${sessionId} into history:`, error);
+            if (!archived) await markInterrupted(owner, sessionId);
+            throw error;
         }
+        await discardOutputLog(owner, sessionId);
+        await broadcastOwner(owner);
+        broadcastClosedChats(owner);
+    }
 
-        const activeOwner = (owner?.taskId ? [] : await taskStore.listTasks()).find((task) =>
-            task.sessions.some((session) => session.id === sessionId),
+    /** Show a chat whose process is gone as one to resume or close. Best effort: a restart does it too. */
+    async function markInterrupted(owner: SessionOwner, sessionId: string): Promise<void> {
+        await patchOwnedSessionRef(owner, sessionId, { state: "interrupted" }).catch(
+            (error: unknown) => {
+                console.error(`[session] Failed to mark ${sessionId} interrupted:`, error);
+            },
         );
-        if (activeOwner) {
-            await taskStore.updateTask(activeOwner.id, (task) => ({
-                sessions: task.sessions.filter((session) => session.id !== sessionId),
-            }));
-            await taskStore.deleteSessionHistory(activeOwner.id, sessionId);
-            await broadcastTaskUpdate(activeOwner.id);
-            return;
-        }
+    }
 
-        const activeProjectOwner = (owner?.projectId ? [] : await taskStore.listProjects()).find(
-            (project) => project.sessions.some((session) => session.id === sessionId),
+    /** Whatever a client types into a terminal session. */
+    function noteSessionInput(sessionId: string, data: string): void {
+        const launch = cliLaunches.get(sessionId);
+        if (!launch || launch.sent || !ENTER_INPUTS.some((enter) => data.includes(enter))) return;
+        launch.sent = true;
+        void sessionQueue
+            .run(sessionId, async () => {
+                const owner = currentOwnerOf(sessionId);
+                const ref = owner && (await findOwnedSessionRef(owner, sessionId));
+                if (!ref || ref.messaged || !isAgentType(ref.type)) return;
+                await patchOwnedSessionRef(owner, sessionId, { messaged: true });
+            })
+            .catch((error: unknown) => {
+                console.error(`[session] Failed to note a message in ${sessionId}:`, error);
+            });
+    }
+
+    /**
+     * Delete a closed chat for good, unless it is open: then its transcript and
+     * media are in use, and start-up repair drops the entry. The caller holds the
+     * session's queue.
+     */
+    async function deleteEntryQueued(sessionId: string): Promise<ClosedChatEntry | undefined> {
+        if (!closedChats?.get(sessionId) || (await findSession(sessionId))) return undefined;
+        return closedChats.remove(sessionId);
+    }
+
+    /** Delete those of `candidates` that are still due when their turn comes. */
+    async function deleteEntries(
+        candidates: Iterable<ClosedChatEntry>,
+        isDue: (entry: ClosedChatEntry) => boolean | Promise<boolean>,
+    ): Promise<void> {
+        const changed = new Map<string, SessionOwner>();
+        for (const { ref } of candidates) {
+            try {
+                await sessionQueue.run(ref.id, async () => {
+                    const entry = closedChats?.get(ref.id);
+                    if (!entry || !(await isDue(entry))) return;
+                    const removed = await deleteEntryQueued(ref.id);
+                    if (removed) changed.set(ownerKey(removed.owner), removed.owner);
+                });
+            } catch (error) {
+                console.error(`[closed-chats] Failed to delete ${ref.id}:`, error);
+            }
+        }
+        for (const owner of changed.values()) broadcastClosedChats(owner);
+    }
+
+    /**
+     * Delete chats closed more than 30 days ago, and those of owners that were
+     * deleted: by another instance, or just before a crash. A deletion mark alone
+     * is not enough, because the deletion may have failed. Runs at start-up and daily.
+     */
+    async function purgeClosedChats(): Promise<void> {
+        if (!closedChats) return;
+        const now = Date.now();
+        const deletedOwners = await closedChats.deletedOwners(now);
+        await deleteEntries(
+            new Set([...closedChats.expired(now), ...closedChats.ofOwners(deletedOwners)]),
+            async (entry) =>
+                closedChats.expired(now).includes(entry) ||
+                (deletedOwners.has(ownerIdOf(entry.owner)) &&
+                    (await taskStore.ownerRecordState(entry.owner)) === "absent"),
         );
-        if (activeProjectOwner) {
-            await taskStore.updateProject(activeProjectOwner.id, (project) => ({
-                sessions: project.sessions.filter((session) => session.id !== sessionId),
-            }));
-            await taskStore.deleteSessionHistory(activeProjectOwner.id, sessionId);
-            await broadcastProjectUpdate(activeProjectOwner.id);
-            return;
-        }
-
-        const archivedOwner = (await taskStore.listArchived()).find((task) =>
-            task.sessions.some((session) => session.id === sessionId),
-        );
-        if (archivedOwner) {
-            await taskStore.updateArchived(archivedOwner.id, (task) => ({
-                sessions: task.sessions.filter((session) => session.id !== sessionId),
-            }));
-            await taskStore.deleteSessionHistory(archivedOwner.id, sessionId);
-            return;
-        }
-
-        // Check master sessions
-        const masterSessions = taskStore.getMasterSessions();
-        if (masterSessions.some((s) => s.id === sessionId)) {
-            await taskStore.removeMasterSession(sessionId);
-            await taskStore.deleteSessionHistory("master", sessionId);
-            await broadcastOwner({ master: true });
-        }
     }
 
     function resolveEffectiveMode(
@@ -1638,6 +1771,12 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
                                     });
                                     return;
                                 }
+                                if (stoppingSessions.has(sessionId)) {
+                                    // Its last events are still being written. Whoever stops it
+                                    // retires the chat and tells the clients.
+                                    if (launch.published) onSessionExited?.(sessionId, exitCode);
+                                    return;
+                                }
                                 void sessionQueue
                                     .run(sessionId, async () => {
                                         // Must re-check inside queued closure so an aborted or
@@ -1653,13 +1792,7 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
                                         deps.htmlRenderService?.previewImages?.forget(sessionId);
                                         owners.delete(sessionId);
                                         publishedLiveGenerations.delete(sessionId);
-                                        if (!opts.internal) {
-                                            await removeSessionFromOwner(sessionId, owner);
-                                        }
-                                        await taskStore.deleteSessionHistory(
-                                            ownerIdOf(owner),
-                                            sessionId,
-                                        );
+                                        await retireQueued(sessionId, owner);
                                     })
                                     .catch((err: unknown) => {
                                         console.error(
@@ -2180,6 +2313,12 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
             let cliPublished = false;
             let cliAbortedBeforePublish = false;
             let cliExitedBeforePublish = false;
+            const cliLaunch: CliLaunch = {
+                sent: Boolean(prompt) && !opts.resumeSession,
+                startedAt: Date.now(),
+            };
+            const wasReplaced = () => cliLaunches.get(sessionId) !== cliLaunch;
+            cliLaunches.set(sessionId, cliLaunch);
 
             try {
                 ptyManager.spawn({
@@ -2196,6 +2335,7 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
                     cols,
                     rows,
                     onData: (data, sequence) => {
+                        if (wasReplaced()) return;
                         void sessionQueue
                             .run(sessionId, () =>
                                 taskStore.appendSessionOutput(
@@ -2225,6 +2365,12 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
                         );
                     },
                     onExit: (exitCode) => {
+                        if (wasReplaced()) {
+                            // The chat was closed and opened again since: what is there now
+                            // belongs to the new process.
+                            onSessionExited?.(sessionId, exitCode);
+                            return;
+                        }
                         if (!cliPublished) {
                             cliExitedBeforePublish = true;
                         }
@@ -2235,6 +2381,7 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
                         ) {
                             void sessionQueue.run(sessionId, async () => {
                                 owners.delete(sessionId);
+                                if (!wasReplaced()) cliLaunches.delete(sessionId);
                             });
                             if (!opts.internal) {
                                 trayStateTracker.clearSession(sessionId);
@@ -2250,8 +2397,11 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
                             .run(sessionId, async () => {
                                 const owner = ownerNow();
                                 owners.delete(sessionId);
-                                if (!opts.internal) await removeSessionFromOwner(sessionId, owner);
-                                await taskStore.deleteSessionHistory(ownerIdOf(owner), sessionId);
+                                try {
+                                    await retireQueued(sessionId, owner);
+                                } finally {
+                                    if (!wasReplaced()) cliLaunches.delete(sessionId);
+                                }
                             })
                             .catch((err: unknown) => {
                                 console.error(
@@ -2279,6 +2429,7 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
                     },
                 });
             } catch (error) {
+                if (!wasReplaced()) cliLaunches.delete(sessionId);
                 await releaseNativeLaunchLock?.();
                 throw error;
             }
@@ -2299,6 +2450,10 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
                             if (opts.resumeSession && cliExitedBeforePublish) {
                                 throw new Error("CLI session exited before publication");
                             }
+                            // A resumed chat from before the field stays unknown.
+                            const messaged =
+                                cliLaunch.sent ||
+                                (opts.resumeSession ? opts.resumeSession.messaged : false);
                             const sessionRef: SessionRef = {
                                 id: sessionId,
                                 type,
@@ -2324,6 +2479,7 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
                                       ? { nativeSessionId: newNativeSessionId }
                                       : {}),
                                 ...(flow && { flow }),
+                                ...(isAgentType(type) && messaged !== undefined && { messaged }),
                                 ...(opts.trayExclude && { trayExclude: true }),
                                 ...(opts.remoteControl &&
                                     type === "claude" && { remoteControl: true }),
@@ -2859,7 +3015,12 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
     async function stopSession(sessionId: string): Promise<void> {
         if (sdkSessionManager?.has(sessionId)) {
             const wasPublished = publishedLiveGenerations.has(sessionId);
-            await sdkSessionManager.stopSession(sessionId);
+            stoppingSessions.add(sessionId);
+            try {
+                await sdkSessionManager.stopSession(sessionId);
+            } finally {
+                stoppingSessions.delete(sessionId);
+            }
             deps.htmlRenderService?.ledger.forget(sessionId);
             deps.htmlRenderService?.previewImages?.forget(sessionId);
             publishedLiveGenerations.delete(sessionId);
@@ -2908,20 +3069,8 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
                 fenceInstalled = true;
                 const ids = new Set<string>();
                 for (const key of uniqueKeys) {
-                    if (key === "master") {
-                        for (const s of taskStore.getMasterSessions()) ids.add(s.id);
-                    } else if (key.startsWith("task:")) {
-                        const taskId = key.slice("task:".length);
-                        const task = await taskStore.getTask(taskId);
-                        if (task) {
-                            for (const s of task.sessions) ids.add(s.id);
-                        }
-                    } else if (key.startsWith("project:")) {
-                        const projectId = key.slice("project:".length);
-                        const project = await taskStore.getProject(projectId);
-                        if (project) {
-                            for (const s of project.sessions) ids.add(s.id);
-                        }
+                    for (const session of await listOwnedSessionRefs(ownerFromKey(key))) {
+                        ids.add(session.id);
                     }
                     for (const [sid, owner] of owners) {
                         if (ownerKey(owner) === key) ids.add(sid);
@@ -2979,29 +3128,79 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
         };
     }
 
+    /**
+     * Retire every session of owners that are being archived, once they are stopped
+     * and behind the fence. No owner lock is held: a move holds a session's queue
+     * while it waits for one. The first failure stops this, and the chats that are
+     * left stay open.
+     */
+    async function retireOwnerSessions(ownerKeys: string[]): Promise<void> {
+        const left: Array<{ owner: SessionOwner; ref: SessionRef }> = [];
+        for (const owner of ownerKeys.map(ownerFromKey)) {
+            for (const ref of await listOwnedSessionRefs(owner)) left.push({ owner, ref });
+        }
+        try {
+            for (let next = left[0]; next; next = left[0]) {
+                const { owner, ref } = next;
+                await sessionQueue.run(ref.id, () => retireQueued(ref.id, owner));
+                left.shift();
+            }
+        } catch (error) {
+            // Their processes are gone, so they must not look alive.
+            for (const { owner, ref } of left) {
+                if (ref.instance !== config.instanceId || !isAgentType(ref.type)) continue;
+                await sessionQueue.run(ref.id, async () => {
+                    if (await findOwnedSessionRef(owner, ref.id)) {
+                        await markInterrupted(owner, ref.id);
+                    }
+                });
+            }
+            throw error;
+        }
+    }
+
+    /**
+     * `delete` marks the owners first: this instance may crash before their history
+     * is gone, and other instances have chats of theirs too.
+     */
     async function withDrainedOwnersForRemoval<T>(
         ownerKeys: string[],
         work: () => Promise<T>,
-        opts?: { beforeLocks?: () => Promise<void> },
+        opts: OwnerRemovalOptions,
     ): Promise<T> {
         const uniqueKeys = [...new Set(ownerKeys)];
-        const releaseFence = await drainOwnerSessionsForRemoval(uniqueKeys);
+        const deletedKeys = opts.chats === "delete" ? uniqueKeys : [];
+        for (const key of deletedKeys) deletingOwners.add(key);
+        let releaseFence: (() => void) | undefined;
         try {
+            releaseFence = await drainOwnerSessionsForRemoval(uniqueKeys);
+            if (opts.chats === "keep") await retireOwnerSessions(uniqueKeys);
             // Run external-lock teardown (e.g. FlowRunner) after the removal fence is
             // active and while TaskStore owner locks are NOT held to prevent AB-BA deadlocks.
-            if (opts?.beforeLocks) {
+            if (opts.beforeLocks) {
                 await opts.beforeLocks();
             }
-            return await taskStore.withOwnerLocks(uniqueKeys, work);
+            const deletedIds = new Set<string>();
+            for (const owner of closedChats ? deletedKeys.map(ownerFromKey) : []) {
+                if ((await taskStore.ownerRecordState(owner)) !== "absent") {
+                    deletedIds.add(ownerIdOf(owner));
+                }
+            }
+            if (deletedIds.size > 0) await closedChats?.markOwnersDeleted([...deletedIds]);
+            const result = await taskStore.withOwnerLocks(uniqueKeys, work);
+            // Outside the locks, because it waits for the sessions' queues.
+            await deleteEntries(closedChats?.ofOwners(deletedIds) ?? [], () => true);
+            return result;
         } finally {
-            releaseFence();
+            releaseFence?.();
+            for (const key of deletedKeys) deletingOwners.delete(key);
         }
     }
 
     async function withTaskCascadeRemoval<T>(
         taskId: string,
         work: () => Promise<T>,
-        opts?: { beforeLocks?: () => Promise<void> },
+        opts: OwnerRemovalOptions,
     ): Promise<T> {
         const parentKey = ownerKey({ taskId });
         // Install the parent fence BEFORE listing subtasks so no newly created subtask
@@ -3030,10 +3229,14 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
         addOwnerFence([projectKey]);
         try {
             const keys = await taskStore.withOwnerLocks([projectKey], async () => {
-                const tasks = await taskStore.listTasks(projectId);
+                const [tasks, archived] = await Promise.all([
+                    taskStore.listTasks(projectId),
+                    taskStore.listArchived(),
+                ]);
+                tasks.push(...archived.filter((task) => task.projectId === projectId));
                 return [projectKey, ...tasks.map((task) => ownerKey({ taskId: task.id }))];
             });
-            return await withDrainedOwnersForRemoval(keys, work);
+            return await withDrainedOwnersForRemoval(keys, work, { chats: "delete" });
         } finally {
             releaseOwnerFence([projectKey]);
         }
@@ -3174,7 +3377,8 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
      * For SDK sessions:
      * 1. Inside `sessionQueue`: check mobile eligibility and the asking session's control, mark closing, revoke token, cancel pending requests, exit queue.
      * 2. Outside `sessionQueue`: await `stopSession` (`handle.close()` + drain `.sdk.jsonl`).
-     * 3. Inside `sessionQueue`: remove ref, delete `.sdk.jsonl`, clear closing, broadcast owner update.
+     * 3. Inside `sessionQueue`: retire the chat (`retireQueued`), clear closing, broadcast owner update.
+     * A terminal session is retired first; its process then exits in its own time.
      */
     async function closeClientSession(
         sessionId: string,
@@ -3221,14 +3425,16 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
                 return { isSdk: true as const, owner: liveOwner ?? found?.owner, inFlight };
             }
 
-            await removeSessionFromOwner(sessionId, liveOwner);
-            return { isSdk: false as const, owner: liveOwner, inFlight: undefined };
+            inFlightBySession.get(sessionId)?.cancel();
+            try {
+                await retireQueued(sessionId, liveOwner ?? found?.owner);
+            } finally {
+                ptyManager.close(sessionId);
+            }
+            return { isSdk: false as const };
         });
 
-        if (!phase1.isSdk) {
-            ptyManager.close(sessionId);
-            return;
-        }
+        if (!phase1.isSdk) return;
 
         // Phase 2 (outside sessionQueue): settle any cancelled in-flight launch/resume,
         // then await driver teardown & drain `.sdk.jsonl` writes.
@@ -3244,13 +3450,23 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
             sdkSessionManager?.clearClosing(sessionId);
             throw teardownErr;
         }
+        stoppingSessions.add(sessionId);
+        try {
+            await stopAndRetire(sessionId, phase1.owner);
+        } finally {
+            stoppingSessions.delete(sessionId);
+        }
+    }
+
+    /** Phases 2 and 3 of `closeClientSession`: stop the SDK driver, then retire its chat. */
+    async function stopAndRetire(sessionId: string, knownOwner?: SessionOwner): Promise<void> {
         await sdkSessionManager?.stopSession(sessionId);
 
-        // Phase 3 (inside sessionQueue): remove SessionRef, delete `.sdk.jsonl`, clear closing, broadcast.
+        // Phase 3 (inside sessionQueue): retire the chat, clear closing, broadcast.
         let closedOwner: SessionOwner | undefined;
         let wasPublished = false;
-        await sessionQueue.run(sessionId, async () => {
-            const owner = currentOwnerOf(sessionId) ?? phase1.owner;
+        const retired = await sessionQueue.run(sessionId, async () => {
+            const owner = currentOwnerOf(sessionId) ?? knownOwner;
             closedOwner = owner;
             wasPublished = publishedLiveGenerations.has(sessionId);
             deps.htmlRenderService?.ledger.forget(sessionId);
@@ -3259,11 +3475,10 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
             startingOwners.delete(sessionId);
             publishedLiveGenerations.delete(sessionId);
             priorInterruptedRefs.delete(sessionId);
-            await removeSessionFromOwner(sessionId, owner);
-            if (owner) {
-                await taskStore.deleteSessionHistory(ownerIdOf(owner), sessionId);
-            }
+            // The process is gone either way, so clients hear that first.
+            const result = await Promise.allSettled([retireQueued(sessionId, owner)]);
             sdkSessionManager?.clearClosing(sessionId);
+            return result[0];
         });
         const mobileVisible =
             wasPublished &&
@@ -3282,19 +3497,25 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
         } finally {
             exitingMobileEligibleSessionIds.delete(sessionId);
         }
+        if (retired.status === "rejected") throw retired.reason;
+    }
+
+    /** What an active owner lists, other instances' sessions included. */
+    async function listOwnedSessionRefs(owner: SessionOwner): Promise<SessionRef[]> {
+        if (owner.master) return taskStore.getMasterSessions();
+        const record = owner.taskId
+            ? await taskStore.getTask(owner.taskId)
+            : owner.projectId
+              ? await taskStore.getProject(owner.projectId)
+              : null;
+        return record?.sessions ?? [];
     }
 
     async function findOwnedSessionRef(
         owner: SessionOwner,
         sessionId: string,
     ): Promise<SessionRef | undefined> {
-        const match = (session: SessionRef) => session.id === sessionId;
-        if (owner.master) return taskStore.getMasterSessions().find(match);
-        if (owner.taskId) return (await taskStore.getTask(owner.taskId))?.sessions.find(match);
-        if (owner.projectId) {
-            return (await taskStore.getProject(owner.projectId))?.sessions.find(match);
-        }
-        return undefined;
+        return (await listOwnedSessionRefs(owner)).find((session) => session.id === sessionId);
     }
 
     async function addOwnedSessionRef(owner: SessionOwner, ref: SessionRef): Promise<void> {
@@ -3479,7 +3700,8 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
         createSession,
         createSessionWithMeta,
         setSdkSessionManager,
-        removeSessionFromOwner,
+        noteSessionInput,
+        purgeClosedChats,
         resumeSession,
         readSessionHistory,
         drainSessionOutput,
@@ -3523,4 +3745,10 @@ export {
     extractOpenSdkProposedPlans,
     hasPriorNonSlashUserPrompt,
 };
-export type { CreateSessionOpts, InFlightLaunch, SessionOwner, SessionLifecycleDeps };
+export type {
+    CreateSessionOpts,
+    InFlightLaunch,
+    OwnerRemovalOptions,
+    SessionOwner,
+    SessionLifecycleDeps,
+};

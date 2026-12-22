@@ -2,6 +2,7 @@ import type {
     Attribute,
     AttributeLayer,
     Project,
+    SessionOwnerRef,
     SessionRef,
     Task,
     TaskLogEntry,
@@ -2405,19 +2406,23 @@ export class TaskStore {
     }
 
     async deleteSessionHistory(taskId: string, sessionId: string): Promise<void> {
-        const paths = [
-            this.sessionLogPath(taskId, sessionId),
-            this.sdkSessionLogPath(taskId, sessionId),
-        ];
         await Promise.all([
-            ...paths.map((logPath) =>
-                this.withSessionLogMutation(logPath, async () => {
-                    this.sessionLogSizes.delete(logPath);
-                    await this.unlinkIfPresent(logPath);
-                }),
-            ),
+            this.discardSessionOutput(taskId, sessionId),
+            this.discardSdkTranscript(taskId, sessionId),
             this.removeMediaStores([sessionId]),
         ]);
+    }
+
+    /** Delete only a terminal session's output log. */
+    async discardSessionOutput(ownerId: string, sessionId: string): Promise<void> {
+        await this.discardSessionLog(this.sessionLogPath(ownerId, sessionId));
+    }
+
+    private async discardSessionLog(logPath: string): Promise<void> {
+        await this.withSessionLogMutation(logPath, async () => {
+            this.sessionLogSizes.delete(logPath);
+            await removeFileOrWrite(logPath, "", this.fileOperations);
+        });
     }
 
     /**
@@ -2504,11 +2509,7 @@ export class TaskStore {
 
     /** Delete only the SDK transcript; the PTY log and the media stay. */
     async discardSdkTranscript(ownerId: string, sessionId: string): Promise<void> {
-        const logPath = this.sdkSessionLogPath(ownerId, sessionId);
-        await this.withSessionLogMutation(logPath, async () => {
-            this.sessionLogSizes.delete(logPath);
-            await removeFileOrWrite(logPath, "", this.fileOperations);
-        });
+        await this.discardSessionLog(this.sdkSessionLogPath(ownerId, sessionId));
     }
 
     /**
@@ -2753,6 +2754,35 @@ export class TaskStore {
 
     async getArchived(id: string): Promise<Task | null> {
         return this.readTask(this.archivePath(id));
+    }
+
+    /**
+     * Whether the owner still has a record. A torn file, and a projects file that
+     * is not there, say nothing: only a deletion that is certain is `absent`.
+     */
+    async ownerRecordState(owner: SessionOwnerRef): Promise<"present" | "absent" | "unreadable"> {
+        if (owner.taskId) {
+            // The active one twice: a task that is archived or unarchived meanwhile is
+            // written to its new folder first, so one of the reads has it.
+            const active = this.taskPath(owner.taskId);
+            const records: Array<Task | "absent" | "unreadable"> = [];
+            for (const path of [active, this.archivePath(owner.taskId), active]) {
+                records.push(await this.readTaskRecord(path));
+            }
+            if (records.some((record) => typeof record === "object")) return "present";
+            return records.includes("unreadable") ? "unreadable" : "absent";
+        }
+        if (!owner.projectId) return "present";
+        try {
+            const projects: unknown = JSON.parse(await readFile(this.config.projectsFile, "utf-8"));
+            if (!Array.isArray(projects)) return "unreadable";
+            return (projects as Project[]).some((project) => project.id === owner.projectId)
+                ? "present"
+                : "absent";
+        } catch (error) {
+            if (isMissingFileError(error) || isJsonParseError(error)) return "unreadable";
+            throw error;
+        }
     }
 
     /**

@@ -375,7 +375,6 @@ describe("SdkSessionManager", () => {
             sessionLifecycle: {
                 createSession: async () => "",
                 resumeSession: async (id) => id,
-                removeSessionFromOwner: async () => {},
                 moveSession: async () => {},
                 renameSession: async () => false,
                 isSdkSession: async () => false,
@@ -1689,7 +1688,6 @@ describe("SdkSessionManager", () => {
             sessionLifecycle: {
                 createSession: async () => "",
                 resumeSession: async (id) => id,
-                removeSessionFromOwner: async () => {},
                 moveSession: async () => {},
                 renameSession: async () => false,
                 isSdkSession: async () => false,

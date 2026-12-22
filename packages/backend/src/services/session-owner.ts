@@ -24,8 +24,15 @@ function ownerKey(owner: SessionOwnerRef): string {
     return owner.taskId ? `task:${owner.taskId}` : `project:${owner.projectId ?? ""}`;
 }
 
+/** The owner an `ownerKey` stands for. */
+function ownerFromKey(key: string): SessionOwnerRef {
+    if (key === "master") return { master: true };
+    const id = key.slice(key.indexOf(":") + 1);
+    return key.startsWith("task:") ? { taskId: id } : { projectId: id };
+}
+
 function sameOwner(a: SessionOwnerRef, b: SessionOwnerRef): boolean {
     return ownerKey(a) === ownerKey(b);
 }
 
-export { normalizeOwner, ownerIdOf, ownerKey, sameOwner };
+export { normalizeOwner, ownerFromKey, ownerIdOf, ownerKey, sameOwner };

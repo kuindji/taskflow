@@ -21,10 +21,6 @@ const SELF_CLOSE_DELAY_MS = 300;
 interface SessionRouteLifecycle {
     createSession: (opts: CreateSessionOpts) => Promise<string>;
     resumeSession: (sessionId: string) => Promise<string>;
-    removeSessionFromOwner: (
-        sessionId: string,
-        owner?: { taskId?: string; projectId?: string },
-    ) => Promise<void>;
     moveSession: (sessionId: string, target: SessionOwnerRef) => Promise<void>;
     renameSession: (sessionId: string, label: string) => Promise<boolean>;
     getSessionOwner: (sessionId: string) => Promise<SessionOwnerRef | null>;

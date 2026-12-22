@@ -226,3 +226,92 @@ describe("PtyManager initialInput", () => {
         },
     );
 });
+
+describe.skipIf(isWindows)("PtyManager exits", () => {
+    /** Ignores the hangup for a moment, so its exit comes well after `close`. */
+    const slowToExit = {
+        command: "/bin/sh",
+        args: ["-c", "trap 'sleep 0.4; exit 3' HUP TERM; echo ready; while :; do sleep 0.05; done"],
+        cwd: testCwd,
+    };
+
+    function startSlow(manager: PtyManager, id: string, onExit: (closed: boolean) => void) {
+        return new Promise<void>((resolve) => {
+            manager.spawn({
+                ...slowToExit,
+                id,
+                onData: () => resolve(),
+                onExit: (_code, closed) => onExit(closed),
+            });
+        });
+    }
+
+    it("waits for a closed process, and not for one that is running", async () => {
+        const manager = new PtyManager();
+        const exits: boolean[] = [];
+        await startSlow(manager, "a", (closed) => exits.push(closed));
+        await manager.whenExited("a");
+        expect(exits).toEqual([]);
+
+        manager.close("a");
+        expect(exits).toEqual([]);
+        await manager.whenExited("a");
+        expect(exits).toEqual([true]);
+        await manager.whenExited("a");
+    });
+
+    it("leaves a new process with the same id alone when the old one exits", async () => {
+        const manager = new PtyManager();
+        let oldExited = false;
+        await startSlow(manager, "a", () => (oldExited = true));
+        manager.close("a");
+        manager.spawn({
+            id: "a",
+            command: "/bin/cat",
+            args: [],
+            cwd: testCwd,
+            onData: () => {},
+            onExit: () => {},
+        });
+        await manager.whenExited("a");
+        expect(oldExited).toBe(true);
+        expect(manager.has("a")).toBe(true);
+        manager.write("a", "still here\n");
+        manager.closeAll();
+        await manager.whenExited("a");
+    });
+
+    it("says when a process ended by itself", async () => {
+        const manager = new PtyManager();
+        const exit = await new Promise<{ code: number; closed: boolean }>((resolve) => {
+            manager.spawn({
+                command: "/bin/sh",
+                args: ["-c", "exit 4"],
+                cwd: testCwd,
+                onData: () => {},
+                onExit: (code, closed) => resolve({ code, closed }),
+            });
+        });
+        expect(exit).toEqual({ code: 4, closed: false });
+    });
+
+    it("reports everything written to a session", () => {
+        const inputs: Array<[string, string]> = [];
+        const manager = new PtyManager({ onInput: (id, data) => inputs.push([id, data]) });
+        manager.spawn({
+            id: "a",
+            command: "/bin/cat",
+            args: [],
+            cwd: testCwd,
+            onData: () => {},
+            onExit: () => {},
+        });
+        manager.write("a", "hi");
+        manager.write("a", "\r");
+        expect(inputs).toEqual([
+            ["a", "hi"],
+            ["a", "\r"],
+        ]);
+        manager.closeAll();
+    });
+});

@@ -24,25 +24,45 @@ import type {
 import type { SdkSessionManagerDeps } from "../src/services/sdk/sdk-session-manager";
 import type { MediaStore } from "../src/services/media/media-store";
 
+interface FakeSpawn {
+    id: string;
+    args?: string[];
+    onData: (data: string, seq: number) => void;
+    onExit: (code: number, closed: boolean) => void;
+}
+
 export class FakePtyManager {
-    private sessions = new Map<
-        string,
-        { onData: (data: string, seq: number) => void; onExit: (code: number) => void }
-    >();
+    private sessions = new Map<string, FakeSpawn>();
+    /** Every launch, in order. */
+    spawns: FakeSpawn[] = [];
     closed: string[] = [];
     writes: Array<{ id: string; data: string }> = [];
+    onInput: ((id: string, data: string) => void) | null = null;
+    /** Closed processes stay alive until `releaseExits`, as real ones do for a moment. */
+    holdExits = false;
+    private held: Array<{ id: string; exit: () => void; exited: Promise<void> }> = [];
 
-    spawn(opts: {
-        id: string;
-        onData: (data: string, seq: number) => void;
-        onExit: (code: number) => void;
-    }): string {
+    spawn(opts: FakeSpawn): string {
         this.sessions.set(opts.id, opts);
+        this.spawns.push(opts);
         return opts.id;
     }
 
     write(id: string, data: string): void {
         this.writes.push({ id, data });
+        this.onInput?.(id, data);
+    }
+    /** The process ends by itself. */
+    exit(id: string, code: number): void {
+        const s = this.sessions.get(id);
+        this.sessions.delete(id);
+        s?.onExit(code, false);
+    }
+    releaseExits(): void {
+        for (const { exit } of this.held.splice(0)) exit();
+    }
+    async whenExited(id: string): Promise<void> {
+        await Promise.all(this.held.filter((h) => h.id === id).map((h) => h.exited));
     }
     resize(): void {}
     has(id: string): boolean {
@@ -55,7 +75,19 @@ export class FakePtyManager {
         this.closed.push(id);
         const s = this.sessions.get(id);
         this.sessions.delete(id);
-        s?.onExit(0);
+        if (!s) return;
+        if (!this.holdExits) {
+            s.onExit(0, true);
+            return;
+        }
+        let markExited!: () => void;
+        const exited = new Promise<void>((resolve) => (markExited = resolve));
+        const exit = () => {
+            // A process that was hung up.
+            s.onExit(129, true);
+            markExited();
+        };
+        this.held.push({ id, exit, exited });
     }
     closeAll(): void {
         for (const id of [...this.sessions.keys()]) this.close(id);
@@ -151,6 +183,8 @@ export async function createSdkSessionHarness(
         tempDir?: string;
         /** Closed chats go into history, as in `index.ts`. */
         history?: boolean;
+        /** Whose folder of closed chats to use, instead of this instance's. */
+        historyInstanceId?: string;
     } = {},
 ) {
     const tempDir = opts.tempDir ?? (await realpath(await mkdtemp(join(tmpdir(), prefix))));
@@ -168,7 +202,7 @@ export async function createSdkSessionHarness(
     await store.init();
     const closedChats = createClosedChatStore({
         root: join(tempDir, "closed-chats"),
-        instanceId: config.instanceId,
+        instanceId: opts.historyInstanceId ?? config.instanceId,
         taskStore: store,
         mediaStore: opts.mediaStore,
     });
@@ -203,6 +237,7 @@ export async function createSdkSessionHarness(
             discover: async () => null,
         },
     });
+    ptyManager.onInput = (id, data) => lifecycle.noteSessionInput(id, data);
     const sdkManager = new SdkSessionManager({
         taskStore: store,
         trayStateTracker: tray,

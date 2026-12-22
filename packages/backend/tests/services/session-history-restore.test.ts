@@ -87,14 +87,16 @@ describe("resuming a chat whose entry is still in history", () => {
 
         const resumed = lifecycle.resumeSession("s1").then(
             () => "resumed",
-            (error: Error) => error.message,
+            (error: unknown) => String(error),
         );
         await waiting;
-        const archived = lifecycle.withTaskCascadeRemoval(taskId, () => store.archiveTask(taskId));
+        const archived = lifecycle.withTaskCascadeRemoval(taskId, () => store.archiveTask(taskId), {
+            chats: "keep",
+        });
         await Bun.sleep(20);
         release();
 
-        expect(await resumed).toBe("Owner is being removed");
+        expect(await resumed).toBe("Error: Owner is being removed");
         await archived;
         expect(driver.instances).toHaveLength(0);
     });

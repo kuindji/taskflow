@@ -24,6 +24,7 @@ import type { ChangeTracker } from "../services/change-tracker";
 import { filterTaskSessions } from "../services/instance-filter";
 import { config } from "../config";
 import { assertLaunchKey, createLaunchDedupe, launchScope } from "../services/launch-dedupe";
+import type { OwnerRemovalOptions } from "../services/session-lifecycle";
 import { cleanupTaskWorktree } from "../services/task-worktree-cleanup";
 import { canDisableFailedWorktree } from "../services/worktree-setup";
 
@@ -38,7 +39,7 @@ interface TaskHandlerDeps {
     withTaskCascadeRemoval?: <T>(
         taskId: string,
         work: () => Promise<T>,
-        opts?: { beforeLocks?: () => Promise<void> },
+        opts: OwnerRemovalOptions,
     ) => Promise<T>;
     generateTitle?: (taskId: string, description: string, initCommand?: string) => void;
     createWorktree?: (taskId: string, nameSource: string, initCommand?: string) => void;
@@ -68,14 +69,10 @@ export function registerTaskHandlers(deps: TaskHandlerDeps): void {
     async function runWithTaskRemoval<T>(
         taskId: string,
         work: () => Promise<T>,
-        beforeLocks?: () => Promise<void>,
+        opts: OwnerRemovalOptions,
     ): Promise<T> {
-        if (withTaskCascadeRemoval) {
-            return withTaskCascadeRemoval(taskId, work, beforeLocks ? { beforeLocks } : undefined);
-        }
-        if (beforeLocks) {
-            await beforeLocks();
-        }
+        if (withTaskCascadeRemoval) return withTaskCascadeRemoval(taskId, work, opts);
+        await opts.beforeLocks?.();
         return store.withTaskCascadeLock(taskId, work);
     }
 
@@ -89,24 +86,18 @@ export function registerTaskHandlers(deps: TaskHandlerDeps): void {
         }
     }
 
-    async function stopTaskSessions(task: Task, clearPersistedSessions: boolean): Promise<void> {
-        if (task.sessions.length === 0) {
-            return;
-        }
+    function closeTaskSessions(task: Task): void {
+        for (const session of task.sessions) closeSession?.(session.id);
+    }
 
-        if (clearPersistedSessions) {
-            await store.updateTask(task.id, { sessions: [] });
-        }
-
-        for (const session of task.sessions) {
-            closeSession?.(session.id);
-        }
-
-        if (clearPersistedSessions) {
-            await Promise.all(
-                task.sessions.map((session) => store.deleteSessionHistory(task.id, session.id)),
-            );
-        }
+    /** The session lifecycle retires them itself; this is for a backend without one. */
+    async function clearTaskSessions(task: Task): Promise<void> {
+        if (withTaskCascadeRemoval || task.sessions.length === 0) return;
+        await store.updateTask(task.id, { sessions: [] });
+        closeTaskSessions(task);
+        await Promise.all(
+            task.sessions.map((session) => store.deleteSessionHistory(task.id, session.id)),
+        );
     }
 
     router.register(MSG.TASK_LIST, async (payload) => {
@@ -213,7 +204,7 @@ export function registerTaskHandlers(deps: TaskHandlerDeps): void {
                 if (!task.parentId) {
                     const subtasks = await store.getSubtasks(id);
                     for (const subtask of subtasks) {
-                        await stopTaskSessions(subtask, true);
+                        await clearTaskSessions(subtask);
                         const archivedSubtask = await store.archiveTask(subtask.id);
                         archivedSubtasks.push(archivedSubtask);
                         await browserTabService.closeForOwner({ taskId: subtask.id });
@@ -221,7 +212,7 @@ export function registerTaskHandlers(deps: TaskHandlerDeps): void {
                     }
                 }
 
-                await stopTaskSessions(task, true);
+                await clearTaskSessions(task);
                 const archived = await store.archiveTask(id);
                 changeTracker?.untrack(id);
                 await browserTabService.closeForOwner({ taskId: id });
@@ -238,7 +229,7 @@ export function registerTaskHandlers(deps: TaskHandlerDeps): void {
                 }
                 return filtered;
             },
-            () => failActiveFlows(id),
+            { chats: "keep", beforeLocks: () => failActiveFlows(id) },
         );
     });
 
@@ -284,7 +275,7 @@ export function registerTaskHandlers(deps: TaskHandlerDeps): void {
                         store.getArchivedSubtasks(id),
                     ]);
                     for (const subtask of subtasks) {
-                        await stopTaskSessions(subtask, false);
+                        closeTaskSessions(subtask);
                         await store.deleteTask(subtask.id);
                         deletedSubtaskIds.push(subtask.id);
                         await browserTabService.closeForOwner({ taskId: subtask.id });
@@ -299,7 +290,7 @@ export function registerTaskHandlers(deps: TaskHandlerDeps): void {
                 }
 
                 if (task.status === "active") {
-                    await stopTaskSessions(task, false);
+                    closeTaskSessions(task);
                     await store.deleteTask(id);
                 } else {
                     await store.deleteArchived(id);
@@ -328,7 +319,7 @@ export function registerTaskHandlers(deps: TaskHandlerDeps): void {
                     : { success: true };
                 return response;
             },
-            () => failActiveFlows(id),
+            { chats: "delete", beforeLocks: () => failActiveFlows(id) },
         );
     });
 

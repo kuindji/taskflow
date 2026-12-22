@@ -17,6 +17,7 @@ import type {
 import { MSG, resolveAttributes } from "@taskflow/shared";
 import { filterTaskSessions } from "../../services/instance-filter";
 import { config } from "../../config";
+import type { OwnerRemovalOptions } from "../../services/session-lifecycle";
 import { cleanupTaskWorktree } from "../../services/task-worktree-cleanup";
 import { ConflictError, ForbiddenError } from "../../services/errors";
 import { jsonResponse, errorResponse } from "./response-helpers";
@@ -37,7 +38,7 @@ interface TaskRouteDeps {
     withTaskCascadeRemoval?: <T>(
         taskId: string,
         work: () => Promise<T>,
-        opts?: { beforeLocks?: () => Promise<void> },
+        opts: OwnerRemovalOptions,
     ) => Promise<T>;
 }
 
@@ -103,15 +104,21 @@ function registerTaskRoutes(deps: TaskRouteDeps): void {
     async function runWithTaskRemoval<T>(
         taskId: string,
         work: () => Promise<T>,
-        beforeLocks?: () => Promise<void>,
+        opts: OwnerRemovalOptions,
     ): Promise<T> {
-        if (withTaskCascadeRemoval) {
-            return withTaskCascadeRemoval(taskId, work, beforeLocks ? { beforeLocks } : undefined);
-        }
-        if (beforeLocks) {
-            await beforeLocks();
-        }
+        if (withTaskCascadeRemoval) return withTaskCascadeRemoval(taskId, work, opts);
+        await opts.beforeLocks?.();
         return taskStore.withTaskCascadeLock(taskId, work);
+    }
+
+    /** The session lifecycle retires them itself; this is for a backend without one. */
+    async function clearTaskSessions(task: Task): Promise<void> {
+        if (withTaskCascadeRemoval || task.sessions.length === 0) return;
+        await taskStore.updateTask(task.id, { sessions: [] });
+        for (const session of task.sessions) ptyManager.close(session.id);
+        await Promise.all(
+            task.sessions.map((session) => taskStore.deleteSessionHistory(task.id, session.id)),
+        );
     }
 
     const allowedLogTypes = new Set<TaskLogEntryType>([
@@ -389,33 +396,14 @@ function registerTaskRoutes(deps: TaskRouteDeps): void {
                     if (!task.parentId) {
                         const subtasks = await taskStore.getSubtasks(task.id);
                         for (const subtask of subtasks) {
-                            if (subtask.sessions.length > 0) {
-                                await taskStore.updateTask(subtask.id, { sessions: [] });
-                                for (const session of subtask.sessions)
-                                    ptyManager.close(session.id);
-                                await Promise.all(
-                                    subtask.sessions.map((session) =>
-                                        taskStore.deleteSessionHistory(subtask.id, session.id),
-                                    ),
-                                );
-                            }
+                            await clearTaskSessions(subtask);
                             await taskStore.archiveTask(subtask.id);
                             await browserTabService.closeForOwner({ taskId: subtask.id });
                             await simTabService?.closeForOwner({ taskId: subtask.id });
                         }
                     }
 
-                    // Stop sessions
-                    if (task.sessions.length > 0) {
-                        await taskStore.updateTask(task.id, { sessions: [] });
-                        for (const session of task.sessions) ptyManager.close(session.id);
-                        await Promise.all(
-                            task.sessions.map((session) =>
-                                taskStore.deleteSessionHistory(task.id, session.id),
-                            ),
-                        );
-                    }
-
+                    await clearTaskSessions(task);
                     const archived = await taskStore.archiveTask(params.taskId);
                     changeTracker?.untrack(params.taskId);
                     await browserTabService.closeForOwner({ taskId: params.taskId });
@@ -424,7 +412,7 @@ function registerTaskRoutes(deps: TaskRouteDeps): void {
                     broadcast({ type: MSG.TASK_UPDATED, payload: filtered });
                     return jsonResponse(filtered);
                 },
-                () => failActiveFlows(params.taskId),
+                { chats: "keep", beforeLocks: () => failActiveFlows(params.taskId) },
             );
         } catch (err) {
             const message = err instanceof Error ? err.message : "Unknown error";
@@ -527,7 +515,7 @@ function registerTaskRoutes(deps: TaskRouteDeps): void {
                         : { success: true };
                     return jsonResponse(response);
                 },
-                () => failActiveFlows(params.taskId),
+                { chats: "delete", beforeLocks: () => failActiveFlows(params.taskId) },
             );
         } catch (err) {
             const message = err instanceof Error ? err.message : "Unknown error";
