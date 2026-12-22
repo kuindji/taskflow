@@ -19,7 +19,7 @@ interface RestartResumer {
     unfinishedEntries(): RestartResumeEntry[]; // synchronous: every entry whose hand-off hasn't been made
     openReports(): RestartReport[];            // synchronous: not saved in a notification yet
 }
-const RESTART_RESUME_CONCURRENCY = /* from Section 1 */;
+const RESTART_RESUME_CONCURRENCY = 5; // measured in Section 1
 ```
 
 `load()` runs before the server listens, so a Resume that arrives early already sees the list. `start()` runs after the server listens and flows are recovered; startup doesn't wait for it.
@@ -32,6 +32,8 @@ Order: cut-off, then `queued`, then the rest; chats with `heldChats` in a second
 5. Remove its entry. After a failure in 3 or 4, the same save adds a `not-resumed` report.
 
 Entries found as `tried` at boot belong to a run that crashed midway. They become `not-resumed` reports and aren't tried again.
+
+**Slow starts.** In Section 1 one of 15 chats once took 21.8 s to resume on a busy machine, and `DEFAULT_INIT_TIMEOUT_MS` is 20 s. Because a chat gets only one automatic try, a resume started by the resumer uses a start limit of 60 s (Claude, Codex and ACP drivers take it from the start context; other starts keep 20 s). Add a test: a driver that needs 30 s to start comes back live through the resumer.
 
 **A second planned restart.** While paused, no try goes from one step to the next, and none makes its hand-off. A chat whose hand-off was made is an ordinary live chat by then.
 

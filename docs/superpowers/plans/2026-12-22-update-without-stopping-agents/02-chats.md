@@ -65,9 +65,9 @@ Releasing schedules a drain for every live chat.
 
 ## Task 2.3: Resume a chat that never had a turn
 
-**Files:** Modify `session-lifecycle.ts` (pass `resumeHasPriorTurns` for Claude too), `claude-driver.ts`, and `acp-driver.ts` if 1.2 found a failing agent.
+**Files:** Modify `session-lifecycle.ts` (pass `resumeHasPriorTurns` for Claude too) and `claude-driver.ts`. `acp-driver.ts` stays as it is: in 1.2 unused `opencode` and `antigravity` chats resumed and answered. `kimi` couldn't be tested (not logged in), so don't guess a fix for it.
 
-- [ ] **Step 1: Failing tests.** Claude driver with `resumeNativeSessionId: X` and `resumeHasPriorTurns: false` → SDK options have `sessionId: X` and no `resume`. With `true` or absent → `resume: X`. For each ACP agent that failed in 1.2: the same input ends in a working fresh conversation, and the new native ID is reported through `onNativeSessionId`.
+- [ ] **Step 1: Failing tests.** Claude driver with `resumeNativeSessionId: X` and `resumeHasPriorTurns: false` → SDK options have `sessionId: X` and no `resume`. With `true` or absent → `resume: X`.
 - [ ] **Step 2:** Implement, tests pass. **Step 3:** Check once against a real Claude chat.
 - [ ] **Step 4:** Commit `fix(sdk): resume chats that never had a turn`.
 
