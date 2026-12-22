@@ -1,0 +1,233 @@
+import { AGENT_DISPLAY_NAMES, DEFAULT_AGENT_ACCOUNT_ID } from "@taskflow/shared";
+import type {
+    AccountAgentType,
+    AppSettings,
+    UsageLimitAccount,
+    UsageLimitAgentType,
+    UsageLimitError,
+    UsageLimitsResponse,
+    UsageLimitWeekly,
+} from "@taskflow/shared";
+import { realpath } from "fs/promises";
+import { resolve } from "path";
+import { headlessAgentEnv, resolveAgentAccount } from "../agent-accounts";
+import { READ_FAILED } from "./result";
+import type { UsageReader, UsageReadResult } from "./types";
+
+const MINUTE_MS = 60_000;
+const MIN_INTERVAL_MS = 2 * MINUTE_MS;
+/** Claude's usage endpoint locks an account out for longer when it is asked again too soon. */
+const CLAUDE_FAILURE_WAITS_MS = [10 * MINUTE_MS, 30 * MINUTE_MS, 60 * MINUTE_MS];
+/** Clients give up on a request after 30 seconds. */
+const READ_TIMEOUT_MS = 25_000;
+const DISPOSE_TIMEOUT_MS = 2_000;
+
+interface UsageLimitsService {
+    get(): Promise<UsageLimitsResponse>;
+    /** Refuses new reads, aborts running ones, and waits up to 2 s for their cleanup. */
+    dispose(): Promise<void>;
+}
+
+interface UsageLimitsServiceDeps {
+    getSettings: () => Promise<AppSettings>;
+    readers: Record<UsageLimitAgentType, UsageReader>;
+    isInstalled: (agent: UsageLimitAgentType) => boolean;
+    now?: () => number;
+    timeoutMs?: number;
+}
+
+interface AccountTarget {
+    /** Agent plus canonical home folder: one sign-in is read once, whatever names it has. */
+    key: string;
+    id: string;
+    agent: UsageLimitAgentType;
+    label: string;
+    env: Record<string, string | undefined>;
+}
+
+interface AccountState {
+    nextReadAt: number;
+    running: Promise<void> | null;
+    failures: number;
+    reading: { plan: string | null; weekly: UsageLimitWeekly | null; readAt: string } | null;
+    error: UsageLimitError | null;
+    /** Weekly limits don't exist for this sign-in. */
+    notApplicable: boolean;
+}
+
+async function canonicalPath(path: string): Promise<string> {
+    try {
+        return await realpath(path);
+    } catch {
+        return resolve(path);
+    }
+}
+
+async function accountTargets(
+    type: AccountAgentType,
+    settings: AppSettings,
+): Promise<AccountTarget[]> {
+    const accounts = [
+        // Named explicitly: without it the configured default account would be used.
+        { id: DEFAULT_AGENT_ACCOUNT_ID, name: AGENT_DISPLAY_NAMES[type] },
+        ...settings[type].accounts,
+    ];
+    return Promise.all(
+        accounts.map(async ({ id, name }) => {
+            const options = { type, account: id };
+            const { effectiveHomeDir } = resolveAgentAccount(type, options, null, settings);
+            return {
+                key: `${type}:${await canonicalPath(effectiveHomeDir)}`,
+                id: `${type}:${id}`,
+                agent: type,
+                label: name,
+                env: headlessAgentEnv(type, options, settings, null),
+            };
+        }),
+    );
+}
+
+function createUsageLimitsService({
+    getSettings,
+    readers,
+    isInstalled,
+    now = Date.now,
+    timeoutMs = READ_TIMEOUT_MS,
+}: UsageLimitsServiceDeps): UsageLimitsService {
+    const states = new Map<string, AccountState>();
+    /** Every reader that hasn't settled, timed-out ones included: they may still be cleaning up. */
+    const activeReaders = new Map<Promise<unknown>, AbortController>();
+    let disposed = false;
+
+    async function listTargets(settings: AppSettings): Promise<AccountTarget[]> {
+        const claude = isInstalled("claude") ? await accountTargets("claude", settings) : [];
+        const codex = isInstalled("codex") ? await accountTargets("codex", settings) : [];
+        const antigravity: AccountTarget[] = isInstalled("antigravity")
+            ? [
+                  {
+                      key: "antigravity",
+                      id: `antigravity:${DEFAULT_AGENT_ACCOUNT_ID}`,
+                      agent: "antigravity",
+                      label: AGENT_DISPLAY_NAMES.antigravity,
+                      env: headlessAgentEnv("antigravity", undefined, settings, null),
+                  },
+              ]
+            : [];
+        const seen = new Set<string>();
+        return [...claude, ...codex, ...antigravity].filter(({ key }) => {
+            if (seen.has(key)) return false;
+            seen.add(key);
+            return true;
+        });
+    }
+
+    function stateOf(key: string): AccountState {
+        let state = states.get(key);
+        if (!state) {
+            state = {
+                nextReadAt: 0,
+                running: null,
+                failures: 0,
+                reading: null,
+                error: null,
+                notApplicable: false,
+            };
+            states.set(key, state);
+        }
+        return state;
+    }
+
+    function publish(state: AccountState, agent: UsageLimitAgentType, result: UsageReadResult) {
+        state.notApplicable = result.status === "not-applicable";
+        state.error = null;
+        if (result.status === "failed" || result.status === "update-required") {
+            // The last good reading stays, with its own time.
+            let retryAt: string | null = null;
+            if (agent === "claude") {
+                const step = Math.min(state.failures, CLAUDE_FAILURE_WAITS_MS.length - 1);
+                state.nextReadAt = now() + CLAUDE_FAILURE_WAITS_MS[step];
+                retryAt = new Date(state.nextReadAt).toISOString();
+            }
+            state.failures += 1;
+            state.error = { kind: result.status, message: result.message, retryAt };
+            return;
+        }
+        state.failures = 0;
+        state.reading = null;
+        if (result.status === "ok") {
+            const { plan, weekly } = result;
+            state.reading = { plan, weekly, readAt: new Date(now()).toISOString() };
+        } else if (result.status === "signed-out") {
+            state.error = { kind: "signed-out", message: "Not signed in", retryAt: null };
+        }
+    }
+
+    /** Settles at the timeout or an abort; what the reader answers after that is ignored. */
+    async function read({ agent, env }: AccountTarget): Promise<UsageReadResult> {
+        const controller = new AbortController();
+        const stopped = new Promise<UsageReadResult>((settle) => {
+            controller.signal.addEventListener("abort", () => settle(READ_FAILED), { once: true });
+        });
+        const reader = readers[agent](env, controller.signal).catch(() => READ_FAILED);
+        activeReaders.set(reader, controller);
+        void reader.then(() => activeReaders.delete(reader));
+        const timer = setTimeout(() => controller.abort(), timeoutMs);
+        try {
+            return await Promise.race([reader, stopped]);
+        } finally {
+            clearTimeout(timer);
+        }
+    }
+
+    /** Starts a read if one is due and none is running. */
+    function refresh(target: AccountTarget): void {
+        const state = stateOf(target.key);
+        if (state.running || disposed || now() < state.nextReadAt) return;
+        state.nextReadAt = now() + MIN_INTERVAL_MS;
+        state.running = read(target).then((result) => {
+            state.running = null;
+            publish(state, target.agent, result);
+        });
+    }
+
+    function toRow({ key, id, agent, label }: AccountTarget): UsageLimitAccount[] {
+        const { reading, error, notApplicable } = stateOf(key);
+        if (notApplicable) return [];
+        return [
+            {
+                id,
+                agent,
+                label,
+                plan: reading?.plan ?? null,
+                weekly: reading?.weekly ?? null,
+                readAt: reading?.readAt ?? null,
+                error,
+            },
+        ];
+    }
+
+    return {
+        async get() {
+            const targets = await listTargets(await getSettings());
+            targets.forEach(refresh);
+            await Promise.all(targets.flatMap(({ key }) => stateOf(key).running ?? []));
+            return { accounts: targets.flatMap(toRow) };
+        },
+        async dispose() {
+            disposed = true;
+            const readersLeft = [...activeReaders.keys()];
+            for (const controller of activeReaders.values()) controller.abort();
+            let timer: ReturnType<typeof setTimeout> | undefined;
+            await Promise.race([
+                Promise.all(readersLeft),
+                new Promise<void>((settle) => {
+                    timer = setTimeout(settle, DISPOSE_TIMEOUT_MS);
+                }),
+            ]);
+            clearTimeout(timer);
+        },
+    };
+}
+
+export type { UsageLimitsService };
+export { createUsageLimitsService };
