@@ -8,8 +8,11 @@ import {
 } from "@taskflow/shared";
 import { ForbiddenError } from "../errors";
 
-/** What an agent may do without asking: nothing, edit files, run most commands, everything. */
-const ACCESS = { ask: 0, edit: 1, auto: 2, full: 3 } as const;
+/**
+ * What an agent may do without asking: nothing, edit files, run commands inside a sandbox,
+ * run most commands without one, everything.
+ */
+const ACCESS = { ask: 0, edit: 1, sandboxed: 2, auto: 3, full: 4 } as const;
 type Access = (typeof ACCESS)[keyof typeof ACCESS];
 
 interface RunningSessionAccess {
@@ -42,7 +45,7 @@ function modeAccess(agentType: AgentType, mode: string | undefined): Access | nu
 
 function codexAccess(sandbox: string | undefined, approvalPolicy?: string): Access | null {
     if (approvalPolicy === "untrusted" || sandbox === "read-only") return ACCESS.ask;
-    if (sandbox === "workspace-write") return ACCESS.auto;
+    if (sandbox === "workspace-write") return ACCESS.sandboxed;
     if (sandbox === "danger-full-access") return ACCESS.full;
     return null;
 }
@@ -192,7 +195,7 @@ export function limitToStartingSession(
     let allowed = runningAccess(parent);
     // Approving everything inside Antigravity's sandbox isn't full access outside it.
     if (!sameAgent && parent.agentType === "antigravity" && parent.config.sandbox !== "none") {
-        allowed = allowed === ACCESS.full ? ACCESS.auto : allowed;
+        allowed = allowed === ACCESS.full ? ACCESS.sandboxed : allowed;
     }
     if (
         !limited ||

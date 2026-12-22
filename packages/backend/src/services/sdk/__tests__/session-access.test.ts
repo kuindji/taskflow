@@ -174,6 +174,27 @@ describe("limitToStartingSession", () => {
         expect(start(bypass, { type: "claude", permissionMode: "bypassPermissions" })).toBeNull();
     });
 
+    test("a sandboxed session can't start one that runs commands outside a sandbox", () => {
+        const claudeAuto: AgentLaunchOptions = { type: "claude", permissionMode: "auto" };
+        const codex: AgentLaunchOptions = {
+            type: "codex",
+            sandbox: "workspace-write",
+            approvalPolicy: "never",
+        };
+        const sandboxed = [
+            parent("codex", { sandbox: "workspace-write", approvalPolicy: "never" }),
+            parent("antigravity", { permissionMode: "bypassPermissions", sandbox: "sandbox" }),
+            parent("antigravity", { permissionMode: "bypassPermissions" }),
+        ];
+        for (const from of sandboxed) {
+            expect(start(from, claudeAuto)).toBeNull();
+            expect(start(from, { type: "claude", permissionMode: "acceptEdits" })).not.toBeNull();
+            expect(start(from, codex)).toEqual(codex);
+        }
+        const open = parent("codex", { sandbox: "danger-full-access", approvalPolicy: "never" });
+        expect(start(open, claudeAuto)).toEqual(claudeAuto);
+    });
+
     test("an equal or stricter launch passes unchanged", () => {
         const edits = parent("claude", { permissionMode: "acceptEdits" });
         const full = parent("claude", { permissionMode: "bypassPermissions" });
