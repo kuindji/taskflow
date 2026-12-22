@@ -5,6 +5,7 @@ import { fileURLToPath } from "url";
 import { mkdir, readdir, readFile, rm, stat, utimes } from "fs/promises";
 import type { Dirent } from "fs";
 import type { AgentType } from "@taskflow/shared";
+import { realFolder } from "../utils/real-folder";
 import { inheritedAgentHome } from "./agent-accounts";
 import { buildShellPath } from "./shell-path";
 import { readFirstLine } from "./read-lines";
@@ -256,8 +257,9 @@ async function antigravityCandidates(
 }
 
 function matchesCwd(candidate: NativeSessionCandidate, cwd: string): boolean {
-    if (candidate.cwds) return candidate.cwds.includes(cwd);
-    return !candidate.cwd || candidate.cwd === cwd;
+    const isCwd = (folder: string) => folder === cwd || realFolder(folder) === cwd;
+    if (candidate.cwds) return candidate.cwds.some(isCwd);
+    return !candidate.cwd || isCwd(candidate.cwd);
 }
 
 async function candidatesFor(

@@ -1,3 +1,4 @@
+import { realFolder } from "../utils/real-folder";
 import { ConflictError, ForbiddenError } from "./errors";
 import type { HtmlRenderService } from "./html-render/html-render-service";
 import {
@@ -1373,6 +1374,7 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
     function noteHeadlessRun(run: { type: AgentType; cwd: string }): () => void {
         const search: ConversationSearch = {
             ...run,
+            cwd: realFolder(run.cwd),
             baseline: new Set(),
             startedAt: Date.now(),
             wasUsed: () => true,
@@ -2541,7 +2543,7 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
                 isAgentType(type) && (needsNativeDiscovery || resumedNativeId)
                     ? {
                           type,
-                          cwd,
+                          cwd: realFolder(cwd),
                           homeDir: accountHomeDir,
                           baseline: new Set(),
                           startedAt: cliLaunch.startedAt,
@@ -2562,7 +2564,7 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
                 if (search && needsNativeDiscovery) {
                     search.baseline = await nativeSessionDiscovery.capture(
                         search.type,
-                        cwd,
+                        search.cwd,
                         accountHomeDir,
                     );
                 }
@@ -2883,7 +2885,7 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
                     void nativeSessionDiscovery
                         .discover(
                             search.type,
-                            cwd,
+                            search.cwd,
                             search.baseline,
                             search.startedAt,
                             search.homeDir,

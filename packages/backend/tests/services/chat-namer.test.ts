@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, mock } from "bun:test";
 import { MSG } from "@taskflow/shared";
 import type { SessionRef } from "@taskflow/shared";
-import { rm } from "fs/promises";
+import { readFile, rm, writeFile } from "fs/promises";
+import { join } from "path";
 import { config } from "../../src/config";
 import { createSdkSessionHarness } from "../fake-sdk";
 import { expectRejects } from "../expect-rejects";
@@ -91,6 +92,22 @@ describe("naming a chat", () => {
         };
         return () => finish();
     }
+
+    it("keeps the name for a chat whose task can't be read at the moment", async () => {
+        const id = await startSdk();
+        await harness.lifecycle.drainSessionOutput();
+        const taskFile = join(harness.tempDir, "tasks", `${taskId}.json`);
+        const whole = await readFile(taskFile, "utf-8");
+        generate = async () => {
+            await writeFile(taskFile, whole.slice(0, 40));
+            setTimeout(() => void writeFile(taskFile, whole), 100);
+            return "Fix login test";
+        };
+        say("The login test fails");
+        await settle();
+        expect(await labelOf(id)).toBe("Fix login test");
+        expect(messages).toHaveLength(1);
+    });
 
     it("names it from the first message, once", async () => {
         const id = await startSdk();

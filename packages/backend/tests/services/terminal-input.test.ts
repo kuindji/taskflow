@@ -29,6 +29,10 @@ describe("createInputReader", () => {
             ["\x1b[200~/clear\x1b[201~", "\r"],
             ["x", "\x7f", "/new", "\r"],
             ["hello\r/new\r"],
+            // The slash goes in front afterwards.
+            ["new", "\x1b[H", "/", "\r"],
+            ["new", "\x01", "/", "\r"],
+            ["ew", "\x1b[D", "\x1b[D", "/n", "\r"],
             // OpenCode's leader key.
             ["\x18", "n"],
         ]) {
@@ -43,6 +47,9 @@ describe("createInputReader", () => {
             ["hello /new\r"],
             ["a new one\r"],
             ["/new", "\x15", "hello\r"],
+            ["a new one", "\x1b[H", "this is ", "\r"],
+            // An answer picked from a list.
+            ["\x1b[B", "\r"],
             ["\x1b[I", "\x1b[<0;10;5M", "\r"],
         ]) {
             expect([pieces, read(...pieces).mayLeaveConversation]).toEqual([pieces, false]);

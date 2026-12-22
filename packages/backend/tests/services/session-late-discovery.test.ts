@@ -66,7 +66,7 @@ describe("finding a terminal chat's conversation after its first message", () =>
         await rm(harness.tempDir, { recursive: true, force: true });
     });
 
-    const start = (extra: { type?: AgentType; prompt?: string } = {}) =>
+    const start = (extra: { type?: AgentType; prompt?: string; cwd?: string } = {}) =>
         harness.lifecycle.createSession({
             owner: { taskId },
             type: "codex",
@@ -176,6 +176,16 @@ describe("finding a terminal chat's conversation after its first message", () =>
         ptyManager.write(c, "\r");
         await answer(c);
         expect(await idOf(c)).toBeUndefined();
+    });
+
+    it("knows a folder by any of its paths", async () => {
+        const a = await start({ cwd: `${harness.projectPath}/` });
+        const b = await start();
+        enter(a);
+        disk.push("of a");
+        harness.ptyManager.write(b, "\r");
+        await answer(b);
+        expect(await idOf(b)).toBeUndefined();
     });
 
     it("doesn't take the conversation of a headless run in the same folder", async () => {

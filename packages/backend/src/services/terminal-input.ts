@@ -31,6 +31,9 @@ const KITTY_ENTER = "\x1b[13u";
 const PASTE_START = "\x1b[200~";
 const PASTE_END = "\x1b[201~";
 const ARROWS: ReadonlySet<string> = new Set(["\x1b[A", "\x1b[B", "\x1bOA", "\x1bOB"]);
+const CURSOR_KEYS = new RegExp(`^${ESC}(?:O|\\[[0-9;]*)[CDHF]$|^${ESC}\\[[178]~$`);
+/** Start and end of the line, one character back and forward. */
+const CURSOR_CONTROLS: ReadonlySet<string> = new Set(["\x01", "\x05", "\x02", "\x06"]);
 const CTRL_C = "\x03";
 const CTRL_U = "\x15";
 const CTRL_W = "\x17";
@@ -39,8 +42,16 @@ const CTRL_X = "\x18";
 const LEADER_LEAVES: ReadonlySet<string> = new Set(["n", "l"]);
 const BACKSPACES: ReadonlySet<string> = new Set(["\x7f", "\b"]);
 
+interface LineState {
+    pickedFromMenu: boolean;
+    /** The cursor was moved within it. */
+    isEdited: boolean;
+}
+
 /** Agents complete a command from a part of its name, so `/ne` counts as `/new`. */
-function isLeavingCommand(line: string, pickedFromMenu: boolean): boolean {
+function isLeavingCommand(line: string, { pickedFromMenu, isEdited }: LineState): boolean {
+    // The order of what was typed is unknown then.
+    if (isEdited) return line.includes("/");
     const typed = /^\s*\/(\S*)/.exec(line)?.[1].toLowerCase();
     if (typed === undefined) return false;
     if (pickedFromMenu) return true;
@@ -58,12 +69,14 @@ function isLeavingCommand(line: string, pickedFromMenu: boolean): boolean {
 export function createInputReader(): (data: string) => TerminalInput {
     let line = "";
     let isPasting = false;
-    let usedArrows = false;
+    let pickedFromMenu = false;
+    let isEdited = false;
     let previous = "";
 
     const clear = () => {
         line = "";
-        usedArrows = false;
+        pickedFromMenu = false;
+        isEdited = false;
     };
 
     return (data) => {
@@ -74,14 +87,16 @@ export function createInputReader(): (data: string) => TerminalInput {
             else if (isPasting) line += key;
             else if (key === "\r" || key === KITTY_ENTER) {
                 input.isSent = true;
-                if (isLeavingCommand(line, usedArrows)) input.mayLeaveConversation = true;
+                if (isLeavingCommand(line, { pickedFromMenu, isEdited }))
+                    input.mayLeaveConversation = true;
                 clear();
             } else if (previous === CTRL_X) {
                 if (LEADER_LEAVES.has(key)) input.mayLeaveConversation = true;
             } else if (key === CTRL_C || key === CTRL_U) clear();
             else if (key === CTRL_W) line = line.replace(/\S*\s*$/, "");
             else if (BACKSPACES.has(key)) line = line.slice(0, -1);
-            else if (ARROWS.has(key)) usedArrows ||= line.trimStart().startsWith("/");
+            else if (ARROWS.has(key)) pickedFromMenu ||= line.trimStart().startsWith("/");
+            else if (CURSOR_CONTROLS.has(key) || CURSOR_KEYS.test(key)) isEdited ||= line !== "";
             else if (key >= " " && !key.startsWith(ESC)) line += key;
             previous = key;
         }

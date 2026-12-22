@@ -9,6 +9,9 @@ import type { TaskStore } from "./task-store";
 const MAX_MESSAGE_LENGTH = 2_000;
 const MAX_NAME_LENGTH = 80;
 const MAX_FALLBACK_LENGTH = 60;
+/** A task that another instance is writing can't be read for a moment. */
+const LOOKS = 5;
+const LOOK_AGAIN_MS = 200;
 
 interface ChatNamerDeps {
     /** The chat, open or in history. */
@@ -79,7 +82,11 @@ export function createChatNamer(deps: ChatNamerDeps): ChatNamer {
 
     /** The chat, if it still waits for a name. */
     async function findUnnamed(sessionId: string) {
-        const chat = await findChat(sessionId);
+        let chat = await findChat(sessionId);
+        for (let looks = 1; !chat && looks < LOOKS; looks++) {
+            await Bun.sleep(LOOK_AGAIN_MS);
+            chat = await findChat(sessionId);
+        }
         if (!chat) return null;
         if (chat.ref.labelSource === "default" && isAgentType(chat.ref.type)) return chat;
         named.add(sessionId);
@@ -113,8 +120,13 @@ export function createChatNamer(deps: ChatNamerDeps): ChatNamer {
         const message = cut(text.trim(), MAX_MESSAGE_LENGTH);
         const name =
             (await generate(message, chat.owner)) || cut(firstLine(message), MAX_FALLBACK_LENGTH);
-        await applyLabel(sessionId, name);
-        named.add(sessionId);
+        for (let looks = 0; looks < LOOKS; looks++) {
+            if (await applyLabel(sessionId, name)) {
+                named.add(sessionId);
+                return;
+            }
+            if (!(await findUnnamed(sessionId))) return;
+        }
     }
 
     function runInBackground(sessionId: string, work: Promise<void>): void {

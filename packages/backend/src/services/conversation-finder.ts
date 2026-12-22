@@ -1,4 +1,5 @@
 import type { AgentType } from "@taskflow/shared";
+import { realFolder } from "../utils/real-folder";
 import type { ClosedChatStore } from "./closed-chat-store";
 import { WRITES_AT_LAUNCH } from "./native-session-discovery";
 import type {
@@ -24,6 +25,7 @@ export interface NativeSessionDiscovery {
 /** A terminal launch whose agent doesn't say which conversation it writes. */
 export interface ConversationSearch {
     type: AgentType;
+    /** From `realFolder`. */
     cwd: string;
     homeDir?: string;
     /** The conversations that were there before the launch. */
@@ -100,7 +102,8 @@ export function createConversationFinder(deps: ConversationFinderDeps) {
                 ref.instance !== instanceId &&
                 ref.nativeSessionId === undefined &&
                 ref.type === search.type &&
-                ref.cwd === search.cwd &&
+                ref.cwd !== undefined &&
+                realFolder(ref.cwd) === search.cwd &&
                 ref.agentHomeDir === search.homeDir,
         );
         if (foreignRival) return null;
