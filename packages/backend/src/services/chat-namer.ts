@@ -1,6 +1,6 @@
 import { isAgentType } from "@taskflow/shared";
 import type { SessionOwnerRef } from "@taskflow/shared";
-import { tmpdir } from "os";
+import { config } from "../config";
 import type { BuiltinActionRunner } from "./builtin-action-runner";
 import { isNamingText, readFirstNativeMessage } from "./first-message";
 import type { FoundChat } from "./session-lifecycle";
@@ -96,8 +96,9 @@ export function createChatNamer(deps: ChatNamerDeps): ChatNamer {
             const output = await builtinActionRunner.runHeadless(
                 "builtin:chat-name",
                 { message },
-                // Some agents keep a conversation of this: not in a folder where chats run.
-                { project: await findProject(owner), cwd: tmpdir() },
+                // Some agents keep a conversation of this, so it doesn't run where chats do.
+                // In Taskflow's own folder nobody else can leave settings for the agent.
+                { project: await findProject(owner), cwd: config.agentSkillsDir },
             );
             return cleanName(output);
         } catch {
