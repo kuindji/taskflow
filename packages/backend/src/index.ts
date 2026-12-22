@@ -370,6 +370,7 @@ async function main() {
             apiToken,
             ptyManager,
             taskStore: store,
+            closedChats,
             settingsStore,
             broadcast: server.broadcast,
             getPort: () => serverPort,

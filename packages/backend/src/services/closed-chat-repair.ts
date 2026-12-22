@@ -1,55 +1,95 @@
-import type { SessionRef, Task } from "@taskflow/shared";
+import type { SessionOwnerRef, SessionRef, Task } from "@taskflow/shared";
 import { belongsInHistory, closedChatEntry } from "./closed-chat-policy";
 import type { ClosedChatEntry, ClosedChatStore } from "./closed-chat-store";
 import { ownerIdOf } from "./session-owner";
 import type { TaskStore } from "./task-store";
 
-interface RepairDeps {
+interface ClosedChatDeps {
     store: ClosedChatStore;
     taskStore: TaskStore;
-    instanceId: string;
+}
+
+/** Repairs one chat. Nothing is lost when it fails: the next start tries again. */
+async function attempt(sessionId: string, repair: () => Promise<void>): Promise<boolean> {
+    try {
+        await repair();
+        return true;
+    } catch (error) {
+        console.error(`[closed-chats] Failed to repair ${sessionId}:`, error);
+        return false;
+    }
 }
 
 /**
- * The chat is open and has an entry too: a close or a restore stopped halfway.
- * The open list wins, so the transcript goes to `session-logs` and the entry
- * goes. While `returning` is set the history copy is the good one as long as it
- * has content; otherwise the one in `session-logs` is. `returnTranscript` does
- * nothing when history has no copy.
+ * The chat is open under `owner` and has an entry too: a close or a restore
+ * stopped halfway. The open list wins, so the transcript goes to `session-logs`
+ * and the entry goes. While `returning` is set the history copy is the good one
+ * as long as it has content; otherwise the one in `session-logs` is.
+ * `returnTranscript` does nothing when history has no copy. Throws when the
+ * transcript can't be brought back; the entry then stays.
  */
-async function settleOpenChat(
-    { store, taskStore }: RepairDeps,
+export async function settleOpenChat(
+    { store, taskStore }: ClosedChatDeps,
     entry: ClosedChatEntry,
+    owner: SessionOwnerRef,
 ): Promise<void> {
     const sessionId = entry.ref.id;
-    const log = await taskStore.statSdkSessionLog(ownerIdOf(entry.owner), sessionId);
-    if (entry.returning || !log?.size) await store.returnTranscript(sessionId);
-    await store.forget(sessionId);
+    const ownerId = ownerIdOf(owner);
+    const log = await taskStore.statSdkSessionLog(ownerId, sessionId);
+    if (entry.returning || !log?.size) {
+        await store.returnTranscript(sessionId);
+        // It goes back to the owner it had; the chat may have been moved since.
+        await taskStore.moveSessionHistory(ownerIdOf(entry.owner), ownerId, sessionId);
+    }
+    await attempt(sessionId, () => store.forget(sessionId));
 }
 
-/** The task was archived with this chat still in it: by another instance, or by a crash. */
-async function closeArchivedChat(
-    { store, taskStore }: RepairDeps,
+/**
+ * The task was archived with these chats still in it: by another instance, or
+ * by a crash. All of them are stored before the task file is written, once: a
+ * crash can tear it, and with it every ref it still holds.
+ */
+async function closeArchivedChats(
+    { store, taskStore }: ClosedChatDeps,
     task: Task,
-    ref: SessionRef,
+    refs: SessionRef[],
 ): Promise<void> {
     const owner = { taskId: task.id };
-    const existing = store.get(ref.id);
-    if (existing || (await belongsInHistory(ref, owner, taskStore))) {
-        await store.put(
-            closedChatEntry(
-                {
-                    ...ref,
-                    closedAt: ref.closedAt ?? existing?.closedAt,
-                    restoreError: ref.restoreError ?? existing?.restoreError,
-                },
-                owner,
-            ),
-        );
+    const closed = new Set<string>();
+    for (const ref of refs) {
+        const done = await attempt(ref.id, async () => {
+            const existing = store.get(ref.id);
+            if (!existing && ref.mode === "sdk") {
+                await taskStore.reclaimSdkTranscript(task.id, ref.id);
+            }
+            if (!existing && !(await belongsInHistory(ref, owner, taskStore))) return;
+            await store.put(
+                closedChatEntry(
+                    {
+                        ...ref,
+                        closedAt: ref.closedAt ?? existing?.closedAt,
+                        restoreError: ref.restoreError ?? existing?.restoreError,
+                    },
+                    owner,
+                ),
+            );
+        });
+        if (done) closed.add(ref.id);
     }
-    await taskStore.updateArchived(task.id, (current) => ({
-        sessions: current.sessions.filter((session) => session.id !== ref.id),
-    }));
+    if (closed.size === 0) return;
+    try {
+        await taskStore.updateArchived(task.id, (current) => ({
+            sessions: current.sessions.filter((session) => !closed.has(session.id)),
+        }));
+    } catch (error) {
+        // Another instance may have unarchived the task meanwhile: its chats are open again.
+        const active = await taskStore.getTask(task.id);
+        if (!active) throw error;
+        for (const { id } of active.sessions) {
+            const entry = closed.has(id) ? store.get(id) : undefined;
+            if (entry) await attempt(id, () => settleOpenChat({ store, taskStore }, entry, owner));
+        }
+    }
 }
 
 /**
@@ -58,7 +98,9 @@ async function closeArchivedChat(
  * task file looks the same as a deleted one. Runs at start-up, before
  * `repairMovedSessions`; the orphan sweep clears the logs it leaves.
  */
-export async function repairClosedChats(deps: RepairDeps): Promise<void> {
+export async function repairClosedChats(
+    deps: ClosedChatDeps & { instanceId: string },
+): Promise<void> {
     const { store, taskStore, instanceId } = deps;
     const [tasks, projects, archived] = await Promise.all([
         taskStore.listTasks(),
@@ -66,29 +108,20 @@ export async function repairClosedChats(deps: RepairDeps): Promise<void> {
         taskStore.listArchived(),
     ]);
     const isOwn = (session: SessionRef) => session.instance === instanceId;
-    const open = new Set(
-        [...tasks, ...projects, { sessions: taskStore.getMasterSessions() }].flatMap((owner) =>
-            owner.sessions.filter(isOwn).map((session) => session.id),
-        ),
-    );
-    const attempt = async (sessionId: string, repair: () => Promise<void>) => {
-        try {
-            await repair();
-        } catch (error) {
-            // Nothing is lost: the next start tries again.
-            console.error(`[closed-chats] Failed to repair ${sessionId}:`, error);
-        }
+    const open = new Map<string, SessionOwnerRef>();
+    const note = (owner: SessionOwnerRef, sessions: SessionRef[]) => {
+        for (const session of sessions) if (isOwn(session)) open.set(session.id, owner);
     };
+    for (const task of tasks) note({ taskId: task.id }, task.sessions);
+    for (const project of projects) note({ projectId: project.id }, project.sessions);
+    note({ master: true }, taskStore.getMasterSessions());
 
     for (const entry of store.all()) {
-        if (open.has(entry.ref.id)) {
-            await attempt(entry.ref.id, () => settleOpenChat(deps, entry));
-        }
+        const owner = open.get(entry.ref.id);
+        if (owner) await attempt(entry.ref.id, () => settleOpenChat(deps, entry, owner));
     }
     for (const task of archived) {
-        for (const ref of task.sessions) {
-            if (!isOwn(ref) || open.has(ref.id)) continue;
-            await attempt(ref.id, () => closeArchivedChat(deps, task, ref));
-        }
+        const refs = task.sessions.filter((ref) => isOwn(ref) && !open.has(ref.id));
+        await attempt(task.id, () => closeArchivedChats(deps, task, refs));
     }
 }

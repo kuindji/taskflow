@@ -2,6 +2,8 @@ import { mkdir, mkdtemp, realpath } from "fs/promises";
 import { tmpdir } from "os";
 import { join } from "path";
 import type { WsEvent } from "@taskflow/shared";
+import { config } from "../src/config";
+import { createClosedChatStore } from "../src/services/closed-chat-store";
 import { TaskStore } from "../src/services/task-store";
 import { SettingsStore } from "../src/services/settings-store";
 import { TrayStateTracker } from "../src/services/tray-state-tracker";
@@ -147,6 +149,8 @@ export async function createSdkSessionHarness(
         mediaStore?: MediaStore;
         /** Reuse an earlier harness's temp dir: a backend restart over the same files. */
         tempDir?: string;
+        /** Closed chats go into history, as in `index.ts`. */
+        history?: boolean;
     } = {},
 ) {
     const tempDir = opts.tempDir ?? (await realpath(await mkdtemp(join(tmpdir(), prefix))));
@@ -162,6 +166,13 @@ export async function createSdkSessionHarness(
         mediaStore: opts.mediaStore,
     });
     await store.init();
+    const closedChats = createClosedChatStore({
+        root: join(tempDir, "closed-chats"),
+        instanceId: config.instanceId,
+        taskStore: store,
+        mediaStore: opts.mediaStore,
+    });
+    await closedChats.init();
     const settingsStore = new SettingsStore(join(tempDir, "settings.json"));
     const ptyManager = new FakePtyManager();
     const tray = new TrayStateTracker({ activityTimeoutMs: 20 });
@@ -176,6 +187,7 @@ export async function createSdkSessionHarness(
         apiToken: "master-token-secret",
         ptyManager: ptyManager as unknown as PtyManager,
         taskStore: store,
+        closedChats: opts.history ? closedChats : undefined,
         settingsStore,
         broadcast: (ev) => broadcasts.push(ev),
         getPort: () => 4567,
@@ -221,6 +233,7 @@ export async function createSdkSessionHarness(
         tempDir,
         projectPath,
         store,
+        closedChats,
         settingsStore,
         ptyManager,
         tray,

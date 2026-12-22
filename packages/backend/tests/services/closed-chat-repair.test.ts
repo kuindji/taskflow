@@ -108,8 +108,12 @@ describe("repairClosedChats", () => {
     }
 
     /** The start-up order of `index.ts`. */
-    async function startUp(files?: FileOperations) {
+    async function startUp(
+        files?: FileOperations,
+        prepare?: (opened: Awaited<ReturnType<typeof open>>) => void,
+    ) {
         const opened = await open(files);
+        prepare?.(opened);
         const { mediaStore, taskStore, store } = opened;
         await mediaStore.init();
         await store.init();
@@ -207,6 +211,39 @@ describe("repairClosedChats", () => {
         expect(await content(sessionLog("s1"))).toBe(PARTIAL);
 
         await expectOpen(await startUp(fileProvider));
+    });
+
+    it("survives a crash while a torn entry is being repaired", async () => {
+        await giveTask(ref("s1"));
+        await writeEntry("s1", "{ torn", entry("s1", { returning: true }));
+        await writeFile(historyLog("s1"), TRANSCRIPT);
+
+        // The start dies at its first in-place write to one of the entry's files.
+        const { store } = await open({
+            ...fileProvider,
+            writeFile: async (path, data) => {
+                if (!path.endsWith(".json")) return writeFile(path, data);
+                await writeFile(path, String(data).slice(0, 10));
+                throw new Error("crash");
+            },
+        });
+        await store.init();
+
+        await expectOpen(await startUp(fileProvider));
+    });
+
+    it("brings the transcript to the owner the chat was moved to", async () => {
+        const { taskStore } = await open();
+        const other = await taskStore.createTask({ projectId: "p", title: "B", description: "" });
+        await taskStore.updateTask(other.id, { sessions: [ref("s1")] });
+        await writeEntry("s1", entry("s1", { returning: true }));
+        await writeFile(historyLog("s1"), TRANSCRIPT);
+        await writeFile(sessionLog("s1", other.id), PARTIAL);
+
+        const { store } = await startUp();
+
+        expect(store.all()).toEqual([]);
+        expect(await content(sessionLog("s1", other.id))).toBe(TRANSCRIPT);
     });
 
     it("one chat that can't be repaired does not stop the others", async () => {
@@ -337,6 +374,59 @@ describe("repairClosedChats", () => {
             const { taskStore, store } = await startUp();
             expect(store.all().map((e) => e.ref.id)).toEqual(["old-cli"]);
             expect(await archivedIds(taskStore)).toEqual([]);
+        });
+
+        it("has every chat in history before it rewrites the task file", async () => {
+            await archiveWith(ref("s1"), ref("s2"), ref("shell", { type: "shell" }));
+            for (const id of ["s1", "s2"]) await writeFile(sessionLog(id), TRANSCRIPT);
+            const stored: number[] = [];
+
+            const { taskStore } = await startUp(undefined, ({ taskStore: tasks, store }) => {
+                const update = tasks.updateArchived.bind(tasks);
+                tasks.updateArchived = (id, updates) => {
+                    stored.push(store.all().length);
+                    return update(id, updates);
+                };
+            });
+
+            expect(stored).toEqual([2]);
+            expect(await archivedIds(taskStore)).toEqual([]);
+        });
+
+        it("keeps the ref of a chat that could not be stored", async () => {
+            await archiveWith(ref("s1"), ref("s2"));
+            for (const id of ["s1", "s2"]) await writeFile(sessionLog(id), TRANSCRIPT);
+            const { taskStore, store } = await startUp(undefined, ({ store: closed }) => {
+                const put = closed.put.bind(closed);
+                closed.put = (value) =>
+                    value.ref.id === "s1" ? Promise.reject(new Error("disk error")) : put(value);
+            });
+            expect(store.all().map((e) => e.ref.id)).toEqual(["s2"]);
+            expect(await archivedIds(taskStore)).toEqual(["s1"]);
+            expect(await content(sessionLog("s1"))).toBe(TRANSCRIPT);
+        });
+
+        it("gives the chat back when the task is unarchived meanwhile", async () => {
+            await archiveWith(ref("s1"));
+            await writeFile(sessionLog("s1"), TRANSCRIPT);
+            const { taskStore: otherInstance } = await open();
+            await expectOpen(
+                await startUp(undefined, ({ store }) => {
+                    const put = store.put.bind(store);
+                    store.put = async (value) => {
+                        await put(value);
+                        await otherInstance.unarchiveTask(taskId);
+                    };
+                }),
+            );
+        });
+
+        it("finds the transcript a crashed move left under another task", async () => {
+            await archiveWith(ref("s1"));
+            await writeFile(sessionLog("s1", "move-target"), TRANSCRIPT);
+            const { store } = await startUp();
+            expect(store.list({ taskId }).map((e) => e.ref.id)).toEqual(["s1"]);
+            expect(await content(historyLog("s1"))).toBe(TRANSCRIPT);
         });
 
         it("leaves the chat open when a crash left the task active as well", async () => {

@@ -128,6 +128,12 @@ export function createClosedChatStore(deps: ClosedChatStoreDeps): ClosedChatStor
         const sessionId = entry.ref.id;
         await mkdir(chatDir(sessionId), { recursive: true });
         await writeJsonAtomic(nextEntryPath(sessionId), entry, fileOperations);
+        await commitEntry(entry);
+    }
+
+    /** The second half of `writeEntry`: `entry.next.json` stays until `entry.json` is complete. */
+    async function commitEntry(entry: ClosedChatEntry): Promise<void> {
+        const sessionId = entry.ref.id;
         await writeJsonAtomic(entryPath(sessionId), entry, fileOperations);
         await removeFileOrWrite(nextEntryPath(sessionId), "", fileOperations).catch(
             (error: unknown) => {
@@ -138,15 +144,28 @@ export function createClosedChatStore(deps: ClosedChatStoreDeps): ClosedChatStor
     }
 
     /**
-     * The entry goes last, so a crash leaves it to finish the job, and
-     * `entry.next.json` before it, so it can't bring the entry back.
+     * `entry.next.json` goes first, so it can't bring the entry back. Once this
+     * resolves the chat is out of history, also after a restart.
      */
-    async function deleteFiles(sessionId: string): Promise<void> {
-        await removeFileOrWrite(transcriptPath(sessionId), "", fileOperations);
+    async function deleteEntry(sessionId: string): Promise<void> {
         await removeFileOrWrite(nextEntryPath(sessionId), "", fileOperations);
         await removeFileOrWrite(entryPath(sessionId), "", fileOperations);
-        // Where the folder refuses deletion, the emptied files stay and mean "no entry".
-        await rm(chatDir(sessionId), { recursive: true, force: true }).catch(() => undefined);
+    }
+
+    /** What stays without an entry. If this fails, the next start tries again. */
+    async function deleteLeftovers(sessionId: string): Promise<void> {
+        try {
+            await removeFileOrWrite(transcriptPath(sessionId), "", fileOperations);
+            // Where the folder refuses deletion, the emptied files stay and mean "no entry".
+            await rm(chatDir(sessionId), { recursive: true, force: true }).catch(() => undefined);
+        } catch (error) {
+            console.error(`[closed-chats] Could not clear ${chatDir(sessionId)}:`, error);
+        }
+    }
+
+    async function dropFiles(sessionId: string): Promise<void> {
+        await deleteEntry(sessionId);
+        await deleteLeftovers(sessionId);
     }
 
     async function readEntry(
@@ -174,7 +193,7 @@ export function createClosedChatStore(deps: ClosedChatStoreDeps): ClosedChatStor
         const next = await readEntry(nextEntryPath(sessionId), sessionId);
         if (typeof next === "object") {
             entries.set(sessionId, next);
-            await writeEntry(next).catch((error: unknown) => {
+            await commitEntry(next).catch((error: unknown) => {
                 console.error(`[closed-chats] Could not repair ${entryPath(sessionId)}:`, error);
             });
             return;
@@ -182,7 +201,11 @@ export function createClosedChatStore(deps: ClosedChatStoreDeps): ClosedChatStor
         if (current === "unreadable" || next === "unreadable") {
             unreadable.add(sessionId);
             console.error(`[closed-chats] Skipping unreadable entry ${entryPath(sessionId)}`);
+            return;
         }
+        // An entry is written before anything else and deleted before anything else,
+        // so what is here is the rest of a deletion.
+        await deleteLeftovers(sessionId);
     }
 
     async function patch(
@@ -248,7 +271,7 @@ export function createClosedChatStore(deps: ClosedChatStoreDeps): ClosedChatStor
                 // The chat stays open, so it must not be listed here too. Without an
                 // earlier entry, whatever got here is a copy of what is still there.
                 if (!entries.has(sessionId) && !unreadable.has(sessionId)) {
-                    await deleteFiles(sessionId).catch((cleanupError: unknown) => {
+                    await dropFiles(sessionId).catch((cleanupError: unknown) => {
                         console.error(
                             `[closed-chats] Could not undo the entry of ${sessionId}:`,
                             cleanupError,
@@ -275,14 +298,16 @@ export function createClosedChatStore(deps: ClosedChatStoreDeps): ClosedChatStor
         async forget(sessionId) {
             // First, so a failed deletion can't leave an open chat to expiry or Delete.
             entries.delete(sessionId);
-            await deleteFiles(sessionId);
+            await dropFiles(sessionId);
         },
         async remove(sessionId) {
             const entry = entries.get(sessionId);
             if (!entry) return undefined;
-            await mediaStore?.remove(sessionId);
-            await deleteFiles(sessionId);
+            // First, so a crash can't leave a chat to restore without its transcript or media.
+            await deleteEntry(sessionId);
             entries.delete(sessionId);
+            await deleteLeftovers(sessionId);
+            await mediaStore?.remove(sessionId);
             return entry;
         },
         ofOwners: (ownerIds) =>

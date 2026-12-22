@@ -2422,6 +2422,21 @@ export class TaskStore {
         });
     }
 
+    /**
+     * A move that crashed can leave the transcript filed under the owner it was
+     * going to. Take it to the owner that lists the session, if that has none.
+     */
+    async reclaimSdkTranscript(ownerId: string, sessionId: string): Promise<void> {
+        if ((await this.statSdkSessionLog(ownerId, sessionId))?.size) return;
+        for (const file of await readdir(this.config.sessionLogsDir)) {
+            const parsed = parseSessionHistoryFile(file);
+            if (parsed?.kind !== "sdk" || parsed.sessionId !== sessionId) continue;
+            if (!(await this.statSdkSessionLog(parsed.ownerId, sessionId))?.size) continue;
+            await this.moveSessionHistory(parsed.ownerId, ownerId, sessionId);
+            return;
+        }
+    }
+
     /** Delete only the SDK transcript; the PTY log and the media stay. */
     async discardSdkTranscript(ownerId: string, sessionId: string): Promise<void> {
         const logPath = this.sdkSessionLogPath(ownerId, sessionId);
@@ -2458,7 +2473,13 @@ export class TaskStore {
         if (!(await readFile(to)).equals(data)) {
             throw new Error(`Incomplete copy of the transcript ${from}`);
         }
-        await removeFileOrWrite(from, "", this.fileOperations);
+        try {
+            await removeFileOrWrite(from, "", this.fileOperations);
+        } catch (error) {
+            // The error may come after the source was emptied. Then the copy is the
+            // only one left, and the caller must not take the move for undone.
+            if ((await stat(from)).size > 0) throw error;
+        }
     }
 
     /**

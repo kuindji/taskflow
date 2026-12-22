@@ -387,23 +387,59 @@ describe("ClosedChatStore", () => {
         expect(await store.remove("s2")).toBeUndefined();
     });
 
-    it("a removal that failed halfway can be tried again", async () => {
+    it("a removal that can't delete the entry keeps the whole chat", async () => {
         let failing = true;
         const flaky: FileOperations = {
             ...defaultFileOperations,
             unlink: (path) =>
-                failing && path.endsWith("transcript.sdk.jsonl")
+                failing && path === entryFile("s1")
                     ? Promise.reject(Object.assign(new Error("disk error"), { code: "EIO" }))
                     : unlink(path),
         };
         const { store } = await setup({ storeFiles: flaky });
         await store.put(entry("s1"));
         await writeFile(historyLog("s1"), TRANSCRIPT);
+        await mkdir(join(mediaStore.root, "s1", "tool"), { recursive: true });
 
         await expectRejects(store.remove("s1"), "disk error");
         expect(store.get("s1")).toBeDefined();
+        expect(await content(historyLog("s1"))).toEqual(TRANSCRIPT);
+        expect(existsSync(join(mediaStore.root, "s1"))).toBe(true);
+
         failing = false;
         await store.remove("s1");
         expect(existsSync(chatDir("s1"))).toBe(false);
+    });
+
+    it("finishes a removal that a crash cut off after the entry was gone", async () => {
+        await mkdir(chatDir("s1"), { recursive: true });
+        await writeFile(historyLog("s1"), TRANSCRIPT);
+        const { store } = await setup();
+        expect(store.all()).toEqual([]);
+        expect(existsSync(chatDir("s1"))).toBe(false);
+    });
+
+    it.each([
+        ["emptied it anyway", true],
+        ["left it as it was", false],
+    ])("an error while emptying the source that %s loses nothing", async (_name, emptied) => {
+        const source = sessionLog("t1", "s1");
+        const { store } = await setup({
+            taskFiles: {
+                ...fileProvider,
+                writeFile: async (path, data) => {
+                    if (path !== source) return writeFile(path, data);
+                    if (emptied) await writeFile(path, data);
+                    throw Object.assign(new Error("disk error"), { code: "EIO" });
+                },
+            },
+        });
+        await writeFile(source, TRANSCRIPT);
+
+        if (emptied) await store.put(entry("s1"));
+        else await expectRejects(store.put(entry("s1")), "disk error");
+
+        expect(await content(emptied ? historyLog("s1") : source)).toEqual(TRANSCRIPT);
+        expect(store.all()).toHaveLength(emptied ? 1 : 0);
     });
 });

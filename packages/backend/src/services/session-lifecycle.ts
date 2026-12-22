@@ -25,6 +25,8 @@ import type {
 import type { BroadcastOptions } from "../ws/terminal-broadcaster";
 import type { PtyManager } from "./pty-manager";
 import type { TaskStore } from "./task-store";
+import type { ClosedChatStore } from "./closed-chat-store";
+import { settleOpenChat } from "./closed-chat-repair";
 import type { SettingsStore } from "./settings-store";
 import {
     buildAgentLaunchSpec,
@@ -163,6 +165,8 @@ interface SessionLifecycleDeps {
     ptyManager: PtyManager;
     sdkSessionManager?: SdkSessionManager;
     taskStore: TaskStore;
+    /** The history of closed chats. Absent in tests that don't need one. */
+    closedChats?: ClosedChatStore;
     settingsStore: SettingsStore;
     broadcast: (event: WsEvent, opts?: BroadcastOptions) => void;
     getPort: () => number;
@@ -657,6 +661,7 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
         apiToken,
         ptyManager,
         taskStore,
+        closedChats,
         settingsStore,
         broadcast,
         getPort,
@@ -2776,6 +2781,12 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
             }
             if (resumingSessionIds.has(sessionId)) {
                 throw new Error("Session resume is already in progress");
+            }
+            // A restore or a repair that failed halfway: the agent must not add to a
+            // transcript that the next start would replace with the one in history.
+            const unsettled = closedChats?.get(sessionId);
+            if (closedChats && unsettled) {
+                await settleOpenChat({ store: closedChats, taskStore }, unsettled, owner);
             }
 
             resumingSessionIds.add(sessionId);
