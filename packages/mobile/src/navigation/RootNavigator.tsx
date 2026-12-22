@@ -8,7 +8,7 @@ import { IncompatibleScreen } from "../connection/IncompatibleScreen";
 import { PairScreen } from "../connection/PairScreen";
 import { RevokedScreen } from "../connection/RevokedScreen";
 import { useConnection } from "../connection/useConnection";
-import { homeChrome, type HomeTab } from "../lib/home-tabs";
+import { homeChrome, startsConnection, type HomeTab } from "../lib/home-tabs";
 import { isRegularWidth } from "../lib/layout";
 import { findSessionContext } from "../lib/session-lookup";
 import { SessionMenuButton } from "../session/SessionMenuButton";
@@ -39,6 +39,13 @@ function HomeRoute({ navigation }: RootScreenProps<"Home">): ReactElement {
     const [selected, setSelected] = useState<HomeTab>("projects");
     const openSettings = () => setSelected("settings");
     const openLicenses = () => navigation.navigate("Licenses");
+
+    // A new connection starts on Projects.
+    const [shownState, setShownState] = useState(state);
+    if (shownState !== state) {
+        setShownState(state);
+        if (startsConnection(shownState, state)) setSelected("projects");
+    }
 
     // An alert tap shows its workspace, which is in Projects.
     useEffect(() => workspaceTarget.subscribe(() => setSelected("projects")), []);
@@ -76,6 +83,7 @@ function HomeRoute({ navigation }: RootScreenProps<"Home">): ReactElement {
 
     return (
         <HomeSplit
+            key={state.machine.id}
             machine={state.machine}
             problem={problem}
             renderSide={(projects) => (

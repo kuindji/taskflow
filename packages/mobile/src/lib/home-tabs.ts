@@ -14,3 +14,13 @@ export function homeChrome(kind: ConnectionState["kind"]): "blank" | "pair" | "t
             return "tabs";
     }
 }
+
+/**
+ * Whether Home now shows another connection: another machine, or the same one paired or tried
+ * again. After a revoked or incompatible machine the navigator isn't reset, so Home asks this.
+ */
+export function startsConnection(prev: ConnectionState, next: ConnectionState): boolean {
+    if (!("machine" in next)) return false;
+    if (!("machine" in prev) || prev.machine.id !== next.machine.id) return true;
+    return next.kind === "connecting" && prev.kind !== "connecting";
+}
