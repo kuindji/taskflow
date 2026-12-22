@@ -1,5 +1,9 @@
 import type { MobileConnectionStatus } from "@taskflow/mobile-core";
-import type { UsageLimitAccount, UsageLimitsResponse } from "@taskflow/shared";
+import {
+    withoutMovedAccounts,
+    type UsageLimitAccount,
+    type UsageLimitsResponse,
+} from "@taskflow/shared";
 
 import type { ConnectionState } from "./connection-controller";
 
@@ -14,6 +18,11 @@ interface UsageLimitsLoader {
     subscribe(listener: () => void): () => void;
     /** Loads, or joins the load in flight. */
     load(): Promise<void>;
+    /**
+     * Drops the rows of accounts that changed folders between two `usageAccountsKey`s, and any
+     * answer still on its way: it may be older than the change.
+     */
+    dropMoved(before: string, after: string): void;
     /** Drops rows and any answer still on its way. */
     dispose(): void;
 }
@@ -24,7 +33,7 @@ export interface LoadGate {
     readyEpoch: number;
     socketUp: boolean;
     foreground: boolean;
-    /** `usageAccountsKey`: another folder is another sign-in. */
+    /** From `usageAccountsKey`. */
     accountsKey: string;
 }
 
@@ -71,6 +80,13 @@ export function createUsageLimitsLoader(
             inflight = run;
             update({ accounts: snapshot.accounts, status: "loading" });
             return run;
+        },
+        dropMoved(before, after) {
+            inflight = null;
+            update({
+                accounts: withoutMovedAccounts(snapshot.accounts, before, after),
+                status: "idle",
+            });
         },
         dispose() {
             inflight = null;

@@ -217,20 +217,23 @@ describe("LimitsDialog", () => {
         act(() => setPrimaryBackend("a"));
         open();
         await until(() => a.requests() === 1);
-        a.answer(["Work"]);
-        await until(() => text().includes("32%"));
+        // The test rows' ids are "claude:<label>".
+        a.answer(["work", "Other"]);
+        await until(() => text().includes("work"));
 
         act(withHome("/old"));
         await settle();
         expect(a.requests()).toBe(1);
-        expect(text()).toContain("32%");
+        expect(text()).toContain("work");
 
         act(withHome("/new"));
-        expect(text()).not.toContain("32%");
+        expect(text()).not.toContain("work");
+        expect(text()).toContain("Other");
         await until(() => a.requests() === 2);
         a.fail();
         await until(() => text().includes(UNREACHABLE));
-        expect(text()).not.toContain("32%");
+        expect(text()).not.toContain("work");
+        expect(text()).toContain("Other");
     });
 
     test("a failed first read says the machine can't be reached", async () => {

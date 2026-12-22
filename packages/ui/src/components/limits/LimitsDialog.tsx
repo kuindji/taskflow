@@ -30,7 +30,7 @@ function PrimaryLimits() {
         return onBackendReady((readyId) => {
             if (readyId === primaryId) refresh();
         });
-        // The store drops its rows when an account moves to another folder.
+        // The store drops the row of an account that moves to another folder.
     }, [primaryId, accountsKey, refresh]);
 
     // Until the fetch above starts, the store still holds the previous machine's rows.

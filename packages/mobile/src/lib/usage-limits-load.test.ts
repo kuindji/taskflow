@@ -1,11 +1,16 @@
 import { describe, expect, test } from "bun:test";
-import type { UsageLimitAccount, UsageLimitsResponse } from "@taskflow/shared";
+import {
+    usageAccountsKey,
+    type UsageLimitAccount,
+    type UsageLimitsResponse,
+} from "@taskflow/shared";
 
 import {
     createUsageLimitsLoader,
     isSocketUp,
     shouldLoad,
     type LoadGate,
+    type UsageLimitsLoad,
 } from "./usage-limits-load";
 
 function account(id: string): UsageLimitAccount {
@@ -141,6 +146,24 @@ describe("createUsageLimitsLoader", () => {
     });
 });
 
+test("an account moved to another folder: its row and the answer on its way go, the rest stay", async () => {
+    const key = (homeDir: string) =>
+        usageAccountsKey({ codex: { accounts: [{ id: "work", name: "Work", homeDir }] } });
+    const c = controlled();
+    const loader = createUsageLimitsLoader(c.request);
+    const first = loader.load();
+    c.answer("codex:default", "codex:work");
+    await first;
+
+    const late = loader.load();
+    loader.dropMoved(key("/old"), key("/new"));
+    const kept: UsageLimitsLoad = { accounts: [account("codex:default")], status: "idle" };
+    expect(loader.getSnapshot()).toEqual(kept);
+    c.answer("codex:default", "codex:work");
+    await late;
+    expect(loader.getSnapshot()).toEqual(kept);
+});
+
 describe("shouldLoad", () => {
     /** Feeds gates in order, as the hook does, and lists which of them load. */
     function loads(...gates: LoadGate[]): boolean[] {
@@ -151,7 +174,7 @@ describe("shouldLoad", () => {
         readyEpoch: 1,
         socketUp: true,
         foreground: true,
-        accountsKey: "",
+        accountsKey: "[]",
     };
 
     test("first connection, handshake done, projects still loading: loads", () => {
@@ -194,7 +217,7 @@ describe("shouldLoad", () => {
     });
 
     test("an account moved to another folder: loads, once the tab shows", () => {
-        const moved = { ...ready, accountsKey: "claude:1:/new" };
+        const moved = { ...ready, accountsKey: '[["claude:1","/new"]]' };
         expect(loads(ready, moved, { ...moved })).toEqual([true, true, false]);
         expect(loads(ready, { ...moved, active: false }, moved)).toEqual([true, false, true]);
     });
@@ -222,7 +245,7 @@ test("a failed load while connecting, then a new epoch: loads again", async () =
         readyEpoch: 1,
         socketUp: isSocketUp("connecting", null),
         foreground: true,
-        accountsKey: "",
+        accountsKey: "[]",
     };
     expect(shouldLoad(null, gate)).toBe(true);
     const first = loader.load();

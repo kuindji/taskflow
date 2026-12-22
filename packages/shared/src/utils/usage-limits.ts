@@ -27,15 +27,27 @@ interface AccountSettings {
     codex?: { accounts?: AgentAccount[] };
 }
 
-/** Which sign-ins a machine's rows belong to: rows read under another key are someone else's. */
+/** The folder behind each named account, by row id, as a string that is cheap to compare. */
 export function usageAccountsKey(settings: AccountSettings | null): string {
-    return (["claude", "codex"] as const)
-        .flatMap((agent) =>
-            (settings?.[agent]?.accounts ?? []).map(({ id, homeDir }) =>
-                JSON.stringify([agent, id, homeDir]),
-            ),
-        )
-        .join();
+    const folders = (["claude", "codex"] as const).flatMap((agent) =>
+        (settings?.[agent]?.accounts ?? []).map(({ id, homeDir }) => [`${agent}:${id}`, homeDir]),
+    );
+    return JSON.stringify(folders);
+}
+
+/**
+ * Rows without those whose account changed folders between two `usageAccountsKey`s: another
+ * folder is another sign-in. Null when none are left, as before the first answer.
+ */
+export function withoutMovedAccounts(
+    rows: UsageLimitAccount[] | null,
+    before: string,
+    after: string,
+): UsageLimitAccount[] | null {
+    const old = new Map(JSON.parse(before) as [string, string][]);
+    const current = new Map(JSON.parse(after) as [string, string][]);
+    const kept = rows?.filter(({ id }) => old.get(id) === current.get(id));
+    return kept?.length ? kept : null;
 }
 
 export function usageBand(percent: number): UsageBand {

@@ -8,6 +8,7 @@ import {
     usageMeter,
     usagePercentLabel,
     usageStatusLabel,
+    withoutMovedAccounts,
 } from "./usage-limits";
 
 const RESETS_AT = "2026-12-27T07:00:00.000Z";
@@ -49,6 +50,34 @@ describe("usageAccountsKey", () => {
 
     test("settings that haven't arrived count as no accounts", () => {
         expect(usageAccountsKey(null)).toBe(claude());
+    });
+});
+
+describe("withoutMovedAccounts", () => {
+    const key = (homeDir: string, codexHome = "/codex") =>
+        usageAccountsKey({
+            claude: { accounts: [{ id: "work", name: "Work", homeDir }] },
+            codex: { accounts: [{ id: "work", name: "Work", homeDir: codexHome }] },
+        });
+    const rows = ["claude:default", "claude:work", "codex:work"].map((id) => account({ id }));
+    const ids = (kept: UsageLimitAccount[] | null) => kept?.map(({ id }) => id) ?? null;
+
+    test("drops only the account that moved or went", () => {
+        expect(ids(withoutMovedAccounts(rows, key("/a"), key("/b")))).toEqual([
+            "claude:default",
+            "codex:work",
+        ]);
+        expect(ids(withoutMovedAccounts(rows, key("/a"), usageAccountsKey(null)))).toEqual([
+            "claude:default",
+        ]);
+        expect(ids(withoutMovedAccounts(rows, key("/a"), key("/a")))).toEqual(ids(rows));
+    });
+
+    test("nothing left is no answer, not a machine without agents", () => {
+        const only = [account({ id: "claude:work" })];
+        expect(withoutMovedAccounts(only, key("/a"), key("/b"))).toBeNull();
+        expect(withoutMovedAccounts([], key("/a"), key("/b"))).toBeNull();
+        expect(withoutMovedAccounts(null, key("/a"), key("/b"))).toBeNull();
     });
 });
 

@@ -35,15 +35,18 @@ export function useUsageLimits(
             ),
         [transport],
     );
-    // An account moved to another folder is another sign-in, so its old reading goes too.
-    useEffect(() => () => loader.dispose(), [loader, accountsKey]);
+    useEffect(() => () => loader.dispose(), [loader]);
     const load = useSyncExternalStore(loader.subscribe, loader.getSnapshot);
 
     const lastGate = useRef<LoadGate | null>(null);
     useEffect(() => {
         const gate: LoadGate = { active, readyEpoch, socketUp, foreground, accountsKey };
-        const due = shouldLoad(lastGate.current, gate);
+        const last = lastGate.current;
+        const due = shouldLoad(last, gate);
         lastGate.current = gate;
+        if (last && last.accountsKey !== accountsKey) {
+            loader.dropMoved(last.accountsKey, accountsKey);
+        }
         if (due) void loader.load();
     }, [loader, active, readyEpoch, socketUp, foreground, accountsKey]);
 
