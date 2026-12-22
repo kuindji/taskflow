@@ -319,12 +319,20 @@ describe("an update", () => {
         await startChecked();
         await service.update(update("kimi"));
         await settle();
-        expect(await row("kimi")).toMatchObject({
+        expect(await row("kimi")).toEqual({
+            type: "kimi",
             installed: "0.29.2",
+            latest: "2.10.2",
+            availability: "unknown",
+            liveSessions: 0,
             run: {
                 state: "failed",
                 message: "Could not read the version after updating. Removed",
             },
+        });
+        expect(await service.update(update("kimi"))).toEqual({
+            ok: false,
+            reason: "not-available",
         });
         await tick(10 * MINUTE);
         expect(await row("kimi")).toBeUndefined();
@@ -429,6 +437,21 @@ describe("an update", () => {
         await tick(1);
         expect((await row("kimi"))?.run).toBeUndefined();
     });
+
+    // The check reads the lock at its own pace, so the update starts at every point of it.
+    test.each([0, 1, 2, 3, 4, 5, 6, 7, 8])(
+        "is not taken for another backend's by a check %p turns ahead",
+        async (turns) => {
+            const { service, machine, startChecked, row } = setup({ kimi: "0.29.2" });
+            await startChecked();
+            machine.clock += HOUR;
+            void service.list({ recheck: true });
+            for (let turn = 0; turn < turns; turn++) await Promise.resolve();
+            await service.update(update("kimi"));
+            await settle();
+            expect((await row("kimi"))?.run).toMatchObject({ state: "updated" });
+        },
+    );
 
     test("is not checked while it runs", async () => {
         const { service, machine, calls, startChecked, tick } = setup({
@@ -669,11 +692,14 @@ describe("a check while another backend updates", () => {
         const { machine, calls, startChecked, row, tick, broadcasts } = setup({ kimi: "0.29.2" });
         await startChecked();
         broadcasts.length = calls.detected.length = 0;
-        machine.beforeHolder = () => Bun.sleep(5);
+        const reading = Promise.withResolvers<null>();
+        machine.beforeHolder = () => reading.promise;
         machine.holder = foreign("other", "kimi");
         machine.installed.delete("kimi");
         await tick(6 * HOUR);
-        await Bun.sleep(20);
+        expect(calls.detected).toEqual([]);
+        reading.resolve(null);
+        await settle();
         expect([...calls.detected].sort()).toEqual(["claude", "codex"]);
         expect(await row("kimi")).toMatchObject({
             installed: "0.29.2",

@@ -111,6 +111,12 @@ function createProviderUpdateService(deps: ProviderUpdateServiceDeps): ProviderU
         return isForeign(type) ? { state: "updating" } : runs.get(type)?.run;
     }
 
+    /** What is known of a CLI that is not detected now. Nothing can be updated then. */
+    function missingRow(type: AgentType): ProviderCheck {
+        const { installed = "", latest = null } = lastRows.get(type) ?? {};
+        return { type, installed, latest, availability: "unknown", command: null };
+    }
+
     function currentList(): ProviderStatus[] {
         const rows = new Map(checker.list().map((row) => [row.type, row]));
         const sessions = countLiveSessions();
@@ -120,14 +126,7 @@ function createProviderUpdateService(deps: ProviderUpdateServiceDeps): ProviderU
             const run = runOf(type);
             // A failed update may leave no CLI behind; it must stay visible.
             if (!row && !run) return [];
-            const { command: _command, ...status } = row ??
-                lastRows.get(type) ?? {
-                    type,
-                    installed: "",
-                    latest: null,
-                    availability: "unknown",
-                    command: null,
-                };
+            const { command: _command, ...status } = row ?? missingRow(type);
             return [{ ...status, liveSessions: sessions[type] ?? 0, ...(run ? { run } : {}) }];
         });
     }
@@ -187,7 +186,10 @@ function createProviderUpdateService(deps: ProviderUpdateServiceDeps): ProviderU
     async function readHolder(): Promise<void> {
         try {
             for (;;) {
-                await acquiring;
+                if (acquiring) {
+                    await acquiring;
+                    continue;
+                }
                 if (ownsLock) return;
                 const seen = acquisitions;
                 const holder = await lock.holder();
