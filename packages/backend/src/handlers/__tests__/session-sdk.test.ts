@@ -1255,7 +1255,9 @@ describe("SDK session handlers, lifecycle, worktree states, and teardown", () =>
             expect((await store.getTask(task.id))?.sessions.map((s) => s.id)).toEqual([sessionId]);
 
             sdkManager.setSendingHeld(false);
-            await Bun.sleep(15);
+            for (let i = 0; i < 200 && driver.last().handle.prompts.length === 0; i += 1) {
+                await Bun.sleep(5);
+            }
             expect(driver.last().handle.prompts).toEqual(["first"]);
         });
 
