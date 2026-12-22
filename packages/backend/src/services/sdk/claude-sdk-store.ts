@@ -204,7 +204,7 @@ function createClaudeSdkStore(deps: ClaudeSdkStoreDeps): ClaudeSdkStore {
         }
     }
 
-    async function readBad(): Promise<void> {
+    async function addBadFromFile(): Promise<void> {
         let raw: string;
         try {
             raw = await readFile(badFile, "utf-8");
@@ -218,6 +218,15 @@ function createClaudeSdkStore(deps: ClaudeSdkStoreDeps): ClaudeSdkStore {
             for (const version of versions) if (typeof version === "string") bad.add(version);
         } catch (error) {
             log("Could not read the list of bad versions", error);
+        }
+    }
+
+    /** Another backend may have marked the active version, or the one we would go back to. */
+    async function readBad(): Promise<void> {
+        try {
+            await addBadFromFile();
+        } finally {
+            leaveUnusable();
         }
     }
 
@@ -467,15 +476,11 @@ function createClaudeSdkStore(deps: ClaudeSdkStoreDeps): ClaudeSdkStore {
 
     async function fulfil(handled: Wish, signal: AbortSignal): Promise<void> {
         const cliPatch = patchOf(handled.cliVersion, CLI_LINE);
-        try {
-            // First: the version we would go back to may be marked by now.
-            await readBad();
-        } finally {
-            leaveUnusable();
-        }
+        await readBad();
         if (handled.useBuiltIn || cliPatch === null || cliPatch <= builtInPatch) return;
-        if (current.builtIn) await restoreChoice(handled);
         const exact = `${SDK_LINE}.${cliPatch}`;
+        // After a downgrade the recorded one can be better than the active one.
+        if (current.version !== exact) await restoreChoice(handled);
         if (!handled.online || current.version === exact) return;
         // It may be on disk already, and npm out of reach.
         if (await adopt(exact, handled)) return;
@@ -529,13 +534,10 @@ function createClaudeSdkStore(deps: ClaudeSdkStoreDeps): ClaudeSdkStore {
             bad.add(version);
             leaveUnusable();
             try {
-                // Not only under the lock, which can take long: another backend may have
-                // marked the version we went back to.
+                // Not only under the lock, which can take long.
                 await readBad();
-                leaveUnusable();
                 await withLock(async () => {
                     await readBad();
-                    leaveUnusable();
                     await writeJsonAtomic(badFile, { versions: [...bad].sort() });
                 });
             } catch (error) {

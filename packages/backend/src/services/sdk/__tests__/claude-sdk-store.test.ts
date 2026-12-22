@@ -419,6 +419,16 @@ describe("Claude SDK store", () => {
             expect(store.active().version).toBe("0.3.360");
         });
 
+        test("goes back up to the nearest stored version without the network", async () => {
+            await registry.publish("0.3.358");
+            await registry.publish("0.3.360");
+            const store = open();
+            for (const patch of [358, 360, 359]) await store.follow(`2.1.${patch}`);
+            registry.offline = true;
+            await store.follow("2.1.361");
+            expect(store.active().version).toBe("0.3.360");
+        });
+
         test("loads the recorded choice without the network", async () => {
             await registry.publish("0.3.360");
             await open().follow("2.1.360");
@@ -621,6 +631,19 @@ describe("Claude SDK store", () => {
             expect(builtIn).toBe(true);
         });
 
+        test("is not kept when the mark comes during a check", async () => {
+            await registry.publish("0.3.358");
+            const store = open();
+            await store.follow("2.1.358");
+            await mkdir(join(dir, "store.lock"));
+            const checked = store.follow("2.1.361");
+            await Bun.sleep(20);
+            await writeFile(join(dir, "bad.json"), JSON.stringify({ versions: ["0.3.358"] }));
+            await rm(join(dir, "store.lock"), { recursive: true });
+            await checked;
+            expect(store.active().builtIn).toBe(true);
+        });
+
         test("is not restored when the mark comes while it loads", async () => {
             const loading = join(dir, "..", "loading");
             const go = join(dir, "..", "go");
@@ -656,13 +679,13 @@ describe("Claude SDK store", () => {
         });
 
         test("keeps the version it would go back to after a downgrade", async () => {
-            for (const patch of [358, 360, 361]) await registry.publish(`0.3.${patch}`);
+            for (const patch of [358, 359, 360]) await registry.publish(`0.3.${patch}`);
             const store = open();
-            for (const patch of [358, 360, 358, 361]) await store.follow(`2.1.${patch}`);
-            expect(await versionFolders()).toEqual(["0.3.358", "0.3.361"]);
-            const restarted = await reopen("2.1.361");
+            for (const patch of [358, 360, 359]) await store.follow(`2.1.${patch}`);
+            expect(await versionFolders()).toEqual(["0.3.358", "0.3.359"]);
+            const restarted = await reopen("2.1.359");
             for (const each of [store, restarted]) {
-                void each.markBad("0.3.361");
+                void each.markBad("0.3.359");
                 expect(each.active().version).toBe("0.3.358");
             }
         });
