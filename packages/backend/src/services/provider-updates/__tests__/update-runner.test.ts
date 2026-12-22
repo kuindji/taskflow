@@ -1,15 +1,21 @@
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeAll, beforeEach, describe, expect, test } from "bun:test";
 import { chmod, mkdtemp, readFile, rm } from "fs/promises";
 import { homedir, tmpdir } from "os";
 import { join } from "path";
 import { expectRejects } from "../../../../tests/expect-rejects";
 import { isPidAlive } from "../../pid-alive";
+import { buildShellPath } from "../../shell-path";
 import { runUpdateCommand } from "../update-runner";
 
 const RUNNER = join(import.meta.dir, "..", "update-runner.ts");
 
 let dir: string;
 let logFile: string;
+
+// The first call asks the user's login shell, which can take long on a busy machine.
+beforeAll(() => {
+    buildShellPath();
+}, 60_000);
 
 beforeEach(async () => {
     dir = await mkdtemp(join(tmpdir(), "taskflow update runner-"));
