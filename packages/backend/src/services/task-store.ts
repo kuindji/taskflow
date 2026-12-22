@@ -3071,6 +3071,12 @@ export class TaskStore {
                     `Restore the parent task first: ${task.parentId} is archived`,
                 );
             }
+            // An earlier attempt that stopped halfway: the active record is the newer one.
+            const active = await this.readTask(this.taskPath(id));
+            if (active) {
+                await this.removeTaskRecord(this.archivePath(id), id);
+                return active;
+            }
             const restored: Task = {
                 ...task,
                 status: "active",

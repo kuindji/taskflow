@@ -678,6 +678,23 @@ describe("repairClosedChats", () => {
             expect(await content(sessionLog("s1"))).toBe(TRANSCRIPT);
         });
 
+        it("unarchiving again after a half-finished unarchive keeps the chats", async () => {
+            await archiveWith(ref("s1"));
+            await writeFile(sessionLog("s1"), TRANSCRIPT);
+            const archived = await readFile(join(dir, "archive", `${taskId}.json`), "utf-8");
+            await writeFile(
+                join(dir, "tasks", `${taskId}.json`),
+                archived.replace('"archived"', '"active"'),
+            );
+            const { taskStore } = await startUp();
+
+            const task = await taskStore.unarchiveTask(taskId);
+
+            expect(task.sessions.map((s) => s.id)).toEqual(["s1"]);
+            expect(await taskStore.getArchived(taskId)).toBeNull();
+            await expectOpen(await startUp());
+        });
+
         it("an outdated archive record doesn't decide where a chat belongs", async () => {
             await archiveWith(ref("s1"));
             await writeFile(sessionLog("s1"), TRANSCRIPT);
