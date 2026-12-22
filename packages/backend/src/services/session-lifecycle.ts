@@ -68,7 +68,7 @@ import { buildShellPath } from "./shell-path";
 import type { ClientContext } from "../ws/router";
 import type { MediaAudience } from "./media/media-access";
 import { SdkSessionLiveError, type SdkSessionManager } from "./sdk/sdk-session-manager";
-import { limitToStartingSession } from "./sdk/session-access";
+import { assertAccessAllowed } from "./sdk/session-access";
 import type {
     SdkDriverHandle,
     SdkMediaSink,
@@ -1346,9 +1346,10 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
                             explicitAgentOptions,
                         );
                         if (startingSession) {
-                            resolvedAgentOptions = limitToStartingSession(
+                            assertAccessAllowed(
                                 resolvedAgentOptions,
                                 explicitAgentOptions,
+                                defaultAgentOptions,
                                 startingSession.access,
                             );
                         }

@@ -1,5 +1,4 @@
 import {
-    CLAUDE_PERMISSION_MODES,
     CODEX_APPROVAL_POLICIES,
     CODEX_SANDBOX_MODES,
     type AgentLaunchOptions,
@@ -15,9 +14,9 @@ import { ForbiddenError } from "../errors";
 const ACCESS = { ask: 0, edit: 1, sandboxed: 2, auto: 3, full: 4 } as const;
 type Access = (typeof ACCESS)[keyof typeof ACCESS];
 
-interface RunningSessionAccess {
+/** What a launch is held to: the running session that asks for it, or the user's Settings. */
+interface AccessReference {
     agentType: AgentType;
-    /** The session's current config; the user may have changed it since launch. */
     config: SdkSessionConfig;
 }
 
@@ -71,7 +70,7 @@ function launchAccess(options: AgentLaunchOptions): Access | null {
     }
 }
 
-function runningAccess({ agentType, config }: RunningSessionAccess): Access {
+function referenceAccess({ agentType, config }: AccessReference): Access {
     const access =
         agentType === "codex"
             ? codexAccess(config.sandbox, config.approvalPolicy)
@@ -82,7 +81,7 @@ function runningAccess({ agentType, config }: RunningSessionAccess): Access {
 }
 
 /** Codex limits what it may touch and what it asks about separately, so neither may widen. */
-function widensCodex(options: AgentLaunchOptions, { config }: RunningSessionAccess): boolean {
+function widensCodex(options: AgentLaunchOptions, { config }: AccessReference): boolean {
     if (options.type !== "codex") return false;
     const bypass = options.dangerouslyBypassApprovalsAndSandbox;
     const reach = (sandbox: string | undefined) =>
@@ -95,20 +94,6 @@ function widensCodex(options: AgentLaunchOptions, { config }: RunningSessionAcce
     if (!approval) return parentApproval !== undefined;
     // Without "untrusted" the sandbox alone decides what runs unasked.
     return approval !== "untrusted" && (!parentApproval || parentApproval === "untrusted");
-}
-
-/** Null when the launch asks to leave the sandbox the running Antigravity session is in. */
-function withSandboxOf(
-    options: AgentLaunchOptions,
-    explicit: AgentLaunchOptions | undefined,
-    { config }: RunningSessionAccess,
-): AgentLaunchOptions | null {
-    if (options.type !== "antigravity" || config.sandbox === "none") return options;
-    if (explicit?.type === "antigravity" && explicit.sandbox === false) return null;
-    return {
-        ...options,
-        sandbox: config.sandbox === "sandbox" || options.sandbox === true ? true : undefined,
-    };
 }
 
 function choosesAccess(options: AgentLaunchOptions | undefined): boolean {
@@ -125,7 +110,11 @@ function choosesAccess(options: AgentLaunchOptions | undefined): boolean {
         case "opencode":
             return options.autoApprove !== undefined;
         case "antigravity":
-            return options.mode !== undefined || options.dangerouslySkipPermissions !== undefined;
+            return (
+                options.mode !== undefined ||
+                options.sandbox !== undefined ||
+                options.dangerouslySkipPermissions !== undefined
+            );
         default:
             return false;
     }
@@ -135,76 +124,81 @@ function oneOf<T extends string>(values: readonly T[], value: string | undefined
     return values.find((candidate) => candidate === value);
 }
 
-/** `options` with the running session's access in place of the one from Settings. */
-function withAccessOf(
-    options: AgentLaunchOptions,
-    parent: RunningSessionAccess,
-): AgentLaunchOptions {
-    const { config } = parent;
-    const access = runningAccess(parent);
-    switch (options.type) {
+/** Settings in the shape a running session reports, so both can be compared the same way. */
+function settingsReference(defaults: AgentLaunchOptions): AccessReference {
+    const agentType = defaults.type;
+    switch (defaults.type) {
         case "claude":
-            return {
-                ...options,
-                permissionMode:
-                    oneOf(CLAUDE_PERMISSION_MODES, config.permissionMode) ??
-                    (config.permissionMode === "default" ? "manual" : undefined),
-            };
+            return { agentType, config: { permissionMode: defaults.permissionMode } };
         case "codex":
             return {
-                ...options,
-                sandbox: oneOf(CODEX_SANDBOX_MODES, config.sandbox),
-                approvalPolicy: oneOf(CODEX_APPROVAL_POLICIES, config.approvalPolicy),
-                dangerouslyBypassApprovalsAndSandbox: undefined,
+                agentType,
+                config: defaults.dangerouslyBypassApprovalsAndSandbox
+                    ? { sandbox: "danger-full-access", approvalPolicy: "never" }
+                    : { sandbox: defaults.sandbox, approvalPolicy: defaults.approvalPolicy },
             };
         case "opencode":
-            return { ...options, autoApprove: access >= ACCESS.edit };
-        case "kimi":
             return {
-                ...options,
-                permissionMode:
-                    access === ACCESS.full ? "yolo" : access === ACCESS.ask ? "manual" : "auto",
+                agentType,
+                config: { permissionMode: defaults.autoApprove ? "auto" : "manual" },
             };
+        case "kimi":
+            return { agentType, config: { permissionMode: defaults.permissionMode ?? "manual" } };
         case "antigravity":
             return {
-                ...options,
-                mode: config.mode === "plan" ? "plan" : access === ACCESS.ask ? "manual" : "auto",
-                dangerouslySkipPermissions: access === ACCESS.full,
+                agentType,
+                config: {
+                    permissionMode: defaults.dangerouslySkipPermissions
+                        ? "bypassPermissions"
+                        : (defaults.mode ?? "manual"),
+                    sandbox:
+                        defaults.sandbox === undefined
+                            ? undefined
+                            : defaults.sandbox
+                              ? "sandbox"
+                              : "none",
+                },
             };
         case "pi":
-            return options;
+            return { agentType, config: {} };
     }
 }
 
+function isWithin(options: AgentLaunchOptions, reference: AccessReference): boolean {
+    const { agentType, config } = reference;
+    const sameAgent = options.type === agentType;
+    const antigravitySandbox = agentType === "antigravity" && config.sandbox !== "none";
+    let allowed = referenceAccess(reference);
+    if (antigravitySandbox) {
+        if (options.type === "antigravity" && options.sandbox === false) return false;
+        // Approving everything inside Antigravity's sandbox isn't full access outside it.
+        if (!sameAgent && allowed === ACCESS.full) allowed = ACCESS.sandboxed;
+    }
+    return (
+        (launchAccess(options) ?? ACCESS.full) <= allowed &&
+        !(sameAgent && widensCodex(options, reference))
+    );
+}
+
 /**
- * Launch options for a session started by a running SDK session. Its agent chose them, not the
- * user, so the new session may not ask for less approval than the one that starts it. With no
- * access named, the same agent carries on with the access it has now.
+ * Checks a session that a running SDK session starts. The user's Settings always apply as they
+ * are. Access its agent asks for itself may not exceed both Settings and the running session.
  *
- * `options` already include the defaults from Settings; `explicit` are the ones asked for.
+ * `options` are `explicit`, the ones asked for, merged over `defaults`, the ones from Settings.
  */
-export function limitToStartingSession(
+export function assertAccessAllowed(
     options: AgentLaunchOptions,
     explicit: AgentLaunchOptions | undefined,
-    parent: RunningSessionAccess,
-): AgentLaunchOptions {
-    const sameAgent = options.type === parent.agentType;
-    const inherited =
-        sameAgent && !choosesAccess(explicit) ? withAccessOf(options, parent) : options;
-    const limited = sameAgent ? withSandboxOf(inherited, explicit, parent) : inherited;
-    let allowed = runningAccess(parent);
-    // Approving everything inside Antigravity's sandbox isn't full access outside it.
-    if (!sameAgent && parent.agentType === "antigravity" && parent.config.sandbox !== "none") {
-        allowed = allowed === ACCESS.full ? ACCESS.sandboxed : allowed;
-    }
+    defaults: AgentLaunchOptions,
+    startingSession: AccessReference,
+): void {
     if (
-        !limited ||
-        (launchAccess(limited) ?? ACCESS.full) > allowed ||
-        (sameAgent && widensCodex(limited, parent))
+        choosesAccess(explicit) &&
+        !isWithin(options, settingsReference(defaults)) &&
+        !isWithin(options, startingSession)
     ) {
         throw new ForbiddenError(
-            "The new session would ask for less approval than this one. Start it with stricter permission options, or ask the user to start it.",
+            "The new session would ask for less approval than Settings and this session allow. Leave out the permission options to use the ones from Settings.",
         );
     }
-    return limited;
 }

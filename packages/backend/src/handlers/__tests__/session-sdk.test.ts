@@ -858,15 +858,30 @@ describe("SDK session handlers, lifecycle, worktree states, and teardown", () =>
             expect(driver.instances.length).toBe(started);
         });
 
-        test("keep the parent's access and can't loosen it, by flag or by Settings", async () => {
+        test("use the access and effort from Settings, not the parent's", async () => {
+            const parent = await startParent();
             const settings = await settingsStore.get();
             await settingsStore.update({
-                claude: { ...settings.claude, permissionMode: "bypassPermissions" },
+                claude: {
+                    ...settings.claude,
+                    permissionMode: "bypassPermissions",
+                    defaultEffort: "high",
+                },
+            });
+
+            await startChild(parent.token);
+            expect(driver.last().ctx.agentOptions).toMatchObject({
+                permissionMode: "bypassPermissions",
+                effort: "high",
+            });
+        });
+
+        test("can't be asked for with more access than Settings and the parent have", async () => {
+            const settings = await settingsStore.get();
+            await settingsStore.update({
+                claude: { ...settings.claude, permissionMode: "manual" },
             });
             const parent = await startParent();
-            await startChild(parent.token);
-            expect(driver.last().ctx.agentOptions).toMatchObject({ permissionMode: "acceptEdits" });
-
             const started = driver.instances.length;
             const res = await api.call(parent.token, "POST", "/api/sessions", {
                 projectId,

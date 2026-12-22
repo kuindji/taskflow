@@ -1,64 +1,51 @@
 import { describe, expect, test } from "bun:test";
 import type { AgentLaunchOptions, AgentType, SdkSessionConfig } from "@taskflow/shared";
-import { limitToStartingSession } from "../session-access";
+import { assertAccessAllowed } from "../session-access";
 
 const parent = (agentType: AgentType, config: SdkSessionConfig) => ({ agentType, config });
 
-/** Null when refused. */
-function start(
+/** Whether a session `from` starts with these options is allowed, given the user's Settings. */
+function allows(
     from: ReturnType<typeof parent>,
     explicit: AgentLaunchOptions,
     settings: Partial<AgentLaunchOptions> = {},
-): AgentLaunchOptions | null {
+): boolean {
+    const defaults = { type: explicit.type, ...settings } as AgentLaunchOptions;
     try {
-        const merged = { ...settings, ...explicit } as AgentLaunchOptions;
-        return limitToStartingSession(merged, explicit, from);
+        assertAccessAllowed(
+            { ...defaults, ...explicit } as AgentLaunchOptions,
+            explicit,
+            defaults,
+            from,
+        );
+        return true;
     } catch {
-        return null;
+        return false;
     }
 }
 
-describe("limitToStartingSession", () => {
-    test("the same agent carries on with the current access, not the one from Settings", () => {
-        const asks = parent("claude", { permissionMode: "default" });
-        expect(
-            start(asks, { type: "claude", model: "opus" }, { permissionMode: "bypassPermissions" }),
-        ).toEqual({ type: "claude", model: "opus", permissionMode: "manual" });
-        expect(
-            start(parent("claude", { permissionMode: "bypassPermissions" }), { type: "claude" }),
-        ).toEqual({ type: "claude", permissionMode: "bypassPermissions" });
-        expect(
-            start(
-                parent("codex", { sandbox: "workspace-write", approvalPolicy: "on-request" }),
-                { type: "codex" },
-                { dangerouslyBypassApprovalsAndSandbox: true },
-            ),
-        ).toMatchObject({
-            sandbox: "workspace-write",
-            approvalPolicy: "on-request",
-            dangerouslyBypassApprovalsAndSandbox: undefined,
-        });
-        expect(start(parent("kimi", { permissionMode: "yolo" }), { type: "kimi" })).toMatchObject({
-            permissionMode: "yolo",
-        });
-        expect(
-            start(
-                parent("antigravity", { mode: "plan", permissionMode: "auto" }),
-                { type: "antigravity" },
-                { dangerouslySkipPermissions: true },
-            ),
-        ).toMatchObject({ mode: "plan", dangerouslySkipPermissions: false });
-        expect(
-            start(
-                parent("opencode", { permissionMode: "manual" }),
-                { type: "opencode" },
-                { autoApprove: true },
-            ),
-        ).toMatchObject({ autoApprove: false });
+const asks = parent("claude", { permissionMode: "default" });
+const edits = parent("claude", { permissionMode: "acceptEdits" });
+
+describe("assertAccessAllowed", () => {
+    test("Settings apply as they are, whatever the starting session may do", () => {
+        const settings: AgentLaunchOptions[] = [
+            { type: "claude", permissionMode: "bypassPermissions" },
+            { type: "claude" },
+            { type: "codex", dangerouslyBypassApprovalsAndSandbox: true },
+            { type: "opencode", autoApprove: true },
+            { type: "kimi", permissionMode: "yolo" },
+            { type: "antigravity", dangerouslySkipPermissions: true, sandbox: false },
+        ];
+        for (const defaults of settings) {
+            const { type } = defaults;
+            expect(allows(asks, { type, model: "m" }, defaults)).toBe(true);
+            // Asking for what Settings say already is no different.
+            expect(allows(asks, defaults, defaults)).toBe(true);
+        }
     });
 
-    test("a looser launch is refused, whether asked for or from another agent's Settings", () => {
-        const edits = parent("claude", { permissionMode: "acceptEdits" });
+    test("a request looser than both Settings and the starting session is refused", () => {
         const refused: AgentLaunchOptions[] = [
             { type: "claude", permissionMode: "bypassPermissions" },
             { type: "claude", permissionMode: "auto" },
@@ -68,156 +55,105 @@ describe("limitToStartingSession", () => {
             { type: "kimi", permissionMode: "yolo" },
             { type: "antigravity", mode: "plan", dangerouslySkipPermissions: true },
         ];
-        for (const options of refused) expect(start(edits, options)).toBeNull();
+        for (const options of refused) expect(allows(edits, options)).toBe(false);
         expect(
-            start(edits, { type: "antigravity" }, { dangerouslySkipPermissions: true }),
-        ).toBeNull();
+            allows(
+                asks,
+                { type: "claude", permissionMode: "auto" },
+                { permissionMode: "acceptEdits" },
+            ),
+        ).toBe(false);
     });
 
-    test("Codex's sandbox and approval policy are compared apart", () => {
-        const from = (sandbox: string, approvalPolicy?: string) =>
-            parent("codex", { sandbox, approvalPolicy });
-        const untrusted = from("read-only", "untrusted");
-        expect(
-            start(untrusted, {
-                type: "codex",
-                sandbox: "danger-full-access",
-                approvalPolicy: "untrusted",
-            }),
-        ).toBeNull();
-        expect(
-            start(untrusted, { type: "codex", sandbox: "read-only", approvalPolicy: "never" }),
-        ).toBeNull();
-        expect(
-            start(from("read-only"), {
-                type: "codex",
-                sandbox: "read-only",
-                approvalPolicy: "never",
-            }),
-        ).toBeNull();
-        // The driver leaves an empty or unknown sandbox to Codex's own config.
-        for (const sandbox of ["", "none"]) {
-            const options = { type: "codex", sandbox, approvalPolicy: "untrusted" };
-            expect(start(untrusted, options as AgentLaunchOptions)).toBeNull();
-        }
-        for (const approvalPolicy of ["", "none"]) {
-            const options = { type: "codex", sandbox: "workspace-write", approvalPolicy };
-            const from = parent("codex", {
-                sandbox: "workspace-write",
-                approvalPolicy: "on-request",
-            });
-            expect(start(from, options as AgentLaunchOptions)).toBeNull();
-        }
-        // What the parent has is passed on, known or not.
-        expect(start(from("workspace-write", "on-failure"), { type: "codex" })).toMatchObject({
-            sandbox: "workspace-write",
-        });
-        expect(start(from("", "untrusted"), { type: "codex" })).toMatchObject({
-            approvalPolicy: "untrusted",
-        });
-        expect(start(untrusted, { type: "codex" })).toMatchObject({ approvalPolicy: "untrusted" });
-        expect(start(from("read-only"), { type: "codex" })).toMatchObject({ sandbox: "read-only" });
-        // "never" can't leave the sandbox, so it is no looser than "on-request".
-        expect(
-            start(from("workspace-write", "on-request"), {
-                type: "codex",
-                sandbox: "workspace-write",
-                approvalPolicy: "never",
-            }),
-        ).not.toBeNull();
-    });
-
-    test("Auto lets only Claude and Codex run commands unasked", () => {
-        const codex: AgentLaunchOptions = {
-            type: "codex",
-            sandbox: "workspace-write",
-            approvalPolicy: "on-request",
-        };
-        for (const agent of ["kimi", "opencode", "antigravity"] as const) {
-            const auto = parent(agent, { permissionMode: "auto" });
-            expect(start(auto, { type: "codex" }, codex)).toBeNull();
-            expect(start(auto, { type: "claude", permissionMode: "auto" })).toBeNull();
-            expect(start(auto, { type: "claude", permissionMode: "acceptEdits" })).not.toBeNull();
-        }
-        const auto = parent("claude", { permissionMode: "auto" });
-        expect(start(auto, codex)).toEqual(codex);
-        const kimi: AgentLaunchOptions = { type: "kimi", permissionMode: "auto" };
-        expect(start(parent("claude", { permissionMode: "acceptEdits" }), kimi)).toEqual(kimi);
-    });
-
-    test("Antigravity's sandbox stays on", () => {
-        const sandboxed = parent("antigravity", { permissionMode: "auto", sandbox: "sandbox" });
-        const open = parent("antigravity", { permissionMode: "auto", sandbox: "none" });
-        const unknown = parent("antigravity", { permissionMode: "auto" });
-        const type = "antigravity";
-        expect(start(sandboxed, { type }, { sandbox: false })).toMatchObject({ sandbox: true });
-        expect(start(sandboxed, { type, mode: "plan" }, { sandbox: false })).toMatchObject({
-            mode: "plan",
-            sandbox: true,
-        });
-        expect(start(unknown, { type }, { sandbox: false })?.type).toBe(type);
-        expect(start(unknown, { type }, { sandbox: false })).not.toMatchObject({ sandbox: false });
-        expect(start(sandboxed, { type, sandbox: false })).toBeNull();
-        expect(start(unknown, { type, sandbox: false })).toBeNull();
-        expect(start(open, { type, sandbox: false })).toMatchObject({ sandbox: false });
-        expect(start(open, { type }, { sandbox: true })).toMatchObject({ sandbox: true });
-
-        // Approving everything inside a sandbox isn't full access for an agent without one.
-        const bypass = parent("antigravity", {
-            permissionMode: "bypassPermissions",
-            sandbox: "sandbox",
-        });
-        expect(start(bypass, { type })).toMatchObject({
-            sandbox: true,
-            dangerouslySkipPermissions: true,
-        });
-        expect(start(bypass, { type: "claude", permissionMode: "bypassPermissions" })).toBeNull();
-    });
-
-    test("a sandboxed session can't start one that runs commands outside a sandbox", () => {
-        const claudeAuto: AgentLaunchOptions = { type: "claude", permissionMode: "auto" };
-        const codex: AgentLaunchOptions = {
-            type: "codex",
-            sandbox: "workspace-write",
-            approvalPolicy: "never",
-        };
-        const sandboxed = [
-            parent("codex", { sandbox: "workspace-write", approvalPolicy: "never" }),
-            parent("antigravity", { permissionMode: "bypassPermissions", sandbox: "sandbox" }),
-            parent("antigravity", { permissionMode: "bypassPermissions" }),
-        ];
-        for (const from of sandboxed) {
-            expect(start(from, claudeAuto)).toBeNull();
-            expect(start(from, { type: "claude", permissionMode: "acceptEdits" })).not.toBeNull();
-            expect(start(from, codex)).toEqual(codex);
-        }
-        const open = parent("codex", { sandbox: "danger-full-access", approvalPolicy: "never" });
-        expect(start(open, claudeAuto)).toEqual(claudeAuto);
-    });
-
-    test("an equal or stricter launch passes unchanged", () => {
-        const edits = parent("claude", { permissionMode: "acceptEdits" });
+    test("a request within Settings or the starting session's access passes", () => {
         const full = parent("claude", { permissionMode: "bypassPermissions" });
         const allowed: Array<[ReturnType<typeof parent>, AgentLaunchOptions]> = [
             [edits, { type: "claude", permissionMode: "acceptEdits" }],
             [edits, { type: "claude", permissionMode: "plan" }],
             [edits, { type: "codex", sandbox: "read-only", approvalPolicy: "never" }],
             [edits, { type: "opencode", autoApprove: true }],
+            [edits, { type: "kimi", permissionMode: "auto" }],
             [full, { type: "codex", dangerouslyBypassApprovalsAndSandbox: true }],
             [full, { type: "antigravity", dangerouslySkipPermissions: true }],
         ];
-        for (const [from, options] of allowed) expect(start(from, options)).toEqual(options);
+        for (const [from, options] of allowed) expect(allows(from, options)).toBe(true);
+        expect(
+            allows(
+                asks,
+                { type: "claude", permissionMode: "auto" },
+                { permissionMode: "bypassPermissions" },
+            ),
+        ).toBe(true);
     });
 
-    test("unknown access counts as full for the new session and as none for the running one", () => {
-        const asks = parent("codex", { sandbox: "read-only" });
-        // No mode anywhere: Claude's own settings file would decide.
-        expect(start(asks, { type: "claude" })).toBeNull();
+    test("Codex's sandbox and approval policy are compared apart", () => {
+        const from = (sandbox: string, approvalPolicy?: string) =>
+            parent("codex", { sandbox, approvalPolicy });
+        const codex = (sandbox: string, approvalPolicy: string) =>
+            ({ type: "codex", sandbox, approvalPolicy }) as AgentLaunchOptions;
+        const untrusted = from("read-only", "untrusted");
+        expect(allows(untrusted, codex("danger-full-access", "untrusted"))).toBe(false);
+        expect(allows(untrusted, codex("read-only", "never"))).toBe(false);
+        expect(allows(from("read-only"), codex("read-only", "never"))).toBe(false);
+        // The driver leaves an empty or unknown value to Codex's own config.
+        const strict = { sandbox: "read-only", approvalPolicy: "untrusted" } as const;
+        for (const value of ["", "none"]) {
+            expect(allows(untrusted, codex(value, "untrusted"), strict)).toBe(false);
+            const writes = from("workspace-write", "on-request");
+            expect(allows(writes, codex("workspace-write", value), strict)).toBe(false);
+        }
+        // "never" can't leave the sandbox, so it is no looser than "on-request".
         expect(
-            start(parent("claude", {}), { type: "claude", permissionMode: "acceptEdits" }),
-        ).toBeNull();
+            allows(from("workspace-write", "on-request"), codex("workspace-write", "never")),
+        ).toBe(true);
+    });
+
+    test("Auto lets only Claude and Codex run commands unasked", () => {
+        for (const agent of ["kimi", "opencode", "antigravity"] as const) {
+            const auto = parent(agent, { permissionMode: "auto" });
+            expect(allows(auto, { type: "codex", sandbox: "workspace-write" })).toBe(false);
+            expect(allows(auto, { type: "claude", permissionMode: "auto" })).toBe(false);
+            expect(allows(auto, { type: "claude", permissionMode: "acceptEdits" })).toBe(true);
+        }
+        const auto = parent("claude", { permissionMode: "auto" });
+        expect(allows(auto, { type: "codex", sandbox: "workspace-write" })).toBe(true);
+    });
+
+    test("only Settings let a sandboxed session start one outside a sandbox", () => {
+        const claudeAuto: AgentLaunchOptions = { type: "claude", permissionMode: "auto" };
+        const sandboxed = [
+            parent("codex", { sandbox: "workspace-write", approvalPolicy: "never" }),
+            parent("antigravity", { permissionMode: "bypassPermissions", sandbox: "sandbox" }),
+            parent("antigravity", { permissionMode: "bypassPermissions" }),
+        ];
+        for (const from of sandboxed) {
+            expect(allows(from, claudeAuto)).toBe(false);
+            expect(allows(from, claudeAuto, { permissionMode: "bypassPermissions" })).toBe(true);
+            expect(
+                allows(from, {
+                    type: "codex",
+                    sandbox: "workspace-write",
+                    approvalPolicy: "never",
+                }),
+            ).toBe(true);
+        }
+        const open = parent("codex", { sandbox: "danger-full-access", approvalPolicy: "never" });
+        expect(allows(open, claudeAuto)).toBe(true);
+
+        const agy = (sandbox?: string) =>
+            parent("antigravity", { permissionMode: "auto", sandbox });
+        const leave: AgentLaunchOptions = { type: "antigravity", sandbox: false };
+        expect(allows(agy("sandbox"), leave, { sandbox: true })).toBe(false);
+        expect(allows(agy(), leave)).toBe(false);
+        expect(allows(agy("none"), leave, { sandbox: true })).toBe(true);
+        expect(allows(agy("sandbox"), leave, { sandbox: false })).toBe(true);
+    });
+
+    test("unknown access counts as full for the request and as none for what it is held to", () => {
+        const odd = { type: "claude", permissionMode: "future" } as unknown as AgentLaunchOptions;
+        expect(allows(edits, odd)).toBe(false);
         expect(
-            start(parent("claude", { permissionMode: "bypassPermissions" }), { type: "codex" }),
-        ).toEqual({ type: "codex" });
+            allows(parent("claude", {}), { type: "claude", permissionMode: "acceptEdits" }),
+        ).toBe(false);
     });
 });

@@ -7,7 +7,8 @@
 `taskflow-cli agent run <agent> --task? --project? --prompt?` Start a specific agent session
 All run commands also accept --label "<label>" and --model "<model>" arguments.
 --session-mode "<cli|sdk>" picks a terminal session or an SDK chat session. The default is cli from a CLI session and sdk from an SDK session.
-From an SDK session you can only start SDK sessions, and only in your own project (any of its tasks). The new session can't have looser permissions than yours: the same agent keeps your current ones by default, and a looser launch is refused.
+From an SDK session you can only start SDK sessions, and only in your own project (any of its tasks).
+Model, effort and permissions come from the user's Settings. Leave their options out unless the user or your instructions ask for something else. From an SDK session, permissions looser than both Settings and your own are refused.
 --model sets the model (e.g. "fable", "opus", "sonnet", "haiku" for Claude).
 Without --task or --project the session starts on your own task, or on your own project's level outside a task. Within task context by default pass --task.
 --task may name a task in any project; the session starts in that task's project. --project starts a project-level session in that project (get ids from `taskflow-cli project list`).
