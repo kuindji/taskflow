@@ -5,8 +5,9 @@
 - Spec approved by the owner on 2026-12-22.
 - Plan written 2026-12-22, base `e8c63d42`. Codex review: pending.
 - Sections 1–5: not started.
+- Plan approved by the owner on 2026-12-22: Claude implements, Sol reviews, chained Taskflow sessions. See `chain.md`.
 
-**Next step:** the owner's approval of the plan, then Section 1.
+**Next step:** finish the Codex review of the plan, then Section 1.
 
 Update this file at the end of each section: what is done, commit hashes, anything that differs from the plan.
 
