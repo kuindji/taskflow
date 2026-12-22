@@ -22,6 +22,8 @@
 | 4 | [04-part-1-check.md](2026-12-22-update-providers/04-part-1-check.md) | Real updates on throwaway installs, Pi 1.x and Kimi 2.x with Taskflow, review | 3 |
 | 5 | [05-claude-sdk.md](2026-12-22-update-providers/05-claude-sdk.md) | SDK store, driver fallback, setting, live check, review | 2 |
 
+How sessions run and hand over: [chain.md](2026-12-22-update-providers/chain.md).
+
 State and facts for the next session: [handoff.md](2026-12-22-update-providers/handoff.md).
 
 ## Global Constraints

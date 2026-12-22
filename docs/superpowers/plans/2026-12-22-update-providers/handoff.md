@@ -4,10 +4,10 @@
 
 - Spec approved by the owner on 2026-12-22. Kimi's update method was corrected afterwards, when testing showed `kimi upgrade` needs a terminal.
 - Built-in SDK bumped to 0.3.355: `bd0d0176`.
-- Plan written 2026-12-22. Codex review: pending.
+- Plan written 2026-12-22 and approved by the owner: Opus implements, Sol reviews, chained Taskflow sessions (`chain.md`). Codex plan review: round 1 running.
 - Sections 1–5: not started.
 
-**Next step:** Codex review of the plan, then the owner's approval, then Section 1.
+**Next step:** finish the plan review, then Section 1.
 
 Update this file at the end of each section: what is done, commit hashes, anything that differs from the plan.
 
