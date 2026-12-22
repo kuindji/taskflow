@@ -45,12 +45,12 @@ import {
     codexAccessMatches,
     parseCodexSkills,
     routeCodexPrompt,
-    type CodexRoute,
     type CodexSkill,
     type CodexThreadAccess,
 } from "./codex-commands";
 import type { StopProcess } from "../process-stopper";
 import { buildShellPath } from "../shell-path";
+import { parseSlashCommand } from "./sdk-commands";
 import {
     JsonRpcError,
     JsonRpcStdioClient,
@@ -441,6 +441,18 @@ interface CodexCommandTurn {
     contextSizeReported: boolean;
     /** review: past `exitedReviewMode`; until then agent messages are the reviewer's raw output. */
     reviewExited: boolean;
+}
+
+async function withDeadline<T>(promise: Promise<T>, ms: number, message: string): Promise<T> {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const timeout = new Promise<never>((_resolve, reject) => {
+        timer = setTimeout(() => reject(new Error(message)), Math.max(0, ms));
+    });
+    try {
+        return await Promise.race([promise, timeout]);
+    } finally {
+        clearTimeout(timer);
+    }
 }
 
 function secondsToIso(value: unknown): string | undefined {
@@ -2210,17 +2222,6 @@ export class CodexAppServerDriver implements SdkSessionDriver {
             }
         };
 
-        /** Routes a name the driver doesn't know yet, after one more try at the skill list. */
-        const routeAfterLoadingSkills = async (prompt: CodexPendingPrompt): Promise<CodexRoute> => {
-            await loadSkills().catch(() => undefined);
-            assertOpen();
-            const route = routeCodexPrompt(prompt.text, prompt.images.length > 0, skills);
-            if (route.kind === "skills-needed") {
-                throw new SdkDefinitivePreDeliveryError("Couldn't load Codex skills");
-            }
-            return route;
-        };
-
         /**
          * Codex answers `thread/compact/start` before the turn exists, and names the turn only in
          * `turn/started`. Like `turn/start`, this has no deadline of its own.
@@ -2253,7 +2254,7 @@ export class CodexAppServerDriver implements SdkSessionDriver {
         const applyAccessAndRequestReview = async (
             command: CodexCommandTurn,
             instructions: string | null,
-        ): Promise<{ reply: Promise<unknown> }> => {
+        ): Promise<{ reply: Promise<void> }> => {
             assertOpen();
             const deadline = Date.now() + this.initTimeoutMs;
             const approvalPolicy = currentApprovalPolicy ?? threadDefaultApprovalPolicy;
@@ -2306,17 +2307,28 @@ export class CodexAppServerDriver implements SdkSessionDriver {
             assertOpen();
 
             command.requested = true;
-            const reply = rpc.request(
-                "review/start",
-                {
+            // No timeout here: `dispatchReview` stops waiting, but a late answer still counts.
+            const reply = rpc
+                .request("review/start", {
                     threadId,
                     target: instructions
                         ? { type: "custom", instructions }
                         : { type: "uncommittedChanges" },
-                },
-                { timeoutMs: this.initTimeoutMs },
-            );
-            // The review's own events may settle the dispatch before this does.
+                })
+                .then(
+                    (response) => {
+                        const turn =
+                            isRecord(response) && isRecord(response.turn) ? response.turn : {};
+                        const turnId = asString(turn.id);
+                        if (!turnId) throw new Error("Codex didn't name the review's turn");
+                        bindCommandTurn(command, turnId, secondsToIso(turn.startedAt));
+                    },
+                    (err: unknown) => {
+                        if (command.turnId === null) commandTurn = null;
+                        throw err;
+                    },
+                );
+            // The review's own events, or the deadline, may settle the dispatch before this does.
             reply.catch(() => undefined);
             return { reply };
         };
@@ -2336,23 +2348,19 @@ export class CodexAppServerDriver implements SdkSessionDriver {
                     () => undefined,
                 );
                 const { reply } = await request;
-                await Promise.race([
-                    command.started.promise,
-                    reply.then((response) => {
-                        const turn =
-                            isRecord(response) && isRecord(response.turn) ? response.turn : {};
-                        const turnId = asString(turn.id);
-                        if (!turnId) throw new Error("Codex didn't name the review's turn");
-                        bindCommandTurn(command, turnId, secondsToIso(turn.startedAt));
-                    }),
-                ]);
+                await withDeadline(
+                    Promise.race([command.started.promise.then(() => undefined), reply]),
+                    this.initTimeoutMs,
+                    `Codex didn't answer /review: timed out after ${this.initTimeoutMs}ms`,
+                );
             } catch (err) {
                 // An event of the review already arrived: Codex took it, whatever the reply says.
                 if (command.turnId !== null) return;
-                const refused = err instanceof JsonRpcError;
-                if (refused || err instanceof SdkDefinitivePreDeliveryError) commandTurn = null;
-                // Otherwise `command` stays, so a review that starts late is still recognised.
-                if (refused) throw new SdkDefinitivePreDeliveryError(err.message, { cause: err });
+                if (err instanceof JsonRpcError) {
+                    throw new SdkDefinitivePreDeliveryError(err.message, { cause: err });
+                }
+                // Never requested. After a timeout `command` stays, so a late start is recognised.
+                if (err instanceof SdkDefinitivePreDeliveryError) commandTurn = null;
                 throw err;
             }
         };
@@ -2362,13 +2370,27 @@ export class CodexAppServerDriver implements SdkSessionDriver {
                 throw new Error("Codex thread is not initialized");
             }
             const { text, images } = prompt;
-            const known = routeCodexPrompt(text, images.length > 0, skills);
-            const route =
-                known.kind === "skills-needed" ? await routeAfterLoadingSkills(prompt) : known;
+            if (commandTurn?.requested && commandTurn.turnId === null) {
+                // It may still start, and its events must not be taken for this prompt's.
+                throw new SdkDefinitivePreDeliveryError(
+                    `Codex hasn't answered the last /${commandTurn.kind} yet`,
+                );
+            }
+            if (routeCodexPrompt(text, images.length > 0, skills).kind === "skills-needed") {
+                await loadSkills().catch(() => undefined);
+                assertOpen();
+            }
+            // Routed again after any wait: the skills may have changed since the lookup ended.
+            let route = routeCodexPrompt(text, images.length > 0, skills);
+            if (route.kind === "skills-needed") {
+                if (parseSlashCommand(text)) {
+                    throw new SdkDefinitivePreDeliveryError("Couldn't load Codex skills");
+                }
+                route = { kind: "turn" };
+            }
             if (route.kind === "refused") throw new SdkDefinitivePreDeliveryError(route.message);
             if (route.kind === "compact") return dispatchCompact(text);
             if (route.kind === "review") return dispatchReview(text, route.instructions);
-            commandTurn = null;
             const skill = route.kind === "skill" ? route.skill : undefined;
             const wireText =
                 route.kind === "skill" ? `$${route.skill.name} ${route.args}`.trim() : text;
@@ -3638,25 +3660,12 @@ export class CodexAppServerDriver implements SdkSessionDriver {
                 let targetTurnId = activeTurnId;
 
                 /** Waits for an id Codex hasn't sent yet, up to the interrupt's deadline. */
-                const beforeDeadline = async (id: Promise<string | null>) => {
-                    let timer: ReturnType<typeof setTimeout> | undefined;
-                    const timeout = new Promise<never>((_resolve, reject) => {
-                        timer = setTimeout(
-                            () =>
-                                reject(
-                                    new Error(
-                                        `Codex interrupt timed out after ${this.interruptTimeoutMs}ms while turn was starting`,
-                                    ),
-                                ),
-                            Math.max(0, deadline - Date.now()),
-                        );
-                    });
-                    try {
-                        return await Promise.race([id, timeout]);
-                    } finally {
-                        clearTimeout(timer);
-                    }
-                };
+                const beforeDeadline = (id: Promise<string | null>) =>
+                    withDeadline(
+                        id,
+                        deadline - Date.now(),
+                        `Codex interrupt timed out after ${this.interruptTimeoutMs}ms while turn was starting`,
+                    );
 
                 if (targetTurnId === null && dispatchingTurn) {
                     const turnStart = Promise.withResolvers<string | null>();

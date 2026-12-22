@@ -5026,6 +5026,59 @@ describe("CodexAppServerDriver commands", () => {
             await handle.close();
         });
 
+        test("a change that lands just after the lookup never lets the old path out", async () => {
+            for (let ticks = 0; ticks < 20; ticks += 1) {
+                const lookups: Array<ReturnType<typeof Promise.withResolvers<unknown>>> = [];
+                const { handle, h } = await startSession({
+                    skillsList: () => {
+                        const lookup = Promise.withResolvers<unknown>();
+                        lookups.push(lookup);
+                        return lookup.promise;
+                    },
+                });
+                const sent = handle.sendPrompt("/unslop").catch(() => undefined);
+                lookups[0]?.resolve(skillsReply(skill("unslop", "/old")));
+                for (let i = 0; i < ticks; i += 1) await Promise.resolve();
+                const sentBeforeChange = rpcMethods(h).includes("turn/start");
+                h.emitNotification("skills/changed", {});
+                await Bun.sleep(1);
+                if (!sentBeforeChange) {
+                    const paths = h.requests
+                        .filter((r) => r.method === "turn/start")
+                        .map((r) => JSON.stringify(r.params));
+                    expect(paths.filter((params) => params.includes("/old"))).toEqual([]);
+                }
+                lookups[1]?.resolve(skillsReply(skill("unslop", "/new")));
+                await sent;
+                await handle.close();
+            }
+        });
+
+        test("text led by a root directory is a skill only if one has that name", async () => {
+            let reply: () => unknown = () => skillsReply(skill("run", "/run-skill"));
+            const { handle, h } = await startSession({ skillsList: () => reply() });
+            await handle.sendPrompt("/run the tests");
+            expect(requestParams(h, "turn/start", 0)).toMatchObject({
+                input: [{ type: "skill", name: "run" }, { text: "$run the tests" }],
+            });
+            turnCompleted(h, "turn-1");
+            await handle.sendPrompt("/tmp is full");
+            turnCompleted(h, "turn-2");
+            h.emitNotification("skills/changed", {});
+            reply = () => {
+                throw new Error("broken");
+            };
+            await handle.sendPrompt("/tmp is still full");
+            const inputs = h.requests
+                .filter((r) => r.method === "turn/start")
+                .map((r) => (r.params as { input: unknown }).input);
+            expect(inputs.slice(1)).toEqual([
+                [{ type: "text", text: "/tmp is full" }],
+                [{ type: "text", text: "/tmp is still full" }],
+            ]);
+            await handle.close();
+        });
+
         test("closing while a skill waits for the list sends nothing", async () => {
             const lookup = Promise.withResolvers<unknown>();
             const { handle, h } = await startSession({ skillsList: () => lookup.promise });
@@ -5076,6 +5129,17 @@ describe("CodexAppServerDriver commands", () => {
         return events.flatMap((e) =>
             e.type === "item.upsert" && e.item.kind === "assistant_message" ? [e.item.text] : [],
         );
+    }
+
+    /** The final text of each assistant row, by item id. */
+    function assistantRows(events: SdkStreamEvent[]): string[] {
+        const rows = new Map<string, string>();
+        for (const e of events) {
+            if (e.type === "item.upsert" && e.item.kind === "assistant_message") {
+                rows.set(e.item.id, e.item.text);
+            }
+        }
+        return [...rows.values()];
     }
 
     function ofType<T extends SdkStreamEvent["type"]>(events: SdkStreamEvent[], type: T) {
@@ -5547,7 +5611,7 @@ describe("CodexAppServerDriver commands", () => {
                 expect(ofType(cb.events, "turn.started").map((e) => e.turnId)).toEqual(["R"]);
                 expect(ofType(cb.events, "turn.completed").map((e) => e.turnId)).toEqual(["R"]);
                 expect(userItems(cb.events)).toMatchObject([{ turnId: "R", text }]);
-                expect(new Set(assistantTexts(cb.events))).toEqual(new Set(["Looks good"]));
+                expect(assistantRows(cb.events)).toEqual(["Looks good"]);
                 expect(ofType(cb.events, "item.delta")).toEqual([]);
                 await handle.sendPrompt("next");
                 expect(rpcMethods(h).at(-1)).toBe("turn/start");
@@ -5697,29 +5761,57 @@ describe("CodexAppServerDriver commands", () => {
                 await handle.close();
             });
 
-            test("review/start has a reply deadline", async () => {
-                const { handle, h } = await startReviewSession({ initTimeoutMs: 1234 });
-                await handle.sendPrompt("/review");
-                const request = h.requests.find((r) => r.method === "review/start");
-                expect(request?.opts?.timeoutMs).toBe(1234);
-                await handle.close();
-            });
+            describe("a review Codex hasn't answered in time", () => {
+                async function startUnanswered() {
+                    const reply = Promise.withResolvers<unknown>();
+                    const session = await startReviewSession({
+                        initTimeoutMs: 20,
+                        onRequest: (method) =>
+                            method === "review/start" ? reply.promise : undefined,
+                    });
+                    const err = await caught(session.handle.sendPrompt("/review"));
+                    expect(err).not.toBeInstanceOf(SdkDefinitivePreDeliveryError);
+                    expect((err as Error).message).toContain("timed out after 20ms");
+                    return { ...session, reply };
+                }
 
-            test("a review that starts after its reply timed out still completes", async () => {
-                const { cb, handle, h } = await startReviewSession({
-                    onRequest: (method) => {
-                        if (method === "review/start") throw new Error("timed out");
-                        return undefined;
-                    },
+                test("holds back other prompts, and is still recognised when it starts", async () => {
+                    const { cb, handle, h } = await startUnanswered();
+                    for (const text of ["hello", "/compact", "/review"]) {
+                        const err = await caught(handle.sendPrompt(text));
+                        expect(err).toBeInstanceOf(SdkDefinitivePreDeliveryError);
+                        expect((err as Error).message).toBe(
+                            "Codex hasn't answered the last /review yet",
+                        );
+                    }
+                    expect(handle.steeringPaused?.()).toBe(false);
+                    expect(rpcMethods(h).at(-1)).toBe("review/start");
+
+                    turnStarted(h, "X", "R");
+                    playReviewWork(h);
+                    turnCompleted(h, "R");
+                    expect(ofType(cb.events, "turn.started").map((e) => e.turnId)).toEqual(["R"]);
+                    expect(ofType(cb.events, "turn.completed").map((e) => e.turnId)).toEqual(["R"]);
+                    expect(userItems(cb.events)).toMatchObject([{ text: "/review" }]);
+                    await handle.sendPrompt("next");
+                    expect(rpcMethods(h).at(-1)).toBe("turn/start");
+                    await handle.close();
                 });
-                await caught(handle.sendPrompt("/review"));
-                turnStarted(h, "X", "R");
-                playReviewWork(h);
-                turnCompleted(h, "R");
-                expect(ofType(cb.events, "turn.completed").map((e) => e.turnId)).toEqual(["R"]);
-                await handle.sendPrompt("next");
-                expect(rpcMethods(h).at(-1)).toBe("turn/start");
-                await handle.close();
+
+                test("a late reply starts its turn, a late refusal frees the session", async () => {
+                    const accepted = await startUnanswered();
+                    accepted.reply.resolve(REVIEW_REPLY);
+                    await Bun.sleep(1);
+                    expect(ofType(accepted.cb.events, "turn.started").length).toBe(1);
+                    await accepted.handle.close();
+
+                    const refused = await startUnanswered();
+                    refused.reply.reject(new JsonRpcError(-32600, "not a repository"));
+                    await Bun.sleep(1);
+                    await refused.handle.sendPrompt("next");
+                    expect(rpcMethods(refused.h).at(-1)).toBe("turn/start");
+                    await refused.handle.close();
+                });
             });
 
             test("exit, close and force stop settle a review that never started", async () => {
@@ -5800,7 +5892,7 @@ describe("CodexAppServerDriver commands", () => {
                     "Review was interrupted. Please re-run /review and wait for it to complete.";
                 playReviewWork(h, text);
                 turnCompleted(h, "R", "interrupted");
-                expect(new Set(assistantTexts(cb.events))).toEqual(new Set([text]));
+                expect(assistantRows(cb.events)).toEqual([text]);
                 expect(ofType(cb.events, "turn.completed")).toMatchObject([
                     { turnId: "R", status: "interrupted" },
                 ]);

@@ -74,14 +74,20 @@ export type CodexRoute =
     | { kind: "skill"; skill: CodexSkill; args: string }
     | { kind: "refused"; message: string };
 
-/** `skills: null` = list not loaded; an unknown name is then `skills-needed`. */
+/**
+ * `skills: null` = list not loaded; an unknown name is then `skills-needed`, and so is prose led by
+ * a root directory (`/run the tests`), since a skill may have that name.
+ */
 export function routeCodexPrompt(
     text: string,
     hasImages: boolean,
     skills: readonly CodexSkill[] | null,
 ): CodexRoute | { kind: "skills-needed" } {
     const findSkill = (name: string) => skills?.find((skill) => skill.name === name);
-    const command = parseSlashCommand(text, (name) => findSkill(name) !== undefined);
+    const command = parseSlashCommand(
+        text,
+        (name) => skills === null || findSkill(name) !== undefined,
+    );
     if (!command) return { kind: "turn" };
     const { name, args } = command;
     if (name === "compact" || name === "review") {

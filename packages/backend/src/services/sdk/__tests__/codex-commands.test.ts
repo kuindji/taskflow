@@ -13,6 +13,8 @@ describe("routeCodexPrompt", () => {
     test("ordinary text and paths start a turn", () => {
         for (const text of ["hello", "", "/", "/Users/me/x", "/tmp is full", "see /compact"]) {
             expect(route(text)).toEqual({ kind: "turn" });
+        }
+        for (const text of ["hello", "", "/", "/Users/me/x"]) {
             expect(route(text, { skills: null })).toEqual({ kind: "turn" });
         }
     });
@@ -62,6 +64,8 @@ describe("routeCodexPrompt", () => {
             message: "Codex has no /nope command in SDK chat.",
         });
         expect(route("/nope", { skills: null })).toEqual({ kind: "skills-needed" });
+        // Path-led prose, unless a skill has that name.
+        expect(route("/run the tests", { skills: null })).toEqual({ kind: "skills-needed" });
         expect(route("/compact", { skills: null })).toEqual({ kind: "compact" });
         expect(route("/review", { skills: null })).toEqual({ kind: "review", instructions: null });
     });
