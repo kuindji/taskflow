@@ -7,7 +7,7 @@
 - **Section 1a (tasks 1.1–1.3): done 2026-12-22.** Commits `4867bcba` types, `108364b9` store, `229fbd78` start-up repair, and the review fixes `27da8443`, `a238030d`, `1f587aa1`, `927cf36b`, `4402dd93`, `adc82951`, `41eb5bb9`, `9ac61bc2`. Nothing closes into history yet, and nothing expires.
 - 1a was reviewed eight times, the ceiling. Every P1 and P2 is fixed or accepted (below). The last fix, `9ac61bc2`, was not reviewed again: include it in the review of 1b. The owner said to go on with 1b (2026-12-22).
 - **Section 1b (tasks 1.4–1.6): done 2026-12-22.** Commits `a651c931` close, `9f2db52f` restore, `49100f5b` requests, and the review fixes `e69eb1ab`, `1c1b02c6`, `0f0b89f7`, `406f1f4f`, `b7d07bd7`, `b9d60585`, `0be0acf2`, `788ac544`. The backend part of history works; nothing in the UI uses it yet.
-- 1b was reviewed eight times (7, 6, 5, 4, 2, 2, 3, 2 findings), the ceiling. Every P1 and P2 is fixed or accepted (below). The last fix, `788ac544`, was not reviewed again: include it in the review of 2. The session stopped here to report, as `chain.md` says.
+- 1b was reviewed eight times (7, 6, 5, 4, 2, 2, 3, 2 findings), the ceiling. Every P1 and P2 is fixed or accepted (below). The last fix, `788ac544`, was not reviewed again: include it in the review of 2. The owner said to go on with 2 (2026-12-22).
 - Sections 2–5: not started.
 - Plan approved by the owner on 2026-12-22: Claude implements, Sol reviews, chained Taskflow sessions. See `chain.md`.
 
