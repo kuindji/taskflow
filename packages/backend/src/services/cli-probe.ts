@@ -96,7 +96,10 @@ interface CaptureCliOptions {
     timeoutMs?: number;
     /** Aborting stops the process and returns null. */
     signal?: AbortSignal;
-    /** After a normal exit, also stop whatever the command left running. */
+    /**
+     * Settle only after the command and everything it started are gone. It then leads its own
+     * process group, which Ctrl-C doesn't reach: a caller must abort it when the backend stops.
+     */
     waitForExit?: boolean;
 }
 
@@ -122,7 +125,7 @@ async function captureCliOutput(
         stderr: "pipe",
         env,
         cwd,
-        detached: !isWindows(),
+        detached: waitForExit && !isWindows(),
     });
     // A process can close its output and keep running, so the exit is under the deadline too.
     const run = Promise.all([
@@ -138,7 +141,8 @@ async function captureCliOutput(
     signal?.addEventListener("abort", giveUp, { once: true });
     try {
         const result = await Promise.race([run, stopped]);
-        if (!result || waitForExit) await stopProbeTree(proc);
+        if (waitForExit) await stopProbeTree(proc);
+        else if (!result) proc.kill();
         return result;
     } finally {
         clearTimeout(timer);

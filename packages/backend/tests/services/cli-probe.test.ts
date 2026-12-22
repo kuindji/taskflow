@@ -55,10 +55,35 @@ describe("captureCliOutput", () => {
         expect(result?.exitCode).toBe(3);
     });
 
+    posixOnly("stays in the backend's process group, so Ctrl-C reaches it", async () => {
+        const group = async (options: { waitForExit?: boolean }) => {
+            const result = await captureCliOutput(["sh", "-c", "ps -o pgid= -p $$"], options);
+            return result?.stdout.trim();
+        };
+        const own = Bun.spawnSync(["ps", "-o", "pgid=", "-p", String(process.pid)]);
+        expect(await group({})).toBe(own.stdout.toString().trim());
+        // Its caller stops it, and needs a group to do that with.
+        expect(await group({ waitForExit: true })).not.toBe(own.stdout.toString().trim());
+    });
+
+    posixOnly("a timeout stops the command without waitForExit too", async () => {
+        const script = "echo $$ > launcher; exec >&- 2>&-; while :; do sleep 0.05; done";
+        expect(
+            await captureCliOutput(["sh", "-c", script], { cwd: dir, timeoutMs: 300 }),
+        ).toBeNull();
+        const deadline = Date.now() + 1_000;
+        while (alive("launcher") && Date.now() < deadline) await Bun.sleep(10);
+        expect(alive("launcher")).toBe(false);
+    });
+
     posixOnly("times out a command that closed its output but keeps running", async () => {
         const script = "echo $$ > launcher; exec >&- 2>&-; while :; do sleep 0.05; done";
         const startedAt = Date.now();
-        const result = await captureCliOutput(["sh", "-c", script], { cwd: dir, timeoutMs: 300 });
+        const result = await captureCliOutput(["sh", "-c", script], {
+            cwd: dir,
+            timeoutMs: 300,
+            waitForExit: true,
+        });
         expect(result).toBeNull();
         expect(Date.now() - startedAt).toBeLessThan(1_500);
         expect(alive("launcher")).toBe(false);
@@ -71,6 +96,7 @@ describe("captureCliOutput", () => {
             cwd: dir,
             timeoutMs: 10_000,
             signal: controller.signal,
+            waitForExit: true,
         });
         await started("launcher");
         const abortedAt = Date.now();
@@ -93,6 +119,7 @@ describe("captureCliOutput", () => {
             cwd: dir,
             timeoutMs: 10_000,
             signal: controller.signal,
+            waitForExit: true,
         });
         await started("launcher", "child");
         const abortedAt = Date.now();
