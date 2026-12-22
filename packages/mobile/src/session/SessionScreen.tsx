@@ -418,8 +418,9 @@ export function SessionScreen(props: {
 
 const styles = StyleSheet.create({
     fill: { flex: 1 },
-    // Shrinks to the room left, so the composer's `/` menu gives way instead of its input.
-    bottomDock: { flexShrink: 1, position: "relative", zIndex: 2 },
+    // Shrinks to the room below a floating header, so the composer's `/` menu gives way there.
+    // Without a menu, what doesn't fit goes over the top, never under the keyboard.
+    bottomDock: { flexShrink: 1, justifyContent: "flex-end", position: "relative", zIndex: 2 },
     banner: {
         marginHorizontal: 12,
         marginBottom: 8,

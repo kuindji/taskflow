@@ -134,6 +134,12 @@ export function Composer(props: {
     const mode = useSessionStopMode(sessionKey, turnKey);
     const closed = meta?.state === "closed";
 
+    const trackCaret = (text: string, selection: { start: number; end: number }) => {
+        // A selection has no caret; 0 keeps the menu closed.
+        const caret = selection.start === selection.end ? selection.end : 0;
+        // Only a draft that starts with a slash can open the menu.
+        setSlashCaret(text.startsWith("/") ? { text, caret } : null);
+    };
     if (slashDismissed && !draft.startsWith("/")) setSlashDismissed(false);
     const slashWord =
         focusedInput === inputKey && !slashDismissed && !closed && !sending
@@ -430,19 +436,17 @@ export function Composer(props: {
                         multiline
                         editable={!closed}
                         value={draft}
-                        onChangeText={(text) => {
+                        onChange={({ nativeEvent: { text, selection } }) => {
                             if (inputNonceRef.current !== inputReset.nonce) return;
                             setDraft(sessionKey, text);
+                            // An edit that leaves the caret's offset in place sends no other event.
+                            if (selection) trackCaret(text, selection);
                         }}
                         onSelectionChange={({ nativeEvent: { selection } }) => {
                             if (inputNonceRef.current !== inputReset.nonce) return;
                             // iOS reports a new text before its caret, so this is the caret's text.
-                            const text =
-                                useSdkSessionStore.getState().draftsBySession[sessionKey] ?? "";
-                            // A selection has no caret; 0 keeps the menu closed.
-                            const caret = selection.start === selection.end ? selection.end : 0;
-                            // Only a draft that starts with a slash can open the menu.
-                            setSlashCaret(text.startsWith("/") ? { text, caret } : null);
+                            const { draftsBySession } = useSdkSessionStore.getState();
+                            trackCaret(draftsBySession[sessionKey] ?? "", selection);
                         }}
                         onFocus={() => setFocusedInput(inputKey)}
                         onBlur={() => setFocusedInput((prev) => (prev === inputKey ? null : prev))}
@@ -494,7 +498,13 @@ export function Composer(props: {
 }
 
 const styles = StyleSheet.create({
-    wrap: { flexShrink: 1, paddingHorizontal: 12, paddingTop: 6 },
+    // What doesn't fit goes over the top, never under the keyboard.
+    wrap: {
+        flexShrink: 1,
+        justifyContent: "flex-end",
+        paddingHorizontal: 12,
+        paddingTop: 6,
+    },
     statusRow: {
         flexDirection: "row",
         alignItems: "center",

@@ -13,15 +13,18 @@ import { sdkState } from "../lib/session-test-fixtures";
 import { buildMobileTheme } from "../lib/theme-build";
 import { sessionUi } from "./session-ui-store";
 
-type SelectionHandler = (event: {
-    nativeEvent: { selection: { start: number; end: number } };
-}) => void;
+interface Selection {
+    start: number;
+    end: number;
+}
+type SelectionHandler = (event: { nativeEvent: { selection: Selection } }) => void;
+type ChangeHandler = (event: { nativeEvent: { text: string; selection?: Selection } }) => void;
 
 interface CapturedInput {
     id: number;
     value?: string;
     autoFocus?: boolean;
-    onChangeText?: (text: string) => void;
+    onChange?: ChangeHandler;
     onSelectionChange?: SelectionHandler;
     onFocus?: () => void;
     onBlur?: () => void;
@@ -39,7 +42,7 @@ let keyboardDismissals = 0;
 function FakeTextInput(props: {
     value?: string;
     autoFocus?: boolean;
-    onChangeText?: (text: string) => void;
+    onChange?: ChangeHandler;
     onSelectionChange?: SelectionHandler;
     onFocus?: () => void;
     onBlur?: () => void;
@@ -50,7 +53,7 @@ function FakeTextInput(props: {
         id,
         value: props.value,
         autoFocus: props.autoFocus,
-        onChangeText: props.onChangeText,
+        onChange: props.onChange,
         onSelectionChange: props.onSelectionChange,
         onFocus: props.onFocus,
         onBlur: props.onBlur,
@@ -224,13 +227,13 @@ describe("Composer", () => {
         expect(beforeSendInput).toBeDefined();
 
         act(() => {
-            beforeSendInput?.onChangeText?.("Hello agent");
+            beforeSendInput?.onChange?.({ nativeEvent: { text: "Hello agent" } });
         });
         expect(useSdkSessionStore.getState().draftsBySession[sessionKey]).toBe("Hello agent");
 
         const sendButton = container.querySelector('button[aria-label="Send"]');
         expect(sendButton).not.toBeNull();
-        const staleOnChange = mountedInputs.at(-1)?.onChangeText;
+        const staleOnChange = mountedInputs.at(-1)?.onChange;
 
         await act(async () => {
             sendButton?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
@@ -252,7 +255,7 @@ describe("Composer", () => {
 
         // A queued native onChange from the pre-clear TextInput must not restore the sent text.
         act(() => {
-            staleOnChange?.("Hello agent");
+            staleOnChange?.({ nativeEvent: { text: "Hello agent" } });
         });
         expect(useSdkSessionStore.getState().draftsBySession[sessionKey]).toBeUndefined();
     });
@@ -298,7 +301,7 @@ describe("Composer", () => {
 
         const { container, sessionKey } = mountComposer(transport);
         act(() => {
-            mountedInputs.at(-1)?.onChangeText?.("Keep me");
+            mountedInputs.at(-1)?.onChange?.({ nativeEvent: { text: "Keep me" } });
         });
 
         const sendButton = container.querySelector('button[aria-label="Send"]');
@@ -356,10 +359,10 @@ const moveCaret = (start: number, end = start) =>
     act(() =>
         mountedInputs.at(-1)?.onSelectionChange?.({ nativeEvent: { selection: { start, end } } }),
     );
-/** Like iOS: the new text first, then its caret. */
+/** Like iOS: the change carries the caret; a selection event follows only if its offset moved. */
 const type = async (text: string, caret = text.length) => {
-    act(() => mountedInputs.at(-1)?.onChangeText?.(text));
-    moveCaret(caret);
+    const selection = { start: caret, end: caret };
+    act(() => mountedInputs.at(-1)?.onChange?.({ nativeEvent: { text, selection } }));
     await settle();
 };
 const press = async (container: HTMLElement, label: string) => {
@@ -392,15 +395,27 @@ describe("Composer slash menu", () => {
         expect(commandRequests()).toEqual([{ type: MSG.SDK_SESSION_COMMANDS, sessionId: "s1" }]);
     });
 
-    test("uses the end of the text until its caret is known", async () => {
+    test("uses the end of a text whose caret was not reported", async () => {
+        const { transport } = commandTransport({ s1: COMMANDS });
+        const { container, sessionKey } = mountComposer(transport);
+        const setDraft = (text: string) =>
+            act(() => useSdkSessionStore.getState().setDraft(sessionKey, text));
+        focusInput();
+        await type("/");
+        setDraft("/un");
+        expect(rowLabels(container)).toEqual(["/unslop, Cut AI tells from any writing"]);
+        setDraft("/un x");
+        expect(rowLabels(container)).toEqual([]);
+    });
+
+    test("takes the caret from an edit that leaves its offset in place", async () => {
         const { transport } = commandTransport({ s1: COMMANDS });
         const { container } = mountComposer(transport);
         focusInput();
-        await type("/");
-        act(() => mountedInputs.at(-1)?.onChangeText?.("/un"));
-        expect(rowLabels(container)).toEqual(["/unslop, Cut AI tells from any writing"]);
-        act(() => mountedInputs.at(-1)?.onChangeText?.("/un x"));
-        expect(rowLabels(container)).toEqual([]);
+        await type("/comx now", 4);
+        // Forward delete: iOS sends no selection event, because the caret is still at 4.
+        await type("/com now", 4);
+        expect(rowLabels(container)).toEqual(["/compact, Summarize the conversation"]);
     });
 
     test("follows the caret and closes for a selection", async () => {
@@ -488,7 +503,7 @@ describe("Composer slash menu", () => {
         expect(commandRequests()).toEqual([]);
     });
 
-    test("closes with the keyboard and opens again on focus", async () => {
+    test("closes when the input loses the focus and opens again with it", async () => {
         const { transport } = commandTransport({ s1: COMMANDS });
         const { container } = mountComposer(transport);
         await type("/");
