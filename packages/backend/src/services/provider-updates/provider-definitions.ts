@@ -1,6 +1,6 @@
 import { realpath } from "fs/promises";
 import { homedir } from "os";
-import { basename, dirname, join } from "path";
+import { basename, dirname, isAbsolute, join } from "path";
 import type { AgentAvailability, AgentType } from "@taskflow/shared";
 import { inheritedAgentHome } from "../agent-accounts";
 import { AGENT_CLI_COMMANDS } from "../runtime-detector";
@@ -119,7 +119,7 @@ function readNodePath(head: string, which: (name: string) => string | null): str
     if (basename(interpreter) === "env") {
         return args.find((arg) => !arg.startsWith("-")) === "node" ? which("node") : null;
     }
-    return basename(interpreter) === "node" ? interpreter : null;
+    return isAbsolute(interpreter) && basename(interpreter) === "node" ? interpreter : null;
 }
 
 /** How to update this installed CLI, and where to look up its latest version. */

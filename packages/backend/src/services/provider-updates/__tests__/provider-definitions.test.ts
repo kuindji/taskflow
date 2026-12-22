@@ -243,6 +243,7 @@ describe("the Node a CLI runs on", () => {
         ["#!/opt/node22/bin/node\n", "/opt/node22/bin/node"],
         ["#!/opt/node22/bin/node --no-warnings\r\n", "/opt/node22/bin/node"],
         ["#!/bin/sh\nexec node x", null],
+        ["#!./node\n", null],
         ["#!/usr/bin/env bash\n", null],
         ["\u00cf\u00fa\u00ed\u00fe\u0007", null],
     ])("from %p", async (head, nodePath) => {
