@@ -2409,7 +2409,11 @@ export class CodexAppServerDriver implements SdkSessionDriver {
             let route = routeCodexPrompt(text, images.length > 0, skills);
             const skillsDeadline = Date.now() + SKILLS_TIMEOUT_MS;
             while (route.kind === "skills-needed") {
-                const loaded = await retrySkills(skillsDeadline);
+                // Joining a lookup that then fails doesn't use up this prompt's own try.
+                const joined = skillsLoad !== null;
+                const loaded =
+                    (await retrySkills(skillsDeadline)) ||
+                    (joined && (await retrySkills(skillsDeadline)));
                 assertOpen();
                 if (loaded) {
                     route = routeCodexPrompt(text, images.length > 0, skills);

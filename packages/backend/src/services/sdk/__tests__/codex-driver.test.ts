@@ -4986,6 +4986,23 @@ describe("CodexAppServerDriver commands", () => {
             await handle.close();
         });
 
+        test("a send that joined a failing startup lookup still gets its own try", async () => {
+            const first = Promise.withResolvers<unknown>();
+            let calls = 0;
+            const { handle, h } = await startSession({
+                skillsList: () => {
+                    calls += 1;
+                    return calls === 1 ? first.promise : skillsReply(UNSLOP);
+                },
+            });
+            const sent = handle.sendPrompt("/unslop");
+            first.reject(new Error("not yet"));
+            await sent;
+            expect(calls).toBe(2);
+            expect(rpcMethods(h).at(-1)).toBe("turn/start");
+            await handle.close();
+        });
+
         test("a list that still can't load refuses the prompt without sending it", async () => {
             const { handle, h } = await startSession({
                 skillsList: () => {
@@ -5036,16 +5053,25 @@ describe("CodexAppServerDriver commands", () => {
                         return lookup.promise;
                     },
                 });
-                const listed = handle.listCommands?.();
+                let listSettled = false;
+                const listed = handle.listCommands?.().finally(() => {
+                    listSettled = true;
+                });
                 const sent = handle.sendPrompt("/unslop");
                 lookups[0]?.resolve(skillsReply(skill("unslop", "/old", { description: "old" })));
                 for (let i = 0; i < ticks; i += 1) await Promise.resolve();
                 const sentBeforeChange = rpcMethods(h).includes("turn/start");
                 h.emitNotification("skills/changed", {});
+                // A list already built may take a few ticks more to reach its caller.
+                for (let i = 0; i < 5; i += 1) await Promise.resolve();
+                const listedBeforeChange = listSettled;
                 await Bun.sleep(1);
-                lookups[1]?.resolve(skillsReply(skill("unslop", "/new")));
+                lookups[1]?.resolve(skillsReply(skill("unslop", "/new", { description: "new" })));
                 await sent;
-                expect((await listed)?.map((c) => c.name)).toEqual(["compact", "review", "unslop"]);
+                expect((await listed)?.at(-1)).toMatchObject({
+                    name: "unslop",
+                    description: listedBeforeChange ? "old" : "new",
+                });
                 expect(h.requests.filter((r) => r.method === "turn/start").length).toBe(1);
                 expect(requestParams(h, "turn/start")).toMatchObject({
                     input: [{ path: sentBeforeChange ? "/old" : "/new" }, {}],
