@@ -11,8 +11,8 @@ import {
     type DevServerOwnerScope,
     type DevServerStore,
 } from "./dev-server-store";
-import { createProcessStopper } from "./process-stopper";
-import type { StopProcess } from "./process-stopper";
+import { createProcessStopper, createRegisteredProcessCheck } from "./process-stopper";
+import type { RegisteredProcessCheck, StopProcess } from "./process-stopper";
 
 const MAX_LABEL_LENGTH = 80;
 
@@ -20,6 +20,8 @@ class DevServerInputError extends Error {}
 
 interface DevServerService {
     list(): Promise<DevServer[]>;
+    /** How many of the sessions' dev servers still run, by session id. */
+    countRunning(sessionIds: ReadonlySet<string>): Promise<Map<string, number>>;
     add(input: DevServerInput, scope?: DevServerOwnerScope): Promise<DevServer>;
     remove(id: string, scope?: DevServerOwnerScope): Promise<boolean>;
     removeByPid(pid: number, scope?: DevServerOwnerScope): Promise<boolean>;
@@ -30,6 +32,7 @@ interface DevServerServiceDeps {
     store: DevServerStore;
     broadcast: (event: WsEvent) => void;
     stopProcess?: StopProcess;
+    isRunning?: RegisteredProcessCheck;
 }
 
 function validate(input: DevServerInput): DevServerInput {
@@ -51,6 +54,7 @@ function validate(input: DevServerInput): DevServerInput {
 function createDevServerService(deps: DevServerServiceDeps): DevServerService {
     const { store, broadcast } = deps;
     const stopProcess = deps.stopProcess ?? createProcessStopper();
+    const isRunning = deps.isRunning ?? createRegisteredProcessCheck();
 
     // The store queues this read behind every write already queued, so the
     // lists go out in mutation order and never step back.
@@ -61,6 +65,16 @@ function createDevServerService(deps: DevServerServiceDeps): DevServerService {
 
     return {
         list: () => store.list(),
+
+        async countRunning(sessionIds) {
+            const running = new Map<string, number>();
+            for (const { pid, registeredAt, sessionId } of await store.list()) {
+                if (!sessionId || !sessionIds.has(sessionId)) continue;
+                if (!(await isRunning(pid, registeredAt))) continue;
+                running.set(sessionId, (running.get(sessionId) ?? 0) + 1);
+            }
+            return running;
+        },
 
         async add(input, scope) {
             const server = await store.add(validate(input), scope);

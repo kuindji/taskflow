@@ -143,7 +143,7 @@ interface DirectSend {
 }
 
 /** What a chat is doing, for deciding whether Taskflow can restart. */
-interface ChatActivity {
+export interface ChatActivity {
     sessionId: string;
     /** Ignores background work; the caller decides what that means. Null = nothing running. */
     state: Exclude<ChatBusyState, "background"> | null;
@@ -156,6 +156,9 @@ interface ChatActivity {
     hasTurns: boolean;
     /** True from the moment a hold is wanted, also while its save is pending. */
     queueHeld: boolean;
+    queued: boolean;
+    /** It finished or failed and nobody has viewed it yet. */
+    unread: boolean;
     /** The owner pressed Stop since this process started or resumed the chat. */
     stopped: boolean;
     background: SdkBackgroundWork;
@@ -1168,9 +1171,26 @@ export class SdkSessionManager {
      * A send that was already reserved may still go out. `queueHeld` is not involved.
      */
     setSendingHeld(held: boolean): void {
-        this.sendingHeld = held;
-        if (held) return;
+        this.sendingHeld = held || this.stopping;
+        if (this.sendingHeld) return;
         for (const session of this.liveSessions.values()) this.scheduleQueueDrain(session);
+    }
+
+    /**
+     * Waits until no queue is being saved and no message is on its way to an agent, but no
+     * longer than `timeoutMs`.
+     */
+    async settleSends(timeoutMs: number): Promise<void> {
+        const deadline = Date.now() + timeoutMs;
+        const unsettled = () =>
+            [...this.liveSessions.values()].some(
+                (session) =>
+                    session.pendingQueueMutations > 0 ||
+                    session.dispatchingPrompt ||
+                    session.steeringPromptCount > 0 ||
+                    session.inFlightQueueOp !== null,
+            );
+        while (unsettled() && Date.now() < deadline) await Bun.sleep(20);
     }
 
     isSendingHeld(): boolean {
@@ -1207,6 +1227,8 @@ export class SdkSessionManager {
                 sendUnconfirmed: false,
                 hasTurns: false,
                 queueHeld: false,
+                queued: false,
+                unread: false,
                 stopped: false,
                 background: { commands: 0, other: 0 },
             };
@@ -1235,6 +1257,8 @@ export class SdkSessionManager {
             sendUnconfirmed,
             hasTurns: session.turns.length > 0,
             queueHeld: session.queueHeld || session.pendingQueueHolds > 0,
+            queued: session.queuedPrompts.length > 0,
+            unread: session.unseenOutcomeId !== null,
             stopped: session.stopGeneration > 0,
             background: session.handle.backgroundWork?.() ?? { commands: 0, other: 0 },
         };

@@ -2034,6 +2034,8 @@ describe("SdkSessionManager queued prompts and steering", () => {
                 sendUnconfirmed: false,
                 hasTurns: false,
                 queueHeld: false,
+                queued: false,
+                unread: false,
                 stopped: false,
                 background: { commands: 0, other: 0 },
             });
@@ -2074,6 +2076,38 @@ describe("SdkSessionManager queued prompts and steering", () => {
             expect(activityOf("a-ask")).toMatchObject({ state: "needs-you", turnActive: true });
             endTurn(reg);
             expect(activityOf("a-ask")).toMatchObject({ state: "needs-you", turnActive: true });
+        });
+
+        test("tells whether messages are queued and an outcome is unread", async () => {
+            const { reg } = startSession("a-marks");
+            startTurn(reg);
+            await manager.sendPrompt("a-marks", "next", undefined, { mode: "queue" });
+            expect(activityOf("a-marks")).toMatchObject({ queued: true, unread: false });
+            manager.setSendingHeld(true);
+            endTurn(reg);
+            expect(activityOf("a-marks")).toMatchObject({ queued: true, unread: true });
+        });
+
+        test("settleSends waits for queue saves and driver sends, up to the limit", async () => {
+            const { handle } = startSession("a-settle");
+            const writes = pauseQueueWrites();
+            const removal = manager.removeQueuedPrompt("a-settle", "gone");
+            let settled = false;
+            const wait = manager.settleSends(5_000).then(() => {
+                settled = true;
+            });
+            await Bun.sleep(40);
+            expect(settled).toBe(false);
+            writes.release();
+            await Promise.all([removal, wait]);
+
+            const reply = deferred();
+            handle.sendImpl = () => reply.promise;
+            const send = manager.sendPrompt("a-settle", "one");
+            await manager.settleSends(30);
+            expect(activityOf("a-settle").sendUnconfirmed).toBe(true);
+            reply.resolve();
+            await send;
         });
 
         test("passes on the driver's background work", () => {
@@ -2584,6 +2618,17 @@ describe("SdkSessionManager queued prompts and steering", () => {
                 await settle();
                 expect(texts(handle)).toEqual(["late"]);
             }
+        });
+
+        test("the hold can't be ended once the shutdown began", async () => {
+            const { handle } = startSession("h-stopping");
+            manager.setSendingHeld(true);
+            await manager.sendPrompt("h-stopping", "hi", undefined, { mode: "queue" });
+            manager.beginStopping();
+            manager.setSendingHeld(false);
+            await settle();
+            expect(manager.isSendingHeld()).toBe(true);
+            expect(texts(handle)).toEqual([]);
         });
 
         test("Stop still holds the queue, and release sends nothing", async () => {

@@ -165,26 +165,26 @@ function parseLstart(text: string): number | null {
     );
 }
 
-function createPosixProcessOps(run: CommandRunner = runCommand, kill: Kill = realKill): ProcessOps {
-    /** kill(pid, 0). EPERM means it exists but belongs to someone else. */
-    function exists(pid: number): boolean {
-        try {
-            kill(pid, 0);
-            return true;
-        } catch (error) {
-            if (errorCode(error) === "ESRCH") return false;
-            if (errorCode(error) === "EPERM") return true;
-            throw error;
-        }
+/** kill(pid, 0). EPERM means it exists but belongs to someone else. */
+function processExists(pid: number, kill: Kill): boolean {
+    try {
+        kill(pid, 0);
+        return true;
+    } catch (error) {
+        if (errorCode(error) === "ESRCH") return false;
+        if (errorCode(error) === "EPERM") return true;
+        throw error;
     }
+}
 
+function createPosixProcessOps(run: CommandRunner = runCommand, kill: Kill = realKill): ProcessOps {
     return {
         async startTime(pid) {
             const { exitCode, stdout } = await run(["ps", "-o", "lstart=", "-p", String(pid)]);
             const started = exitCode === 0 ? parseLstart(stdout) : null;
             if (started !== null) return started;
             // ps fails the same way for a pid that exited and for a broken ps.
-            if (!exists(pid)) return null;
+            if (!processExists(pid, kill)) return null;
             throw new Error(`Could not read the start time of pid ${pid}`);
         },
         async processes() {
@@ -281,6 +281,37 @@ function createWindowsProcessOps(run: CommandRunner = runCommand): ProcessOps {
     };
 }
 
+function defaultProcessOps(): ProcessOps {
+    return process.platform === "win32" ? createWindowsProcessOps() : createPosixProcessOps();
+}
+
+type RegisteredProcessCheck = (pid: number, registeredAt: string) => Promise<boolean>;
+
+/**
+ * Whether a registered pid still runs and wasn't given to another process since. Made to be
+ * asked again and again: the start time is read once for each process.
+ */
+function createRegisteredProcessCheck(
+    ops: Pick<ProcessOps, "startTime"> = defaultProcessOps(),
+    kill: Kill = realKill,
+): RegisteredProcessCheck {
+    const confirmed = new Set<string>();
+    return async (pid, registeredAt) => {
+        const key = `${pid}:${registeredAt}`;
+        if (!processExists(pid, kill)) {
+            confirmed.delete(key);
+            return false;
+        }
+        if (confirmed.has(key)) return true;
+        const started = await ops.startTime(pid).catch(() => undefined);
+        // It exists, and nothing says that it is another process.
+        if (started === undefined) return true;
+        if (started === null || started > Math.floor(Date.parse(registeredAt) / 1000)) return false;
+        confirmed.add(key);
+        return true;
+    };
+}
+
 /**
  * The pid followed by its descendants. A child that started before its parent is
  * skipped: its ppid names an earlier holder of that pid (Windows keeps stale ppids).
@@ -342,9 +373,7 @@ interface StopperOptions {
 }
 
 function createProcessStopper(options: StopperOptions = {}): StopProcess {
-    const ops =
-        options.ops ??
-        (process.platform === "win32" ? createWindowsProcessOps() : createPosixProcessOps());
+    const ops = options.ops ?? defaultProcessOps();
     const termGraceMs = options.termGraceMs ?? 3000;
     const killGraceMs = options.killGraceMs ?? 1000;
     const pollMs = options.pollMs ?? 100;
@@ -1213,13 +1242,19 @@ function createProcessStopper(options: StopperOptions = {}): StopProcess {
     return Object.assign(stopProcess, { supportsCaptureOnly: true as const });
 }
 
-export { createPosixProcessOps, createProcessStopper, createWindowsProcessOps };
+export {
+    createPosixProcessOps,
+    createProcessStopper,
+    createRegisteredProcessCheck,
+    createWindowsProcessOps,
+};
 export type {
     CommandResult,
     CommandRunner,
     Kill,
     ProcessOps,
     ProcessRow,
+    RegisteredProcessCheck,
     StopCallOptions,
     StopOutcome,
     StopProcess,

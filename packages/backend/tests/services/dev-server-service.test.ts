@@ -167,6 +167,24 @@ describe("DevServerService", () => {
         expect(events).toEqual([]);
     });
 
+    it("counts the running dev servers of the sessions it is asked about", async () => {
+        const s = createDevServerService({
+            store,
+            broadcast: () => {},
+            isRunning: async (pid) => pid !== 8,
+        });
+        for (const [pid, sessionId] of [
+            [7, "a"],
+            [8, "a"],
+            [9, "a"],
+            [10, "b"],
+            [11, undefined],
+        ] as const) {
+            await s.add({ projectId: "p", pid, label: `:${pid}`, sessionId });
+        }
+        expect(await s.countRunning(new Set(["a", "c"]))).toEqual(new Map([["a", 2]]));
+    });
+
     it("stopping an unknown id is ok and signals nothing", async () => {
         expect(await service().stop("missing")).toEqual({ ok: true });
         expect(stopCalls).toEqual([]);
