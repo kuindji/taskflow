@@ -5,17 +5,34 @@
 - Spec approved by the owner on 2026-12-22. Kimi's update method was corrected afterwards, when testing showed `kimi upgrade` needs a terminal.
 - Built-in SDK bumped to 0.3.355: `bd0d0176`.
 - Plan written 2026-12-22 and approved by the owner: Opus implements, Sol reviews, chained Taskflow sessions (`chain.md`). Codex plan review round 1: 18 findings, checked against the code and all fixed in the plan. Two were narrowed: Windows gets no update button instead of its own launcher design, and the shared `PATH` stays fixed until a restart, which the Node message says.
-- Sections 1–5: not started.
+- **Section 1: done** on 2026-12-22 (`76e53a3c`, `b00a3c39`, `ab81df1e`, review fixes `ef4ff60b`, `eb5dc7ef`, `b278c32b`). Three rounds with Sol: 6, 6 and 4 findings; no high or medium one is left.
+- Sections 2–5: not started.
 
 - Plan review done on 2026-12-22, three rounds with Sol: 18, 11 and 6 findings, all confirmed and fixed. The last fixes (lock changes under one mutex, `isUpdating` instead of a passed exclusion, a last session count just before `go`, one worker in the SDK store) were checked against the code but not sent to Sol again, because none changed a design. The section reviews cover them.
 
-**Next step:** Section 1 (`01-checking.md`), all three tasks, then its review.
+**Next step:** Section 2 (`02-updating.md`), all its tasks, then its review.
 
 Update this file at the end of each section: what is done, commit hashes, anything that differs from the plan.
 
 ## Read first
 
 The plan index, then only your section's file, then the parts of the spec it covers.
+
+## From Section 1
+
+Code: `packages/backend/src/services/provider-updates/provider-definitions.ts` and `provider-checker.ts`. Nothing is wired into `index.ts` yet.
+
+Wiring for `createProviderChecker`: `detectAgent` from `runtime-detector.ts`; `resolvePlan: (agent) => resolveProviderPlan(agent)`; `nodeVersion: (path) => getRuntimeVersion(path, buildShellPath())` (it takes raw output, "unknown" included).
+
+Differences from the plan:
+- `ProviderCheck.command` is set only when the row is `available`.
+- `check()` rejects if a probe throws, after storing the other agents; the next run still works. Catch it in timers.
+- A timed-out probe keeps the known version only when the CLI's path is unchanged. With no readable version, the row is `unknown` with `latest: null` and nothing is looked up; the known answer stays cached, also while a CLI is missing.
+- A `#!` path counts as the CLI's Node only when its file name is `node`, so `/bin/sh` wrappers don't.
+- `getRuntimeVersion`'s 5-second limit now covers the process exit too: one hanging CLI would have stopped every later check.
+- `availableAgentTypes(agents)` in `runtime-detector.ts` replaces the copies both route files made at startup.
+
+Low findings left alone: `1.2.3-rc.foo..1` still reads as `1.2.3-rc`; the Kimi tests assume a POSIX host; a CLI can vanish between the availability check and the launch.
 
 ## Facts
 
@@ -37,5 +54,8 @@ The plan index, then only your section's file, then the parts of the spec it cov
 - Never bring an app to the front while testing.
 
 - The start gate in 2.2 was tried in a shell on 2026-12-22: with `go` the command keeps its arguments and runs; without it, exit 125 and nothing runs.
+
+- `flow-runner.test.ts` "pauses and marks the action failed if session launch fails" always fails, before this branch too: line 168 lacks an `await`. Tests that wait for file-system events (`wiki-index.test.ts`) can time out when the Mac is busy; run them again alone.
+- Full backend and shared suites in under a minute: run `packages/backend/src`, four quarters of `packages/backend/tests/services`, and the rest of `packages/backend/tests` with `packages/shared` as six parallel `bun test` processes.
 
 ## Log
