@@ -660,8 +660,9 @@ describe("ClaudeSdkDriver", () => {
 
         const usages = () =>
             collector.events.flatMap((e) => (e.type === "session.usage" ? [e.usage] : []));
-        // A resumed session has no cumulative totals yet, but its context is already known.
-        expect(usages()).toEqual([{ contextTokens: 42_100 }]);
+        // A resumed session has no cumulative totals yet, but its context is already known. The
+        // saved limit is dropped: the session may have resumed on another model.
+        expect(usages()).toEqual([{ contextTokens: 42_100, contextWindowTokens: 0 }]);
 
         ctrl.pushMessage({
             type: "result",

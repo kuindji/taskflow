@@ -2499,8 +2499,9 @@ export class ClaudeSdkDriver implements SdkSessionDriver {
                 currentMessageIdByScope.set(scopeKey, messageId);
                 if (scopeKey === "root" && message) {
                     const model = asString(message.model) ?? rootModel;
-                    if (rootModel !== null && model !== rootModel) {
-                        // The old model's limit is wrong now; the next result reports the new one.
+                    if (model !== rootModel) {
+                        // A limit saved before a resume or a model change may be another model's;
+                        // the next result reports this one's.
                         contextUsage = { ...contextUsage, contextWindowTokens: 0 };
                     }
                     rootModel = model;
