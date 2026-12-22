@@ -31,6 +31,10 @@ item/*            agentMessage turnId=R   text = same final text
 turn/completed    id=R
 ```
 
+Stopped with `X`: `exitedReviewMode`, then an `agentMessage` "Review was interrupted. Please re-run /review and wait for it to complete.", then `turn/completed id=R status=interrupted`. `turn/steer` during a review fails with `X` as the expected id.
+
+`thread/settings/update` sent just before `review/start` is confirmed by `thread/settings/updated` with the new sandbox, approval policy and reviewer before the review starts. During compact, `tokenUsage.last.totalTokens` is the size after compacting.
+
 `turn/interrupt` with `R` fails: `-32600 expected active turn id R but found X`. With today's driver, `X` would become the active turn and never complete.
 
 **Skill:** `turn/start` with `[{ type: "skill", name, path }, { type: "text", text: "$name rest" }]` works. The echoed `userMessage` carries `$name rest`, not what the user typed.
@@ -54,9 +58,9 @@ The driver keeps `skills: CodexSkill[] | null` (null = never loaded) and `loadSk
   - a disabled skill is absent; a skill named `review` does not produce a second `review`
   - `skills/list` rejects → only `compact` and `review`; the next `listCommands()` asks again
   - `skills/changed` → the next `listCommands()` returns the new list; a failed refresh keeps the old one
-  - `start()` resolves while `skills/list` is still pending
+  - `start()` resolves while `skills/list` is still pending, and an ordinary prompt reaches `turn/start` while it is
 - [ ] **Step 2:** `bun test src/services/sdk/__tests__/codex-driver.test.ts -t commands` → FAIL.
-- [ ] **Step 3:** Implement. Start loading right after the thread exists, without awaiting it. This meets the spec's "cannot hold up the session" with no start-time wait; `listCommands()` and sending await the load in flight. A `skills/changed` during a load triggers one more load after it.
+- [ ] **Step 3:** Implement. Start loading right after the thread exists, without awaiting it. This meets the spec's "cannot hold up the session" with no start-time wait; `listCommands()` awaits the load in flight; sending awaits it only when routing says `skills-needed`. The new startup call shifts existing assertions on request order and index in `codex-driver.test.ts` (about 23 places): make the default fake answer `skills/list`, and have those tests look requests up by method. Do not weaken what they check. Add the four new methods to `codexSchemasFixture` from `codex app-server generate-ts`/`generate-json-schema --experimental` and validate against it as the other methods do. A `skills/changed` during a load triggers one more load after it.
 - [ ] **Step 4:** Run → PASS.
 - [ ] **Step 5:** Commit `feat(sdk): list Codex commands and skills (TSK-34)`.
 
@@ -93,34 +97,58 @@ route("/nope", skills null) → skills-needed;  route("/compact", skills null) �
 
   and for the driver
   - `validatePrompt` throws `SdkDefinitivePreDeliveryError` with the refusal, and passes on `skills-needed`
-  - sending `/unslop fix this` calls `turn/start` with the skill entry, then text `$unslop fix this`, then images, and the user item's text is `/unslop fix this` whether the echo comes before or after the reply, with one user item only
+  - sending `/unslop fix this` calls `turn/start` with the skill entry, then text `$unslop fix this`, then images, and the user item's text is `/unslop fix this` whether the echo comes before or after the reply, with one user item only; also with an echo that arrives after `dispatchTurn` returned while a steer is pending, where both messages keep their own text
   - sending `/unslop` while the list is null retries `skills/list` once; on failure it throws "Couldn't load Codex skills" and sends no `turn/start`
 - [ ] **Step 2:** Run → FAIL.
-- [ ] **Step 3:** Implement. Show typed text through a display-text override set at dispatch, next to `dispatchAttachmentsByPath`, and use it for the turn's primary user message only, never for a steer.
+- [ ] **Step 3:** Implement. Keep two texts per turn, evicted together with the other per-turn dedup state: the wire text (`$unslop fix this`), which the existing primary-versus-steer matcher compares, and the typed text, shown on the primary user item. A steer never uses either.
 - [ ] **Step 4:** Run → PASS.
 - [ ] **Step 5:** Commit `feat(sdk): run Codex skills from a slash command (TSK-34)`.
 
-### Task 2.3: Compact and review turns
+### Task 2.3: Compact
 
-- [ ] **Step 1: Failing tests**, replaying the recorded orders above
-
-  Compact:
-  - `sendPrompt("/compact")` calls `thread/compact/start` and resolves only after `turn/started`; if none comes within `initTimeoutMs`, it rejects with an ordinary `Error` (delivery uncertain), and the driver is not left dispatching
-  - items: a user message `/compact`, then on completion an assistant message "Conversation compacted"; the turn completes
-  - a compact that fails or is interrupted shows no "Conversation compacted"
+- [ ] **Step 1: Failing tests**, replaying the recorded order
+  - `sendPrompt("/compact")` calls `thread/compact/start` and resolves only after `turn/started`, also when the reply and `turn/started` arrive in the same read
+  - items: a user message `/compact`, then on completion an assistant message "Conversation compacted"; the turn completes and the next prompt goes out
+  - no "Conversation compacted" after a failed or interrupted compact
   - an automatic `contextCompaction` inside a normal turn stays invisible, as today
+  - context size: the count from `thread/tokenUsage/updated` during the compact is published; with no such count, `contextTokens: 0` is, and cumulative totals do not change
+  - JSON-RPC refusal → `SdkDefinitivePreDeliveryError`; transport failure or no `turn/started` within `initTimeoutMs` → an ordinary `Error`, so the manager marks a queued entry uncertain
+  - after that timeout the driver takes the next prompt; a late compact start is treated as a turn Taskflow did not start (no typed message, no "Conversation compacted") and does not take over or end the next prompt's turn
+- [ ] **Step 2:** Run with `-t compact` → FAIL.
+- [ ] **Step 3:** Implement. Arm the start tracking before writing the request. Disarm it on timeout, exit, close and force stop.
+- [ ] **Step 4:** Run the whole file → PASS. **Step 5:** Commit `feat(sdk): compact Codex sessions (TSK-34)`.
 
-  Review:
-  - `thread/settings/update` is sent before `review/start`, with exactly the model, effort, approvalPolicy, approvalsReviewer and sandboxPolicy that `turn/start` would send now
-  - after `setConfig({ sandbox: "read-only" })`, that update carries the read-only policy
-  - settings update rejects → `SdkDefinitivePreDeliveryError`, and `review/start` is never called
+### Task 2.4: Review
+
+**Files:** also `sdk/types.ts`, `sdk-session-manager.ts`; tests also in `sdk-session-queue.test.ts`.
+
+**Produces:** `SdkDriverHandle.steeringPaused?(): boolean`, true while a Codex compact or review is dispatching or active. `canSteerNow` returns false when it is true. The session-wide `activeSteering` never changes because of it.
+
+- [ ] **Step 1: Failing tests, access**
+  - `thread/settings/update` goes out before `review/start`, with model, effort, approvalPolicy, approvalsReviewer and sandboxPolicy
+  - after `setConfig({ sandbox: "read-only" })` it carries the read-only policy; a `setConfig` already waiting when `/review` is sent is included; one sent later applies after `review/start` went out
+  - a resumed session with no saved approval policy whose thread reports `on-request`: the update carries `approvalPolicy: "on-request"` and `approvalsReviewer: "user"`
+  - the settings update is refused or times out → `SdkDefinitivePreDeliveryError`, `review/start` is never called, and later `setConfig` calls still work
+- [ ] **Step 2: Failing tests, turn**
   - `/review` → `{ target: { type: "uncommittedChanges" } }`; `/review focus on auth` → `{ type: "custom", instructions: "focus on auth" }`
-  - Taskflow sees one turn, `R`: one `turn.started`, one `turn.completed`, and it accepts the next prompt; run it with items before the reply, and with `turn/started` before the reply
+  - Taskflow sees one turn, `R`: one `turn.started`, one `turn.completed`, and it accepts the next prompt; run it with items before the reply, with `turn/started` before the reply, and with completion before the reply is handled
   - one user item, with the typed text and not Codex's prompt
   - the unfinished reviewer `agentMessage` and its deltas never show; the final text shows once
-  - `interrupt()` sends `turn/interrupt` with `X`; pressed before `turn/started`, it waits for `X`
-  - an approval request during a review still opens, and force stop still settles the turn as interrupted
-- [ ] **Step 2:** Run → FAIL.
-- [ ] **Step 3: Implement.** Keep `activeTurnId = R` so every existing consumer agrees, and hold the interrupt id separately: on `turn/started` with `rootTurnId` present and different from `id`, call `ensureTurnStarted(rootTurnId)` and record `id` as the id to interrupt; clear it on completion. Apply this alias only while a review is dispatching or active, so nested turns elsewhere keep today's behaviour. During a review, drop `agentMessage` items and deltas until `exitedReviewMode`. Share the settings fields with `turn/start` through one helper instead of copying them. Serialize the settings update with `setConfigQueue`, so a change made at the same moment cannot fall between it and the review. Update the "sent on prior turn" flags as `turn/start` does.
-- [ ] **Step 4:** Run the whole file → PASS. Run `sdk-session-manager.test.ts` and `sdk-session-queue.test.ts` in parallel → PASS.
-- [ ] **Step 5:** Typecheck, lint, format, commit `feat(sdk): compact and review Codex sessions (TSK-34)`.
+  - an approval request during a review still opens; force stop settles the turn as interrupted
+- [ ] **Step 3: Failing tests, stop**
+  - `interrupt()` sends `turn/interrupt` with `X`
+  - pressed after `R` is known and before `X`, it waits for `X`, then sends
+  - the review completes, the process exits or force stop runs while it waits: it returns without sending
+  - `X` never comes: it fails after `interruptTimeoutMs`, like today's interrupt
+- [ ] **Step 4: Failing tests, manager**
+  - a queued `/review` that is refused stays queued, held, and not uncertain; one that fails in transport after `review/start` was written becomes uncertain; one whose turn evidence arrived is removed even if the reply then fails
+  - during a review or compact, a plain follow-up with `mode: "steer"` is queued and `steerPrompt` is not called; promoting a queued message does not steer; on the next ordinary turn steering works
+- [ ] **Step 5:** Run the files in parallel → FAIL.
+- [ ] **Step 6: Implement.**
+  - **Ids:** `activeTurnId` stays `R`, so existing consumers agree. Hold the interrupt id apart: on `turn/started` whose `rootTurnId` differs from `id`, while a review is dispatching or active, record `id` first, then call `ensureTurnStarted(rootTurnId)`. Clear it on completion. Outside a review, nested turns behave as today.
+  - **Stop:** a separate waiter for the interrupt id, tied to that review. `turnStartWaiters` cannot serve, because `ensureTurnStarted(R)` returns early once `R` has started. After waiting, check that `R` is still active before sending.
+  - **Access:** resolve the effective policy as the chat shows it, `currentApprovalPolicy ?? threadDefaultApprovalPolicy`, and pick the reviewer from that. Taking the settings, updating the thread and writing `review/start` are one `setConfigQueue` operation, bounded by `initTimeoutMs`; it does not hold the queue for the reply. Update the "sent on prior turn" flags as `turn/start` does.
+  - **Delivery:** a refusal before or by `review/start` is `SdkDefinitivePreDeliveryError`; a failure after it was written is an ordinary `Error`, unless an item or `turn/started` for the review already arrived, which counts as accepted.
+  - **Text:** drop `agentMessage` items and deltas until `exitedReviewMode`.
+- [ ] **Step 7:** Run `codex-driver`, `sdk-session-manager` and `sdk-session-queue` tests completely, in parallel → PASS.
+- [ ] **Step 8:** Typecheck, lint, format, commit `feat(sdk): review from a Codex chat (TSK-34)`.

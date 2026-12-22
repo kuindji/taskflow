@@ -39,8 +39,8 @@ How sessions run and hand over: [chain.md](2026-12-22-sdk-slash-commands/chain.m
 
 ## Review Focus
 
-1. A Codex review is stopped by the user: the stop must reach Codex, and the chat must leave "working". Pinned in 2.3.
+1. A Codex review is stopped by the user: the stop must reach Codex, and the chat must leave "working". Pinned in 2.4.
 2. The phone talks to an older backend without the request: no menu, no error, typing works. Pinned in 3.2.
 3. `/compact` typed in full and Enter pressed once sends it, menu open or not. Pinned in 3.3.
 4. A pasted path (`/Users/me/x`) neither opens the menu nor gets refused by Codex. Pinned in 2.2 and 3.1.
-5. Permissions tightened in the chat, then `/review`: the review gets the new ones, or does not start. Pinned in 2.3.
+5. Permissions tightened in the chat, then `/review`: the review gets the new ones, or does not start. Pinned in 2.4.

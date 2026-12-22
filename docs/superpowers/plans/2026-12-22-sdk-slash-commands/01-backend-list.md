@@ -68,10 +68,11 @@ expect(parseSlashCommand("hello /compact")).toBeNull();
   - a live session returns the handle's commands
   - a handle without `listCommands` returns `{ commands: [] }`
   - a session that is not live rejects with `SDK session not found`
+  - the driver's answer is held back and the session closes, or is replaced by a new generation, before it arrives: rejects with `SDK session not found`
   - a mobile caller of a master session rejects with `Session is not accessible from mobile`, checked before and after the driver call, as `readLiveOrTranscript` does
   - a mobile client may send `MSG.SDK_SESSION_COMMANDS`
 - [ ] **Step 2:** Run both test files → FAIL.
-- [ ] **Step 3:** Implement with `publishedLiveSession` and `assertMobileReadEligible`. It is a read: no `assertAndBindMobileMutationSync`, no event, no persistence.
+- [ ] **Step 3:** Implement with `publishedLiveSession` and `assertMobileReadEligible`. After the last await, check that the same session object is still the published one and not `closed`. It is a read: no `assertAndBindMobileMutationSync`, no event, no persistence.
 - [ ] **Step 4:** Run → PASS.
 - [ ] **Step 5:** Commit `feat(sdk): request a live session's agent commands (TSK-34)`.
 

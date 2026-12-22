@@ -53,7 +53,7 @@ loadCommands: (key: string, transport: SdkTransport, sessionId: string) => Promi
   - first load: `loading` with `[]`, then `ready` with the list
   - a second load keeps showing the old list until the answer arrives, then replaces it
   - two calls at once send one request
-  - rejection with nothing cached → `failed` with `[]`, and the promise does not reject; with a cached list → stays `ready` with it
+  - rejection with nothing cached → `failed` with `[]`, and the promise does not reject; with a cached list → also `failed` with `[]`, so a stale command is never offered (spec: a failed request shows no menu)
   - `forgetSession` and `clearBackend` drop the entry, and an answer arriving afterwards does not bring it back
 - [ ] **Step 2:** Run → FAIL. **Step 3:** Implement; clean up inside `evictSessions`. **Step 4:** Run → PASS.
 - [ ] **Step 5:** Commit `feat(session-ui): load agent commands on demand (TSK-34)`.
@@ -69,7 +69,7 @@ loadCommands: (key: string, transport: SdkTransport, sessionId: string) => Promi
   - `loading` with no list → "Loading commands…"; `failed`, no match, or `ready` with `[]` → no listbox
   - Down/Up move over commands, skip headings and stop at the ends; `aria-activedescendant` follows; the active row scrolls into view
   - Enter on `/co` puts `/compact ` in the draft, calls no `onSendPrompt`, and focus stays in the textarea; Tab and a click do the same
-  - `/compact` in full + Enter sends once; after moving the highlight with Down, Enter picks instead
+  - `/compact` in full + Enter sends once, also after moving the highlight with Down; the same for a full alias. Tab and a click still pick the highlighted row
   - Escape with the menu open and a turn running: menu closes, `onInterrupt` not called; the next Escape interrupts; the menu stays closed while the draft starts with `/`, and opens for a new `/`
   - Escape with the menu open while editing a queued message closes only the menu
   - `isComposing` keys, Shift+Enter and Cmd/Ctrl+Enter behave as without the menu

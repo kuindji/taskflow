@@ -3,7 +3,8 @@
 ## Status
 
 - Spec approved by the owner on 2026-12-22.
-- Plan written 2026-12-22. Sections 1–5: not started.
+- Plan written 2026-12-22. Codex review round 1: 11 findings, all confirmed and fixed. One fixed differently: a compact that never starts is let go after a timeout, not fenced, so a chat cannot stay locked.
+- Sections 1–5: not started.
 
 **Next step:** owner approval of the plan, then Section 1.
 
@@ -14,6 +15,7 @@
 - `mock.module` leaks between test files: run React component tests one file per process.
 - Sandboxed dev backend: `TASKFLOW_CONFIG_DIR` + `TASKFLOW_PORT_FILE`, `packages/mobile/scripts/dev-seed.ts`, `dev-pair.ts` + `simctl openurl`. A bare `TASKFLOW_DEV` shares the owner's real data.
 - Desktop UI in a browser: `VITE_BACKEND_TOKEN` (line 2 of the port file) and `TASKFLOW_UI_ORIGINS=http://localhost:<port>` on the backend.
+- Out of scope, not checked further: ordinary Codex turns pick the approvals reviewer from the chat's own setting only, so a resumed session with an inherited `on-request` policy may leave Codex's account reviewer in charge. `/review` handles it; ordinary turns are unchanged.
 - Kimi is logged out on this Mac.
 - Never bring an app to the front while testing. One simulator at a time.
 - Run independent checks in parallel in one call.

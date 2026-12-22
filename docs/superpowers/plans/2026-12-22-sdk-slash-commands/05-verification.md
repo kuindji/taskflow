@@ -14,7 +14,8 @@ Throwaway git repo with one small uncommitted change; low effort where possible;
 - [ ] Claude: menu lists commands and skills; `/compact` picked from the menu compacts and the context size drops; one skill runs.
 - [ ] Codex: `/compact`, also as the first message; `/review` ends with the review shown once and the chat idle; a second `/review` stopped midway stops within a few seconds; one skill runs and shows the typed text; `/nope` is refused with the exact copy.
 - [ ] Codex access: start with full access, switch to read-only, send `/review`, and confirm that the `thread/settings/updated` notification shows the read-only policy before the review's first command.
-- [ ] Codex context size after `/compact` is plausible (not the old size). If Codex reports the old one, clear it on completion, as the Claude driver does.
+- [ ] Codex context size after `/compact` drops on a chat of some length.
+- [ ] Codex: a plain message sent during a review with the Steer preference waits in the queue and is sent afterwards; steering still works on the next ordinary turn.
 - [ ] OpenCode shows only `/compact`. Antigravity lists its commands.
 - [ ] Kimi: only if the owner has logged in. Otherwise write "tests only" in the handoff.
 
