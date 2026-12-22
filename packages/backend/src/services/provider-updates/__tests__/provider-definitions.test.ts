@@ -66,6 +66,7 @@ describe("readVersion", () => {
         "1.2.3-",
         "1.2.3-.",
         "1.2.3-rc+",
+        "1.2.3-rc..1",
         "1.2.99999999999999999999999",
     ])("finds no version in %p", (output) => {
         expect(readVersion(output)).toBeNull();
@@ -223,16 +224,15 @@ describe("update command and latest version", () => {
         expect(plan.command).toBe(`Update it in a terminal with ${command}`);
     });
 
-    test.each(["C:\\Users\\me\\.local\\bin\\claude.exe", "C:\\Users\\me\\.LOCAL\\Bin\\Claude.EXE"])(
-        "Windows: a native Claude at %s still reads its channel",
-        async (path) => {
-            const { planDeps } = machine({ deps: { platform: "win32", arch: "x64" } });
-            const plan = await resolveProviderPlan(agent("claude", path), planDeps);
-            expect(plan.latestSource).toBe(
-                "https://downloads.claude.ai/claude-code-releases/latest",
-            );
-        },
-    );
+    test.each([
+        "C:\\Users\\me\\.local\\bin\\claude.exe",
+        "C:\\Users\\me\\.LOCAL\\Bin\\Claude.EXE",
+        "C:\\data\\CLAUDE\\Versions\\claude.exe",
+    ])("Windows: a native Claude at %s still reads its channel", async (path) => {
+        const { planDeps } = machine({ deps: { platform: "win32", arch: "x64" } });
+        const plan = await resolveProviderPlan(agent("claude", path), planDeps);
+        expect(plan.latestSource).toBe("https://downloads.claude.ai/claude-code-releases/latest");
+    });
 });
 
 describe("the Node a CLI runs on", () => {

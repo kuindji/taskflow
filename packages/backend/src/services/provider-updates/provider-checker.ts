@@ -18,7 +18,7 @@ interface ProviderCheckerDeps {
     agents: AgentAvailability[];
     detectAgent: (type: AgentType) => Promise<AgentAvailability>;
     resolvePlan: (agent: AgentAvailability) => Promise<ProviderPlan>;
-    /** null when it cannot be read. */
+    /** Its `--version` output. */
     nodeVersion: (nodePath: string) => Promise<string | null>;
     /** That agent's files are being replaced right now. */
     isUpdating: (type: AgentType) => boolean;
@@ -54,7 +54,8 @@ interface Probe {
     version: string | null;
     agent: AgentAvailability;
     row: ProviderCheck | null;
-    latest: LatestAnswer | null;
+    /** null drops the known answer; absent leaves it. */
+    latest?: LatestAnswer | null;
 }
 
 function nodeBlockedReason(range: string, node: string): string {
@@ -93,25 +94,20 @@ export function createProviderChecker(deps: ProviderCheckerDeps): ProviderChecke
     async function findBlocker(plan: ProviderPlan, latest: LatestVersion): Promise<string | null> {
         if (typeof plan.command === "string") return plan.command;
         if (!plan.nodePath || !latest.nodeRange) return null;
-        const node = await deps.nodeVersion(plan.nodePath);
+        const node = readVersion((await deps.nodeVersion(plan.nodePath)) ?? "");
         return node && !Bun.semver.satisfies(node, latest.nodeRange)
             ? nodeBlockedReason(latest.nodeRange, node)
             : null;
     }
 
     async function buildRow(
-        agent: AgentAvailability,
+        type: AgentType,
+        installed: string,
         plan: ProviderPlan,
         latest: LatestVersion | null,
     ): Promise<ProviderCheck> {
-        const installed = readVersion(agent.version);
-        const row = {
-            type: agent.type,
-            installed: installed ?? "",
-            latest: latest?.version ?? null,
-            command: null,
-        };
-        if (!installed || !latest) return { ...row, availability: "unknown" };
+        const row = { type, installed, latest: latest?.version ?? null, command: null };
+        if (!latest) return { ...row, availability: "unknown" };
         if (Bun.semver.order(installed, latest.version) >= 0) {
             return { ...row, availability: "current" };
         }
@@ -126,24 +122,34 @@ export function createProviderChecker(deps: ProviderCheckerDeps): ProviderChecke
 
     async function probe(known: AgentAvailability, reuseLatest: boolean): Promise<Probe> {
         const detected = await deps.detectAgent(known.type);
-        if (!detected.available) return { version: null, agent: detected, row: null, latest: null };
+        if (!detected.available) return { version: null, agent: detected, row: null };
         // A probe that timed out has no version; the known one still stands for the same file.
         const knownVersion = detected.path === known.path ? known.version : "";
         const agent = { ...detected, version: detected.version || knownVersion };
+        const { type } = agent;
+        const version = readVersion(detected.version);
+        const installed = readVersion(agent.version);
+        if (!installed) {
+            // Nothing to compare, and OpenCode's package depends on its version.
+            const row: ProviderCheck = {
+                type,
+                installed: "",
+                latest: null,
+                availability: "unknown",
+                command: null,
+            };
+            return { version, agent, row };
+        }
         const plan = await deps.resolvePlan(agent);
-        const latest = await findLatest(agent.type, plan, reuseLatest);
-        return {
-            version: readVersion(detected.version),
-            agent,
-            row: await buildRow(agent, plan, latest?.answer ?? null),
-            latest,
-        };
+        const latest = await findLatest(type, plan, reuseLatest);
+        const row = await buildRow(type, installed, plan, latest?.answer ?? null);
+        return { version, agent, row, latest };
     }
 
     /** True when the shared entry changed. */
     function store(entry: AgentAvailability, { agent, row, latest }: Probe): boolean {
         if (latest) latestAnswers.set(entry.type, latest);
-        else latestAnswers.delete(entry.type);
+        else if (latest === null) latestAnswers.delete(entry.type);
         if (row) rows.set(entry.type, row);
         else rows.delete(entry.type);
         const changed =

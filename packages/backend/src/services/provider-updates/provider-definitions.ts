@@ -17,7 +17,7 @@ const NUMBER = String.raw`\d{1,15}`;
 const SUFFIX = String.raw`[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*`;
 const VERSION = String.raw`${NUMBER}\.${NUMBER}\.${NUMBER}(?:-${SUFFIX})?(?:\+${SUFFIX})?`;
 const VERSION_ONLY = new RegExp(`^${VERSION}$`);
-const VERSION_INSIDE = new RegExp(String.raw`(?<![\d.])${VERSION}(?![0-9A-Za-z+-]|\.\d)`);
+const VERSION_INSIDE = new RegExp(String.raw`(?<![\d.])${VERSION}(?![0-9A-Za-z+-]|\.[\d.])`);
 
 export interface ProviderCommand {
     argv: string[];
@@ -103,11 +103,12 @@ function antigravityCliTarget(
 
 // Adapted from t3code (MIT, https://github.com/pingdotgg/t3code, 7d71ff40): apps/server/src/provider/Drivers/ClaudeMaintenance.ts
 function isNativeClaude(realPath: string, platform: NodeJS.Platform): boolean {
-    const path = realPath.replaceAll("\\", "/");
+    const slashed = realPath.replaceAll("\\", "/");
+    const path = platform === "win32" ? slashed.toLowerCase() : slashed;
     return (
         path.includes("/.local/share/claude/") ||
         path.includes("/claude/versions/") ||
-        (platform === "win32" && path.toLowerCase().endsWith("/.local/bin/claude.exe"))
+        (platform === "win32" && path.endsWith("/.local/bin/claude.exe"))
     );
 }
 

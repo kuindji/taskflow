@@ -75,7 +75,6 @@ describe("availability", () => {
         ["2.6.5", "2.6.6", "available"],
         ["2.6.6-rc.1", "2.6.6", "available"],
         ["2.9.0", "2.10.0", "available"],
-        ["garbage", "2.6.6", "unknown"],
     ])("installed %s, latest %s: %s", async (installed, latest, availability) => {
         const { checker, machine } = setup(found("codex", `codex-cli ${installed}`));
         machine.latest.set("codex", { version: latest });
@@ -95,6 +94,18 @@ describe("availability", () => {
                 command: null,
             },
         ]);
+    });
+
+    test("is unknown, without a lookup, when the installed version is unreadable", async () => {
+        const { checker, machine, calls } = setup(found("codex", "garbage"));
+        machine.latest.set("codex", { version: "2.6.6" });
+        await checker.check();
+        expect(row(checker, "codex")).toMatchObject({
+            installed: "",
+            latest: null,
+            availability: "unknown",
+        });
+        expect(calls.lookups).toEqual([]);
     });
 
     test("carries the command only when it can be run", async () => {
@@ -166,9 +177,11 @@ describe("blocked", () => {
         machine.node = "22.19.0";
         await checker.check();
         expect(row(checker, "pi")?.availability).toBe("available");
-        machine.node = null;
-        await checker.check();
-        expect(row(checker, "pi")?.availability).toBe("available");
+        for (const unreadable of [null, "unknown"]) {
+            machine.node = unreadable;
+            await checker.check();
+            expect(row(checker, "pi")?.availability).toBe("available");
+        }
         machine.node = "22.14.0";
         machine.nodePath = null;
         await checker.check();
@@ -195,6 +208,27 @@ describe("failed lookups", () => {
         machine.installed.set("codex", found("codex", "1.1.0"));
         await checker.check();
         expect(row(checker, "codex")).toMatchObject({ latest: "1.1.0", availability: "current" });
+    });
+
+    test.each([
+        ["missing", missing("opencode")],
+        ["unreadable at a new path", found("opencode", "", "/new/opencode")],
+    ])("keep the answer through a check that found the CLI %s", async (_case, meanwhile) => {
+        const { checker, machine } = setup(found("opencode", "1.19.0"));
+        machine.source.set("opencode", "opencode-ai");
+        machine.latest.set("opencode", { version: "1.19.6" });
+        await checker.check();
+        machine.installed.set("opencode", meanwhile);
+        machine.source.set("opencode", "@opencode/cli");
+        await checker.check();
+        machine.installed.set("opencode", found("opencode", "1.19.0", "/new/opencode"));
+        machine.source.set("opencode", "opencode-ai");
+        machine.latest.set("opencode", null);
+        await checker.check();
+        expect(row(checker, "opencode")).toMatchObject({
+            latest: "1.19.6",
+            availability: "available",
+        });
     });
 
     test("drop an answer that came from another source", async () => {
