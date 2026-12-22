@@ -5,11 +5,9 @@
 - Spec approved by the owner on 2026-12-22.
 - Plan written 2026-12-22, base `e8c63d42`. Sol reviewed it four times (15, 7, 4, 2 findings). All fixed or, where the plan says so, accepted. The fixes for the last two (repair uses `returnTranscript`; a look needs the launch lock) were not reviewed again: include them in the reviews of 1a and 2.
 - **Section 1a (tasks 1.1–1.3): done 2026-12-22.** Commits `4867bcba` types, `108364b9` store, `229fbd78` start-up repair, and the review fixes `27da8443`, `a238030d`, `1f587aa1`, `927cf36b`, `4402dd93`, `adc82951`, `41eb5bb9`, `9ac61bc2`. Nothing closes into history yet, and nothing expires.
-- 1a was reviewed eight times, the ceiling. Every P1 and P2 is fixed or accepted (below). The last fix, `9ac61bc2`, was not reviewed again: include it in the review of 1b.
+- 1a was reviewed eight times, the ceiling. Every P1 and P2 is fixed or accepted (below). The last fix, `9ac61bc2`, was not reviewed again: include it in the review of 1b. The owner said to go on with 1b (2026-12-22).
 - Sections 1b–5: not started.
 - Plan approved by the owner on 2026-12-22: Claude implements, Sol reviews, chained Taskflow sessions. See `chain.md`.
-
-**Stopped here for the owner:** the review ceiling of `chain.md`. Nothing else blocks 1b.
 
 **Next step:** Section 1b (tasks 1.4–1.6). Then 2, 3, 4, 5.
 
