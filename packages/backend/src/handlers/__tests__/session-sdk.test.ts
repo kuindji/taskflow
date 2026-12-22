@@ -1195,6 +1195,28 @@ describe("SDK session handlers, lifecycle, worktree states, and teardown", () =>
         await rebooted.sdkManager.stopAllSessions();
     });
 
+    test("a chat whose agent exits while a shutdown waits for a launch stays, with its message", async () => {
+        const task = await store.createTask({ projectId, title: "Exit", description: "" });
+        const sessionId = await lifecycle.createSession({
+            owner: { taskId: task.id },
+            type: "claude",
+            mode: "sdk",
+        });
+        const { handle, callbacks } = driver.last();
+        const reply = deferred();
+        handle.promptGate = reply.promise;
+        const send = sdkManager.sendPrompt(sessionId, "unconfirmed").catch((err: unknown) => err);
+
+        const shutdown = lifecycle.prepareForShutdown();
+        callbacks.onExit(1);
+        reply.reject(new Error("process gone"));
+        await Promise.all([shutdown, send]);
+        const [ref] = (await store.getTask(task.id))?.sessions ?? [];
+        expect(ref).toMatchObject({ id: sessionId, state: "interrupted" });
+        const records = await store.readSdkSessionEvents(task.id, sessionId);
+        expect(records.at(-1)).toContain('"unconfirmed"');
+    });
+
     describe("a chat created while sending is held", () => {
         /** Queue checkpoints wait for the gate; false makes them fail. */
         function gateQueueWrites() {

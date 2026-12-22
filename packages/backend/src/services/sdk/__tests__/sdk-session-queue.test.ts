@@ -2231,6 +2231,57 @@ describe("SdkSessionManager queued prompts and steering", () => {
             }
         });
 
+        test("a turn that fails right before a released message goes out holds it back", async () => {
+            const { handle, reg } = startSession("a-last-moment");
+            startTurn(reg);
+            await manager.sendPrompt("a-last-moment", "next", undefined, { mode: "queue" });
+            await manager.interrupt("a-last-moment");
+            endTurn(reg, "t1", "interrupted");
+            await settle();
+            // Let the release be saved, then pause the save right before the send.
+            const append = taskStore.appendSdkSessionEvents.bind(taskStore);
+            const reached = deferred();
+            const gate = deferred();
+            taskStore.appendSdkSessionEvents = async (ownerId, sessionId, lines) => {
+                if (lines.some((line) => line.includes('"uncertain"'))) {
+                    reached.resolve();
+                    await gate.promise;
+                }
+                await append(ownerId, sessionId, lines);
+            };
+            const releasing = manager.resumeQueue("a-last-moment");
+            await reached.promise;
+            startTurn(reg, "timer");
+            endTurn(reg, "timer", "failed");
+            gate.resolve();
+            await releasing;
+            await settle();
+            expect(handle.prompts).toEqual([]);
+            const { held, prompts } = await queueStateOf("a-last-moment");
+            expect(held).toBe(true);
+            expect(prompts.map((p) => p.deliveryState ?? null)).toEqual([null]);
+        });
+
+        test("Stop doesn't wait for the save of an edit when the queue is on hold already", async () => {
+            const { handle, reg } = startSession("a-edit-stop");
+            startTurn(reg);
+            const queued = await manager.sendPrompt("a-edit-stop", "next", undefined, {
+                mode: "queue",
+            });
+            await manager.interrupt("a-edit-stop");
+            let interrupts = 0;
+            handle.interruptImpl = async () => void (interrupts += 1);
+            const writes = pauseQueueWrites();
+            const edit = manager.editQueuedPrompt("a-edit-stop", {
+                promptId: queued.queuedPromptId ?? "",
+                text: "changed",
+            });
+            await manager.interrupt("a-edit-stop");
+            expect(interrupts).toBe(1);
+            writes.release();
+            await edit;
+        });
+
         test("reports a queue hold as soon as it is wanted", async () => {
             for (const cause of ["failed", "stop"] as const) {
                 const id = `a-hold-${cause}`;
@@ -2351,23 +2402,23 @@ describe("SdkSessionManager queued prompts and steering", () => {
             });
         }
 
-        test("always fits: a follow-up that would leave no room for it is refused", async () => {
+        test("fits next to a large queue, and the chat can go on with both", async () => {
             const { handle } = startSession("c-big");
             const reply = deferred();
             handle.sendImpl = () => reply.promise;
-            const big = "x".repeat(200 * 1024);
-            const send = manager.sendPrompt("c-big", big).catch((err: unknown) => err);
-            await expectRejects(
-                manager.sendPrompt("c-big", "y".repeat(60 * 1024), undefined, { mode: "queue" }),
-                "maximum queue size",
-            );
-            await manager.sendPrompt("c-big", "small", undefined, { mode: "queue" });
+            const send = manager
+                .sendPrompt("c-big", "x".repeat(250 * 1024))
+                .catch((err: unknown) => err);
+            await manager.sendPrompt("c-big", "y".repeat(100 * 1024), undefined, { mode: "queue" });
             await manager.stopSession("c-big");
             reply.reject(new Error("process gone"));
             await send;
-            await resumeFromDisk("c-big");
+            const resumed = await resumeFromDisk("c-big");
             const { prompts } = await queueStateOf("c-big");
-            expect(prompts.map((p) => p.text.length)).toEqual([big.length, 5]);
+            expect(prompts.map((p) => p.text.length)).toEqual([250 * 1024, 100 * 1024]);
+            await manager.removeQueuedPrompt("c-big", prompts[0].id);
+            await manager.resumeQueue("c-big");
+            expect(resumed.handle.prompts.map((p) => p.text.length)).toEqual([100 * 1024]);
         });
 
         test("a queued message whose send never began isn't marked unconfirmed", async () => {
@@ -2383,6 +2434,31 @@ describe("SdkSessionManager queued prompts and steering", () => {
             expect(handle.prompts).toEqual([]);
             await resumeFromDisk("c-unsent");
             expect(summary((await queueStateOf("c-unsent")).prompts)).toEqual([["queued", null]]);
+        });
+
+        test("a queued message isn't sent, or marked unconfirmed, once stopping began", async () => {
+            for (const exits of [false, true]) {
+                const id = `c-fence-${exits}`;
+                const { handle, reg } = startSession(id);
+                startTurn(reg);
+                await manager.sendPrompt(id, "queued", undefined, { mode: "queue" });
+                const writes = pauseQueueWrites();
+                endTurn(reg);
+                await Bun.sleep(2);
+                manager.beginStopping();
+                if (exits) {
+                    manager.handleNaturalExit(id);
+                    void queue.run(id, async () => void owners.delete(id));
+                }
+                writes.release();
+                await settle();
+                expect(handle.prompts).toEqual([]);
+                await manager.stopAllSessions();
+                owners.set(id, { taskId: "task-1" });
+                await resumeFromDisk(id);
+                expect(summary((await queueStateOf(id)).prompts)).toEqual([["queued", null]]);
+                await manager.stopSession(id);
+            }
         });
 
         test("is not kept when the driver definitely didn't take it, or took it", async () => {
@@ -2667,6 +2743,33 @@ describe("SdkSessionManager queued prompts and steering", () => {
             expect(texts(handle)).toEqual(["go on", "A", "B"]);
             await finishTurn();
             expect(await queueStateOf("r-1")).toEqual({ held: false, prompts: [] });
+        });
+
+        test("a refused message keeps the hold, also while a new message is being queued", async () => {
+            const { handle } = resumeWithQueue("r-refused", AB);
+            const reply = deferred();
+            handle.sendImpl = async (text) => {
+                if (text === "go on") await reply.promise;
+                handle.prompts.push({ text });
+            };
+            const writes = pauseQueueWrites();
+            const continuing = manager.continueAfterRestart("r-refused", {
+                ...defaults,
+                message: "go on",
+                releaseQueue: true,
+            });
+            await Bun.sleep(1);
+            const added = manager.sendPrompt("r-refused", "C", undefined, { mode: "queue" });
+            await Bun.sleep(1);
+            reply.reject(new Error("refused"));
+            await Bun.sleep(1);
+            expect(activityOf("r-refused").queueHeld).toBe(true);
+            writes.release();
+            await expectRejects(continuing, "refused");
+            await added;
+            await settle();
+            await expectOnHold("r-refused", ["A", "B", "C"]);
+            expect(texts(handle)).toEqual([]);
         });
 
         test("waits while sending is held for the next restart", async () => {

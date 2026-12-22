@@ -68,6 +68,8 @@ import {
 export const SDK_MAX_FIELD_BYTES = 64 * 1024;
 export const SDK_MAX_LIVE_EVENT_BYTES = 256 * 1024;
 export const SDK_MAX_SNAPSHOT_BYTES = 1024 * 1024;
+/** For queue saves that must not fail: unconfirmed messages can come on top of a full queue. */
+const SDK_MAX_RECOVERY_QUEUE_BYTES = SDK_MAX_SNAPSHOT_BYTES / 2;
 export const SDK_DEFAULT_ITEM_DETAIL_LIMIT = 128 * 1024;
 export const SDK_MAX_RING_EVENTS = 128;
 export const SDK_MAX_RING_BYTES = 512 * 1024;
@@ -1236,9 +1238,13 @@ export class SdkSessionManager {
         };
     }
 
-    /** Shutdown has begun: from here on, a turn that starts will be cut off. */
+    /**
+     * Shutdown has begun. Nothing more goes to an agent, also not a send that was reserved,
+     * and a turn that starts anyway will be cut off.
+     */
     beginStopping(): void {
         this.stopping = true;
+        this.setSendingHeld(true);
     }
 
     /** Chats whose turn started after `beginStopping()`. */
@@ -1758,7 +1764,11 @@ export class SdkSessionManager {
         if (effectiveEvent.type === "turn.completed") {
             if (effectiveEvent.status === "completed") {
                 this.scheduleQueueDrain(session);
-            } else if (this.needsQueueHold(session)) {
+            } else if (
+                // Also when it is held already: a pending change may be about to release it.
+                session.pendingQueueMutations > 0 ||
+                (session.queuedPrompts.length > 0 && !session.queueHeld)
+            ) {
                 void this.commitQueueChange(
                     session,
                     (cur) => ({
@@ -2686,7 +2696,8 @@ export class SdkSessionManager {
                 return;
             }
 
-            if (!opts?.bypassAdmissionCap) {
+            let mustFit = opts?.bypassAdmissionCap === true;
+            if (!mustFit) {
                 const currentCount = session.queuedPrompts.length;
                 const currentBytes = jsonByteLength({
                     queuedPrompts: session.queuedPrompts,
@@ -2706,6 +2717,7 @@ export class SdkSessionManager {
                 if (nextBytes > SDK_MAX_QUEUE_BYTES && !allowNonGrowing) {
                     throw new Error("Queued messages exceed the maximum queue size");
                 }
+                mustFit = allowNonGrowing;
             }
 
             const nextDispatchingId =
@@ -2713,14 +2725,10 @@ export class SdkSessionManager {
                     ? opts.setDispatchingQueuePromptId
                     : session.dispatchingQueuePromptId;
             const line = JSON.stringify(buildDiskRecord(nextPrompts, nextHeld, nextDispatchingId));
-            // A stop would add the unsettled direct sends to this record.
-            const unsettled = opts?.bypassAdmissionCap
-                ? []
-                : [...session.directSends].map((send) => send.entry);
-            const recoveryBytes =
-                Buffer.byteLength(line, "utf-8") +
-                (unsettled.length > 0 ? jsonByteLength(unsettled) : 0);
-            if (recoveryBytes > SDK_MAX_LIVE_EVENT_BYTES - 4096) {
+            const maxBytes = mustFit
+                ? SDK_MAX_RECOVERY_QUEUE_BYTES
+                : SDK_MAX_LIVE_EVENT_BYTES - 4096;
+            if (Buffer.byteLength(line, "utf-8") > maxBytes) {
                 throw new Error("Queued messages exceed the maximum queue size");
             }
 
@@ -2817,14 +2825,6 @@ export class SdkSessionManager {
             () => undefined,
         );
         return chained;
-    }
-
-    /** Also when the queue is held already: a pending change may be about to release it. */
-    private needsQueueHold(session: LiveSdkSession): boolean {
-        return (
-            session.pendingQueueMutations > 0 ||
-            (session.queuedPrompts.length > 0 && !session.queueHeld)
-        );
     }
 
     private canAutoDrain(session: LiveSdkSession): boolean {
@@ -3203,8 +3203,10 @@ export class SdkSessionManager {
                 return;
             }
             if (
+                this.stopping ||
                 session.activeTurnId !== null ||
                 session.queueHeld ||
+                session.pendingQueueHolds > 0 ||
                 session.pendingRequests.size > 0 ||
                 !headAfterPreDispatch ||
                 headAfterPreDispatch.id !== promptId ||
@@ -4049,7 +4051,19 @@ export class SdkSessionManager {
                 try {
                     await session.handle.sendPrompt(opts.message);
                 } catch (err) {
-                    if (session.queuedPrompts.length > 0) session.queueHeld = true;
+                    await this.commitQueueChange(
+                        session,
+                        (cur) => ({
+                            queuedPrompts: cur.queuedPrompts,
+                            queueHeld: cur.queuedPrompts.length > 0,
+                        }),
+                        {
+                            wantsHold: true,
+                            bypassAdmissionCap: true,
+                            commitInMemoryOnPersistFailure: true,
+                            skipIfUnchanged: true,
+                        },
+                    ).catch(() => undefined);
                     throw err;
                 } finally {
                     if (!alreadyDispatching) session.dispatchingPrompt = false;
@@ -4889,7 +4903,10 @@ export class SdkSessionManager {
         session.stoppingCount += 1;
         session.stopGeneration += 1;
         try {
-            if (this.needsQueueHold(session)) {
+            if (
+                (session.queuedPrompts.length > 0 || session.pendingQueueMutations > 0) &&
+                !session.queueHeld
+            ) {
                 await this.commitQueueChange(
                     session,
                     (cur) => ({
@@ -5409,8 +5426,8 @@ export class SdkSessionManager {
             // writes finish so concurrent stop calls await teardown and final events persist.
             return;
         }
-        if (this.stopping && session.directSends.size > 0) {
-            // The chat is resumed later: take the way out that keeps its unconfirmed messages.
+        if (this.stopping && session.published) {
+            // The chat is resumed later: take the way out that keeps its messages.
             void this.stopSession(sessionId).catch((err: unknown) => {
                 console.error(`[sdk] Failed to close exited session ${sessionId}:`, err);
             });

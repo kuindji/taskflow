@@ -1660,7 +1660,8 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
                                 // Scope exit cleanup to this launch's generation so a delayed
                                 // exit from an aborted launch never tears down a replacement.
                                 manager.handleNaturalExit(sessionId, launch.generation);
-                                if (preservingSessionsForShutdown) {
+                                // From the first step of a shutdown on, a chat is kept to be resumed.
+                                if (!acceptingLaunches) {
                                     void sessionQueue.run(sessionId, async () => {
                                         if (!isPublishedGeneration(sessionId, launch.generation)) {
                                             return;
@@ -2120,7 +2121,7 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
                         throw err;
                     }
                     // The exit handler removes such a chat. A shutdown keeps it, with its prompt.
-                    if (!manager.isLive(sessionId) && !preservingSessionsForShutdown) {
+                    if (!manager.isLive(sessionId) && acceptingLaunches) {
                         throw new Error("The agent exited before its first message was saved");
                     }
                 } else if (prompt && !opts.resumeSession) {
