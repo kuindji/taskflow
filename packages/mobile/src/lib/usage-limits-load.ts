@@ -24,6 +24,8 @@ export interface LoadGate {
     readyEpoch: number;
     socketUp: boolean;
     foreground: boolean;
+    /** `usageAccountsKey`: another folder is another sign-in. */
+    accountsKey: string;
 }
 
 const EMPTY: UsageLimitsLoad = { accounts: null, status: "idle" };
@@ -99,5 +101,10 @@ export function isReady(gate: Pick<LoadGate, "readyEpoch" | "socketUp">): boolea
 export function shouldLoad(prev: LoadGate | null, next: LoadGate): boolean {
     const isOpen = (gate: LoadGate) => gate.active && gate.foreground && isReady(gate);
     if (!isOpen(next)) return false;
-    return prev === null || !isOpen(prev) || prev.readyEpoch !== next.readyEpoch;
+    return (
+        prev === null ||
+        !isOpen(prev) ||
+        prev.readyEpoch !== next.readyEpoch ||
+        prev.accountsKey !== next.accountsKey
+    );
 }

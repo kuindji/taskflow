@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import type { UsageLimitAccount, UsageLimitWeekly } from "../types/usage-limits";
 import {
+    usageAccountsKey,
     usageAsOfLabel,
     usageBand,
     usageErrorLine,
@@ -34,6 +35,22 @@ function expectSevenths(fractions: number[]) {
     expect(fractions).toHaveLength(6);
     fractions.forEach((fraction, index) => expect(fraction).toBeCloseTo(SEVENTHS[index], 10));
 }
+
+describe("usageAccountsKey", () => {
+    const work = { id: "1", name: "Work", homeDir: "/work" };
+    const claude = (...accounts: (typeof work)[]) => usageAccountsKey({ claude: { accounts } });
+
+    test("changes with an account's folder, not with its name", () => {
+        expect(claude({ ...work, name: "Job" })).toBe(claude(work));
+        expect(claude({ ...work, homeDir: "/other" })).not.toBe(claude(work));
+        expect(claude()).not.toBe(claude(work));
+        expect(usageAccountsKey({ codex: { accounts: [work] } })).not.toBe(claude(work));
+    });
+
+    test("settings that haven't arrived count as no accounts", () => {
+        expect(usageAccountsKey(null)).toBe(claude());
+    });
+});
 
 describe("usageBand", () => {
     test("changes at 70 and 90", () => {

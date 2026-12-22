@@ -1,7 +1,8 @@
 import { create } from "zustand";
-import { MSG } from "@taskflow/shared";
+import { MSG, usageAccountsKey } from "@taskflow/shared";
 import type { UsageLimitAccount, UsageLimitsResponse } from "@taskflow/shared";
 import { sendRequest } from "@/lib/connection-registry";
+import { useSettingsStore } from "./settings-store";
 import { registerBackendReset } from "./store-reset";
 
 interface UsageLimitsStoreState {
@@ -48,10 +49,25 @@ const useUsageLimitsStore = create<UsageLimitsStoreState>((set, get) => ({
     },
 }));
 
-registerBackendReset("usage-limits-store", (backendId) => {
+/** Drops `backendId`'s rows and any answer still on its way. */
+function drop(backendId: string): void {
     if (useUsageLimitsStore.getState().backendId !== backendId) return;
     running = null;
     useUsageLimitsStore.setState(EMPTY);
+}
+
+registerBackendReset("usage-limits-store", drop);
+
+// An account moved to another folder is another sign-in; its old reading must not stay under it.
+const unsubscribeSettings = useSettingsStore.subscribe(({ byBackend }, previous) => {
+    const { backendId } = useUsageLimitsStore.getState();
+    if (backendId === null || byBackend[backendId] === previous.byBackend[backendId]) return;
+    const key = usageAccountsKey(byBackend[backendId] ?? null);
+    if (key !== usageAccountsKey(previous.byBackend[backendId] ?? null)) drop(backendId);
 });
+
+if (import.meta.hot) {
+    import.meta.hot.dispose(unsubscribeSettings);
+}
 
 export { useUsageLimitsStore };

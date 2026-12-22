@@ -2,13 +2,14 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { act, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { MSG } from "@taskflow/shared";
-import type { UsageLimitAccount, UsageLimitsResponse } from "@taskflow/shared";
+import type { AppSettings, UsageLimitAccount, UsageLimitsResponse } from "@taskflow/shared";
 import { notifyBackendReady } from "@/lib/backend-ready";
 import { closeConnection, onPrimaryStatusChange, openConnection } from "@/lib/connection-registry";
 import { startTestServer, type TestServer } from "@/lib/test-ws-server";
 import { WsContext } from "@/providers/ws-context";
 import { setPrimaryBackend, useBackendStore } from "@/stores/backend-store";
 import { resetBackend } from "@/stores/store-reset";
+import { useSettingsStore } from "@/stores/settings-store";
 import { useUIStore } from "@/stores/ui-store";
 import { useUsageLimitsStore } from "@/stores/usage-limits-store";
 import { LimitsDialog } from "./LimitsDialog";
@@ -30,6 +31,7 @@ afterEach(() => {
         }
         useBackendStore.setState({ primaryId: null });
         useUsageLimitsStore.setState({ fetchUsageLimits: originalFetch });
+        useSettingsStore.setState({ byBackend: {} });
     });
 });
 
@@ -199,6 +201,36 @@ describe("LimitsDialog", () => {
         expect(useUsageLimitsStore.getState().backendId).toBe("a");
         expect(text()).not.toContain("Work");
         expect(text()).toContain("Reading limits…");
+    });
+
+    test("an account moved to another folder loses its old reading and is read again", async () => {
+        const a = await attach("a");
+        const withHome = (homeDir: string) => () =>
+            useSettingsStore.setState({
+                byBackend: {
+                    a: {
+                        claude: { accounts: [{ id: "work", name: "Work", homeDir }] },
+                    } as unknown as AppSettings,
+                },
+            });
+        act(withHome("/old"));
+        act(() => setPrimaryBackend("a"));
+        open();
+        await until(() => a.requests() === 1);
+        a.answer(["Work"]);
+        await until(() => text().includes("32%"));
+
+        act(withHome("/old"));
+        await settle();
+        expect(a.requests()).toBe(1);
+        expect(text()).toContain("32%");
+
+        act(withHome("/new"));
+        expect(text()).not.toContain("32%");
+        await until(() => a.requests() === 2);
+        a.fail();
+        await until(() => text().includes(UNREACHABLE));
+        expect(text()).not.toContain("32%");
     });
 
     test("a failed first read says the machine can't be reached", async () => {

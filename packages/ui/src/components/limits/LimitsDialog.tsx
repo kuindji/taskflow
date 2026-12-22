@@ -1,8 +1,10 @@
 import { useCallback, useEffect } from "react";
+import { usageAccountsKey } from "@taskflow/shared";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { onBackendReady } from "@/lib/backend-ready";
 import { useWsStatus } from "@/providers/ws-context";
 import { useBackendStore } from "@/stores/backend-store";
+import { useSettingsStore } from "@/stores/settings-store";
 import { useUIStore } from "@/stores/ui-store";
 import { useUsageLimitsStore } from "@/stores/usage-limits-store";
 import { WeeklyLimitsCard } from "./WeeklyLimitsCard";
@@ -13,6 +15,9 @@ const UNREACHABLE = "Can't reach this machine.";
 function PrimaryLimits() {
     const primaryId = useBackendStore((s) => s.primaryId);
     const { connected } = useWsStatus();
+    const accountsKey = useSettingsStore((s) =>
+        usageAccountsKey((primaryId && s.byBackend[primaryId]) || null),
+    );
     const limits = useUsageLimitsStore();
     const { fetchUsageLimits } = limits;
 
@@ -25,7 +30,8 @@ function PrimaryLimits() {
         return onBackendReady((readyId) => {
             if (readyId === primaryId) refresh();
         });
-    }, [primaryId, refresh]);
+        // The store drops its rows when an account moves to another folder.
+    }, [primaryId, accountsKey, refresh]);
 
     // Until the fetch above starts, the store still holds the previous machine's rows.
     const own = limits.backendId === primaryId;

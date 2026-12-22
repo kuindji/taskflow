@@ -1,4 +1,5 @@
-import { MSG, type UsageLimitsResponse } from "@taskflow/shared";
+import { useMobileStore } from "@taskflow/mobile-core";
+import { MSG, usageAccountsKey, type UsageLimitsResponse } from "@taskflow/shared";
 import { useCallback, useEffect, useMemo, useRef, useSyncExternalStore } from "react";
 
 import { useConnection } from "../connection/useConnection";
@@ -22,6 +23,7 @@ export function useUsageLimits(
     const { transport, readyEpoch } = useConnection();
     const socketUp = useSocketUp();
     const foreground = useForeground();
+    const accountsKey = useMobileStore((s) => usageAccountsKey(s.settings));
 
     // The transport belongs to one connection to one machine, as `backendId` does.
     const loader = useMemo(
@@ -33,16 +35,17 @@ export function useUsageLimits(
             ),
         [transport],
     );
-    useEffect(() => () => loader.dispose(), [loader]);
+    // An account moved to another folder is another sign-in, so its old reading goes too.
+    useEffect(() => () => loader.dispose(), [loader, accountsKey]);
     const load = useSyncExternalStore(loader.subscribe, loader.getSnapshot);
 
     const lastGate = useRef<LoadGate | null>(null);
     useEffect(() => {
-        const gate: LoadGate = { active, readyEpoch, socketUp, foreground };
+        const gate: LoadGate = { active, readyEpoch, socketUp, foreground, accountsKey };
         const due = shouldLoad(lastGate.current, gate);
         lastGate.current = gate;
         if (due) void loader.load();
-    }, [loader, active, readyEpoch, socketUp, foreground]);
+    }, [loader, active, readyEpoch, socketUp, foreground, accountsKey]);
 
     const ready = isReady({ readyEpoch, socketUp });
     const reload = useCallback(() => (ready ? loader.load() : Promise.resolve()), [loader, ready]);

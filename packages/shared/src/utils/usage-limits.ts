@@ -1,3 +1,4 @@
+import type { AgentAccount } from "../types/agent";
 import type { UsageLimitAccount, UsageLimitWeekly } from "../types/usage-limits";
 
 const DAY_MS = 86_400_000;
@@ -19,6 +20,22 @@ interface UsageMeter {
     /** Today's mark, when the fill is past it. */
     overBudgetFrom: number | null;
     markers: UsageDayMarker[];
+}
+
+interface AccountSettings {
+    claude?: { accounts?: AgentAccount[] };
+    codex?: { accounts?: AgentAccount[] };
+}
+
+/** Which sign-ins a machine's rows belong to: rows read under another key are someone else's. */
+export function usageAccountsKey(settings: AccountSettings | null): string {
+    return (["claude", "codex"] as const)
+        .flatMap((agent) =>
+            (settings?.[agent]?.accounts ?? []).map(({ id, homeDir }) =>
+                JSON.stringify([agent, id, homeDir]),
+            ),
+        )
+        .join();
 }
 
 export function usageBand(percent: number): UsageBand {

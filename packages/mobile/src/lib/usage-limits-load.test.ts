@@ -146,7 +146,13 @@ describe("shouldLoad", () => {
     function loads(...gates: LoadGate[]): boolean[] {
         return gates.map((gate, i) => shouldLoad(gates[i - 1] ?? null, gate));
     }
-    const ready: LoadGate = { active: true, readyEpoch: 1, socketUp: true, foreground: true };
+    const ready: LoadGate = {
+        active: true,
+        readyEpoch: 1,
+        socketUp: true,
+        foreground: true,
+        accountsKey: "",
+    };
 
     test("first connection, handshake done, projects still loading: loads", () => {
         const socketUp = isSocketUp("connecting", null);
@@ -187,6 +193,12 @@ describe("shouldLoad", () => {
         expect(loads(ready, { ...ready, foreground: false }, ready)).toEqual([true, false, true]);
     });
 
+    test("an account moved to another folder: loads, once the tab shows", () => {
+        const moved = { ...ready, accountsKey: "claude:1:/new" };
+        expect(loads(ready, moved, { ...moved })).toEqual([true, true, false]);
+        expect(loads(ready, { ...moved, active: false }, moved)).toEqual([true, false, true]);
+    });
+
     test("coming back to the tab: loads", () => {
         expect(loads(ready, { ...ready, active: false }, ready)).toEqual([true, false, true]);
     });
@@ -210,6 +222,7 @@ test("a failed load while connecting, then a new epoch: loads again", async () =
         readyEpoch: 1,
         socketUp: isSocketUp("connecting", null),
         foreground: true,
+        accountsKey: "",
     };
     expect(shouldLoad(null, gate)).toBe(true);
     const first = loader.load();
