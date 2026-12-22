@@ -175,7 +175,7 @@ describe("state writes are atomic", () => {
         const permissionError = Object.assign(new Error("rename denied"), { code: "EACCES" });
         const operations: FileOperations = {
             writeFile: async (path, data) => {
-                files.set(path, data);
+                files.set(path, String(data));
             },
             rename: async () => {
                 throw permissionError;
@@ -211,7 +211,7 @@ describe("state writes are atomic", () => {
         const permissionError = Object.assign(new Error("unlink denied"), { code: "EACCES" });
         const operations: FileOperations = {
             writeFile: async (path, data) => {
-                files.set(path, data);
+                files.set(path, String(data));
             },
             rename: async () => undefined,
             unlink: async () => {
@@ -233,7 +233,7 @@ describe("state writes are atomic", () => {
         const permissionError = Object.assign(new Error("unlink denied"), { code: "EPERM" });
         const operations: FileOperations = {
             writeFile: async (path, data) => {
-                files.set(path, data);
+                files.set(path, String(data));
             },
             rename: async () => undefined,
             unlink: async () => {

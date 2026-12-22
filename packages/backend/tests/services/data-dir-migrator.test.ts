@@ -48,6 +48,20 @@ describe("migrateDataDir", () => {
         expect(await readdir(from)).toEqual([]);
     });
 
+    it("moves the closed chats", async () => {
+        const from = join(root, "old");
+        const to = join(root, "new");
+        await mkdir(join(from, "closed-chats", "main", "s1"), { recursive: true });
+        await writeFile(join(from, "closed-chats", "main", "s1", "entry.json"), "{}");
+
+        await migrateDataDir(from, to, async () => {});
+
+        expect(await readFile(join(to, "closed-chats", "main", "s1", "entry.json"), "utf-8")).toBe(
+            "{}",
+        );
+        expect(await readdir(from)).toEqual([]);
+    });
+
     it("refuses to move into the parent folder of a data folder named like a data item", async () => {
         const current = join(root, "tasks");
         await mkdir(join(current, "tasks"), { recursive: true });

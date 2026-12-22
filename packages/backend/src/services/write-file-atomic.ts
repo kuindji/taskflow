@@ -4,7 +4,7 @@ import { homedir } from "os";
 import { dirname, join, resolve, sep } from "path";
 
 interface FileOperations {
-    writeFile(filePath: string, data: string): Promise<unknown>;
+    writeFile(filePath: string, data: string | Uint8Array): Promise<unknown>;
     rename(oldPath: string, newPath: string): Promise<unknown>;
     unlink(filePath: string): Promise<unknown>;
 }

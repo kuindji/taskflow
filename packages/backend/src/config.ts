@@ -38,6 +38,8 @@ function buildDataPaths(dataDir: string, instanceId: string) {
         notificationsFile: join(dataDir, "notifications.json"),
         masterSessionsFile: join(dataDir, "sessions", instanceId, "master.json"),
         sessionLogsDir: join(dataDir, "session-logs", instanceId),
+        /** Shared by all instances; each keeps its chats in a folder of its own. */
+        closedChatsRoot: join(dataDir, "closed-chats"),
     };
 }
 

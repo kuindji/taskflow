@@ -2400,27 +2400,60 @@ export class TaskStore {
         }
     }
 
+    /** Move a closed session's SDK transcript out of `session-logs`. No-op when there is none. */
+    async detachSdkTranscript(ownerId: string, sessionId: string, toPath: string): Promise<void> {
+        const logPath = this.sdkSessionLogPath(ownerId, sessionId);
+        await this.withSessionLogMutation(logPath, async () => {
+            await this.renameSessionLog(logPath, toPath);
+            this.sessionLogSizes.delete(logPath);
+        });
+    }
+
+    /** Move a transcript that was detached back into `session-logs`. No-op when there is none. */
+    async attachSdkTranscript(fromPath: string, ownerId: string, sessionId: string): Promise<void> {
+        const logPath = this.sdkSessionLogPath(ownerId, sessionId);
+        await this.withSessionLogMutation(logPath, async () => {
+            this.sessionLogSizes.delete(logPath);
+            await this.renameSessionLog(fromPath, logPath);
+        });
+    }
+
+    /** Delete only the SDK transcript; the PTY log and the media stay. */
+    async discardSdkTranscript(ownerId: string, sessionId: string): Promise<void> {
+        const logPath = this.sdkSessionLogPath(ownerId, sessionId);
+        await this.withSessionLogMutation(logPath, async () => {
+            this.sessionLogSizes.delete(logPath);
+            await removeFileOrWrite(logPath, "", this.fileOperations);
+        });
+    }
+
     /**
      * Some macOS File Provider mounts (Dropbox) refuse rename and unlink but
-     * allow writes: copy the log instead and empty the source. Boot repair
-     * ignores the empty file; the orphan sweep clears it like any other.
+     * allow writes: copy the log instead and empty the source, once the copy
+     * is known to be complete. An empty source is what such a move leaves
+     * behind, so it counts as no log and never replaces the target. Boot
+     * repair ignores the empty file; the orphan sweep clears it like any other.
      */
     private async renameSessionLog(from: string, to: string): Promise<void> {
+        const size = await stat(from).then(
+            (info) => info.size,
+            (error: unknown) => {
+                if (isMissingFileError(error)) return 0;
+                throw error;
+            },
+        );
+        if (size === 0) return;
         try {
             await this.fileOperations.rename(from, to);
             return;
         } catch (error) {
-            if (isMissingFileError(error)) return;
             if (!isPermissionError(error)) throw error;
         }
-        let data: string;
-        try {
-            data = await readFile(from, "utf-8");
-        } catch (error) {
-            if (isMissingFileError(error)) return;
-            throw error;
-        }
+        const data = await readFile(from);
         await this.fileOperations.writeFile(to, data);
+        if (!(await readFile(to)).equals(data)) {
+            throw new Error(`Incomplete copy of the transcript ${from}`);
+        }
         await removeFileOrWrite(from, "", this.fileOperations);
     }
 
