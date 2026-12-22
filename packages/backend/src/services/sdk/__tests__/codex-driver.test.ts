@@ -18,7 +18,7 @@ import {
     sandboxModeToSandboxPolicy,
     type CodexRpcClient,
 } from "../codex-driver";
-import { hasPriorSdkTurns } from "../../session-lifecycle";
+import { hasPriorSdkTurns } from "../prior-turns";
 import {
     JsonRpcError,
     type JsonRpcExitInfo,

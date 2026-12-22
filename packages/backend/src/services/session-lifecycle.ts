@@ -49,6 +49,7 @@ import { normalizeCodexLaunchOptions } from "./codex-options";
 import type { fetchCodexModels, fetchPiModels } from "./runtime-detector";
 import { normalizeClaudeLaunchOptions } from "./claude-options";
 import { KIMI_LOCAL_BUILTIN_COMMANDS, parseKimiSlashCommand } from "./sdk/acp-protocol";
+import { hasPriorSdkTurns } from "./sdk/prior-turns";
 import {
     acquireNativeSessionLaunchLock,
     captureNativeSessionIds,
@@ -646,48 +647,6 @@ function hasPriorNonSlashUserPrompt(records: readonly string[]): boolean {
         // with `<taskflow-context>` in args, unlike Kimi's 6 local built-in commands.
         if (!KIMI_LOCAL_BUILTIN_COMMANDS.has(parsedKimiCmd.commandName)) {
             return true;
-        }
-    }
-    return false;
-}
-
-function hasPriorSdkTurns(records: readonly string[]): boolean {
-    for (const line of records) {
-        try {
-            const parsed = JSON.parse(line) as {
-                event?: {
-                    type?: unknown;
-                    turnId?: unknown;
-                    item?: { turnId?: unknown };
-                };
-            };
-            const event = parsed?.event;
-            const eventType = event?.type;
-            if (eventType === "turn.started" || eventType === "turn.completed") {
-                return true;
-            }
-            if (eventType === "item.upsert") {
-                const itemTurnId = event?.item?.turnId;
-                if (
-                    typeof itemTurnId === "string" &&
-                    itemTurnId.length > 0 &&
-                    itemTurnId !== "session"
-                ) {
-                    return true;
-                }
-            }
-            if (eventType === "item.delta") {
-                const deltaTurnId = event?.turnId;
-                if (
-                    typeof deltaTurnId === "string" &&
-                    deltaTurnId.length > 0 &&
-                    deltaTurnId !== "session"
-                ) {
-                    return true;
-                }
-            }
-        } catch {
-            // Ignore malformed line; replay parser handles corruption separately.
         }
     }
     return false;
@@ -3551,7 +3510,6 @@ export {
     extractLastSdkSessionConfig,
     extractLastSdkSessionUsage,
     extractOpenSdkProposedPlans,
-    hasPriorSdkTurns,
     hasPriorNonSlashUserPrompt,
 };
 export type { CreateSessionOpts, InFlightLaunch, SessionOwner, SessionLifecycleDeps };

@@ -384,9 +384,10 @@ export class TaskStore {
      * session references any more. Sessions are dropped from their owners on
      * several paths (archive, restart reconciliation, internal sessions that
      * were never registered), so a boot-time sweep is what keeps the log
-     * directory bounded regardless of which path leaked.
+     * directory bounded regardless of which path leaked. Closed chats keep
+     * their media here, so the caller names them.
      */
-    async sweepOrphanSessionLogs(): Promise<number> {
+    async sweepOrphanSessionLogs(extraKnownMediaIds?: ReadonlySet<string>): Promise<number> {
         let files: string[];
         try {
             files = await readdir(this.config.sessionLogsDir);
@@ -404,7 +405,7 @@ export class TaskStore {
             for (const session of owner.sessions) referenced.add(`${owner.id}--${session.id}`);
         }
         for (const session of this.masterSessions) referenced.add(`master--${session.id}`);
-        await this.sweepOrphanMediaStores([...tasks, ...archived, ...projects]);
+        await this.sweepOrphanMediaStores([...tasks, ...archived, ...projects], extraKnownMediaIds);
 
         const orphans = files.filter((file) => {
             const parsed = parseSessionHistoryFile(file);
@@ -426,10 +427,13 @@ export class TaskStore {
     }
 
     /** Media stores with no SessionRef anywhere, untouched for a day. This instance's only. */
-    private async sweepOrphanMediaStores(owners: Array<{ sessions: SessionRef[] }>): Promise<void> {
+    private async sweepOrphanMediaStores(
+        owners: Array<{ sessions: SessionRef[] }>,
+        extraKnownIds: ReadonlySet<string> = new Set(),
+    ): Promise<void> {
         const mediaStore = this.config.mediaStore;
         if (!mediaStore) return;
-        const known = new Set<string>();
+        const known = new Set(extraKnownIds);
         for (const owner of owners) for (const session of owner.sessions) known.add(session.id);
         for (const session of this.masterSessions) known.add(session.id);
         const swept = await mediaStore.sweepOrphans(known, ORPHAN_MEDIA_STORE_AGE_MS);

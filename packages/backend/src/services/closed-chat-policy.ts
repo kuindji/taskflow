@@ -1,0 +1,32 @@
+import type { SessionOwnerRef, SessionRef } from "@taskflow/shared";
+import { isAgentType } from "@taskflow/shared";
+import type { ClosedChatEntry } from "./closed-chat-store";
+import { hasPriorSdkTurns } from "./sdk/prior-turns";
+import { ownerIdOf } from "./session-owner";
+import type { TaskStore } from "./task-store";
+
+/** Whether closing this chat keeps it in history: an agent chat in which something was sent. */
+export async function belongsInHistory(
+    ref: SessionRef,
+    owner: SessionOwnerRef,
+    taskStore: TaskStore,
+): Promise<boolean> {
+    if (owner.master || !isAgentType(ref.type) || ref.remoteControl) return false;
+    if (ref.mode === "sdk") {
+        return hasPriorSdkTurns(await taskStore.readSdkSessionEvents(ownerIdOf(owner), ref.id));
+    }
+    // Absent on chats from before the field: a dead row is better than a lost chat.
+    return ref.messaged !== false;
+}
+
+/** The history entry of a chat that closes now, or that goes back after a failed restore. */
+export function closedChatEntry(ref: SessionRef, owner: SessionOwnerRef): ClosedChatEntry {
+    const { closedAt, restoreError, flow: _flow, ...stored } = ref;
+    return {
+        version: 1,
+        ref: stored,
+        owner,
+        closedAt: closedAt ?? new Date().toISOString(),
+        ...(restoreError !== undefined && { restoreError }),
+    };
+}

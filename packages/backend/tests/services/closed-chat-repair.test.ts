@@ -1,0 +1,350 @@
+import { afterEach, beforeEach, describe, expect, it } from "bun:test";
+import type { SessionRef } from "@taskflow/shared";
+import { existsSync } from "fs";
+import { mkdir, mkdtemp, readFile, realpath, rm, utimes, writeFile } from "fs/promises";
+import { tmpdir } from "os";
+import { join } from "path";
+import { repairClosedChats } from "../../src/services/closed-chat-repair";
+import { createClosedChatStore } from "../../src/services/closed-chat-store";
+import type { ClosedChatEntry } from "../../src/services/closed-chat-store";
+import { createMediaStore } from "../../src/services/media/media-store";
+import { TaskStore } from "../../src/services/task-store";
+import { defaultFileOperations } from "../../src/services/write-file-atomic";
+import type { FileOperations } from "../../src/services/write-file-atomic";
+
+const TRANSCRIPT = [
+    '{"seq":1,"event":{"type":"turn.started","turnId":"1"}}',
+    '{"seq":2,"event":{"type":"turn.completed","turnId":"1"}}',
+    "",
+].join("\n");
+const PARTIAL = TRANSCRIPT.slice(0, 30);
+const CLOSED_AT = "2026-12-20T10:00:00.000Z";
+
+function refused(): Promise<never> {
+    return Promise.reject(Object.assign(new Error("not permitted"), { code: "EPERM" }));
+}
+
+/** macOS File Provider (Dropbox): writes work, rename and unlink do not. */
+const fileProvider: FileOperations = {
+    ...defaultFileOperations,
+    rename: refused,
+    unlink: refused,
+};
+
+describe("repairClosedChats", () => {
+    let dir: string;
+    let taskId: string;
+
+    beforeEach(async () => {
+        dir = await realpath(await mkdtemp(join(tmpdir(), "taskflow-closed-repair-")));
+        const { taskStore } = await open();
+        taskId = (await taskStore.createTask({ projectId: "p", title: "T", description: "" })).id;
+    });
+    afterEach(async () => {
+        await rm(dir, { recursive: true, force: true });
+    });
+
+    const chatDir = (id: string) => join(dir, "closed-chats", "main", id);
+    const historyLog = (id: string) => join(chatDir(id), "transcript.sdk.jsonl");
+    const sessionLog = (id: string, ownerId = taskId) =>
+        join(dir, "session-logs", `${ownerId}--${id}.sdk.jsonl`);
+
+    /** A file's content, null when it is missing or empty: both mean there is none. */
+    async function content(path: string): Promise<string | null> {
+        return existsSync(path) ? (await readFile(path, "utf-8")) || null : null;
+    }
+
+    function ref(id: string, extra: Partial<SessionRef> = {}): SessionRef {
+        return {
+            id,
+            type: "claude",
+            mode: "sdk",
+            label: `Chat ${id}`,
+            createdAt: "2026-12-01T10:00:00.000Z",
+            instance: "main",
+            bootId: "boot-1",
+            state: "live",
+            ...extra,
+        };
+    }
+
+    const entry = (id: string, extra: Partial<ClosedChatEntry> = {}): ClosedChatEntry => ({
+        version: 1,
+        ref: ref(id),
+        owner: { taskId },
+        closedAt: CLOSED_AT,
+        ...extra,
+    });
+
+    async function writeEntry(id: string, value: ClosedChatEntry | string, next?: ClosedChatEntry) {
+        await mkdir(chatDir(id), { recursive: true });
+        const raw = typeof value === "string" ? value : JSON.stringify(value);
+        await writeFile(join(chatDir(id), "entry.json"), raw);
+        if (next) await writeFile(join(chatDir(id), "entry.next.json"), JSON.stringify(next));
+    }
+
+    async function open(files?: FileOperations) {
+        const mediaStore = createMediaStore(dir, "main");
+        const taskStore = new TaskStore(
+            {
+                projectsFile: join(dir, "projects.json"),
+                tasksDir: join(dir, "tasks"),
+                archiveDir: join(dir, "archive"),
+                sessionLogsDir: join(dir, "session-logs"),
+                taskLogsDir: join(dir, "task-logs"),
+                mediaStore,
+            },
+            files,
+        );
+        await taskStore.init();
+        const store = createClosedChatStore({
+            root: join(dir, "closed-chats"),
+            instanceId: "main",
+            taskStore,
+            mediaStore,
+            fileOperations: files,
+        });
+        return { mediaStore, taskStore, store };
+    }
+
+    /** The start-up order of `index.ts`. */
+    async function startUp(files?: FileOperations) {
+        const opened = await open(files);
+        const { mediaStore, taskStore, store } = opened;
+        await mediaStore.init();
+        await store.init();
+        await repairClosedChats({ store, taskStore, instanceId: "main" });
+        await taskStore.repairMovedSessions("main");
+        await taskStore.reconcileInterruptedSessions("main", "boot-2");
+        await taskStore.sweepOrphanSessionLogs(store.sessionIds());
+        return opened;
+    }
+
+    async function giveTask(...sessions: SessionRef[]) {
+        const { taskStore } = await open();
+        await taskStore.updateTask(taskId, { sessions });
+    }
+
+    /** The chat is open and complete, and only there. */
+    async function expectOpen({ taskStore, store }: Awaited<ReturnType<typeof open>>) {
+        const task = await taskStore.getTask(taskId);
+        expect(task?.sessions.map((s) => [s.id, s.state])).toEqual([["s1", "interrupted"]]);
+        expect(await content(sessionLog("s1"))).toBe(TRANSCRIPT);
+        expect(await content(historyLog("s1"))).toBeNull();
+        expect(store.all()).toEqual([]);
+        const again = await open();
+        await again.store.init();
+        expect(again.store.all()).toEqual([]);
+    }
+
+    interface CrashState {
+        entry: () => ClosedChatEntry | string;
+        next?: () => ClosedChatEntry;
+        history?: string;
+        log?: string;
+    }
+    const crashes: Array<[string, CrashState]> = [
+        ["closing, before the transcript moved", { entry: () => entry("s1"), log: TRANSCRIPT }],
+        ["closing, after the transcript moved", { entry: () => entry("s1"), history: TRANSCRIPT }],
+        [
+            "closing, during a fallback copy",
+            { entry: () => entry("s1"), history: PARTIAL, log: TRANSCRIPT },
+        ],
+        ["restoring, after the ref was added", { entry: () => entry("s1"), history: TRANSCRIPT }],
+        [
+            "restoring, during a fallback copy",
+            {
+                entry: () => entry("s1", { returning: true }),
+                history: TRANSCRIPT,
+                log: PARTIAL,
+            },
+        ],
+        [
+            "restoring, after the transcript went back",
+            { entry: () => entry("s1", { returning: true }), log: TRANSCRIPT },
+        ],
+        [
+            "restoring, while `returning` was being written",
+            {
+                entry: () => '{"version":1,"ref":{"id',
+                next: () => entry("s1", { returning: true }),
+                history: TRANSCRIPT,
+            },
+        ],
+        [
+            "cancelling a return, while copying into history",
+            { entry: () => entry("s1"), history: PARTIAL, log: TRANSCRIPT },
+        ],
+    ];
+
+    describe.each([
+        ["renames work", undefined],
+        ["renames are refused", fileProvider],
+    ])("after a crash, where %s", (_name, files) => {
+        it.each(crashes)("%s: the chat is open with its whole transcript", async (_step, state) => {
+            await giveTask(ref("s1"));
+            await writeEntry("s1", state.entry(), state.next?.());
+            if (state.history) await writeFile(historyLog("s1"), state.history);
+            if (state.log) await writeFile(sessionLog("s1"), state.log);
+
+            await expectOpen(await startUp(files));
+        });
+    });
+
+    it("survives a crash of the repair itself, halfway through the copy", async () => {
+        await giveTask(ref("s1"));
+        await writeEntry("s1", entry("s1"));
+        await writeFile(historyLog("s1"), TRANSCRIPT);
+
+        await startUp({
+            ...fileProvider,
+            writeFile: async (path, data) => {
+                if (path !== sessionLog("s1")) return writeFile(path, data);
+                await writeFile(path, PARTIAL);
+                throw new Error("crash");
+            },
+        });
+        expect(await content(sessionLog("s1"))).toBe(PARTIAL);
+
+        await expectOpen(await startUp(fileProvider));
+    });
+
+    it("one chat that can't be repaired does not stop the others", async () => {
+        await giveTask(ref("s0"), ref("s1"));
+        for (const id of ["s0", "s1"]) {
+            await writeEntry(id, entry(id));
+            await writeFile(historyLog(id), TRANSCRIPT);
+        }
+        await startUp({
+            ...defaultFileOperations,
+            rename: (from, to) =>
+                from === historyLog("s0")
+                    ? Promise.reject(new Error("disk error"))
+                    : defaultFileOperations.rename(from, to),
+        });
+        expect(await content(historyLog("s0"))).toBe(TRANSCRIPT);
+        expect(await content(sessionLog("s1"))).toBe(TRANSCRIPT);
+    });
+
+    it("repairs a chat of a project", async () => {
+        const { taskStore } = await open();
+        const project = await taskStore.addProject({ name: "P", path: dir });
+        await taskStore.updateProject(project.id, { sessions: [ref("s1")] });
+        await writeEntry("s1", entry("s1", { owner: { projectId: project.id } }));
+        await writeFile(historyLog("s1"), TRANSCRIPT);
+
+        const { store } = await startUp();
+
+        expect(store.all()).toEqual([]);
+        expect(await content(sessionLog("s1", project.id))).toBe(TRANSCRIPT);
+    });
+
+    /** A media folder last touched two days ago: old enough for the orphan sweep. */
+    async function oldMedia(id: string): Promise<string> {
+        const media = join(dir, "sdk-media", "main", id);
+        const old = new Date(Date.now() - 48 * 60 * 60 * 1000);
+        await mkdir(join(media, "tool"), { recursive: true });
+        await utimes(join(media, "tool"), old, old);
+        await utimes(media, old, old);
+        return media;
+    }
+
+    it("leaves a finished close alone, and its old media", async () => {
+        await writeEntry("s1", entry("s1"));
+        await writeFile(historyLog("s1"), TRANSCRIPT);
+        await writeEntry("torn", "{ torn");
+        const kept = [await oldMedia("s1"), await oldMedia("torn")];
+        const orphan = await oldMedia("gone");
+
+        const { store } = await startUp();
+
+        expect(store.all()).toEqual([entry("s1")]);
+        expect(await content(historyLog("s1"))).toBe(TRANSCRIPT);
+        expect(kept.map((path) => existsSync(path))).toEqual([true, true]);
+        expect(existsSync(orphan)).toBe(false);
+    });
+
+    it("keeps an entry whose task file is missing or torn", async () => {
+        await writeEntry("s1", entry("s1", { owner: { taskId: "no-such-task" } }));
+        await writeEntry("s2", entry("s2"));
+        await writeFile(join(dir, "tasks", `${taskId}.json`), "{ torn");
+        const { store } = await startUp();
+        expect(
+            store
+                .all()
+                .map((e) => e.ref.id)
+                .sort(),
+        ).toEqual(["s1", "s2"]);
+    });
+
+    describe("archived tasks", () => {
+        async function archiveWith(...sessions: SessionRef[]) {
+            const { taskStore } = await open();
+            await taskStore.updateTask(taskId, { sessions });
+            await taskStore.archiveTask(taskId);
+        }
+        const archivedIds = async (taskStore: TaskStore) =>
+            (await taskStore.getArchived(taskId))?.sessions.map((s) => s.id);
+
+        it("moves this instance's chat into history and leaves another's", async () => {
+            await archiveWith(
+                ref("s1", { flow: { flowId: "f", actionEntryId: "a" } }),
+                ref("s2", { instance: "dev-x" }),
+            );
+            await writeFile(sessionLog("s1"), TRANSCRIPT);
+
+            const { taskStore, store } = await startUp();
+
+            const [closed] = store.list({ taskId });
+            expect(closed.ref).toEqual(ref("s1"));
+            expect(Date.now() - Date.parse(closed.closedAt)).toBeLessThan(60_000);
+            expect(await content(historyLog("s1"))).toBe(TRANSCRIPT);
+            expect(await content(sessionLog("s1"))).toBeNull();
+            expect(await archivedIds(taskStore)).toEqual(["s2"]);
+        });
+
+        it("keeps the first closing time and the reason of a restored chat", async () => {
+            await archiveWith(ref("s1", { closedAt: CLOSED_AT, restoreError: "gone" }));
+            await writeFile(sessionLog("s1"), TRANSCRIPT);
+            const { store } = await startUp();
+            expect(store.get("s1")).toEqual(entry("s1", { restoreError: "gone" }));
+        });
+
+        it.each([
+            ["the close was", undefined, PARTIAL, TRANSCRIPT],
+            ["a restore was", true as const, TRANSCRIPT, PARTIAL],
+        ])("finishes the move %s halfway through", async (_name, returning, history, log) => {
+            await archiveWith(ref("s1"));
+            await writeEntry("s1", entry("s1", returning ? { returning } : {}));
+            await writeFile(historyLog("s1"), history);
+            await writeFile(sessionLog("s1"), log);
+
+            const { taskStore, store } = await startUp();
+
+            expect(store.all()).toEqual([entry("s1")]);
+            expect(await content(historyLog("s1"))).toBe(TRANSCRIPT);
+            expect(await archivedIds(taskStore)).toEqual([]);
+        });
+
+        it("drops what does not belong in history", async () => {
+            await archiveWith(
+                ref("shell", { type: "shell", mode: undefined }),
+                ref("remote", { remoteControl: true }),
+                ref("unused-sdk"),
+                ref("unused-cli", { mode: "cli", messaged: false }),
+                ref("old-cli", { mode: undefined }),
+            );
+            const { taskStore, store } = await startUp();
+            expect(store.all().map((e) => e.ref.id)).toEqual(["old-cli"]);
+            expect(await archivedIds(taskStore)).toEqual([]);
+        });
+
+        it("leaves the chat open when a crash left the task active as well", async () => {
+            await giveTask(ref("s1"));
+            await writeFile(sessionLog("s1"), TRANSCRIPT);
+            const task = await readFile(join(dir, "tasks", `${taskId}.json`), "utf-8");
+            await writeFile(join(dir, "archive", `${taskId}.json`), task);
+            await expectOpen(await startUp());
+        });
+    });
+});

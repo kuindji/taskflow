@@ -26,6 +26,8 @@ import { TailscaleServeService } from "./services/tailscale-serve";
 import { registerMobileHandlers } from "./handlers/mobile";
 import { TaskStore } from "./services/task-store";
 import { createMediaStore } from "./services/media/media-store";
+import { createClosedChatStore } from "./services/closed-chat-store";
+import { repairClosedChats } from "./services/closed-chat-repair";
 import { createToolImageSink, toolOutputImageLookup } from "./services/media/tool-images";
 import {
     createMediaAccess,
@@ -220,9 +222,21 @@ async function main() {
         const simStreamGateway = createSimStreamGateway(simTabService);
         // The media ledger is rebuilt before anything can reserve or delete.
         await mediaStore.init();
+        const closedChats = createClosedChatStore({
+            root: config.closedChatsRoot,
+            instanceId: config.instanceId,
+            taskStore: store,
+            mediaStore,
+        });
+        await closedChats.init();
+        await repairClosedChats({
+            store: closedChats,
+            taskStore: store,
+            instanceId: config.instanceId,
+        });
         await store.repairMovedSessions(config.instanceId);
         await store.reconcileInterruptedSessions(config.instanceId, config.bootId);
-        const sweptLogs = await store.sweepOrphanSessionLogs();
+        const sweptLogs = await store.sweepOrphanSessionLogs(closedChats.sessionIds());
         if (sweptLogs > 0) console.log(`Removed ${sweptLogs} orphaned session log(s)`);
 
         const flowStore = new FlowStore(config.flowsDir, config.flowRunsDir, config.instanceId);
