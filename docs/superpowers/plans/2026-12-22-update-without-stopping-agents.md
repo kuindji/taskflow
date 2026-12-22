@@ -4,7 +4,7 @@
 
 **Goal:** Updating or restarting Taskflow waits for SDK chats to finish their turns, relaunches the app, and brings every chat back live without a click.
 
-**Architecture:** A backend coordinator holds new sends and due schedules, lists what is unfinished, and writes a resume list just before a committed shutdown. The Electron main process polls it over local HTTP, adds unsaved work reported by the window, then installs or relaunches. On boot a resumer works through the list with the existing `resumeSession`.
+**Architecture:** A backend coordinator holds new sends and due schedules, lists what is unfinished, and on commit saves a resume list and stops itself in one step. The Electron main process polls it over local HTTP, adds unsaved work reported by the window, and installs or relaunches once the backend has exited. On boot a resumer works through the list with the existing `resumeSession`.
 
 **Tech Stack:** Bun, TypeScript, Claude Agent SDK 0.3.341, Electron, React + Zustand.
 
@@ -29,7 +29,8 @@ State and facts for the next session: [handoff.md](2026-12-22-update-without-sto
 ## Global Constraints
 
 - Only SDK chats are waited for and resumed. Terminals, CLI agents and flow steps keep today's behaviour.
-- An ordinary Quit never writes a resume list and never waits.
+- An ordinary Quit never leaves a resume list and never waits.
+- Install or relaunch only after the backend process has exited.
 - Each listed chat gets one automatic try. Its entry is marked as tried in the file before the try.
 - No restart unless the resume list is saved, or the owner chose to go on without it.
 - Wait controls: local principal only. Phones and SDK chats get 403.
@@ -46,4 +47,4 @@ State and facts for the next session: [handoff.md](2026-12-22-update-without-sto
 2. Taskflow crashes halfway through resuming: the chats already tried are not tried again, and none gets a second continue message. Pinned in 4.1.
 3. A new chat started from the desktop during the wait (its first prompt has no `clientMessageId`): the prompt is queued, not rejected as busy. Pinned in 2.2.
 4. The backend hangs during the wait: Update now still works. Pinned in 5.1.
-5. The install fails after everything was held: every chat's queue moves again. Pinned in 3.2 and 5.1.
+5. The install fails after the backend has stopped: the app reopens in the old version with every chat. Pinned in 5.1 and 5.2.

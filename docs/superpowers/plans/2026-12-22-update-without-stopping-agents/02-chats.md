@@ -24,13 +24,17 @@ interface ChatActivity {
     state: Exclude<ChatBusyState, "background"> | null;
     since: string | null; // ISO start of the running turn
     turnActive: boolean;  // a turn is running or a request is open; queue writes alone don't count
+    sendUnconfirmed: boolean; // a driver send was issued and hasn't settled
+    hasTurns: boolean;    // the chat has had at least one turn
     background: SdkBackgroundWork;
 }
 listActivity(): ChatActivity[]; // starting, live and closing chats
+/** Chats whose turn started after stopping began (Section 3). */
+turnsStartedWhileStopping(): string[];
 ```
 
 - [ ] **Step 1: Failing driver tests.** `background_tasks_changed` with one `local_bash` and one `local_agent` → `{ commands: 1, other: 1 }`; the next message with `tasks: []` → zeros (it replaces the set); an `ambient: true` task isn't counted; zeros after the process exits.
-- [ ] **Step 2: Failing manager tests.** Open request → `needs-you`, also while a turn runs. Active turn, `dispatchingPrompt`, a steer in flight, `inFlightQueueOp` or a pending queue change → `working`. Starting or closing → `starting`. Idle → `null`. `since` is the turn's `startedAt`. A queue write that hangs on an unused chat → `working` but `turnActive: false`.
+- [ ] **Step 2: Failing manager tests.** Open request → `needs-you`, also while a turn runs. Active turn, `dispatchingPrompt`, a steer in flight, `inFlightQueueOp` or a pending queue change → `working`. Starting or closing → `starting`. Idle → `null`. `since` is the turn's `startedAt`. A queue write that hangs on an unused chat → `working`, `turnActive: false`, `sendUnconfirmed: false`. A Codex `turn/start` whose reply is delayed → `working`, `sendUnconfirmed: true`, both for a direct send and for a queued one. `turn.started` arriving after stopping began and before the chat is closed → listed by `turnsStartedWhileStopping()`.
 - [ ] **Step 3:** Implement. **Step 4:** Tests pass, `bun run typecheck` passes.
 - [ ] **Step 5:** Commit `feat(sdk): report what each chat is doing`.
 
@@ -81,7 +85,13 @@ getStartedBy(sessionId: string): string | null;
 restoreStartedBy(sessionId: string, startedBySessionId: string): void; // canSessionControl link
 ```
 
-A chat resumed with a queue has `queueHeld` true. Keep it true while `message` is handed straight to the driver (`dispatchingPrompt` set, no queue entry), and only then, when `releaseQueue` is true, clear it in one saved queue change. Don't use `resumeQueue`: it clears the hold first, and a turn that ends quickly would let the next message out. An `uncertain` first entry stays on hold, and the message still goes out.
+A chat resumed with a queue has `queueHeld` true. With `releaseQueue`:
+1. Set an in-memory `recoveryHold` on the session. `canAutoDrain` and `canSteerNow` are false while it is set.
+2. Save `queueHeld: false`.
+3. Hand `message` straight to the driver (`dispatchingPrompt` set, no queue entry).
+4. Clear `recoveryHold` and schedule a drain.
+
+Because `queueHeld` is already false in step 3, a Stop or a failed turn in that moment sets it again through today's code, and step 4 then releases nothing. Without `releaseQueue`, only step 3 happens. If the hand-off fails, set `queueHeld` and reject, so the resumer reports the chat. Don't use `resumeQueue`: it would let the next message out first. An `uncertain` first entry stays on hold, and the message still goes out.
 
 `restoreStartedBy` only sets the link. Don't pass `startedBySessionId` to `createSession` on resume: it calls `getStartingSession`, which throws unless the parent is already live, and children resume first.
 
@@ -89,6 +99,8 @@ A chat resumed with a queue has `queueHeld` true. Keep it true while `message` i
   - message + release → driver gets message, then A, then B, one per turn.
   - message, no release → driver gets the message only; A and B stay, `queueHeld` true. Also with a driver that reports the turn completed before `sendPrompt` resolves.
   - no message + release → A, then B. No message, no release → nothing.
+  - message + release, and the driver reports a failed turn before `sendPrompt` resolves → A and B stay, `queueHeld` true. The same with Stop pressed while `sendPrompt` is pending.
+  - message + release, and `sendPrompt` rejects → the call rejects, A and B stay on hold.
   - A is `uncertain`, message + release → message only; A stays on hold.
   - `unread: true`, no message → status `attention` until `visit`.
   - Child resumed before its parent P through the real `resumeSession`, then `restoreStartedBy(child, P)` → once both are live, `canSessionControl(P, child)` is true.

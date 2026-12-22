@@ -3,6 +3,7 @@
 ## Status
 
 - Spec approved by the owner on 2026-12-22. Plan written the same day.
+- Reviewed by Codex (gpt-6.2-sol): round 1 found 13 points, round 2 another 13; all are worked in. One half of a point was declined: a send already reserved when the wait starts may still go out, because it shows as `working`.
 - Sections 1–7: not started.
 
 **Next step:** Section 1, after the owner approves the plan.
@@ -21,10 +22,11 @@ The plan index, then only your section's file, then the parts of the spec it cov
   - `background_tasks_changed` arrives when a background command starts (`task_type: "local_bash"`) and again, empty, when it ends. Entries with `ambient: true` are not real work.
 - A detached Bun process survives its parent, but this plan doesn't use one.
 - Flow steps and scheduled runs always run as terminals (`resolveEffectiveMode` in `session-lifecycle.ts`). Scheduled runs are `internal`, have no session ref and can't be resumed.
-- `queueHeld` is set by Stop, by a failed or interrupted turn, and by every resume.
+- `queueHeld` is set by Stop, by a failed or interrupted turn, and by every resume. Stop and failed turns only set it when it isn't set yet, so clearing it afterwards can undo a fresh Stop.
+- A queued message being handed to the agent is saved as `uncertain` until the agent confirms it.
 - `hasPendingBackgroundWork` in `claude-driver.ts` is never cleared. Don't use it for this.
 - Desktop, terminal agents and attached remote machines share one API token (`local`). Phones are `mobile`, SDK chats `sdk-agent`.
-- `autoUpdater.quitAndInstall()` goes through `before-quit`, so the backend gets its normal `POST /api/system/shutdown`.
+- `autoUpdater.quitAndInstall()` goes through `before-quit`, whose cleanup sends `POST /api/system/shutdown`. In a planned restart the backend has already exited by then.
 - oxlint ignores `.worktrees/`: lint with a copy of the config outside the ignore, or the run checks nothing.
 - React component tests: run one file at a time, `mock.module` leaks between files.
 - Sandboxed desktop UI: `VITE_BACKEND_TOKEN` (line 2 of the port file) and `TASKFLOW_UI_ORIGINS=http://localhost:<port>` on the backend.

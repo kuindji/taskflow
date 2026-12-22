@@ -4,36 +4,39 @@
 
 **Files:** Create `packages/ui/src/stores/restart-store.ts` (holds the `RestartView`, dialog open state), `packages/ui/src/components/sidebar/RestartDialog.tsx` and its test. Modify `UpdateDialog.tsx`, `TaskSidebar.tsx`.
 
-Layout and wording follow the sketch in the spec. Row states: `needs you`, `working · 4 min`, `background command`, `starting`, `scheduled run`, `unsaved changes`. Title `Updating when agents finish: 12 of 15 ready`, or `Restarting when agents finish: …`. `ready` is `totalChats` minus blocking chats. The last button is `Update now` or `Restart now`.
+Layout and wording follow the sketch in the spec. Row states: `needs you`, `working · 4 min`, `background command`, `starting`, `scheduled run`, `unsaved changes`, and `finishing · 1 min` for a request (its label, shown once it is 2 s old). Title `Updating when agents finish: 12 of 15 ready`, or `Restarting when agents finish: …`. `ready` is `totalChats` minus blocking chats. The last button is `Update now` or `Restart now`.
 
-- Clicking a row closes the dialog and opens the chat (reuse `handleNotificationNavigate`), the schedules view, or the file.
-- `Update now` with unsaved work asks first: `Unsaved changes in 2 places will be lost.` with `Update anyway` and `Back`.
+- Clicking a row closes the dialog and opens the chat from its `SessionOwnerRef`, the schedules view, or the file. `handleNotificationNavigate` only opens task chats and stops when there is no project. Extract `openSession(backendId, owner, sessionId)` into `packages/ui/src/lib/open-session.ts` for Master, project and task chats, and let the notification handler use it too.
+- `Update now` with unsaved work asks first: `Unsaved changes in 2 places will be lost.` with `Update anyway` and `Back`. `Update anyway` sends the revision it showed. `confirmUnsaved` shows the question again with the current list.
+- In `committing` and `restarting` a cover over the whole window says `Restarting Taskflow…` and takes all input. In `committing` it has a Cancel button.
 - `backendUnreachable`: `Taskflow's backend isn't answering. Updating now may stop chats without resuming them.`
 - `error`: `Couldn't save the list of chats to resume: <reason>.` with `Try again` and `Update without resuming`.
 - While waiting, the sidebar button shows `12/15`; hiding the dialog keeps the wait. The dialog opens by itself when a wait starts.
 
-- [ ] **Step 1: Failing tests** for the title counts, row order and texts, the unsaved confirmation, the unreachable text, and each button's bridge call. **Step 2:** Implement, tests pass.
+- [ ] **Step 1: Failing tests** for the title counts, row order and texts, the unsaved confirmation and its repeat, the cover blocking keyboard input, the unreachable text, and each button's bridge call. `openSession` activates the exact tab for a Master, a project and a task chat. **Step 2:** Implement, tests pass.
 - [ ] **Step 3:** Look at it in dark and light themes at the narrow sidebar width. **Step 4:** Commit `feat(ui): show what a restart is waiting for`.
 
 ## Task 6.2: Unsaved work
 
 **Files:** Create `packages/ui/src/lib/unsaved-work.ts` and its test. Modify `editor-dirty-state.ts`, `NewTaskDialog.tsx`, `markdown-input-store.ts`.
 
-**Produces:** `setUnsavedWork(id: string, label: string | null): void` (null removes it) and `openUnsavedWork(id: string): void`. Every change is sent through `window.taskflow?.setUnsavedWork`, and the full set again on load.
+**Produces:** `setUnsavedWork(id: string, label: string | null): void` (null removes it) and `openUnsavedWork(id: string): void`. Every change is sent through `window.taskflow?.setUnsavedWork` with a revision that grows on each edit, not only when an entry appears, and the full set again on load. The `onFreezeWindow` handler shows the cover, drops focus, waits up to 4 s for pending draft writes (6.3) and answers with the current report. `onReleaseWindow` removes the cover and gives focus back.
 
 Sources: files with unsaved edits on every machine (label: file name), an open New Task dialog with text (`New task`), a non-empty Markdown input box (`Input for <session label>`).
 
-- [ ] **Step 1: Failing tests:** editing, saving, discarding and closing a file; a machine being detached clears its files; the dialog closing clears its entry. **Step 2:** Implement, tests pass. **Step 3:** Commit `feat(ui): hold a restart for unsaved work`.
+- [ ] **Step 1: Failing tests:** editing, saving, discarding and closing a file; a machine being detached clears its files; the dialog closing clears its entry; a second edit to the same file raises the revision; a freeze answers only after a paused draft write finishes, or after 4 s. **Step 2:** Implement, tests pass. **Step 3:** Commit `feat(ui): hold a restart for unsaved work`.
 
 ## Task 6.3: Drafts survive, composer hint
 
 **Files:** Create `packages/ui/src/lib/draft-persistence.ts` and its test. Modify `packages/session-ui/src/media/composer-attachments.ts`, `SdkComposer.tsx`, `SdkSessionView.tsx`. `session-ui` is also used by the phone app, so browser storage stays in `packages/ui` and reaches the composer as an optional prop.
 
 - Text: `draftsBySession` and `queuedEditsBySession` go to `localStorage`, 300 ms after a change and on `pagehide`. They are loaded before the first chat renders. A saved draft is removed only when it is sent, emptied, or its session is closed (`forgetSession`). Detaching a machine runs `clearBackend`, which drops drafts from memory: that must not reach storage, and attaching again loads them back.
-- Images: the attached files go to IndexedDB per session key. When the composer opens they are added again through `addFiles`, which uploads them anew. Sending or removing an image deletes it.
+- Images: a picked, dropped or pasted file goes to IndexedDB per session key at once, before `prepareAttachmentImage`, and is written even if the composer closes meanwhile. When the composer opens they are added again through `addFiles`, which uploads them anew. Sending or removing an image deletes it.
+- `flushDrafts(): Promise<void>` settles when all pending text and image writes are done.
+- A restored queued edit waits for the chat's first snapshot (`snapshotEpoch > 0`): `SdkSessionView` cancels an edit whose row isn't in the queue, and the queue is empty until then. If the snapshot doesn't have the row, the edited text becomes the chat's draft, after a blank line if there is one already.
 - A saved draft whose session no longer exists is dropped once that machine's sessions have loaded.
 - Hint in the composer of a local chat while waiting: `Taskflow is about to restart. Messages will be sent afterwards.`
 
-- [ ] **Step 1: Failing tests:** text and queued edits come back in a new store; a sent draft doesn't; a removed image doesn't; storage errors (quota) don't break typing; a draft on a remote machine is back after the real detach, a new store, and attaching again; the hint shows for local chats only.
+- [ ] **Step 1: Failing tests:** text and queued edits come back in a new store; a sent draft doesn't; a removed image doesn't; an image whose preparation is still paused does; in the mounted view with a delayed snapshot, a restored queued edit is still open when its row arrives, and becomes the draft when it doesn't; storage errors (quota) don't break typing; a draft on a remote machine is back after the real detach, a new store, and attaching again; the hint shows for local chats only.
 - [ ] **Step 2:** Implement, tests pass. **Step 3:** In the dev app: type text, attach an image, use Restart Taskflow, and see both again.
 - [ ] **Step 4:** Commit `feat(ui): keep unsent drafts across a relaunch`.
