@@ -385,6 +385,17 @@ describe("an update", () => {
         expect(calls.ran).toEqual([]);
     });
 
+    test("does not start once the backend is shutting down", async () => {
+        const { service, machine, calls, startChecked } = setup({ kimi: "0.29.2" });
+        await startChecked();
+        // After the probe and the last session count, right before the installer may go.
+        machine.onSetInstaller = () => service.dispose();
+        await service.update(update("kimi"));
+        await settle();
+        expect(calls.installers).toEqual([77]);
+        expect(calls.ran).toEqual([]);
+    });
+
     test("is refused while the same one is waiting or updating", async () => {
         const { service, machine, calls, startChecked } = setup({ kimi: "0.29.2" });
         const installing = Promise.withResolvers<never>();

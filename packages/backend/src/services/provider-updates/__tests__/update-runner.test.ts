@@ -179,7 +179,8 @@ describe("the command", () => {
         const saved = Object.keys(inherited).map((name) => [name, process.env[name]] as const);
         Object.assign(process.env, inherited);
         try {
-            const result = await run('env | grep "^npm_"');
+            const names = Object.keys(inherited).join("|");
+            const result = await run(`env | grep -E "^(${names})="`);
             // The user's own npm settings stay.
             expect(result?.output).toBe("npm_config_registry=https://registry.example.com/");
         } finally {

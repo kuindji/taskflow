@@ -52,10 +52,11 @@ async function captureCliOutput(
         new Response(proc.stderr).text(),
         proc.exited,
     ]).then(([stdout, stderr, exitCode]) => ({ stdout, stderr, exitCode }));
-    const timeout = new Promise<null>((resolve) => {
-        setTimeout(resolve, timeoutMs, null);
+    const timeout = Promise.withResolvers<null>();
+    const timer = setTimeout(timeout.resolve, timeoutMs, null);
+    const result = await Promise.race([finished, timeout.promise]).finally(() => {
+        clearTimeout(timer);
     });
-    const result = await Promise.race([finished, timeout]);
     if (!result) {
         proc.kill();
         return null;

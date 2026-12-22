@@ -254,7 +254,7 @@ function createProviderUpdateService(deps: ProviderUpdateServiceDeps): ProviderU
             logFile: join(deps.logsDir, `${type}.log`),
             async beforeRun(pid) {
                 await held.setInstaller(pid);
-                return isConfirmed();
+                return !disposed && isConfirmed();
             },
         });
         if (!result) return { state: "confirm" };
