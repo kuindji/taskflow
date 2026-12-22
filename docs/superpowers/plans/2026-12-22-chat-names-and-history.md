@@ -16,7 +16,7 @@
 
 | # | File | Delivers | Depends on |
 |---|---|---|---|
-| 1 | [01-history-backend.md](2026-12-22-chat-names-and-history/01-history-backend.md) | Shared types, store, close, restore, expiry, requests, mobile access | none |
+| 1a, 1b | [01-history-backend.md](2026-12-22-chat-names-and-history/01-history-backend.md) | Shared types, store, close, restore, expiry, requests, mobile access | none |
 | 2 | [02-names-backend.md](2026-12-22-chat-names-and-history/02-names-backend.md) | Terminal conversation ids, first message, built-in action, namer | 1 |
 | 3 | [03-desktop.md](2026-12-22-chat-names-and-history/03-desktop.md) | Tab length, Chats panel, Reopen Closed Chat | 1, 2 |
 | 4 | [04-mobile.md](2026-12-22-chat-names-and-history/04-mobile.md) | iPad panel, iPhone swipe and screen | 1–3, and TSK-32/33 merged |

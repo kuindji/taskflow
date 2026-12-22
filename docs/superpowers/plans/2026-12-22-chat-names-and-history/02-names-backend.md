@@ -25,6 +25,8 @@ Add it to the injectable `nativeSessionDiscovery` deps as `find`. `exclude` is t
 
 `claimNativeIdQueued(sessionId, token, id)` stores the id and expects the caller to hold the session's queue. The launch search and the `attention` look enter the queue to call it; `retireQueued` already holds it and calls it directly, because queueing there would wait for itself. It stores nothing before checking again that the launch token is current, that no rival appeared, and that no open ref, of any instance, or entry holds the id. Finding none keeps the look due.
 
+A look also needs the launch lock, which works across instances: try to take it without waiting (`tryAcquireNativeSessionLaunchLock`), hold it until the id is stored, and if it is taken, claim nothing and stay due. A launch with a prompt holds it from before the agent starts until its own search ends, so its conversation can't be claimed before its ref is visible.
+
 Not covered, and accepted: another instance's chat that is in its master workspace or was closed before it got an id, and the same agent started by hand in the same folder, outside Taskflow's chats, at the same moment.
 
 - [ ] Check per agent whether it writes its conversation at launch or at the first message. For one that writes at launch, a rival counts even if it sent nothing. Note the result in the handoff.
@@ -32,7 +34,7 @@ Not covered, and accepted: another instance's chat that is in its master workspa
   - a conversation created 60 seconds after launch is found after Enter and `attention`.
   - no look before Enter; a launch prompt counts as Enter.
   - **two Codex chats in one folder, both sent, one file visible:** neither takes it, during the launch search, on `attention` and on close.
-  - a chat without an id in another instance, same folder: no claim.
+  - a chat without an id in another instance, same folder: no claim. The launch lock is taken: no claim, and the next look works.
   - the chat was closed and restored while a look was running: the late result is dropped.
   - **two Codex chats in one folder, only B used:** B gets the id, A never does, also when A's status changes.
   - two unclaimed candidates: null, and the chat stays without an id.

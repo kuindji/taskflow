@@ -144,6 +144,8 @@ Layout: `<root>/<instanceId>/<sessionId>/entry.json` and `transcript.sdk.jsonl`.
 | set | the history copy if it has content, else the one in `session-logs` |
 | not set | the one in `session-logs` if it has content, else the history copy |
 
+Whenever the history copy is the good one, repair moves it with `returnTranscript`, which sets `returning` before it copies. A crash during the repair itself is then covered by the same table.
+
 This holds because of the write order: closing writes the entry, moves the transcript, then removes the ref; restoring adds the ref, marks `returning`, moves the transcript, reserves the resume, then forgets the entry.
 
 **Archived tasks:** a ref of this instance on an archived task goes into history, as in 1.4. It is there because another instance archived the task (or because of a crash).
@@ -157,6 +159,7 @@ Start-up order in `index.ts`: `mediaStore.init()`, closed-chat `init()`, `repair
   - crash after the transcript moved, ref present: same result.
   - **crash during a fallback copy**, closing (partial copy in history) and restoring (partial copy in `session-logs`, `returning` set): the complete transcript ends up in `session-logs`.
   - restore crashed after the ref was added: same result.
+  - **repair itself crashes** halfway through copying from history: the next start still ends with the complete transcript.
   - **crash while `cancelReturn` copies back** (partial copy in history, `returning` cleared): the complete transcript stays in `session-logs`.
   - finished close (entry, no ref): entry and transcript untouched, and media older than 24 hours survives the sweep.
   - entry whose task file is missing: kept. With a deletion mark for that task: removed with transcript and media.

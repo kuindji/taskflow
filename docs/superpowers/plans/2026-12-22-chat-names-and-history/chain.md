@@ -9,7 +9,7 @@ One section per fresh Taskflow session, so each keeps a small context. The same 
 ## Every session
 
 1. Read `handoff.md`, the index (`../2026-12-22-chat-names-and-history.md`), then your section. Read the parts of the spec it covers.
-2. Do only the section under **Next step**. Section 1 is the largest; it may be split after 1.3, with the rest as the next session.
+2. Do only the section under **Next step**. Section 1 is two sessions: 1a is tasks 1.1–1.3, 1b is 1.4–1.6.
 3. Line numbers in the plan are from `e8c63d42` and drift. Go by the names.
 4. Run the section's checks.
 5. Review your commits (below). Verify every finding against the code, fix the confirmed ones with a failing test first, and review again until no confirmed P1 or P2 is left. Eight rounds is the ceiling; then stop and report.

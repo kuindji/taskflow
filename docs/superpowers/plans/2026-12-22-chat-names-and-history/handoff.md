@@ -3,11 +3,11 @@
 ## Status
 
 - Spec approved by the owner on 2026-12-22.
-- Plan written 2026-12-22, base `e8c63d42`. Codex review round 1: 15 findings, all confirmed in the code and fixed in the plan. Round 2: 7 findings, fixed; one in part (a terminal restore answers `resumed` at start and may fall back within 10 seconds, on purpose). Round 3: 4 findings; three fixed, the cross-instance one narrowed and its rest accepted (2.1, "Not covered"). Round 4: running.
+- Plan written 2026-12-22, base `e8c63d42`. Sol reviewed it four times (15, 7, 4, 2 findings). All fixed or, where the plan says so, accepted. The fixes for the last two (repair uses `returnTranscript`; a look needs the launch lock) were not reviewed again: include them in the reviews of 1a and 2.
 - Sections 1–5: not started.
 - Plan approved by the owner on 2026-12-22: Claude implements, Sol reviews, chained Taskflow sessions. See `chain.md`.
 
-**Next step:** finish the Codex review of the plan, then Section 1.
+**Next step:** Section 1a (tasks 1.1–1.3). Then 1b (1.4–1.6), 2, 3, 4, 5.
 
 Update this file at the end of each section: what is done, commit hashes, anything that differs from the plan.
 
@@ -25,5 +25,13 @@ Update this file at the end of each section: what is done, commit hashes, anythi
 - Lint in this worktree: `.oxlintrc.json` ignores `**/.worktrees/`, so plain `oxlint` checks nothing here. Lint with a copy of the config without that line, and don't commit the copy.
 - `mock.module` leaks between test files: run React component tests one file at a time.
 - Never bring an app to the front while testing. One simulator at a time; shut it down after.
+
+## Tell the owner at the end
+
+- Chats open when this ships keep their names.
+- Two terminal chats of one agent in one folder, both messaged before either is identified, can't be restored (not Claude, Pi or SDK).
+- Terminal Claude waits up to 2 seconds per message for the report hook; normally not noticeable.
+- iPad in a narrow Split View reaches Chats as on iPhone.
+- A terminal restore that fails within 10 seconds goes back to history with the reason.
 
 ## Log
