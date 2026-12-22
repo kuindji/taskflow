@@ -65,3 +65,33 @@ export function buildCodexCommands(skills: readonly CodexSkill[]): SdkCommand[] 
             .map(({ name, description }) => toSdkCommand({ name, description, kind: "skill" })),
     ];
 }
+
+export type CodexRoute =
+    | { kind: "turn" }
+    | { kind: "compact" }
+    | { kind: "review"; instructions: string | null }
+    | { kind: "skill"; skill: CodexSkill; args: string }
+    | { kind: "refused"; message: string };
+
+/** `skills: null` = list not loaded; an unknown name is then `skills-needed`. */
+export function routeCodexPrompt(
+    text: string,
+    hasImages: boolean,
+    skills: readonly CodexSkill[] | null,
+): CodexRoute | { kind: "skills-needed" } {
+    const findSkill = (name: string) => skills?.find((skill) => skill.name === name);
+    const command = parseSlashCommand(text, (name) => findSkill(name) !== undefined);
+    if (!command) return { kind: "turn" };
+    const { name, args } = command;
+    if (name === "compact" || name === "review") {
+        if (name === "compact" && args) {
+            return { kind: "refused", message: "Codex takes no instructions with /compact" };
+        }
+        if (hasImages) return { kind: "refused", message: `/${name} can't take images` };
+        return name === "compact" ? { kind: name } : { kind: name, instructions: args || null };
+    }
+    const skill = findSkill(name);
+    if (skill) return { kind: "skill", skill, args };
+    if (skills === null) return { kind: "skills-needed" };
+    return { kind: "refused", message: `Codex has no /${name} command in SDK chat.` };
+}

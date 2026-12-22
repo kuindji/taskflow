@@ -28,7 +28,12 @@ import {
     type JsonRpcServerRequestResponder,
     type JsonRpcStdioClientOptions,
 } from "../jsonrpc-stdio";
-import type { SdkDriverCallbacks, SdkDriverStartContext, SdkPromptImage } from "../types";
+import {
+    SdkDefinitivePreDeliveryError,
+    type SdkDriverCallbacks,
+    type SdkDriverStartContext,
+    type SdkPromptImage,
+} from "../types";
 import codexSchemasFixture from "./fixtures/codex-schemas.json";
 import { createMediaStore, type MediaStore } from "../../media/media-store";
 import {
@@ -4855,6 +4860,180 @@ describe("CodexAppServerDriver commands", () => {
             await handle.sendPrompt("hello");
             expect(rpcMethods(h)).toEqual(["initialize", "thread/start", "turn/start"]);
             await handle.close();
+        });
+    });
+
+    function userItems(events: SdkStreamEvent[]) {
+        return events.flatMap((e) =>
+            e.type === "item.upsert" && e.item.kind === "user_message" ? [e.item] : [],
+        );
+    }
+
+    async function caught(promise: Promise<unknown> | undefined): Promise<unknown> {
+        try {
+            await promise;
+        } catch (err) {
+            return err;
+        }
+        throw new Error("Expected a rejection");
+    }
+
+    describe("skills", () => {
+        const IMAGE: SdkPromptImage = {
+            id: "att-1",
+            name: "shot.png",
+            mimeType: "image/png",
+            sizeBytes: 1,
+            file: "/store/att-1.png",
+        };
+
+        function echo(h: FakeRpcHarness, id: string, text: string, method = "item/started") {
+            h.emitNotification(method, {
+                threadId: THREAD,
+                turnId: "turn-1",
+                item: { type: "userMessage", id, content: [{ type: "text", text }] },
+            });
+        }
+
+        test("validatePrompt refuses what can't run and passes what isn't known yet", async () => {
+            const lookup = Promise.withResolvers<unknown>();
+            const { handle } = await startSession({ skillsList: () => lookup.promise });
+            expect(() => handle.validatePrompt?.("/nope")).not.toThrow();
+            expect(() => handle.validatePrompt?.("/review", [IMAGE])).toThrow(
+                new SdkDefinitivePreDeliveryError("/review can't take images"),
+            );
+            lookup.resolve(skillsReply(UNSLOP));
+            await handle.listCommands?.();
+            expect(() => handle.validatePrompt?.("/unslop x", [IMAGE])).not.toThrow();
+            expect(() => handle.validatePrompt?.("/nope")).toThrow(
+                new SdkDefinitivePreDeliveryError("Codex has no /nope command in SDK chat."),
+            );
+            await handle.close();
+        });
+
+        test("a skill goes out as a skill entry, its mention, then images", async () => {
+            const { cb, handle, h } = await startSession({ skillsList: () => skillsReply(UNSLOP) });
+            await handle.sendPrompt("/unslop fix this", [IMAGE]);
+            const params = requestParams(h, "turn/start");
+            expect(params).toMatchObject({
+                input: [
+                    { type: "skill", name: "unslop", path: "/skills/unslop/SKILL.md" },
+                    { type: "text", text: "$unslop fix this" },
+                    { type: "localImage", path: "/store/att-1.png" },
+                ],
+            });
+            assertValidSchema(params, codexSchemasFixture.schemas["turn/start"], "skill turn");
+
+            echo(h, "native-1", "$unslop fix this");
+            echo(h, "native-1", "$unslop fix this", "item/completed");
+            const items = userItems(cb.events);
+            expect(new Set(items.map((i) => i.id)).size).toBe(1);
+            expect(new Set(items.map((i) => i.text))).toEqual(new Set(["/unslop fix this"]));
+            await handle.close();
+        });
+
+        test("an echo before the turn/start reply also shows what was typed", async () => {
+            const reply = Promise.withResolvers<unknown>();
+            const { cb, handle, h } = await startSession({
+                skillsList: () => skillsReply(UNSLOP),
+                onRequest: (method) => (method === "turn/start" ? reply.promise : undefined),
+            });
+            await handle.listCommands?.();
+            const sent = handle.sendPrompt("/unslop");
+            await Bun.sleep(1);
+            echo(h, "native-1", "$unslop");
+            reply.resolve({ turn: { id: "turn-1", status: "inProgress", items: [] } });
+            await sent;
+            echo(h, "native-1", "$unslop", "item/completed");
+            const items = userItems(cb.events);
+            expect(new Set(items.map((i) => i.id)).size).toBe(1);
+            expect(new Set(items.map((i) => i.text))).toEqual(new Set(["/unslop"]));
+            await handle.close();
+        });
+
+        test("a late echo with a steer pending: both messages keep their own text", async () => {
+            const steer = Promise.withResolvers<unknown>();
+            const { cb, handle, h } = await startSession({
+                skillsList: () => skillsReply(UNSLOP),
+                onRequest: (method) => (method === "turn/steer" ? steer.promise : undefined),
+            });
+            await handle.sendPrompt("/unslop fix this");
+            const steered = handle.steerPrompt?.("and that");
+            echo(h, "native-1", "$unslop fix this");
+            echo(h, "native-2", "and that");
+            steer.resolve({});
+            await steered;
+            const textById = new Map(userItems(cb.events).map((i) => [i.id, i.text]));
+            expect([...textById.values()].sort()).toEqual(["/unslop fix this", "and that"]);
+            await handle.close();
+        });
+
+        test("an unloaded list is asked for once more, and the skill runs", async () => {
+            let calls = 0;
+            const { handle, h } = await startSession({
+                skillsList: () => {
+                    calls += 1;
+                    if (calls === 1) throw new Error("not yet");
+                    return skillsReply(UNSLOP);
+                },
+            });
+            await Bun.sleep(1);
+            await handle.sendPrompt("/unslop");
+            expect(calls).toBe(2);
+            expect(requestParams(h, "turn/start")).toMatchObject({
+                input: [{ type: "skill" }, { type: "text", text: "$unslop" }],
+            });
+            await handle.close();
+        });
+
+        test("a list that still can't load refuses the prompt without sending it", async () => {
+            const { handle, h } = await startSession({
+                skillsList: () => {
+                    throw new Error("broken");
+                },
+            });
+            await Bun.sleep(1);
+            const err = await caught(handle.sendPrompt("/unslop"));
+            expect(err).toBeInstanceOf(SdkDefinitivePreDeliveryError);
+            expect((err as Error).message).toBe("Couldn't load Codex skills");
+            expect(rpcMethods(h)).not.toContain("turn/start");
+
+            // The session is still usable.
+            await handle.sendPrompt("hello");
+            expect(rpcMethods(h)).toContain("turn/start");
+            await handle.close();
+        });
+
+        test("skills/changed while a skill waits: the old path is never used", async () => {
+            const lookups: Array<ReturnType<typeof Promise.withResolvers<unknown>>> = [];
+            const { handle, h } = await startSession({
+                skillsList: () => {
+                    const lookup = Promise.withResolvers<unknown>();
+                    lookups.push(lookup);
+                    return lookup.promise;
+                },
+            });
+            const sent = handle.sendPrompt("/unslop");
+            h.emitNotification("skills/changed", {});
+            lookups[0]?.resolve(skillsReply(skill("unslop", "/old")));
+            await Bun.sleep(1);
+            expect(rpcMethods(h)).not.toContain("turn/start");
+            lookups[1]?.resolve(skillsReply(skill("unslop", "/new")));
+            await sent;
+            expect(requestParams(h, "turn/start")).toMatchObject({
+                input: [{ type: "skill", name: "unslop", path: "/new" }, {}],
+            });
+            await handle.close();
+        });
+
+        test("closing while a skill waits for the list sends nothing", async () => {
+            const lookup = Promise.withResolvers<unknown>();
+            const { handle, h } = await startSession({ skillsList: () => lookup.promise });
+            const sent = caught(handle.sendPrompt("/unslop"));
+            await handle.close();
+            lookup.resolve(skillsReply(UNSLOP));
+            expect(await sent).toBeInstanceOf(SdkDefinitivePreDeliveryError);
+            expect(rpcMethods(h)).not.toContain("turn/start");
         });
     });
 });

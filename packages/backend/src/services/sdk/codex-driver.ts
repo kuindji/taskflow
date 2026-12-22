@@ -40,7 +40,13 @@ import {
 import appPackage from "../../../../../electron/package.json";
 import { inheritedAgentHome } from "../agent-accounts";
 import { extractToolOutputImageBlocks } from "../media/tool-images";
-import { buildCodexCommands, parseCodexSkills, type CodexSkill } from "./codex-commands";
+import {
+    buildCodexCommands,
+    parseCodexSkills,
+    routeCodexPrompt,
+    type CodexRoute,
+    type CodexSkill,
+} from "./codex-commands";
 import type { StopProcess } from "../process-stopper";
 import { buildShellPath } from "../shell-path";
 import {
@@ -411,9 +417,14 @@ interface CodexPendingPrompt {
     images: SdkPromptImage[];
 }
 
-/** `turn/start` input: the text entry (omitted when empty), then one `localImage` per image. */
-function buildTurnInput(text: string, images: SdkPromptImage[]): Array<Record<string, unknown>> {
+/** `turn/start` input: a skill entry if any, the text (omitted when empty), then one `localImage` per image. */
+function buildTurnInput(
+    text: string,
+    images: SdkPromptImage[],
+    skill?: CodexSkill,
+): Array<Record<string, unknown>> {
     return [
+        ...(skill ? [{ type: "skill", name: skill.name, path: skill.path }] : []),
         ...(text.length > 0 ? [{ type: "text", text }] : []),
         ...images.map((image) => ({ type: "localImage", path: image.file })),
     ];
@@ -1048,6 +1059,10 @@ export class CodexAppServerDriver implements SdkSessionDriver {
         const userMessageCodexIdMap = new Map<string, string>();
         const turnPrimaryUserRawId = new Map<string, string>();
         const turnPrimaryPromptText = new Map<string, string>();
+        // Turns whose prompt Codex echoes in other words than the user typed (`$skill rest`).
+        const turnPrimaryTypedText = new Map<string, string>();
+        /** The same two texts while `turn/start` is in flight and the turn has no id yet. */
+        let dispatchSkillTexts: { wire: string; typed: string } | null = null;
         const pendingSteersByTurn = new Map<
             string,
             Array<{
@@ -1326,6 +1341,7 @@ export class CodexAppServerDriver implements SdkSessionDriver {
             userMessageIdByTurn.delete(targetTurnId);
             turnPrimaryUserRawId.delete(targetTurnId);
             turnPrimaryPromptText.delete(targetTurnId);
+            turnPrimaryTypedText.delete(targetTurnId);
             const evictedSteers = pendingSteersByTurn.get(targetTurnId);
             pendingSteersByTurn.delete(targetTurnId);
             if (evictedSteers) {
@@ -1363,6 +1379,7 @@ export class CodexAppServerDriver implements SdkSessionDriver {
                 userMessageCodexIdMap.clear();
                 turnPrimaryUserRawId.clear();
                 turnPrimaryPromptText.clear();
+                turnPrimaryTypedText.clear();
                 pendingSteersByTurn.clear();
                 userAttachmentsById.clear();
                 return;
@@ -1630,7 +1647,11 @@ export class CodexAppServerDriver implements SdkSessionDriver {
 
             switch (rawType) {
                 case "userMessage": {
-                    const text = extractUserMessageText(rawItem.content);
+                    const echoedText = extractUserMessageText(rawItem.content);
+                    if (dispatchSkillTexts && !completedTurnIds.has(turnId)) {
+                        turnPrimaryPromptText.set(turnId, dispatchSkillTexts.wire);
+                        turnPrimaryTypedText.set(turnId, dispatchSkillTexts.typed);
+                    }
                     const existingTurnUserId = userMessageIdByTurn.get(turnId);
                     const turnSteers = pendingSteersByTurn.get(turnId);
                     const echoedClientId =
@@ -1657,7 +1678,7 @@ export class CodexAppServerDriver implements SdkSessionDriver {
                         );
                         const primaryText = turnPrimaryPromptText.get(turnId);
                         if (hasSyntheticPrimary && unmatchedSteer !== undefined) {
-                            const trimmed = text.trim();
+                            const trimmed = echoedText.trim();
                             const matchesPrimary =
                                 primaryText !== undefined && trimmed === primaryText;
                             const matchesSteer = trimmed === unmatchedSteer.text.trim();
@@ -1704,12 +1725,14 @@ export class CodexAppServerDriver implements SdkSessionDriver {
                         matchedSteerAttachments ??
                         matchDispatchAttachments(rawItem.content);
                     if (attachments) userAttachmentsById.set(canonicalId, attachments);
+                    const isPrimary = canonicalId === userMessageIdByTurn.get(turnId);
+                    const typedText = isPrimary ? turnPrimaryTypedText.get(turnId) : undefined;
                     const item: SdkTurnItem = {
                         id: canonicalId,
                         turnId,
                         createdAt,
                         kind: "user_message",
-                        text,
+                        text: typedText ?? echoedText,
                         ...(attachments ? { attachments } : {}),
                     };
                     activeItemsById.set(canonicalId, item);
@@ -2046,11 +2069,31 @@ export class CodexAppServerDriver implements SdkSessionDriver {
             }
         };
 
+        /** Routes a name the driver doesn't know yet, after one more try at the skill list. */
+        const routeAfterLoadingSkills = async (prompt: CodexPendingPrompt): Promise<CodexRoute> => {
+            await loadSkills().catch(() => undefined);
+            if (closed || closing || forceStopping) {
+                throw new SdkDefinitivePreDeliveryError("Codex SDK session is closed");
+            }
+            const route = routeCodexPrompt(prompt.text, prompt.images.length > 0, skills);
+            if (route.kind === "skills-needed") {
+                throw new SdkDefinitivePreDeliveryError("Couldn't load Codex skills");
+            }
+            return route;
+        };
+
         const dispatchTurn = async (prompt: CodexPendingPrompt): Promise<void> => {
             if (!threadId) {
                 throw new Error("Codex thread is not initialized");
             }
             const { text, images } = prompt;
+            const known = routeCodexPrompt(text, images.length > 0, skills);
+            const route =
+                known.kind === "skills-needed" ? await routeAfterLoadingSkills(prompt) : known;
+            if (route.kind === "refused") throw new SdkDefinitivePreDeliveryError(route.message);
+            const skill = route.kind === "skill" ? route.skill : undefined;
+            const wireText =
+                route.kind === "skill" ? `$${route.skill.name} ${route.args}`.trim() : text;
             const attachments = images.map(promptImageAttachment);
             const sentModel = currentModel;
             const sentEffort = currentEffort;
@@ -2058,7 +2101,7 @@ export class CodexAppServerDriver implements SdkSessionDriver {
             const sandboxPolicy = resolveTurnSandboxPolicy();
             const turnStartParams: Record<string, unknown> = {
                 threadId,
-                input: buildTurnInput(text, images),
+                input: buildTurnInput(wireText, images, skill),
                 ...(sentModel ? { model: sentModel } : {}),
                 ...(sentEffort ? { effort: sentEffort } : {}),
                 ...(currentApprovalPolicy ? { approvalPolicy: currentApprovalPolicy } : {}),
@@ -2071,6 +2114,7 @@ export class CodexAppServerDriver implements SdkSessionDriver {
             images.forEach((image, index) => {
                 dispatchAttachmentsByPath.set(image.file, attachments[index]);
             });
+            if (skill) dispatchSkillTexts = { wire: wireText, typed: text };
             let response: unknown;
             try {
                 response = await rpc.request("turn/start", turnStartParams);
@@ -2086,6 +2130,7 @@ export class CodexAppServerDriver implements SdkSessionDriver {
                 }
                 throw err;
             } finally {
+                dispatchSkillTexts = null;
                 dispatchAttachmentsByPath.clear();
                 if (sentModel) inFlightModelOverrides = Math.max(0, inFlightModelOverrides - 1);
                 if (sentEffort) inFlightEffortOverrides = Math.max(0, inFlightEffortOverrides - 1);
@@ -2104,7 +2149,8 @@ export class CodexAppServerDriver implements SdkSessionDriver {
                         const fallbackUserId = `user-${returnedTurnId}`;
                         if (!completedTurnIds.has(returnedTurnId)) {
                             userMessageIdByTurn.set(returnedTurnId, fallbackUserId);
-                            turnPrimaryPromptText.set(returnedTurnId, text.trim());
+                            turnPrimaryPromptText.set(returnedTurnId, wireText.trim());
+                            if (skill) turnPrimaryTypedText.set(returnedTurnId, text);
                             if (attachments.length > 0) {
                                 userAttachmentsById.set(fallbackUserId, attachments);
                             }
@@ -3126,6 +3172,13 @@ export class CodexAppServerDriver implements SdkSessionDriver {
             listCommands: async () => {
                 if (skills === null) await loadSkills().catch(() => undefined);
                 return buildCodexCommands(skills ?? []);
+            },
+
+            validatePrompt: (text: string, images: SdkPromptImage[] = []): void => {
+                const route = routeCodexPrompt(text, images.length > 0, skills);
+                if (route.kind === "refused") {
+                    throw new SdkDefinitivePreDeliveryError(route.message);
+                }
             },
 
             sendPrompt: async (text: string, images: SdkPromptImage[] = []): Promise<void> => {
