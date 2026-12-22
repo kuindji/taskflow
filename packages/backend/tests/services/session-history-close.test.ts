@@ -270,6 +270,23 @@ describe("closing a chat into history", () => {
             expect(await sessionsOf()).toEqual([]);
         });
 
+        it("doesn't pass for closed when the task could not be read a moment ago", async () => {
+            const { lifecycle, closedChats, store } = harness;
+            const id = await startSdkChat();
+            const lists = { getTask: store.getTask, listTasks: store.listTasks };
+            harness.driver.last().handle.close = async () => {
+                store.getTask = () => Promise.resolve(null);
+                store.listTasks = async () => {
+                    Object.assign(store, lists);
+                    return [];
+                };
+            };
+            await expectRejects(lifecycle.closeClientSession(id), "can't be read right now");
+            await lifecycle.closeClientSession(id);
+            expect(closedChats.get(id)).toBeDefined();
+            expect(await sessionsOf()).toEqual([]);
+        });
+
         it("is only open when it was stored but the task can't be written", async () => {
             const { lifecycle, closedChats, store } = harness;
             const id = await startSdkChat();
@@ -476,6 +493,46 @@ describe("closing a chat into history", () => {
             expect(await store.getTask(taskId)).not.toBeNull();
             expect(closedChats.get(terminal)).toBeDefined();
             driver.last().handle.close = async () => {};
+        });
+
+        it("shows the chats it stopped as interrupted when deleting a task fails", async () => {
+            const { lifecycle, store, driver } = harness;
+            const stopped = await startSdkChat();
+            const running = await startSdkChat();
+            driver.last().handle.close = () => Promise.reject(new Error("still running"));
+            const remove = (work: () => Promise<unknown>) =>
+                lifecycle.withTaskCascadeRemoval(taskId, work, { chats: "delete" });
+            await expectRejects(
+                remove(() => store.deleteTask(taskId)),
+                "still running",
+            );
+            expect((await refOf(stopped))?.state).toBe("interrupted");
+            expect((await refOf(running))?.state).toBe("live");
+
+            driver.last().handle.close = async () => {};
+            await expectRejects(
+                remove(() => Promise.reject(new Error("locked"))),
+                "locked",
+            );
+            expect((await refOf(running))?.state).toBe("interrupted");
+        });
+
+        it("keeps the history of a task that is still there after the deletion", async () => {
+            const { lifecycle, store, closedChats } = harness;
+            const id = await startSdkChat();
+            await lifecycle.closeClientSession(id);
+            await store.archiveTask(taskId);
+            await lifecycle.withTaskCascadeRemoval(
+                taskId,
+                async () => {
+                    // Another client, before this one gets to the record.
+                    await store.unarchiveTask(taskId);
+                    await store.deleteArchived(taskId);
+                },
+                { chats: "delete" },
+            );
+            expect(await store.getTask(taskId)).not.toBeNull();
+            expect(closedChats.get(id)).toBeDefined();
         });
 
         it("keeps nothing of a chat whose process exits after its task was deleted", async () => {

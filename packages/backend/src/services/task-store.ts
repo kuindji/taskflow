@@ -2997,7 +2997,10 @@ export class TaskStore {
         });
     }
 
-    /** Also takes the archived copy that an interrupted unarchive left: it could bring the task back. */
+    /**
+     * Also takes the archived copy that an interrupted unarchive left: it could bring
+     * the task back. The sessions it names may have moved to another task since.
+     */
     async deleteTask(id: string): Promise<void> {
         await this.deleteTaskRecordAndHistory(id, this.taskPath(id), this.archivePath(id));
     }
@@ -3016,15 +3019,14 @@ export class TaskStore {
         filePath: string,
         copyPath?: string,
     ): Promise<void> {
-        const sessionIds: string[] = [];
+        let sessionIds: string[] = [];
         await this.withTaskMutation(id, async () => {
-            const copy = copyPath ? await this.readTaskRecord(copyPath) : "absent";
-            for (const record of [await this.readTask(filePath), copy]) {
-                if (record === null || typeof record === "string") continue;
-                sessionIds.push(...record.sessions.map((session) => session.id));
-            }
+            const task = await this.readTask(filePath);
+            sessionIds = task?.sessions.map((session) => session.id) ?? [];
             // First, so a crash between the two can't leave only the copy.
-            if (copyPath && copy !== "absent") await this.removeTaskRecord(copyPath, id);
+            if (copyPath && (await this.readTaskRecord(copyPath)) !== "absent") {
+                await this.removeTaskRecord(copyPath, id);
+            }
             await this.removeTaskRecord(filePath, id);
         });
         await this.deleteTaskSessionHistory(id);

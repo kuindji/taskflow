@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { mkdir, mkdtemp, realpath, rm, stat, utimes, writeFile } from "fs/promises";
+import { mkdir, mkdtemp, readFile, realpath, rm, stat, utimes, writeFile } from "fs/promises";
 import { tmpdir } from "os";
 import { join } from "path";
 import type { SessionRef } from "@taskflow/shared";
@@ -83,6 +83,25 @@ describe("TaskStore removes session media stores", () => {
         await store.deleteTask(task.id);
         expect(await exists(dir)).toBe(false);
         expect(await exists(other)).toBe(true);
+    });
+
+    test("deleting a task spares a chat only an outdated archived copy names", async () => {
+        const { task, project } = await makeTask("copy", [ref("s-moved")]);
+        const target = await store.createTask({
+            projectId: project.id,
+            title: "Target",
+            description: "",
+        });
+        const dir = await seedMedia("s-moved");
+        // What an unarchive that was cut short leaves.
+        const active = await readFile(join(tempDir, "tasks", `${task.id}.json`), "utf-8");
+        await store.archiveTask(task.id);
+        await writeFile(join(tempDir, "tasks", `${task.id}.json`), active);
+        await store.updateTask(task.id, { sessions: [] });
+        await store.updateTask(target.id, { sessions: [ref("s-moved")] });
+        await store.deleteTask(task.id);
+        expect(await store.getArchived(task.id)).toBeNull();
+        expect(await exists(dir)).toBe(true);
     });
 
     test("deleting an archived task removes its sessions' stores", async () => {

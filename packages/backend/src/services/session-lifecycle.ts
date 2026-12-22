@@ -118,7 +118,7 @@ const EXITED_BEFORE_PUBLICATION = "CLI session exited before publication";
 function restoreFailureReason(error: unknown): string {
     const message = error instanceof Error ? error.message : String(error);
     if (message === EXITED_BEFORE_PUBLICATION) return CONVERSATION_NOT_REOPENED;
-    return message.includes("No conversation found") ? CONVERSATION_GONE : message;
+    return /no (conversation|rollout) found/i.test(message) ? CONVERSATION_GONE : message;
 }
 
 /** False only when the folder is certainly gone. */
@@ -1112,8 +1112,13 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
             const retiredOwner = closedChats?.get(sessionId)?.owner;
             const owner = retiredOwner ?? knownOwner;
             if (!owner) return;
-            // Another instance may be writing the task: then the chat can still be in it.
-            if (!retiredOwner && (await taskStore.ownerRecordState(owner)) === "unreadable") {
+            // Another instance may be writing the task, or was a moment ago: then the
+            // chat can still be in it.
+            if (
+                !retiredOwner &&
+                ((await taskStore.ownerRecordState(owner)) === "unreadable" ||
+                    (await findOwnedSessionRef(owner, sessionId)))
+            ) {
                 throw new Error("The chat's task can't be read right now. Try again.");
             }
             // Its last output may have come after it was closed. Nothing more: whatever
@@ -3463,7 +3468,9 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
                 await assertNoFailedStartupTeardown(id);
             }
 
-            await Promise.all(allSessionIds.map((id) => stopSession(id)));
+            const stops = await Promise.allSettled(allSessionIds.map((id) => stopSession(id)));
+            const failed = stops.find((stop) => stop.status === "rejected");
+            if (failed) throw failed.reason;
         } catch (error) {
             if (fenceInstalled) {
                 releaseOwnerFence(uniqueKeys);
@@ -3486,27 +3493,23 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
      * left stay open.
      */
     async function retireOwnerSessions(ownerKeys: string[]): Promise<void> {
-        const left: Array<{ owner: SessionOwner; ref: SessionRef }> = [];
         for (const owner of ownerKeys.map(ownerFromKey)) {
-            for (const ref of await listOwnedSessionRefs(owner)) left.push({ owner, ref });
-        }
-        try {
-            for (let next = left[0]; next; next = left[0]) {
-                const { owner, ref } = next;
-                await sessionQueue.run(ref.id, () => retireQueued(ref.id, owner));
-                left.shift();
+            for (const { id } of await listOwnedSessionRefs(owner)) {
+                await sessionQueue.run(id, () => retireQueued(id, owner));
             }
-        } catch (error) {
-            // Their processes are gone, so they must not look alive.
-            for (const { owner, ref } of left) {
-                if (ref.instance !== config.instanceId || !isAgentType(ref.type)) continue;
-                await sessionQueue.run(ref.id, async () => {
-                    if (await findOwnedSessionRef(owner, ref.id)) {
-                        await markInterrupted(owner, ref.id);
-                    }
+        }
+    }
+
+    /** The owners stay after all: chats whose agent was stopped must not look alive. */
+    async function markStoppedChats(ownerKeys: string[]): Promise<void> {
+        for (const owner of ownerKeys.map(ownerFromKey)) {
+            for (const { id, instance, type } of await listOwnedSessionRefs(owner)) {
+                if (instance !== config.instanceId || !isAgentType(type)) continue;
+                await sessionQueue.run(id, async () => {
+                    if (sdkSessionManager?.has(id) || ptyManager.has(id)) return;
+                    if (await findOwnedSessionRef(owner, id)) await markInterrupted(owner, id);
                 });
             }
-            throw error;
         }
     }
 
@@ -3538,9 +3541,18 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
             }
             if (deletedIds.size > 0) await closedChats?.markOwnersDeleted([...deletedIds]);
             const result = await taskStore.withOwnerLocks(uniqueKeys, work);
-            // Outside the locks, because it waits for the sessions' queues.
-            await deleteEntries(closedChats?.ofOwners(deletedIds) ?? [], () => true);
+            // Outside the locks, because it waits for the sessions' queues. An owner that
+            // is still there, unarchived meanwhile, keeps its history.
+            await deleteEntries(
+                closedChats?.ofOwners(deletedIds) ?? [],
+                async (entry) => (await taskStore.ownerRecordState(entry.owner)) === "absent",
+            );
             return result;
+        } catch (error) {
+            await markStoppedChats(uniqueKeys).catch((markError: unknown) => {
+                console.error("[session] Failed to mark stopped chats:", markError);
+            });
+            throw error;
         } finally {
             releaseFence?.();
         }
