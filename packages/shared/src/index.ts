@@ -1,5 +1,6 @@
 export * from "./types/notification";
 export * from "./types/dev-server";
+export * from "./types/provider-update";
 export * from "./types/tab-scope";
 export * from "./types/browser-tab";
 export * from "./types/sim-tab";

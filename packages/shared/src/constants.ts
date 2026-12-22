@@ -303,6 +303,10 @@ export const MSG = {
     DEV_SERVER_LIST: "devserver:list",
     DEV_SERVER_STOP: "devserver:stop",
 
+    // Agent CLI updates
+    PROVIDER_UPDATES_LIST: "provider-updates:list",
+    PROVIDER_UPDATE: "provider-updates:update",
+
     // Master workspace
     MASTER_SESSIONS_LIST: "master:sessions-list",
 
