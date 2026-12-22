@@ -2245,14 +2245,68 @@ export class CodexAppServerDriver implements SdkSessionDriver {
         };
 
         /**
+         * Puts the chat's current settings on the thread, for commands that take none themselves,
+         * and returns the access asked for. Runs inside `setConfigQueue`, so nothing changes
+         * meanwhile.
+         */
+        const applyThreadSettings = async (): Promise<CodexThreadAccess> => {
+            assertOpen();
+            const approvalPolicy = currentApprovalPolicy ?? threadDefaultApprovalPolicy;
+            const access = {
+                approvalPolicy,
+                approvalsReviewer: codexApprovalsReviewer({
+                    approvalPolicy,
+                    dangerouslyBypassApprovalsAndSandbox: dangerouslyBypass,
+                }),
+                sandboxPolicy: resolveTurnSandboxPolicy(),
+            };
+            let refused = false;
+            try {
+                await rpc.request(
+                    "thread/settings/update",
+                    {
+                        threadId,
+                        ...(currentModel ? { model: currentModel } : {}),
+                        ...(currentEffort ? { effort: currentEffort } : {}),
+                        ...access,
+                    },
+                    { timeoutMs: this.initTimeoutMs },
+                );
+            } catch (err) {
+                refused = err instanceof JsonRpcError;
+                throw err;
+            } finally {
+                // Without a refusal, Codex may have applied them even if the request failed.
+                if (!refused) {
+                    if (currentModel) modelSentOnPriorTurn = true;
+                    if (currentEffort) effortSentOnPriorTurn = true;
+                }
+            }
+            return access;
+        };
+
+        /** Runs `task` once earlier setting changes are done, and holds later ones until it is. */
+        const inConfigQueue = <T>(task: () => Promise<T>): Promise<T> => {
+            const run = setConfigQueue.then(task);
+            setConfigQueue = run.then(
+                () => undefined,
+                () => undefined,
+            );
+            return run;
+        };
+
+        /**
          * Codex answers `thread/compact/start` before the turn exists, and names the turn only in
          * `turn/started`. Like `turn/start`, this has no deadline of its own.
          */
         const dispatchCompact = async (typedText: string): Promise<void> => {
             const command = createCommandTurn("compact", typedText);
-            command.requested = true;
             commandTurn = command;
             try {
+                // Compact uses no tools, so it runs even if the settings didn't go through.
+                await inConfigQueue(applyThreadSettings).catch(() => undefined);
+                assertOpen();
+                command.requested = true;
                 await Promise.race([
                     command.started.promise,
                     rpc
@@ -2277,42 +2331,18 @@ export class CodexAppServerDriver implements SdkSessionDriver {
             command: CodexCommandTurn,
             instructions: string | null,
         ): Promise<{ reply: Promise<void> }> => {
-            assertOpen();
             const deadline = Date.now() + this.initTimeoutMs;
-            const approvalPolicy = currentApprovalPolicy ?? threadDefaultApprovalPolicy;
-            const access = {
-                approvalPolicy,
-                approvalsReviewer: codexApprovalsReviewer({
-                    approvalPolicy,
-                    dangerouslyBypassApprovalsAndSandbox: dangerouslyBypass,
-                }),
-                sandboxPolicy: resolveTurnSandboxPolicy(),
-            };
-            const markOverridesSent = (): void => {
-                if (currentModel) modelSentOnPriorTurn = true;
-                if (currentEffort) effortSentOnPriorTurn = true;
-            };
+            let access: CodexThreadAccess;
             try {
-                await rpc.request(
-                    "thread/settings/update",
-                    {
-                        threadId,
-                        ...(currentModel ? { model: currentModel } : {}),
-                        ...(currentEffort ? { effort: currentEffort } : {}),
-                        ...access,
-                    },
-                    { timeoutMs: this.initTimeoutMs },
-                );
+                access = await applyThreadSettings();
             } catch (err) {
-                // Without a refusal, Codex may have applied them all the same.
-                if (!(err instanceof JsonRpcError)) markOverridesSent();
+                if (err instanceof SdkDefinitivePreDeliveryError) throw err;
                 const reason = err instanceof Error ? err.message : String(err);
                 throw new SdkDefinitivePreDeliveryError(
                     `Couldn't apply this chat's settings to the review: ${reason}`,
                     { cause: err },
                 );
             }
-            markOverridesSent();
 
             while (!codexAccessMatches(access, reportedAccess)) {
                 assertOpen();
@@ -2370,14 +2400,9 @@ export class CodexAppServerDriver implements SdkSessionDriver {
             const command = createCommandTurn("review", typedText);
             commandTurn = command;
             try {
-                const request = setConfigQueue.then(() =>
+                const { reply } = await inConfigQueue(() =>
                     applyAccessAndRequestReview(command, instructions),
                 );
-                setConfigQueue = request.then(
-                    () => undefined,
-                    () => undefined,
-                );
-                const { reply } = await request;
                 await withDeadline(
                     Promise.race([command.started.promise.then(() => undefined), reply]),
                     this.initTimeoutMs,
@@ -3850,7 +3875,7 @@ export class CodexAppServerDriver implements SdkSessionDriver {
             setConfig: (payload: Omit<SdkSessionSetConfigPayload, "sessionId">): Promise<void> => {
                 // Serialize config updates so an async `config/read` lookup during a
                 // sandbox switch can never overwrite a concurrent approval/model change.
-                const run = setConfigQueue.then(async () => {
+                return inConfigQueue(async () => {
                     if (closed || closing || forceStopping) {
                         throw new Error("Codex SDK session is closed");
                     }
@@ -4019,8 +4044,6 @@ export class CodexAppServerDriver implements SdkSessionDriver {
                         });
                     }
                 });
-                setConfigQueue = run.catch(() => undefined);
-                return run;
             },
 
             close: (): Promise<void> => {

@@ -5204,6 +5204,17 @@ describe("CodexAppServerDriver commands", () => {
             turnCompleted(h, turnId, opts.status);
         }
 
+        /** Sends `/compact` and waits until Codex has the request; `sent` is still pending. */
+        async function requestCompact({
+            handle,
+            h,
+        }: Pick<Awaited<ReturnType<typeof startSession>>, "handle" | "h">) {
+            const sent = handle.sendPrompt("/compact");
+            expect(await isSettled(sent)).toBe(false);
+            expect(rpcMethods(h).at(-1)).toBe("thread/compact/start");
+            return { sent };
+        }
+
         test("resolves once the turn has started, and shows the typed text and the outcome", async () => {
             const { cb, handle, h } = await startSession();
             const sent = handle.sendPrompt("/compact");
@@ -5238,13 +5249,66 @@ describe("CodexAppServerDriver commands", () => {
             await handle.close();
         });
 
+        test("the chat's current settings reach the thread before the compact", async () => {
+            const { handle, h } = await startSession();
+            const switched = handle.setConfig?.({ model: "gpt-6.2-mini", sandbox: "read-only" });
+            const { sent } = await requestCompact({ handle, h });
+            await switched;
+            expect(rpcMethods(h).slice(-2)).toEqual([
+                "thread/settings/update",
+                "thread/compact/start",
+            ]);
+            expect(requestParams(h, "thread/settings/update")).toMatchObject({
+                threadId: THREAD,
+                model: "gpt-6.2-mini",
+                effort: "high",
+                sandboxPolicy: { type: "readOnly" },
+            });
+            playCompact(h);
+            await sent;
+            await handle.close();
+        });
+
+        test("a failed settings update doesn't stop the compact", async () => {
+            for (const failure of [new JsonRpcError(-32601, "no"), new Error("timed out")]) {
+                const { cb, handle, h } = await startSession({
+                    onRequest: (method) => {
+                        if (method === "thread/settings/update") throw failure;
+                        return undefined;
+                    },
+                });
+                const { sent } = await requestCompact({ handle, h });
+                expect(rpcMethods(h)).toContain("thread/settings/update");
+                playCompact(h);
+                await sent;
+                expect(assistantTexts(cb.events)).toEqual(["Conversation compacted"]);
+                await handle.close();
+            }
+        });
+
+        test("a session that ends during the settings update never sends the compact", async () => {
+            const update = Promise.withResolvers<unknown>();
+            const { handle, h } = await startSession({
+                onRequest: (method) =>
+                    method === "thread/settings/update" ? update.promise : undefined,
+            });
+            const sent = caught(handle.sendPrompt("/compact"));
+            expect(await isSettled(sent)).toBe(false);
+            expect(rpcMethods(h).at(-1)).toBe("thread/settings/update");
+            const closing = handle.close();
+            update.reject(new Error("closed"));
+            expect(await sent).toBeInstanceOf(SdkDefinitivePreDeliveryError);
+            await closing;
+            expect(rpcMethods(h)).not.toContain("thread/compact/start");
+        });
+
         test("the reply and the whole turn may arrive in one read", async () => {
             const reply = Promise.withResolvers<unknown>();
             const { cb, handle, h } = await startSession({
                 onRequest: (method) =>
                     method === "thread/compact/start" ? reply.promise : undefined,
             });
-            const sent = handle.sendPrompt("/compact");
+            const { sent } = await requestCompact({ handle, h });
             reply.resolve({});
             playCompact(h);
             await sent;
@@ -5259,7 +5323,7 @@ describe("CodexAppServerDriver commands", () => {
         test("nothing claims success after a failed or interrupted compact", async () => {
             for (const status of ["failed", "interrupted"]) {
                 const { cb, handle, h } = await startSession();
-                const sent = handle.sendPrompt("/compact");
+                const { sent } = await requestCompact({ handle, h });
                 playCompact(h, { status, tokens: false });
                 await sent;
                 expect(assistantTexts(cb.events)).toEqual([]);
@@ -5285,18 +5349,18 @@ describe("CodexAppServerDriver commands", () => {
             tokenUsage(h, "turn-1", 4_000, 4_000);
             turnCompleted(h, "turn-1");
 
-            const first = handle.sendPrompt("/compact");
+            const first = await requestCompact({ handle, h });
             playCompact(h);
-            await first;
+            await first.sent;
             expect(ofType(cb.events, "session.usage").at(-1)?.usage).toMatchObject({
                 inputTokens: 5_000,
                 contextTokens: 1_200,
                 contextWindowTokens: 200_000,
             });
 
-            const second = handle.sendPrompt("/compact");
+            const second = await requestCompact({ handle, h });
             playCompact(h, { turnId: "T2", tokens: false });
-            await second;
+            await second.sent;
             expect(ofType(cb.events, "session.usage").at(-1)?.usage).toMatchObject({
                 inputTokens: 5_000,
                 contextTokens: 0,
