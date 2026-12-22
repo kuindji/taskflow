@@ -9,9 +9,9 @@
 - Section 2: done 2026-12-22, commits `5f1e2295..cc7c3ea3`. Neon reviewed it in three rounds: no production bugs, five weak tests fixed, round 3 clean.
 - Section 3: done 2026-12-22, commits `e646f924..a316acd7`. Sol reviewed it in two rounds: one confirmed P2 (Home stayed on Settings after a revoked machine was removed or paired again), fixed. Two declined: the first incompatible handshake resets to Projects (the plan keeps `resetKey`), and the bar's `hitTest` ignores `pointerEvents` on its own host (nothing sets it). iPhone and iPad simulator checks passed.
 - Section 4: done 2026-12-22, commits `aefde8ee..c496164f`. Neon reviewed it in two rounds: two P2s (the tab said "Couldn't load limits." or "Reading limits…" while a reconnect was still under way), both fixed; round 2 clean. iPhone simulator checks passed.
-- Section 5: not started.
+- Section 5: done 2026-12-22, commits `2e3dba98..906d6af1`. Sol reviewed the whole plan's diff in four rounds: six P2s or smaller, all confirmed and fixed; round 4 found nothing. Details under "Section 5 results".
 
-**Next step:** Section 5.
+**Next step:** none for an agent. The owner tries it. Merging to `main`, a version bump, a push and a TestFlight upload wait until the owner asks. This branch changes native code, so the phone needs a new build.
 
 Update this file at the end of each section: what is done, commit hashes, anything that differs from the plan.
 
@@ -21,7 +21,7 @@ The plan index, then only your section's file, then the parts of the spec it cov
 
 ## Facts
 
-- t3code checkout: `/tmp/t3code-dbaq/src` at `fadb18476218cbc5b8c9d9b9cf0d0000accdb1ae` (711 MB, deleted in 5.7). If it is gone: shallow-clone `https://github.com/pingdotgg/t3code` into a new empty temporary folder.
+- t3code checkout: `/tmp/t3code-dbaq/src` at `fadb18476218cbc5b8c9d9b9cf0d0000accdb1ae` (deleted in 5.7). If it is gone: shallow-clone `https://github.com/pingdotgg/t3code` into a new empty temporary folder.
 - UsageTray source: `~/Projects/usage-tray`. Card pictures: `docs/plans/2026-12-17-usage-tray/evidence/`.
 - Verified live on 2026-12-22: Claude `get_usage` through the SDK (3.4 s, weekly 32%), Codex `account/rateLimits/read` (weekly is `primary`, `secondary` null), `agy usage --json`.
 - The Claude usage endpoint locks accounts out for up to an hour. Use fixtures while developing; make as few live Claude reads as possible.
@@ -113,6 +113,29 @@ The plan index, then only your section's file, then the parts of the spec it cov
 - React Native's `Switch` aligns itself to the top of a row on iOS; set `alignSelf: "center"`.
 - agent-device `swipe` takes four numbers now, without a duration.
 - Run component tests from the repo root: inside `packages/mobile` they all fail. Two fail on `main` too: `ChatFeed` "keeps expanded full-screen modal open…" and `HtmlRender` "shows title and expand button…".
-- TF iPhone has two saved "IKMax.local" machines from Sections 3 and 4; both sandboxes are gone.
 
-## Log
+## Section 5 results
+
+- Licenses: `THIRD_PARTY_LICENSES.md` names the three limit readers and the two native tab bar files. `gen-licenses.ts` changed nothing in `licenses.json`.
+- Typecheck passes. The changed files lint clean. `format:check` lists `packages/mobile/src/ui/GlassSurface.test.tsx`, which also needs formatting on `main`; left alone.
+- Tests on `906d6af1`, one process per file: 565 of 570 files pass. The other five fail on `main` too: `flow-runner`, `ChatFeed`, `HtmlRender`, TUI `controller`, and `menu-primitives`, which fails only now and then.
+- Live comparison: Taskflow at 15:20 and UsageTray at 15:38 on 2026-12-22 both said Claude 37%, Codex 41%, Antigravity 43%. Reset times match to the minute.
+- iPhone (iOS 27): all checks in 5.4 pass. iPad: all pass except the gaps below. iOS 18.2: the older full-width system bar works in light and dark, and the content clears it.
+
+Fixed in this section:
+
+- The largest text sizes cut the limits card and the Settings title (`ab059f3e`).
+- An account moved to another folder kept the old folder's reading (`155d3082`), then the fix dropped the readings of accounts that hadn't moved (`b9c27972`).
+- A refresh cut off by a dropped connection said "Couldn't load limits." (`50fb10aa`).
+- Ctrl-C no longer reached version and model probes, because Section 1 had put them in their own process group (`3d320b43`). Only the limits reader still does that.
+- A renamed account kept its old name until the next read, and a retry time already past was still shown (`906d6af1`).
+
+Not checked:
+
+- iPad: tapping inside a narrow window, because agent-device's taps don't land there (nor in Apple's Settings), and whether a chat draft survives narrowing the window. The draft did survive tab changes, rotation and a theme change.
+- VoiceOver itself, a physical iPhone or iPad, the packaged Electron app, and Windows.
+- On iOS 18 the project list was empty once while files were being edited. Two later pairings showed it, one of them after a fresh install. Hot reload is the likely cause, not a proven one.
+
+Seen and left alone: at the largest text size the sidebar's pills are clipped, and long machine names are cut in the sidebar and in Settings.
+
+The test simulators keep saved machines whose sandboxes are gone: two on TF iPhone (ports 47811 and 47812) and two on TF iPad. TF iPad was left in portrait with narrowed Taskflow and Settings windows.
