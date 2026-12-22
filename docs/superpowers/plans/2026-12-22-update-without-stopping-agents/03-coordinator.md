@@ -97,7 +97,7 @@ What blocks:
 5. `setLaunchFence(true)`, build the list and write it as pending. Launches re-check the fence in the tick they publish, so none can appear after the list.
 6. In one tick:
    - without force, check step 1 again;
-   - build the list again and keep it in memory as the final one;
+   - build the list again; if it differs from the written one, go back to step 5, and after three tries answer `save-failed`;
    - `activatePending()`;
    - start `shutdown(0)`.
 
@@ -110,10 +110,10 @@ There is one commit at a time. A repeated `commit` with the same `waitId` waits 
 **One point of no return.** A `cancel`, or an ordinary shutdown request, that arrives before step 6 wins. Every outcome other than `committed` undoes the steps taken: fence off, resumer unpaused, gate open, pending file deleted, wait holds back as they were. After step 6 the restart has won: `cancel` and a repeated `commit` answer `committed`, and a shutdown request only reports progress and leaves the list alone.
 
 The list:
-- Every chat that is live or starting at step 5. `cutOff` is `turnActive`, or background work left after the dev-server rule, or `sendUnconfirmed` when `hasTurns`. A starting chat is never cut off. `queueHeld` is the activity's `queueHeld`. A chat with `sendUnconfirmed` also gets a `check-message` report.
+- Every chat that is live or starting at step 5. `cutOff` is `turnActive`, or background work left after the dev-server rule, or `sendUnconfirmed` when `hasTurns`. A starting chat is never cut off. `queueHeld` is the activity's `queueHeld`, or true with `sendUnconfirmed`, so nothing overtakes that message. Such a chat also gets a `check-message` report.
 - `heldChats`: live chats started by this one during the wait that have had no turn.
 - `resumer.unfinishedEntries()` are carried over and replace the live entry for the same chat, unless that chat is `stopped`: then the live entry counts, with its queue on hold. `resumer.openReports()` are carried over too, without duplicates.
-- `onSessionsStopped` compares the written list with the final one, plus `cutOff` for chats in `turnsStartedWhileStopping()` (a chat's own timer fired in the last moment), and writes again if they differ. Holds caused by stopping the chats don't count: the final list is from step 6. If that write fails, the first list stands.
+- `onSessionsStopped` writes the list once more if `turnsStartedWhileStopping()` names a chat that isn't `cutOff` yet (a chat's own timer fired in the last moment). It changes nothing else: holds caused by stopping the chats don't count. If that write fails, the first list stands.
 - An ordinary quit removes both files before the process exits.
 - A leftover pending file is deleted at boot. A missing or broken list reads as null, and a broken one is logged.
 
@@ -124,14 +124,14 @@ The list:
   - A request that hangs → a `request` blocker with its label; repeated commits stay `not-ready` and the gate is open after each.
   - Cancel in each of steps 2–5 → `cancelled`, everything undone, an older active list unchanged. Cancel after step 6 → `committed`.
   - An ordinary shutdown request in step 5 → the commit answers `not-ready`, no list left. After step 6 → the list stays.
-  - With force, a turn finishes during the write → the final list has `cutOff: false`. A turn fails during the write → `queueHeld: true`.
+  - With force, a turn finishes during the write → the final list has `cutOff: false`. A turn fails during the write → `queueHeld: true` in the file before it is activated. A list that changes during every write → `save-failed`, everything undone.
   - The same `commit` sent twice while the first is writing → one shutdown, both answered `committed`; with the first ending `not-ready`, both say so.
   - A chat resumed from an older list, then stopped by the owner before its hand-off → the new list has `cutOff: false`, `queueHeld: true`.
   - An older list's `removeList` running after `activatePending()` → the new list stays.
   - `withoutList` after a `save-failed` → committed, no list. `withoutList` cancelled in step 5 → the older active list is still there.
   - `pause()` never settles → step 4 ends after 2 s.
   - The list can't be written → `save-failed`, chats still held, requests accepted again.
-  - Codex send unconfirmed: chat with turns → `cutOff` and a report; chat without turns → only the report.
+  - Codex send unconfirmed: chat with turns → `cutOff`, `queueHeld` and a report; chat without turns → `queueHeld` and the report. With B queued behind the unconfirmed A, a restart sends neither.
 - [ ] **Step 2: Failing test with the real lifecycle:** a create paused just before it publishes while a forced commit times out → the create fails, no session is left, and it isn't in the list. A resume paused at the same point → the chat stays `interrupted` and is in the list.
 - [ ] **Step 3:** Implement, tests pass. **Step 4:** Commit `feat(backend): wait for chats before a restart`.
 
