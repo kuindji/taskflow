@@ -126,6 +126,29 @@ describe("SdkComposer session options", () => {
         expect(patches).toEqual([{ permissionMode: "plan" }]);
     });
 
+    test("shows the context size above the capsule while idle, and nothing without one", () => {
+        const container = document.createElement("div");
+        document.body.appendChild(container);
+        root = createRoot(container);
+        const render = (contextLabel: string | null) =>
+            act(() => {
+                root?.render(
+                    <SdkComposer
+                        isRunning={false}
+                        contextLabel={contextLabel}
+                        onSendPrompt={() => {}}
+                        onInterrupt={() => {}}
+                    />,
+                );
+            });
+        render("42k / 200k (21%)");
+        expect(container.querySelector("[data-composer-context]")?.textContent).toBe(
+            "42k / 200k (21%)",
+        );
+        render(null);
+        expect(container.querySelector("[data-composer-context]")).toBeNull();
+    });
+
     test("Plan mode shows on the closed button and marks capsule as plan mode", () => {
         const { button } = renderComposer("plan");
         expect(button.textContent).toContain("Plan");

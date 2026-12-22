@@ -38,6 +38,7 @@ import {
     type SessionOwnerRef,
     type SessionStatus,
     type WsEvent,
+    pickSdkContextUsage,
 } from "@taskflow/shared";
 import type { ClientContext, WsPrincipal } from "../../ws/router";
 import type { SendToClientOptions } from "../../ws/server";
@@ -1732,7 +1733,7 @@ export class SdkSessionManager {
                     });
                 }
                 if (event.usage) {
-                    session.usage = event.usage;
+                    session.usage = { ...pickSdkContextUsage(session.usage), ...event.usage };
                 }
                 if (!replaying) {
                     session.status =

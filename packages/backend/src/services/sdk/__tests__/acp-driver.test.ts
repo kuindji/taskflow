@@ -2053,6 +2053,8 @@ describe("AcpDriver", () => {
         // Context occupancy (`used: 500`) must NOT leak into `inputTokens`
         expect(preTurnSessionUsage?.type === "session.usage" && preTurnSessionUsage.usage).toEqual({
             totalCostUsd: 0.042,
+            contextTokens: 500,
+            contextWindowTokens: 200_000,
         });
         const done = events[doneIdx];
         // Per-turn usage carries only the turn's own token counts (NOT cumulative session cost)
@@ -2070,6 +2072,8 @@ describe("AcpDriver", () => {
             inputTokens: 120,
             outputTokens: 80,
             totalCostUsd: 0.042,
+            contextTokens: 500,
+            contextWindowTokens: 200_000,
         });
 
         await handle.close();
@@ -3563,6 +3567,8 @@ describe("AcpDriver", () => {
             inputTokens: 105,
             outputTokens: 23,
             totalCostUsd: 0.05,
+            contextTokens: 600,
+            contextWindowTokens: 200_000,
         });
         await usageHandle.close();
 
@@ -3727,6 +3733,8 @@ describe("AcpDriver", () => {
             inputTokens: 105,
             outputTokens: 23,
             totalCostUsd: 0.05,
+            contextTokens: 700,
+            contextWindowTokens: 200_000,
         });
         await resumedHandle.close();
 
@@ -5980,6 +5988,46 @@ describe("AcpDriver", () => {
             outputTokens: 42,
             totalCostUsd: 0.05,
         });
+    });
+
+    test("keeps the latest context size when the log ends between a turn and its session totals", () => {
+        const events = [
+            { type: "session.usage", usage: { inputTokens: 100, contextTokens: 42_000 } },
+            { type: "turn.started", turnId: "t1", startedAt: "2026-12-12T10:00:00.000Z" },
+            {
+                type: "session.usage",
+                usage: { inputTokens: 105, contextTokens: 8_000, contextWindowTokens: 200_000 },
+            },
+            {
+                type: "turn.completed",
+                turnId: "t1",
+                status: "completed",
+                usage: { inputTokens: 5 },
+            },
+        ];
+        const pad = "x".repeat(400);
+        const padding = ["m1", "m2"].map((id) => ({
+            type: "item.upsert",
+            item: { id, turnId: "t2", kind: "assistant_message", text: pad },
+        }));
+        const lines = (list: unknown[]) =>
+            list.map((event, seq) =>
+                JSON.stringify({ seq: seq + 1, timestamp: "2026-12-12T10:00:00.000Z", event }),
+            );
+        const expected = {
+            inputTokens: 105,
+            contextTokens: 8_000,
+            contextWindowTokens: 200_000,
+        };
+        expect(extractLastSdkSessionUsage(lines(events))).toEqual(expected);
+
+        const compacted = TaskStore.compactSdkLogBuffer(
+            Buffer.from(lines([...events, ...padding]).join("\n") + "\n", "utf-8"),
+            700,
+        );
+        const kept = compacted.toString("utf-8").trim().split("\n");
+        expect(kept.length).toBeLessThan(events.length + padding.length);
+        expect(extractLastSdkSessionUsage(kept)).toEqual(expected);
     });
 
     test("preserves Antigravity saved manual policy over auto mode on resume, refreshes unknown-scope approvals when new paths arrive, and keeps Kimi out of Plan after model change", async () => {
@@ -9569,7 +9617,13 @@ describe("AcpDriver", () => {
         const liveUsageEvents = agyEvents.filter((e) => e.type === "session.usage");
         expect(liveUsageEvents[liveUsageEvents.length - 1]).toEqual({
             type: "session.usage",
-            usage: { inputTokens: 160, outputTokens: 70, cacheReadTokens: 15 },
+            usage: {
+                inputTokens: 160,
+                outputTokens: 70,
+                cacheReadTokens: 15,
+                contextTokens: 9_000,
+                contextWindowTokens: 200_000,
+            },
         });
         await agyHandle.interrupt({ force: true });
         await waitFor(() => agyEvents.filter((e) => e.type === "turn.completed").length === 2);
@@ -9582,7 +9636,13 @@ describe("AcpDriver", () => {
         const finalUsageEvents = agyEvents.filter((e) => e.type === "session.usage");
         expect(finalUsageEvents[finalUsageEvents.length - 1]).toEqual({
             type: "session.usage",
-            usage: { inputTokens: 160, outputTokens: 70, cacheReadTokens: 15 },
+            usage: {
+                inputTokens: 160,
+                outputTokens: 70,
+                cacheReadTokens: 15,
+                contextTokens: 9_000,
+                contextWindowTokens: 200_000,
+            },
         });
         await agyHandle.close();
 

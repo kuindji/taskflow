@@ -490,6 +490,7 @@ describe("acp-protocol", () => {
         expect(withCost?.update).toEqual({
             kind: "usage_update",
             usage: { totalCostUsd: 0.031 },
+            context: { contextTokens: 14_500, contextWindowTokens: 200_000 },
         });
 
         const occupancyOnly = normalizeSessionUpdate({
@@ -501,8 +502,8 @@ describe("acp-protocol", () => {
             },
         });
         expect(occupancyOnly?.update).toEqual({
-            kind: "ignored",
-            sessionUpdate: "usage_update",
+            kind: "usage_update",
+            context: { contextTokens: 14_500, contextWindowTokens: 200_000 },
         });
     });
 
@@ -727,6 +728,7 @@ describe("acp-protocol", () => {
                 cacheReadTokens: 30,
                 cacheWriteTokens: 10,
             },
+            context: { contextTokens: 18_000, contextWindowTokens: 200_000 },
         });
     });
 

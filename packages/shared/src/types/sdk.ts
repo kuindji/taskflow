@@ -190,7 +190,15 @@ export interface SdkPendingUserInputRequest {
 
 export type SdkPendingRequest = SdkPendingApprovalRequest | SdkPendingUserInputRequest;
 
-export interface SdkUsageTotals {
+/** How full the agent's context is after its latest model call; not a cumulative total. */
+export interface SdkContextUsage {
+    /** 0 when a reset or compaction left the size unknown until the next model call. */
+    contextTokens?: number;
+    /** The model's context limit; 0 or absent until the agent reports it for the current model. */
+    contextWindowTokens?: number;
+}
+
+export interface SdkUsageTotals extends SdkContextUsage {
     inputTokens?: number;
     outputTokens?: number;
     cacheReadTokens?: number;

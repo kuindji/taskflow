@@ -8,6 +8,7 @@ import {
     type SdkPendingRequest,
     type SdkPromptFollowUpMode,
     type SdkQueuedPrompt,
+    formatSdkContextUsage,
 } from "@taskflow/shared";
 import {
     makeSdkSessionKey,
@@ -739,6 +740,7 @@ export const SdkSessionView = memo(function SdkSessionView({
                         activeTurnId={snapshotMeta?.activeTurnId}
                         disabled={isClosed}
                         config={snapshotMeta?.config}
+                        contextLabel={formatSdkContextUsage(snapshotMeta?.usage)}
                         configOptions={configOptions}
                         modelsLoading={modelsLoading}
                         modelsError={modelsError}

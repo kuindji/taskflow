@@ -621,6 +621,104 @@ describe("ClaudeSdkDriver", () => {
         await handle.close();
     });
 
+    test("reports context size from root messages only, and the limit of the root model", async () => {
+        const { queryFn, getLast } = createFakeQueryFn();
+        const driver = new ClaudeSdkDriver({
+            queryFn,
+            resolveExecutable: () => ({ kind: "native", executablePath: "/usr/local/bin/claude" }),
+        });
+        const collector = createEventCollector();
+        const handle = await driver.start(
+            makeStartCtx({ resumeNativeSessionId: "s-context" }),
+            collector.callbacks,
+        );
+        const ctrl = getLast();
+        await handle.sendPrompt("Go");
+        const start = (parent: string | null, inputTokens: number, model = "claude-opus-5") =>
+            ctrl.pushMessage({
+                type: "stream_event",
+                session_id: "s-context",
+                parent_tool_use_id: parent,
+                uuid: crypto.randomUUID(),
+                event: {
+                    type: "message_start",
+                    message: {
+                        id: `msg_${inputTokens}`,
+                        model,
+                        usage: {
+                            input_tokens: inputTokens,
+                            cache_read_input_tokens: 40_000,
+                            cache_creation_input_tokens: 2_000,
+                            output_tokens: 0,
+                        },
+                    },
+                },
+            } as unknown as SDKMessage);
+        start(null, 100);
+        start("tu-subagent", 9_000);
+        await flushMicrotasks();
+
+        const usages = () =>
+            collector.events.flatMap((e) => (e.type === "session.usage" ? [e.usage] : []));
+        // A resumed session has no cumulative totals yet, but its context is already known.
+        expect(usages()).toEqual([{ contextTokens: 42_100 }]);
+
+        ctrl.pushMessage({
+            type: "result",
+            subtype: "success",
+            is_error: false,
+            session_id: "s-context",
+            total_cost_usd: 0.05,
+            usage: { input_tokens: 100, output_tokens: 40 },
+            modelUsage: {
+                "claude-haiku-5": { inputTokens: 5, outputTokens: 5, contextWindow: 200_000 },
+                "claude-opus-5[1m]": {
+                    inputTokens: 100,
+                    outputTokens: 40,
+                    contextWindow: 1_000_000,
+                },
+            },
+            result: "ok",
+        } as unknown as SDKMessage);
+        await flushMicrotasks();
+        expect(usages().at(-1)).toMatchObject({
+            contextTokens: 42_100,
+            contextWindowTokens: 1_000_000,
+        });
+
+        // Another model: its limit is unknown until its first result.
+        start(null, 200, "claude-haiku-5");
+        await flushMicrotasks();
+        expect(usages().at(-1)).toMatchObject({ contextTokens: 42_200, contextWindowTokens: 0 });
+
+        const compacted = (metadata: Record<string, unknown>) =>
+            ctrl.pushMessage({
+                type: "system",
+                subtype: "compact_boundary",
+                session_id: "s-context",
+                uuid: crypto.randomUUID(),
+                compact_metadata: { trigger: "manual", pre_tokens: 42_200, ...metadata },
+            } as unknown as SDKMessage);
+        compacted({ post_tokens: 6_000 });
+        await flushMicrotasks();
+        expect(usages().at(-1)?.contextTokens).toBe(6_000);
+        compacted({});
+        await flushMicrotasks();
+        expect(usages().at(-1)?.contextTokens).toBe(0);
+
+        start(null, 300, "claude-haiku-5");
+        ctrl.pushMessage({
+            type: "conversation_reset",
+            trigger: "clear",
+            session_id: "s-context",
+            new_conversation_id: "s-context-2",
+            uuid: crypto.randomUUID(),
+        } as unknown as SDKMessage);
+        await flushMicrotasks();
+        expect(usages().at(-1)?.contextTokens).toBe(0);
+        await handle.close();
+    });
+
     test("canUseTool filters suggestions strictly to destination === 'session' and gates allow_session", async () => {
         const { queryFn, getLast } = createFakeQueryFn();
         const driver = new ClaudeSdkDriver({

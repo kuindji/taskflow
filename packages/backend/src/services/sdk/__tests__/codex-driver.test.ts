@@ -828,6 +828,8 @@ describe("CodexAppServerDriver lifecycle, streaming, approvals & config", () => 
                 outputTokens: 450,
                 cacheReadTokens: 300,
                 cacheWriteTokens: 50,
+                contextTokens: 1650,
+                contextWindowTokens: 200_000,
             },
         });
         expect(cb.events.find((e) => e.type === "turn.completed")).toMatchObject({
@@ -1703,7 +1705,13 @@ describe("CodexAppServerDriver lifecycle, streaming, approvals & config", () => 
         });
         expect(cb.events[turn1CompletedIdx + 1]).toEqual({
             type: "session.usage",
-            usage: { inputTokens: 200, outputTokens: 80, cacheReadTokens: 50 },
+            usage: {
+                inputTokens: 200,
+                outputTokens: 80,
+                cacheReadTokens: 50,
+                contextTokens: 42,
+                contextWindowTokens: 200_000,
+            },
         });
 
         // Verify prompt 2 failed with an error item AND prompt 3 was drained automatically!
@@ -2881,7 +2889,12 @@ describe("CodexAppServerDriver lifecycle, streaming, approvals & config", () => 
         });
         expect(cb.events[turn2DoneIdx + 1]).toEqual({
             type: "session.usage",
-            usage: { inputTokens: 400, outputTokens: 90, cacheReadTokens: 55 },
+            usage: {
+                inputTokens: 400,
+                outputTokens: 90,
+                cacheReadTokens: 55,
+                contextTokens: 115,
+            },
         });
 
         await handle.close();

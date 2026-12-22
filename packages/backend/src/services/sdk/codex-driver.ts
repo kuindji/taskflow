@@ -32,6 +32,7 @@ import {
     type SdkStreamEvent,
     type SdkTodoEntry,
     type SdkTurnItem,
+    type SdkContextUsage,
     type SdkUsageTotals,
     type SdkUserInputOption,
     type SdkUserInputQuestion,
@@ -554,6 +555,18 @@ function mapTokenUsageBreakdown(raw: unknown): SdkUsageTotals | undefined {
     };
 }
 
+/** The latest model call's tokens are what the thread's context holds now. */
+function mapContextUsage(tokenUsage: Record<string, unknown>): SdkContextUsage {
+    const contextTokens = isRecord(tokenUsage.last)
+        ? asNumber(tokenUsage.last.totalTokens)
+        : undefined;
+    const contextWindowTokens = asNumber(tokenUsage.modelContextWindow);
+    return {
+        ...(contextTokens !== undefined ? { contextTokens } : {}),
+        ...(contextWindowTokens !== undefined ? { contextWindowTokens } : {}),
+    };
+}
+
 const ALLOWED_PERMISSION_PROFILE_KEYS = new Set(["fileSystem", "network"]);
 const ALLOWED_FS_PERMISSION_KEYS = new Set(["read", "write", "entries", "globScanMaxDepth"]);
 const ALLOWED_NETWORK_PERMISSION_KEYS = new Set(["enabled"]);
@@ -1064,6 +1077,7 @@ export class CodexAppServerDriver implements SdkSessionDriver {
         const turnBaselineTotalUsage = new Map<string, SdkUsageTotals>();
         const turnUsageByTurnId = new Map<string, SdkUsageTotals>();
         let latestTotalUsage: SdkUsageTotals | null = null;
+        let latestContextUsage: SdkContextUsage = {};
 
         const pendingByRequestId = new Map<string, PendingCodexRequest>();
         const pendingByRpcKey = new Map<string, PendingCodexRequest>();
@@ -2220,7 +2234,10 @@ export class CodexAppServerDriver implements SdkSessionDriver {
                     if (latestTotalUsage) {
                         // Re-emit cumulative thread totals after turn.completed so
                         // SdkSessionManager preserves session totals separately from per-turn usage.
-                        emitEvent({ type: "session.usage", usage: latestTotalUsage });
+                        emitEvent({
+                            type: "session.usage",
+                            usage: { ...latestTotalUsage, ...latestContextUsage },
+                        });
                     }
                     if (
                         pendingPrompts.length > 0 &&
@@ -2479,9 +2496,16 @@ export class CodexAppServerDriver implements SdkSessionDriver {
                     } else if (turnId && lastUsage) {
                         turnUsageByTurnId.set(turnId, lastUsage);
                     }
+                    latestContextUsage = {
+                        ...latestContextUsage,
+                        ...mapContextUsage(params.tokenUsage),
+                    };
                     if (totalUsage) {
                         latestTotalUsage = totalUsage;
-                        emitEvent({ type: "session.usage", usage: totalUsage });
+                        emitEvent({
+                            type: "session.usage",
+                            usage: { ...totalUsage, ...latestContextUsage },
+                        });
                     }
                     return;
                 }

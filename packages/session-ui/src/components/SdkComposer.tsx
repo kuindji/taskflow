@@ -57,6 +57,8 @@ export interface SdkComposerProps {
     activeTurnId?: string | null;
     disabled?: boolean;
     config?: SdkSessionConfig;
+    /** The session's context size, shown small above the input; null hides it. */
+    contextLabel?: string | null;
     configOptions?: SdkComposerConfigOptions;
     modelsLoading?: boolean;
     modelsError?: boolean;
@@ -125,6 +127,7 @@ export const SdkComposer = memo(function SdkComposer({
     activeTurnId = null,
     disabled = false,
     config,
+    contextLabel = null,
     configOptions,
     modelsLoading = false,
     modelsError = false,
@@ -579,24 +582,34 @@ export const SdkComposer = memo(function SdkComposer({
                 className,
             )}>
             <div className="mx-auto flex w-full max-w-3xl flex-col gap-1.5">
-                {isRunning ? (
-                    <div
-                        data-composer-running-whisper=""
-                        className="flex items-center justify-between px-3 text-[11.5px] text-[var(--ansi-comment,var(--muted-foreground))]">
-                        <span className="inline-flex items-center gap-2">
+                {isRunning || contextLabel ? (
+                    <div className="flex items-center gap-3 px-3 text-[11.5px] text-[var(--ansi-comment,var(--muted-foreground))]">
+                        {isRunning ? (
                             <span
-                                aria-hidden="true"
-                                className="bg-accent inline-block size-1.5 animate-pulse rounded-full"
-                            />
-                            <span>{interruptInProgress ? "Stopping…" : "Working…"}</span>
-                        </span>
-                        {interruptOnEscape && isTextareaFocused ? (
+                                data-composer-running-whisper=""
+                                className="inline-flex items-center gap-2">
+                                <span
+                                    aria-hidden="true"
+                                    className="bg-accent inline-block size-1.5 animate-pulse rounded-full"
+                                />
+                                <span>{interruptInProgress ? "Stopping…" : "Working…"}</span>
+                            </span>
+                        ) : null}
+                        {isRunning && interruptOnEscape && isTextareaFocused ? (
                             <span className="hidden sm:inline">
                                 Press{" "}
                                 <kbd className="border-border bg-card rounded border px-1 py-0.5 font-mono text-[10px] text-[var(--ansi-comment,var(--muted-foreground))]">
                                     Esc
                                 </kbd>{" "}
                                 to interrupt
+                            </span>
+                        ) : null}
+                        {contextLabel ? (
+                            <span
+                                data-composer-context=""
+                                title="Context size"
+                                className="ml-auto text-[10.5px] tabular-nums">
+                                {contextLabel}
                             </span>
                         ) : null}
                     </div>

@@ -4,6 +4,7 @@ import {
     backendHttpOrigin,
     isAccountAgentType,
     isAgentType,
+    pickSdkContextUsage,
     supportsSdkMode,
 } from "@taskflow/shared";
 import type {
@@ -421,13 +422,15 @@ function extractLastSdkSessionUsage(records: readonly string[]): SdkUsageTotals 
                     activeTurnIds.delete(event.turnId);
                 }
                 if (usage) {
-                    if (
-                        usage.totalCostUsd === undefined &&
-                        liveSessionUsage?.totalCostUsd !== undefined
-                    ) {
+                    if (liveSessionUsage !== undefined) {
+                        // Per-turn usage reports neither the context size nor, always, the cost.
                         settledSessionUsage = {
                             ...settledSessionUsage,
-                            totalCostUsd: liveSessionUsage.totalCostUsd,
+                            ...pickSdkContextUsage(liveSessionUsage),
+                            ...(usage.totalCostUsd === undefined &&
+                            liveSessionUsage.totalCostUsd !== undefined
+                                ? { totalCostUsd: liveSessionUsage.totalCostUsd }
+                                : {}),
                         };
                     }
                     pendingTurnUsage = addUsageTotals(pendingTurnUsage, usage);

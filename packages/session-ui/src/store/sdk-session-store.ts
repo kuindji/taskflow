@@ -38,6 +38,7 @@ import {
     type SdkTurnItem,
     type SdkTurnStatus,
     type WsEvent,
+    pickSdkContextUsage,
 } from "@taskflow/shared";
 import type { SdkSessionMeta, SdkTransport } from "../types";
 
@@ -695,7 +696,9 @@ function applyStreamEvent(
                     state: nextStatus,
                     activeTurnId: nextActiveTurnId,
                     turnStatus: event.status,
-                    usage: event.usage ? { ...event.usage } : state.snapshotMeta.usage,
+                    usage: event.usage
+                        ? { ...pickSdkContextUsage(state.snapshotMeta.usage), ...event.usage }
+                        : state.snapshotMeta.usage,
                     error: event.error ?? state.snapshotMeta.error,
                 },
             };

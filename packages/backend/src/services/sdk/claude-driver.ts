@@ -44,6 +44,7 @@ import type {
     SdkStreamEvent,
     SdkTodoEntry,
     SdkTurnItem,
+    SdkContextUsage,
     SdkUsageTotals,
     SdkUserInputOption,
     SdkUserInputQuestion,
@@ -927,6 +928,26 @@ function extractPartialUsage(raw: unknown): SdkUsageTotals | undefined {
     };
 }
 
+/** Everything one model call read and wrote is what the conversation holds after it. */
+function contextTokensOfMessage(usage: SdkUsageTotals): number {
+    return (
+        (usage.inputTokens ?? 0) +
+        (usage.cacheReadTokens ?? 0) +
+        (usage.cacheWriteTokens ?? 0) +
+        (usage.outputTokens ?? 0)
+    );
+}
+
+/** The context limit of `model`, whose `modelUsage` key may add a variant such as `[1m]`. */
+function contextWindowOfModel(msg: SDKResultMessage, model: string | null): number | undefined {
+    if (model === null || !isRecord(msg.modelUsage)) return undefined;
+    const entry =
+        msg.modelUsage[model] ??
+        Object.entries(msg.modelUsage).find(([key]) => key.startsWith(`${model}[`))?.[1];
+    const limit = isRecord(entry) ? asNumber(entry.contextWindow) : undefined;
+    return limit !== undefined && limit > 0 ? limit : undefined;
+}
+
 function classifyApprovalTool(
     toolName: string,
     input: Record<string, unknown>,
@@ -1319,6 +1340,8 @@ export class ClaudeSdkDriver implements SdkSessionDriver {
             cacheWriteTokens: 0,
         };
         let currentMessageUsage: SdkUsageTotals | null = null;
+        let contextUsage: SdkContextUsage = {};
+        let rootModel: string | null = null;
         let accumulatedForegroundTurnUsage: SdkUsageTotals | null = null;
 
         const addUsageTokens = (a: SdkUsageTotals, b: SdkUsageTotals): SdkUsageTotals => ({
@@ -1350,13 +1373,26 @@ export class ClaudeSdkDriver implements SdkSessionDriver {
             };
         };
 
+        const emitContextUsage = (change: SdkContextUsage) => {
+            contextUsage = { ...contextUsage, ...change };
+            if (started) callbacks.onEvent({ type: "session.usage", usage: contextUsage });
+        };
+
         const emitLiveCumulativeUsage = () => {
-            if (!cumulativeSessionUsage || !currentMessageUsage) return;
+            if (!currentMessageUsage) return;
+            contextUsage = {
+                ...contextUsage,
+                contextTokens: contextTokensOfMessage(currentMessageUsage),
+            };
+            if (!cumulativeSessionUsage) {
+                callbacks.onEvent({ type: "session.usage", usage: contextUsage });
+                return;
+            }
             const live = addUsageTokens(
                 addUsageTokens(cumulativeSessionUsage, turnCompletedMessageUsage),
                 currentMessageUsage,
             );
-            callbacks.onEvent({ type: "session.usage", usage: live });
+            callbacks.onEvent({ type: "session.usage", usage: { ...live, ...contextUsage } });
         };
 
         const bypassPermissionsEnabledAtLaunch = mappedPermissionMode === "bypassPermissions";
@@ -2462,6 +2498,12 @@ export class ClaudeSdkDriver implements SdkSessionDriver {
                 const messageId = message ? (asString(message.id) ?? null) : null;
                 currentMessageIdByScope.set(scopeKey, messageId);
                 if (scopeKey === "root" && message) {
+                    const model = asString(message.model) ?? rootModel;
+                    if (rootModel !== null && model !== rootModel) {
+                        // The old model's limit is wrong now; the next result reports the new one.
+                        contextUsage = { ...contextUsage, contextWindowTokens: 0 };
+                    }
+                    rootModel = model;
                     if (currentMessageUsage) {
                         turnCompletedMessageUsage = addUsageTokens(
                             turnCompletedMessageUsage,
@@ -3150,7 +3192,12 @@ export class ClaudeSdkDriver implements SdkSessionDriver {
             }
 
             const turnUsage = extractTurnUsageFromResult(msg, lastKnownSessionCostUsd);
-            const sessionUsage = extractSessionUsageFromResult(msg);
+            const contextWindowTokens = contextWindowOfModel(msg, rootModel);
+            if (contextWindowTokens !== undefined) {
+                contextUsage = { ...contextUsage, contextWindowTokens };
+            }
+            const resultUsage = extractSessionUsageFromResult(msg);
+            const sessionUsage = resultUsage ? { ...resultUsage, ...contextUsage } : undefined;
             const cumulativeCost = asNumber(msg.total_cost_usd);
             if (cumulativeCost !== undefined) {
                 lastKnownSessionCostUsd = cumulativeCost;
@@ -3344,6 +3391,7 @@ export class ClaudeSdkDriver implements SdkSessionDriver {
                         callbacks.onNativeSessionId(nextConversationId);
                     }
                 }
+                emitContextUsage({ contextTokens: 0 });
                 if (!started) return;
 
                 const resetLabels: Record<string, string> = {
@@ -3423,6 +3471,12 @@ export class ClaudeSdkDriver implements SdkSessionDriver {
                         config: snapshotConfig(),
                     });
                 }
+                return;
+            }
+
+            if (msg.type === "system" && msg.subtype === "compact_boundary") {
+                // No model call follows a manual /compact; without a count, hide the old size.
+                emitContextUsage({ contextTokens: msg.compact_metadata.post_tokens ?? 0 });
                 return;
             }
 

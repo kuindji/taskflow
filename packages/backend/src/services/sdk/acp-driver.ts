@@ -2708,6 +2708,9 @@ export class AcpDriver implements SdkSessionDriver {
             }
 
             if (update.kind === "usage_update") {
+                if (update.context) {
+                    sessionUsage = { ...sessionUsage, ...update.context };
+                }
                 if (update.usage) {
                     if (update.usage.totalCostUsd !== undefined) {
                         peerReportedCumulativeCostUsd = update.usage.totalCostUsd;

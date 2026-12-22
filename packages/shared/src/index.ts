@@ -51,6 +51,7 @@ export * from "./utils/chrome-user-agent";
 export * from "./utils/pi-thinking";
 export * from "./utils/sdk-search-output";
 export * from "./utils/slash-command";
+export * from "./utils/sdk-context-usage";
 export * from "./utils/pairing";
 export * from "./utils/pending-kind";
 export * from "./utils/display-status";

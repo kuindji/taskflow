@@ -12,6 +12,7 @@ import {
     type SdkApprovalRequestKind,
     type SdkOutputImage,
     type SdkTodoEntry,
+    type SdkContextUsage,
     type SdkUsageTotals,
     type SearchGroupTrackState,
 } from "@taskflow/shared";
@@ -1646,6 +1647,8 @@ export type AcpNormalizedUpdatePayload =
           kind: "usage_update";
           usage?: SdkUsageTotals;
           turnUsage?: SdkUsageTotals;
+          /** Context occupancy (`used` of `size`), never per-turn or cumulative tokens. */
+          context?: SdkContextUsage;
       }
     | {
           kind: "current_mode_update";
@@ -1954,7 +1957,16 @@ export function normalizeSessionUpdate(
                     ? rawUpdate._meta.antigravity
                     : undefined;
             const turnUsage = extractUsageFromObject(metaAntigravity?.turnUsage);
-            if (!usage && !turnUsage) {
+            const contextTokens = asNumber(rawUpdate.used);
+            const contextWindowTokens = asNumber(rawUpdate.size);
+            const context: SdkContextUsage | undefined =
+                contextTokens !== undefined
+                    ? {
+                          contextTokens,
+                          ...(contextWindowTokens !== undefined ? { contextWindowTokens } : {}),
+                      }
+                    : undefined;
+            if (!usage && !turnUsage && !context) {
                 return {
                     sessionId,
                     isReplay,
@@ -1968,6 +1980,7 @@ export function normalizeSessionUpdate(
                     kind: "usage_update",
                     ...(usage !== undefined ? { usage } : {}),
                     ...(turnUsage !== undefined ? { turnUsage } : {}),
+                    ...(context !== undefined ? { context } : {}),
                 },
             };
         }

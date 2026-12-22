@@ -13,6 +13,7 @@ import {
     isAgentType,
     MEDIA_LIMITS,
     orderProjectsByIds,
+    pickSdkContextUsage,
     sortTasksByCreatedAtDesc,
 } from "@taskflow/shared";
 import type { SdkImageAttachment, SdkOutputImage } from "@taskflow/shared";
@@ -1745,13 +1746,14 @@ export class TaskStore {
                         !Array.isArray(ev.usage)
                     ) {
                         const usageRec = ev.usage as Record<string, unknown>;
-                        if (
-                            usageRec.totalCostUsd === undefined &&
-                            discardedLiveSessionUsage?.totalCostUsd !== undefined
-                        ) {
+                        if (discardedLiveSessionUsage !== undefined) {
                             discardedSessionUsage = {
                                 ...(discardedSessionUsage ?? {}),
-                                totalCostUsd: discardedLiveSessionUsage.totalCostUsd,
+                                ...pickSdkContextUsage(discardedLiveSessionUsage),
+                                ...(usageRec.totalCostUsd === undefined &&
+                                discardedLiveSessionUsage.totalCostUsd !== undefined
+                                    ? { totalCostUsd: discardedLiveSessionUsage.totalCostUsd }
+                                    : {}),
                             };
                         }
                         discardedPendingTurnUsage = addUsageRecords(
