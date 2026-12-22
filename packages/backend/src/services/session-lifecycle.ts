@@ -2634,7 +2634,10 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
             : owner.projectId
               ? (await taskStore.getProject(owner.projectId))?.sessions
               : taskStore.getMasterSessions();
-        const ref = sessions?.find((session) => session.id === sessionId);
+        const ref =
+            sessions?.find((session) => session.id === sessionId) ??
+            // It may just have been moved: it joins its new owner before it leaves the old one.
+            (await findSession(sessionId))?.session;
         if (ref?.mode !== "sdk") return null;
         return ref.state === "interrupted" || publishedLiveGenerations.has(sessionId) ? ref : null;
     }

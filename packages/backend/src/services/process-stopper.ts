@@ -166,7 +166,7 @@ function parseLstart(text: string): number | null {
 }
 
 /** kill(pid, 0). EPERM means it exists but belongs to someone else. */
-function processExists(pid: number, kill: Kill): boolean {
+function processExists(pid: number, kill: Kill = realKill): boolean {
     try {
         kill(pid, 0);
         return true;
@@ -1247,6 +1247,7 @@ export {
     createProcessStopper,
     createRegisteredProcessCheck,
     createWindowsProcessOps,
+    processExists,
 };
 export type {
     CommandResult,

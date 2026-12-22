@@ -28,7 +28,8 @@ async function setUp(reuse?: string) {
         sessions: lifecycle,
         scheduler: { listRuns: () => [], setHeld: () => {} },
         scheduleName: async () => null,
-        countDevServers: async () => new Map(),
+        listDevServerPids: async () => new Map(),
+        isProcessAlive: () => true,
         listTerminals: () => ptyManager.list(),
         gate,
         resumer: {
@@ -44,13 +45,15 @@ async function setUp(reuse?: string) {
         },
     });
 
-    /** Stops the next launch after it wrote its ref and before it is published. */
-    function pauseBeforePublish() {
+    /** Holds up whoever writes a task next, `skip` writes later, once it is saved. */
+    function pauseAfterTaskWrite(skip = 0) {
+        let left = skip;
         const reached = deferred();
         const go = deferred();
         const updateTask = store.updateTask.bind(store);
         store.updateTask = async (...args) => {
             const task = await updateTask(...args);
+            if (left-- > 0) return task;
             store.updateTask = updateTask;
             reached.resolve();
             await go.promise;
@@ -59,7 +62,7 @@ async function setUp(reuse?: string) {
         return { reached: reached.promise, go: go.resolve };
     }
 
-    return { ...harness, gate, file, coordinator, pauseBeforePublish, stopped: () => shutdown };
+    return { ...harness, gate, file, coordinator, pauseAfterTaskWrite, stopped: () => shutdown };
 }
 
 async function addTask({ store, projectPath }: Awaited<ReturnType<typeof setUp>>) {
@@ -85,7 +88,8 @@ it("a create that is about to publish during a forced commit fails and isn't lis
             }),
         );
     const live = await create("Live");
-    const { reached, go } = t.pauseBeforePublish();
+    // It has written its ref and isn't published yet.
+    const { reached, go } = t.pauseAfterTaskWrite();
     const created = expectRejects(create("New"), "Session launch was cancelled");
     await reached;
 
@@ -121,7 +125,8 @@ it("a resume that is about to publish during a forced commit fails and is listed
     await before.lifecycle.prepareForShutdown();
 
     const t = await setUp(before.tempDir);
-    const { reached, go } = t.pauseBeforePublish();
+    // It has written its ref and isn't published yet.
+    const { reached, go } = t.pauseAfterTaskWrite();
     const resumed = expectRejects(
         t.gate.run(() => t.lifecycle.resumeSession(sessionId)),
         "Session launch was cancelled",
@@ -143,6 +148,37 @@ it("a resume that is about to publish during a forced commit fails and is listed
         { sessionId, label: "Resumed", cutOff: false, queueHeld: true },
     ]);
     const saved = await t.store.getTask(task.id);
+    expect(saved?.sessions.map((s) => [s.id, s.state])).toEqual([[sessionId, "interrupted"]]);
+});
+
+it("a chat that is being moved during a forced commit is listed", async () => {
+    const t = await setUp();
+    const source = await addTask(t);
+    const destination = await t.store.createTask({
+        projectId: source.projectId,
+        title: "Destination",
+        description: "",
+        worktree: { enabled: false, path: null, branch: null, pr: null },
+    });
+    const sessionId = await t.lifecycle.createSession({
+        owner: { taskId: source.id },
+        type: "claude",
+        mode: "sdk",
+        label: "Moved",
+    });
+    // Added to its new task and gone from the old one, which is still noted as its owner.
+    const { reached, go } = t.pauseAfterTaskWrite(1);
+    const moved = t.gate.run(() => t.lifecycle.moveSession(sessionId, { taskId: destination.id }));
+    await reached;
+    expect(await t.coordinator.commit("w1", { force: true, withoutList: false })).toEqual({
+        outcome: "committed",
+    });
+    go();
+    await moved;
+    await t.stopped();
+
+    expect((await t.file.read())?.entries).toMatchObject([{ sessionId, label: "Moved" }]);
+    const saved = await t.store.getTask(destination.id);
     expect(saved?.sessions.map((s) => [s.id, s.state])).toEqual([[sessionId, "interrupted"]]);
 });
 

@@ -20,8 +20,8 @@ class DevServerInputError extends Error {}
 
 interface DevServerService {
     list(): Promise<DevServer[]>;
-    /** How many of the sessions' dev servers still run, by session id. */
-    countRunning(sessionIds: ReadonlySet<string>): Promise<Map<string, number>>;
+    /** Pids of the sessions' dev servers that still run, by session id. */
+    listRunningPids(sessionIds: ReadonlySet<string>): Promise<Map<string, number[]>>;
     add(input: DevServerInput, scope?: DevServerOwnerScope): Promise<DevServer>;
     remove(id: string, scope?: DevServerOwnerScope): Promise<boolean>;
     removeByPid(pid: number, scope?: DevServerOwnerScope): Promise<boolean>;
@@ -66,12 +66,12 @@ function createDevServerService(deps: DevServerServiceDeps): DevServerService {
     return {
         list: () => store.list(),
 
-        async countRunning(sessionIds) {
-            const running = new Map<string, number>();
+        async listRunningPids(sessionIds) {
+            const running = new Map<string, number[]>();
             for (const { pid, registeredAt, sessionId } of await store.list()) {
                 if (!sessionId || !sessionIds.has(sessionId)) continue;
                 if (!(await isRunning(pid, registeredAt))) continue;
-                running.set(sessionId, (running.get(sessionId) ?? 0) + 1);
+                running.set(sessionId, [...(running.get(sessionId) ?? []), pid]);
             }
             return running;
         },

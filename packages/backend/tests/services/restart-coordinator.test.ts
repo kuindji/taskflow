@@ -42,7 +42,9 @@ let closing: Set<string>;
 let startedBy: Map<string, string>;
 let refs: Map<string, SessionRef>;
 let runs: ReturnType<SchedulerService["listRuns"]>;
-let devServers: Map<string, number>;
+let devServers: Map<string, number[]>;
+/** Dev servers that exited after they were looked up. */
+let exitedPids: Set<number>;
 let terminals: string[];
 let carried: RestartResumeEntry[];
 let openReports: RestartReport[];
@@ -139,6 +141,7 @@ beforeEach(async () => {
     refs = new Map();
     runs = [];
     devServers = new Map();
+    exitedPids = new Set();
     terminals = [];
     carried = [];
     openReports = [];
@@ -179,7 +182,8 @@ beforeEach(async () => {
             listRuns: () => runs,
         },
         scheduleName: async (id) => `Schedule ${id}`,
-        countDevServers: async (ids) => new Map([...devServers].filter(([id]) => ids.has(id))),
+        listDevServerPids: async (ids) => new Map([...devServers].filter(([id]) => ids.has(id))),
+        isProcessAlive: (pid) => !exitedPids.has(pid),
         listTerminals: () => terminals,
         gate,
         resumer,
@@ -229,6 +233,32 @@ describe("the wait", () => {
         expect(log).toEqual(["schedules held", "sends held"]);
     });
 
+    it("replaces an older wait, whose late commit is refused", async () => {
+        addChat("a");
+        await coordinator.begin("w1");
+        await coordinator.begin("w2");
+        const late = coordinator.commit("w1", FORCE);
+        expect(await coordinator.cancel("w2")).toEqual({ outcome: "cancelled" });
+        expect(await late).toMatchObject({ outcome: "not-ready" });
+        expect(await coordinator.commit("w1", FORCE)).toMatchObject({ outcome: "not-ready" });
+        await expectUndone(false);
+    });
+
+    it("ends the commit of the wait it replaces", async () => {
+        addChat("a");
+        const write = deferred();
+        file.beforePending = () => write.promise;
+        await coordinator.begin("w1");
+        const older = coordinator.commit("w1", FORCE);
+        await Bun.sleep(20);
+        expect((await coordinator.begin("w2")).waiting).toBe(true);
+        write.resolve();
+        expect(await older).toMatchObject({ outcome: "not-ready" });
+        await expectUndone(true);
+        file.beforePending = null;
+        expect(await coordinator.commit("w2", NORMAL)).toEqual({ outcome: "committed" });
+    });
+
     it("can't begin while the data folder changes", async () => {
         await gate.close(1_000);
         await expectRejects(coordinator.begin("w1"), "changing its data folder");
@@ -254,8 +284,8 @@ describe("what blocks", () => {
         runs = [{ scheduleId: "s1", sessionId: "run", since: "2026-12-22T10:02:00.000Z" }];
         terminals = ["shell", "run"];
         devServers = new Map([
-            ["idle", 2],
-            ["gone", 1],
+            ["idle", [11, 12]],
+            ["gone", [13]],
         ]);
 
         const status = await coordinator.status();
@@ -277,7 +307,7 @@ describe("what blocks", () => {
     it("takes one background command off for each live dev server", async () => {
         const states = async (commands: number, servers: number, other = 0) => {
             addChat("a", { background: { commands, other } });
-            devServers = new Map([["a", servers]]);
+            devServers = new Map([["a", Array.from({ length: servers }, (_, i) => i + 1)]]);
             return (await coordinator.status()).blockers.length;
         };
         expect(await states(1, 1)).toBe(0);
@@ -364,8 +394,8 @@ describe("a commit", () => {
         addChat("bg", { background: { commands: 2, other: 0 } });
         addChat("server", { background: { commands: 1, other: 0 } });
         devServers = new Map([
-            ["bg", 1],
-            ["server", 1],
+            ["bg", [1]],
+            ["server", [1]],
         ]);
         addChat("closing", { state: "starting" });
         closing.add("closing");
@@ -388,6 +418,19 @@ describe("a commit", () => {
         expect(await file.read()).toBeNull();
 
         addChat("a");
+        expect(await coordinator.commit("w1", FORCE)).toEqual({ outcome: "committed" });
+        expect((await savedEntry("a")).cutOff).toBe(true);
+    });
+
+    it("sees a dev server that exits during the save", async () => {
+        addChat("a", { background: { commands: 1, other: 0 } });
+        devServers = new Map([["a", [7]]]);
+        file.beforePending = () => void exitedPids.add(7);
+        expect(await coordinator.commit("w1", NORMAL)).toMatchObject({
+            outcome: "not-ready",
+            status: { blockers: [{ kind: "chat", sessionId: "a", state: "background" }] },
+        });
+        exitedPids.clear();
         expect(await coordinator.commit("w1", FORCE)).toEqual({ outcome: "committed" });
         expect((await savedEntry("a")).cutOff).toBe(true);
     });
@@ -552,6 +595,42 @@ describe("cancel and quit during a commit", () => {
             expect(await file.read()).toEqual(older);
         });
     }
+
+    it("leaves the gate to a data folder change that closes it right after the cancel", async () => {
+        const hang = deferred();
+        const request = gate.run(() => hang.promise);
+        await coordinator.begin("w1");
+        const commit = coordinator.commit("w1", FORCE);
+        await Bun.sleep(20);
+        expect(gate.isClosed).toBe(true);
+        let folderChange: Promise<boolean> | undefined;
+        const open = gate.open.bind(gate);
+        gate.open = () => {
+            open();
+            gate.open = open;
+            folderChange = gate.close(60_000);
+        };
+        await coordinator.cancel("w1");
+        expect(await commit).toMatchObject({ outcome: "not-ready" });
+        expect(gate.isClosed).toBe(true);
+        hang.resolve();
+        await request;
+        expect(await folderChange).toBe(true);
+    });
+
+    it("an ordinary quit removes an older list without waiting for the save", async () => {
+        await saveOlderList();
+        const write = deferred();
+        file.beforePending = () => write.promise;
+        const commit = coordinator.commit("w1", NORMAL);
+        await Bun.sleep(20);
+        coordinator.onShutdownRequest();
+        expect(await readdir(dir)).toEqual([]);
+        write.resolve();
+        await commit;
+        await coordinator.onSessionsStopped();
+        expect(await readdir(dir)).toEqual([]);
+    });
 
     it("an ordinary quit during the save wins and leaves no list", async () => {
         addChat("a");

@@ -15,6 +15,8 @@ interface GateCloseOptions {
     message?: string;
     /** Stay closed when the admitted work doesn't drain in time. */
     keepClosed?: boolean;
+    /** Whoever closes it, for `isHeldBy`. */
+    holder?: object;
     /** Ends the wait at once; the gate is then open again and the answer is false. */
     signal?: AbortSignal;
 }
@@ -27,19 +29,25 @@ interface InFlightWork {
 
 /**
  * Held while the data folder changes, from the busy check until the restart, and for the
- * last moments before a planned restart. Closing it refuses new work that could launch a session or write to the data
- * folder, then waits for the work already admitted to finish, so nothing
- * recreates a moved item halfway through the move.
+ * last moments before a planned restart. Closing it refuses new work that could launch a
+ * session or write to the data folder, then waits for the work already admitted to finish,
+ * so nothing recreates a moved item halfway through the move.
  */
 class DataDirGate {
     private closed = false;
     private refusal: string | undefined;
+    private holder: object | undefined;
     /** In the order in which it began. */
     private readonly inFlight = new Set<InFlightWork>();
     private idleWaiters: (() => void)[] = [];
 
     get isClosed(): boolean {
         return this.closed;
+    }
+
+    /** Whether it is closed by the `close` that named this holder. */
+    isHeldBy(holder: object): boolean {
+        return this.closed && this.holder === holder;
     }
 
     /** Runs `work` counted as in flight; throws while the gate is closed. */
@@ -78,6 +86,7 @@ class DataDirGate {
         if (signal?.aborted) return false;
         this.closed = true;
         this.refusal = options.message;
+        this.holder = options.holder;
         if (this.inFlight.size === 0) return true;
         let timer: ReturnType<typeof setTimeout> | undefined;
         let onIdle: (() => void) | undefined;
@@ -106,6 +115,7 @@ class DataDirGate {
     open(): void {
         this.closed = false;
         this.refusal = undefined;
+        this.holder = undefined;
     }
 
     private async counted<T>(work: Promise<T>, label = "Background work"): Promise<T> {

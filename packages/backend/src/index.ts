@@ -96,6 +96,7 @@ import { registerScheduleHandlers } from "./handlers/schedule";
 import { TrayStateTracker } from "./services/tray-state-tracker";
 import { NotificationStore } from "./services/notification-store";
 import { registerNotificationHandlers } from "./handlers/notification";
+import { processExists } from "./services/process-stopper";
 import { DevServerStore } from "./services/dev-server-store";
 import { createDevServerService } from "./services/dev-server-service";
 import { createRestartCoordinator } from "./services/restart-coordinator";
@@ -787,7 +788,8 @@ async function main() {
             scheduler: schedulerService,
             scheduleName: async (scheduleId) =>
                 (await scheduleStore.getById(scheduleId))?.name ?? null,
-            countDevServers: (sessionIds) => devServerService.countRunning(sessionIds),
+            listDevServerPids: (sessionIds) => devServerService.listRunningPids(sessionIds),
+            isProcessAlive: (pid) => processExists(pid),
             listTerminals: () => ptyManager.list(),
             gate: dataDirGate,
             // Chats aren't resumed by themselves yet, so there is nothing to carry over.

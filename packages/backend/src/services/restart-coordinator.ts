@@ -55,11 +55,13 @@ interface RestartCoordinatorDeps {
     };
     scheduler: Pick<SchedulerService, "listRuns" | "setHeld">;
     scheduleName(scheduleId: string): Promise<string | null>;
-    /** How many of the sessions' dev servers still run, by session id. */
-    countDevServers(sessionIds: ReadonlySet<string>): Promise<Map<string, number>>;
+    /** Pids of the sessions' dev servers that still run, by session id. */
+    listDevServerPids(sessionIds: ReadonlySet<string>): Promise<Map<string, number[]>>;
+    /** Synchronous, for the last check. */
+    isProcessAlive(pid: number): boolean;
     /** Session ids of the live terminals. */
     listTerminals(): string[];
-    gate: Pick<DataDirGate, "close" | "isClosed" | "oldestInFlight" | "open">;
+    gate: Pick<DataDirGate, "close" | "isClosed" | "isHeldBy" | "oldestInFlight" | "open">;
     resumer: RestartResumerControl;
     file: RestartResumeFile;
     /** Starts the shutdown, after which the process exits. */
@@ -84,7 +86,7 @@ interface RestartCoordinator {
 /** What has to be looked up before the state can be judged within one tick. */
 interface Lookups {
     refs: Map<string, SessionRef>;
-    devServers: Map<string, number>;
+    devServers: Map<string, number[]>;
     scheduleNames: Map<string, string>;
 }
 
@@ -95,7 +97,6 @@ interface Attempt {
     waitId: string;
     options: RestartCommitOptions;
     abort: AbortController;
-    holdsGate: boolean;
     pausedResumer: boolean;
     fenced: boolean;
     result: Promise<RestartCommitResult>;
@@ -156,7 +157,7 @@ function createRestartCoordinator(deps: RestartCoordinatorDeps): RestartCoordina
     const { chats, sessions, scheduler, gate, resumer, file } = deps;
     const limits = { ...DEFAULT_LIMITS, ...deps.limits };
     let waitingId: string | null = null;
-    const cancelledIds = new Set<string>();
+    const refusedIds = new Set<string>();
     let held = false;
     /** The chats that were there when the hold began. */
     let chatsBeforeHold = new Set<string>();
@@ -204,7 +205,7 @@ function createRestartCoordinator(deps: RestartCoordinatorDeps): RestartCoordina
                 if (name !== null) lookups.scheduleNames.set(scheduleId, name);
             }),
             (async () => {
-                lookups.devServers = await deps.countDevServers(ids);
+                lookups.devServers = await deps.listDevServerPids(ids);
             })(),
         ]);
         return lookups;
@@ -216,7 +217,9 @@ function createRestartCoordinator(deps: RestartCoordinatorDeps): RestartCoordina
      */
     function hasBackgroundWork(chat: ChatActivity, { devServers }: Lookups): boolean {
         const { commands, other } = chat.background;
-        return Math.max(0, commands - (devServers.get(chat.sessionId) ?? 0)) + other > 0;
+        // One may have exited since the look-up, while its command goes on.
+        const servers = (devServers.get(chat.sessionId) ?? []).filter(deps.isProcessAlive);
+        return Math.max(0, commands - servers.length) + other > 0;
     }
 
     function listBlockers(lookups: Lookups): RestartBlocker[] {
@@ -251,7 +254,10 @@ function createRestartCoordinator(deps: RestartCoordinatorDeps): RestartCoordina
             totalChats: chats.listActivity().length,
             blockers: listBlockers(lookups),
             terminals: deps.listTerminals().filter((id) => !scheduled.has(id)).length,
-            devServers: [...lookups.devServers.values()].reduce((sum, count) => sum + count, 0),
+            devServers: [...lookups.devServers.values()].reduce(
+                (sum, pids) => sum + pids.length,
+                0,
+            ),
         };
     }
 
@@ -355,13 +361,12 @@ function createRestartCoordinator(deps: RestartCoordinatorDeps): RestartCoordina
 
         // Closed already: the data folder is moving, and a restart follows by itself.
         if (gate.isClosed) return "not-ready";
-        attempt.holdsGate = true;
         const drained = await gate.close(force ? limits.forcedDrainMs : limits.drainMs, {
             message: GATE_MESSAGE,
             keepClosed: force,
+            holder: attempt,
             signal,
         });
-        attempt.holdsGate = gate.isClosed;
         if (signal.aborted || (!drained && !force)) return "not-ready";
 
         attempt.pausedResumer = true;
@@ -420,7 +425,7 @@ function createRestartCoordinator(deps: RestartCoordinatorDeps): RestartCoordina
 
         if (attempt.fenced) sessions.setLaunchFence(false);
         if (attempt.pausedResumer && !quitting) resumer.unpause();
-        if (attempt.holdsGate) gate.open();
+        if (gate.isHeldBy(attempt)) gate.open();
         await file.discardPending().catch((error: unknown) => {
             console.error("[restart] Couldn't delete the unused list of chats:", error);
         });
@@ -430,6 +435,13 @@ function createRestartCoordinator(deps: RestartCoordinatorDeps): RestartCoordina
             return { outcome: "save-failed", message: outcome.failure };
         }
         return { outcome: "not-ready", status: await status() };
+    }
+
+    /** Whatever arrives for this wait from now on is refused, and its commit ends. */
+    function retire(waitId: string): void {
+        refusedIds.add(waitId);
+        if (waitingId === waitId) waitingId = null;
+        if (running?.waitId === waitId) running.abort.abort();
     }
 
     /** Whether a commit asks for more than the one that just ended without a restart. */
@@ -446,8 +458,13 @@ function createRestartCoordinator(deps: RestartCoordinatorDeps): RestartCoordina
 
     return {
         async begin(waitId) {
-            if (!hasCommitted() && !quitting && !cancelledIds.has(waitId)) {
-                if (gate.isClosed && !running?.holdsGate) throw new DataDirChangingError();
+            if (!hasCommitted() && !quitting && !refusedIds.has(waitId)) {
+                if (gate.isClosed && !(running && gate.isHeldBy(running))) {
+                    throw new DataDirChangingError();
+                }
+                for (const earlier of [waitingId, running?.waitId]) {
+                    if (earlier && earlier !== waitId) retire(earlier);
+                }
                 waitingId = waitId;
                 applyHolds();
             }
@@ -458,12 +475,8 @@ function createRestartCoordinator(deps: RestartCoordinatorDeps): RestartCoordina
 
         async cancel(waitId) {
             if (!hasCommitted()) {
-                cancelledIds.add(waitId);
-                if (waitingId === waitId) waitingId = null;
-                if (running?.waitId === waitId) {
-                    running.abort.abort();
-                    await running.result.catch(() => undefined);
-                }
+                retire(waitId);
+                if (running?.waitId === waitId) await running.result.catch(() => undefined);
                 applyHolds();
             }
             return { outcome: hasCommitted() ? "committed" : "cancelled" };
@@ -477,14 +490,14 @@ function createRestartCoordinator(deps: RestartCoordinatorDeps): RestartCoordina
                 if (!goesFurther(waitId, options, earlier, result)) return result;
             }
             if (hasCommitted()) return { outcome: "committed" };
-            if (quitting || cancelledIds.has(waitId)) {
+            const isReplaced = waitingId !== null && waitingId !== waitId;
+            if (quitting || isReplaced || refusedIds.has(waitId)) {
                 return { outcome: "not-ready", status: await status() };
             }
             const attempt: Attempt = {
                 waitId,
                 options,
                 abort: new AbortController(),
-                holdsGate: false,
                 pausedResumer: false,
                 fenced: false,
                 // Starts after `running` is set.
@@ -499,6 +512,12 @@ function createRestartCoordinator(deps: RestartCoordinatorDeps): RestartCoordina
             if (hasCommitted()) return;
             quitting = true;
             running?.abort.abort();
+            // At once: the shutdown may not wait for a commit that is still saving.
+            try {
+                file.clearActive();
+            } catch (error) {
+                console.error("[restart] Couldn't delete the list of chats to resume:", error);
+            }
         },
 
         async onSessionsStopped() {
