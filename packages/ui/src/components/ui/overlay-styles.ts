@@ -20,11 +20,14 @@ export const menuLabel = "text-ansi-comment px-2 py-[5px] text-xs font-medium da
 
 export const menuSeparator = "bg-foreground/11 mx-2 my-1 h-px";
 
-/** A hand-made row in a popover list. It has no focus highlight of its own, so it uses hover. */
+/**
+ * A hand-made row in a popover list. Muted text is only readable on the plain surface, so it
+ * takes the full colour while the row is highlighted.
+ */
 export const popoverRow =
-    "hover:bg-foreground/8 flex w-full cursor-default items-center rounded-[5px] px-2 py-[5px] text-left text-xs outline-hidden";
+    "hover:bg-foreground/8 focus-visible:bg-foreground/8 hover:[&_.text-ansi-comment]:text-foreground focus-visible:[&_.text-ansi-comment]:text-foreground flex w-full cursor-default items-center rounded-[5px] px-2 py-[5px] text-left text-xs outline-hidden";
 
-export const popoverRowSelected = "bg-foreground/8";
+export const popoverRowSelected = "bg-foreground/8 [&_.text-ansi-comment]:text-foreground";
 
 export const tooltipSurface =
     "bg-foreground text-background animate-in fade-in-0 max-w-[300px] rounded-md px-3 py-1.5 text-[11px] leading-4 text-balance duration-130";

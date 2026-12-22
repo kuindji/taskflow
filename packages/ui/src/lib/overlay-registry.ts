@@ -82,16 +82,20 @@ function settleOverlay(el: HTMLElement, overlay: MountedOverlay): void {
         return;
     }
     mounted.delete(el);
-    if (exit && !el.isConnected) {
-        let untrackGhost: (() => boolean) | undefined;
-        const ghost = leaveExitGhost(el, exit, () => {
-            if (untrackGhost?.()) notifyOverlaysChanged();
-        });
-        // The copy takes over before the overlay goes, so subscribers never see a gap.
-        if (ghost) untrackGhost = track(ghost);
+    try {
+        if (exit && !el.isConnected) {
+            let untrackGhost: (() => boolean) | undefined;
+            const ghost = leaveExitGhost(el, exit, () => {
+                if (untrackGhost?.()) notifyOverlaysChanged();
+            });
+            // The copy takes over before the overlay goes, so subscribers never see a gap.
+            if (ghost) untrackGhost = track(ghost);
+        }
+    } finally {
+        // A failed copy must not leave the closed overlay registered.
+        exit?.marker.remove();
+        if (overlay.untrack()) notifyOverlaysChanged();
     }
-    exit?.marker.remove();
-    if (overlay.untrack()) notifyOverlaysChanged();
 }
 
 export function useRegisterOverlay(ref: RefObject<HTMLElement | null>, open: boolean): void {

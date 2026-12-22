@@ -7,8 +7,8 @@ export interface ExitSnapshot {
     rect: DOMRect;
     /** Where the copy goes: above what the overlay covered, below what opens in its place. */
     marker: Comment;
-    /** Scrolled elements as positions in document order, the overlay itself being 0. */
-    scrolled: { index: number; top: number; left: number }[];
+    /** The overlay itself and its descendants, where scrolled. */
+    scrolled: { node: Element; top: number; left: number }[];
 }
 
 /** How long to wait past the animation: a hidden window may never fire its events. */
@@ -30,6 +30,9 @@ const ID_LIST_ATTRIBUTES = new Set([
 
 let ghostCount = 0;
 
+/** The overlay each marker stands for. */
+const markedOverlays = new WeakMap<Node, HTMLElement>();
+
 function withDescendants(root: Element): Element[] {
     return [root, ...root.querySelectorAll("*")];
 }
@@ -40,13 +43,19 @@ export function captureExit(el: HTMLElement): ExitSnapshot | null {
     while (top.parentElement && top.parentElement !== document.body) top = top.parentElement;
     if (!top.parentElement) return null;
     const rect = el.getBoundingClientRect();
-    const scrolled = withDescendants(el).flatMap((node, index) =>
+    const scrolled = withDescendants(el).flatMap((node) =>
         node.scrollTop || node.scrollLeft
-            ? [{ index, top: node.scrollTop, left: node.scrollLeft }]
+            ? [{ node, top: node.scrollTop, left: node.scrollLeft }]
             : [],
     );
     const marker = document.createComment("exit-ghost");
-    top.after(marker);
+    markedOverlays.set(marker, el);
+    // An overlay inside another one that is closing too goes above that one's copy.
+    let after: ChildNode = top;
+    while (after.nextSibling && markedOverlays.get(after.nextSibling)?.contains(el)) {
+        after = after.nextSibling;
+    }
+    after.after(marker);
     return { rect, marker, scrolled };
 }
 
@@ -93,6 +102,8 @@ export function leaveExitGhost(
 ): HTMLElement | null {
     if (!marker.isConnected) return null;
     const ghost = el.cloneNode(true) as HTMLElement;
+    // Same order as the copy's nodes. Overlays that were inside `el` may have left it by now.
+    const originals = withDescendants(el);
     const nodes = withDescendants(ghost);
     renameIds(nodes);
     nodes.forEach(emptyMedia);
@@ -123,9 +134,9 @@ export function leaveExitGhost(
         ghost.remove();
         return null;
     }
-    for (const { index, top, left } of scrolled) {
-        nodes[index].scrollTop = top;
-        nodes[index].scrollLeft = left;
+    for (const { node, top, left } of scrolled) {
+        const copy = nodes[originals.indexOf(node)] as Element | undefined;
+        if (copy) Object.assign(copy, { scrollTop: top, scrollLeft: left });
     }
 
     let removed = false;

@@ -20,6 +20,7 @@ import {
     DropdownMenuItem,
     DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { isDialogOpen } from "./global-shortcuts";
 import { overlayRects, subscribeOverlays } from "./overlay-registry";
 import { ghostAnimation, stubGhostAnimation } from "./test-exit-ghost";
@@ -410,4 +411,41 @@ test("embedded pages and media in the copy have nothing to load", async () => {
     const ghost = ghosts().find((g) => g.textContent?.includes("Media"));
     expect(ghost?.querySelector("iframe, video, audio")).not.toBeNull();
     expect(ghost?.querySelector("[src], [srcdoc]")).toBeNull();
+});
+
+test("closing a dialog with a scrolled picker inside it fades both, the picker on top", async () => {
+    function PickerDialog() {
+        const [dialog, setDialog] = useState<HTMLElement | null>(null);
+        return (
+            <Dialog open>
+                <DialogContent aria-describedby={undefined} ref={setDialog}>
+                    <DialogTitle>Settings</DialogTitle>
+                    <Popover open>
+                        <PopoverTrigger>Model</PopoverTrigger>
+                        <PopoverContent container={dialog}>
+                            <pre>models</pre>
+                        </PopoverContent>
+                    </Popover>
+                    <footer>Footer</footer>
+                </DialogContent>
+            </Dialog>
+        );
+    }
+    await render(<PickerDialog />);
+    const dialog = document.querySelector('[data-slot="dialog-content"]');
+    const list = dialog?.querySelector("pre");
+    const footer = dialog?.querySelector("footer");
+    if (!list || !footer) throw new Error("the picker is not inside the dialog");
+    list.scrollTop = 30;
+    footer.scrollTop = 7;
+    await render(null);
+
+    const picker = ghosts().find((g) => g.textContent === "models");
+    const settings = ghosts().find((g) => g.textContent?.includes("Settings"));
+    if (!picker || !settings) throw new Error("a copy is missing");
+    expect(picker.querySelector("pre")?.scrollTop).toBe(30);
+    expect(settings.querySelector("footer")?.scrollTop).toBe(7);
+    expect(settings.compareDocumentPosition(picker)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    ghosts().forEach(finish);
+    expect(overlayRects()).toHaveLength(0);
 });
