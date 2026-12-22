@@ -57,13 +57,10 @@ export function buildSlashMenu(commands: readonly SdkCommand[], query: string): 
         .map(({ command }) => toRow(command));
 }
 
-/** Whether `query` is a command's full name or alias. */
+/** Whether `query` is a command's full name or alias. Agents tell upper and lower case apart. */
 export function isExactCommand(commands: readonly SdkCommand[], query: string): boolean {
-    const needle = query.toLowerCase();
     return commands.some(
-        (command) =>
-            command.name.toLowerCase() === needle ||
-            command.aliases?.some((alias) => alias.toLowerCase() === needle),
+        (command) => command.name === query || command.aliases?.includes(query) === true,
     );
 }
 

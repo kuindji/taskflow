@@ -102,8 +102,9 @@ describe("buildSlashMenu", () => {
 });
 
 describe("isExactCommand", () => {
-    test("matches a full name or alias in any case", () => {
-        expect(isExactCommand(COMMANDS, "COMPACT")).toBe(true);
+    test("matches a full name or alias only as the agent spells it", () => {
+        expect(isExactCommand(COMMANDS, "compact")).toBe(true);
+        expect(isExactCommand(COMMANDS, "COMPACT")).toBe(false);
         expect(isExactCommand(COMMANDS, "cost")).toBe(true);
         expect(isExactCommand(COMMANDS, "comp")).toBe(false);
         expect(isExactCommand(COMMANDS, "")).toBe(false);
