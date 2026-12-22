@@ -3341,8 +3341,6 @@ export class CodexAppServerDriver implements SdkSessionDriver {
             onProcessExit: (code) => {
                 clearCommandCaptureTimers();
                 lastProcessExitCode = code;
-                // `onExit` waits for the process cleanup, which can fail.
-                failCommandStart();
                 notifyProcessExit();
             },
             onExit: (info) => {

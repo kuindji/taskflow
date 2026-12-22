@@ -5427,15 +5427,6 @@ describe("CodexAppServerDriver commands", () => {
             }
         });
 
-        test("a compact that never started settles when Codex exits, before its cleanup ends", async () => {
-            const { handle, h } = await startSession();
-            const sent = caught(handle.sendPrompt("/compact"));
-            expect(await isSettled(sent)).toBe(false);
-            h.triggerProcessExit(1);
-            expect(await isSettled(sent)).toBe(true);
-            expect(await sent).not.toBeInstanceOf(SdkDefinitivePreDeliveryError);
-        });
-
         test("a force stop that fails still settles a compact that never started", async () => {
             const { handle } = await startSession({ closeError: new Error("kill failed") });
             const sent = caught(handle.sendPrompt("/compact"));
