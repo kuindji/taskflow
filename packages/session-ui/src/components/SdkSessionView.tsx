@@ -524,6 +524,11 @@ export const SdkSessionView = memo(function SdkSessionView({
         [sessionKey, transport, sessionId],
     );
 
+    const commands = useSdkSessionStore((state) => state.commandsBySession[sessionKey]);
+    const handleCommandsNeeded = useCallback(() => {
+        void useSdkSessionStore.getState().loadCommands(sessionKey, transport, sessionId);
+    }, [sessionKey, transport, sessionId]);
+
     const mediaOrigin = media?.origin;
     const attachmentTarget = useMemo<ComposerAttachmentTarget | undefined>(
         () =>
@@ -751,6 +756,8 @@ export const SdkSessionView = memo(function SdkSessionView({
                         optionsIcon={composerOptionsIcon}
                         imageInput={snapshotMeta?.imageInput === true}
                         attachmentTarget={attachmentTarget}
+                        commands={commands}
+                        onCommandsNeeded={handleCommandsNeeded}
                         placeholder={
                             isClosed
                                 ? "Session closed"

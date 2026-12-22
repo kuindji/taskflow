@@ -73,3 +73,8 @@ export function applySlashPick(text: string, name: string): { text: string; care
     const rest = text.replace(FIRST_WORD, "").replace(/^ /, "");
     return { text: head + rest, caret: head.length };
 }
+
+/** The DOM id of the command in the menu's nth row, which the text field names as its active option. */
+export function slashOptionId(listboxId: string, index: number): string {
+    return `${listboxId}-${index}`;
+}

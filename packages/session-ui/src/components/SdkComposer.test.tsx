@@ -1,13 +1,19 @@
 import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import { act, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { MEDIA_LIMITS, MSG, type AttachmentUploadCreatePayload } from "@taskflow/shared";
+import {
+    MEDIA_LIMITS,
+    MSG,
+    type AttachmentUploadCreatePayload,
+    type SdkCommand,
+} from "@taskflow/shared";
+import type { SdkCommandsState } from "../store/sdk-session-store";
 import type { SdkTransport } from "../types";
 import type { UploadFn } from "../media/attachment-drafts";
 import type { ComposerAttachmentTarget } from "../media/composer-attachments";
 import { SessionMediaContext, type SessionMedia } from "../media/media-context";
 import type { MediaItem } from "../media/media-items";
-import { SdkComposer } from "./SdkComposer";
+import { SdkComposer, type SdkComposerProps } from "./SdkComposer";
 
 // @ts-expect-error react act env flag
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
@@ -1024,5 +1030,373 @@ describe("SdkComposer queue, steer, resume, and edit controls", () => {
             await Bun.sleep(0);
         });
         expect(attachBtn()?.disabled).toBe(false);
+    });
+});
+
+describe("SdkComposer slash menu", () => {
+    const COMMANDS: SdkCommand[] = [
+        {
+            name: "compact",
+            description: "Summarize the conversation",
+            argumentHint: "<instructions>",
+            kind: "command",
+        },
+        { name: "context", description: "Show context use", kind: "command" },
+        { name: "usage", description: "", aliases: ["cost"], kind: "command" },
+        { name: "unslop", description: "Cut AI tells", kind: "skill" },
+    ];
+    const READY: SdkCommandsState = { status: "ready", commands: COMMANDS };
+
+    async function renderMenu(props: Partial<SdkComposerProps> = {}) {
+        const sent: Array<{ text: string; mode?: string }> = [];
+        const interrupts: Array<boolean | undefined> = [];
+        const needed = { count: 0 };
+        const container = document.createElement("div");
+        document.body.appendChild(container);
+        root = createRoot(container);
+        // Awaited acts: the popover positions itself a microtask later.
+        const render = (next: Partial<SdkComposerProps> = {}) =>
+            act(async () => {
+                root?.render(
+                    <SdkComposer
+                        isRunning={false}
+                        interruptOnEscape
+                        commands={READY}
+                        // A new function every render: that alone must not count as an opening.
+                        onCommandsNeeded={() => {
+                            needed.count += 1;
+                        }}
+                        onSendPrompt={(text, _attachments, options) => {
+                            sent.push({ text, mode: options?.mode });
+                        }}
+                        onInterrupt={(force) => {
+                            interrupts.push(force);
+                        }}
+                        {...props}
+                        {...next}
+                    />,
+                );
+            });
+        await render();
+        const textarea = container.querySelector("textarea");
+        if (!textarea) throw new Error("no textarea");
+        await act(async () => textarea.focus());
+
+        const type = (value: string, caret = value.length) =>
+            act(async () => {
+                Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set?.call(
+                    textarea,
+                    value,
+                );
+                textarea.setSelectionRange(caret, caret);
+                textarea.dispatchEvent(new Event("input", { bubbles: true }));
+            });
+        const moveCaret = (caret: number) =>
+            act(async () => {
+                textarea.setSelectionRange(caret, caret);
+                textarea.dispatchEvent(new KeyboardEvent("keyup", { key: "Home", bubbles: true }));
+            });
+        /** Returns whether the composer took the key (prevented its default). */
+        const press = async (key: string, init: KeyboardEventInit = {}) => {
+            const event = new KeyboardEvent("keydown", {
+                key,
+                bubbles: true,
+                cancelable: true,
+                ...init,
+            });
+            await act(async () => {
+                textarea.dispatchEvent(event);
+                await Bun.sleep(0);
+            });
+            return event.defaultPrevented;
+        };
+        return { textarea, sent, interrupts, needed, render, type, press, moveCaret };
+    }
+
+    const listbox = () => document.querySelector<HTMLElement>("[role='listbox']");
+    const options = () =>
+        Array.from(document.querySelectorAll<HTMLElement>("[role='listbox'] [role='option']"));
+    const names = () => options().map((o) => o.getAttribute("data-command"));
+    const activeName = (textarea: HTMLTextAreaElement) => {
+        const id = textarea.getAttribute("aria-activedescendant");
+        const active = id ? document.getElementById(id) : null;
+        const selected = options().filter((o) => o.getAttribute("aria-selected") === "true");
+        expect(selected).toEqual(active ? [active] : []);
+        return active?.getAttribute("data-command") ?? null;
+    };
+
+    test("typing / opens the list and asks for commands once; more letters only filter", async () => {
+        const { needed, type, textarea } = await renderMenu();
+        expect(listbox()).toBeNull();
+        await type("/");
+        expect(names()).toEqual(["compact", "context", "usage", "unslop"]);
+        expect(listbox()?.textContent).toContain("Commands");
+        expect(listbox()?.textContent).toContain("Skills");
+        expect(listbox()?.textContent).toContain("<instructions>");
+        expect(listbox()?.textContent).toContain("Summarize the conversation");
+        expect(textarea.getAttribute("aria-controls")).toBe(listbox()?.id ?? "missing");
+        await type("/co");
+        await type("/com");
+        expect(names()).toEqual(["compact"]);
+        expect(needed.count).toBe(1);
+
+        await type("");
+        expect(listbox()).toBeNull();
+        await type("/");
+        expect(needed.count).toBe(2);
+    });
+
+    test("the first load shows a loading row", async () => {
+        const { render, type } = await renderMenu({ commands: undefined });
+        await type("/");
+        await render({ commands: { status: "loading", commands: [] } });
+        expect(document.body.textContent).toContain("Loading commands…");
+        await render({ commands: { status: "loading", commands: COMMANDS } });
+        expect(document.body.textContent).not.toContain("Loading commands…");
+        expect(names()).toHaveLength(4);
+    });
+
+    test("Enter sends as typed while the list is still loading", async () => {
+        const { type, press, sent } = await renderMenu({
+            commands: { status: "loading", commands: [] },
+        });
+        await type("/co");
+        await press("Enter");
+        expect(sent.map((s) => s.text)).toEqual(["/co"]);
+    });
+
+    test("a failed load, an empty list, no match, a path and a closed session show no menu", async () => {
+        const { render, type } = await renderMenu({ commands: { status: "failed", commands: [] } });
+        await type("/");
+        expect(listbox()).toBeNull();
+        await render({ commands: { status: "ready", commands: [] } });
+        expect(listbox()).toBeNull();
+        expect(document.body.textContent).not.toContain("Loading commands…");
+        await render({ commands: READY });
+        expect(listbox()).not.toBeNull();
+        await type("/zzz");
+        expect(listbox()).toBeNull();
+        await type("/Users/me/x");
+        expect(listbox()).toBeNull();
+        await type("/");
+        expect(listbox()).not.toBeNull();
+        await render({ commands: READY, disabled: true });
+        expect(listbox()).toBeNull();
+    });
+
+    test("the menu follows the caret and the focus", async () => {
+        const { type, textarea, moveCaret } = await renderMenu();
+        await type("/compact now", 4);
+        expect(listbox()).not.toBeNull();
+        await moveCaret(12);
+        expect(listbox()).toBeNull();
+        await moveCaret(2);
+        expect(listbox()).not.toBeNull();
+        await act(async () => textarea.blur());
+        expect(listbox()).toBeNull();
+    });
+
+    test("text the host puts in the draft doesn't open the menu", async () => {
+        const { render } = await renderMenu({ value: "/", onValueChange: () => {} });
+        expect(listbox()).toBeNull();
+        await render({ value: "/compact now" });
+        expect(listbox()).toBeNull();
+    });
+
+    test("Down and Up move over commands, skip headings, stop at the ends and scroll", async () => {
+        const scrolled: Array<string | null> = [];
+        const spy = spyOn(HTMLElement.prototype, "scrollIntoView").mockImplementation(function (
+            this: HTMLElement,
+        ) {
+            scrolled.push(this.getAttribute("data-command"));
+        });
+        try {
+            const { type, press, textarea } = await renderMenu();
+            await type("/");
+            expect(activeName(textarea)).toBe("compact");
+            expect(await press("ArrowUp")).toBe(true);
+            expect(activeName(textarea)).toBe("compact");
+            await press("ArrowDown");
+            expect(activeName(textarea)).toBe("context");
+            await press("ArrowDown");
+            await press("ArrowDown");
+            expect(activeName(textarea)).toBe("unslop");
+            expect(scrolled.at(-1)).toBe("unslop");
+            await press("ArrowDown");
+            expect(activeName(textarea)).toBe("unslop");
+            await press("ArrowUp");
+            expect(activeName(textarea)).toBe("usage");
+            await type("/c");
+            expect(activeName(textarea)).toBe("compact");
+        } finally {
+            spy.mockRestore();
+        }
+    });
+
+    test("Enter, Tab and a click put the command in the draft without sending", async () => {
+        const { type, press, sent, textarea } = await renderMenu();
+        const picked = () => {
+            expect(textarea.value).toBe("/compact ");
+            expect(textarea.selectionStart).toBe(9);
+            expect(document.activeElement).toBe(textarea);
+            expect(listbox()).toBeNull();
+        };
+        await type("/co");
+        expect(await press("Enter")).toBe(true);
+        picked();
+        await type("/co");
+        expect(await press("Tab")).toBe(true);
+        picked();
+        await type("/co");
+        const down = new MouseEvent("mousedown", { bubbles: true, cancelable: true });
+        await act(async () => {
+            options()[0]?.dispatchEvent(down);
+            // React ignores caret changes until the button is up again.
+            options()[0]?.dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
+            options()[0]?.click();
+        });
+        expect(down.defaultPrevented).toBe(true);
+        picked();
+        expect(sent).toEqual([]);
+    });
+
+    test("picking keeps the rest of the draft and puts the caret before it", async () => {
+        const { type, press, textarea, moveCaret } = await renderMenu();
+        await type("/co keep this", 3);
+        await press("Tab");
+        expect(textarea.value).toBe("/compact keep this");
+        expect(textarea.selectionStart).toBe(9);
+        // The same text again: only the caret moves.
+        await moveCaret(4);
+        await press("Tab");
+        expect(textarea.value).toBe("/compact keep this");
+        expect(textarea.selectionStart).toBe(9);
+    });
+
+    test("a full name or alias sends on Enter, wherever the highlight is", async () => {
+        const list: SdkCommand[] = [
+            ...COMMANDS,
+            { name: "compact-all", description: "", kind: "skill" },
+        ];
+        const { type, press, sent, textarea } = await renderMenu({
+            commands: { status: "ready", commands: list },
+        });
+        await type("/compact");
+        await press("Enter");
+        await type("/compact");
+        await press("ArrowDown");
+        expect(activeName(textarea)).toBe("compact-all");
+        await press("Enter");
+        await type("/cost");
+        await press("Enter");
+        expect(sent.map((s) => s.text)).toEqual(["/compact", "/compact", "/cost"]);
+
+        await type("/compact");
+        await press("ArrowDown");
+        await press("Tab");
+        expect(textarea.value).toBe("/compact-all ");
+        await type("/cost");
+        await act(async () => options()[0]?.click());
+        expect(textarea.value).toBe("/usage ");
+        expect(sent).toHaveLength(3);
+    });
+
+    test("a rejected send keeps the menu closed over its error", async () => {
+        const { type, press, textarea } = await renderMenu({
+            onSendPrompt: () => Promise.reject(new Error("refused")),
+        });
+        await type("/compact");
+        await press("Enter");
+        expect(textarea.value).toBe("/compact");
+        expect(listbox()).toBeNull();
+    });
+
+    test("Escape closes the menu first and interrupts only on the next press", async () => {
+        const { type, press, interrupts, textarea } = await renderMenu({
+            isRunning: true,
+            activeTurnId: "turn-1",
+        });
+        await type("/co");
+        await press("Escape");
+        expect(listbox()).toBeNull();
+        expect(textarea.value).toBe("/co");
+        await press("Escape", { repeat: true });
+        expect(interrupts).toEqual([]);
+        await type("/com");
+        expect(listbox()).toBeNull();
+        await press("Escape");
+        expect(interrupts).toEqual([false]);
+
+        await type("");
+        await type("/");
+        expect(listbox()).not.toBeNull();
+    });
+
+    test("Escape on the loading row closes it without interrupting", async () => {
+        const { type, press, interrupts } = await renderMenu({
+            isRunning: true,
+            activeTurnId: "turn-1",
+            commands: { status: "loading", commands: [] },
+        });
+        await type("/");
+        await press("Escape");
+        expect(document.body.textContent).not.toContain("Loading commands…");
+        expect(interrupts).toEqual([]);
+    });
+
+    test("Escape while editing a queued message closes only the menu", async () => {
+        let cancelled = 0;
+        const { type, press } = await renderMenu({
+            editingQueued: { promptId: "q1", promptRevision: 1, existingAttachments: [] },
+            onCancelEditingQueued: () => {
+                cancelled += 1;
+            },
+        });
+        await type("/co");
+        await press("Escape");
+        expect(listbox()).toBeNull();
+        // Holding the key down must not go on to drop the edit.
+        await press("Escape", { repeat: true });
+        expect(cancelled).toBe(0);
+        await press("Escape");
+        expect(cancelled).toBe(1);
+    });
+
+    test("composing keys, Shift+Enter, Shift+Tab and Cmd/Ctrl+Enter act as without a menu", async () => {
+        const isMac = /mac|iphone|ipad|ipod/i.test(navigator.platform || navigator.userAgent);
+        const { type, press, sent, textarea } = await renderMenu();
+        await type("/co");
+        for (const key of ["Enter", "Tab", "ArrowDown", "Escape"]) {
+            await press(key, { isComposing: true });
+            expect(activeName(textarea)).toBe("compact");
+        }
+        expect(await press("Enter", { shiftKey: true })).toBe(false);
+        expect(await press("Tab", { shiftKey: true })).toBe(false);
+        expect(textarea.value).toBe("/co");
+        expect(activeName(textarea)).toBe("compact");
+        expect(sent).toEqual([]);
+        await press("Enter", isMac ? { metaKey: true } : { ctrlKey: true });
+        expect(sent.map((s) => s.text)).toEqual(["/co"]);
+    });
+
+    test("a command sent during a turn is queued", async () => {
+        const { type, press, sent } = await renderMenu({
+            isRunning: true,
+            activeTurnId: "turn-1",
+            canSteer: true,
+            followUpBehavior: "steer",
+        });
+        await type("/compact");
+        await press("Enter");
+        expect(sent).toEqual([{ text: "/compact", mode: "queue" }]);
+    });
+
+    test("moving the pointer over a row highlights it", async () => {
+        const { type, textarea } = await renderMenu();
+        await type("/");
+        await act(async () => {
+            options()[2]?.dispatchEvent(new MouseEvent("mousemove", { bubbles: true }));
+        });
+        expect(activeName(textarea)).toBe("usage");
     });
 });
