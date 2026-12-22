@@ -5,15 +5,16 @@ import { StyleSheet, useWindowDimensions, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 
 import { IncompatibleScreen } from "../connection/IncompatibleScreen";
-import { MachinesScreen } from "../connection/MachinesScreen";
 import { PairScreen } from "../connection/PairScreen";
 import { RevokedScreen } from "../connection/RevokedScreen";
 import { useConnection } from "../connection/useConnection";
+import { homeChrome, type HomeTab } from "../lib/home-tabs";
 import { isRegularWidth } from "../lib/layout";
 import { findSessionContext } from "../lib/session-lookup";
 import { SessionMenuButton } from "../session/SessionMenuButton";
 import { SessionScreen } from "../session/SessionScreen";
 import { LicenseScreen, LicensesScreen } from "../settings/LicensesScreen";
+import { SettingsScreen } from "../settings/SettingsScreen";
 import { ArchivedScreen } from "../sidebar/ArchivedScreen";
 import { StatusDot } from "../sidebar/StatusDot";
 import { useTheme } from "../theme/useTheme";
@@ -24,6 +25,7 @@ import { PenIcon } from "../ui/PenIcon";
 import { agentPenIconName } from "../ui/pen-icon-names";
 import { TYPE } from "../ui/type";
 import { HomeSplit } from "./HomeSplit";
+import { HomeTabs } from "./HomeTabs";
 import { openSession } from "./open-session";
 import { pendingPairLink } from "./pending-pair-link";
 import { workspaceTarget } from "./workspace-target";
@@ -34,48 +36,69 @@ const Stack = createNativeStackNavigator<RootStackParamList>();
 function HomeRoute({ navigation }: RootScreenProps<"Home">): ReactElement {
     const { state, controller } = useConnection();
     const theme = useTheme();
-    const openMachines = () => navigation.navigate("Machines");
+    const [selected, setSelected] = useState<HomeTab>("projects");
+    const openSettings = () => setSelected("settings");
+    const openLicenses = () => navigation.navigate("Licenses");
 
-    switch (state.kind) {
-        case "starting":
-            // Reading the Keychain takes a moment; show nothing rather than the pair screen.
-            return <View style={[styles.fill, { backgroundColor: theme.background }]} />;
-        case "no-machines":
-            return (
-                <PairScreen
-                    onPaired={pendingPairLink.clear}
-                    onLicenses={() => navigation.navigate("Licenses")}
-                />
-            );
-        case "revoked":
-            return (
-                <RevokedScreen
-                    machine={state.machine}
-                    onPairAgain={() =>
-                        navigation.navigate("Pair", { origin: state.machine.origin, manual: true })
-                    }
-                    onSwitch={openMachines}
-                />
-            );
-        case "incompatible":
-            return (
-                <IncompatibleScreen
-                    machine={state.machine}
-                    verdict={state.verdict}
-                    onRetry={() => controller.retry()}
-                    onSwitch={openMachines}
-                />
-            );
-        default:
-            return (
-                <HomeSplit
-                    machine={state.machine}
-                    onMachines={openMachines}
-                    onArchived={() => navigation.navigate("Archived")}
-                    onOpenSession={(sessionId) => openSession(navigation, sessionId)}
-                />
-            );
+    // An alert tap shows its workspace, which is in Projects.
+    useEffect(() => workspaceTarget.subscribe(() => setSelected("projects")), []);
+
+    const chrome = homeChrome(state.kind);
+    if (chrome === "pair") {
+        return <PairScreen onPaired={pendingPairLink.clear} onLicenses={openLicenses} />;
     }
+    if (chrome === "blank" || !("machine" in state)) {
+        // Reading the Keychain takes a moment; show nothing rather than the pair screen.
+        return <View style={[styles.fill, { backgroundColor: theme.background }]} />;
+    }
+
+    let problem: ReactElement | null = null;
+    if (state.kind === "revoked") {
+        problem = (
+            <RevokedScreen
+                machine={state.machine}
+                onPairAgain={() =>
+                    navigation.navigate("Pair", { origin: state.machine.origin, manual: true })
+                }
+                onSwitch={openSettings}
+            />
+        );
+    } else if (state.kind === "incompatible") {
+        problem = (
+            <IncompatibleScreen
+                machine={state.machine}
+                verdict={state.verdict}
+                onRetry={() => controller.retry()}
+                onSwitch={openSettings}
+            />
+        );
+    }
+
+    return (
+        <HomeSplit
+            machine={state.machine}
+            problem={problem}
+            renderSide={(projects) => (
+                <HomeTabs
+                    selected={selected}
+                    onSelect={setSelected}
+                    screens={{
+                        projects,
+                        settings: (
+                            <SettingsScreen
+                                onPair={() => navigation.navigate("Pair")}
+                                onSwitched={() => setSelected("projects")}
+                                onLicenses={openLicenses}
+                            />
+                        ),
+                    }}
+                />
+            )}
+            onSettings={openSettings}
+            onArchived={() => navigation.navigate("Archived")}
+            onOpenSession={(sessionId) => openSession(navigation, sessionId)}
+        />
+    );
 }
 
 function SessionRoute({ navigation, route }: RootScreenProps<"Session">): ReactElement {
@@ -166,17 +189,6 @@ function SessionRoute({ navigation, route }: RootScreenProps<"Session">): ReactE
     );
 }
 
-function MachinesRoute({ navigation }: RootScreenProps<"Machines">): ReactElement {
-    return (
-        <MachinesScreen
-            onBack={() => navigation.goBack()}
-            onPair={() => navigation.navigate("Pair")}
-            onSwitched={() => navigation.popToTop()}
-            onLicenses={() => navigation.navigate("Licenses")}
-        />
-    );
-}
-
 function PairRoute({ navigation, route }: RootScreenProps<"Pair">): ReactElement {
     const params = route.params;
     const { controller } = useConnection();
@@ -224,13 +236,12 @@ function ArchivedRoute({ navigation }: RootScreenProps<"Archived">): ReactElemen
     return <ArchivedScreen onBack={() => navigation.goBack()} />;
 }
 
-/** Native stack: Home (Sidebar or two-pane HomeSplit), Session, Machines, Pair, Archived, Licenses. */
+/** Native stack: Home (the main tabs, beside the chat pane on two panes), Session, Pair, Archived, Licenses. */
 export function RootNavigator(): ReactElement {
     return (
         <Stack.Navigator screenOptions={{ headerShown: false }}>
             <Stack.Screen name="Home" component={HomeRoute} />
             <Stack.Screen name="Session" component={SessionRoute} />
-            <Stack.Screen name="Machines" component={MachinesRoute} />
             <Stack.Screen name="Pair" component={PairRoute} />
             <Stack.Screen name="Archived" component={ArchivedRoute} />
             <Stack.Screen name="Licenses" component={LicensesRoute} />

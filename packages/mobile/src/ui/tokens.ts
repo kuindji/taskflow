@@ -20,6 +20,20 @@ export const CONTROL_HEIGHT = {
     lg: 52,
 } as const;
 
+/** The header row and title every main tab shares. */
+export const TAB_HEADER = {
+    row: {
+        flexDirection: "row",
+        alignItems: "center",
+        gap: 10,
+        paddingLeft: 18,
+        paddingRight: 14,
+        paddingTop: 8,
+        paddingBottom: 10,
+    },
+    title: { fontSize: 23, lineHeight: 28, flexShrink: 1 },
+} as const;
+
 /**
  * Unified 44 pt sidebar left rail with non-overlapping touch targets:
  * a project block starts 6 pt in with a 38 pt chevron column, a task card uses 32 + 12, and the

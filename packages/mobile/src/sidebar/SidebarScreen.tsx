@@ -9,6 +9,7 @@ import { useSocketStatus } from "../connection/useSocketStatus";
 import type { SavedMachine } from "../lib/machines";
 import type { PillModel, PillStatus, ProjectSection, WorkspaceModel } from "../lib/sidebar-model";
 import type { WorkspaceSelection } from "../lib/workspace-selection";
+import { useTabBarClearance } from "../navigation/tab-bar-clearance";
 import { useTheme } from "../theme/useTheme";
 import { AppText } from "../ui/AppText";
 import { Button } from "../ui/Button";
@@ -16,9 +17,8 @@ import { AmbientGlow, GradientEdgeHeader } from "../ui/Chrome";
 import { EnsureDropdownHost } from "../ui/Dropdown";
 import type { DropdownOption } from "../ui/dropdown-context";
 import { GlassMenuButton } from "../ui/GlassMenuButton";
-import { GlassIconButton, GlassPillGroup } from "../ui/GlassSurface";
 import { PenIcon } from "../ui/PenIcon";
-import { RADIUS, SPACING } from "../ui/tokens";
+import { RADIUS, SPACING, TAB_HEADER } from "../ui/tokens";
 import { TYPE } from "../ui/type";
 import { ProjectRow } from "./ProjectRow";
 import { StatusDot } from "./StatusDot";
@@ -59,7 +59,7 @@ export function SidebarScreen(props: {
     archivedProjectCount?: number;
     canCreateTask?: boolean;
     onToggleArchivedProjects?: () => void;
-    onMachines: () => void;
+    onSettings: () => void;
     onNewTask: () => void;
     onArchived: () => void;
     onToggleFold: (projectId: string) => void;
@@ -76,6 +76,7 @@ export function SidebarScreen(props: {
 
     const [refreshing, setRefreshing] = useState(false);
     const [headerHeight, setHeaderHeight] = useState(0);
+    const tabBarClearance = useTabBarClearance();
     const socketStatus = useSocketStatus();
     const listRef = useRef<LegendListRef | null>(null);
     const lastRevealSeqRef = useRef(0);
@@ -332,7 +333,10 @@ export function SidebarScreen(props: {
                 renderItem={renderItem}
                 estimatedItemSize={64}
                 ListHeaderComponent={listHeader}
-                contentContainerStyle={[styles.listContent, { paddingTop: headerHeight }]}
+                contentContainerStyle={{
+                    paddingTop: headerHeight,
+                    paddingBottom: tabBarClearance + SPACING.xl,
+                }}
                 showsVerticalScrollIndicator={false}
                 refreshControl={
                     <RefreshControl
@@ -344,17 +348,17 @@ export function SidebarScreen(props: {
                 }
             />
             <GradientEdgeHeader onMeasuredHeight={setHeaderHeight}>
-                <View style={styles.head}>
+                <View style={TAB_HEADER.row}>
                     <Pressable
                         accessibilityRole="button"
-                        accessibilityLabel="Switch machine"
-                        onPress={props.onMachines}
+                        accessibilityLabel="Open settings"
+                        onPress={props.onSettings}
                         style={({ pressed }) => [styles.machineBtn, pressed && styles.pressed]}>
                         <View style={styles.titleRow}>
                             <AppText
                                 weight="semibold"
                                 numberOfLines={1}
-                                style={[styles.title, { color: theme.foreground }]}>
+                                style={[TAB_HEADER.title, { color: theme.foreground }]}>
                                 {props.machine.label}
                             </AppText>
                             <PenIcon
@@ -377,19 +381,11 @@ export function SidebarScreen(props: {
                             </AppText>
                         </View>
                     </Pressable>
-                    <GlassPillGroup>
-                        <GlassIconButton
-                            icon="monitor"
-                            color={theme.foreground}
-                            accessibilityLabel="Machines"
-                            onPress={props.onMachines}
-                        />
-                        <GlassMenuButton
-                            accessibilityLabel="More actions"
-                            options={menuOptions}
-                            onSelect={handleMenuSelect}
-                        />
-                    </GlassPillGroup>
+                    <GlassMenuButton
+                        accessibilityLabel="More actions"
+                        options={menuOptions}
+                        onSelect={handleMenuSelect}
+                    />
                 </View>
             </GradientEdgeHeader>
         </EnsureDropdownHost>
@@ -398,22 +394,12 @@ export function SidebarScreen(props: {
 
 const styles = StyleSheet.create({
     screen: { flex: 1 },
-    head: {
-        flexDirection: "row",
-        alignItems: "center",
-        gap: 10,
-        paddingLeft: 18,
-        paddingRight: 14,
-        paddingTop: 8,
-        paddingBottom: 10,
-    },
     machineBtn: { flex: 1, minWidth: 0 },
     titleRow: {
         flexDirection: "row",
         alignItems: "center",
         gap: 6,
     },
-    title: { fontSize: 23, lineHeight: 28, flexShrink: 1 },
     lineRow: { flexDirection: "row", alignItems: "center", gap: 6, marginTop: 3 },
     connLine: { fontSize: 12.5, lineHeight: 16, flexShrink: 1 },
     pressed: { opacity: 0.6 },
@@ -428,7 +414,6 @@ const styles = StyleSheet.create({
     loadErrorMsg: { fontSize: TYPE.xs, lineHeight: 17 },
     retryBtn: { marginTop: 6, alignSelf: "flex-start" },
     offline: { opacity: 0.45 },
-    listContent: { paddingBottom: SPACING.xl },
     empty: {
         paddingHorizontal: SPACING.lg,
         paddingVertical: SPACING.xl,

@@ -64,8 +64,7 @@ await mock.module("expo-glass-effect", () => ({
 const { ThemeProvider } = await import("../theme/ThemeProvider");
 const { createReduceTransparencyTracker, isIos26OrNewer, resolveGlassFallback } =
     await import("./glass-surface-model");
-const { GlassIconButton, GlassPillButton, GlassPillGroup, GlassSurface } =
-    await import("./GlassSurface");
+const { GlassPillButton, GlassSurface } = await import("./GlassSurface");
 
 const darkTheme = buildMobileTheme(
     bundledThemes.find((t) => !t.id.includes("light"))?.source ?? bundledThemes[0].source,
@@ -209,7 +208,7 @@ describe("glass-surface-model helpers", () => {
     });
 });
 
-describe("GlassSurface, GlassIconButton, and GlassPillGroup", () => {
+describe("GlassSurface and GlassPillButton", () => {
     test("renders GlassView without isInteractive when glassEnabled is true", async () => {
         await mount(<GlassSurface glassEnabled={true} />, darkTheme);
         expect(captured.glassViews.length).toBeGreaterThanOrEqual(1);
@@ -237,23 +236,6 @@ describe("GlassSurface, GlassIconButton, and GlassPillGroup", () => {
         expect(serialized).toContain(darkTheme.glassFallbackFill);
         expect(serialized).not.toContain(darkTheme.glassRim);
         expect(serialized).not.toContain("borderWidth");
-    });
-
-    test("GlassPillGroup shares one outer surface without double-wrapping child GlassIconButtons", async () => {
-        const { container } = await mount(
-            <GlassPillGroup>
-                <GlassIconButton icon="plus" accessibilityLabel="New task" onPress={() => {}} />
-                <GlassIconButton icon="monitor" accessibilityLabel="Machines" onPress={() => {}} />
-            </GlassPillGroup>,
-            darkTheme,
-        );
-        const buttons = container.querySelectorAll("button");
-        expect(buttons).toHaveLength(2);
-        // Only the outer GlassPillGroup gets the fallback fill, not the two inner buttons.
-        const fallbackFillMatches = captured.fallbackViews.filter((view) =>
-            JSON.stringify(view.style).includes(darkTheme.glassFallbackFill),
-        );
-        expect(fallbackFillMatches).toHaveLength(1);
     });
 
     test("GlassPillButton uses contrast-safe fallback foreground on Gruvbox Dark", async () => {

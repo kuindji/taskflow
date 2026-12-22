@@ -102,6 +102,25 @@ export function BottomGradientSkirt({ style }: BottomGradientSkirtProps): ReactE
     );
 }
 
+/**
+ * Fades content out behind the main tab bar: the background colour in the bottom safe area, and
+ * the skirt above it. Low enough that content still shows through the bar's glass.
+ */
+export function BottomEdgeFade(): ReactElement {
+    const theme = useTheme();
+    const insets = useSafeAreaInsets();
+    return (
+        <View
+            pointerEvents="none"
+            style={[
+                styles.bottomEdge,
+                { height: insets.bottom, backgroundColor: theme.background },
+            ]}>
+            <BottomGradientSkirt />
+        </View>
+    );
+}
+
 export interface AmbientGlowProps {
     style?: StyleProp<ViewStyle>;
 }
@@ -162,6 +181,12 @@ const styles = StyleSheet.create({
         left: 0,
         right: 0,
         bottom: -HEADER_FADE_TAIL,
+    },
+    bottomEdge: {
+        position: "absolute",
+        left: 0,
+        right: 0,
+        bottom: 0,
     },
     bottomSkirt: {
         position: "absolute",
