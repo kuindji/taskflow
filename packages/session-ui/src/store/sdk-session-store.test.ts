@@ -2,7 +2,9 @@ import { afterEach, describe, expect, test } from "bun:test";
 import {
     MSG,
     SDK_TRANSCRIPT_GENERATION,
+    type SdkCommand,
     type SdkPendingApprovalRequest,
+    type SdkSessionCommandsResponse,
     type SdkSessionHistoryPageResponse,
     type SdkSessionItemDetailResponse,
     type SdkSessionSnapshot,
@@ -1196,5 +1198,107 @@ describe("queued prompts and reconciliation", () => {
         expect(reconciled?.promptRevision).toBe(2);
         expect(reconciled?.text).toBe("edit 2");
         expect(reconciled?.existingAttachments.map((a) => a.id)).toEqual(["att-2", "att-3"]);
+    });
+});
+
+describe("agent commands", () => {
+    const key = makeSdkSessionKey("b1", "sess-1");
+    const compact: SdkCommand = { name: "compact", description: "Shrink", kind: "command" };
+    const unslop: SdkCommand = { name: "unslop", description: "", kind: "skill" };
+    const entry = () => useSdkSessionStore.getState().commandsBySession[key];
+
+    /** Every command request waits for its answer, in the order they were sent. */
+    function commandsTransport() {
+        const answers: ReturnType<typeof createDeferred<SdkSessionCommandsResponse>>[] = [];
+        const fake = createFakeTransport(() => {
+            const answer = createDeferred<SdkSessionCommandsResponse>();
+            answers.push(answer);
+            return answer.promise;
+        });
+        const load = () =>
+            useSdkSessionStore.getState().loadCommands(key, fake.transport, "sess-1");
+        return { ...fake, answers, load };
+    }
+
+    afterEach(() => {
+        useSdkSessionStore.getState().clearBackend("b1");
+    });
+
+    test("the first load shows loading, then the list", async () => {
+        const { requests, answers, load } = commandsTransport();
+        const loading = load();
+        expect(entry()).toEqual({ status: "loading", commands: [] });
+        expect(requests).toEqual([
+            { type: MSG.SDK_SESSION_COMMANDS, payload: { sessionId: "sess-1" } },
+        ]);
+        answers[0]?.resolve({ commands: [compact] });
+        await loading;
+        expect(entry()).toEqual({ status: "ready", commands: [compact] });
+    });
+
+    test("a later load keeps the old list until the new one arrives", async () => {
+        const { answers, load } = commandsTransport();
+        const first = load();
+        answers[0]?.resolve({ commands: [compact] });
+        await first;
+        const second = load();
+        expect(entry()?.commands).toEqual([compact]);
+        answers[1]?.resolve({ commands: [compact, unslop] });
+        await second;
+        expect(entry()).toEqual({ status: "ready", commands: [compact, unslop] });
+    });
+
+    test("two loads at once send one request, and both wait for it", async () => {
+        const { requests, answers, load } = commandsTransport();
+        const both = Promise.all([load(), load()]);
+        expect(requests).toHaveLength(1);
+        answers[0]?.resolve({ commands: [compact] });
+        await both;
+        expect(entry()?.status).toBe("ready");
+    });
+
+    test("a failed load offers nothing, also when an older list was known", async () => {
+        const { answers, load } = commandsTransport();
+        const first = load();
+        answers[0]?.reject(new Error("Unknown message type"));
+        await first;
+        expect(entry()).toEqual({ status: "failed", commands: [] });
+
+        const second = load();
+        answers[1]?.resolve({ commands: [compact] });
+        await second;
+        const third = load();
+        answers[2]?.reject(new Error("SDK session not found"));
+        await third;
+        expect(entry()).toEqual({ status: "failed", commands: [] });
+    });
+
+    test("forgetSession and clearBackend drop the list and ignore a late answer", async () => {
+        const drops = [
+            () => useSdkSessionStore.getState().forgetSession("b1", "sess-1"),
+            () => useSdkSessionStore.getState().clearBackend("b1"),
+        ];
+        for (const drop of drops) {
+            const { requests, answers, load } = commandsTransport();
+            const old = load();
+            drop();
+            expect(entry()).toBeUndefined();
+
+            // The session is opened again before the old answer lands.
+            const fresh = load();
+            expect(requests).toHaveLength(2);
+            answers[0]?.resolve({ commands: [unslop] });
+            await old;
+            expect(entry()).toEqual({ status: "loading", commands: [] });
+            answers[1]?.resolve({ commands: [compact] });
+            await fresh;
+            expect(entry()?.commands).toEqual([compact]);
+
+            const late = load();
+            drop();
+            answers[2]?.reject(new Error("closed"));
+            await late;
+            expect(entry()).toBeUndefined();
+        }
     });
 });
