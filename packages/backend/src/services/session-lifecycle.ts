@@ -1,4 +1,4 @@
-import { ForbiddenError } from "./errors";
+import { ConflictError, ForbiddenError } from "./errors";
 import type { HtmlRenderService } from "./html-render/html-render-service";
 import {
     MSG,
@@ -3546,6 +3546,7 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
      */
     async function withDrainedOwnersForRemoval<T>(
         ownerKeys: string[],
+        listKeys: () => Promise<string[]>,
         work: () => Promise<T>,
         opts: OwnerRemovalOptions,
     ): Promise<T> {
@@ -3567,7 +3568,19 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
                 }
             }
             if (deletedIds.size > 0) await closedChats?.markOwnersDeleted([...deletedIds]);
-            const result = await taskStore.withOwnerLocks(uniqueKeys, work);
+            const result = await taskStore.withOwnerLocks(uniqueKeys, async () => {
+                // A task file that another instance was writing is missing from the first
+                // list. Its agents still run, so `work` must not take it along. A task
+                // created since has none: the fence of its parent or project covers it.
+                for (const key of await listKeys()) {
+                    if (uniqueKeys.includes(key)) continue;
+                    const refs = await listOwnedSessionRefs(ownerFromKey(key));
+                    if (refs.some((ref) => ref.instance === config.instanceId)) {
+                        throw new ConflictError("The tasks changed meanwhile. Try again.");
+                    }
+                }
+                return work();
+            });
             // Outside the locks, because it waits for the sessions' queues. An owner that
             // is still there, unarchived meanwhile, keeps its history.
             await deleteEntries(
@@ -3595,7 +3608,7 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
         // can accept a launch or moved session between the snapshot and drain.
         addOwnerFence([parentKey]);
         try {
-            const keys = await taskStore.withOwnerLocks([parentKey], async () => {
+            const listKeys = async () => {
                 const [subtasks, archived] = await Promise.all([
                     taskStore.getSubtasks(taskId),
                     taskStore.getArchivedSubtasks(taskId),
@@ -3603,8 +3616,9 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
                 return [taskId, ...subtasks.map((t) => t.id), ...archived.map((t) => t.id)].map(
                     (id) => ownerKey({ taskId: id }),
                 );
-            });
-            return await withDrainedOwnersForRemoval(keys, work, opts);
+            };
+            const keys = await taskStore.withOwnerLocks([parentKey], listKeys);
+            return await withDrainedOwnersForRemoval(keys, listKeys, work, opts);
         } finally {
             releaseOwnerFence([parentKey]);
         }
@@ -3616,15 +3630,16 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
         // can accept a launch or moved session between the snapshot and drain.
         addOwnerFence([projectKey]);
         try {
-            const keys = await taskStore.withOwnerLocks([projectKey], async () => {
+            const listKeys = async () => {
                 const [tasks, archived] = await Promise.all([
                     taskStore.listTasks(projectId),
                     taskStore.listArchived(),
                 ]);
                 tasks.push(...archived.filter((task) => task.projectId === projectId));
                 return [projectKey, ...tasks.map((task) => ownerKey({ taskId: task.id }))];
-            });
-            return await withDrainedOwnersForRemoval(keys, work, { chats: "delete" });
+            };
+            const keys = await taskStore.withOwnerLocks([projectKey], listKeys);
+            return await withDrainedOwnersForRemoval(keys, listKeys, work, { chats: "delete" });
         } finally {
             releaseOwnerFence([projectKey]);
         }

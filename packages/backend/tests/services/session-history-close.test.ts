@@ -571,6 +571,32 @@ describe("closing a chat into history", () => {
             expect(closedChats.get(id)).toBeDefined();
         });
 
+        it("doesn't archive a subtask it could not read when it stopped the agents", async () => {
+            const { lifecycle, store } = harness;
+            const subtask = await store.createTask({
+                projectId,
+                parentId: taskId,
+                title: "Sub",
+                description: "",
+            });
+            const id = await startSdkChat({ taskId: subtask.id });
+            const getSubtasks = store.getSubtasks;
+            store.getSubtasks = () => {
+                store.getSubtasks = getSubtasks;
+                return Promise.resolve([]);
+            };
+            let archived = false;
+            const archive = () =>
+                lifecycle.withTaskCascadeRemoval(taskId, async () => void (archived = true), {
+                    chats: "keep",
+                });
+            await expectRejects(archive(), "The tasks changed meanwhile");
+            expect(archived).toBe(false);
+            expect(harness.sdkManager.isLive(id)).toBe(true);
+            await archive();
+            expect(harness.closedChats.get(id)).toBeDefined();
+        });
+
         it("doesn't archive a task it could not read a moment ago", async () => {
             const { lifecycle, store, closedChats } = harness;
             const id = await startSdkChat();
