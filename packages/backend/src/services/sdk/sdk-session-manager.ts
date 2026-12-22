@@ -16,6 +16,7 @@ import {
     type SdkPendingRequest,
     type SdkPromptFollowUpMode,
     type SdkQueuedPrompt,
+    type SdkSessionCommandsResponse,
     type SdkSessionConfig,
     type SdkSessionHistoryPageResponse,
     type SdkSessionItemDetailResponse,
@@ -3255,6 +3256,25 @@ export class SdkSessionManager {
         return this.readLiveOrTranscript(sessionId, callerCtx, (state) =>
             readItemDetail(state, itemId, field, offset, limit),
         );
+    }
+
+    /** The commands and skills a live session's agent can run right now. */
+    async listCommands(
+        sessionId: string,
+        callerCtx?: ClientContext,
+    ): Promise<SdkSessionCommandsResponse> {
+        const requireLive = (): LiveSdkSession => {
+            const live = this.publishedLiveSession(sessionId);
+            if (!live || live.closed) throw new Error(`SDK session not found: ${sessionId}`);
+            return live;
+        };
+        const session = requireLive();
+        await this.assertMobileReadEligible(sessionId, callerCtx);
+        const commands = (await session.handle.listCommands?.()) ?? [];
+        await this.assertMobileReadEligible(sessionId, callerCtx);
+        // The session may have closed or restarted while its agent was answering.
+        if (requireLive() !== session) throw new Error(`SDK session not found: ${sessionId}`);
+        return { commands };
     }
 
     /**

@@ -3,6 +3,7 @@ import { mkdir, rm, writeFile } from "fs/promises";
 import { join, relative } from "path";
 import {
     MSG,
+    type SdkCommand,
     type SessionCreateResponse,
     type SessionRef,
     type Task,
@@ -182,6 +183,26 @@ describe("SDK session handlers, lifecycle, worktree states, and teardown", () =>
             }),
             "PTY operations are not supported on SDK sessions",
         );
+    });
+
+    test("lists the agent's commands on request, without an event or a log entry", async () => {
+        const task = await store.createTask({ projectId, title: "Commands", description: "" });
+        const command: SdkCommand = { name: "compact", description: "Free up", kind: "command" };
+        driver.configureHandle = (handle) => {
+            handle.commands = [command];
+        };
+        const { sessionId } = (await router.handle(MSG.SESSION_CREATE, {
+            taskId: task.id,
+            type: "claude",
+            mode: "sdk",
+        })) as SessionCreateResponse;
+        broadcasts.length = 0;
+
+        const response = await router.handle(MSG.SDK_SESSION_COMMANDS, { sessionId });
+        expect(response).toEqual({ commands: [command] });
+        expect(broadcasts).toEqual([]);
+        const log = await store.readSdkSessionEvents(task.id, sessionId);
+        expect(log.join("\n")).not.toContain("compact");
     });
 
     test("worktree init-timeout and nonzero-exit set setupError, block CLI+SDK launches, cancel pending starts, and support atomic + partial-failure retry disable", async () => {

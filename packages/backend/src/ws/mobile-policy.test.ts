@@ -39,6 +39,21 @@ describe("mobile WS allowlist", () => {
         await expectRejects(guard(MSG.SDK_SESSION_VISIT, { sessionId: "s1", outcome: "o1" }, ctx));
     });
 
+    test("agent commands are session-scoped", async () => {
+        const eligible = createMobileWsGuard({
+            taskStore: {} as TaskStore,
+            isMobileEnabled: () => true,
+            isMobileSessionActive: () => true,
+            isSessionMobileEligible: async () => true,
+        });
+        await expectRejects(guard(MSG.SDK_SESSION_COMMANDS, {}, ctx), /sessionId/);
+        await expectRejects(
+            guard(MSG.SDK_SESSION_COMMANDS, { sessionId: "s1" }, ctx),
+            /not accessible/,
+        );
+        await eligible(MSG.SDK_SESSION_COMMANDS, { sessionId: "s1" }, ctx);
+    });
+
     test("attachment uploads and discards are session-scoped", async () => {
         const eligible = createMobileWsGuard({
             taskStore: {} as TaskStore,

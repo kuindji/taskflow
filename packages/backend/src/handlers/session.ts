@@ -3,6 +3,7 @@ import type {
     AttachmentUploadCreatePayload,
     MediaUrlCreatePayload,
     SdkMediaResource,
+    SdkSessionCommandsPayload,
     SdkSessionHistoryPagePayload,
     SdkSessionInterruptPayload,
     SdkSessionVisitPayload,
@@ -521,6 +522,11 @@ export function registerSessionHandlers(deps: SessionHandlerDeps): void {
     router.register(MSG.SDK_SESSION_ITEM_DETAIL, async (payload, ctx) => {
         const { sessionId, itemId, field, offset, limit } = payload as SdkSessionItemDetailPayload;
         return requireSdkManager().getItemDetail(sessionId, itemId, field, offset, limit, ctx);
+    });
+
+    router.register(MSG.SDK_SESSION_COMMANDS, async (payload, ctx) => {
+        const { sessionId } = payload as SdkSessionCommandsPayload;
+        return requireSdkManager().listCommands(sessionId, ctx);
     });
 
     if (mediaAccess) {
