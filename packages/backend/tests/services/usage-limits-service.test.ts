@@ -1,9 +1,10 @@
-import { afterEach, beforeEach, describe, expect, it } from "bun:test";
+import { afterEach, beforeAll, beforeEach, describe, expect, it } from "bun:test";
 import type { AgentAccount, AppSettings, UsageLimitAgentType } from "@taskflow/shared";
 import { mkdir, mkdtemp, rm, symlink } from "fs/promises";
 import { tmpdir } from "os";
 import { join } from "path";
 import { inheritedAgentHome } from "../../src/services/agent-accounts";
+import { buildShellPath } from "../../src/services/shell-path";
 import { createUsageLimitsService } from "../../src/services/usage-limits/service";
 import type { UsageReader, UsageReadResult } from "../../src/services/usage-limits/types";
 
@@ -72,6 +73,11 @@ function setup(
     });
     return { service, state, reads };
 }
+
+// Starts a login shell once per process, which can take seconds on a busy machine.
+beforeAll(() => {
+    buildShellPath();
+}, 15_000);
 
 let dir: string;
 beforeEach(async () => {

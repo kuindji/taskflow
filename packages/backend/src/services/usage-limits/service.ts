@@ -90,6 +90,9 @@ async function accountTargets(
         accounts.map(async ({ id, name }): Promise<AccountTarget[]> => {
             const options = { type, account: id };
             const { effectiveHomeDir } = resolveAgentAccount(type, options, null, settings);
+            // First, because looking up the shell's PATH can block for seconds, and the
+            // timer of a lookup that is already running would then expire for no reason.
+            const env = headlessAgentEnv(type, options, settings, null);
             const home = await canonicalPath(effectiveHomeDir, realpath);
             // Guessing the folder would give one account two keys, and so two sets of waits.
             if (home === null) return [];
@@ -99,7 +102,7 @@ async function accountTargets(
                     id: `${type}:${id}`,
                     agent: type,
                     label: name,
-                    env: headlessAgentEnv(type, options, settings, null),
+                    env,
                 },
             ];
         }),
