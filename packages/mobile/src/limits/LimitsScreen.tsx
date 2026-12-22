@@ -38,7 +38,7 @@ export function LimitsScreen(props: { selected: boolean }): ReactElement {
         }
     };
 
-    const { text, action } = limitsPlaceholder(state.kind, socketUp, limits);
+    const { text, action } = limitsPlaceholder(state.kind, limits.ready, limits);
     const retrying = state.kind === "unreachable" && state.retrying;
     const accounts = limits.accounts ?? [];
 

@@ -16,7 +16,9 @@ import { useForeground } from "../native/use-foreground";
  * The connected machine's weekly limits. While `active` it asks for them on every new connection,
  * return to the tab and return to the app; the backend limits how often agents are really read.
  */
-export function useUsageLimits(active: boolean): UsageLimitsLoad & { reload: () => Promise<void> } {
+export function useUsageLimits(
+    active: boolean,
+): UsageLimitsLoad & { ready: boolean; reload: () => Promise<void> } {
     const { transport, readyEpoch } = useConnection();
     const socketUp = useSocketUp();
     const foreground = useForeground();
@@ -44,5 +46,5 @@ export function useUsageLimits(active: boolean): UsageLimitsLoad & { reload: () 
 
     const ready = isReady({ readyEpoch, socketUp });
     const reload = useCallback(() => (ready ? loader.load() : Promise.resolve()), [loader, ready]);
-    return useMemo(() => ({ ...load, reload }), [load, reload]);
+    return useMemo(() => ({ ...load, ready, reload }), [load, ready, reload]);
 }

@@ -26,6 +26,7 @@ describe("limitsPlaceholder", () => {
     const text = (...args: Parameters<typeof limitsPlaceholder>) => limitsPlaceholder(...args).text;
 
     test("connecting: waits for the handshake, then follows the load", () => {
+        expect(text("connecting", false, NONE)).toBe("Connecting…");
         expect(text("connecting", true, NONE)).toBe("Connecting…");
         expect(text("connecting", true, LOADING)).toBe("Reading limits…");
         expect(limitsPlaceholder("connecting", true, FAILED)).toEqual({
@@ -57,8 +58,9 @@ describe("limitsPlaceholder", () => {
         expect(text("connecting", true, { accounts: [], status: "idle" })).toBe(noAgents);
     });
 
-    test("a dropped socket is reconnecting", () => {
-        for (const load of [NONE, FAILED, UNSUPPORTED]) {
+    test("a drop is reconnecting until the next handshake is done", () => {
+        const none: UsageLimitsLoad = { accounts: [], status: "failed" };
+        for (const load of [NONE, LOADING, FAILED, UNSUPPORTED, none]) {
             expect(limitsPlaceholder("connected", false, load)).toEqual({
                 text: "Reconnecting…",
                 action: null,

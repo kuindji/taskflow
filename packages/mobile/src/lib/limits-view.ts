@@ -18,17 +18,20 @@ interface LimitsPlaceholder {
     action: "reconnect" | "reload" | null;
 }
 
-/** What the Limits tab says while it has no rows. */
+/**
+ * What the Limits tab says while it has no rows. `ready`: requests can be sent. After a drop the
+ * socket is back before that, while the handshake still runs.
+ */
 export function limitsPlaceholder(
     kind: ConnectionState["kind"],
-    socketUp: boolean,
+    ready: boolean,
     { accounts, status }: UsageLimitsLoad,
 ): LimitsPlaceholder {
     const say = (text: string, action: LimitsPlaceholder["action"] = null) => ({ text, action });
     if (kind === "unreachable") return say(UNREACHABLE, "reconnect");
     if (kind !== "connecting" && kind !== "connected") return say(UNREACHABLE);
+    if (kind === "connected" && !ready) return say("Reconnecting…");
     if (accounts === null && status === "loading") return say("Reading limits…");
-    if (!socketUp) return say("Reconnecting…");
     if (status === "unsupported") return say(UNSUPPORTED);
     if (status === "failed") {
         // The next handshake loads again by itself.
