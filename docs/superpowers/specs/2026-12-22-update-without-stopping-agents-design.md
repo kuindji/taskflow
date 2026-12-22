@@ -74,7 +74,9 @@ Updating when agents finish: 12 of 15 ready
 - **Hide** closes the dialog and the wait goes on. The sidebar's update button shows progress and reopens the dialog.
 - **Cancel** ends the wait. Held messages are sent and held work starts.
 - When the last one finishes, Taskflow restarts without asking again.
-- A file with unsaved edits also holds the restart, on any machine, until it is saved or discarded (my call). Clicking its row opens it. Update now asks for confirmation if edits would be lost.
+- A file with unsaved edits also holds the restart, on any machine, until it is saved or discarded (my call). Clicking its row opens it. Update now asks for confirmation if edits would be lost. Text typed into the New Task dialog or a terminal's Markdown input box is treated the same way.
+- Taskflow doesn't restart within 10 seconds of a key press in its window, unless nothing was unfinished when the owner asked (my call).
+- A request in progress, such as a git push or creating a worktree, is allowed to finish first.
 - While waiting, a chat's message box says that messages will be sent after the restart.
 
 ### After
@@ -123,7 +125,7 @@ If a driver can't tell whether background work is running, it reports none. For 
 
 ### Resuming
 
-- Once the backend is up and flows have been recovered, it resumes the listed chats a few at a time in the background. The limit is the builder's choice, set by the measurement below. Cut-off chats go first, then chats with queued messages, then the rest.
+- Once the backend is up and flows have been recovered, it resumes the listed chats a few at a time in the background. The limit is the builder's choice, set by the measurement below. Cut-off chats go first, then chats with queued messages, then the rest. Chats that had started held chats go last, so their message can say which of those are running.
 - Each entry is removed from the list before its resume is tried, so a crash can't cause a loop. A chat gets one automatic try.
 - **A chat that was cut off** gets one message before anything in its queue (the owner decided it should continue by itself):
 
@@ -134,10 +136,12 @@ If a driver can't tell whether background work is running, it reports none. For 
 - **A chat that had started held chats** and is still open gets one short message: Taskflow has restarted and the chats it started are now running. If it was also cut off, this is added to the continue message.
 - **Any other chat** gets no message and stays idle.
 - Then the queue continues in order, with two exceptions: a queue that was on hold stays on hold, and a message whose delivery is uncertain stays on hold for the owner, as today.
-- A chat that never had a turn has no saved agent conversation to resume. It must come back as a fresh conversation under the same session, with its queued first message. Codex handles this today; check Claude and the ACP agents.
-- Claude chats can set their own timers (scheduled wake-ups and loops). If these don't survive a resume, a chat that had one gets a message naming the lost timers and asking it to set them again (my call). See risk 4.
+- A chat that never had a turn has no saved agent conversation to resume. It must come back as a fresh conversation under the same session, with its queued first message. Codex handles this today; Claude and the ACP agents are under risk 2.
+- Claude chats can set their own timers (scheduled wake-ups and loops). They survive a resume (checked on 2026-12-22 with one repeating and one one-off timer), so nothing extra is needed.
 - Unread marks come back.
-- If the owner presses Resume or closes a chat before its automatic turn comes, the owner's action wins.
+- If the owner presses Resume before a chat's automatic turn comes, that chat is resumed right then, with the same message and queue rules. If the owner closes it, it is skipped.
+- An agent can still control the chats it started, as before the restart.
+- If Taskflow is restarted again before every chat was resumed, the remaining ones carry over.
 
 ## Parts
 
@@ -156,9 +160,8 @@ Only the local desktop app offers the wait controls. The backend refuses them fr
 ## Risks to settle first
 
 1. **Resuming many chats at once.** Untested. Measure resume time, memory and failures with 15 or more real Claude chats in a sandboxed backend before building the rest. This sets the limit above.
-2. **Never-used chats.** Check whether Claude and each ACP agent can resume a conversation with no turns.
+2. **Never-used chats.** Claude can't resume one ("No conversation found"), but starting it again with the same conversation ID works (checked on 2026-12-22). Check each ACP agent.
 3. **Shutdown time.** Stopping 15-20 chats must fit the existing shutdown limits, or the limits must change for this path.
-4. **Chat timers.** Check whether Claude restores a chat's own timers on resume, and how the backend can list them beforehand.
 
 ## Done when
 
