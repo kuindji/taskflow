@@ -6,6 +6,7 @@ export * from "./types/sim-tab";
 export * from "./utils/browser-tab-label";
 export * from "./types/project";
 export * from "./types/task";
+export * from "./types/closed-chat";
 export * from "./types/sdk";
 export * from "./types/media";
 export * from "./utils/media-kind";

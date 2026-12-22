@@ -1,0 +1,52 @@
+import type { AgentType, SessionMode } from "./agent";
+
+/** A chat in its task's or project's history. */
+export interface ClosedChat {
+    id: string;
+    type: AgentType;
+    mode: SessionMode;
+    label: string;
+    createdAt: string;
+    closedAt: string;
+    /** False once a restore failed; clicking still tries again. */
+    restorable: boolean;
+    reason?: string;
+}
+
+/** Exactly one of the two is set. */
+export interface ClosedChatListPayload {
+    taskId?: string;
+    projectId?: string;
+}
+
+export interface ClosedChatListResponse {
+    /** Newest `closedAt` first. */
+    chats: ClosedChat[];
+}
+
+export interface ClosedChatRestorePayload {
+    sessionId: string;
+    cols?: number;
+    rows?: number;
+}
+
+export interface ClosedChatRestoreResponse {
+    sessionId: string;
+    /**
+     * `resumed`: the agent was started; a terminal chat can still fall back into
+     * history within 10 seconds. `read-only`: an SDK tab, interrupted, with the
+     * reason. `not-restorable`: still in history.
+     */
+    outcome: "resumed" | "read-only" | "not-restorable";
+    reason?: string;
+}
+
+export interface ClosedChatDeletePayload {
+    sessionId: string;
+}
+
+/** The history of this task or project changed. Exactly one of the two is set. */
+export interface ClosedChatsChangedPayload {
+    taskId?: string;
+    projectId?: string;
+}

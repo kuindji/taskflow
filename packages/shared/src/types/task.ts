@@ -36,6 +36,12 @@ export interface SessionRef {
         flowId: string;
         actionEntryId: string;
     };
+    /** CLI: whether anything was sent. Absent on records from before this field: unknown. */
+    messaged?: boolean;
+    /** Set by a restore until the chat resumes: when it was first closed. */
+    closedAt?: string;
+    /** Why the last restore could not continue the conversation. Cleared when the chat resumes. */
+    restoreError?: string;
 }
 
 export interface TaskWorktreePr {

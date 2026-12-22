@@ -175,6 +175,12 @@ export const MSG = {
     SDK_SESSION_QUEUE_PROMOTE: "sdk-session:queue-promote",
     SDK_PENDING_REQUESTS_CHANGED: "sdk-session:pending-requests-changed",
 
+    // Closed chats (the history of a task or project)
+    CLOSED_CHAT_LIST: "closed-chat:list",
+    CLOSED_CHAT_RESTORE: "closed-chat:restore",
+    CLOSED_CHAT_DELETE: "closed-chat:delete",
+    CLOSED_CHATS_CHANGED: "closed-chat:changed",
+
     // Chat media (session-scoped: `sessionId` at the top of the payload)
     MEDIA_URL_CREATE: "media:url-create",
     ATTACHMENT_UPLOAD_CREATE: "media:attachment-upload-create",
