@@ -466,8 +466,10 @@ describe("SdkSessionManager queued prompts and steering", () => {
                 throw failure;
             };
             completeTurn(reg, "t1");
-            await Bun.sleep(15);
-            await queue.drain();
+            const deadline = Date.now() + 2000;
+            while (!queueEventsFor("c1").at(-1)?.queueHeld && Date.now() < deadline) {
+                await Bun.sleep(5);
+            }
             const latest = queueEventsFor("c1").at(-1);
             expect(latest?.queueHeld).toBe(true);
             expect(latest?.queuedPrompts.map((p) => [p.text, p.deliveryState])).toEqual([
