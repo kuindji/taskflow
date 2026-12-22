@@ -6,11 +6,12 @@
 - Plan written 2026-12-22. Codex review round 1: 11 findings, all confirmed and fixed. Round 2: 7 findings, all confirmed and fixed. A live probe corrected one: Codex sends no `thread/settings/updated` when nothing changed, so the review gate compares with the last reported settings instead of always waiting. Round 3: 5 findings, all confirmed and fixed; among them the sandbox check, which now compares the whole policy. Round 4: 2 findings, both confirmed and fixed. Round 5 (last change only): 3 findings, all caused by a special deadline for compact. The deadline is gone: compact waits like an ordinary `turn/start`. No round 6, since this removed code paths and added none.
 - Section 1: done, commits `c986b4e7`..`5839d9d4`. Codex review, 4 rounds: 5 findings confirmed and fixed (closing session, unsendable names, Kimi names its parser misreads, Claude names listed twice, Kimi built-ins shadowed by a skill). One left as is: right after a Claude crash, while its process cleanup is pending, the list still answers; every prompt is refused then anyway.
 - Section 2: done, commits `3778eea8`..`6973db04`. Codex review, 5 rounds: 15 findings, 12 confirmed and fixed, 3 declined (last point under From Section 2). Round 5 still found one real problem (a failed force stop left `/compact` waiting). It is fixed with a test in `6973db04`, but no reviewer has seen that fix, because the chain allows five rounds.
-- Sections 3–5: not started.
+- Section 3: done, commits `f7afc568`..`8eb5b2c7`. Codex review, 5 rounds: 11 findings, 9 confirmed and fixed, 2 declined (last points under From Section 3). Round 5 covered all the code and led to no change.
+- Sections 4–5: not started.
 
 - Plan approved by the owner on 2026-12-22, to run as chained Taskflow sessions: Opus implements, Sol reviews.
 
-**Next step:** Section 3. The owner approved going on after Section 2's fifth review round (2026-12-22).
+**Next step:** Section 4.
 
 ## From Section 1
 
@@ -33,7 +34,23 @@
 - The finished driver has not run against a live Codex yet; Section 5 does that.
 - Left as is after review: no Stop button before compact's turn starts (same as an ordinary message); a review or a queued review counts as "may have been sent" if Codex crashes at the moment of sending, although it was not.
 
+## From Section 3
+
+- `commands/slash-menu.ts` holds the menu rules. `core.ts` exports none of them yet: Section 4 adds `slashQuery`, `buildSlashMenu` and `applySlashPick`. `SdkCommandsState` is exported from the store file only.
+- `commandsBySession[key]` is undefined until the first load. While loading again it keeps the old list with status `loading`; "Loading commands…" belongs to `loading` with an empty list. `loadCommands` never rejects and shares a request in flight.
+- "Once per opening" means once each time the caret enters the first word. Filtering to no match and back doesn't ask again.
+- The composer keeps the caret together with the text it was in, so a draft the host swaps in never opens the menu by itself. A selection closes it.
+- A send, also a refused one, keeps the menu closed until the draft no longer starts with `/`.
+- The key that picked or closed something is ignored while it is held, so a held Enter doesn't send and a held Escape doesn't interrupt.
+- The tab pane clips, so the menu is in a portal. It uses `Popper` from `radix-ui/internal`, because a Radix Popover takes Escape from an input method that is still composing.
+- `/co` highlights whichever of `/compact` and `/context` the agent lists first: equal matches keep the agent's order, as the spec says. `compact` is only first with nothing typed.
+- Checked in headless Chrome with a throwaway page: focus, caret, scrolling, picking, Escape, and a short window. Not yet checked: the real app, an input method, a screen reader.
+- Declined after review: a resumed session shows its previous list until the new one arrives (the spec asks for that); no new request after a filter without matches.
+
 ## Facts
+
+- Component tests need the DOM preload from the root `bunfig.toml`: run them from the worktree root, or every one fails.
+- Two mobile tests fail without this work, the same on `f52722c9`: `ChatFeed.test.tsx` "keeps expanded full-screen modal open…" and `HtmlRender.test.tsx` "shows title and expand button…". Section 4's step 4 expects `ChatFeed.test.tsx` to pass; expect this one failure.
 
 - Backend tests that fail without this work: `flow-runner.test.ts` "pauses and marks the action failed if session launch fails"; `stdio-bridge.test.ts` "bridge subcommand exchanges messages" when run from `packages/backend` (passes from the repo root); `platform.test.ts` "starts and stops an isolated backend" about 1 run in 6, a race between the port file and the SIGTERM handler. On a busy Mac also `wiki-index.test.ts` and `file-watcher.test.ts` (late file events, also when run alone), and now and then a 5-second timeout elsewhere.
 - The full backend suite takes about 3 minutes in one process. Four parallel processes next to a Codex review overload the Mac and cause 5-second timeouts; use two.
