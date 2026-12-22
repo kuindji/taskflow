@@ -267,15 +267,15 @@ export class PtyManager {
             }, INITIAL_INPUT_SUBMIT_DELAY_MS);
         };
 
-        const scheduleQuietInject = () => {
-            if (injected) return;
-            if (quietTimer) clearTimeout(quietTimer);
-            quietTimer = setTimeout(inject, INITIAL_INPUT_QUIET_MS);
-        };
-
         // Silence alone is not enough: Kimi prints a query, loads without a word, and drops
         // what is typed until it has switched pastes on. ConPTY may keep that switch to itself.
         const acceptsPaste = () => isWindows() || headless.modes.bracketedPasteMode;
+
+        const scheduleQuietInject = () => {
+            if (injected) return;
+            if (quietTimer) clearTimeout(quietTimer);
+            quietTimer = acceptsPaste() ? setTimeout(inject, INITIAL_INPUT_QUIET_MS) : null;
+        };
 
         const batcher = new DataBatcher((batchedData) => {
             lastSequence += 1;
@@ -289,7 +289,7 @@ export class PtyManager {
             const sequence = lastSequence;
             this.parse(headless, batchedData, () => {
                 markParsed(sequence);
-                if (acceptsPaste()) scheduleQuietInject();
+                scheduleQuietInject();
             });
             options.onData(batchedData, sequence);
         });

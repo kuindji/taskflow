@@ -209,6 +209,25 @@ describe("PtyManager initialInput", () => {
         expect(output).toMatch(/loading.*ready.*echoed input/s);
     });
 
+    it.skipIf(isWindows)("waits again when pastes are switched off meanwhile", async () => {
+        let output = "";
+        manager.spawn({
+            command: "/bin/sh",
+            args: [
+                "-c",
+                "printf '\\033[?2004h'; sleep 0.2; printf '\\033[?2004l'; sleep 1; printf '\\033[?2004hready'; IFS= read -r line",
+            ],
+            cwd: testCwd,
+            onData: (data) => {
+                output += data;
+            },
+            onExit: () => {},
+            initialInput: "echoed input",
+        });
+        await new Promise((resolve) => setTimeout(resolve, 2700));
+        expect(output).toMatch(/ready.*echoed input/s);
+    });
+
     it.skipIf(isWindows)("does not write when no initialInput is given", async () => {
         let output = "";
         manager.spawn({
