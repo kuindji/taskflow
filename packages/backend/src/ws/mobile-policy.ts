@@ -75,6 +75,7 @@ const MOBILE_ALLOWED_GLOBAL_BROADCASTS = new Set<string>([
     MSG.TASK_DELETED,
     MSG.TASK_LOG_ADDED,
     MSG.GIT_CHANGE_STATS,
+    MSG.CLOSED_CHATS_CHANGED,
     MSG.SETTINGS_UPDATED,
 ]);
 
@@ -116,6 +117,33 @@ function asRecord(payload: unknown): Record<string, unknown> {
         throw new MobilePolicyForbiddenError("Invalid mobile request payload");
     }
     return payload as Record<string, unknown>;
+}
+
+/** The request names exactly one owner: an active task or a project that exists. */
+async function assertActiveOwner(
+    taskStore: TaskStore,
+    body: Record<string, unknown>,
+    message: string,
+): Promise<void> {
+    const taskId = typeof body.taskId === "string" ? body.taskId.trim() : "";
+    const projectId = typeof body.projectId === "string" ? body.projectId.trim() : "";
+    if ((taskId && projectId) || (!taskId && !projectId)) {
+        throw new MobilePolicyForbiddenError(message);
+    }
+    if (taskId) {
+        const task = await taskStore.getTask(taskId);
+        if (!task || task.status !== "active") {
+            throw new MobilePolicyForbiddenError("Task is not active");
+        }
+    } else if (!(await taskStore.getProject(projectId))) {
+        throw new MobilePolicyForbiddenError("Project not found");
+    }
+}
+
+function assertSessionId(body: Record<string, unknown>): string {
+    const sessionId = typeof body.sessionId === "string" ? body.sessionId.trim() : "";
+    if (!sessionId) throw new MobilePolicyForbiddenError('Field "sessionId" is required');
+    return sessionId;
 }
 
 export function createMobileWsGuard(
@@ -210,34 +238,32 @@ export function createMobileWsGuard(
                     `Agent type "${String(body.type)}" does not support SDK mode`,
                 );
             }
-            const taskId = typeof body.taskId === "string" ? body.taskId.trim() : "";
-            const projectId = typeof body.projectId === "string" ? body.projectId.trim() : "";
-            if ((taskId && projectId) || (!taskId && !projectId)) {
-                throw new MobilePolicyForbiddenError(
-                    "Mobile sessions require an active taskId or projectId",
-                );
-            }
-            if (taskId) {
-                const task = await deps.taskStore.getTask(taskId);
-                if (!task || task.status !== "active") {
-                    throw new MobilePolicyForbiddenError("Task is not active");
-                }
-            } else {
-                const project = await deps.taskStore.getProject(projectId);
-                if (!project) {
-                    throw new MobilePolicyForbiddenError("Project not found");
-                }
-            }
+            await assertActiveOwner(
+                deps.taskStore,
+                body,
+                "Mobile sessions require an active taskId or projectId",
+            );
+            return;
+        }
+
+        if (type === MSG.CLOSED_CHAT_LIST) {
+            await assertActiveOwner(
+                deps.taskStore,
+                asRecord(payload),
+                "Closed chats need an active taskId or projectId",
+            );
+            return;
+        }
+
+        if (type === MSG.CLOSED_CHAT_RESTORE || type === MSG.CLOSED_CHAT_DELETE) {
+            // Which chats a phone may touch is checked in the session's queue, where it
+            // can't change any more.
+            assertSessionId(asRecord(payload));
             return;
         }
 
         if (MOBILE_SCOPED_SESSION_WS_TYPES.has(type)) {
-            const body = asRecord(payload);
-            const sessionId = typeof body.sessionId === "string" ? body.sessionId.trim() : "";
-            if (!sessionId) {
-                throw new MobilePolicyForbiddenError('Field "sessionId" is required');
-            }
-            const eligible = await deps.isSessionMobileEligible(sessionId);
+            const eligible = await deps.isSessionMobileEligible(assertSessionId(asRecord(payload)));
             if (!eligible) {
                 throw new MobilePolicyForbiddenError("Session is not accessible from mobile");
             }

@@ -8,6 +8,8 @@ import {
     MSG,
     WS_CLOSE_SERVICE_RESTART,
     WS_CLOSE_UNAUTHORIZED,
+    type ClosedChatListResponse,
+    type ClosedChatRestoreResponse,
     type Project,
     type SdkPendingRequestsListResponse,
     type SessionCreateResponse,
@@ -40,6 +42,8 @@ import {
     type TailscaleAuthority,
     type TailscaleProvisionalAuthority,
 } from "../services/tailscale-serve";
+import { createClosedChatStore, type ClosedChatStore } from "../services/closed-chat-store";
+import { registerClosedChatHandlers } from "../handlers/closed-chat";
 import { registerSessionHandlers } from "../handlers/session";
 import { registerTaskHandlers } from "../handlers/task";
 import { registerProjectHandlers } from "../handlers/project";
@@ -108,6 +112,7 @@ class FakePtyManager {
     list(): string[] {
         return [...this.sessions.keys()];
     }
+    async whenExited(): Promise<void> {}
     close(id: string): void {
         const s = this.sessions.get(id);
         this.sessions.delete(id);
@@ -197,6 +202,7 @@ interface TestHarness {
     projectId: string;
     port: number;
     store: TaskStore;
+    closedChats: ClosedChatStore;
     mobileAuth: MobileAuthService;
     sdkManager: SdkSessionManager;
     lifecycle: ReturnType<typeof createSessionLifecycle>;
@@ -251,6 +257,13 @@ async function createHarness(opts?: {
         path: projectPath,
         defaultInitCommand: "bun install",
     });
+
+    const closedChats = createClosedChatStore({
+        root: join(tempDir, "closed-chats"),
+        instanceId: config.instanceId,
+        taskStore: store,
+    });
+    await closedChats.init();
 
     const settingsStore = new SettingsStore(join(tempDir, "settings.json"));
     const ptyManager = new FakePtyManager();
@@ -326,6 +339,8 @@ async function createHarness(opts?: {
         apiToken: MASTER_TOKEN,
         ptyManager: ptyManager as unknown as PtyManager,
         taskStore: store,
+        closedChats,
+        nativeConversationExists: async () => null,
         settingsStore,
         broadcast: server.broadcast,
         getPort: () => boundPort,
@@ -391,6 +406,7 @@ async function createHarness(opts?: {
         deleteBranch: async () => {},
     } as unknown as GitService;
 
+    registerClosedChatHandlers({ router, closedChats, sessionLifecycle: lifecycle });
     registerSessionHandlers({
         router,
         ptyManager: ptyManager as unknown as PtyManager,
@@ -578,6 +594,7 @@ async function createHarness(opts?: {
         projectId: project.id,
         port: boundPort,
         store,
+        closedChats,
         mobileAuth,
         sdkManager,
         lifecycle,
@@ -2396,5 +2413,111 @@ describe("SDK status, unseen outcomes and visits", () => {
         await expectRejects(h.lifecycle.moveSession(sessionId, { taskId: task.id }));
         gate.resolve(undefined);
         await closing;
+    });
+});
+
+describe("Mobile access to closed chats", () => {
+    let h: TestHarness | null = null;
+
+    afterEach(async () => {
+        await h?.cleanup();
+        h = null;
+    });
+
+    async function setUp() {
+        h = await createHarness({ servePort: 443 });
+        const { closedChats, projectId, projectPath, store } = h;
+        const { id: taskId } = await store.createTask({ projectId, title: "T", description: "" });
+        for (const [id, mode] of [
+            ["one", "sdk"],
+            ["two", "sdk"],
+            ["cli", "cli"],
+        ] as const) {
+            await closedChats.put({
+                version: 1,
+                owner: { taskId },
+                closedAt: "2026-12-20T10:00:00.000Z",
+                ref: {
+                    id,
+                    mode,
+                    type: "claude",
+                    label: id,
+                    createdAt: "2026-12-01T10:00:00.000Z",
+                    instance: config.instanceId,
+                    nativeSessionId: `native-${id}`,
+                    cwd: projectPath,
+                },
+            });
+        }
+        const { token, mobileSessionId } = await h.pairDevice();
+        return { ...h, taskId, mobileSessionId, mobile: await h.openMobileWs(token) };
+    }
+
+    test("lists, restores and deletes SDK chats, and hears about changes", async () => {
+        const { mobile, taskId, projectId, closedChats, driver } = await setUp();
+        const { chats } = await mobile.request<ClosedChatListResponse>(MSG.CLOSED_CHAT_LIST, {
+            taskId,
+        });
+        expect(chats.map((chat) => chat.id).sort()).toEqual(["cli", "one", "two"]);
+        expect(
+            await mobile.request<ClosedChatListResponse>(MSG.CLOSED_CHAT_LIST, { projectId }),
+        ).toEqual({ chats: [] });
+        expect(
+            await mobile.request<ClosedChatRestoreResponse>(MSG.CLOSED_CHAT_RESTORE, {
+                sessionId: "one",
+            }),
+        ).toEqual({ sessionId: "one", outcome: "resumed" });
+        expect(driver.last().ctx.resumeNativeSessionId).toBe("native-one");
+        await mobile.request(MSG.CLOSED_CHAT_DELETE, { sessionId: "two" });
+        expect(closedChats.all().map((entry) => entry.ref.id)).toEqual(["cli"]);
+        expect(
+            mobile.events
+                .filter((event) => event.type === MSG.CLOSED_CHATS_CHANGED)
+                .map((event) => event.payload),
+        ).toEqual([{ taskId }, { taskId }]);
+    });
+
+    test("refuses terminal chats, and requests without a valid target", async () => {
+        const { mobile, taskId, projectId, closedChats, store } = await setUp();
+        const before = closedChats.get("cli");
+        for (const type of [MSG.CLOSED_CHAT_RESTORE, MSG.CLOSED_CHAT_DELETE]) {
+            await expectRejects(mobile.request(type, { sessionId: "cli" }), /Only SDK sessions/);
+            await expectRejects(mobile.request(type, {}), /"sessionId" is required/);
+        }
+        expect(closedChats.get("cli")).toEqual(before);
+
+        for (const payload of [{}, { taskId, projectId }]) {
+            await expectRejects(
+                mobile.request(MSG.CLOSED_CHAT_LIST, payload),
+                /need an active taskId or projectId/,
+            );
+        }
+        await expectRejects(
+            mobile.request(MSG.CLOSED_CHAT_LIST, { projectId: "gone" }),
+            /Project not found/,
+        );
+        await store.archiveTask(taskId);
+        await expectRejects(mobile.request(MSG.CLOSED_CHAT_LIST, { taskId }), /not active/);
+        for (const type of [MSG.CLOSED_CHAT_RESTORE, MSG.CLOSED_CHAT_DELETE]) {
+            await expectRejects(
+                mobile.request(type, { sessionId: "one" }),
+                /not accessible from mobile/,
+            );
+        }
+        expect(closedChats.all()).toHaveLength(3);
+    });
+
+    test("allows nothing after the pairing was revoked", async () => {
+        const { taskId, mobileSessionId, mobileAuth, router, closedChats } = await setUp();
+        await mobileAuth.revokeDevice(mobileSessionId);
+        const ctx = { clientId: "m1", principal: "mobile", mobileSessionId } as const;
+        for (const [type, payload] of [
+            [MSG.CLOSED_CHAT_LIST, { taskId }],
+            [MSG.CLOSED_CHAT_RESTORE, { sessionId: "one" }],
+            [MSG.CLOSED_CHAT_DELETE, { sessionId: "one" }],
+        ] as const) {
+            await expectRejects(router.handle(type, payload, ctx), /revoked/);
+        }
+        expect(closedChats.all()).toHaveLength(3);
     });
 });
