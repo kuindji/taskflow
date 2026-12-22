@@ -3,7 +3,7 @@
 ## Status
 
 - Spec approved by the owner on 2026-12-22.
-- Plan written 2026-12-22. Codex review round 1: 11 findings, all confirmed and fixed. Round 2: 7 findings, all confirmed and fixed. A live probe corrected one: Codex sends no `thread/settings/updated` when nothing changed, so the review gate compares with the last reported settings instead of always waiting. Round 3: 5 findings, all confirmed and fixed; among them the sandbox check, which now compares the whole policy. Round 4: 2 findings, both confirmed and fixed. A compact that starts late now only holds back new prompts; stopping the process would have deleted the session's history.
+- Plan written 2026-12-22. Codex review round 1: 11 findings, all confirmed and fixed. Round 2: 7 findings, all confirmed and fixed. A live probe corrected one: Codex sends no `thread/settings/updated` when nothing changed, so the review gate compares with the last reported settings instead of always waiting. Round 3: 5 findings, all confirmed and fixed; among them the sandbox check, which now compares the whole policy. Round 4: 2 findings, both confirmed and fixed. Round 5 (last change only): 3 findings, all caused by a special deadline for compact. The deadline is gone: compact waits like an ordinary `turn/start`. No round 6, since this removed code paths and added none.
 - Sections 1–5: not started.
 
 **Next step:** owner approval of the plan, then Section 1.

@@ -113,12 +113,11 @@ route("/nope", skills null) → skills-needed;  route("/compact", skills null) �
   - no "Conversation compacted" after a failed or interrupted compact
   - an automatic `contextCompaction` inside a normal turn stays invisible, as today
   - context size: the count from `thread/tokenUsage/updated` during the compact is published; with no such count, `contextTokens: 0` is, and cumulative totals do not change
-  - JSON-RPC refusal → `SdkDefinitivePreDeliveryError`; transport failure or the deadline → an ordinary `Error`, so the manager marks a queued entry uncertain
-  - no reply, or a reply with no `turn/started`: one deadline of `initTimeoutMs` covers both, and `sendPrompt` rejects. The process and session are left alone
-  - after the deadline the compact stays tracked: every further prompt, ordinary or command, is refused with `SdkDefinitivePreDeliveryError("Codex hasn't started the last /compact yet. Try again in a moment.")` and no RPC is sent
-  - the late start then runs as the tracked compact (typed message, "Conversation compacted", completion), and prompts go out again; a late JSON-RPC refusal also ends the wait
+  - JSON-RPC refusal → `SdkDefinitivePreDeliveryError`; transport failure → an ordinary `Error`, so the manager marks a queued entry uncertain
+  - a slow start: `sendPrompt` stays pending with no deadline of its own, as `turn/start` does today; a follow-up sent meanwhile queues in the manager and goes out after the compact completes; Stop pressed meanwhile waits for the turn id and then interrupts, or fails after `interruptTimeoutMs`
+  - process exit, close and force stop while waiting settle `sendPrompt` with an ordinary `Error`
 - [ ] **Step 2:** Run with `-t compact` → FAIL.
-- [ ] **Step 3:** Implement. Arm the start tracking before writing the request. Disarm it on exit, close and force stop. Never stop the process on the deadline: a driver exit makes `session-lifecycle.ts` remove the session and delete its history. Since nothing else is sent while a compact is unconfirmed, a late start is never ambiguous.
+- [ ] **Step 3:** Implement. Arm the start tracking before writing the request. Disarm it on exit, close and force stop. Keep `dispatchingTurn` true until the start arrives, so nothing else is sent and a late start is never ambiguous. Add no timeout and no recovery path: a hung Codex then behaves as it does for an ordinary message.
 - [ ] **Step 4:** Run the whole file → PASS. **Step 5:** Commit `feat(sdk): compact Codex sessions (TSK-34)`.
 
 ### Task 2.4: Review
