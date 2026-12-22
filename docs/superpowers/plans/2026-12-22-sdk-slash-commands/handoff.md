@@ -3,7 +3,7 @@
 ## Status
 
 - Spec approved by the owner on 2026-12-22.
-- Plan written 2026-12-22. Codex review round 1: 11 findings, all confirmed and fixed. Round 2: 7 findings, all confirmed and fixed. A live probe corrected one: Codex sends no `thread/settings/updated` when nothing changed, so the review gate compares with the last reported settings instead of always waiting. Round 3: 5 findings, all confirmed and fixed; the recovery from a compact that never starts was replaced by stopping the hung session, which can be resumed.
+- Plan written 2026-12-22. Codex review round 1: 11 findings, all confirmed and fixed. Round 2: 7 findings, all confirmed and fixed. A live probe corrected one: Codex sends no `thread/settings/updated` when nothing changed, so the review gate compares with the last reported settings instead of always waiting. Round 3: 5 findings, all confirmed and fixed; among them the sandbox check, which now compares the whole policy. Round 4: 2 findings, both confirmed and fixed. A compact that starts late now only holds back new prompts; stopping the process would have deleted the session's history.
 - Sections 1–5: not started.
 
 **Next step:** owner approval of the plan, then Section 1.
@@ -16,6 +16,7 @@
 - Sandboxed dev backend: `TASKFLOW_CONFIG_DIR` + `TASKFLOW_PORT_FILE`, `packages/mobile/scripts/dev-seed.ts`, `dev-pair.ts` + `simctl openurl`. A bare `TASKFLOW_DEV` shares the owner's real data.
 - Desktop UI in a browser: `VITE_BACKEND_TOKEN` (line 2 of the port file) and `TASKFLOW_UI_ORIGINS=http://localhost:<port>` on the backend.
 - Out of scope, not checked further: ordinary Codex turns pick the approvals reviewer from the chat's own setting only, so a resumed session with an inherited `on-request` policy may leave Codex's account reviewer in charge. `/review` handles it; ordinary turns are unchanged.
+- A driver exit (`onExit`, also after force stop) removes the session and deletes its transcript. Never use it as error recovery.
 - Kimi is logged out on this Mac.
 - Never bring an app to the front while testing. One simulator at a time.
 - Run independent checks in parallel in one call.
