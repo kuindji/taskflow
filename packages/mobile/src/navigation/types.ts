@@ -4,7 +4,6 @@ export type RootStackParamList = {
     Home: undefined;
     /** `requestId` focuses a pending request card (from an alert). */
     Session: { sessionId: string; requestId?: string };
-    Machines: undefined;
     /** Filled from a `taskflow://pair` link, or the revoked machine's address. */
     Pair: { origin?: string; code?: string; manual?: boolean } | undefined;
     Archived: undefined;

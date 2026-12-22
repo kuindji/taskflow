@@ -1,4 +1,4 @@
-import { createContext, useContext, useSyncExternalStore } from "react";
+import { useSyncExternalStore } from "react";
 import { AccessibilityInfo, Platform } from "react-native";
 import { isGlassEffectAPIAvailable, isLiquidGlassAvailable } from "expo-glass-effect";
 
@@ -157,11 +157,4 @@ export function useGlassState(): {
         glassEnabled: runtime && state === false,
         reduceTransparency: state === true,
     };
-}
-
-/** Context set by `GlassPillGroup` so child `GlassIconButton`s do not nest a second `GlassView`. */
-export const GlassPillGroupContext = createContext<boolean>(false);
-
-export function useInsideGlassPillGroup(): boolean {
-    return useContext(GlassPillGroupContext);
 }

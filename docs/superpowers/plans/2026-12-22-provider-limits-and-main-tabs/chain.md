@@ -10,7 +10,7 @@ One section per fresh Taskflow session, so each keeps a small context (owner, 20
 
 1. Read `handoff.md`, then the index (`../2026-12-22-provider-limits-and-main-tabs.md`), then your section. Read only the parts of the spec your section covers.
 2. Do only the section under **Next step** in the handoff. Record `git rev-parse HEAD` and `git status --short` before any edit.
-3. Other sessions work in this same checkout, on `main`. Stage by file name, never `git add -A`, and never commit, revert or format their changes. If one of your files already has someone else's changes, stop at the gate below.
+3. The chain works in the Taskflow task's worktree, `.worktrees/main-tabs-and-usage-limits`, on branch `task/main-tabs-and-usage-limits` (since 2026-12-22; where the plan says "work on `main`", read this branch). Merging to `main` is the owner's call. Stage by file name, never `git add -A`, and never commit, revert or format changes you didn't make. If one of your files already has someone else's changes, stop at the gate below.
 4. Run the section's checks. If a check fails because of someone else's uncommitted work, say so in the handoff and show that your files pass.
 5. Review your own commits (below). Verify every finding against the code, fix the confirmed ones with a failing test first, and review again until no confirmed P1 or P2 is left. Eight rounds is the ceiling; then stop and report.
 6. Commit as the section says, without `Co-Authored-By` or other trailers. Never push, bump the version or upload to TestFlight.

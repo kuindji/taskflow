@@ -197,6 +197,7 @@ describe("ProviderUpdatesButton", () => {
             "Provider updates",
             "Actions and Flows",
             "Schedules",
+            "Limits",
             "Appearance",
             "Settings",
         ]);

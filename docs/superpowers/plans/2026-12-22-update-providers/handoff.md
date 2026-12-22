@@ -13,7 +13,7 @@
 
 - Plan review done on 2026-12-22, three rounds with Sol: 18, 11 and 6 findings, all confirmed and fixed. The last fixes (lock changes under one mutex, `isUpdating` instead of a passed exclusion, a last session count just before `go`, one worker in the SDK store) were checked against the code but not sent to Sol again, because none changed a design. The section reviews cover them.
 
-**Next step:** none for an agent. This is the gate at the end of Section 5: the owner tries it, and asks for the merge, version bump and push. What to try and what the merge needs is under "For the owner" and "At the merge".
+**Next step:** none for an agent. The owner asked for the merge on 2026-12-22, and `main` was merged into this branch and the branch into `main`. Left for the owner: trying it ("For the owner"), the version bump and the push.
 
 Update this file at the end of each section: what is done, commit hashes, anything that differs from the plan.
 
@@ -144,11 +144,11 @@ Testing notes: run UI tests from the repo root, or `pen-icons` doesn't resolve. 
 - Not tried by anyone: updating Antigravity. No older build exists.
 - Not fixed: Kimi SDK chats offer only "deny" for shell commands that ask for approval (see "From Section 4").
 
-## At the merge
+## The merge
 
-`main` now has the provider limits (TSK-32). A trial merge on 2026-12-22 conflicts in `packages/backend/src/index.ts`, `packages/backend/src/services/runtime-detector.ts`, `packages/shared/src/constants.ts` and `packages/ui/src/lib/test-ws-server.ts`.
-
-`main` reads Claude's limits with `createClaudeReader()`, which uses the built-in SDK's `query`. After merging, pass it the store's: `createClaudeReader({ queryFn: (args) => claudeSdkStore.active().query(args) })`. The store must be created before it. The reader has no retry on the built-in SDK, so a broken download would fail a reading, until a session start marks that version bad.
+- Conflicts in `index.ts`, `runtime-detector.ts`, `constants.ts` and `test-ws-server.ts`. `captureCliOutput` is the one from `main`'s `cli-probe.ts`, and the signal handlers are `main`'s, installed before the server answers.
+- The usage-limits reader for Claude now uses the store's active SDK. Tried with a downloaded 0.3.355: it read the weekly limit. It has no retry on the built-in SDK, so with a broken download it fails until a session start marks that version bad.
+- `controller.test.ts` in the TUI, "returns to interrupted after a failed resume", fails on `main` before the merge too: line 230 lacks an `await`.
 
 ## Facts
 

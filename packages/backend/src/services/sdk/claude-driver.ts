@@ -1110,7 +1110,7 @@ function parseUserInputQuestions(rawQuestions: unknown): {
     return { questions, idToQuestionText };
 }
 
-function wrapChildProcess(child: ChildProcess): SpawnedProcess {
+export function wrapChildProcess(child: ChildProcess): SpawnedProcess {
     if (!child.stdin || !child.stdout) {
         throw new Error("Spawned Claude process did not expose piped stdin/stdout");
     }

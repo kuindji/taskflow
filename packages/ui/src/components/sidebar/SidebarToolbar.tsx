@@ -1,3 +1,4 @@
+import { LimitsButton } from "@/components/limits/LimitsPopover";
 import { PenIcon } from "@/components/pen-icons/PenIcon";
 import { Button } from "@/components/ui/button";
 import { ProviderUpdatesButton } from "./ProviderUpdatesPopover";
@@ -33,6 +34,7 @@ function SidebarToolbar({ onFlows, onSchedules, onAppearance, onSettings }: Side
                 className="[-webkit-app-region:no-drag]">
                 <PenIcon name="date-time" className="h-3.5 w-3.5" />
             </Button>
+            <LimitsButton />
             <Button
                 variant="ghost"
                 size="icon-xs"

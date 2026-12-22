@@ -35,7 +35,6 @@ interface GlassMenuButtonProps<T extends string = string> {
 
 /**
  * Circular frosted-glass `…` button that opens an action popover inside the nearest `DropdownHost`.
- * Works both standalone and inside a `GlassPillGroup`.
  */
 export function GlassMenuButton<T extends string = string>({
     options,

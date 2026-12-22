@@ -308,6 +308,9 @@ export const MSG = {
     PROVIDER_UPDATE: "provider-updates:update",
     CLAUDE_SDK_INFO: "claude:sdk-info",
 
+    // Usage limits
+    USAGE_LIMITS_GET: "usage-limits:get",
+
     // Master workspace
     MASTER_SESSIONS_LIST: "master:sessions-list",
 
