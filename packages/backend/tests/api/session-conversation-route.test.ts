@@ -8,6 +8,10 @@ import { createSdkSessionHarness } from "../fake-sdk";
 
 type Harness = Awaited<ReturnType<typeof createSdkSessionHarness>>;
 
+const SECOND = "4f1c2d3e-0000-4000-8000-000000000002";
+const OLD = "4f1c2d3e-0000-4000-8000-000000000003";
+const LATE = "4f1c2d3e-0000-4000-8000-000000000004";
+
 describe("POST /api/sessions/:sessionId/conversation", () => {
     let harness: Harness;
     let router: ApiRouter;
@@ -73,24 +77,24 @@ describe("POST /api/sessions/:sessionId/conversation", () => {
     it("follows the conversation of each message", async () => {
         const id = await start();
         expect(launchOf(id)).not.toBe("");
-        expect(await report(id, launchOf(id), prompt("second"))).toBe(204);
-        expect(await openId(id)).toBe("second");
+        expect(await report(id, launchOf(id), prompt(SECOND))).toBe(204);
+        expect(await openId(id)).toBe(SECOND);
 
         harness.broadcasts.length = 0;
-        expect(await report(id, launchOf(id), prompt("second"))).toBe(204);
+        expect(await report(id, launchOf(id), prompt(SECOND))).toBe(204);
         expect(harness.broadcasts).toEqual([]);
     });
 
     it("follows a /resume, but not the empty conversation after a /clear", async () => {
         const id = await start();
         for (const source of ["startup", "clear", "compact", "fork"]) {
-            const body = { hook_event_name: "SessionStart", session_id: source, source };
+            const body = { hook_event_name: "SessionStart", session_id: OLD, source };
             expect(await report(id, launchOf(id), body)).toBe(204);
             expect(await openId(id)).toBe(id);
         }
-        const resumed = { hook_event_name: "SessionStart", session_id: "old", source: "resume" };
+        const resumed = { hook_event_name: "SessionStart", session_id: OLD, source: "resume" };
         expect(await report(id, launchOf(id), resumed)).toBe(204);
-        expect(await openId(id)).toBe("old");
+        expect(await openId(id)).toBe(OLD);
     });
 
     it("updates the history entry of a chat that was closed meanwhile", async () => {
@@ -100,25 +104,29 @@ describe("POST /api/sessions/:sessionId/conversation", () => {
         const launch = launchOf(id);
         await lifecycle.closeClientSession(id);
         await lifecycle.drainSessionOutput();
-        expect(await report(id, launch, prompt("last"))).toBe(204);
-        expect(closedChats.get(id)?.ref.nativeSessionId).toBe("last");
+        expect(await report(id, launch, prompt(SECOND))).toBe(204);
+        expect(closedChats.get(id)?.ref.nativeSessionId).toBe(SECOND);
 
         // The report of the launch before the restore comes too late.
         await lifecycle.restoreClosedChat(id);
         expect(launchOf(id)).not.toBe(launch);
-        expect(await report(id, launch, prompt("late"))).toBe(204);
-        expect(await openId(id)).toBe("last");
+        expect(await report(id, launch, prompt(LATE))).toBe(204);
+        expect(await openId(id)).toBe(SECOND);
     });
 
     it("refuses what it doesn't know, and an SDK session", async () => {
         const id = await start();
-        expect(await report("missing", "launch", prompt("x"))).toBe(404);
+        expect(await report("missing", "launch", prompt(OLD))).toBe(404);
         expect(await report(id, launchOf(id), "{")).toBe(400);
         expect(await report(id, launchOf(id), { hook_event_name: "UserPromptSubmit" })).toBe(400);
+        // The id goes into the command line of a resume, and into a path.
+        for (const wrong of ["", "--dangerously-skip-permissions", "../../other", `${OLD}/..`]) {
+            expect(await report(id, launchOf(id), prompt(wrong))).toBe(400);
+        }
         const sdk: ApiRequestContext = { principal: "sdk-agent", sessionId: id, owner: { taskId } };
-        expect(await report(id, launchOf(id), prompt("x"), sdk)).toBe(403);
+        expect(await report(id, launchOf(id), prompt(OLD), sdk)).toBe(403);
         const mobile: ApiRequestContext = { principal: "mobile", mobileSessionId: "mob-1" };
-        expect(await report(id, launchOf(id), prompt("x"), mobile)).toBe(403);
+        expect(await report(id, launchOf(id), prompt(OLD), mobile)).toBe(403);
         expect(await openId(id)).toBe(id);
     });
 });

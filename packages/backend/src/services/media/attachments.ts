@@ -30,6 +30,7 @@ import { displayName, type MediaAccessDeps, type MintPrincipal } from "./media-a
 import { IMAGE_EXTENSIONS, type MediaStore, type Reservation } from "./media-store";
 import type { PayloadSigner } from "./payload-signer";
 import type { SdkPromptImage } from "../sdk/types";
+import { UUID_PATTERN } from "../../utils/uuid";
 
 export interface AttachmentStoreDeps {
     signer: PayloadSigner;
@@ -140,10 +141,9 @@ interface Manifest {
     height?: number;
 }
 
-const UUID = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
-const PENDING_ID = new RegExp(`^pending-(${UUID})$`);
-const ATT_ID = new RegExp(`^att-${UUID}$`);
-const PENDING_FILE = new RegExp(`^(pending-${UUID})\\.(part|json|png|jpg|gif|webp)$`);
+const PENDING_ID = new RegExp(`^pending-(${UUID_PATTERN})$`);
+const ATT_ID = new RegExp(`^att-${UUID_PATTERN}$`);
+const PENDING_FILE = new RegExp(`^(pending-${UUID_PATTERN})\\.(part|json|png|jpg|gif|webp)$`);
 const MIN_FREE_DISK_BYTES = 1024 * 1024 * 1024;
 /** A part, or half of a body/manifest pair, older than this with no attempt is abandoned. */
 const STALE_FILE_MS = 3_600_000;

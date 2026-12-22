@@ -14,6 +14,7 @@ import { MSG, supportsSdkMode } from "@taskflow/shared";
 import type { ConversationReport, CreateSessionOpts } from "../../services/session-lifecycle";
 import { ForbiddenError } from "../../services/errors";
 import { jsonResponse, errorResponse } from "./response-helpers";
+import { isUuid } from "../../utils/uuid";
 
 /** Lets the answer reach a session that closes itself before its process stops. */
 const SELF_CLOSE_DELAY_MS = 300;
@@ -321,8 +322,9 @@ function registerSessionRoutes(deps: SessionRouteDeps): void {
             return errorResponse("Invalid JSON body", 400);
         }
         const { hook_event_name: event, session_id: nativeSessionId, source, prompt } = body;
-        if (typeof nativeSessionId !== "string" || !nativeSessionId) {
-            return errorResponse('Field "session_id" must be a non-empty string', 400);
+        // It goes into the command line of a resume, and into a path.
+        if (!isUuid(nativeSessionId)) {
+            return errorResponse('Field "session_id" must be a UUID', 400);
         }
         // After a `/clear` the new conversation is empty and can't be resumed, so the
         // earlier one counts until something is sent.
