@@ -10,9 +10,8 @@ import { WsContext } from "@/providers/ws-context";
 import { setPrimaryBackend, useBackendStore } from "@/stores/backend-store";
 import { resetBackend } from "@/stores/store-reset";
 import { useSettingsStore } from "@/stores/settings-store";
-import { useUIStore } from "@/stores/ui-store";
 import { useUsageLimitsStore } from "@/stores/usage-limits-store";
-import { LimitsDialog } from "./LimitsDialog";
+import { LimitsButton } from "./LimitsPopover";
 
 // @ts-expect-error react act env flag, no upstream type for this global
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
@@ -22,7 +21,6 @@ const originalFetch = useUsageLimitsStore.getState().fetchUsageLimits;
 const cleanups: (() => void)[] = [];
 
 afterEach(() => {
-    act(() => useUIStore.getState().setLimitsOpen(false));
     for (const cleanup of cleanups.splice(0)) cleanup();
     act(() => {
         for (const id of ["a", "b"]) {
@@ -87,7 +85,7 @@ async function settle(): Promise<void> {
     await act(() => new Promise<void>((resolve) => setTimeout(resolve, 50)));
 }
 
-/** The dialog renders in a portal, so the page is what the user reads. */
+/** The popover renders in a portal, so the page is what the user reads. */
 function text(): string {
     return document.body.textContent ?? "";
 }
@@ -104,7 +102,7 @@ function Harness() {
     useEffect(() => onPrimaryStatusChange((status) => setConnected(status.connected)), []);
     return (
         <WsContext.Provider value={{ connected, error: null }}>
-            <LimitsDialog />
+            <LimitsButton />
         </WsContext.Provider>
     );
 }
@@ -120,12 +118,19 @@ function mount(): void {
     });
 }
 
-function open(): void {
-    mount();
-    act(() => useUIStore.getState().setLimitsOpen(true));
+/** Clicks the sidebar button, which opens the popover and closes it again. */
+function toggle(): void {
+    const button = document.querySelector<HTMLButtonElement>('[aria-label="Limits"]');
+    if (!button) throw new Error("no limits button");
+    act(() => button.click());
 }
 
-/** Opens the dialog on "a" with one row showing. */
+function open(): void {
+    mount();
+    toggle();
+}
+
+/** Opens the popover on "a" with one row showing. */
 async function openWithRows(): Promise<HeldBackend> {
     const a = await attach("a");
     act(() => setPrimaryBackend("a"));
@@ -136,7 +141,7 @@ async function openWithRows(): Promise<HeldBackend> {
     return a;
 }
 
-describe("LimitsDialog", () => {
+describe("LimitsPopover", () => {
     test("asks for readings when it opens, not before", async () => {
         const a = await attach("a");
         act(() => setPrimaryBackend("a"));
@@ -145,7 +150,7 @@ describe("LimitsDialog", () => {
         await settle();
         expect(a.requests()).toBe(0);
 
-        act(() => useUIStore.getState().setLimitsOpen(true));
+        toggle();
         await until(() => a.requests() === 1);
         expect(text()).toContain("Reading limits…");
 
@@ -153,7 +158,8 @@ describe("LimitsDialog", () => {
         await until(() => text().includes("Work"));
         expect(text()).not.toContain("Reading limits…");
 
-        act(() => useUIStore.getState().setLimitsOpen(false));
+        toggle();
+        expect(text()).not.toContain("Work");
         act(() => notifyBackendReady("a"));
         await settle();
         expect(a.requests()).toBe(1);

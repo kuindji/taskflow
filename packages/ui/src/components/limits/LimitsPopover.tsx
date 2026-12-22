@@ -1,17 +1,18 @@
 import { useCallback, useEffect } from "react";
 import { usageAccountsKey } from "@taskflow/shared";
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { PenIcon } from "@/components/pen-icons/PenIcon";
+import { Button } from "@/components/ui/button";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { onBackendReady } from "@/lib/backend-ready";
 import { useWsStatus } from "@/providers/ws-context";
 import { useBackendStore } from "@/stores/backend-store";
 import { useSettingsStore } from "@/stores/settings-store";
-import { useUIStore } from "@/stores/ui-store";
 import { useUsageLimitsStore } from "@/stores/usage-limits-store";
 import { WeeklyLimitsCard } from "./WeeklyLimitsCard";
 
 const UNREACHABLE = "Can't reach this machine.";
 
-/** Mounted only while the dialog is open, so nothing is read before that. */
+/** Mounted only while the popover is open, so nothing is read before that. */
 function PrimaryLimits() {
     const primaryId = useBackendStore((s) => s.primaryId);
     const { connected } = useWsStatus();
@@ -55,21 +56,30 @@ function PrimaryLimits() {
     );
 }
 
-function LimitsDialog() {
-    const open = useUIStore((s) => s.limitsOpen);
-    const setLimitsOpen = useUIStore((s) => s.setLimitsOpen);
+function LimitsButton() {
     return (
-        <Dialog open={open} onOpenChange={setLimitsOpen}>
-            <DialogContent
-                className="bg-dialog-shell flex max-h-[calc(100dvh-2rem)] flex-col gap-0 overflow-hidden rounded-xl p-1.5 sm:max-w-[380px]"
-                aria-describedby={undefined}>
-                <DialogHeader className="shrink-0 px-2 py-2">
-                    <DialogTitle className="text-[15px]">Limits</DialogTitle>
-                </DialogHeader>
+        <Popover>
+            <PopoverTrigger asChild>
+                <Button
+                    variant="ghost"
+                    size="icon-xs"
+                    aria-label="Limits"
+                    tooltip="Limits"
+                    tooltipSide="bottom"
+                    className="[-webkit-app-region:no-drag]">
+                    <PenIcon name="gauge" className="h-3.5 w-3.5" />
+                </Button>
+            </PopoverTrigger>
+            <PopoverContent
+                side="top"
+                sideOffset={8}
+                collisionPadding={8}
+                aria-label="Weekly limits"
+                className="flex max-h-(--radix-popover-content-available-height) w-80 flex-col overflow-hidden rounded-[10px] p-0">
                 <PrimaryLimits />
-            </DialogContent>
-        </Dialog>
+            </PopoverContent>
+        </Popover>
     );
 }
 
-export { LimitsDialog };
+export { LimitsButton };

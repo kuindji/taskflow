@@ -64,7 +64,7 @@ The plan index, then only your section's file, then the parts of the spec it cov
 - "No weekly limit" appears only after a good read said so. The section says "otherwise", but an account whose first read failed would then claim something nobody read; it shows "—", an empty second line and the error line above.
 - Past day marks use `muted-foreground`: `muted` is the track's own colour, so they would vanish on it.
 - "Offline" comes from the primary's socket (`useWsStatus`), because the browser dev renderer has no machine rows.
-- The refresh button has a `title`, not the app's tooltip, which would pop up when the dialog focuses it on opening.
+- The refresh button has a `title`, not the app's tooltip, which would pop up when the popover focuses it on opening.
 - The error area is at most 96 px high and scrolls, so many failed accounts can't push the rows out.
 - Checked with fake accounts in Journal dark, Journal light and One Dark, and with twelve accounts at 600 px. No live Claude read was made, and the packaged Electron app was not run.
 
@@ -113,6 +113,10 @@ The plan index, then only your section's file, then the parts of the spec it cov
 - React Native's `Switch` aligns itself to the top of a row on iOS; set `alignSelf: "center"`.
 - agent-device `swipe` takes four numbers now, without a duration.
 - Run component tests from the repo root: inside `packages/mobile` they all fail. Two fail on `main` too: `ChatFeed` "keeps expanded full-screen modal open…" and `HtmlRender` "shows title and expand button…".
+
+## After Section 5
+
+- The desktop dialog is now a popover on the sidebar button, on the owner's request: `LimitsButton` in `packages/ui/src/components/limits/LimitsPopover.tsx`. `limitsOpen` is gone from the UI store. Section 2 still describes the dialog.
 
 ## Section 5 results
 

@@ -70,7 +70,6 @@ interface UIStore {
     flowManagementOpen: boolean;
     scheduleManagementOpen: boolean;
     appearanceOpen: boolean;
-    limitsOpen: boolean;
     shortcutsDialogOpen: boolean;
     agentOperationsHelpOpen: boolean;
     commandPaletteOpen: boolean;
@@ -96,7 +95,6 @@ interface UIStore {
     toggleScheduleManagement(): void;
     setAppearanceOpen(open: boolean): void;
     toggleAppearance(): void;
-    setLimitsOpen(open: boolean): void;
     openShortcutsDialog(): void;
     setShortcutsDialogOpen(open: boolean): void;
     toggleShortcutsDialog(): void;
@@ -156,7 +154,6 @@ export const useUIStore = create<UIStore>((set, get) => ({
     flowManagementOpen: false,
     scheduleManagementOpen: false,
     appearanceOpen: false,
-    limitsOpen: false,
     shortcutsDialogOpen: false,
     agentOperationsHelpOpen: false,
     commandPaletteOpen: false,
@@ -210,9 +207,6 @@ export const useUIStore = create<UIStore>((set, get) => ({
     },
     toggleAppearance() {
         set((s) => ({ appearanceOpen: !s.appearanceOpen }));
-    },
-    setLimitsOpen(open) {
-        set({ limitsOpen: open });
     },
     openShortcutsDialog() {
         set({ shortcutsDialogOpen: true });
