@@ -135,6 +135,21 @@ describe("finding a terminal chat's conversation after its first message", () =>
         expect(closedChats.get(chat)?.ref.nativeSessionId).toBe("conversation");
     });
 
+    it("doesn't take the conversation of a chat that ended while this one started", async () => {
+        const a = await start();
+        enter(a);
+        discovery.capture = async () => {
+            const before = new Set(disk);
+            disk.push("of a");
+            harness.ptyManager.exit(a, 0);
+            await harness.lifecycle.drainSessionOutput();
+            return before;
+        };
+        const b = await start({ prompt: "B" });
+        await answer(b);
+        expect(await idOf(b)).toBeUndefined();
+    });
+
     it("gives nobody the only conversation when both chats end at once", async () => {
         const a = await start({ prompt: "A" });
         const b = await start({ prompt: "B" });

@@ -7,7 +7,6 @@ import { dirname, join } from "path";
 import {
     firstMessageFromTranscript,
     readFirstNativeMessage,
-    writtenText,
 } from "../../src/services/first-message";
 import { buildAgentLaunchSpec } from "../../src/services/internal-agent-skill";
 
@@ -289,6 +288,24 @@ describe("the first message in an agent's own files", () => {
         expect(await readFirstNativeMessage("pi", path, { homeDir })).toBe("Hello there");
     });
 
+    it("keeps the user's own markup, and drops what Claude adds", async () => {
+        const claude = async (content: string) => {
+            await FIXTURES.Claude.write(homeDir, [FIXTURES.Claude.message(content)]);
+            return readFirstNativeMessage("claude", ID, { homeDir });
+        };
+        for (const text of ["<div>Why?</div>", "<my-widget>Why?</my-widget>", "<a_b>1</a_b>"]) {
+            expect(await claude(text)).toBe(text);
+        }
+        const reminder = '<system-reminder id="1">Mind the rules</system-reminder>';
+        expect(await claude(`${reminder}\n Fix it `)).toBe("Fix it");
+        expect(await claude(reminder)).toBeNull();
+
+        const text = "<skill>Why does it fail?</skill>";
+        await FIXTURES.Pi.write(homeDir, [FIXTURES.Pi.message(text)]);
+        const path = join(homeDir, "chat.jsonl");
+        expect(await readFirstNativeMessage("pi", path, { homeDir })).toBe(text);
+    });
+
     it("reads from Kimi what the user wrote, not the instructions typed in with it", async () => {
         const prompt = "Find the failing login test\n\n---\n\nStack trace follows";
         const { initialInput } = buildAgentLaunchSpec(
@@ -308,20 +325,6 @@ describe("the first message in an agent's own files", () => {
             },
         ]);
         expect(await readFirstNativeMessage("kimi", id, { homeDir })).toBe(prompt);
-    });
-});
-
-describe("writtenText", () => {
-    it("tells the user's own markup from what agents add", () => {
-        for (const text of ["<div>Why?</div>", "<my-widget>Why?</my-widget>", "<a_b>1</a_b>"]) {
-            expect(writtenText(text)).toBe(text);
-        }
-        for (const tag of ["command-name", "local-command-stdout", "environment_context"]) {
-            expect(writtenText(`<${tag}>text</${tag}>`)).toBe("");
-        }
-        const reminder = '<system-reminder id="1">Mind the rules</system-reminder>';
-        expect(writtenText(`${reminder}\n Fix it `)).toBe("Fix it");
-        expect(writtenText("/model opus")).toBe("");
     });
 });
 

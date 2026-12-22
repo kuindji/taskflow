@@ -1176,6 +1176,7 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
         }
     }
 
+    /** Returns the ref as it was then: another instance may have renamed the chat. */
     async function removeLocatedRef({
         ref,
         owner,
@@ -1184,11 +1185,19 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
         ref: SessionRef;
         owner: SessionOwner;
         archived: boolean;
-    }): Promise<void> {
-        if (!archived || !owner.taskId) return removeOwnedSessionRef(owner, ref.id);
-        await taskStore.updateArchived(owner.taskId, (task) => ({
-            sessions: task.sessions.filter((session) => session.id !== ref.id),
-        }));
+    }): Promise<SessionRef> {
+        let removed = ref;
+        const without = (sessions: SessionRef[]): SessionRef[] => {
+            removed = sessions.find((session) => session.id === ref.id) ?? ref;
+            return sessions.filter((session) => session.id !== ref.id);
+        };
+        if (owner.master) await taskStore.removeMasterSession(ref.id);
+        else if (archived && owner.taskId) {
+            await taskStore.updateArchived(owner.taskId, (task) => ({
+                sessions: without(task.sessions),
+            }));
+        } else await updateOwnerSessions(owner, without);
+        return removed;
     }
 
     /**
@@ -1241,7 +1250,7 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
 
         try {
             await closedChats.put(closedChatEntry(ref, owner));
-            await removeRef().catch(async (error: unknown) => {
+            const removed = await removeRef().catch(async (error: unknown) => {
                 // The error alone proves nothing: the write may have worked.
                 const entry = closedChats.get(sessionId);
                 const again = await locateSessionRef(sessionId);
@@ -1256,6 +1265,13 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
                 await settleOpenChat({ store: closedChats, taskStore }, entry, again.owner);
                 throw error;
             });
+            if (removed && removed.label !== ref.label) {
+                const { label, labelSource } = removed;
+                await closedChats.patch(sessionId, (current) => ({
+                    ...current,
+                    ref: patchRef(current.ref, { label, labelSource }),
+                }));
+            }
         } catch (error) {
             console.error(`[session] Failed to move chat ${sessionId} into history:`, error);
             if (!archived) await markInterrupted(owner, sessionId);
@@ -2489,11 +2505,33 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
                     unsubAcquireCancel?.();
                 }
             }
-            let nativeSessionBaseline = new Set<string>();
+            const cliLaunch: CliLaunch = {
+                sent: Boolean(prompt) && !opts.resumeSession,
+                startedAt: Date.now(),
+                isInternal: opts.internal ?? false,
+            };
+            const search: ConversationSearch | undefined =
+                needsNativeDiscovery && isAgentType(type)
+                    ? {
+                          type,
+                          cwd,
+                          homeDir: accountHomeDir,
+                          baseline: new Set(),
+                          startedAt: cliLaunch.startedAt,
+                          wasUsed: () => cliLaunch.sent,
+                      }
+                    : undefined;
+            cliLaunch.search = search;
+            // Before the baseline is taken: a chat that ends meanwhile can still have
+            // written a conversation that the baseline misses.
+            const releaseNativeLaunchLock =
+                search && acquiredNativeLaunchLock
+                    ? conversationFinder.begin(search, acquiredNativeLaunchLock)
+                    : null;
             try {
-                if (needsNativeDiscovery) {
-                    nativeSessionBaseline = await nativeSessionDiscovery.capture(
-                        type,
+                if (search) {
+                    search.baseline = await nativeSessionDiscovery.capture(
+                        search.type,
                         cwd,
                         accountHomeDir,
                     );
@@ -2502,7 +2540,8 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
                     throw new Error("Session launch was cancelled");
                 }
             } catch (error) {
-                await acquiredNativeLaunchLock?.();
+                if (search) conversationFinder.settle(search);
+                await releaseNativeLaunchLock?.();
                 throw error;
             }
 
@@ -2510,30 +2549,10 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
             let cliPublished = false;
             let cliAbortedBeforePublish = false;
             let cliExitedBeforePublish = false;
-            const cliLaunch: CliLaunch = {
-                sent: Boolean(prompt) && !opts.resumeSession,
-                startedAt: Date.now(),
-                isInternal: opts.internal ?? false,
-            };
+            cliLaunch.startedAt = Date.now();
             const wasReplaced = () => cliLaunches.get(sessionId) !== cliLaunch;
             cliLaunches.set(sessionId, cliLaunch);
             lastLaunchIds.set(sessionId, launchId);
-            const search: ConversationSearch | undefined =
-                needsNativeDiscovery && isAgentType(type)
-                    ? {
-                          type,
-                          cwd,
-                          homeDir: accountHomeDir,
-                          baseline: nativeSessionBaseline,
-                          startedAt: cliLaunch.startedAt,
-                          wasUsed: () => cliLaunch.sent,
-                      }
-                    : undefined;
-            cliLaunch.search = search;
-            const releaseNativeLaunchLock =
-                search && acquiredNativeLaunchLock
-                    ? conversationFinder.begin(search, acquiredNativeLaunchLock)
-                    : null;
 
             try {
                 ptyManager.spawn({
@@ -4311,7 +4330,8 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
         moveSession,
         renameSession,
         applyGeneratedLabel,
-        findChat,
+        /** In the session's queue, so that a move never hides the chat. */
+        findChat: (sessionId: string) => sessionQueue.run(sessionId, () => findChat(sessionId)),
         reportConversation,
         getSessionOwner,
         getLiveOrStartingOwner,

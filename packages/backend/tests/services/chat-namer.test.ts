@@ -155,6 +155,40 @@ describe("naming a chat", () => {
         expect(await refOf(id)).toMatchObject({ label: "Mine", labelSource: "fixed" });
     });
 
+    it("keeps a name another backend saves while the chat closes", async () => {
+        const id = await startSdk();
+        say("Hello");
+        await settle();
+        const { store, closedChats } = harness;
+        const put = closedChats.put.bind(closedChats);
+        closedChats.put = async (entry) => {
+            await put(entry);
+            await store.updateTask(taskId, (task) => ({
+                sessions: task.sessions.map((ref) => ({
+                    ...ref,
+                    label: "Mine",
+                    labelSource: "fixed" as const,
+                })),
+            }));
+        };
+        await harness.lifecycle.closeClientSession(id);
+        expect(closedChats.get(id)?.ref).toMatchObject({ label: "Mine", labelSource: "fixed" });
+    });
+
+    it("finds the chat while it moves", async () => {
+        const id = await startSdk();
+        const { lifecycle } = harness;
+        let found: ReturnType<typeof lifecycle.findChat> | undefined;
+        let isFound = false;
+        await lifecycle.sessionQueue.run(id, async () => {
+            found = lifecycle.findChat(id);
+            void found.then(() => (isFound = true));
+            await Bun.sleep(20);
+            expect(isFound).toBe(false);
+        });
+        expect((await found)?.ref.id).toBe(id);
+    });
+
     it("leaves a given name alone, and one from before names were recorded", async () => {
         const named = await startSdk("Step 1");
         expect((await refOf(named))?.labelSource).toBe("fixed");
@@ -261,6 +295,23 @@ describe("naming a chat", () => {
             await harness.lifecycle.reportConversation(id, { launchId, nativeSessionId: "old" });
             const next = { launchId, nativeSessionId: "old", prompt: "The next" };
             await harness.lifecycle.reportConversation(id, next);
+            await settle();
+            expect(messages).toEqual(["The first"]);
+        });
+
+        it("reads again when it changes the conversation during a read", async () => {
+            const id = await startCli();
+            const launchId = harness.ptyManager.spawns[0]?.env?.TASKFLOW_LAUNCH_ID ?? "";
+            const report = (nativeSessionId: string, prompt?: string) =>
+                harness.lifecycle.reportConversation(id, { launchId, nativeSessionId, prompt });
+            let found!: (text: string | null) => void;
+            nativeMessage = new Promise((resolve) => (found = resolve));
+            await report("images");
+            await Bun.sleep(5);
+            nativeMessage = "The first";
+            await report("old");
+            await report("old", "The next");
+            found(null);
             await settle();
             expect(messages).toEqual(["The first"]);
         });

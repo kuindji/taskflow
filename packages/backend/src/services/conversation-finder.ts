@@ -132,7 +132,7 @@ export function createConversationFinder(deps: ConversationFinderDeps) {
     }
 
     return {
-        /** Call before the agent starts, with the launch lock held. Returns what lets go of it. */
+        /** Call before the baseline is taken, with the launch lock held. Returns what lets go of it. */
         begin(search: ConversationSearch, release: ReleaseLaunchLock): () => Promise<void> {
             searches.add(search);
             return holdLock(search, () => Promise.resolve(release)).done;

@@ -31,6 +31,13 @@ interface ChatNamer {
 
 const characters = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 
+interface FileRead {
+    /** The first message sent since the read began. */
+    next?: string;
+    /** Asked for again since: the chat may be in another conversation now. */
+    isDue: boolean;
+}
+
 /** Cut between characters, so that no emoji is torn in two. */
 function cut(text: string, maxLength: number): string {
     if (text.length <= maxLength) return text;
@@ -64,7 +71,7 @@ export function createChatNamer(deps: ChatNamerDeps): ChatNamer {
     const readFirstMessage = deps.readFirstNativeMessage ?? readFirstNativeMessage;
     const naming = new Set<string>();
     /** Chats whose files are being read, with the message sent meanwhile: the files go first. */
-    const reading = new Map<string, { next?: string }>();
+    const reading = new Map<string, FileRead>();
     /** Chats that have a name, so that later messages cost nothing. */
     const named = new Set<string>();
 
@@ -136,11 +143,14 @@ export function createChatNamer(deps: ChatNamerDeps): ChatNamer {
     }
 
     async function lookInAgentFiles(sessionId: string): Promise<void> {
-        const read: { next?: string } = {};
+        const read: FileRead = { isDue: true };
         reading.set(sessionId, read);
         let earlier: string | null = null;
         try {
-            earlier = await readFromAgentFiles(sessionId);
+            while (read.isDue && !earlier) {
+                read.isDue = false;
+                earlier = await readFromAgentFiles(sessionId);
+            }
         } finally {
             reading.delete(sessionId);
             const text = earlier ?? read.next;
@@ -151,7 +161,12 @@ export function createChatNamer(deps: ChatNamerDeps): ChatNamer {
     return {
         noteMessage,
         nameFromAgentFiles(sessionId) {
-            if (naming.has(sessionId) || named.has(sessionId) || reading.has(sessionId)) return;
+            if (naming.has(sessionId) || named.has(sessionId)) return;
+            const read = reading.get(sessionId);
+            if (read) {
+                read.isDue = true;
+                return;
+            }
             runInBackground(sessionId, lookInAgentFiles(sessionId));
         },
     };

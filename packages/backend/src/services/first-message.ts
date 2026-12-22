@@ -10,9 +10,8 @@ import { readLines } from "./read-lines";
 
 type JsonRecord = Record<string, unknown>;
 
-/** What agents put into messages of the user, as `<tag>…</tag>`. */
-const AGENT_TAGS = [
-    // Claude
+/** What these agents put into messages of the user, as `<tag>…</tag>`. */
+const CLAUDE_TAGS = tagsPattern([
     "bash-input",
     "bash-stderr",
     "bash-stdout",
@@ -27,7 +26,8 @@ const AGENT_TAGS = [
     "system-reminder",
     "task-notification",
     "teammate-message",
-    // Codex
+]);
+const CODEX_TAGS = tagsPattern([
     "environment_context",
     "image",
     "skill",
@@ -36,18 +36,15 @@ const AGENT_TAGS = [
     "user_action",
     "user_instructions",
     "user_shell_command",
-];
-const TAGGED_BLOCK = new RegExp(`<(${AGENT_TAGS.join("|")})(?:\\s[^>]*)?>[\\s\\S]*?</\\1>`, "g");
+]);
+
+function tagsPattern(tags: string[]): RegExp {
+    return new RegExp(`<(${tags.join("|")})(?:\\s[^>]*)?>[\\s\\S]*?</\\1>`, "g");
+}
 
 /** Whether a chat can be named after this: text that is no command. */
 export function isNamingText(text: string): boolean {
     return text.trim() !== "" && !isSdkSlashCommandPrompt(text);
-}
-
-/** What a person wrote in a message that an agent stored. Empty when nothing of it names a chat. */
-export function writtenText(text: string): string {
-    const written = text.replace(TAGGED_BLOCK, "").trim();
-    return isNamingText(written) ? written : "";
 }
 
 function asRecord(value: unknown): JsonRecord {
@@ -79,7 +76,7 @@ function claudeText(record: JsonRecord): string | null {
     if (record.type !== "user" || record.isSidechain === true || record.isMeta === true) {
         return null;
     }
-    return contentText(asRecord(record.message).content);
+    return contentText(asRecord(record.message).content)?.replace(CLAUDE_TAGS, "") ?? null;
 }
 
 /** Codex sends its instructions and its environment as messages of the user, too. */
@@ -94,7 +91,7 @@ function codexText(record: JsonRecord): string | null {
         const { text } = asRecord(part);
         return typeof text === "string" && !text.startsWith("# AGENTS.md instructions");
     });
-    return contentText(written, "input_text");
+    return contentText(written, "input_text")?.replace(CODEX_TAGS, "") ?? null;
 }
 
 function piText(record: JsonRecord): string | null {
@@ -115,8 +112,8 @@ async function firstInFile(
     textOf: (record: JsonRecord) => string | null,
 ): Promise<string | null> {
     for await (const line of readLines(path)) {
-        const text = writtenText(textOf(parseRecord(line)) ?? "");
-        if (text) return text;
+        const text = textOf(parseRecord(line));
+        if (text && isNamingText(text)) return text.trim();
     }
     return null;
 }
@@ -132,8 +129,7 @@ function firstOpenCodeMessage(db: Database, id: string): string | null {
         );
         for (const { data } of rows.iterate(id)) {
             const { text } = parseRecord(data);
-            const written = typeof text === "string" && writtenText(text);
-            if (written) return written;
+            if (typeof text === "string" && isNamingText(text)) return text;
         }
     }
     if (hasTable("message") && hasTable("part")) {
@@ -145,8 +141,8 @@ function firstOpenCodeMessage(db: Database, id: string): string | null {
         for (const row of rows.iterate(id)) {
             const part = parseRecord(row.part);
             if (parseRecord(row.message).role !== "user" || part.synthetic === true) continue;
-            const text = writtenText(contentText([part]) ?? "");
-            if (text) return text;
+            const text = contentText([part]);
+            if (text && isNamingText(text)) return text;
         }
     }
     return null;
