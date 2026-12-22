@@ -6,9 +6,10 @@
 - Plan written 2026-12-22; Codex review: round 1 had 15 findings, 14 fixed in the plan. Kept as planned: the desktop gauge comes from the Lucide-based Pen set, like the other toolbar icons. Round 2 had 11; all fixed except two accepted limits: Antigravity API-key setups show as failed, and a repeated incompatible retry still resets to Projects. Round 3 had 6, all fixed. Round 4 had 5: 4 fixed; declined: hiding an email typed as an account name, since clients already get that name with the settings. Round 5 had 2: 1 fixed, 1 accepted (one rejected request if the socket drops during the first project load; see 4.1). Round 6 had 1, fixed in 1.5 and checked against `index.ts`; no round 7.
 - Plan approved by the owner on 2026-12-22, to run as chained Taskflow sessions: Opus implements, Sol or Neon reviews. See `chain.md`.
 - Section 1: done 2026-12-22, commits `65e38aca..73425be9`. Sol reviewed it in four rounds; no confirmed P1 or P2 is left. The last one-line fix (`73425be9`) came after round 4 and has a test but no fifth review.
-- Sections 2–5: not started.
+- Section 2: done 2026-12-22, commits `5f1e2295..cc7c3ea3`. Neon reviewed it in three rounds: no production bugs, five weak tests fixed, round 3 clean.
+- Sections 3–5: not started.
 
-**Next step:** Section 2.
+**Next step:** Section 3.
 
 Update this file at the end of each section: what is done, commit hashes, anything that differs from the plan.
 
@@ -33,6 +34,8 @@ The plan index, then only your section's file, then the parts of the spec it cov
 - `bun run lint` checks nothing inside a worktree, because `.oxlintrc.json` ignores `**/.worktrees/`. Lint with a temporary copy without that line: `grep -v '"\*\*/.worktrees/' .oxlintrc.json > .oxlintrc.tmp.json; bunx oxlint -c .oxlintrc.tmp.json <paths>; rm .oxlintrc.tmp.json`.
 - Tests that fail without this work: `flow-runner` "pauses and marks the action failed if session launch fails" (also on `main`), and now and then the `wiki-index` watcher tests.
 - Section 3's gate: the other session's mobile changes are no longer uncommitted (`main` was clean at `e8c63d42`, this branch's base).
+- `sim-tab-store.test.ts` "atomic rekey…" fails when all of `packages/ui/src/stores` runs in one `bun test`, also without this work's store test, and passes alone.
+- Desktop UI looks can be checked without a window or a live read: headless Chrome (`--headless=new`, own `--user-data-dir`) over CDP, with `fetchUsageLimits` replaced through `import('/src/stores/usage-limits-store.ts')` in the page.
 
 ## What Section 1 left for the clients
 
@@ -50,5 +53,19 @@ The plan index, then only your section's file, then the parts of the spec it cov
 - Helpers shared by the readers are in `usage-limits/result.ts`.
 - Declined in review: passing the resolved folder to the CLI (Claude names its Keychain login after the exact path), an orphan scan on Windows, and a `SIGHUP` handler (it would undo `nohup`). Windows was not tested on a real machine.
 - An account whose home folder can't be looked up (a stalled drive) has no row until the folder answers. A missing folder still gets one.
+
+## What Section 2 left for the mobile card
+
+- `packages/ui/src/components/limits/WeeklyLimitsCard.tsx` is the card to match. "No weekly limit" shows only when `readAt` is set; see the deviation below. Section 4's card should do the same.
+- `packages/ui/src/lib/test-ws-server.ts`: a rejected promise now answers with its error while the socket stays open.
+
+## Deviations in Section 2
+
+- "No weekly limit" appears only after a good read said so. The section says "otherwise", but an account whose first read failed would then claim something nobody read; it shows "—", an empty second line and the error line above.
+- Past day marks use `muted-foreground`: `muted` is the track's own colour, so they would vanish on it.
+- "Offline" comes from the primary's socket (`useWsStatus`), because the browser dev renderer has no machine rows.
+- The refresh button has a `title`, not the app's tooltip, which would pop up when the dialog focuses it on opening.
+- The error area is at most 96 px high and scrolls, so many failed accounts can't push the rows out.
+- Checked with fake accounts in Journal dark, Journal light and One Dark, and with twelve accounts at 600 px. No live Claude read was made, and the packaged Electron app was not run.
 
 ## Log
