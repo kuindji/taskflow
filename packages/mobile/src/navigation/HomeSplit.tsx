@@ -49,6 +49,7 @@ import { SidebarScreen } from "../sidebar/SidebarScreen";
 import { useTheme } from "../theme/useTheme";
 import { DropdownHost } from "../ui/Dropdown";
 import { WorkspacePane } from "../workspace/WorkspacePane";
+import { useTabBarClearance } from "./tab-bar-clearance";
 import { workspaceTarget } from "./workspace-target";
 
 const RESIZE_HANDLE_WIDTH = 20;
@@ -109,13 +110,18 @@ function createSidebarResizeController(callbacks: {
 }
 
 /**
- * Owns workspace selection and renders either the compact iPhone sidebar or the resizeable
+ * Owns workspace selection and renders either the compact iPhone side column or the resizeable
  * two-pane split layout on regular widths (≥ 700 pt). Keeping selection here preserves it
- * across iPad rotation and Split View transitions.
+ * across iPad rotation and Split View transitions. The pane is outside the main tabs, so a tab
+ * change never touches the chat in it.
  */
 export function HomeSplit(props: {
     machine: SavedMachine;
-    onMachines: () => void;
+    /** Shown instead of the projects when this machine can't be used; the pane is then empty. */
+    problem: ReactElement | null;
+    /** Puts the projects (or the problem) into the main tabs. */
+    renderSide: (projects: ReactElement) => ReactElement;
+    onSettings: () => void;
     onArchived: () => void;
     onOpenSession: (sessionId: string) => void;
 }): ReactElement {
@@ -123,6 +129,7 @@ export function HomeSplit(props: {
     const isFocused = useIsFocused();
     const { width } = useWindowDimensions();
     const insets = useSafeAreaInsets();
+    const tabBarClearance = useTabBarClearance();
     const regular = isRegularWidth(width);
     const { transport, refreshArchived, setTaskWorkspaceOpen } = useConnection();
 
@@ -500,7 +507,7 @@ export function HomeSplit(props: {
             archivedProjectCount={archivedProjectCount}
             canCreateTask={canCreateTask}
             onToggleArchivedProjects={() => setShowArchivedProjects((prev) => !prev)}
-            onMachines={props.onMachines}
+            onSettings={props.onSettings}
             onNewTask={() => {
                 setNewTaskPresented(true);
                 setNewTaskOpen(true);
@@ -533,7 +540,7 @@ export function HomeSplit(props: {
                                   ]
                                 : styles.root
                         }>
-                        {sidebar}
+                        {props.renderSide(props.problem ?? sidebar)}
                     </View>
                     {regular ? (
                         <>
@@ -568,7 +575,11 @@ export function HomeSplit(props: {
                                 }}
                                 style={[
                                     styles.resizeHandle,
-                                    { left: sidebarWidth - RESIZE_HANDLE_WIDTH / 2 },
+                                    {
+                                        left: sidebarWidth - RESIZE_HANDLE_WIDTH / 2,
+                                        // Above the tab bar, so it can't take taps on Settings.
+                                        bottom: tabBarClearance,
+                                    },
                                 ]}
                                 {...resizeController.panHandlers}>
                                 <View
@@ -585,31 +596,33 @@ export function HomeSplit(props: {
                                 />
                             </View>
                             <View style={styles.main}>
-                                <WorkspacePane
-                                    workspace={selectedEntry?.workspace ?? null}
-                                    projectName={selectedEntry?.projectName ?? ""}
-                                    activeSessionId={activeSessionId}
-                                    obscured={newTaskOpen || newSessionWorkspace !== null}
-                                    focusRequestId={
-                                        paneFocus !== null &&
-                                        paneFocus.sessionId === activeSessionId
-                                            ? paneFocus.requestId
-                                            : null
-                                    }
-                                    onSelectTab={(sessionId) => {
-                                        if (!selectedEntry) return;
-                                        setPaneFocus(null);
-                                        dispatch({
-                                            type: "select-tab",
-                                            workspaceId: selectedEntry.workspace.id,
-                                            sessionId,
-                                        });
-                                    }}
-                                    onNewSession={() => {
-                                        if (selectedEntry)
-                                            handleNewSession(selectedEntry.workspace);
-                                    }}
-                                />
+                                {props.problem === null ? (
+                                    <WorkspacePane
+                                        workspace={selectedEntry?.workspace ?? null}
+                                        projectName={selectedEntry?.projectName ?? ""}
+                                        activeSessionId={activeSessionId}
+                                        obscured={newTaskOpen || newSessionWorkspace !== null}
+                                        focusRequestId={
+                                            paneFocus !== null &&
+                                            paneFocus.sessionId === activeSessionId
+                                                ? paneFocus.requestId
+                                                : null
+                                        }
+                                        onSelectTab={(sessionId) => {
+                                            if (!selectedEntry) return;
+                                            setPaneFocus(null);
+                                            dispatch({
+                                                type: "select-tab",
+                                                workspaceId: selectedEntry.workspace.id,
+                                                sessionId,
+                                            });
+                                        }}
+                                        onNewSession={() => {
+                                            if (selectedEntry)
+                                                handleNewSession(selectedEntry.workspace);
+                                        }}
+                                    />
+                                ) : null}
                             </View>
                         </>
                     ) : null}
@@ -645,7 +658,6 @@ const styles = StyleSheet.create({
     resizeHandle: {
         position: "absolute",
         top: 0,
-        bottom: 0,
         width: RESIZE_HANDLE_WIDTH,
         zIndex: 20,
         alignItems: "center",

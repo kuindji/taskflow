@@ -18,9 +18,9 @@ interface SpawnOptions {
     rows?: number;
     env?: Record<string, string>;
     /**
-     * Text to type into the PTY once startup output goes quiet — for agents
-     * with no CLI flag for an initial prompt (kimi). Sent as a bracketed
-     * paste followed by Enter.
+     * Text to type into the PTY once it accepts pastes and startup output goes
+     * quiet — for agents with no CLI flag for an initial prompt (kimi). Sent as
+     * a bracketed paste followed by Enter.
      */
     initialInput?: string;
     /** Previously persisted output used to seed a resumed terminal snapshot. */
@@ -33,7 +33,8 @@ const MAX_SCROLLBACK = 50_000;
 const BATCH_MAX_SIZE = 128 * 1024; // 128KB — smaller batches are easier for the frontend to time-budget
 const BATCH_CEILING_MS = 50; // Force-flush safety ceiling during sustained bursts
 const INITIAL_INPUT_QUIET_MS = 500; // inject after this much output silence
-const INITIAL_INPUT_MAX_WAIT_MS = 10_000; // inject regardless after this long
+const INITIAL_INPUT_MAX_WAIT_MS = 10_000; // inject without silence after this long
+const INITIAL_INPUT_LAST_RESORT_MS = 60_000; // inject even if pastes were never switched on
 const INITIAL_INPUT_SUBMIT_DELAY_MS = 50; // gap between paste and Enter
 
 /**
@@ -267,14 +268,27 @@ export class PtyManager {
             }, INITIAL_INPUT_SUBMIT_DELAY_MS);
         };
 
+        // Silence alone is not enough: Kimi prints a query, loads without a word, and drops
+        // what is typed until it has switched pastes on. ConPTY may keep that switch to itself.
+        const acceptsPaste = () => isWindows() || headless.modes.bracketedPasteMode;
+
         const scheduleQuietInject = () => {
             if (injected) return;
             if (quietTimer) clearTimeout(quietTimer);
-            quietTimer = setTimeout(inject, INITIAL_INPUT_QUIET_MS);
+            quietTimer = acceptsPaste() ? setTimeout(inject, INITIAL_INPUT_QUIET_MS) : null;
+        };
+
+        const injectOverdue = () => {
+            if (acceptsPaste()) inject();
+            else {
+                const left = INITIAL_INPUT_LAST_RESORT_MS - INITIAL_INPUT_MAX_WAIT_MS;
+                maxWaitTimer = setTimeout(inject, left);
+            }
         };
 
         const batcher = new DataBatcher((batchedData) => {
-            scheduleQuietInject();
+            // Not quiet, and what it says about pastes is only known once it is parsed.
+            if (quietTimer) clearTimeout(quietTimer);
             lastSequence += 1;
             if (sessionEntry) sessionEntry.lastSequence = lastSequence;
             scrollback.push(batchedData);
@@ -286,6 +300,7 @@ export class PtyManager {
             const sequence = lastSequence;
             this.parse(headless, batchedData, () => {
                 markParsed(sequence);
+                scheduleQuietInject();
             });
             options.onData(batchedData, sequence);
         });
@@ -389,7 +404,7 @@ export class PtyManager {
         this.sessions.set(id, sessionEntry);
 
         if (!injected) {
-            maxWaitTimer = setTimeout(inject, INITIAL_INPUT_MAX_WAIT_MS);
+            maxWaitTimer = setTimeout(injectOverdue, INITIAL_INPUT_MAX_WAIT_MS);
         }
         return id;
     }

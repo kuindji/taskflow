@@ -15,6 +15,8 @@ export function createPerBackendCache<T>(
     peek(backendId: string): T | null;
     /** Forget this backend's value; the next `get` fetches it again. */
     invalidate(backendId: string): void;
+    /** Store a value the backend pushed. A fetch still running is older and stores nothing. */
+    set(backendId: string, value: T): void;
 } {
     const values = new Map<string, T>();
     const inFlight = new Map<string, Promise<T>>();
@@ -28,6 +30,10 @@ export function createPerBackendCache<T>(
 
     return {
         invalidate,
+        set(backendId, value) {
+            inFlight.delete(backendId);
+            values.set(backendId, value);
+        },
         get(backendId) {
             const cached = values.get(backendId);
             if (cached !== undefined) return Promise.resolve(cached);

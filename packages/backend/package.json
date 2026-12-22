@@ -23,7 +23,7 @@
         "typecheck": "bun check"
     },
     "dependencies": {
-        "@anthropic-ai/claude-agent-sdk": "0.3.341",
+        "@anthropic-ai/claude-agent-sdk": "0.3.355",
         "@taskflow/shared": "workspace:*",
         "@vscode/ripgrep": "^1.17.1",
         "@xterm/addon-serialize": "^0.13.0",

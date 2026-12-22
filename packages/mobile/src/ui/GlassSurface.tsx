@@ -12,10 +12,8 @@ import { GlassView } from "expo-glass-effect";
 import { useTheme } from "../theme/useTheme";
 import { AppText } from "./AppText";
 import {
-    GlassPillGroupContext,
     resolveGlassFallback,
     useGlassState,
-    useInsideGlassPillGroup,
     type GlassFallbackSurface,
 } from "./glass-surface-model";
 import { PenIcon, type PenIconTurn } from "./PenIcon";
@@ -95,7 +93,7 @@ export interface GlassIconButtonProps {
     size?: number;
     /** Icon glyph size in points (default `18`). */
     iconSize?: number;
-    /** Render without an individual glass wrapper (automatic inside `GlassPillGroup`). */
+    /** Render without the glass wrapper, for a button on a glass surface of its own. */
     bare?: boolean;
     disabled?: boolean;
     style?: StyleProp<ViewStyle>;
@@ -112,13 +110,11 @@ export function GlassIconButton({
     turn,
     size = 40,
     iconSize = 18,
-    bare,
+    bare = false,
     disabled = false,
     style,
 }: GlassIconButtonProps): ReactElement {
     const theme = useTheme();
-    const insideGroup = useInsideGlassPillGroup();
-    const omitSurface = bare ?? insideGroup;
     const hitSlop = Math.max(2, Math.ceil((44 - size) / 2));
     const circleStyle: ViewStyle = {
         width: size,
@@ -131,7 +127,7 @@ export function GlassIconButton({
             ? { disabled }
             : { disabled, expanded: accessibilityExpanded };
 
-    if (omitSurface) {
+    if (bare) {
         return (
             <Pressable
                 ref={buttonRef}
@@ -221,22 +217,6 @@ export function GlassPillButton({
     );
 }
 
-export interface GlassPillGroupProps {
-    style?: StyleProp<ViewStyle>;
-    children: ReactNode;
-}
-
-/** Shared rounded-full frosted glass capsule grouping adjacent icon actions. */
-export function GlassPillGroup({ style, children }: GlassPillGroupProps): ReactElement {
-    return (
-        <GlassSurface style={[styles.pillGroup, style]}>
-            <GlassPillGroupContext.Provider value={true}>
-                <View style={styles.pillRow}>{children}</View>
-            </GlassPillGroupContext.Provider>
-        </GlassSurface>
-    );
-}
-
 const styles = StyleSheet.create({
     fallback: {
         overflow: "hidden",
@@ -269,15 +249,5 @@ const styles = StyleSheet.create({
     pillButtonLabel: {
         fontSize: TYPE.sm,
         lineHeight: 18,
-    },
-    pillGroup: {
-        borderRadius: RADIUS.pill,
-        minHeight: 40,
-        justifyContent: "center",
-    },
-    pillRow: {
-        flexDirection: "row",
-        alignItems: "center",
-        paddingHorizontal: 2,
     },
 });

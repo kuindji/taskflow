@@ -305,6 +305,14 @@ export const MSG = {
     DEV_SERVER_LIST: "devserver:list",
     DEV_SERVER_STOP: "devserver:stop",
 
+    // Agent CLI updates
+    PROVIDER_UPDATES_LIST: "provider-updates:list",
+    PROVIDER_UPDATE: "provider-updates:update",
+    CLAUDE_SDK_INFO: "claude:sdk-info",
+
+    // Usage limits
+    USAGE_LIMITS_GET: "usage-limits:get",
+
     // Master workspace
     MASTER_SESSIONS_LIST: "master:sessions-list",
 

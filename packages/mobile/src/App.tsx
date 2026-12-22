@@ -11,6 +11,7 @@ import { lazy, Suspense, useEffect, useMemo, type ReactElement } from "react";
 import { Appearance, Linking, StatusBar } from "react-native";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 
+import { alertPreference } from "./alerts/alert-preference-store";
 import { AlertProvider } from "./alerts/AlertProvider";
 import { ConnectionProvider } from "./connection/ConnectionProvider";
 import { useConnection } from "./connection/useConnection";
@@ -111,6 +112,9 @@ function Navigation(): ReactElement {
 }
 
 export default function App(): ReactElement {
+    useEffect(() => {
+        void alertPreference.load();
+    }, []);
     return (
         <SafeAreaProvider>
             {MarkdownProbe ? (

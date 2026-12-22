@@ -207,6 +207,16 @@ describe("checkRequest", () => {
             sessionId: "s-1",
             owner: { taskId: "t-1" },
         });
+        const queryVerdict = (path: string, headers: Record<string, string> = {}) => {
+            const req = request(`${path}?token=${agentToken}`, headers);
+            return checkRequest(req, new URL(req.url), agentCtx);
+        };
+        expect(queryVerdict("/api/file/raw")).toMatchObject({ ok: true, principal: "sdk-agent" });
+        expect(queryVerdict("/api/file/raw", { Authorization: "Bearer expired" })).toMatchObject({
+            ok: true,
+            principal: "sdk-agent",
+        });
+        expect(queryVerdict("/api/tasks")).toEqual({ ok: false, reason: "credential" });
         const wsReq = request("/", { Authorization: `Bearer ${agentToken}`, ...upgrade });
         expect(checkRequest(wsReq, new URL(wsReq.url), agentCtx)).toEqual({
             ok: false,

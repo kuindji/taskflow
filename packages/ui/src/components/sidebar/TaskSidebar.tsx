@@ -497,7 +497,10 @@ export function TaskSidebar() {
                 ))}
             </TaskDropZone>
             {/* <Separator /> */}
-            <Toolbar noBorder className="justify-between">
+            {/* The buttons shrink: at the narrowest width they don't all fit at full size. */}
+            <Toolbar
+                noBorder
+                className="justify-between [&_button]:min-w-0 [&_button]:shrink [&>div]:min-w-0">
                 <div className="flex items-center">
                     <MachinesMenu
                         masterWorkspaceActive={masterWorkspaceActive}

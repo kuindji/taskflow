@@ -1,8 +1,8 @@
-import { describe, test } from "bun:test";
+import { describe, expect, test } from "bun:test";
 import { MSG } from "@taskflow/shared";
 import type { TaskStore } from "../services/task-store";
 import { expectRejects } from "../../tests/expect-rejects";
-import { createMobileWsGuard } from "./mobile-policy";
+import { createMobileBroadcastFilter, createMobileWsGuard } from "./mobile-policy";
 import type { ClientContext } from "./router";
 
 const guard = createMobileWsGuard({
@@ -25,6 +25,15 @@ describe("mobile WS allowlist", () => {
         ]) {
             await expectRejects(guard(type, {}, ctx), /not permitted for mobile/);
         }
+    });
+
+    test("agent CLI updates are for the desktop only", async () => {
+        for (const type of [MSG.PROVIDER_UPDATES_LIST, MSG.PROVIDER_UPDATE, MSG.CLAUDE_SDK_INFO]) {
+            await expectRejects(guard(type, {}, ctx), /not permitted for mobile/);
+        }
+        const reachesMobile = createMobileBroadcastFilter(() => true);
+        expect(reachesMobile({ type: MSG.PROVIDER_UPDATES_LIST, payload: {} })).toBe(false);
+        expect(reachesMobile({ type: MSG.CLAUDE_SDK_INFO, payload: {} })).toBe(false);
     });
 
     test("SDK visits are session-scoped: they need a sessionId the phone may see", async () => {
@@ -71,5 +80,9 @@ describe("mobile WS allowlist", () => {
     test("themes and git status are allowed", async () => {
         await guard(MSG.THEMES_LIST, {}, ctx);
         await guard(MSG.GIT_STATUS, {}, ctx);
+    });
+
+    test("usage limits are allowed", async () => {
+        await guard(MSG.USAGE_LIMITS_GET, {}, ctx);
     });
 });

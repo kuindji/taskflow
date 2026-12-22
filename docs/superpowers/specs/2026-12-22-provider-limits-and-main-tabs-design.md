@@ -157,8 +157,8 @@ The pacing and formatting rules go in `packages/shared`, ported from UsageTray's
 
 - A new button in `SidebarToolbar`, after Schedules, labelled "Limits". It uses a
   gauge-like Pen icon from the existing icon source.
-- It opens a dialog holding the card. Opening it asks for readings; cached ones show at
-  once.
+- It opens a popover above the button, holding the card (the owner's change on 2026-12-22;
+  it was a dialog). Opening it asks for readings; cached ones show at once.
 - States: loading for the first time, no supported agents, machine offline.
 
 ## Mobile
