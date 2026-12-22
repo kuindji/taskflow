@@ -7,11 +7,12 @@
 - Section 1: done, commits `c986b4e7`..`5839d9d4`. Codex review, 4 rounds: 5 findings confirmed and fixed (closing session, unsendable names, Kimi names its parser misreads, Claude names listed twice, Kimi built-ins shadowed by a skill). One left as is: right after a Claude crash, while its process cleanup is pending, the list still answers; every prompt is refused then anyway.
 - Section 2: done, commits `3778eea8`..`6973db04`. Codex review, 5 rounds: 15 findings, 12 confirmed and fixed, 3 declined (last point under From Section 2). Round 5 still found one real problem (a failed force stop left `/compact` waiting). It is fixed with a test in `6973db04`, but no reviewer has seen that fix, because the chain allows five rounds.
 - Section 3: done, commits `f7afc568`..`8eb5b2c7`. Codex review, 5 rounds: 11 findings, 9 confirmed and fixed, 2 declined (last points under From Section 3). Round 5 covered all the code and led to no change.
-- Sections 4–5: not started.
+- Section 4: done, commits `98f060d5`..`349eb38d`. Codex review, 3 rounds: 5 findings, 3 confirmed and fixed, 2 declined (last point under From Section 4). Round 3 was clear.
+- Section 5: not started.
 
 - Plan approved by the owner on 2026-12-22, to run as chained Taskflow sessions: Opus implements, Sol reviews.
 
-**Next step:** Section 4.
+**Next step:** Section 5.
 
 ## From Section 1
 
@@ -47,10 +48,21 @@
 - Checked in headless Chrome with a throwaway page: focus, caret, scrolling, picking, Escape, and a short window. Not yet checked: the real app, an input method, a screen reader.
 - Declined after review: a resumed session shows its previous list until the new one arrives (the spec asks for that); no new request after a filter without matches.
 
+## From Section 4
+
+- `session/SlashMenu.tsx` draws the menu, `session/Composer.tsx` holds its state. Rows have two lines: name and argument hint, then the description. VoiceOver reads the argument hint as the row's hint.
+- The menu needs the input to have the focus, which the section didn't say: without Escape, hiding the keyboard is the way to close it. With a hardware keyboard it opens as usual.
+- The caret comes from both the change and the selection event, because iOS sends no selection event when an edit leaves the offset in place. A pick sets the caret with `setSelection`.
+- A send, also a refused one, keeps the menu closed until the draft no longer starts with `/`, as on desktop.
+- On short screens the menu shrinks and the input stays above the keyboard. The feed is never smaller than the floating header, so the list starts below it. Checked with React Native's own Yoga, not on a screen: on 200 pt above the keyboard the list gets 54 pt, and none next to a six-line draft.
+- `ChatFeed` already had `keyboardShouldPersistTaps="handled"`, and the composer is not inside it.
+- Nothing has run in a simulator yet. Look at: the caret after picking in front of existing text (`/com| keep the plan`), a tap keeping the keyboard, landscape on iPhone, a large text size, and how fast `/` opens with Claude's 160 or so commands, because the list is not virtualized.
+- Declined after review: closing the menu when only the software keyboard hides (it would break hardware keyboards); remembering a refused send across a switch to another chat.
+
 ## Facts
 
 - Component tests need the DOM preload from the root `bunfig.toml`: run them from the worktree root, or every one fails.
-- Two mobile tests fail without this work, the same on `f52722c9`: `ChatFeed.test.tsx` "keeps expanded full-screen modal open…" and `HtmlRender.test.tsx` "shows title and expand button…". Section 4's step 4 expects `ChatFeed.test.tsx` to pass; expect this one failure.
+- Two mobile tests fail without this work, the same on `f52722c9`: `ChatFeed.test.tsx` "keeps expanded full-screen modal open…" and `HtmlRender.test.tsx` "shows title and expand button…". Both still fail after Section 4.
 
 - Backend tests that fail without this work: `flow-runner.test.ts` "pauses and marks the action failed if session launch fails"; `stdio-bridge.test.ts` "bridge subcommand exchanges messages" when run from `packages/backend` (passes from the repo root); `platform.test.ts` "starts and stops an isolated backend" about 1 run in 6, a race between the port file and the SIGTERM handler. On a busy Mac also `wiki-index.test.ts` and `file-watcher.test.ts` (late file events, also when run alone), and now and then a 5-second timeout elsewhere.
 - The full backend suite takes about 3 minutes in one process. Four parallel processes next to a Codex review overload the Mac and cause 5-second timeouts; use two.
