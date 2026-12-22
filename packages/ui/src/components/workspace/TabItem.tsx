@@ -2,7 +2,7 @@ import { useMemo, useState, useRef, useCallback } from "react";
 import { useSortable } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
 import type { Tab } from "@/stores/session-store";
-import { displaySessionStatus } from "@taskflow/shared";
+import { displaySessionStatus, isAgentType, shortTabLabel } from "@taskflow/shared";
 import { useSessionStore } from "@/stores/session-store";
 import { Button } from "@/components/ui/button";
 import { StatusDot } from "@/components/ui/status-dot";
@@ -81,7 +81,7 @@ function TabItemOverlay({ tab, isActive }: { tab: Tab; isActive: boolean }) {
         <div className={classes}>
             {tab.sessionId && <StatusDot status={status} className="mr-1" />}
             {tab.agentConnected && <AgentMarker />}
-            <span>{tab.label}</span>
+            <span>{shortTabLabel(tab.label)}</span>
             {tab.sessionMode === "sdk" && <SdkTabTags pendingCount={pendingCount} />}
             <div className="ml-0.5 flex h-[18px] w-[18px] items-center justify-center">
                 <PenIcon name="close" className="size-3 opacity-50" />
@@ -120,8 +120,13 @@ function TabItem({
         return path;
     }, [tab.filePath, projectPath, tab.label]);
 
+    const shownLabel = shortTabLabel(tab.label);
+    const cutLabel = shownLabel === tab.label ? null : tab.label;
+
     const [isEditing, setIsEditing] = useState(false);
     const [editValue, setEditValue] = useState(tab.label);
+    /** The name the input opened with. */
+    const editStartRef = useRef(tab.label);
     const inputRef = useRef<HTMLInputElement>(null);
 
     const { attributes, listeners, setNodeRef, transform, transition } = useSortable({
@@ -142,6 +147,11 @@ function TabItem({
             setEditValue(tab.label);
         }
     }, [editValue, tab.label, tab.id, onTabRename]);
+
+    const cancelRename = () => {
+        setEditValue(tab.label);
+        setIsEditing(false);
+    };
 
     const tabElement = (
         <div
@@ -166,10 +176,18 @@ function TabItem({
             {isEditing ? (
                 <input
                     ref={inputRef}
-                    className="m-0 w-20 border-none bg-transparent p-0 text-sm text-inherit outline-none"
+                    className="m-0 w-40 border-none bg-transparent p-0 text-sm text-inherit outline-none"
                     value={editValue}
                     onChange={(e) => setEditValue(e.target.value)}
-                    onBlur={commitRename}
+                    onBlur={() => {
+                        // Leaving the input as it was does not make "Claude" the chat's
+                        // name: a generated one may still come. Enter does.
+                        if (isAgentType(tab.type) && editValue === editStartRef.current) {
+                            cancelRename();
+                        } else {
+                            commitRename();
+                        }
+                    }}
                     onFocus={(e) => e.target.select()}
                     onKeyDown={(e) => {
                         if (e.key === "Enter") {
@@ -177,8 +195,7 @@ function TabItem({
                             commitRename();
                         } else if (e.key === "Escape") {
                             e.preventDefault();
-                            setEditValue(tab.label);
-                            setIsEditing(false);
+                            cancelRename();
                         }
                         e.stopPropagation();
                     }}
@@ -188,11 +205,12 @@ function TabItem({
                 <span
                     onDoubleClick={(e) => {
                         e.stopPropagation();
+                        editStartRef.current = tab.label;
                         setEditValue(tab.label);
                         setIsEditing(true);
                         requestAnimationFrame(() => inputRef.current?.focus());
                     }}>
-                    {tab.label}
+                    {shownLabel}
                 </span>
             )}
             {tab.sessionMode === "sdk" && <SdkTabTags pendingCount={pendingCount} />}
@@ -216,12 +234,15 @@ function TabItem({
         </div>
     );
 
-    if (!tooltipPath) return tabElement;
+    if (!cutLabel && !tooltipPath) return tabElement;
 
     return (
         <Tooltip delayDuration={500}>
             <TooltipTrigger asChild>{tabElement}</TooltipTrigger>
-            <TooltipContent side="bottom">{tooltipPath}</TooltipContent>
+            <TooltipContent side="bottom">
+                {cutLabel && <div>{cutLabel}</div>}
+                {tooltipPath && <div className={cn(cutLabel && "opacity-70")}>{tooltipPath}</div>}
+            </TooltipContent>
         </Tooltip>
     );
 }

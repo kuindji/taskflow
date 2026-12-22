@@ -675,8 +675,10 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
         // Always lock autoTitle on manual rename, even if label is unchanged
         const labelChanged = tab.label !== newLabel;
         const autoTitleChanged = tab.autoTitle !== false;
+        // Confirming a chat's default name keeps it: no generated name replaces it.
+        const sendsLabel = labelChanged || isAgentType(tab.type);
 
-        if (!labelChanged && !autoTitleChanged) return;
+        if (!sendsLabel && !autoTitleChanged) return;
 
         set((s) => ({
             tabsByWorkspace: {
@@ -688,7 +690,7 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
         }));
 
         const sessionBackendId = tab.sessionId ? sessionBackend(tab.sessionId) : null;
-        if (labelChanged && tab.sessionId && sessionBackendId) {
+        if (sendsLabel && tab.sessionId && sessionBackendId) {
             sendFireAndForget(sessionBackendId, MSG.SESSION_RENAME, {
                 sessionId: tab.sessionId,
                 label: newLabel,

@@ -1355,6 +1355,18 @@ describe("OpenTuiApp", () => {
         ]);
         await test.renderOnce();
         expect(test.captureCharFrame()).toContain("agent [interrupted]");
+        app.setSessions([{ ...interrupted, label: "Fix the flaky login test on CI" }]);
+        await test.renderOnce();
+        expect(test.captureCharFrame()).toContain("Fix the flaky login tes… ");
+        app.setSessions([
+            {
+                ...interrupted,
+                type: "codex",
+                state: "interrupted",
+                nativeSessionId: "native-agent",
+            },
+        ]);
+        await test.renderOnce();
         expect(test.captureCharFrame()).toContain("Press r to resume");
         test.mockInput.pressKey("r");
         test.mockInput.pressKey("r");

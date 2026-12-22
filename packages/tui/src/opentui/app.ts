@@ -13,6 +13,7 @@ import {
     getWorktreeState,
     isAgentType,
     MSG,
+    shortTabLabel,
 } from "@taskflow/shared";
 import type {
     ActionDefinition,
@@ -787,7 +788,7 @@ class OpenTuiApp {
         for (const [index, session] of this.sessions.entries()) {
             this.tabStrip.add(
                 new TextRenderable(this.deps.renderer, {
-                    content: ` ${cleanLabel(session.label)}${
+                    content: ` ${shortTabLabel(cleanLabel(session.label))}${
                         session.mode === "sdk" ? " [sdk]" : ""
                     }${
                         session.state === "interrupted"
