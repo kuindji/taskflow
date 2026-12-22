@@ -3,6 +3,8 @@ import { baseWorkspaceKey } from "./session-helpers";
 
 /** Session closes not answered yet: machine and owner → session → settles when done. */
 const closesByOwner = new Map<string, Map<string, Promise<void>>>();
+/** One per `watchForClose` still running. */
+const watches = new Set<{ sessionId: string; closed: boolean }>();
 
 function ownerKey(workspaceKey: string): string {
     return `${workspaceBackendId(workspaceKey) ?? ""} ${baseWorkspaceKey(workspaceKey)}`;
@@ -10,6 +12,7 @@ function ownerKey(workspaceKey: string): string {
 
 /** `workspaceKey` may name a pane; both panes of a workspace have one owner. */
 function noteRunningClose(workspaceKey: string, sessionId: string, closing: Promise<void>): void {
+    for (const watch of watches) if (watch.sessionId === sessionId) watch.closed = true;
     const key = ownerKey(workspaceKey);
     const closes = closesByOwner.get(key) ?? new Map<string, Promise<void>>();
     closesByOwner.set(key, closes);
@@ -30,4 +33,11 @@ async function runningClosesSettled(workspaceKey: string, sessionId?: string): P
     await (sessionId ? closes.get(sessionId) : Promise.all(closes.values()));
 }
 
-export { noteRunningClose, runningClosesSettled };
+/** Tells whether a close of the session was started after this call. End it with `stop`. */
+function watchForClose(sessionId: string): { closed: () => boolean; stop: () => void } {
+    const watch = { sessionId, closed: false };
+    watches.add(watch);
+    return { closed: () => watch.closed, stop: () => watches.delete(watch) };
+}
+
+export { noteRunningClose, runningClosesSettled, watchForClose };

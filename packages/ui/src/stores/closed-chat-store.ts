@@ -18,7 +18,7 @@ import {
 import { onBackendReady } from "@/lib/backend-ready";
 import { onEvent, sendRequest } from "@/lib/connection-registry";
 import { useProjectStore } from "./project-store";
-import { runningClosesSettled } from "./running-closes";
+import { runningClosesSettled, watchForClose } from "./running-closes";
 import { activeWorkspaceKey, baseWorkspaceKey } from "./session-helpers";
 import { findSessionTab, useSessionStore } from "./session-store";
 import { registerBackendReset } from "./store-reset";
@@ -51,8 +51,8 @@ interface ClosedChatStore {
     rows: Partial<Record<string, ClosedChatRow>>;
     /** Never rejects: a failure is the slice's status. */
     fetch(workspaceKey: string): Promise<void>;
-    /** Puts the chat back as a tab and activates it. */
-    restore(workspaceKey: string, sessionId: string): Promise<ClosedChatRestoreResponse>;
+    /** Puts the chat back as a tab and activates it. Null when it was closed again meanwhile. */
+    restore(workspaceKey: string, sessionId: string): Promise<ClosedChatRestoreResponse | null>;
     remove(workspaceKey: string, sessionId: string): Promise<void>;
     /** Restores the newest chat that can be. Rejects with the reason when that fails. */
     restoreLast(workspaceKey: string): Promise<void>;
@@ -60,7 +60,7 @@ interface ClosedChatStore {
 
 /** The newest list request per workspace; older ones' answers are not shown. */
 const latestRequest = new Map<string, symbol>();
-const runningRestores = new Map<string, Promise<ClosedChatRestoreResponse>>();
+const runningRestores = new Map<string, Promise<ClosedChatRestoreResponse | null>>();
 /** The last `restoreLast` per workspace: the next one waits for it. */
 const lastRestores = new Map<string, Promise<void>>();
 
@@ -151,40 +151,57 @@ function activateTab(sessionId: string): boolean {
     return true;
 }
 
-/** Tabs follow the machine's task and project records, so a restored one comes a little later. */
-function activateOnceOpen(sessionId: string): void {
-    if (activateTab(sessionId)) return;
+/**
+ * Tabs follow the machine's task and project records, so the restored one comes
+ * before or after the answer, whose agent may take seconds to start. Activates
+ * once: whoever goes to another tab after that stays there.
+ */
+function activateWhenOpen(sessionId: string): { cancel(): void; cancelLater(): void } {
+    if (activateTab(sessionId)) return { cancel() {}, cancelLater() {} };
+    let timer: ReturnType<typeof setTimeout> | undefined;
     const stop = useSessionStore.subscribe(() => {
         if (!findSessionTab(sessionId)) return;
-        finish();
+        cancel();
         activateTab(sessionId);
     });
-    const timer = setTimeout(() => finish(), TAB_WAIT_MS);
-    function finish(): void {
+    let waiting = true;
+    function cancel(): void {
+        waiting = false;
         clearTimeout(timer);
         stop();
     }
+    return {
+        cancel,
+        cancelLater() {
+            if (waiting) timer = setTimeout(cancel, TAB_WAIT_MS);
+        },
+    };
 }
 
 async function restoreNow(
     workspaceKey: string,
     sessionId: string,
-): Promise<ClosedChatRestoreResponse> {
+): Promise<ClosedChatRestoreResponse | null> {
     const backendId = requireBackend(workspaceKey);
     setRow(sessionId, { backendId, busy: true });
+    const close = watchForClose(sessionId);
+    let activation: ReturnType<typeof activateWhenOpen> | undefined;
     try {
         // A close still finishing would take the restored tab away: it has the same id.
         await runningClosesSettled(workspaceKey, sessionId);
         const size = useSessionStore.getState().lastTerminalSize;
         const payload: ClosedChatRestorePayload = { sessionId, ...size };
+        activation = activateWhenOpen(sessionId);
         const response = await sendRequest<ClosedChatRestoreResponse>(
             backendId,
             MSG.CLOSED_CHAT_RESTORE,
             payload,
         );
-        if (response.outcome !== "not-restorable") {
+        if (response.outcome === "not-restorable") {
+            activation.cancel();
+        } else {
             dropChat(workspaceKey, sessionId);
-            activateOnceOpen(sessionId);
+            activation.cancelLater();
             const records = workspaceOwner(workspaceKey).taskId
                 ? useTaskStore.getState().fetchTasks(backendId)
                 : useProjectStore.getState().fetchProjects(backendId);
@@ -193,8 +210,15 @@ async function restoreNow(
         setRow(sessionId, null);
         return response;
     } catch (error) {
+        activation?.cancel();
+        if (close.closed()) {
+            setRow(sessionId, null);
+            return null;
+        }
         setRow(sessionId, { backendId, busy: false, error: messageOf(error) });
         throw error;
+    } finally {
+        close.stop();
     }
 }
 
@@ -203,11 +227,9 @@ async function restoreNewest(workspaceKey: string): Promise<void> {
     const chats = await load(workspaceKey);
     const newest = chats.find((chat) => chat.restorable && !runningRestores.has(chat.id));
     if (!newest) return;
-    const { outcome, reason } = await useClosedChatStore
-        .getState()
-        .restore(workspaceKey, newest.id);
-    if (outcome === "not-restorable") {
-        throw new Error(reason ?? `"${newest.label}" can't be restored.`);
+    const response = await useClosedChatStore.getState().restore(workspaceKey, newest.id);
+    if (response?.outcome === "not-restorable") {
+        throw new Error(response.reason ?? `"${newest.label}" can't be restored.`);
     }
 }
 

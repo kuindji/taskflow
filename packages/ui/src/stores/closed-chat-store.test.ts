@@ -329,7 +329,7 @@ describe("restore", () => {
         useSessionStore.setState({ lastTerminalSize: { cols: 101, rows: 41 } });
         const restoring = store().restore(KEY, "a");
         expect(store().rows["a"]).toEqual({ backendId: BACKEND, busy: true });
-        expect((await restoring).outcome).toBe("resumed");
+        expect((await restoring)?.outcome).toBe("resumed");
         await until(() => useSessionStore.getState().activeTabByWorkspace[KEY] === "a");
         expect(sentTo(MSG.CLOSED_CHAT_RESTORE)[0]?.payload).toEqual({
             sessionId: "a",
@@ -356,6 +356,59 @@ describe("restore", () => {
         await restoring;
         await until(() => useSessionStore.getState().activeTabByWorkspace[KEY] === "a");
         expect(useUIStore.getState().focusedPanel).toBe("sidebar");
+    });
+
+    it("activates the tab while the agent still starts, and only once", async () => {
+        openChat("other");
+        history[KEY] = [chat("a")];
+        const agent = gate();
+        answers[MSG.CLOSED_CHAT_RESTORE] = async () => {
+            const response = restoreOnBackend("a");
+            await agent.wait;
+            return response;
+        };
+        const restoring = store().restore(KEY, "a");
+        await until(() => open[KEY]?.includes("a") === true);
+        await useTaskStore.getState().fetchTasks(BACKEND);
+        expect(useSessionStore.getState().activeTabByWorkspace[KEY]).toBe("a");
+        useSessionStore.getState().setActiveTab(KEY, "other");
+        agent.release();
+        await restoring;
+        expect(useSessionStore.getState().activeTabByWorkspace[KEY]).toBe("other");
+    });
+
+    it("is no failure when the chat is closed again while its agent starts", async () => {
+        history[KEY] = [chat("a")];
+        await store().fetch(KEY);
+        const cancelled = gate();
+        answers[MSG.CLOSED_CHAT_RESTORE] = async () => {
+            restoreOnBackend("a");
+            await cancelled.wait;
+            return new Error("Session launch was cancelled");
+        };
+        const restoring = store().restoreLast(KEY);
+        await until(() => open[KEY]?.includes("a") === true);
+        await useTaskStore.getState().fetchTasks(BACKEND);
+        await useSessionStore.getState().closeTab(KEY, "a");
+        cancelled.release();
+        expect(await failure(restoring)).toBeNull();
+        expect(store().rows["a"]).toBeUndefined();
+        await until(() => ids()?.includes("a") === true);
+        answers[MSG.CLOSED_CHAT_RESTORE] = undefined;
+        await store().restoreLast(KEY);
+        expect(open[KEY]).toEqual(["a"]);
+    });
+
+    it("does not activate a tab that opens after the restore failed", async () => {
+        openChat("other");
+        useSessionStore.getState().setActiveTab(KEY, "other");
+        history[KEY] = [chat("a")];
+        answers[MSG.CLOSED_CHAT_RESTORE] = () => new Error("Owner is being removed");
+        await failure(store().restore(KEY, "a"));
+        restoreOnBackend("a");
+        await useTaskStore.getState().fetchTasks(BACKEND);
+        expect(useSessionStore.getState().tabsByWorkspace[KEY]).toHaveLength(2);
+        expect(useSessionStore.getState().activeTabByWorkspace[KEY]).toBe("other");
     });
 
     it("sends one request while one is running", async () => {
@@ -395,7 +448,7 @@ describe("restore", () => {
             changed(KEY);
             return { sessionId: "a", outcome: "not-restorable", reason: "Folder gone" };
         };
-        expect((await store().restore(KEY, "a")).outcome).toBe("not-restorable");
+        expect((await store().restore(KEY, "a"))?.outcome).toBe("not-restorable");
         await until(() => slice()?.chats[0]?.restorable === false);
         expect(store().rows["a"]).toBeUndefined();
     });

@@ -15,6 +15,7 @@ import { clearAgentModelsCache, makeSdkSessionKey, useSdkSessionStore } from "@t
 import type { Scoped } from "@/lib/backend-scope";
 import { closeConnection, openConnection, setPrimary } from "@/lib/connection-registry";
 import { startTestServer, type TestServer } from "@/lib/test-ws-server";
+import { useClosedChatStore } from "@/stores/closed-chat-store";
 import { useSessionStore, type Tab } from "@/stores/session-store";
 import { resetBackend } from "@/stores/store-reset";
 import { focusChangesFile } from "@/stores/diff-store";
@@ -949,6 +950,25 @@ describe("SdkSessionPane", () => {
         expect(banner?.textContent).not.toContain("backend restarted");
         expect(findButton(el, "Resume Session")).toBeTruthy();
         expect(findButton(el, "Close")).toBeTruthy();
+    });
+
+    test("a chat being restored shows that it resumes, not that it was interrupted", async () => {
+        await attach(() => ({}));
+        const restoring: Tab = { ...sdkTab, sessionState: "interrupted", resumeAvailable: true };
+        const row = { backendId: "local", busy: true };
+        useClosedChatStore.setState({ rows: { "sdk-1": row } });
+        const el = showTabs([restoring], restoring.id);
+        await settle();
+        const banner = () => el.querySelector('[data-testid="sdk-interrupted-banner"]');
+        expect(banner()?.querySelector("h2")?.textContent).toBe("Resuming session…");
+        expect(banner()?.textContent).not.toContain("backend restarted");
+        expect(findButton(el, "Resume Session")?.disabled).toBe(true);
+        await act(async () => {
+            useClosedChatStore.setState({ rows: { "sdk-1": { ...row, busy: false } } });
+            await Bun.sleep(0);
+        });
+        expect(banner()?.querySelector("h2")?.textContent).toBe("Session interrupted");
+        useClosedChatStore.setState({ rows: {} });
     });
 
     test("switching away and back before the first subscribe reply keeps the stream subscribed", async () => {

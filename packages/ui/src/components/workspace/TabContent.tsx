@@ -1,4 +1,5 @@
 import { Activity } from "react";
+import { useClosedChatStore } from "@/stores/closed-chat-store";
 import type { Tab } from "@/stores/session-store";
 import { ErrorBoundary } from "@/components/ErrorBoundary";
 import { TerminalPane } from "@/components/panes/TerminalPane";
@@ -42,6 +43,15 @@ function isAlwaysMounted(tab: Tab): boolean {
     );
 }
 
+/**
+ * A chat being restored is in the records as interrupted until its agent runs.
+ * One whose conversation can't be continued already is what it will be.
+ */
+function shownState(tab: Tab, restoring: boolean): Tab["sessionState"] {
+    if (tab.sessionState !== "interrupted" || tab.restoreError) return tab.sessionState;
+    return restoring ? "resuming" : "interrupted";
+}
+
 function TabContent({ tabs, activeTabId, workspaceKey, paneFocused }: TabContentProps) {
     const workspace = useActiveWorkspace();
     const { setNodeRef: setDropRef } = useDroppable({
@@ -49,6 +59,7 @@ function TabContent({ tabs, activeTabId, workspaceKey, paneFocused }: TabContent
     });
     const focusKey = baseWorkspaceKey(workspaceKey);
     const changesFocusRequest = useChangesFocusRequest(focusKey);
+    const restoreRows = useClosedChatStore((s) => s.rows);
 
     if (tabs.length === 0) {
         return (
@@ -68,6 +79,10 @@ function TabContent({ tabs, activeTabId, workspaceKey, paneFocused }: TabContent
             className="relative flex min-h-0 min-w-0 flex-1 overflow-hidden rounded-md">
             {tabs.map((tab) => {
                 const isActive = tab.id === activeTabId;
+                const sessionState = shownState(
+                    tab,
+                    Boolean(tab.sessionId && restoreRows[tab.sessionId]?.busy),
+                );
 
                 let pane: React.ReactNode;
                 let label: string;
@@ -85,7 +100,7 @@ function TabContent({ tabs, activeTabId, workspaceKey, paneFocused }: TabContent
                             : undefined;
                     pane = tab.sessionId ? (
                         <SdkSessionPane
-                            tab={tab}
+                            tab={{ ...tab, sessionState }}
                             sessionId={tab.sessionId}
                             workspaceKey={workspaceKey}
                             workingDir={workspace.workingDir}
@@ -113,7 +128,7 @@ function TabContent({ tabs, activeTabId, workspaceKey, paneFocused }: TabContent
                                     master={workspace.scope === "master" ? true : undefined}
                                     sessionId={tab.sessionId}
                                     sessionType={tab.type}
-                                    sessionState={tab.sessionState}
+                                    sessionState={sessionState}
                                     resumeAvailable={tab.resumeAvailable}
                                     visible={isActive}
                                     paneFocused={paneFocused}
@@ -136,7 +151,7 @@ function TabContent({ tabs, activeTabId, workspaceKey, paneFocused }: TabContent
                                         master={workspace.scope === "master" ? true : undefined}
                                         sessionId={tab.sessionId}
                                         sessionType={tab.type}
-                                        sessionState={tab.sessionState}
+                                        sessionState={sessionState}
                                         resumeAvailable={tab.resumeAvailable}
                                         visible={isActive}
                                         paneFocused={paneFocused}

@@ -244,9 +244,11 @@ function InterruptedSessionBanner({
                 <p className="text-muted-foreground text-xs leading-relaxed">
                     {tab.restoreError
                         ? `${tab.restoreError} You can still read it here.`
-                        : canResume
-                          ? `${tab.label} stopped when the backend restarted. Resume to continue this conversation, or close it.`
-                          : `${tab.label} stopped when the backend restarted and cannot be resumed.`}
+                        : resuming
+                          ? `Starting the agent to continue ${tab.label}.`
+                          : canResume
+                            ? `${tab.label} stopped when the backend restarted. Resume to continue this conversation, or close it.`
+                            : `${tab.label} stopped when the backend restarted and cannot be resumed.`}
                 </p>
                 {error && (
                     <p role="alert" className="text-destructive text-xs break-words">
