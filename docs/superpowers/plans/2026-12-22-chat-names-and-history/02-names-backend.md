@@ -13,17 +13,26 @@ Today `discoverNativeSessionId` runs once, for 15 seconds after launch (`native-
 **Produces:**
 
 ```ts
-/** One look, no waiting. Null when none or more than one conversation could be this chat's. */
+/** One look, no waiting. Null when there is none or more than one new conversation in this folder. */
 findNativeSessionId(q: { type: AgentType; cwd: string; homeDir?: string; startedAt: number; exclude: ReadonlySet<string> }): Promise<string | null>
 ```
 
 Add it to the injectable `nativeSessionDiscovery` deps as `find`. `exclude` is the launch baseline plus every `nativeSessionId` held by an open ref or a closed entry.
 
-The lifecycle keeps `{ baseline, startedAt, homeDir, cwd }` in memory per CLI launch without an id. A look is due only after Enter was sent (`noteTerminalInput`). It runs when the status next changes to `attention`, so the agent has written its own conversation by then, and once more in `retireSession`. Finding none keeps it due; finding one stores it with `patchOwnedSessionRef` and drops the record.
+`cliLaunches` (1.4) also keeps `{ baseline, startedAt, homeDir, cwd, endedAt? }` for a launch without an id. A look is due once something was sent: Enter, or a launch prompt. It runs when the status next changes to `attention`, so the agent has written its own conversation by then, and once more in `retireQueued`. The 15-second search at launch stays only for launches with a prompt, and follows the same rules; without one, release the launch lock right away.
 
+**A single new conversation isn't proof.** Another chat may have written it while this chat's isn't on disk yet. So a look claims nothing while there is a *rival*: another launch of the same agent, home folder and cwd that overlaps this one in time, has no id, and has sent something. Keep the record of an ended launch until no launch it overlapped is left. If both chats sent something before either was identified, both stay without an id: they can't be restored, which is better than a wrong conversation.
+
+Store the id in the session's queue, after checking again that the launch token is current, that no rival appeared, and that no open ref or entry holds the id. Finding none keeps the look due.
+
+Not covered: the same agent started by hand in the same folder, outside Taskflow's chats, at the same moment.
+
+- [ ] Check per agent whether it writes its conversation at launch or at the first message. For one that writes at launch, a rival counts even if it sent nothing. Note the result in the handoff.
 - [ ] Write failing tests:
   - a conversation created 60 seconds after launch is found after Enter and `attention`.
-  - no look before Enter.
+  - no look before Enter; a launch prompt counts as Enter.
+  - **two Codex chats in one folder, both sent, one file visible:** neither takes it, during the launch search, on `attention` and on close.
+  - the chat was closed and restored while a look was running: the late result is dropped.
   - **two Codex chats in one folder, only B used:** B gets the id, A never does, also when A's status changes.
   - two unclaimed candidates: null, and the chat stays without an id.
   - an id held by a closed entry is not taken.
@@ -39,15 +48,18 @@ The lifecycle keeps `{ baseline, startedAt, homeDir, cwd }` in memory per CLI la
 
 **Produces:**
 - `POST /api/sessions/:sessionId/conversation`, body = the hook's stdin JSON. Reads `hook_event_name`, `session_id`, `source`, `prompt`. Answers 204.
-- `taskflow-cli session report-conversation`: posts stdin to it for `$TASKFLOW_SESSION_ID`. Prints nothing and exits 0 always, with a 5-second limit: a hook's stdout goes into Claude's context, and a failure must not disturb the chat.
-- `reportConversation(sessionId, { nativeSessionId, prompt? })` on the lifecycle.
+- `taskflow-cli session report-conversation`: posts stdin to it for `$TASKFLOW_SESSION_ID`. Prints nothing and exits 0 always, with a 2-second limit: a hook's stdout goes into Claude's context, and a failure must not disturb the chat.
+- `reportConversation(sessionId, { launchId, nativeSessionId, prompt? })` on the lifecycle.
+- `TASKFLOW_LAUNCH_ID` in a CLI session's environment: a random id per launch, kept in `cliLaunches` and sent along by the command as the `X-Taskflow-Launch` header.
 
-Launch Claude CLI sessions with `--settings` holding `hooks.UserPromptSubmit` and `hooks.SessionStart`, each one command hook running `taskflow-cli session report-conversation`; the first with `async: true`. Both CLI implementations must have the command (the shell script is what runs on macOS and Linux). Don't add it to the agent-facing command docs.
+Launch Claude CLI sessions with `--settings` holding `hooks.UserPromptSubmit` and `hooks.SessionStart`, each one command hook running `taskflow-cli session report-conversation`. Neither is `async`: Claude then waits for each report, so they arrive in the order things happened. A backend that is down refuses at once and costs nothing. Both CLI implementations must have the command (the shell script is what runs on macOS and Linux). Don't add it to the agent-facing command docs.
 
-Rules: take the id from every `UserPromptSubmit`. From `SessionStart` take it only when `source` is `resume`: after `/clear` the new conversation is empty and can't be resumed. Patch the ref only when the id changed. Pass `prompt` to the namer (2.4). SDK agent tokens must not reach this route for another session.
+Rules: take the id from every `UserPromptSubmit`. From `SessionStart` take it only when `source` is `resume`: after `/clear` the new conversation is empty and can't be resumed. Patch the ref only when the id changed. Pass `prompt` to the namer (2.4). Local credentials only: SDK agent tokens and mobile are refused.
+
+Handle a report in the session's queue. Its launch id must be the chat's latest launch. If the chat was closed meanwhile and not restored, update its history entry instead; after a restore the old launch id no longer matches, and the report is dropped.
 
 - [ ] First check by hand, with the installed `claude`, in a scratch folder: hooks from `--settings` run in addition to the user's own hooks in `~/.claude/settings.json`; `UserPromptSubmit` sends `prompt` and `session_id`; the id changes after `/clear`; `SessionStart` with `source: "resume"` names the resumed conversation. Write what you saw in the handoff. If `--settings` replaces the user's hooks, stop: that is a gate.
-- [ ] Write failing tests: launch arguments; both CLIs post stdin unchanged, print nothing and exit 0 when the backend is down; the route stores a changed id; `SessionStart` with `clear` changes nothing; the route refuses an unknown session with 404.
+- [ ] Write failing tests: launch arguments; both CLIs post stdin unchanged, print nothing and exit 0 when the backend is down; the route stores a changed id; `SessionStart` with `clear` changes nothing; the route refuses an unknown session with 404 and an SDK agent token with 403; a report that arrives after the close updates the entry; one from the launch before a restore changes nothing.
 - [ ] Run them. Expected: FAIL. Implement. Expected: PASS.
 - [ ] Commit: `feat(sessions): follow the conversation of a Claude terminal chat`
 
@@ -66,7 +78,7 @@ firstMessageFromTranscript(records: readonly string[]): string | null
 readFirstNativeMessage(type: AgentType, nativeSessionId: string, ctx: { cwd: string; homeDir?: string }): Promise<string | null>
 ```
 
-Where to look (reuse the home-folder defaults in `native-session-discovery.ts`; seen on this Mac on 2026-12-22 unless noted):
+Where to look (share the lookup with `nativeConversationExists` from 1.5, and reuse the home-folder defaults in `native-session-discovery.ts`; seen on this Mac on 2026-12-22 unless noted):
 
 | Agent | Source |
 |---|---|
@@ -93,13 +105,14 @@ Skip slash commands and text that is only tags such as `<command-name>`. Read fi
 
 **Produces:**
 - Built-in `"builtin:chat-name"`: name "Generate chat name", description "Names a new chat from its first message.", headless, Claude with model `haiku`, variable `message` ("The chat's first message"), prompt: `Generate a concise name (3-7 words) for a chat that starts with this message. Output ONLY the name, nothing else. No quotes, no punctuation at the end. Do not answer the message.\n\nMessage: {{message}}`
-- `SessionRef.labelSource?: "default" | "generated" | "fixed"`. At launch: `fixed` when `opts.label` is given, else `default`. A resumed ref keeps its value. `renameSession` sets `fixed`. At start-up, a ref without the field gets `default` when its label equals `getDefaultSessionLabel(type, accountName)`, else `fixed`, so chats open during the update are named too.
+- `SessionRef.labelSource?: "default" | "generated" | "fixed"`. At launch: `fixed` when `opts.label` is given, else `default`. A resumed ref keeps its value. `renameSession` sets `fixed`. **A ref without the field counts as `fixed`:** a typed name can look like a default one, so chats from before this ships keep the name they have.
+- Publishing or rolling back a resume takes `label` and `labelSource` from the ref as it is now, not from the reservation, for SDK and CLI. Otherwise a rename during start-up is lost.
 - `createChatNamer(deps): { noteMessage(sessionId: string, text: string): void; nameFromHistory(sessionId: string): Promise<void> }`
 - `applyGeneratedLabel(sessionId: string, label: string): Promise<boolean>` on the lifecycle: in the session's queue, set the label only if `labelSource` is still `default`, on the open ref or, if it was closed meanwhile, on its history entry (then broadcast `CLOSED_CHATS_CHANGED`).
 
 Behaviour: one run per chat at a time; text is trimmed and cut to 2,000 characters; slash commands and empty text are ignored, so the next message gets its turn. The result is trimmed, unquoted, one line, at most 80 characters. On failure or an empty result, use the first line of the message cut to 60 characters. The project context matches `title-generator.ts`, so account overrides apply.
 
-Triggers: SDK, a new optional `onUserMessage?(sessionId, text)` in `SdkSessionManagerDeps`, called where a `user_message` item is recorded; CLI launch prompt; `reportConversation` with a prompt; CLI status change to `attention` or `retireSession` while the label is `default` and an id is known, through `nameFromHistory`. Closing never waits for the name.
+Triggers: SDK, a new optional `onUserMessage?(sessionId, text)` in `SdkSessionManagerDeps`, called where a `user_message` item is recorded; CLI launch prompt; `reportConversation` with a prompt; CLI status change to `attention` or `retireQueued` while the label is `default` and an id is known, through `nameFromHistory`. Closing never waits for the name.
 
 - [ ] Write failing tests:
   - first message names the chat; a second message runs nothing.
@@ -108,7 +121,8 @@ Triggers: SDK, a new optional `onUserMessage?(sessionId, text)` in `SdkSessionMa
   - `/model` first, then text: named from the text. Images only: nothing runs.
   - the agent fails: the first line of the message, 60 characters.
   - `"Fix login test."\n` in quotes with a line break comes out clean.
-  - an open ref labelled "Claude · Work" without `labelSource` becomes `default`; "My chat" becomes `fixed`.
+  - a ref labelled "Claude" without `labelSource` is never named.
+  - **renamed during a resume:** the new name survives a successful start and a failed one, SDK and CLI.
   - the built-in list has five entries and `{{message}}` is required.
 - [ ] Run both files. Expected: FAIL. Implement. Expected: PASS.
 - [ ] Check that Settings lists the new built-in without UI changes (it renders the backend's list) and fix it if not.

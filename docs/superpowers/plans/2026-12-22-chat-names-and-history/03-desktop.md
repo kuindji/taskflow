@@ -41,7 +41,7 @@ restoreLast(workspaceKey: string): Promise<void>;   // 3.3
 - UI store: `chatsPanelOpen`, `toggleChatsPanel()`. All four toggles close the other three. `AppShell` treats it like the wiki panel, including `registerPanel("fileexplorer")`.
 - Header: a button after Wiki, "Show chats" / "Hide chats", with a speech-bubble Pen icon. Not shown as available for the master workspace.
 - Fetch when the panel opens, when the workspace changes while it is open, on `CLOSED_CHATS_CHANGED` for a loaded owner, and on reconnect. Drop a machine's slices through `registerBackendReset`. Ignore a response that arrives after the workspace changed.
-- A backend that rejects the message type as unknown is `outdated`. Find the exact error the router returns; don't match on any failure.
+- A backend that rejects the message type as unknown is `outdated`. It answers exactly `No handler for message type: closed-chat:list` (`ws/router.ts`); any other failure is `error`.
 - Row: agent icon, name, "closed HH:MM"; dimmed with "Can't be restored" and the reason as tooltip when not restorable. Click or Enter restores and, once the tab exists, activates it. Arrow keys move, following `WikiTree`. The row menu has "Delete", with a confirmation titled `Delete "<name>"?` and text "The conversation is removed from Taskflow and can't be restored."
 - While a restore runs, the row shows a spinner and ignores clicks. An error shows in the row.
 - `Tab.restoreError?: string`, copied from the ref in `createSessionTab` and `syncPaneTabs` (add it to the equality check). `InterruptedSessionBanner` then says "Conversation can't be continued" with the reason and "You can still read it here.", and keeps Resume when available and Close.
@@ -62,10 +62,13 @@ restoreLast(workspaceKey: string): Promise<void>;   // 3.3
 
 Menu item "Reopen Closed Chat", `CmdOrCtrl+Shift+T`, sends `reopen-closed-chat`; preload exposes `onReopenClosedChat(callback)`.
 
-`restoreLast(workspaceKey)`: wait for closes of that workspace still running (track the promises in `closeTab`), fetch, restore the newest chat with `restorable` true. Calls for one workspace run one after another. Nothing to restore, or the master workspace: do nothing.
+`restoreLast(workspaceKey)`: wait for closes of that owner still running, fetch, restore the newest chat with `restorable` true. Calls for one workspace run one after another. Nothing to restore, or the master workspace: do nothing.
+
+`closeTab` records its promise under backend id and owner key. It gets a pane key, which for the right split pane is `task:<id>:right`; strip the pane part for the record, and keep the pane key for choosing the next tab.
 
 - [ ] Write failing tests:
   - **called while a close is running:** restores that chat, not the older one.
+  - **the same after closing a chat in the right split pane.**
   - two quick calls: the newest, then the next, each once.
   - a not-restorable chat on top is skipped.
   - a close that fails doesn't block it.

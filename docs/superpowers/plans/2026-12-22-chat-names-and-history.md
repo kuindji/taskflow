@@ -4,7 +4,7 @@
 
 **Goal:** Give every agent chat a generated name, keep closed chats for 30 days per task or project, and restore one with a click on desktop, iPad and iPhone.
 
-**Architecture:** Closing a chat moves its `SessionRef` and SDK transcript into a per-instance closed-chat store; restoring puts the ref back as `interrupted` and runs the existing `resumeSession`. A namer service runs a headless built-in action on the first user message and patches the label, which reaches clients through the existing owner broadcasts. Clients load history on request and refresh on one new broadcast.
+**Architecture:** Closing a chat moves its `SessionRef` and SDK transcript into a per-instance closed-chat store; restoring puts the ref back as `interrupted` and reserves the existing resume in the same queued step. A namer service runs a headless built-in action on the first user message and patches the label, which reaches clients through the existing owner broadcasts. Clients load history on request and refresh on one new broadcast.
 
 **Tech Stack:** Bun, TypeScript, React + Tailwind + Zustand (desktop), Electron, React Native 0.88 + Expo 58 (mobile).
 
@@ -32,7 +32,8 @@ State and facts for the next session: [handoff.md](2026-12-22-chat-names-and-his
 - Closed chats never appear in `Task.sessions`, `Project.sessions` or their broadcasts.
 - Closed transcripts live outside `session-logs`.
 - A name the owner typed is never replaced.
-- Never guess a terminal chat's conversation: more than one match means none.
+- Never guess a terminal chat's conversation: more than one match, or another chat that could have written it, means none.
+- Lock order: nothing that waits for a session's queue runs under owner locks. A move holds the queue and waits for the locks.
 - Tab labels are cut at 24 characters including the ellipsis. The stored label is never cut.
 - Times shown to the user are local, 24-hour.
 - Copy, exactly: panel title "Chats"; empty "Chats you close appear here for 30 days."; old machine "Update Taskflow on this machine to see closed chats."; "Can't be restored"; "Desktop only"; menu item "Reopen Closed Chat".
@@ -43,7 +44,7 @@ State and facts for the next session: [handoff.md](2026-12-22-chat-names-and-his
 
 ## Review Focus
 
-1. A terminal chat is closed and restored before its old process has exited: the late exit must not close the restored chat. Pinned in 1.4.
+1. A terminal chat is closed and restored before its old process has exited: the late exit must not close the restored chat. Pinned in 1.4 and 1.5.
 2. ⌘⇧T straight after ⌘W, while the close is still running: it restores that chat, not an older one. Pinned in 3.3.
 3. The chat is renamed or closed while its name is being generated: the typed name stays; the generated one lands on the history entry. Pinned in 2.4.
 4. The backend dies halfway through a close or a restore: after start-up the chat is in exactly one place, with its transcript. Pinned in 1.3.

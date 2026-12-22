@@ -70,7 +70,8 @@ agent and model as the task title (Claude, Haiku). The default prompt asks for 3
 - A chat that starts with a name keeps it, and nothing is generated (my call): flow steps use
   their action's name, and an explicit label from `taskflow-cli` or an action stays.
 - A default label can't be recognised by its text, because it may include the account name.
-  Record where a label came from.
+  Record where a label came from. Chats that are already open when this ships have no such
+  record, so they keep the name they have (my call).
 - If the naming agent fails, use the start of the first message (my call).
 - Names reach every client through the existing owner-updated broadcasts.
 
@@ -89,7 +90,8 @@ comes later never gets an id. This is part of the work (my call):
 
 - Keep looking while the chat has no id, when its status changes, and once more when it closes.
 - Ignore conversations that existed before launch or belong to another chat.
-- If more than one conversation could match, don't guess. Restoring someone else's
+- If more than one conversation could match, or another chat in the same folder could have
+  written the only one, don't guess. Restoring someone else's
   conversation is worse than not restoring.
 - In Claude, `/clear` and `/resume` switch to another conversation inside the same chat. Restore
   must bring back the one that was on screen, so follow the switch. Claude's `UserPromptSubmit`
@@ -141,7 +143,9 @@ and are never sent by themselves. Unsent drafts are not kept.
   `session-logs`, so going back to an older version doesn't erase them.
 - Media is kept per instance. This instance's own media sweep must know about closed chats.
 - An entry belongs to the instance that created it, like sessions do. An instance lists,
-  restores and expires only its own.
+  restores and expires only its own. Tasks are shared between instances: when one archives a
+  task, the others move their own chats into history at their next start. Deleting a task or
+  project deletes its history in all of them.
 - History is not part of the task or project payloads. Clients ask for it, and are told when an
   owner's history changes.
 - The move into history must survive a crash at any point: the chat ends up in the open list or
@@ -164,6 +168,8 @@ existing resume. It appears as a tab with the same name and becomes the active o
   interrupted chat already shows. Closing it returns it to history without restarting its
   30 days (my call).
 - Terminal chat: stays in history, marked "Can't be restored" with the reason.
+- Check that the conversation still exists before starting the agent, where that is possible: Pi
+  opens an empty chat without saying so when its file is gone.
 - Claude deletes conversations after 30 days by default, counted from their last activity, so a
   chat can become unrestorable shortly before it expires.
 
@@ -201,6 +207,8 @@ existing resume. It appears as a tab with the same name and becomes the active o
 - When the window is too narrow for sidebar, chat and panel together, the panel slides over
   the chat instead of squeezing it (my call).
 - The open chat keeps its draft and scroll position while the panel opens and closes.
+- In a narrow Split View the app switches to its iPhone layout, which has no workspace header.
+  There, Chats is reached as on iPhone (my call).
 
 ## iPhone
 
