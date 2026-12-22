@@ -31,10 +31,12 @@ interface ChatActivity {
 listActivity(): ChatActivity[]; // starting, live and closing chats
 /** Chats whose turn started after stopping began (Section 3). */
 turnsStartedWhileStopping(): string[];
+/** Saves each issued direct send that hasn't settled as an `uncertain`, held queue entry. */
+saveUnconfirmedSends(): Promise<void>;
 ```
 
 - [ ] **Step 1: Failing driver tests.** `background_tasks_changed` with one `local_bash` and one `local_agent` → `{ commands: 1, other: 1 }`; the next message with `tasks: []` → zeros (it replaces the set); an `ambient: true` task isn't counted; zeros after the process exits.
-- [ ] **Step 2: Failing manager tests.** Open request → `needs-you`, also while a turn runs. Active turn, `dispatchingPrompt`, a steer in flight, `inFlightQueueOp` or a pending queue change → `working`. Starting or closing → `starting`. Idle → `null`. `since` is the turn's `startedAt`. A queue write that hangs on an unused chat → `working`, `turnActive: false`, `sendUnconfirmed: false`. A Codex `turn/start` whose reply is delayed → `working`, `sendUnconfirmed: true`, both for a direct send and for a queued one. `turn.started` arriving after stopping began and before the chat is closed → listed by `turnsStartedWhileStopping()`.
+- [ ] **Step 2: Failing manager tests.** Open request → `needs-you`, also while a turn runs. Active turn, `dispatchingPrompt`, a steer in flight, `inFlightQueueOp` or a pending queue change → `working`. Starting or closing → `starting`. Idle → `null`. `since` is the turn's `startedAt`. A queue write that hangs on an unused chat → `working`, `turnActive: false`, `sendUnconfirmed: false`. A Codex `turn/start` whose reply is delayed → `working`, `sendUnconfirmed: true`, both for a direct send and for a queued one. `turn.started` arriving after stopping began and before the chat is closed → listed by `turnsStartedWhileStopping()`. `saveUnconfirmedSends()` with a delayed direct send → after a real close and resume, the text and its images are in the queue as `uncertain`, on hold, and nothing is sent. A queued send already has this checkpoint and isn't duplicated. Reuse the code for an uncertain steer.
 - [ ] **Step 3:** Implement. **Step 4:** Tests pass, `bun run typecheck` passes.
 - [ ] **Step 5:** Commit `feat(sdk): report what each chat is doing`.
 
@@ -80,18 +82,19 @@ continueAfterRestart(sessionId: string, opts: {
     message: string | null; // sent before anything in the queue
     releaseQueue: boolean;  // false keeps the rest of the queue on hold
     unread: boolean;        // sets the "finished, not read yet" mark
-}): Promise<void>;
+    mayHandOff: () => boolean; // asked in the tick of the hand-off
+}): Promise<"done" | "paused">; // paused: nothing was sent or released; call again later
 getStartedBy(sessionId: string): string | null;
 restoreStartedBy(sessionId: string, startedBySessionId: string): void; // canSessionControl link
 ```
 
-A chat resumed with a queue has `queueHeld` true. With `releaseQueue`:
-1. Set an in-memory `recoveryHold` on the session. `canAutoDrain` and `canSteerNow` are false while it is set.
-2. Save `queueHeld: false`.
-3. Hand `message` straight to the driver (`dispatchingPrompt` set, no queue entry).
-4. Clear `recoveryHold` and schedule a drain.
+A chat resumed with a queue has `queueHeld` true. Wait until no queue change is pending, then do all of this in one tick, with no `await` in between:
+1. `mayHandOff()` is false → return `paused`. Nothing has changed.
+2. `stopGeneration` isn't 0: the owner pressed Stop since the resume → send nothing, keep the hold, return `done`.
+3. With `releaseQueue`, set `queueHeld = false` in memory and an in-memory `recoveryHold`, which makes `canAutoDrain` and `canSteerNow` false.
+4. Hand `message`, if any, straight to the driver (`dispatchingPrompt` set, no queue entry).
 
-Because `queueHeld` is already false in step 3, a Stop or a failed turn in that moment sets it again through today's code, and step 4 then releases nothing. Without `releaseQueue`, only step 3 happens. If the hand-off fails, set `queueHeld` and reject, so the resumer reports the chat. Don't use `resumeQueue`: it would let the next message out first. An `uncertain` first entry stays on hold, and the message still goes out.
+When the send settles, save the queue with its current `queueHeld` value, clear `recoveryHold` and schedule a drain. Because `queueHeld` is already false in memory, a Stop or a failed turn during the send sets it again through today's code, and the drain then releases nothing. Nothing needs saving before the send: a crash in between resumes with the queue on hold anyway. If the send fails, set `queueHeld` and reject, so the resumer reports the chat. Don't use `resumeQueue`: it would let the next message out first. An `uncertain` first entry stays on hold, and the message still goes out.
 
 `restoreStartedBy` only sets the link. Don't pass `startedBySessionId` to `createSession` on resume: it calls `getStartingSession`, which throws unless the parent is already live, and children resume first.
 
@@ -99,7 +102,8 @@ Because `queueHeld` is already false in step 3, a Stop or a failed turn in that 
   - message + release → driver gets message, then A, then B, one per turn.
   - message, no release → driver gets the message only; A and B stay, `queueHeld` true. Also with a driver that reports the turn completed before `sendPrompt` resolves.
   - no message + release → A, then B. No message, no release → nothing.
-  - message + release, and the driver reports a failed turn before `sendPrompt` resolves → A and B stay, `queueHeld` true. The same with Stop pressed while `sendPrompt` is pending.
+  - message + release, and the driver reports a failed turn before `sendPrompt` resolves → A and B stay, `queueHeld` true. The same with Stop pressed while `sendPrompt` is pending, while the queue save after it is pending, and before the hand-off (then the driver gets nothing).
+  - `mayHandOff` false, also when it turns false while a queue change is pending → `paused`, driver not called, `queueHeld` true. A second call with true → message, A, B, each once.
   - message + release, and `sendPrompt` rejects → the call rejects, A and B stay on hold.
   - A is `uncertain`, message + release → message only; A stays on hold.
   - `unread: true`, no message → status `attention` until `visit`.

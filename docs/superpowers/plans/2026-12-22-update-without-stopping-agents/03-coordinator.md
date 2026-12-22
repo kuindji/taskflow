@@ -43,13 +43,17 @@ interface RestartResumeEntry {
     startedBySessionId: string | null;
     heldChats: string[];
 }
-type StoredResumeEntry = RestartResumeEntry & { state: "waiting" | "tried" | "failed" };
+type StoredResumeEntry = RestartResumeEntry & {
+    state: "waiting" | "tried" | "failed"; // failed: only waiting to be reported
+    resumed?: boolean; // failed, but the chat is back; its last message needs a check
+};
 interface RestartResumeList { id: string; entries: StoredResumeEntry[] } // id: random, new per commit
 class RestartResumeFile { // one serialized writer, shared with the resumer
     read(): Promise<RestartResumeList | null>; // the active list only
     update(change: (list: RestartResumeList) => RestartResumeList): Promise<void>;
     writePending(list: RestartResumeList): Promise<void>; // "<file>.pending", atomic, mode 0600
     activatePending(): void; // renameSync over the active file
+    clearActive(): void;     // unlinkSync; a missing file is fine
     discardPending(): Promise<void>;
     remove(): Promise<void>; // both files
 }
@@ -64,7 +68,7 @@ interface RestartCoordinator {
     status(): Promise<RestartWaitStatus>;
     cancel(waitId: string): Promise<{ outcome: "cancelled" | "committed" }>; // also for an id it never saw, so a late begin or commit is refused
     commit(waitId: string, opts: { force: boolean; withoutList: boolean }): Promise<RestartCommitResult>;
-    onShutdownRequest(waitId: string | null): void; // anything but the committed id: an ordinary quit
+    onShutdownRequest(): void; // an ordinary quit, unless a commit already won
     onSessionsStopped(): Promise<void>; // called by shutdown after prepareForShutdown
 }
 
@@ -85,19 +89,27 @@ What blocks:
 `commit`, in this order:
 1. Without force, answer `not-ready` if anything blocks.
 2. Close the gate: up to 2 s, with force up to 5 s and `keepClosed`. A timeout without force → `not-ready`. The message for refused requests is `Taskflow is restarting. Try again in a moment.`
-3. `resumer.pause()` (Section 4).
-4. Wait up to 2 s for queue writes, issued driver sends and running resume tries. Without force, check step 1 again.
-5. `setLaunchFence(true)`, then write the list as pending. Launches re-check the fence in the tick they publish, so none can appear after the list. If the write fails, answer `save-failed`; the owner may then commit with `withoutList`, which skips the list and removes an old one.
-6. In one tick: without force, check step 1 again; `activatePending()`; start `shutdown(0)`. Then answer `committed`.
+3. `resumer.pause()` (Section 4). It takes effect at once; don't await what it returns here.
+4. Wait up to 2 s in total for queue writes, issued driver sends, and the promise from `pause()`. Without force, check step 1 again. With force, call `saveUnconfirmedSends()` for sends still open.
+5. `setLaunchFence(true)`, build the list and write it as pending. Launches re-check the fence in the tick they publish, so none can appear after the list.
+6. In one tick:
+   - without force, check step 1 again;
+   - build the list again. If it differs from the written one, go back to step 5, at most three times; after that the latest written list is used;
+   - `activatePending()`;
+   - start `shutdown(0)`.
 
-A `cancel`, or an ordinary shutdown request, that arrives before step 6 wins. Every outcome other than `committed` undoes the steps taken: fence off, resumer unpaused, gate open, pending file deleted, wait holds back as they were. After step 6 there is no undo: `cancel` answers `committed`, and the same `commit` again answers `committed`.
+   Then answer `committed`.
+
+With `withoutList`, step 5 writes nothing and step 6 calls `clearActive()` instead of `activatePending()`. In both cases a file error in step 5 or 6 answers `save-failed`, and the active list is untouched.
+
+**One point of no return.** A `cancel`, or an ordinary shutdown request, that arrives before step 6 wins. Every outcome other than `committed` undoes the steps taken: fence off, resumer unpaused, gate open, pending file deleted, wait holds back as they were. After step 6 the restart has won: `cancel` and a repeated `commit` answer `committed`, and a shutdown request only reports progress and leaves the list alone.
 
 The list:
 - Every chat that is live or starting at step 5. `cutOff` is `turnActive`, or background work left after the dev-server rule, or `sendUnconfirmed` when `hasTurns`. A starting chat is never cut off. `unconfirmed` is `sendUnconfirmed`.
 - `heldChats`: live chats started by this one during the wait that have had no turn.
-- `resumer.unfinishedEntries()` are carried over and win over a live entry for the same chat.
+- `resumer.unfinishedEntries()` are carried over with their `state`. A `waiting` one replaces the live entry for the same chat; a `failed` one is kept beside it, so there can be two entries for a chat.
 - `onSessionsStopped` writes the list once more if `turnsStartedWhileStopping()` names a chat that isn't `cutOff` yet (a chat's own timer fired in the last moment). If that write fails, the first list stands.
-- `onShutdownRequest` without the committed id is an ordinary quit: both files are removed before the process exits, also when the shutdown already runs because of a commit.
+- An ordinary quit removes both files before the process exits.
 - A leftover pending file is deleted at boot. A missing or broken list reads as null, and a broken one is logged.
 
 - [ ] **Step 1: Failing tests.** One per rule above, with fake manager, scheduler, dev servers, gate, resumer and shutdown. Also:
@@ -106,7 +118,10 @@ The list:
   - A turn starts after step 6 → the final list has `cutOff: true` for it.
   - A request that hangs → a `request` blocker with its label; repeated commits stay `not-ready` and the gate is open after each.
   - Cancel in each of steps 2–5 → `cancelled`, everything undone, an older active list unchanged. Cancel after step 6 → `committed`.
-  - An ordinary shutdown request in step 5, and one after step 6 → no list left.
+  - An ordinary shutdown request in step 5 → the commit answers `not-ready`, no list left. After step 6 → the list stays.
+  - With force, a turn finishes during the write → the final list has `cutOff: false`. A turn fails during the write → `queueHeld: true`.
+  - `withoutList` after a `save-failed` → committed, no list. `withoutList` cancelled in step 5 → the older active list is still there.
+  - `pause()` never settles → step 4 ends after 2 s.
   - The list can't be written → `save-failed`, chats still held, requests accepted again.
   - Codex send unconfirmed: chat with turns → `cutOff` and `unconfirmed`; chat without turns → `unconfirmed` only.
 - [ ] **Step 2: Failing test with the real lifecycle:** a create paused just before it publishes while a forced commit times out → the create fails, no session is left, and it isn't in the list. A resume paused at the same point → the chat stays `interrupted` and is in the list.
@@ -119,12 +134,12 @@ The list:
 **Produces:**
 - `GET /api/system/restart` → `RestartWaitStatus`
 - `POST /api/system/restart` with `{ action: "wait" | "cancel" | "commit", waitId: string, force?: boolean, withoutList?: boolean }` → `wait`: status; `cancel`: its result; `commit`: `RestartCommitResult` with 200, 409 (`not-ready`) or 500 (`save-failed`); anything else → 400
-- `POST /api/system/shutdown` accepts an optional `{ waitId }`. With the committed id it only reports progress, as repeated calls do today. Without it, it is an ordinary quit.
+- `POST /api/system/shutdown` calls `onShutdownRequest()` first. Its request and reply don't change.
 - `POST /api/sessions` from an SDK chat while sending is held → the usual 201 body plus `notice`: `Taskflow is about to restart. The new chat starts afterwards. End your turn now instead of waiting for it.`
 
-In `index.ts`, `shutdown` calls `onSessionsStopped()` after `prepareForShutdown()`, limited to 2 s. SIGINT and SIGTERM are ordinary quits, unless a commit has already started the shutdown. If Section 1 asked for longer limits, apply them here for a committed restart only.
+In `index.ts`, `shutdown` calls `onSessionsStopped()` after `prepareForShutdown()`, limited to 2 s. SIGINT and SIGTERM call `onShutdownRequest()` too. If Section 1 asked for longer limits, apply them here for a committed restart only.
 
 - [ ] **Step 1: Failing tests** over a real HTTP server, as in `handlers/__tests__/session-sdk.test.ts`: phone and `sdk-agent` tokens get 403 on both methods; wait, status, cancel and commit work with the local token; the routes still answer while the gate is closed; the reply `committed` arrives before the server stops; the `notice` appears only while held.
-- [ ] **Step 2: Failing shutdown test:** commit → the process exits by itself and the file lists the live chats. Commit, then a shutdown request with the id → the list stays; without the id → no list. Shutdown with no commit → no file, even if one was left from before.
+- [ ] **Step 2: Failing shutdown test:** commit → the process exits by itself and the file lists the live chats. Commit, then a shutdown request → the list stays. Shutdown with no commit → no file, even if one was left from before.
 - [ ] **Step 3:** Implement, tests pass. Check that `taskflow-cli agent run` (both `taskflow-cli.sh` and `taskflow-cli-bin.ts`) prints the `notice`.
 - [ ] **Step 4:** Commit `feat(backend): restart routes and resume list`.

@@ -112,7 +112,7 @@ If a driver can't tell whether background work is running, it reports none. For 
 - An agent that starts a held chat could wait for it forever. So the reply it gets says that Taskflow is about to restart, that the new chat starts afterwards, and that it should end its turn instead of waiting (my call).
 - Schedules that come due don't start. They run after the restart, or after Cancel, through the existing overdue check.
 - New terminals and flow steps start as usual and are interrupted with the rest.
-- Pressing Quit during the wait is an ordinary quit: no automatic resume.
+- Pressing Quit during the wait is an ordinary quit: no automatic resume. If it comes in the last seconds, when the backend is already stopping for the restart, the restart finishes instead (my call).
 - The backend owns the wait and the list, and tells the desktop app when it is ready. The desktop app owns installing and relaunching.
 
 ### Restarting
@@ -135,7 +135,7 @@ If a driver can't tell whether background work is running, it reports none. For 
   > Taskflow restarted and stopped you partway through. Background commands you had started were stopped too. Check whether your last step finished before repeating it, then continue. If you were waiting for an answer or approval, ask again.
 
   It appears in the chat as a sent message, so the owner can see why the agent moved.
-- "Cut off" means that, when Taskflow stopped, a turn was running, an answer was awaited, or background work was still running after the turn. This includes a message handed to the agent that it hadn't confirmed, if the chat has had a turn before. In that case the notification also asks the owner to check whether the message arrived. A chat that was only starting or resuming is not cut off; it just resumes.
+- "Cut off" means that, when Taskflow stopped, a turn was running, an answer was awaited, or background work was still running after the turn. This includes a message handed to the agent that it hadn't confirmed, if the chat has had a turn before. In any case the message is kept in the queue on hold, and the notification asks the owner to check whether it arrived. A chat that was only starting or resuming is not cut off; it just resumes.
 - **A chat that had started held chats** and is still open gets one short message: Taskflow has restarted, and which of the chats it started are now running. If it was also cut off, this is added to the continue message.
 - **Any other chat** gets no message and stays idle.
 - Then the queue continues in order, with two exceptions: a queue that was on hold stays on hold, and a message whose delivery is uncertain stays on hold for the owner, as today.
