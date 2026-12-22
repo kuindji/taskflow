@@ -39,6 +39,7 @@ function setup(installed: Partial<Record<AgentType, string>>) {
         sessions: {} as Partial<Record<AgentType, number>>,
         holder: null as UpdateLockRecord | null,
         clock: 1_000_000,
+        beforeAcquire: (): Promise<unknown> => Promise.resolve(),
         beforeHolder: (): Promise<unknown> => Promise.resolve(),
         beforeDetect: (_type: AgentType): Promise<unknown> => Promise.resolve(),
         onSetInstaller: () => {},
@@ -66,11 +67,12 @@ function setup(installed: Partial<Record<AgentType, string>>) {
             await machine.beforeHolder();
             return machine.holder;
         },
-        acquire(type) {
-            if (machine.holder) return Promise.resolve(null);
+        async acquire(type) {
+            await machine.beforeAcquire();
+            if (machine.holder) return null;
             const id = `own-${ids++}`;
             machine.holder = foreign(id, type);
-            return Promise.resolve({
+            return {
                 setInstaller(pid) {
                     calls.installers.push(pid);
                     machine.onSetInstaller();
@@ -81,7 +83,7 @@ function setup(installed: Partial<Record<AgentType, string>>) {
                     if (machine.holder?.id === id) machine.holder = null;
                     return Promise.resolve();
                 },
-            });
+            };
         },
     };
     const runCommand: RunCommand = async (command, { logFile, beforeRun }) => {
@@ -718,6 +720,32 @@ describe("a check while another backend updates", () => {
         machine.holder = null;
         await tick();
         expect(await row("kimi")).toMatchObject({ installed: "2.10.2" });
+    });
+
+    test("waits while this backend tries to take the lock", async () => {
+        const { service, machine, calls, startChecked, row, broadcasts } = setup({
+            kimi: "0.29.2",
+            claude: "2.1.350",
+        });
+        await startChecked();
+        broadcasts.length = calls.detected.length = 0;
+        const acquiring = Promise.withResolvers<null>();
+        machine.beforeAcquire = () => acquiring.promise;
+        machine.holder = foreign("other", "kimi");
+        machine.installed.delete("kimi");
+        await service.update(update("claude"));
+        machine.clock += HOUR;
+        await service.list({ recheck: true });
+        await settle();
+        acquiring.resolve(null);
+        await settle();
+        expect(calls.detected).not.toContain("kimi");
+        expect(await row("kimi")).toMatchObject({
+            installed: "0.29.2",
+            run: { state: "updating" },
+        });
+        expect((await row("claude"))?.run).toEqual({ state: "waiting" });
+        expect(broadcasts.some(({ type }) => type === MSG.AGENTS_LIST)).toBe(false);
     });
 
     test("waits for it for an opened list too, whose answer does not", async () => {

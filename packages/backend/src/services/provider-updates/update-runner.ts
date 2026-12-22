@@ -41,13 +41,14 @@ function updateEnv({ env, unsetEnv = [] }: ProviderCommand): Record<string, stri
 async function readOutput(logFile: string): Promise<string> {
     const log = Bun.file(logFile);
     const start = Math.max(0, log.size - OUTPUT_BYTES);
-    const lines = (await log.slice(start).text()).split("\n").map((line) => {
-        const states = line.split(REDRAW).map((state) => Bun.stripANSI(state).trimEnd());
-        return states.filter((state) => state !== "").at(-1) ?? "";
-    });
-    // The first line is cut off somewhere, maybe inside an escape sequence.
-    if (start > 0 && lines.length > 1) lines.shift();
-    const shown = lines.filter((line) => line !== "");
+    /** Each line as the states it was redrawn to. */
+    const lines = (await log.slice(start).text())
+        .split("\n")
+        .map((line) => line.split(REDRAW).map((state) => Bun.stripANSI(state).trimEnd()));
+    // The first state is cut off somewhere, maybe inside an escape sequence.
+    const [cut, ...rest] = lines;
+    const whole = start > 0 ? finalLines([cut.slice(1), ...rest]) : [];
+    const shown = whole.length > 0 ? whole : finalLines(lines);
     return shown
         .filter((line, index) => {
             const text = line.replace(SPINNER_FRAME, "");
@@ -55,6 +56,10 @@ async function readOutput(logFile: string): Promise<string> {
         })
         .slice(-OUTPUT_LINES)
         .join("\n");
+}
+
+function finalLines(lines: string[][]): string[] {
+    return lines.flatMap((states) => states.filter((state) => state !== "").at(-1) ?? []);
 }
 
 function startWaiting(command: ProviderCommand, logFile: string) {
@@ -101,5 +106,10 @@ export async function runUpdateCommand(
         if (!go) await exited;
     }
     if (!go) return null;
-    return { exitCode: await exited, output: await readOutput(logFile) };
+    const exitCode = await exited;
+    // The update is done: what it changed counts, also without its output.
+    const output = await readOutput(logFile).catch(
+        (error: unknown) => `Could not read the output: ${String(error)}`,
+    );
+    return { exitCode, output };
 }

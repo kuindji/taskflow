@@ -74,6 +74,24 @@ describe("output", () => {
         expect(result?.output).toBe(`${"y".repeat(3000)}\nend`);
     });
 
+    test("keeps the end of a line redrawn for more than 4 KB", async () => {
+        const result = await run(
+            String.raw`i=0; while [ $i -lt 600 ]; do printf '\033[999D\033[Jworking'; i=$((i + 1)); done; printf '\rupdate failed\n'`,
+        );
+        expect(result?.output).toBe("update failed");
+    });
+
+    test("keeps a single line longer than 4 KB, cut", async () => {
+        const result = await run("head -c 5000 /dev/zero | tr '\\0' x; echo");
+        expect(result?.output).toBe("x".repeat(4095));
+    });
+
+    test("that can't be read leaves the exit code", async () => {
+        const result = await run(`rm "${logFile}"; mkdir "${logFile}"`);
+        expect(result?.exitCode).toBe(0);
+        expect(result?.output).toContain("Could not read the output");
+    });
+
     test("has no colors and only the last state of a redrawn line", async () => {
         const result = await run(
             String.raw`printf '\033[32mgreen\033[0m\r\n10%%\r50%%\r100%%\ndone\n'`,

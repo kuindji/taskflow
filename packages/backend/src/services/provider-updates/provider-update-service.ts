@@ -77,10 +77,12 @@ function createProviderUpdateService(deps: ProviderUpdateServiceDeps): ProviderU
     /** The agent of every ended foreign update that is not detected again yet. */
     const ending: AgentType[] = [];
 
-    /** From before we take the lock until it is released: its record says nothing new then. */
-    let usesLock = false;
-    /** Tells a tick that the lock was used here while it read the record. */
-    let lockUses = 0;
+    /** Until it is released: its record is our own then. */
+    let ownsLock = false;
+    /** Settles when a running attempt to take the lock is over. */
+    let acquiring: Promise<null> | null = null;
+    /** Counts the attempts, to notice one during a read. */
+    let acquisitions = 0;
 
     let reading: Promise<void> | null = null;
     let working = false;
@@ -183,12 +185,18 @@ function createProviderUpdateService(deps: ProviderUpdateServiceDeps): ProviderU
     }
 
     async function readHolder(): Promise<void> {
-        if (usesLock) return;
-        const uses = lockUses;
         try {
-            const holder = await lock.holder();
-            if (!usesLock && uses === lockUses) observeForeign(holder);
-            lastLockError = "";
+            for (;;) {
+                await acquiring;
+                if (ownsLock) return;
+                const seen = acquisitions;
+                const holder = await lock.holder();
+                // We tried to take it meanwhile: this may be our own record.
+                if (seen !== acquisitions) continue;
+                observeForeign(holder);
+                lastLockError = "";
+                return;
+            }
         } catch (error) {
             const message = errorMessage(error);
             if (message !== lastLockError) {
@@ -259,17 +267,21 @@ function createProviderUpdateService(deps: ProviderUpdateServiceDeps): ProviderU
     }
 
     async function takeLock(type: AgentType): Promise<HeldUpdateLock | null> {
-        usesLock = true;
-        lockUses++;
-        let held: HeldUpdateLock | null = null;
+        const taken = Promise.withResolvers<null>();
+        acquiring = taken.promise;
+        acquisitions++;
         try {
-            held = await lock.acquire(type);
+            const held = await lock.acquire(type);
+            if (held) {
+                ownsLock = true;
+                // Whoever we saw holding it is done.
+                observeForeign(null);
+            }
+            return held;
         } finally {
-            usesLock = held !== null;
+            acquiring = null;
+            taken.resolve(null);
         }
-        // Whoever we saw holding it is done.
-        if (held) observeForeign(null);
-        return held;
     }
 
     /** Runs what is waiting, one at a time, until the queue is empty or the lock is taken. */
@@ -295,7 +307,7 @@ function createProviderUpdateService(deps: ProviderUpdateServiceDeps): ProviderU
                 else runs.delete(type);
                 publish();
                 await held?.release();
-                usesLock = false;
+                ownsLock = false;
             }
         } finally {
             working = false;
