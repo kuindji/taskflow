@@ -991,7 +991,6 @@ async function main() {
         await applyNetworkSettings(network);
         // Reconcile Tailscale Serve strictly AFTER server.start() binds serverPort.
         void tailscaleServe.reconcile(initialSettings.mobileAccess, startedServer.port);
-        providerUpdates.start();
         settingsStore.onUpdated((settings) => {
             void applyNetworkSettings(settings.network);
             void tailscaleServe.reconcile(settings.mobileAccess, serverPort);
@@ -1048,6 +1047,7 @@ async function main() {
         if (process.platform !== "win32") {
             process.on("SIGTERM", () => void shutdown());
         }
+        providerUpdates.start();
 
         // Initialize scheduler after server is running
         await connectivityReady;
