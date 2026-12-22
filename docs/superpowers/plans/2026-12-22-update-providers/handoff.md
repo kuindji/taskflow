@@ -7,11 +7,12 @@
 - Plan written 2026-12-22 and approved by the owner: Opus implements, Sol reviews, chained Taskflow sessions (`chain.md`). Codex plan review round 1: 18 findings, checked against the code and all fixed in the plan. Two were narrowed: Windows gets no update button instead of its own launcher design, and the shared `PATH` stays fixed until a restart, which the Node message says.
 - **Section 1: done** on 2026-12-22 (`76e53a3c`, `b00a3c39`, `ab81df1e`, review fixes `ef4ff60b`, `eb5dc7ef`, `b278c32b`). Three rounds with Sol: 6, 6 and 4 findings; no high or medium one is left.
 - **Section 2: done** on 2026-12-22 (`d0851bc8`, `7c69e734`, `39b95804`, review fixes `92b90843`, `be4aa7a5`, `773c8ae7`, `3967796b`, `5027b1b4`, `5de3443e`). Five rounds with Sol: 5, 2, 2, 2 and 1 medium findings, never a high one. Eight were confirmed and fixed; the other four are under "From Section 2", with why. `5de3443e` (start after the signal handlers) came after the last round.
-- Sections 3–5: not started.
+- **Section 3: done** on 2026-12-22 (`c6b158ed`, `0916d94a`, review fixes `3311e51e`, `6559020c`, `df51fe24`). Four rounds with Sol: 3, 2, 2 and 0 medium findings, never a high one; all seven fixed. All 157 UI test files pass.
+- Sections 4 and 5: not started.
 
 - Plan review done on 2026-12-22, three rounds with Sol: 18, 11 and 6 findings, all confirmed and fixed. The last fixes (lock changes under one mutex, `isUpdating` instead of a passed exclusion, a last session count just before `go`, one worker in the SDK store) were checked against the code but not sent to Sol again, because none changed a design. The section reviews cover them.
 
-**Next step:** Section 3 (`03-desktop.md`), all its tasks, then its review.
+**Next step:** Section 4 (`04-part-1-check.md`), all its tasks, then its review. Mind its gate in `chain.md`.
 
 Update this file at the end of each section: what is done, commit hashes, anything that differs from the plan.
 
@@ -54,6 +55,20 @@ Differences from the plan:
 Known and left alone (low): Retry on a CLI whose version can't be read probes it again and fails with `Could not read the installed version.`, as planned; a lock file that can't be read doesn't stop a check; a session that registers in the instant between the last count and `go` is not asked about; the shared `acquireFileMutationLock` can let two waiters in when its holder died inside it a minute before; another backend's update that starts and ends within one probe leaves an old row until the next check. Backends with different `TASKFLOW_CONFIG_DIR`s don't share the lock, as the spec has it.
 
 Tried in a sandboxed backend with a fake `codex` in `<config dir>/bin`, which comes first in `buildShellPath()`: a safe way to run an update from the UI. Check that the row shows the fake's version before updating.
+
+## From Section 3
+
+Code: `packages/ui/src/stores/provider-update-store.ts`, `components/sidebar/ProviderUpdatesPopover.tsx`, `hooks/useLiveBackendIds.ts` (also used by `DevServerPopover`). `per-backend-cache.ts` has `set`; `test-ws-server.ts` answers an `Error` as a failed request.
+
+Differences from the plan:
+- An `updated` or `confirm` row that can start also has `Update`, by the one rule for starting.
+- `Update all` with one row to start shows the one-row dialog. Several questions queue up, one dialog at a time. A machine that goes offline leaves the question.
+- The failure text scrolls inside six lines instead of being cut, so all of it can be read and copied.
+- The bottom toolbar's buttons shrink (`TaskSidebar.tsx`): with this icon, eight no longer fit at the narrowest sidebar and Settings was pushed out. TSK-32's extra button fits the same way.
+
+Left alone (low): a double click whose second answer comes after Cancel asks again; the focus falls to the page after two late questions in a row, or when the list closes and its icon goes with it; a broadcast sent just before a list reply wins over it until the next one, within 2 seconds.
+
+Looking at the UI: `playwright-core` in a temporary folder with `channel: "chrome"`, headless, never comes to the front. `import("/src/stores/<store>.ts")` inside the page gives the app's own store, so any row state can be set. Put fakes of all six CLIs in the sandbox's `<config dir>/bin`, so no click can reach a real one. A fake Codex needs a version below npm's `latest`, which is a `0.x` one.
 
 ## Facts
 
