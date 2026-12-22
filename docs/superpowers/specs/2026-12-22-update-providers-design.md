@@ -2,7 +2,7 @@
 
 TaskTray: TSK-28.
 
-Status: draft, waiting for the owner's approval.
+Status: approved by the owner on 2026-12-22.
 
 "My call" marks a choice the owner has not made. Everything else is the owner's
 request, the owner's decision, or how the code works today.
@@ -46,7 +46,8 @@ Each backend checks the CLIs `detectAgents()` finds: `claude`, `codex`, `opencod
 | Codex | npm `@openai/codex` | `codex update` |
 | OpenCode | npm `@opencode/cli` for v2, `opencode-ai` for v1 | `opencode upgrade` |
 | Pi | npm `@earendil-works/pi-coding-agent` | `pi update --self` |
-| Kimi | npm `@moonshot-ai/kimi-code` | `kimi upgrade` |
+| Kimi, native install | `https://code.kimi.com/kimi-code/latest` | Kimi's own install script (below) |
+| Kimi, other installs | npm `@moonshot-ai/kimi-code` | none: update by hand |
 | Antigravity | the updater manifest t3code reads (`antigravityCliRelease.ts`) | `agy update` |
 
 - `<channel>` is `autoUpdatesChannel` from Claude's settings, `latest` by default.
@@ -54,6 +55,11 @@ Each backend checks the CLIs `detectAgents()` finds: `claude`, `codex`, `opencod
   opens if the last check is over 10 minutes old (my call on both times).
 - An agent is outdated only when both versions parse and the installed one is lower. A
   failed lookup keeps the last good answer and shows nothing by itself.
+- `kimi upgrade` only updates after a prompt answered in a terminal; otherwise it prints a
+  manual command and exits 0. For a native macOS or Linux install, Taskflow runs the
+  command that prompt runs: `curl -fsSL https://code.kimi.com/kimi-code/install.sh | bash`,
+  aimed at the existing folder and told not to edit shell files. Any other Kimi install
+  shows "Update it in a terminal with kimi upgrade" and has no button (my call).
 - Lookups send only the package name or manifest URL.
 - An update that cannot work here is **blocked**, not available (my call). When a CLI runs
   on Node and the latest package's `engines.node` rules out the Node it runs on, the row
@@ -192,13 +198,17 @@ until they finish.
   over ACP. Before Part 1 ships, Pi 1.x and Kimi 2.x are tried with Taskflow in throwaway
   installs. Small breakages are fixed here; larger ones become their own tasks, reported
   to the owner before release (my call).
-- Not checked: whether any update command insists on a prompt or terminal. The plan must
-  test this before the UI is built, using throwaway installs, never the owner's.
+- Kimi's script is remote code run as the user. It is the vendor's documented installer and
+  what `kimi upgrade` itself runs.
 
 ## Already done
 
 - `bd0d0176` bumps the built-in SDK from 0.3.341 to 0.3.355, matching the installed CLI.
   SDK tests, type check and compiled build pass; one live query succeeded.
+- Update commands tried without a terminal on throwaway installs on 2026-12-22: Codex
+  0.178.0 -> 0.179.0, OpenCode 2.6.5 -> 2.6.7, Claude 2.1.350 -> 2.1.355 and Kimi's script
+  0.29.2 -> 2.10.2 all worked. Antigravity was already current, so only its "latest"
+  answer was seen. Pi refused because of its Node version.
 - Spike: a compiled Bun binary imported 0.3.355's `sdk.mjs` from disk in 97 ms and found
   `query`. No session ran that way yet.
 
