@@ -49,22 +49,26 @@ interface HeldBackend {
     server: TestServer;
     requests(): number;
     answer(labels: string[]): void;
+    /** Answers with an error; the socket stays open. */
+    fail(): void;
 }
 
 /** A backend whose answers wait until the test gives them. */
 async function attach(backendId: string): Promise<HeldBackend> {
-    const waiting: ((response: UsageLimitsResponse) => void)[] = [];
-    const server = startTestServer(backendId, (type) =>
-        type === MSG.USAGE_LIMITS_GET
-            ? new Promise<UsageLimitsResponse>((resolve) => waiting.push(resolve))
-            : {},
-    );
+    const waiting: PromiseWithResolvers<UsageLimitsResponse>[] = [];
+    const server = startTestServer(backendId, (type) => {
+        if (type !== MSG.USAGE_LIMITS_GET) return {};
+        const held = Promise.withResolvers<UsageLimitsResponse>();
+        waiting.push(held);
+        return held.promise;
+    });
     cleanups.push(() => server.stop());
     await openConnection(backendId, server.origin);
     return {
         server,
         requests: () => server.received.filter((r) => r.type === MSG.USAGE_LIMITS_GET).length,
-        answer: (labels) => waiting.shift()?.({ accounts: labels.map(account) }),
+        answer: (labels) => waiting.shift()?.resolve({ accounts: labels.map(account) }),
+        fail: () => waiting.shift()?.reject(new Error("No handler for message type")),
     };
 }
 
@@ -202,9 +206,10 @@ describe("LimitsDialog", () => {
         act(() => setPrimaryBackend("a"));
         open();
         await until(() => a.requests() === 1);
-        await act(async () => closeConnection("a", "detach"));
+        a.fail();
 
         await until(() => text().includes(UNREACHABLE));
+        expect(text()).not.toContain("Reading limits…");
     });
 
     test("a failed refresh keeps the rows under the line", async () => {
@@ -212,7 +217,7 @@ describe("LimitsDialog", () => {
         await refresh();
         await until(() => a.requests() === 2);
         expect(text()).not.toContain(UNREACHABLE);
-        await act(async () => closeConnection("a", "detach"));
+        a.fail();
 
         await until(() => text().includes(UNREACHABLE));
         expect(text().indexOf(UNREACHABLE)).toBeLessThan(text().indexOf("Work"));

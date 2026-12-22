@@ -145,7 +145,7 @@ describe("WeeklyLimitsCard", () => {
         const error = { kind: "failed", message: "Couldn't read limits", retryAt: null } as const;
         const container = renderRows([
             account({ error }),
-            account({ id: "claude:default", agent: "claude", label: "Claude" }),
+            account({ id: "claude:default", agent: "claude", label: "Claude", weekly: null }),
         ]);
 
         expect(container.querySelector("[data-limit-errors]")?.textContent).toBe(
