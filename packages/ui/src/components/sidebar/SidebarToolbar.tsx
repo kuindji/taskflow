@@ -1,5 +1,6 @@
 import { PenIcon } from "@/components/pen-icons/PenIcon";
 import { Button } from "@/components/ui/button";
+import { ProviderUpdatesButton } from "./ProviderUpdatesPopover";
 
 interface SidebarToolbarProps {
     onFlows: () => void;
@@ -11,6 +12,7 @@ interface SidebarToolbarProps {
 function SidebarToolbar({ onFlows, onSchedules, onAppearance, onSettings }: SidebarToolbarProps) {
     return (
         <div className="flex items-center">
+            <ProviderUpdatesButton />
             <Button
                 variant="ghost"
                 size="icon-xs"
