@@ -4620,14 +4620,16 @@ describe("SdkSessionManager", () => {
         /** A handle whose answer waits for `release()`; `asked` resolves once it was called. */
         function heldBackHandle() {
             const handle = new FakeSdkHandle();
-            const asked = Promise.withResolvers<void>();
-            const gate = Promise.withResolvers<void>();
-            handle.listCommands = async () => {
-                asked.resolve();
-                await gate.promise;
-                return [COMPACT];
-            };
-            return { handle, asked: asked.promise, release: () => gate.resolve() };
+            let release!: () => void;
+            const gate = new Promise<void>((resolve) => (release = resolve));
+            const asked = new Promise<void>((resolve) => {
+                handle.listCommands = async () => {
+                    resolve();
+                    await gate;
+                    return [COMPACT];
+                };
+            });
+            return { handle, asked, release };
         }
 
         test("a live session returns what its agent offers", async () => {
