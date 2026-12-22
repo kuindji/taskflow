@@ -20,6 +20,7 @@ import type {
     AntigravityLaunchOptions,
     KimiLaunchOptions,
     SdkApprovalDecision,
+    SdkCommand,
     SdkCommandExecutionItem,
     SdkFileChangeItem,
     SdkFileReadItem,
@@ -65,6 +66,7 @@ import {
     resolveDiffOperationsFromRawInput,
     selectAutoApproveOptionId,
     selectConfigSetterRpc,
+    type AcpAvailableCommand,
     type AcpConfigOption,
     type AcpInitializeCapabilities,
     type AcpNormalizedPermissionRequest,
@@ -98,7 +100,7 @@ import {
     type ParsedAcpElicitationForm,
 } from "./acp-elicitation";
 
-import { isRootPathProse } from "./sdk-commands";
+import { isRootPathProse, toSdkCommand } from "./sdk-commands";
 import { isPathInsideWorkspace, mergeAcpChangedPaths } from "./workspace-guard";
 
 export type AcpAgentType = AcpProtocolAgentType;
@@ -1837,7 +1839,7 @@ export class AcpDriver implements SdkSessionDriver {
         let lastProcessExitCode: number | null = null;
         let processExitedDuringStartup = false;
         const startupExit: { info: JsonRpcExitInfo | null } = { info: null };
-        const availableCommands = new Set<string>();
+        const availableCommands = new Map<string, AcpAvailableCommand>();
         let receivedAvailableCommandsUpdate = false;
         let resolveAvailableCommandsReady!: () => void;
         const availableCommandsReadyPromise = new Promise<void>((resolve) => {
@@ -2623,8 +2625,8 @@ export class AcpDriver implements SdkSessionDriver {
 
             if (update.kind === "available_commands_update") {
                 availableCommands.clear();
-                for (const name of update.commandNames) {
-                    availableCommands.add(name);
+                for (const command of update.commands) {
+                    availableCommands.set(command.name, command);
                 }
                 if (!receivedAvailableCommandsUpdate) {
                     receivedAvailableCommandsUpdate = true;
@@ -5377,6 +5379,19 @@ export class AcpDriver implements SdkSessionDriver {
             managesProcessTree: true,
             imageInput: capabilities.promptCapabilities.image,
             validatePrompt,
+            listCommands: async () => {
+                const commands: SdkCommand[] = [];
+                for (const command of availableCommands.values()) {
+                    if (this.agentType === "opencode" && !OPENCODE_SAFE_COMMANDS.has(command.name))
+                        continue;
+                    const isKimiSkill =
+                        this.agentType === "kimi" && !KIMI_LOCAL_BUILTIN_COMMANDS.has(command.name);
+                    commands.push(
+                        toSdkCommand({ ...command, kind: isKimiSkill ? "skill" : "command" }),
+                    );
+                }
+                return commands;
+            },
 
             sendPrompt: async (text: string, images: SdkPromptImage[] = []): Promise<void> => {
                 const entryInterruptGen = interruptGeneration;

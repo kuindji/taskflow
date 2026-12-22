@@ -2721,6 +2721,90 @@ describe("AcpDriver", () => {
         await handle.close();
     });
 
+    describe("agent commands", () => {
+        async function startCommandsSession(agentType: "antigravity" | "kimi" | "opencode") {
+            const fixture = acpFixtures.agents[agentType];
+            let peer!: FakeAcpRpcPeer;
+            const driver = new AcpDriver(agentType, {
+                resolveExecutable: () => `/usr/local/bin/${agentType}`,
+                buildPath: () => "/usr/local/bin",
+                writeInstructionFile: async () => "/tmp/prompt.md",
+                createRpcClient: (options) => {
+                    peer = new FakeAcpRpcPeer(options, {
+                        onRequest: (method) => {
+                            if (method === "initialize") return fixture.initializeResult;
+                            if (method === "session/new") return fixture.newSessionResult;
+                            return { configOptions: fixture.newSessionResult.configOptions };
+                        },
+                    });
+                    return peer;
+                },
+            });
+            const handle = await driver.start(makeStartCtx({ agentType }), {
+                onEvent: () => {},
+                onNativeSessionId: () => {},
+                onExit: () => {},
+            });
+            const advertise = (availableCommands: unknown[]) =>
+                peer.emitNotification("session/update", {
+                    sessionId: fixture.newSessionResult.sessionId,
+                    update: { sessionUpdate: "available_commands_update", availableCommands },
+                });
+            return { handle, advertise };
+        }
+
+        test("Antigravity reports no kinds, so everything is a command", async () => {
+            const { handle, advertise } = await startCommandsSession("antigravity");
+            expect(await handle.listCommands?.()).toEqual([]);
+
+            advertise([
+                { name: "goal", description: "Set a goal", input: { hint: "<goal>" } },
+                { name: "unslop", description: "Cut AI\ntells" },
+            ]);
+            expect(await handle.listCommands?.()).toEqual([
+                {
+                    name: "goal",
+                    description: "Set a goal",
+                    argumentHint: "<goal>",
+                    kind: "command",
+                },
+                { name: "unslop", description: "Cut AI tells", kind: "command" },
+            ]);
+
+            advertise([{ name: "teamwork", description: "Work together" }]);
+            expect(await handle.listCommands?.()).toEqual([
+                { name: "teamwork", description: "Work together", kind: "command" },
+            ]);
+            await handle.close();
+        });
+
+        test("Kimi's local built-ins are commands and the rest are skills", async () => {
+            const { handle, advertise } = await startCommandsSession("kimi");
+            advertise([
+                { name: "compact", description: "Compact" },
+                { name: "skill:unslop", description: "Cut AI tells" },
+            ]);
+            expect(await handle.listCommands?.()).toEqual([
+                { name: "compact", description: "Compact", kind: "command" },
+                { name: "skill:unslop", description: "Cut AI tells", kind: "skill" },
+            ]);
+            await handle.close();
+        });
+
+        test("OpenCode lists only what validatePrompt lets through", async () => {
+            const { handle, advertise } = await startCommandsSession("opencode");
+            advertise([
+                { name: "init", description: "Create AGENTS.md" },
+                { name: "review", description: "Review changes" },
+                { name: "compact", description: "Compact session" },
+            ]);
+            expect(await handle.listCommands?.()).toEqual([
+                { name: "compact", description: "Compact session", kind: "command" },
+            ]);
+            await handle.close();
+        });
+    });
+
     test("completes legacy turns via stopReason after a mixed ACP handshake (info + legacy loadSession)", async () => {
         let peer!: FakeAcpRpcPeer;
         const events: SdkStreamEvent[] = [];
