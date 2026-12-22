@@ -4,7 +4,7 @@
 
 **Goal:** Give every desktop menu, dialog, popover, select, tooltip, button and field the approved "Quiet" look and motion.
 
-**Architecture:** One style module, `packages/ui/src/components/ui/overlay-styles.ts`, holds the class strings the overlay primitives share. Buttons and fields are restyled in their own files. Call-site overrides that fight the new look are removed. The overlay registry changes so menus can fade out above the built-in browser.
+**Architecture:** One style module, `packages/ui/src/components/ui/overlay-styles.ts`, holds the class strings the overlay primitives share. Buttons and fields are restyled in their own files. Call-site overrides that fight the new look are removed. Closing fades come from a short-lived inert copy of the closed element, so Radix behaviour stays as it is.
 
 **Tech stack:** React 19, Tailwind CSS 4, tw-animate-css, radix-ui, bun test with happy-dom.
 
@@ -29,13 +29,13 @@ State lives in [handoff.md](2026-12-22-menu-dialog-button-polish/handoff.md).
 - No new dependencies. No `as any`. No export without a user. No disabled lint rules.
 - Mobile, TUI, theme JSON and `packages/shared` are not touched. Importing existing shared helpers is fine.
 - The layout inside Settings, Appearance, Schedules and Flows stays. So do hand-made `<button>` rows and tabs, and the chat composer and cards.
-- No animation library and no JS-driven animation: CSS classes only.
+- Animations are CSS classes. The only script is the one that places and removes the fading copy. No `data-[state=closed]` animation classes anywhere: they would keep Radix content mounted.
 - `FlowManagementDialog.backup.tsx` is an unused copy. Only touch it if the type check fails because of it.
 
 ## Review focus
 
-1. Right-clicking the same row again while its menu is fading: the menu opens at the new point and arrow keys work in it. (Section 1, Task 4)
-2. Choosing a dropdown item that moves focus elsewhere, such as opening a terminal: focus stays there when the fade ends. (Section 1, Task 4)
-3. Clicking a row, or pressing Enter again, in a menu that is already closing: nothing runs a second time. (Section 1, Task 4)
-4. A menu closing over a browser tab: the browser doesn't cover it mid-fade. (Section 1, Task 1)
+1. Right-clicking the same row again while its old menu fades: the new menu opens at the new point and arrow keys work in it. (Section 1, Task 1)
+2. Choosing a menu item that opens a terminal or a dialog: focus lands and stays there. (Section 1, Task 1)
+3. A re-render while a menu or dialog is open: no copy appears over it. (Section 1, Task 1)
+4. A menu closing over a browser tab: the browser doesn't cover it mid-fade. (Section 1, Task 1; Section 4)
 5. Dialogs with long text or a small window: nothing is clipped, and buttons stay reachable. (Section 4)

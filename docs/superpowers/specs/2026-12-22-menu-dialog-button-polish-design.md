@@ -81,17 +81,22 @@ Dialog footers always use `sm` buttons.
 
 Opening uses `cubic-bezier(.2, 0, 0, 1)`. With the system's Reduce Motion on, the drift goes and the fade stays.
 
-Two exceptions to closing with a fade: select lists and tooltips close at once. Radix removes a select list the moment
-it closes, and a tooltip that lingers gets in the way. A select list opened over its field fades without drift.
+Select lists follow the menu row. One opened over its field has no trigger side, so it fades in without drift. Tooltips fade in
+and close at once: a tooltip that lingers gets in the way.
+
+### How closing works
+
+A closed surface goes away at once, as menus do today, and a lifeless copy of it fades out in its place (Claude's call, after
+two review rounds). The alternative was keeping the real menu alive for the fade. That breaks more than it gives: Enter runs a row
+twice, Escape and Tab stay stuck in a menu that is already closed, focus gets pulled back from whatever opened next, and a dialog
+that is shown only while its data exists never fades.
 
 ## Constraints
 
-- **Closing animation over the built-in browser.** Menus lost their closing animation on purpose
-  (`9ed4bbb4`): `overlayRects()` ignores an element once it is `data-state="closed"`, so the browser view came
-  back over a menu that was still fading. An overlay must count as covering until it unmounts. The browser then
-  returns 90ms later than today.
-- A closing surface must not react to clicks or keys. Right-clicking another row while one menu fades must still open the new
-  one at the pointer, with the right focus afterwards (`menu-primitives.test.tsx` covers the current behaviour).
+- **Closing animation over the built-in browser.** Menus lost their closing animation on purpose (`9ed4bbb4`): the browser view came
+  back over a menu that was still fading. The fading copy must count as covering until it is gone. The browser then returns
+  90ms later than today.
+- Closing must not change focus, keyboard behaviour or what a click hits. `menu-primitives.test.tsx` passes unchanged.
 - Highlight, text and the tinted delete button must stay readable in all 17 bundled themes. Raise the tint
   or adjust the text colour if a theme falls short.
 - No new dependencies.
@@ -100,8 +105,8 @@ it closes, and a tooltip that lingers gets in the way. A select list opened over
 
 `context-menu`, `dropdown-menu`, `select` and `popover` read the shared module. The media menu
 (`MediaActions.tsx`) and the approval menu (`SdkPendingApprovalCard.tsx`) live in `session-ui`, which cannot
-import from `ui`, so they take the same values by hand. Neither tells the browser view that it is open. That is so today and
-stays a follow-up.
+import from `ui`, so they take the same values by hand. They close at once, and
+neither tells the browser view that it is open. Both are so today; registering them stays a follow-up.
 
 ## Claude's calls, for the owner to check
 

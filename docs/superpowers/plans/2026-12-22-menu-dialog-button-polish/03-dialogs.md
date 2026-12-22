@@ -8,8 +8,8 @@
 
 | Name | Classes it must carry |
 |---|---|
-| `dialogBackdrop` | `fixed inset-0 z-50 bg-black/30 dark:bg-black/37`, fade in 160ms, fade out 90ms |
-| `dialogSurface` | `bg-card text-card-foreground border-foreground/11 dialog-shadow rounded-[10px] border p-4 gap-3 outline-none`, open: `fade-in-0`, 5px `slide-in-from-bottom` behind `motion-safe:`, `duration-180 ease-quiet`; closed: fade out 90ms |
+| `dialogBackdrop` | `fixed inset-0 z-50 bg-black/30 dark:bg-black/37`, fade in 160ms |
+| `dialogSurface` | `bg-card text-card-foreground border-foreground/11 dialog-shadow rounded-[10px] border p-4 gap-3 outline-none`, open: `fade-in-0`, 5px `slide-in-from-bottom` behind `motion-safe:`, `duration-180 ease-quiet` |
 
 - [ ] Write failing tests in `dialog.test.tsx`: both kinds of dialog content carry `rounded-[10px]` and no `zoom-in-95`; `AlertDialogCancel` renders `data-variant="secondary"` and `data-size="sm"`; `AlertDialogAction` renders `data-size="sm"`.
 - [ ] Use the constants in both files. Positioning stays as it is in each. `AlertDialogContent` centres itself with Tailwind's `translate-*`, which writes the `translate` property, while the animation uses `transform`, so they don't clash. Check it in the browser anyway.
@@ -26,12 +26,13 @@
 - [ ] The framed windows and the command palette set their own `bg-dialog-shell`, radius and padding. Confirm those still win over `dialogSurface`, and add `border-foreground/11` in place of `border-border` on the four frames.
 - [ ] Type check, lint, tests next to changed files. Commit: `refactor(ui): align dialog contents with the quiet style`
 
-## Task 3: dialogs that vanish instead of fading
+## Task 3: dialogs that blank out as they close
 
-Some hosts render a dialog only while its data exists, with `open` always true, so closing removes it before it can fade: `TrustHostKeyDialog` (from `MachinesMenu`), `FlowInputDialog` (from `Workspace`, `TaskCard`, `ProjectGroup`, `TaskCreationDialogHost`) and `MoveFileDialog` (from `FileExplorer`). Check the other `{x && <SomethingDialog` hosts too: `WikiPanel`, `TaskHeader`.
+A closing dialog renders once more before it goes, so one that takes its text from cleared state fades out empty. Two do: the notification details in `NotificationPopover.tsx:167` and `DialogHost.tsx`, whose store resets its title and labels on dismiss.
 
-- [ ] Create `packages/ui/src/hooks/useDialogPayload.ts` with a test: `useDialogPayload<T>(value: T | null): { payload: T | null; openCount: number }`. `payload` is the current value, or the last one after it becomes null. `openCount` goes up each time the value goes from null to set.
-- [ ] Each host renders the dialog while `payload` exists, passes `open={value !== null}`, and uses `openCount` in its `key`, so every opening starts with fresh state as today.
-- [ ] `TrustHostKeyDialog` gets an `open` prop. Its host key check must not run or start while closed.
-- [ ] Test on `FlowInputDialog`'s host and `TrustHostKeyDialog`: after dismissal the content is still there with `data-state="closed"` until the exit ends (reuse the exit helpers from `menu-primitives.test.tsx`, moved to a shared test file), and reopening shows empty fields.
-- [ ] Commit: `fix(ui): let every dialog fade out`
+Dialogs rendered only while their data exists (`TrustHostKeyDialog`, `FlowInputDialog`, `MoveFileDialog`) are fine: they are removed with their content. Leave their keys and mounting alone. The host-key dialog's `key={machine.id}` is a safety matter: it stops one machine's fingerprint being shown for another.
+
+- [ ] Create `packages/ui/src/hooks/useLastValue.ts`: `useLastValue<T>(value: T | null): T | null` returns the current value, or the last non-null one. Use it in both hosts for display only. Resolving, dismissing and the buttons' handlers keep using the live state.
+- [ ] Tests, with an animation name stubbed: after dismissing, the ghost still shows the original title and text, for a notification, an alert and a confirm. A second confirm raised straight after shows its own text.
+- [ ] Go through the other dialogs for the same pattern: open one, close it, compare the ghost's text with the open text.
+- [ ] Commit: `fix(ui): keep dialog text while it fades out`

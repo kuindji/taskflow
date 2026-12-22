@@ -11,8 +11,9 @@ Never bring an app to the front: the owner is typing elsewhere. Drive a headless
   - Settings (every section), Appearance, Schedules, Flows
 - [ ] Repeat one menu and one dialog in **Gruvbox Dark**, **Nordic** and **Posterpole**. The main button's text colour is corrected there, so check that it looks intended.
 - [ ] Long text and small window (Review focus 5): at 900×600, open New Task, Commit, and Trust Host Key with long values. Nothing is clipped, and the footer stays reachable.
-- [ ] Motion: read computed `animation-duration` on an open and a closing menu, submenu, dialog and backdrop, and compare with the spec. Repeat with `prefers-reduced-motion: reduce` emulated: no movement, fade only.
-- [ ] Click a row of a closing menu, and press Enter twice quickly on a row (Review focus 3): nothing runs a second time. Do it for a menu inside a dialog too.
+- [ ] Motion: read computed `animation-duration` on an opening menu, submenu, select list, dialog and backdrop, and on the `[data-exit-ghost]` copy of each as it closes, and compare with the spec. Repeat with `prefers-reduced-motion: reduce` emulated: no movement, fade only.
+- [ ] The copy must be invisible as a copy: slow the exit to 2 seconds through injected CSS and compare a closing menu, a scrolled dialog, Settings and a dialog with typed text against the open state. No jump in position, size, scroll or text. No copy may appear while something stays open.
+- [ ] Behaviour (Review focus 1 and 2): right-click the same row twice quickly; pick an item that opens a dialog and one that opens a terminal and type at once; press Enter twice quickly on a row; Escape and Tab straight after closing a menu inside the Schedules window.
 - [ ] In a sandboxed Electron dev build, open a browser tab, then close a menu and a dialog over it. Capture frames during the fade: the page must not cover the menu. If Electron can't be driven without taking focus, leave this to the owner and say so.
 - [ ] Fix what you find, with a failing test first where one is possible. Get the fixes reviewed.
 - [ ] Clean up: stop the servers, delete the sandbox, screenshots, build output and `/tmp/tf-preview`.

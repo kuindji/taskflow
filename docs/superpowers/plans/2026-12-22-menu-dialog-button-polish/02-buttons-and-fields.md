@@ -27,6 +27,7 @@
 
 - [ ] Remove the accent override from the main button in: `TrustHostKeyDialog`, `NewProjectDialog`, `MissingLocationDialog`, `NewTaskDialog`, `ConnectBackendDialog` (sidebar), `ForkProjectDialog`, `RenameProjectDialog`, `CommitDialog` (workspace).
 - [ ] Replace `bg-destructive text-destructive-foreground hover:bg-destructive/90` with `variant="destructive"` in `MissingLocationDialog:111`, `TaskCard:393`, `Workspace:495`. In `DialogHost`, pass `variant` instead of merging `buttonVariants`, then stop exporting `buttonVariants` (and drop its lint comment) if nothing else imports it.
+- [ ] `--destructive-text` is corrected for card and background only. Check what every destructive button sits on. The notice bar in `EditorPaneImpl.tsx:415` is `bg-muted`, where it can fall to 1.7:1: make that bar `bg-card`.
 - [ ] List every `<Button` without a literal `variant`. The default is now accent instead of cream, so check each one is really the main action where it sits. Two accent buttons side by side, or an accent icon button in a toolbar, means that one becomes `secondary` or `ghost`. Record the ones you changed in the handoff.
 - [ ] Remove size and text overrides on `Button` that only repeated the old look: `text-[13px]` and `h-8 ... text-sm` on the font and model pickers in `components/settings/`. Those pickers act as fields, so give them `size="default"` (28px). Leave the deliberately tiny buttons (`h-5`, `h-4`) in panes and tabs.
 - [ ] Type check, lint, and run the tests next to each changed file. Commit: `refactor(ui): drop one-off button styles`
