@@ -9,11 +9,11 @@
 - **Section 2: done** on 2026-12-22 (`d0851bc8`, `7c69e734`, `39b95804`, review fixes `92b90843`, `be4aa7a5`, `773c8ae7`, `3967796b`, `5027b1b4`, `5de3443e`). Five rounds with Sol: 5, 2, 2, 2 and 1 medium findings, never a high one. Eight were confirmed and fixed; the other four are under "From Section 2", with why. `5de3443e` (start after the signal handlers) came after the last round.
 - **Section 3: done** on 2026-12-22 (`c6b158ed`, `0916d94a`, review fixes `3311e51e`, `6559020c`, `df51fe24`). Four rounds with Sol: 3, 2, 2 and 0 medium findings, never a high one; all seven fixed. All 157 UI test files pass.
 - **Section 4: done** on 2026-12-22 (`12be09f3`, `63094e51`, `f70a841e`, review fixes `3a332485`, `ca16e8ea`, `66998655`). Three rounds with Sol, the first over Sections 1–3 as a whole as well: 2, 1 and 2 medium findings, never a high one. Two were confirmed and fixed; the others are under "From Section 4", with why. Type check and lint are clean. The backend and shared suites had failures on the overloaded Mac; every failed file passes alone, except the known `startFlow` one. The UI did not change, so its suite was not run again.
-- Section 5: not started.
+- **Section 5: done** on 2026-12-22 (`8e8803dc`, `408befac`, `8c68cf24`, review fixes `320a69e4`, `7dfd8e28`, `1983adcc`, `73df328d`, `4dc92ef3`, `ed8accb6`). Seven rounds with Sol: one high finding in the first (a hanging SDK blocked the retry), then only medium and low ones, nearly all about two backends or a CLI downgrade overlapping with a check. The confirmed high and medium ones are fixed, each with a test that failed first. Sol graded two of those left alone as medium; they are marked under "From Section 5", with why. Type check and lint are clean, and the `sdk` tests pass on the last commit (492). The other backend, shared and UI suites ran before the review fixes, which only touch the store, the driver and `index.ts`. Their failures were the known `startFlow` one, and timing ones that pass alone.
 
 - Plan review done on 2026-12-22, three rounds with Sol: 18, 11 and 6 findings, all confirmed and fixed. The last fixes (lock changes under one mutex, `isUpdating` instead of a passed exclusion, a last session count just before `go`, one worker in the SDK store) were checked against the code but not sent to Sol again, because none changed a design. The section reviews cover them.
 
-**Next step:** Section 5 (`05-claude-sdk.md`), all its tasks, then its review. Mind the gate at its end in `chain.md`.
+**Next step:** none for an agent. This is the gate at the end of Section 5: the owner tries it, and asks for the merge, version bump and push. What to try and what the merge needs is under "For the owner" and "At the merge".
 
 Update this file at the end of each section: what is done, commit hashes, anything that differs from the plan.
 
@@ -101,9 +101,58 @@ The owner's real Kimi went from 0.29.2 to 2.10.2 at 18:46 that day through Kimi'
 
 Testing notes: allow `ps` in the sandbox profile (`(allow process-exec (with no-sandbox) (literal "/bin/ps"))`), or the lock has no start times and closing sessions fails. Give the sandbox its own Node: the owner's Node folder also holds their real `opencode` and `pi`. `SHELL=/bin/sh` spares tests the slow login shell. On this Mac under load, suites fail on 5-second limits; rerun the failed files with `--timeout 20000`.
 
+## From Section 5
+
+Code: `packages/backend/src/services/sdk/claude-sdk-store.ts`; the choice and the retry in `claude-driver.ts` (`start`, `startOn`, `failStartup`); wiring in `index.ts`; `CLAUDE_SDK_INFO` in `handlers/provider-updates.ts`; `components/settings/sections/ClaudeSdkRow.tsx`. Fake Claude queries moved to `packages/backend/tests/fake-claude-query.ts`.
+
+Differences from the plan:
+- `taskflow.json` beside each download also keeps the Claude Code version from npm's manifest, so the match can be checked again after a restart.
+- When the CLI is older than the active SDK, that SDK is dropped at once, before a replacement is looked for.
+- A stored SDK that fits is used before npm is asked.
+- `bad.json` is read again before a version is activated, restored or gone back to, because another backend may have added to it.
+- The backend passes the settings file's `useBuiltInSdk` to the store at each Claude launch, check and info request. Settings are shared between backends, and only the one that saves them gets the event.
+- A failed start waits for the read loop no longer than `stopTimeoutMs`. Without the limit a hanging SDK blocked the retry on the built-in one.
+- A download that doesn't import is skipped until the next restart, not for good.
+
+Tried with a compiled backend whose built-in SDK was 0.3.341, in a sandbox, with the real CLI 2.1.355:
+
+| | Result |
+|---|---|
+| Following | on 0.3.355 after about 15 seconds |
+| Session on the downloaded SDK (Haiku) | prompt, tool approval, image, interrupt, and resume after a backend restart all work |
+| Downloaded SDK that throws, that throws after spawning Claude, or that fails after Claude has started; new and resumed sessions | the session runs on the built-in SDK, the version is in `bad.json`, the first Claude process is gone |
+| `useBuiltInSdk` changed straight in `settings.json` | built-in at once, and back on 0.3.355 within a second after turning it off |
+
+The table is from `320a69e4`. After the later store fixes, the store alone was run against the real npm on `ed8accb6`: follow, downgrade, upgrade, restart and a bad mark all chose the right version.
+
+One first run of the "throws" case answered "Not logged in · Please run /login". It did not come back in two repeats or in any other run, and the cause is not known.
+
+Left alone (low, or not reachable):
+- A wish that was replaced during its download may still be recorded. It is checked at every load and never switched to.
+- The settings row can be wrong for a moment after reconnecting to an older backend.
+- The switch in Settings can be out of date after another backend changes it, like every other shared setting.
+- Records without `claudeCodeVersion` are taken by checksum only. Only an unreleased commit wrote those.
+- Sol: medium. An SDK marked bad during the one small write that records it as the fallback leaves the record without a usable fallback. The running backend keeps the module it has loaded, and a restarted one uses the built-in SDK, so sessions start either way.
+- Sol: medium. After a CLI downgrade that installed its own SDK, then an upgrade to a version whose SDK is not stored, a backend that can't reach npm stays on the SDK of the downgrade although a slightly newer one is stored. Sessions work, and the next check with npm corrects it.
+- Going back to an SDK that another backend has marked bad lasts until `bad.json` is read, a few milliseconds. A session started in between retries on the built-in SDK.
+
+Testing notes: run UI tests from the repo root, or `pen-icons` doesn't resolve. Oxlint ignores worktrees: use a copy of `.oxlintrc.json` without that ignore, on TypeScript files only. The SDK hides the pid of a wrapped Claude process; read it with `ps`.
+
+## For the owner
+
+- Desktop: the updates icon in the sidebar's bottom toolbar with a real CLI update, and Settings → Claude → `Use built-in SDK`. The row there names the version in use.
+- Not tried by anyone: updating Antigravity. No older build exists.
+- Not fixed: Kimi SDK chats offer only "deny" for shell commands that ask for approval (see "From Section 4").
+
+## At the merge
+
+`main` now has the provider limits (TSK-32). A trial merge on 2026-12-22 conflicts in `packages/backend/src/index.ts`, `packages/backend/src/services/runtime-detector.ts`, `packages/shared/src/constants.ts` and `packages/ui/src/lib/test-ws-server.ts`.
+
+`main` reads Claude's limits with `createClaudeReader()`, which uses the built-in SDK's `query`. After merging, pass it the store's: `createClaudeReader({ queryFn: (args) => claudeSdkStore.active().query(args) })`. The store must be created before it. The reader has no retry on the built-in SDK, so a broken download would fail a reading, until a session start marks that version bad.
+
 ## Facts
 
-- t3code clone: `/tmp/t3code-upstream.6pRZ/repo` at `7d71ff40` (deleted in 5.4). If it is gone, shallow-clone `https://github.com/pingdotgg/t3code` into a new empty temporary folder. Useful: `packages/provider-core/src/server/maintenanceResolver.ts`, `apps/server/src/provider/providerMaintenanceRunner.ts`, `apps/server/src/provider/Drivers/ClaudeMaintenance.ts`, `apps/server/src/provider/antigravityCliRelease.ts`.
+- The t3code clone (`7d71ff40`) was deleted in 5.4. If you need it again, shallow-clone `https://github.com/pingdotgg/t3code` into a new empty temporary folder. Useful: `packages/provider-core/src/server/maintenanceResolver.ts`, `apps/server/src/provider/providerMaintenanceRunner.ts`, `apps/server/src/provider/Drivers/ClaudeMaintenance.ts`, `apps/server/src/provider/antigravityCliRelease.ts`.
 - **Sandbox recipe for updates.** Run installers with a throwaway home and npm prefix, under a profile that blocks writes to the real ones:
   ```
   (version 1)(allow default)(deny file-write* (subpath "/Users") (subpath "/opt") (subpath "/usr/local") (subpath "/Applications") (subpath "/Library"))
