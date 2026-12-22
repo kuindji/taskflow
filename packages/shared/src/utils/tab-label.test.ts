@@ -1,4 +1,4 @@
-import { describe, expect, it } from "bun:test";
+import { afterAll, beforeAll, describe, expect, it } from "bun:test";
 import { shortTabLabel, TAB_LABEL_MAX } from "./tab-label";
 
 const FAMILY = "👨‍👩‍👧‍👦";
@@ -22,5 +22,23 @@ describe("shortTabLabel", () => {
         expect(shortTabLabel(FAMILY.repeat(24))).toBe(FAMILY.repeat(24));
         expect(shortTabLabel(`${"a".repeat(22)}${FAMILY}bc`)).toBe(`${"a".repeat(22)}${FAMILY}…`);
         expect(shortTabLabel(`${"a".repeat(23)}${FAMILY}bc`)).toBe(`${"a".repeat(23)}…`);
+    });
+});
+
+describe("shortTabLabel without Intl.Segmenter", () => {
+    const original = Object.getOwnPropertyDescriptor(Intl, "Segmenter");
+    beforeAll(() => {
+        Reflect.deleteProperty(Intl, "Segmenter");
+    });
+    afterAll(() => {
+        if (original) Object.defineProperty(Intl, "Segmenter", original);
+    });
+
+    it.each([FAMILY, "👍🏽", "🇳🇱", "❤️", "e\u0301", "🏴󠁧󠁢󠁳󠁣󠁴󠁿"])("does not split %s", (character) => {
+        expect("Segmenter" in Intl).toBe(false);
+        const kept = `${"a".repeat(22)}${character}`;
+        expect(shortTabLabel(character.repeat(24))).toBe(character.repeat(24));
+        expect(shortTabLabel(`${kept}bc`)).toBe(`${kept}…`);
+        expect(shortTabLabel(`${"a".repeat(23)}${character}bc`)).toBe(`${"a".repeat(23)}…`);
     });
 });
