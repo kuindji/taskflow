@@ -69,6 +69,7 @@ let sendsSettled: Promise<void>;
 /** Holds up the look-ups of the save. */
 let lookupAfterFence: Promise<void>;
 let lookupFails: boolean;
+let devServersRead: Promise<void>;
 let lateTurns: string[];
 /** What the coordinator did, in order. */
 let log: string[];
@@ -169,6 +170,7 @@ beforeEach(async () => {
     sendsSettled = Promise.resolve();
     lookupAfterFence = Promise.resolve();
     lookupFails = false;
+    devServersRead = Promise.resolve();
     lateTurns = [];
     log = [];
     const resumer: RestartResumerControl = {
@@ -204,6 +206,7 @@ beforeEach(async () => {
         },
         scheduleName: async (id) => `Schedule ${id}`,
         listDevServerPids: async (ids) => {
+            await devServersRead;
             if (lookupFails) throw new Error("EACCES");
             return new Map([...devServers].filter(([id]) => ids.has(id)));
         },
@@ -646,6 +649,19 @@ describe("cancel and quit during a commit", () => {
         await Bun.sleep(20);
         await expectUndone(false);
         expect(await file.read()).toEqual(older);
+    });
+
+    it("a cancel doesn't wait for a look-up that hangs", async () => {
+        addChat("a");
+        await coordinator.begin("w1");
+        const hang = deferred();
+        devServersRead = hang.promise;
+        const commit = coordinator.commit("w1", FORCE);
+        await Bun.sleep(20);
+        expect(await coordinator.cancel("w1")).toEqual({ outcome: "cancelled" });
+        await expectUndone(false);
+        hang.resolve();
+        expect(await commit).toMatchObject({ outcome: "not-ready" });
     });
 
     it("leaves the gate to a data folder change that closes it right after the cancel", async () => {

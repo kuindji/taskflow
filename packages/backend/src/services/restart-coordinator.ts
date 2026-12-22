@@ -99,6 +99,9 @@ interface Attempt {
     abort: AbortController;
     pausedResumer: boolean;
     fenced: boolean;
+    /** Resolves when it has won or everything is undone; `result` may take longer. */
+    ended: Promise<void>;
+    markEnded(): void;
     result: Promise<RestartCommitResult>;
 }
 
@@ -437,7 +440,10 @@ function createRestartCoordinator(deps: RestartCoordinatorDeps): RestartCoordina
             outcome = { failure: errorMessage(error) };
         }
         // Whatever failed after it, the restart has begun.
-        if (hasCommitted()) return { outcome: "committed" };
+        if (hasCommitted()) {
+            attempt.markEnded();
+            return { outcome: "committed" };
+        }
 
         if (attempt.fenced) sessions.setLaunchFence(false);
         if (attempt.pausedResumer && !quitting) resumer.unpause();
@@ -448,6 +454,7 @@ function createRestartCoordinator(deps: RestartCoordinatorDeps): RestartCoordina
         });
         running = null;
         applyHolds();
+        attempt.markEnded();
         if (outcome !== "committed" && outcome !== "not-ready") {
             return { outcome: "save-failed", message: outcome.failure };
         }
@@ -493,7 +500,7 @@ function createRestartCoordinator(deps: RestartCoordinatorDeps): RestartCoordina
         async cancel(waitId) {
             if (!hasCommitted()) {
                 retire(waitId);
-                if (running?.waitId === waitId) await running.result.catch(() => undefined);
+                if (running?.waitId === waitId) await running.ended;
                 applyHolds();
             }
             return { outcome: hasCommitted() ? "committed" : "cancelled" };
@@ -511,12 +518,15 @@ function createRestartCoordinator(deps: RestartCoordinatorDeps): RestartCoordina
             if (quitting || isReplaced || refusedIds.has(waitId)) {
                 return { outcome: "not-ready", status: await status() };
             }
+            const end = Promise.withResolvers<undefined>();
             const attempt: Attempt = {
                 waitId,
                 options,
                 abort: new AbortController(),
                 pausedResumer: false,
                 fenced: false,
+                ended: end.promise,
+                markEnded: () => end.resolve(undefined),
                 // Starts after `running` is set.
                 result: Promise.resolve().then(() => runAttempt(attempt)),
             };
@@ -539,7 +549,7 @@ function createRestartCoordinator(deps: RestartCoordinatorDeps): RestartCoordina
 
         async onSessionsStopped() {
             if (!committed) {
-                await running?.result.catch(() => undefined);
+                await running?.ended;
                 await file.removeAll();
                 return;
             }
