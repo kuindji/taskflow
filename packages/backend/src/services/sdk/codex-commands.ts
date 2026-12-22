@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "util";
 import type { SdkCommand } from "@taskflow/shared";
 import { parseSlashCommand, toSdkCommand } from "./sdk-commands";
 
@@ -94,4 +95,42 @@ export function routeCodexPrompt(
     if (skill) return { kind: "skill", skill, args };
     if (skills === null) return { kind: "skills-needed" };
     return { kind: "refused", message: `Codex has no /${name} command in SDK chat.` };
+}
+
+/** The parts of a thread's settings that decide what a turn may touch, as Codex names them. */
+export interface CodexThreadAccess {
+    approvalPolicy?: unknown;
+    approvalsReviewer?: unknown;
+    sandboxPolicy?: unknown;
+}
+
+/** What Codex assumes for a field a sandbox policy leaves out. */
+const SANDBOX_POLICY_DEFAULTS: Record<string, Record<string, unknown>> = {
+    readOnly: { networkAccess: false },
+    workspaceWrite: {
+        writableRoots: [],
+        networkAccess: false,
+        excludeSlashTmp: false,
+        excludeTmpdirEnvVar: false,
+    },
+    externalSandbox: { networkAccess: "restricted" },
+};
+
+function completeSandboxPolicy(policy: unknown): unknown {
+    if (!isRecord(policy) || typeof policy.type !== "string") return policy;
+    return { ...SANDBOX_POLICY_DEFAULTS[policy.type], ...policy };
+}
+
+/** Whether Codex reports exactly the access asked for; what wasn't asked for isn't compared. */
+export function codexAccessMatches(asked: CodexThreadAccess, reported: CodexThreadAccess): boolean {
+    return (
+        (asked.approvalPolicy === undefined || asked.approvalPolicy === reported.approvalPolicy) &&
+        (asked.approvalsReviewer === undefined ||
+            asked.approvalsReviewer === reported.approvalsReviewer) &&
+        (asked.sandboxPolicy === undefined ||
+            isDeepStrictEqual(
+                completeSandboxPolicy(asked.sandboxPolicy),
+                completeSandboxPolicy(reported.sandboxPolicy),
+            ))
+    );
 }

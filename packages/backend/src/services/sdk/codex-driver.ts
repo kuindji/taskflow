@@ -42,10 +42,12 @@ import { inheritedAgentHome } from "../agent-accounts";
 import { extractToolOutputImageBlocks } from "../media/tool-images";
 import {
     buildCodexCommands,
+    codexAccessMatches,
     parseCodexSkills,
     routeCodexPrompt,
     type CodexRoute,
     type CodexSkill,
+    type CodexThreadAccess,
 } from "./codex-commands";
 import type { StopProcess } from "../process-stopper";
 import { buildShellPath } from "../shell-path";
@@ -422,11 +424,28 @@ interface CodexCommandTurn {
     kind: "compact" | "review";
     /** What the user typed, shown as the turn's user message. */
     typedText: string;
+    /** The request that starts the turn is written; until then no event can belong to it. */
+    requested: boolean;
     /** Null until Codex shows the turn exists. */
     turnId: string | null;
     /** Resolves when `turnId` is set; rejects when the session ends first. */
     started: ReturnType<typeof Promise.withResolvers<undefined>>;
+    /**
+     * The id `turn/interrupt` accepts. A review runs as a nested turn: its items and completion
+     * carry `turnId`, and only `turn/started` names the nested one.
+     */
+    interruptId: string | null;
+    /** Resolves with `interruptId`, or null when the turn or the session ends first. */
+    interruptible: ReturnType<typeof Promise.withResolvers<string | null>>;
+    /** compact: Codex reported the context size during this turn. */
     contextSizeReported: boolean;
+    /** review: past `exitedReviewMode`; until then agent messages are the reviewer's raw output. */
+    reviewExited: boolean;
+}
+
+function secondsToIso(value: unknown): string | undefined {
+    const seconds = asNumber(value);
+    return seconds !== undefined ? new Date(seconds * 1000).toISOString() : undefined;
 }
 
 /** `turn/start` input: a skill entry if any, the text (omitted when empty), then one `localImage` per image. */
@@ -1004,6 +1023,11 @@ export class CodexAppServerDriver implements SdkSessionDriver {
             if (isCodexApprovalPolicy(result.approvalPolicy)) {
                 threadDefaultApprovalPolicy = result.approvalPolicy;
             }
+            reportedAccess = {
+                approvalPolicy: result.approvalPolicy,
+                approvalsReviewer: result.approvalsReviewer,
+                sandboxPolicy: result.sandbox,
+            };
             if (isSandboxPolicyObject(result.sandbox)) {
                 const cloned = cloneJsonRecord(result.sandbox);
                 threadEffectiveSandboxPolicy = cloned;
@@ -1113,6 +1137,9 @@ export class CodexAppServerDriver implements SdkSessionDriver {
         const pendingByRpcKey = new Map<string, PendingCodexRequest>();
         const pendingPrompts: CodexPendingPrompt[] = [];
         let commandTurn: CodexCommandTurn | null = null;
+        /** The access Codex last said this thread has. */
+        let reportedAccess: CodexThreadAccess = {};
+        let wakeSettingsWait: (() => void) | null = null;
         let dispatchingTurn = false;
         let drainingQueue = false;
         let setConfigQueue: Promise<void> = Promise.resolve();
@@ -1300,7 +1327,17 @@ export class CodexAppServerDriver implements SdkSessionDriver {
             const started = Promise.withResolvers<undefined>();
             // Nobody may be waiting any more when the session ends.
             started.promise.catch(() => undefined);
-            return { kind, typedText, turnId: null, started, contextSizeReported: false };
+            return {
+                kind,
+                typedText,
+                requested: false,
+                turnId: null,
+                started,
+                interruptId: null,
+                interruptible: Promise.withResolvers<string | null>(),
+                contextSizeReported: false,
+                reviewExited: false,
+            };
         };
 
         /** The first evidence of a command's turn: Codex echoes no user message, so show the typed text. */
@@ -1323,6 +1360,53 @@ export class CodexAppServerDriver implements SdkSessionDriver {
                 },
             });
             command.started.resolve(undefined);
+        };
+
+        const setInterruptId = (command: CodexCommandTurn, id: string): void => {
+            command.interruptId = id;
+            command.interruptible.resolve(id);
+        };
+
+        /** The review `turnId` belongs to, or may belong to while its id is still unknown. */
+        const reviewOf = (turnId: string): CodexCommandTurn | null =>
+            commandTurn?.kind === "review" &&
+            commandTurn.requested &&
+            (commandTurn.turnId ?? turnId) === turnId
+                ? commandTurn
+                : null;
+
+        /** Handles a review's own bookkeeping items; false for the ones the chat shows. */
+        const consumeReviewItem = (turnId: string, rawItem: Record<string, unknown>): boolean => {
+            const review = reviewOf(turnId);
+            if (!review) return false;
+            switch (rawItem.type) {
+                case "enteredReviewMode":
+                    bindCommandTurn(review, turnId);
+                    return true;
+                case "exitedReviewMode":
+                    review.reviewExited = true;
+                    return true;
+                case "userMessage":
+                    // Codex's own review prompt; the typed text is already shown.
+                    return true;
+                case "agentMessage":
+                    return !review.reviewExited;
+                default:
+                    return false;
+            }
+        };
+
+        /** Puts an event that names a review's nested turn on the turn the chat knows. */
+        const onCommandTurn = (params: Record<string, unknown>): Record<string, unknown> =>
+            commandTurn?.turnId && params.turnId === commandTurn.interruptId
+                ? { ...params, turnId: commandTurn.turnId }
+                : params;
+
+        /** Lets go of everyone waiting for a turn to start, when the session ends first. */
+        const releaseTurnWaits = (): void => {
+            resolveTurnStartWaiters(null);
+            commandTurn?.interruptible.resolve(null);
+            wakeSettingsWait?.();
         };
 
         const failCommandStart = (): void => {
@@ -2120,12 +2204,16 @@ export class CodexAppServerDriver implements SdkSessionDriver {
             }
         };
 
-        /** Routes a name the driver doesn't know yet, after one more try at the skill list. */
-        const routeAfterLoadingSkills = async (prompt: CodexPendingPrompt): Promise<CodexRoute> => {
-            await loadSkills().catch(() => undefined);
+        const assertOpen = (): void => {
             if (closed || closing || forceStopping) {
                 throw new SdkDefinitivePreDeliveryError("Codex SDK session is closed");
             }
+        };
+
+        /** Routes a name the driver doesn't know yet, after one more try at the skill list. */
+        const routeAfterLoadingSkills = async (prompt: CodexPendingPrompt): Promise<CodexRoute> => {
+            await loadSkills().catch(() => undefined);
+            assertOpen();
             const route = routeCodexPrompt(prompt.text, prompt.images.length > 0, skills);
             if (route.kind === "skills-needed") {
                 throw new SdkDefinitivePreDeliveryError("Couldn't load Codex skills");
@@ -2139,6 +2227,7 @@ export class CodexAppServerDriver implements SdkSessionDriver {
          */
         const dispatchCompact = async (typedText: string): Promise<void> => {
             const command = createCommandTurn("compact", typedText);
+            command.requested = true;
             commandTurn = command;
             try {
                 await Promise.race([
@@ -2156,6 +2245,118 @@ export class CodexAppServerDriver implements SdkSessionDriver {
             }
         };
 
+        /**
+         * `review/start` takes no settings, so the chat's go to the thread first, and the review is
+         * only requested once Codex reports exactly that access. Codex reports nothing when
+         * nothing changed. Runs inside `setConfigQueue`, so no setting changes in between.
+         */
+        const applyAccessAndRequestReview = async (
+            command: CodexCommandTurn,
+            instructions: string | null,
+        ): Promise<{ reply: Promise<unknown> }> => {
+            assertOpen();
+            const deadline = Date.now() + this.initTimeoutMs;
+            const approvalPolicy = currentApprovalPolicy ?? threadDefaultApprovalPolicy;
+            const access = {
+                approvalPolicy,
+                approvalsReviewer: codexApprovalsReviewer({
+                    approvalPolicy,
+                    dangerouslyBypassApprovalsAndSandbox: dangerouslyBypass,
+                }),
+                sandboxPolicy: resolveTurnSandboxPolicy(),
+            };
+            try {
+                await rpc.request(
+                    "thread/settings/update",
+                    {
+                        threadId,
+                        ...(currentModel ? { model: currentModel } : {}),
+                        ...(currentEffort ? { effort: currentEffort } : {}),
+                        ...access,
+                    },
+                    { timeoutMs: this.initTimeoutMs },
+                );
+            } catch (err) {
+                const reason = err instanceof Error ? err.message : String(err);
+                throw new SdkDefinitivePreDeliveryError(
+                    `Couldn't apply this chat's settings to the review: ${reason}`,
+                    { cause: err },
+                );
+            }
+            if (currentModel) modelSentOnPriorTurn = true;
+            if (currentEffort) effortSentOnPriorTurn = true;
+
+            while (!codexAccessMatches(access, reportedAccess)) {
+                assertOpen();
+                const remaining = deadline - Date.now();
+                if (remaining <= 0) {
+                    throw new SdkDefinitivePreDeliveryError(
+                        "Codex didn't confirm this chat's permissions, so the review was not started",
+                    );
+                }
+                await new Promise<void>((resolve) => {
+                    const timer = setTimeout(resolve, remaining);
+                    wakeSettingsWait = () => {
+                        clearTimeout(timer);
+                        resolve();
+                    };
+                });
+                wakeSettingsWait = null;
+            }
+            assertOpen();
+
+            command.requested = true;
+            const reply = rpc.request(
+                "review/start",
+                {
+                    threadId,
+                    target: instructions
+                        ? { type: "custom", instructions }
+                        : { type: "uncommittedChanges" },
+                },
+                { timeoutMs: this.initTimeoutMs },
+            );
+            // The review's own events may settle the dispatch before this does.
+            reply.catch(() => undefined);
+            return { reply };
+        };
+
+        const dispatchReview = async (
+            typedText: string,
+            instructions: string | null,
+        ): Promise<void> => {
+            const command = createCommandTurn("review", typedText);
+            commandTurn = command;
+            try {
+                const request = setConfigQueue.then(() =>
+                    applyAccessAndRequestReview(command, instructions),
+                );
+                setConfigQueue = request.then(
+                    () => undefined,
+                    () => undefined,
+                );
+                const { reply } = await request;
+                await Promise.race([
+                    command.started.promise,
+                    reply.then((response) => {
+                        const turn =
+                            isRecord(response) && isRecord(response.turn) ? response.turn : {};
+                        const turnId = asString(turn.id);
+                        if (!turnId) throw new Error("Codex didn't name the review's turn");
+                        bindCommandTurn(command, turnId, secondsToIso(turn.startedAt));
+                    }),
+                ]);
+            } catch (err) {
+                // An event of the review already arrived: Codex took it, whatever the reply says.
+                if (command.turnId !== null) return;
+                const refused = err instanceof JsonRpcError;
+                if (refused || err instanceof SdkDefinitivePreDeliveryError) commandTurn = null;
+                // Otherwise `command` stays, so a review that starts late is still recognised.
+                if (refused) throw new SdkDefinitivePreDeliveryError(err.message, { cause: err });
+                throw err;
+            }
+        };
+
         const dispatchTurn = async (prompt: CodexPendingPrompt): Promise<void> => {
             if (!threadId) {
                 throw new Error("Codex thread is not initialized");
@@ -2166,6 +2367,8 @@ export class CodexAppServerDriver implements SdkSessionDriver {
                 known.kind === "skills-needed" ? await routeAfterLoadingSkills(prompt) : known;
             if (route.kind === "refused") throw new SdkDefinitivePreDeliveryError(route.message);
             if (route.kind === "compact") return dispatchCompact(text);
+            if (route.kind === "review") return dispatchReview(text, route.instructions);
+            commandTurn = null;
             const skill = route.kind === "skill" ? route.skill : undefined;
             const wireText =
                 route.kind === "skill" ? `$${route.skill.name} ${route.args}`.trim() : text;
@@ -2213,13 +2416,7 @@ export class CodexAppServerDriver implements SdkSessionDriver {
             if (isRecord(response) && isRecord(response.turn)) {
                 const returnedTurnId = asString(response.turn.id);
                 if (returnedTurnId) {
-                    const startedAtSec = asNumber(response.turn.startedAt);
-                    ensureTurnStarted(
-                        returnedTurnId,
-                        startedAtSec !== undefined
-                            ? new Date(startedAtSec * 1000).toISOString()
-                            : undefined,
-                    );
+                    ensureTurnStarted(returnedTurnId, secondsToIso(response.turn.startedAt));
                     if (!userMessageIdByTurn.has(returnedTurnId)) {
                         const fallbackUserId = `user-${returnedTurnId}`;
                         if (!completedTurnIds.has(returnedTurnId)) {
@@ -2329,9 +2526,10 @@ export class CodexAppServerDriver implements SdkSessionDriver {
             }
         };
 
-        const handleNotification = (method: string, params: unknown): void => {
+        const handleNotification = (method: string, rawParams: unknown): void => {
             if (closing || closed) return;
-            if (!isRecord(params)) return;
+            if (!isRecord(rawParams)) return;
+            const params = onCommandTurn(rawParams);
 
             const notifThreadId = asString(params.threadId);
             if (threadId && notifThreadId && notifThreadId !== threadId) {
@@ -2343,13 +2541,19 @@ export class CodexAppServerDriver implements SdkSessionDriver {
                     if (!isRecord(params.turn)) return;
                     const turnId = asString(params.turn.id);
                     if (!turnId) return;
-                    const startedAtSec = asNumber(params.turn.startedAt);
-                    const startedAt =
-                        startedAtSec !== undefined
-                            ? new Date(startedAtSec * 1000).toISOString()
-                            : undefined;
+                    const startedAt = secondsToIso(params.turn.startedAt);
                     if (commandTurn?.kind === "compact" && !startedTurnIds.has(turnId)) {
+                        setInterruptId(commandTurn, turnId);
                         bindCommandTurn(commandTurn, turnId, startedAt);
+                        return;
+                    }
+                    const rootTurnId =
+                        asString(params.turn.rootTurnId) ?? commandTurn?.turnId ?? null;
+                    const review = reviewOf(rootTurnId ?? turnId);
+                    if (review) {
+                        setInterruptId(review, turnId);
+                        // Without a root id, the reply names the review's turn.
+                        if (rootTurnId) bindCommandTurn(review, rootTurnId, startedAt);
                         return;
                     }
                     ensureTurnStarted(turnId, startedAt);
@@ -2364,7 +2568,10 @@ export class CodexAppServerDriver implements SdkSessionDriver {
                         activeTurnId = null;
                     }
                     const command = commandTurn?.turnId === turnId ? commandTurn : null;
-                    if (command) commandTurn = null;
+                    if (command) {
+                        commandTurn = null;
+                        command.interruptible.resolve(null);
+                    }
                     for (const id of [...runningToolItemIds]) {
                         const existing = activeItemsById.get(id);
                         if (!existing || existing.turnId === turnId) {
@@ -2379,11 +2586,8 @@ export class CodexAppServerDriver implements SdkSessionDriver {
                             : rawStatus === "failed"
                               ? "failed"
                               : "completed";
-                    const completedAtSec = asNumber(params.turn.completedAt);
                     const finishedAt =
-                        completedAtSec !== undefined
-                            ? new Date(completedAtSec * 1000).toISOString()
-                            : new Date().toISOString();
+                        secondsToIso(params.turn.completedAt) ?? new Date().toISOString();
                     const errInfo = params.turn.error ? formatTurnError(params.turn.error) : null;
                     const turnUsage = turnUsageByTurnId.get(turnId);
                     turnUsageByTurnId.delete(turnId);
@@ -2441,13 +2645,13 @@ export class CodexAppServerDriver implements SdkSessionDriver {
                 }
                 case "item/started": {
                     const turnId = asString(params.turnId) ?? activeTurnId ?? "turn";
-                    if (!isRecord(params.item)) return;
+                    if (!isRecord(params.item) || consumeReviewItem(turnId, params.item)) return;
                     mapAndEmitThreadItem(turnId, params.item, false, asNumber(params.startedAtMs));
                     return;
                 }
                 case "item/completed": {
                     const turnId = asString(params.turnId) ?? activeTurnId ?? "turn";
-                    if (!isRecord(params.item)) return;
+                    if (!isRecord(params.item) || consumeReviewItem(turnId, params.item)) return;
                     mapAndEmitThreadItem(turnId, params.item, true, asNumber(params.completedAtMs));
                     return;
                 }
@@ -2456,6 +2660,7 @@ export class CodexAppServerDriver implements SdkSessionDriver {
                     const itemId = asString(params.itemId);
                     const delta = asString(params.delta);
                     if (!itemId || !delta) return;
+                    if (reviewOf(turnId)?.reviewExited === false) return;
                     let existing = activeItemsById.get(itemId);
                     if (!existing) {
                         const createdAt = new Date().toISOString();
@@ -2724,6 +2929,14 @@ export class CodexAppServerDriver implements SdkSessionDriver {
                     }
                     return;
                 }
+                case "thread/settings/updated": {
+                    if (!isRecord(params.threadSettings)) return;
+                    const { approvalPolicy, approvalsReviewer, sandboxPolicy } =
+                        params.threadSettings;
+                    reportedAccess = { approvalPolicy, approvalsReviewer, sandboxPolicy };
+                    wakeSettingsWait?.();
+                    return;
+                }
                 case "skills/changed": {
                     skillsRevision += 1;
                     skills = null;
@@ -2758,7 +2971,7 @@ export class CodexAppServerDriver implements SdkSessionDriver {
             responder: JsonRpcServerRequestResponder,
         ): void => {
             if (closing || closed) return;
-            const params = isRecord(req.params) ? req.params : {};
+            const params = isRecord(req.params) ? onCommandTurn(req.params) : {};
             const reqThreadId = asString(params.threadId);
             if (threadId && reqThreadId && reqThreadId !== threadId) {
                 void responder
@@ -3055,7 +3268,7 @@ export class CodexAppServerDriver implements SdkSessionDriver {
             onExit: (info) => {
                 clearCommandCaptureTimers();
                 this.activeClients.delete(rpc);
-                resolveTurnStartWaiters(null);
+                releaseTurnWaits();
                 failCommandStart();
                 if (closing || !started || exitNotified) return;
                 closed = true;
@@ -3270,6 +3483,9 @@ export class CodexAppServerDriver implements SdkSessionDriver {
 
             activeSteering: true,
 
+            steeringPaused: () =>
+                commandTurn !== null && (commandTurn.turnId !== null || dispatchingTurn),
+
             listCommands: async () => {
                 if (skills === null) await loadSkills().catch(() => undefined);
                 return buildCodexCommands(skills ?? []);
@@ -3396,7 +3612,7 @@ export class CodexAppServerDriver implements SdkSessionDriver {
                 if (opts?.force) {
                     clearCommandCaptureTimers();
                     forceStopping = true;
-                    resolveTurnStartWaiters(null);
+                    releaseTurnWaits();
                     try {
                         await rpc.close({ force: true });
                         this.activeClients.delete(rpc);
@@ -3421,23 +3637,35 @@ export class CodexAppServerDriver implements SdkSessionDriver {
                 const deadline = Date.now() + this.interruptTimeoutMs;
                 let targetTurnId = activeTurnId;
 
-                if (targetTurnId === null && dispatchingTurn) {
-                    targetTurnId = await new Promise<string | null>((resolve, reject) => {
-                        const remaining = Math.max(0, deadline - Date.now());
-                        const onTurnId = (id: string | null) => {
-                            clearTimeout(timer);
-                            resolve(id);
-                        };
-                        const timer = setTimeout(() => {
-                            turnStartWaiters.delete(onTurnId);
-                            reject(
-                                new Error(
-                                    `Codex interrupt timed out after ${this.interruptTimeoutMs}ms while turn was starting`,
+                /** Waits for an id Codex hasn't sent yet, up to the interrupt's deadline. */
+                const beforeDeadline = async (id: Promise<string | null>) => {
+                    let timer: ReturnType<typeof setTimeout> | undefined;
+                    const timeout = new Promise<never>((_resolve, reject) => {
+                        timer = setTimeout(
+                            () =>
+                                reject(
+                                    new Error(
+                                        `Codex interrupt timed out after ${this.interruptTimeoutMs}ms while turn was starting`,
+                                    ),
                                 ),
-                            );
-                        }, remaining);
-                        turnStartWaiters.add(onTurnId);
+                            Math.max(0, deadline - Date.now()),
+                        );
                     });
+                    try {
+                        return await Promise.race([id, timeout]);
+                    } finally {
+                        clearTimeout(timer);
+                    }
+                };
+
+                if (targetTurnId === null && dispatchingTurn) {
+                    const turnStart = Promise.withResolvers<string | null>();
+                    turnStartWaiters.add(turnStart.resolve);
+                    try {
+                        targetTurnId = await beforeDeadline(turnStart.promise);
+                    } finally {
+                        turnStartWaiters.delete(turnStart.resolve);
+                    }
                 }
 
                 if (closed || closing || forceStopping || !targetTurnId) {
@@ -3447,6 +3675,16 @@ export class CodexAppServerDriver implements SdkSessionDriver {
                     return;
                 }
 
+                let interruptId = targetTurnId;
+                if (commandTurn?.turnId === targetTurnId) {
+                    const nestedId =
+                        commandTurn.interruptId ??
+                        (await beforeDeadline(commandTurn.interruptible.promise));
+                    if (closed || closing || forceStopping) return;
+                    if (!nestedId || activeTurnId !== targetTurnId) return;
+                    interruptId = nestedId;
+                }
+
                 const remainingMs = deadline - Date.now();
                 if (remainingMs <= 0) {
                     throw new Error(`Codex interrupt timed out after ${this.interruptTimeoutMs}ms`);
@@ -3454,7 +3692,7 @@ export class CodexAppServerDriver implements SdkSessionDriver {
 
                 await rpc.request(
                     "turn/interrupt",
-                    { threadId, turnId: targetTurnId },
+                    { threadId, turnId: interruptId },
                     { timeoutMs: remainingMs },
                 );
             },
@@ -3753,7 +3991,7 @@ export class CodexAppServerDriver implements SdkSessionDriver {
                     closing = true;
                     closed = true;
                     pendingPrompts.length = 0;
-                    resolveTurnStartWaiters(null);
+                    releaseTurnWaits();
                     failCommandStart();
                     cancelAllPendingRequests(true);
                     try {

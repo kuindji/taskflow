@@ -1102,6 +1102,34 @@ describe("queued prompts and reconciliation", () => {
         );
     });
 
+    test("a review that starts while a subscribe is in flight turns steering off, then on again", async () => {
+        const subscribed = Promise.withResolvers<unknown>();
+        const fake = createFakeTransport((type) =>
+            type === MSG.SDK_SESSION_SUBSCRIBE ? subscribed.promise : { success: true },
+        );
+        const key = makeSdkSessionKey("b1", "sess-1");
+        const steering = () =>
+            useSdkSessionStore.getState().sessions[key]?.snapshotMeta.activeSteering;
+        const queueChanged = (revision: number, activeSteering: boolean) =>
+            fake.emitEvent(MSG.SDK_SESSION_QUEUE_CHANGED, {
+                sessionId: "sess-1",
+                generation: "gen-1",
+                revision,
+                queueHeld: false,
+                queuedPrompts: [],
+                ...(activeSteering ? { activeSteering: true } : {}),
+            });
+
+        const subscribing = useSdkSessionStore.getState().subscribe("b1", "sess-1", fake.transport);
+        queueChanged(1, false);
+        // Built before the review started, delivered after.
+        subscribed.resolve({ kind: "snapshot", snapshot: makeSnapshot({ activeSteering: true }) });
+        await subscribing;
+        expect(steering()).toBeUndefined();
+        queueChanged(2, true);
+        expect(steering()).toBe(true);
+    });
+
     test("keeps queuedEditsBySession independent from draftsBySession", () => {
         const key = makeSdkSessionKey("b1", "sess-edit");
         const store = useSdkSessionStore.getState();
