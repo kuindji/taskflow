@@ -9,6 +9,7 @@ import { Database } from "bun:sqlite";
 import type { AgentType } from "@taskflow/shared";
 import { inheritedAgentHome } from "./agent-accounts";
 import { buildShellPath } from "./shell-path";
+import { readFirstLine } from "./read-lines";
 import { isMissingFileError } from "./task-store-helpers";
 
 interface NativeSessionCandidate {
@@ -21,6 +22,20 @@ interface NativeSessionCandidate {
 const DISCOVERY_TIMEOUT_MS = 15_000;
 const LAUNCH_LOCK_TIMEOUT_MS = 35_000;
 const LOCK_STALE_MS = 30_000;
+
+/** Agents that write their conversation when they start, not at the first message. */
+const WRITES_AT_LAUNCH: ReadonlySet<AgentType> = new Set<AgentType>(["kimi"]);
+
+type ReleaseLaunchLock = () => Promise<void>;
+
+interface NativeSessionQuery {
+    type: AgentType;
+    cwd: string;
+    homeDir?: string;
+    startedAt: number;
+    /** Conversations that belong to another chat or are older than this launch. */
+    exclude: ReadonlySet<string>;
+}
 
 function delay(ms: number): Promise<void> {
     return new Promise((resolve) => setTimeout(resolve, ms));
@@ -59,12 +74,22 @@ async function codexCandidates(
     const candidates: NativeSessionCandidate[] = [];
     for (const file of files.filter((path) => path.endsWith(".jsonl"))) {
         try {
-            const firstLine = (await readFile(file, "utf-8")).split("\n", 1)[0];
+            const firstLine = await readFirstLine(file);
+            if (!firstLine) continue;
             const entry = JSON.parse(firstLine) as {
                 type?: string;
-                payload?: { id?: string; session_id?: string; cwd?: string; timestamp?: string };
+                payload?: {
+                    id?: string;
+                    session_id?: string;
+                    cwd?: string;
+                    timestamp?: string;
+                    source?: unknown;
+                };
             };
             if (entry.type !== "session_meta") continue;
+            // `codex exec`, SDK chats and subagents write here too.
+            const source = entry.payload?.source;
+            if (source !== undefined && source !== "cli") continue;
             const id = entry.payload?.id ?? entry.payload?.session_id;
             if (!id) continue;
             candidates.push({
@@ -81,11 +106,13 @@ async function codexCandidates(
     return candidates;
 }
 
-async function openCodeCandidates(since: number): Promise<NativeSessionCandidate[]> {
+async function openCodeCandidates(since: number, cwd: string): Promise<NativeSessionCandidate[]> {
     try {
         const proc = Bun.spawn(["opencode", "session", "list", "--format", "json", "-n", "50"], {
             stdout: "pipe",
             stderr: "ignore",
+            // It lists the sessions of the project it runs in.
+            cwd,
             // The PATH sessions launch with: a desktop-launched backend inherits a minimal one.
             env: { ...process.env, PATH: buildShellPath() },
         });
@@ -257,47 +284,85 @@ function matchesCwd(candidate: NativeSessionCandidate, cwd: string): boolean {
 async function candidatesFor(
     type: AgentType,
     since: number,
+    cwd: string,
     homeDir?: string,
 ): Promise<NativeSessionCandidate[]> {
     if (type === "codex") return codexCandidates(since, homeDir);
-    if (type === "opencode") return openCodeCandidates(since);
+    if (type === "opencode") return openCodeCandidates(since, cwd);
     if (type === "kimi") return kimiCandidates(since, homeDir);
     if (type === "antigravity") return antigravityCandidates(since, homeDir);
     return [];
 }
 
-async function acquireNativeSessionLaunchLock(
-    type: AgentType,
-    homeDir?: string,
-): Promise<() => Promise<void>> {
+function launchLockPath(type: AgentType, homeDir?: string): string {
     // Accounts have their own session stores, so their launches never race; keying
     // the lock by home dir lets two accounts of the same agent start concurrently.
     const homeKey = homeDir
         ? `-${createHash("sha256").update(homeDir).digest("hex").slice(0, 12)}`
         : "";
-    const lockPath = join(tmpdir(), `taskflow-native-session-launch-${type}${homeKey}.lock`);
-    const deadline = Date.now() + LAUNCH_LOCK_TIMEOUT_MS;
-    while (Date.now() < deadline) {
+    return join(tmpdir(), `taskflow-native-session-launch-${type}${homeKey}.lock`);
+}
+
+/** The launch lock, which works across instances, or null when it is taken. */
+async function tryAcquireNativeSessionLaunchLock(
+    type: AgentType,
+    homeDir?: string,
+): Promise<ReleaseLaunchLock | null> {
+    const lockPath = launchLockPath(type, homeDir);
+    const take = async (): Promise<ReleaseLaunchLock | null> => {
         try {
             await mkdir(lockPath);
             return async () => {
                 await rm(lockPath, { recursive: true, force: true });
             };
         } catch {
-            try {
-                if (Date.now() - (await stat(lockPath)).mtimeMs > LOCK_STALE_MS) {
-                    await rm(lockPath, { recursive: true, force: true });
-                    continue;
-                }
-            } catch {
-                continue;
-            }
-            await delay(100);
+            return null;
         }
+    };
+    const release = await take();
+    if (release) return release;
+    try {
+        if (Date.now() - (await stat(lockPath)).mtimeMs <= LOCK_STALE_MS) return null;
+        await rm(lockPath, { recursive: true, force: true });
+    } catch {
+        // Released since.
+    }
+    return take();
+}
+
+async function acquireNativeSessionLaunchLock(
+    type: AgentType,
+    homeDir?: string,
+): Promise<ReleaseLaunchLock> {
+    const deadline = Date.now() + LAUNCH_LOCK_TIMEOUT_MS;
+    while (Date.now() < deadline) {
+        const release = await tryAcquireNativeSessionLaunchLock(type, homeDir);
+        if (release) return release;
+        await delay(100);
     }
     throw new Error(`Timed out waiting to identify a new ${type} session`);
 }
 
+/** The ids of the new conversations in this folder. */
+async function newConversationIds({
+    type,
+    cwd,
+    homeDir,
+    startedAt,
+    exclude,
+}: NativeSessionQuery): Promise<string[]> {
+    const recent = await candidatesFor(type, startedAt - 2_000, cwd, homeDir);
+    const ids = recent.filter((found) => matchesCwd(found, cwd)).map((found) => found.id);
+    return [...new Set(ids)].filter((id) => !exclude.has(id));
+}
+
+/** One look, no waiting. Null when there is none or more than one new conversation in this folder. */
+async function findNativeSessionId(query: NativeSessionQuery): Promise<string | null> {
+    const ids = await newConversationIds(query);
+    return ids.length === 1 ? ids[0] : null;
+}
+
+/** Looks until a new conversation shows up, for as long as a launch may take. */
 async function discoverNativeSessionId(
     type: AgentType,
     cwd: string,
@@ -305,18 +370,11 @@ async function discoverNativeSessionId(
     startedAt: number,
     homeDir?: string,
 ): Promise<string | null> {
-    const since = startedAt - 2_000;
+    const query = { type, cwd, homeDir, startedAt, exclude: baselineIds };
     const deadline = Date.now() + DISCOVERY_TIMEOUT_MS;
     while (Date.now() < deadline) {
-        const recent = await candidatesFor(type, since, homeDir);
-        const cwdMatches = recent.filter((candidate) => matchesCwd(candidate, cwd));
-        const unique = [
-            ...new Set(
-                cwdMatches.map((candidate) => candidate.id).filter((id) => !baselineIds.has(id)),
-            ),
-        ];
-        if (unique.length === 1) return unique[0];
-        if (unique.length > 1) return null;
+        const ids = await newConversationIds(query);
+        if (ids.length > 0) return ids.length === 1 ? ids[0] : null;
         await delay(200);
     }
     return null;
@@ -327,7 +385,7 @@ async function captureNativeSessionIds(
     cwd: string,
     homeDir?: string,
 ): Promise<Set<string>> {
-    const existing = await candidatesFor(type, 0, homeDir);
+    const existing = await candidatesFor(type, 0, cwd, homeDir);
     return new Set(
         existing.filter((candidate) => matchesCwd(candidate, cwd)).map((candidate) => candidate.id),
     );
@@ -400,9 +458,13 @@ async function nativeConversationExists(
 }
 
 export {
+    WRITES_AT_LAUNCH,
     acquireNativeSessionLaunchLock,
     captureNativeSessionIds,
     discoverNativeSessionId,
+    findNativeSessionId,
     nativeConversationExists,
     newPiSessionPath,
+    tryAcquireNativeSessionLaunchLock,
 };
+export type { ReleaseLaunchLock };

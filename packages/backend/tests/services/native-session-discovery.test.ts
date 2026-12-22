@@ -8,7 +8,9 @@ import {
     acquireNativeSessionLaunchLock,
     captureNativeSessionIds,
     discoverNativeSessionId,
+    findNativeSessionId,
     nativeConversationExists,
+    tryAcquireNativeSessionLaunchLock,
 } from "../../src/services/native-session-discovery";
 
 const dirs: string[] = [];
@@ -282,5 +284,72 @@ describe("whether an agent still has a conversation", () => {
         for (const type of ["claude", "codex", "kimi", "opencode", "antigravity"] as const) {
             expect(await nativeConversationExists(type, "session_x", { homeDir })).toBeNull();
         }
+    });
+});
+
+describe("one look for a conversation", () => {
+    const CWD = "/work/repo";
+    const exclude = new Set<string>();
+
+    async function codexHome(
+        ...conversations: Array<{ id: string; cwd?: string; source?: unknown }>
+    ): Promise<string> {
+        const home = await mkdtemp(join(tmpdir(), "taskflow-codex-look-"));
+        dirs.push(home);
+        const day = join(home, "sessions", "2026", "12", "22");
+        await mkdir(day, { recursive: true });
+        for (const { id, cwd = CWD, source = "cli" } of conversations) {
+            const meta = { id, cwd, source, timestamp: new Date().toISOString() };
+            await writeFile(
+                join(day, `rollout-${id}.jsonl`),
+                `${JSON.stringify({ type: "session_meta", payload: meta })}\n`,
+            );
+        }
+        return home;
+    }
+
+    it("finds one that was created a minute after the launch", async () => {
+        const homeDir = await codexHome({ id: "late" }, { id: "elsewhere", cwd: "/work/other" });
+        const startedAt = Date.now() - 60_000;
+        expect(
+            await findNativeSessionId({ type: "codex", cwd: CWD, homeDir, startedAt, exclude }),
+        ).toBe("late");
+    });
+
+    it("doesn't choose between two, and skips those that are taken", async () => {
+        const homeDir = await codexHome({ id: "a" }, { id: "b" });
+        const query = { type: "codex", cwd: CWD, homeDir, startedAt: Date.now() } as const;
+        expect(await findNativeSessionId({ ...query, exclude })).toBeNull();
+        expect(await findNativeSessionId({ ...query, exclude: new Set(["a"]) })).toBe("b");
+        expect(await findNativeSessionId({ ...query, exclude: new Set(["a", "b"]) })).toBeNull();
+    });
+
+    it("ignores Codex conversations no terminal chat wrote", async () => {
+        const homeDir = await codexHome(
+            { id: "terminal" },
+            { id: "exec", source: "exec" },
+            { id: "sdk", source: "vscode" },
+            { id: "helper", source: { subagent: "review" } },
+        );
+        expect(
+            await findNativeSessionId({
+                type: "codex",
+                cwd: CWD,
+                homeDir,
+                startedAt: Date.now(),
+                exclude,
+            }),
+        ).toBe("terminal");
+    });
+
+    it("takes the launch lock only when it is free", async () => {
+        const homeDir = await codexHome();
+        const release = await tryAcquireNativeSessionLaunchLock("codex", homeDir);
+        expect(release).not.toBeNull();
+        expect(await tryAcquireNativeSessionLaunchLock("codex", homeDir)).toBeNull();
+        await release?.();
+        const again = await tryAcquireNativeSessionLaunchLock("codex", homeDir);
+        expect(again).not.toBeNull();
+        await again?.();
     });
 });

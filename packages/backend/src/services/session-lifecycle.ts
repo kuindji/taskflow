@@ -60,9 +60,14 @@ import {
     acquireNativeSessionLaunchLock,
     captureNativeSessionIds,
     discoverNativeSessionId,
+    findNativeSessionId,
     nativeConversationExists,
     newPiSessionPath,
+    tryAcquireNativeSessionLaunchLock,
+    WRITES_AT_LAUNCH,
 } from "./native-session-discovery";
+import { createConversationFinder } from "./conversation-finder";
+import type { ConversationSearch, NativeSessionDiscovery } from "./conversation-finder";
 import {
     accountEnv,
     headlessAgentEnv,
@@ -99,6 +104,10 @@ interface CliLaunch {
     /** Something was sent during this launch. */
     sent: boolean;
     startedAt: number;
+    /** Without a ref: a scheduled run. */
+    isInternal: boolean;
+    /** Only for an agent that doesn't say which conversation it writes. */
+    search?: ConversationSearch;
 }
 
 /** What Enter sends: plainly, and in the kitty keyboard protocol. */
@@ -229,11 +238,7 @@ interface SessionLifecycleDeps {
     /** The tool-image store a driver writes to; none when absent. */
     htmlRenderService?: HtmlRenderService;
     mediaSinkFor?: (sessionId: string) => SdkMediaSink;
-    nativeSessionDiscovery?: {
-        acquire: typeof acquireNativeSessionLaunchLock;
-        capture: typeof captureNativeSessionIds;
-        discover: typeof discoverNativeSessionId;
-    };
+    nativeSessionDiscovery?: NativeSessionDiscovery;
     /** Tests answer this without the real agent homes. */
     nativeConversationExists?: typeof nativeConversationExists;
 }
@@ -737,9 +742,17 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
     let sdkSessionManager: SdkSessionManager | undefined = deps.sdkSessionManager;
     const nativeSessionDiscovery = deps.nativeSessionDiscovery ?? {
         acquire: acquireNativeSessionLaunchLock,
+        tryAcquire: tryAcquireNativeSessionLaunchLock,
         capture: captureNativeSessionIds,
         discover: discoverNativeSessionId,
+        find: findNativeSessionId,
     };
+    const conversationFinder = createConversationFinder({
+        discovery: nativeSessionDiscovery,
+        taskStore,
+        closedChats,
+        instanceId: config.instanceId,
+    });
     let preservingSessionsForShutdown = false;
     let acceptingLaunches = true;
     let acceptingMoves = true;
@@ -1140,10 +1153,16 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
         }
         const { owner, archived } = located;
         if (located.ref.instance && located.ref.instance !== config.instanceId) return;
+        const launch = cliLaunches.get(sessionId);
+        if (launch && closedChats && !owner.master) {
+            await lookBeforeRetiring(sessionId, launch, located);
+        }
+        const nativeSessionId = located.ref.nativeSessionId ?? launch?.search?.nativeSessionId;
         const ref: SessionRef = {
             ...located.ref,
             ...failedRestore,
-            ...(cliLaunches.get(sessionId)?.sent && { messaged: true }),
+            ...(nativeSessionId && { nativeSessionId }),
+            ...(launch?.sent && { messaged: true }),
         };
         const removeRef = () => removeLocatedRef(located);
 
@@ -1183,6 +1202,59 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
         await discardOutputLog(owner, sessionId);
         await broadcastOwner(owner);
         broadcastClosedChats(owner);
+    }
+
+    /**
+     * Store the conversation a search found, unless the chat was closed or started
+     * again since, or another chat may have written it. The caller holds the
+     * session's queue.
+     */
+    async function claimNativeIdQueued(
+        sessionId: string,
+        launch: CliLaunch,
+        nativeSessionId: string,
+        owner = currentOwnerOf(sessionId),
+    ): Promise<void> {
+        if (!launch.search || cliLaunches.get(sessionId) !== launch) return;
+        // An internal session has no ref, but its conversation is still not another chat's.
+        const isListed = Boolean(owner && (await findOwnedSessionRef(owner, sessionId)));
+        if (!isListed && !launch.isInternal) return;
+        if (!(await conversationFinder.take(launch.search, nativeSessionId))) return;
+        if (owner && isListed) await patchOwnedSessionRef(owner, sessionId, { nativeSessionId });
+    }
+
+    /** Look for the conversation of a terminal chat that was used, now that its agent is quiet. */
+    function lookForConversation(sessionId: string): void {
+        const launch = cliLaunches.get(sessionId);
+        if (!launch?.search) return;
+        conversationFinder
+            .look(launch.search, (nativeSessionId) =>
+                sessionQueue.run(sessionId, () =>
+                    claimNativeIdQueued(sessionId, launch, nativeSessionId),
+                ),
+            )
+            .catch((error: unknown) => {
+                console.error(`[session] Failed to find the conversation of ${sessionId}:`, error);
+            });
+    }
+
+    /** The last look of a chat that closes. The caller holds the session's queue. */
+    async function lookBeforeRetiring(
+        sessionId: string,
+        launch: CliLaunch,
+        { owner, archived }: { owner: SessionOwner; archived: boolean },
+    ): Promise<void> {
+        const { search } = launch;
+        if (!search) return;
+        try {
+            await conversationFinder.look(search, (nativeSessionId) =>
+                archived
+                    ? conversationFinder.take(search, nativeSessionId)
+                    : claimNativeIdQueued(sessionId, launch, nativeSessionId, owner),
+            );
+        } catch (error) {
+            console.error(`[session] Failed to find the conversation of ${sessionId}:`, error);
+        }
     }
 
     /** Show a chat whose process is gone as one to resume or close. Best effort: a restart does it too. */
@@ -1800,6 +1872,7 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
                             },
                             onNativeSessionId(nativeId) {
                                 capturedNativeSessionId = nativeId;
+                                conversationFinder.noteTaken(nativeId);
                                 void sessionQueue
                                     .run(sessionId, async () => {
                                         if (
@@ -2366,14 +2439,6 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
                     unsubAcquireCancel?.();
                 }
             }
-            let nativeLaunchLockReleased = false;
-            const releaseNativeLaunchLock = acquiredNativeLaunchLock
-                ? async () => {
-                      if (nativeLaunchLockReleased) return;
-                      nativeLaunchLockReleased = true;
-                      await acquiredNativeLaunchLock();
-                  }
-                : null;
             let nativeSessionBaseline = new Set<string>();
             try {
                 if (needsNativeDiscovery) {
@@ -2383,17 +2448,14 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
                         accountHomeDir,
                     );
                 }
+                if (inFlight.cancelled || isAnyTargetRemoving() || !acceptingLaunches) {
+                    throw new Error("Session launch was cancelled");
+                }
             } catch (error) {
-                await releaseNativeLaunchLock?.();
+                await acquiredNativeLaunchLock?.();
                 throw error;
             }
 
-            if (inFlight.cancelled || isAnyTargetRemoving() || !acceptingLaunches) {
-                await releaseNativeLaunchLock?.();
-                throw new Error("Session launch was cancelled");
-            }
-
-            const nativeDiscoveryStartedAt = Date.now();
             const ownerNow = (): SessionOwner => owners.get(sessionId) ?? spawnOwner;
             let cliPublished = false;
             let cliAbortedBeforePublish = false;
@@ -2401,9 +2463,26 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
             const cliLaunch: CliLaunch = {
                 sent: Boolean(prompt) && !opts.resumeSession,
                 startedAt: Date.now(),
+                isInternal: opts.internal ?? false,
             };
             const wasReplaced = () => cliLaunches.get(sessionId) !== cliLaunch;
             cliLaunches.set(sessionId, cliLaunch);
+            const search: ConversationSearch | undefined =
+                needsNativeDiscovery && isAgentType(type)
+                    ? {
+                          type,
+                          cwd,
+                          homeDir: accountHomeDir,
+                          baseline: nativeSessionBaseline,
+                          startedAt: cliLaunch.startedAt,
+                          wasUsed: () => cliLaunch.sent,
+                      }
+                    : undefined;
+            cliLaunch.search = search;
+            const releaseNativeLaunchLock =
+                search && acquiredNativeLaunchLock
+                    ? conversationFinder.begin(search, acquiredNativeLaunchLock)
+                    : null;
 
             try {
                 ptyManager.spawn({
@@ -2450,6 +2529,7 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
                         );
                     },
                     onExit: (exitCode, closed) => {
+                        if (search) conversationFinder.end(search);
                         if (wasReplaced()) {
                             // The chat was closed and opened again since: what is there now
                             // belongs to the new process.
@@ -2533,6 +2613,7 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
                 });
             } catch (error) {
                 if (!wasReplaced()) cliLaunches.delete(sessionId);
+                if (search) conversationFinder.end(search);
                 await releaseNativeLaunchLock?.();
                 throw error;
             }
@@ -2735,32 +2816,35 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
                 throw error;
             }
 
-            if (needsNativeDiscovery && releaseNativeLaunchLock) {
-                void nativeSessionDiscovery
-                    .discover(
-                        type,
-                        cwd,
-                        nativeSessionBaseline,
-                        nativeDiscoveryStartedAt,
-                        accountHomeDir,
-                    )
-                    .then(async (nativeSessionId) => {
-                        await releaseNativeLaunchLock();
-                        if (!nativeSessionId) return;
-                        await sessionQueue.run(sessionId, async () => {
-                            if (!ptyManager.has(sessionId)) return;
-                            await patchOwnedSessionRef(ownerNow(), sessionId, { nativeSessionId });
+            if (search && releaseNativeLaunchLock) {
+                if (cliLaunch.sent || WRITES_AT_LAUNCH.has(search.type)) {
+                    // Until the id is stored, only the lock keeps other instances off it.
+                    void nativeSessionDiscovery
+                        .discover(
+                            search.type,
+                            cwd,
+                            search.baseline,
+                            search.startedAt,
+                            search.homeDir,
+                        )
+                        .then(async (nativeSessionId) => {
+                            if (!nativeSessionId) return;
+                            await sessionQueue.run(sessionId, () =>
+                                claimNativeIdQueued(sessionId, cliLaunch, nativeSessionId),
+                            );
+                        })
+                        .catch((error: unknown) => {
+                            console.error(
+                                `[session] Failed to identify native ${type} session ${sessionId}:`,
+                                error,
+                            );
+                        })
+                        .finally(() => {
+                            void releaseNativeLaunchLock();
                         });
-                    })
-                    .catch((error: unknown) => {
-                        console.error(
-                            `[session] Failed to identify native ${type} session ${sessionId}:`,
-                            error,
-                        );
-                    })
-                    .finally(() => {
-                        void releaseNativeLaunchLock();
-                    });
+                } else {
+                    await releaseNativeLaunchLock();
+                }
             }
 
             return { sessionId, mode: "cli" };
@@ -4108,7 +4192,10 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
         return task ? { taskId: task.id, projectId: task.projectId } : { taskId: owner.taskId };
     }
 
-    trayStateTracker.onStatusChange(broadcastActivityStatus);
+    trayStateTracker.onStatusChange((sessionId, status) => {
+        broadcastActivityStatus(sessionId, status);
+        if (status === "attention") lookForConversation(sessionId);
+    });
 
     return {
         createSession,

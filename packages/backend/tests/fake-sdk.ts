@@ -163,6 +163,14 @@ export class FakeSdkDriver implements SdkSessionDriver {
     }
 }
 
+export const NO_CONVERSATIONS: NonNullable<SessionLifecycleDeps["nativeSessionDiscovery"]> = {
+    acquire: async () => async () => {},
+    tryAcquire: async () => async () => {},
+    capture: async () => new Set<string>(),
+    discover: async () => null,
+    find: async () => null,
+};
+
 /**
  * Real TaskStore, SettingsStore, session lifecycle, and SdkSessionManager wired to fake
  * PTY/SDK drivers and session WS handlers in a fresh temp dir.
@@ -182,6 +190,8 @@ export async function createSdkSessionHarness(
         historyInstanceId?: string;
         /** Whether the agent still has a conversation. Without it, nobody can tell. */
         nativeConversationExists?: SessionLifecycleDeps["nativeConversationExists"];
+        /** The conversations on disk. Without it, no agent ever writes one. */
+        nativeSessionDiscovery?: SessionLifecycleDeps["nativeSessionDiscovery"];
     } = {},
 ) {
     const tempDir = opts.tempDir ?? (await realpath(await mkdtemp(join(tmpdir(), prefix))));
@@ -228,11 +238,7 @@ export async function createSdkSessionHarness(
         isMobileSessionActive: (id) => activeMobileSessions.has(id),
         mediaSinkFor: opts.mediaSinkFor,
         // CLI launches never touch the real agent homes under $HOME.
-        nativeSessionDiscovery: {
-            acquire: async () => async () => {},
-            capture: async () => new Set<string>(),
-            discover: async () => null,
-        },
+        nativeSessionDiscovery: opts.nativeSessionDiscovery ?? NO_CONVERSATIONS,
         nativeConversationExists: opts.nativeConversationExists ?? (async () => null),
     });
     ptyManager.onInput = (id, data) => lifecycle.noteSessionInput(id, data);

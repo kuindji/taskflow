@@ -5,6 +5,7 @@ const testShell = isWindows ? (process.env.COMSPEC ?? "cmd.exe") : "/bin/sh";
 import { registerSessionHandlers } from "../../src/handlers/session";
 import { registerTaskHandlers } from "../../src/handlers/task";
 import { registerProjectHandlers } from "../../src/handlers/project";
+import { NO_CONVERSATIONS } from "../fake-sdk";
 import { TestRouter } from "../test-router";
 import { TaskStore } from "../../src/services/task-store";
 import { createSessionLifecycle } from "../../src/services/session-lifecycle";
@@ -191,12 +192,11 @@ describe("session handlers", () => {
             detectedEditors: [],
             trayStateTracker: new TrayStateTracker(),
             nativeSessionDiscovery: {
+                ...NO_CONVERSATIONS,
                 acquire: async (_type, homeDir) => {
                     discoveryHomes.push(homeDir);
                     return async () => {};
                 },
-                capture: async () => new Set<string>(),
-                discover: async () => null,
             },
         });
         registerSessionHandlers({
@@ -624,6 +624,7 @@ describe("session handlers", () => {
             detectedEditors: [],
             trayStateTracker: new TrayStateTracker(),
             nativeSessionDiscovery: {
+                ...NO_CONVERSATIONS,
                 // Another Codex launch holds the lock while it identifies its session.
                 acquire: async () => {
                     enterAcquire();
@@ -632,8 +633,6 @@ describe("session handlers", () => {
                         lockReleased = true;
                     };
                 },
-                capture: async () => new Set<string>(),
-                discover: async () => null,
             },
         });
         const task = await store.createTask({ projectId, title: "Task", description: "" });
@@ -1312,11 +1311,12 @@ describe("session handlers", () => {
             });
         });
 
-        it("frees the launch lock behind a blocked move and records the native id on the new owner", async () => {
+        it("records the native id on the new owner after a blocked move, then frees the launch lock", async () => {
             let resolveDiscovery!: (id: string) => void;
             const discovered = new Promise<string>((resolve) => {
                 resolveDiscovery = resolve;
             });
+            let isReleased = false;
             let markReleased!: () => void;
             const released = new Promise<void>((resolve) => {
                 markReleased = resolve;
@@ -1331,10 +1331,11 @@ describe("session handlers", () => {
                 detectedEditors: [],
                 trayStateTracker: new TrayStateTracker(),
                 nativeSessionDiscovery: {
+                    ...NO_CONVERSATIONS,
                     acquire: async () => async () => {
+                        isReleased = true;
                         markReleased();
                     },
-                    capture: async () => new Set<string>(),
                     discover: () => discovered,
                 },
             });
@@ -1342,6 +1343,7 @@ describe("session handlers", () => {
             const sessionId = await lifecycle.createSession({
                 owner: { taskId: a.id },
                 type: "codex",
+                prompt: "Do it",
             });
             let openB!: () => void;
             const bHeld = store.withOwnerLocks(
@@ -1355,15 +1357,14 @@ describe("session handlers", () => {
             const move = lifecycle.moveSession(sessionId, { taskId: b.id });
 
             resolveDiscovery("native-1");
-            // Hangs (test timeout) if the launch lock waits for the session's queue.
-            await released;
+            await Bun.sleep(5);
+            // Another instance could claim the conversation before the id is stored.
+            expect(isReleased).toBe(false);
             openB();
             await Promise.all([bHeld, move]);
 
-            await waitFor(
-                async () =>
-                    (await store.getTask(b.id))?.sessions[0]?.nativeSessionId === "native-1",
-            );
+            await released;
+            expect((await store.getTask(b.id))?.sessions[0]?.nativeSessionId).toBe("native-1");
         });
 
         it("writes a moved session's last output to its new owner during shutdown", async () => {

@@ -19,6 +19,7 @@ import { createSessionLifecycle, type InFlightLaunch } from "../../services/sess
 import { SdkSessionManager } from "../../services/sdk/sdk-session-manager";
 import type { SdkDriverHandle, SdkSessionDriver } from "../../services/sdk/types";
 import {
+    NO_CONVERSATIONS,
     createSdkSessionHarness,
     FakePtyManager,
     FakeSdkDriver,
@@ -2005,11 +2006,7 @@ describe("SDK session handlers, lifecycle, worktree states, and teardown", () =>
             detectedEditors: [],
             trayStateTracker: tray,
             sessionQueue: queue,
-            nativeSessionDiscovery: {
-                acquire: async () => async () => {},
-                capture: async () => new Set<string>(),
-                discover: async () => null,
-            },
+            nativeSessionDiscovery: NO_CONVERSATIONS,
         });
         retryLifecycle.setSdkSessionManager(retrySdkManager);
 
@@ -2108,6 +2105,7 @@ describe("SDK session handlers, lifecycle, worktree states, and teardown", () =>
             trayStateTracker: tray,
             sessionQueue: queue,
             nativeSessionDiscovery: {
+                ...NO_CONVERSATIONS,
                 acquire: () => {
                     acquireEntered();
                     return new Promise<() => Promise<void>>((resolve) => {
@@ -2117,8 +2115,6 @@ describe("SDK session handlers, lifecycle, worktree states, and teardown", () =>
                             });
                     });
                 },
-                capture: async () => new Set<string>(),
-                discover: async () => null,
             },
         });
         const cliTask = await store.createTask({
