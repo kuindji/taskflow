@@ -33,7 +33,7 @@ turn/completed    id=R
 
 Stopped with `X`: `exitedReviewMode`, then an `agentMessage` "Review was interrupted. Please re-run /review and wait for it to complete.", then `turn/completed id=R status=interrupted`. `turn/steer` during a review fails with `X` as the expected id.
 
-`thread/settings/update` sent just before `review/start` is confirmed by `thread/settings/updated` with the new sandbox, approval policy and reviewer before the review starts. During compact, `tokenUsage.last.totalTokens` is the size after compacting.
+`thread/settings/update` sent just before `review/start` is confirmed by `thread/settings/updated` with the new sandbox, approval policy and reviewer before the review starts. The notification can come just before or after the `{}` reply, and **none comes when nothing changed**. `thread/start` reports the initial `sandbox`, `approvalPolicy` and `approvalsReviewer`. During compact, `tokenUsage.last.totalTokens` is the size after compacting.
 
 `turn/interrupt` with `R` fails: `-32600 expected active turn id R but found X`. With today's driver, `X` would become the active turn and never complete.
 
@@ -57,7 +57,7 @@ The driver keeps `skills: CodexSkill[] | null` (null = never loaded) and `loadSk
   - `listCommands()` → `compact` ("Summarize the conversation to free up context"), `review` ("Review uncommitted changes", hint `[instructions]`), then enabled skills with `interface.shortDescription ?? shortDescription ?? description`
   - a disabled skill is absent; a skill named `review` does not produce a second `review`
   - `skills/list` rejects → only `compact` and `review`; the next `listCommands()` asks again
-  - `skills/changed` → the next `listCommands()` returns the new list; a failed refresh keeps the old one
+  - `skills/changed` marks the list as not loaded (null) → the next `listCommands()` returns the new list; if that refresh fails, only `compact` and `review`, and a typed skill goes through `skills-needed`, never the old path
   - `start()` resolves while `skills/list` is still pending, and an ordinary prompt reaches `turn/start` while it is
 - [ ] **Step 2:** `bun test src/services/sdk/__tests__/codex-driver.test.ts -t commands` → FAIL.
 - [ ] **Step 3:** Implement. Start loading right after the thread exists, without awaiting it. This meets the spec's "cannot hold up the session" with no start-time wait; `listCommands()` awaits the load in flight; sending awaits it only when routing says `skills-needed`. The new startup call shifts existing assertions on request order and index in `codex-driver.test.ts` (about 23 places): make the default fake answer `skills/list`, and have those tests look requests up by method. Do not weaken what they check. Add the four new methods to `codexSchemasFixture` from `codex app-server generate-ts`/`generate-json-schema --experimental` and validate against it as the other methods do. A `skills/changed` during a load triggers one more load after it.
@@ -98,7 +98,7 @@ route("/nope", skills null) → skills-needed;  route("/compact", skills null) �
   and for the driver
   - `validatePrompt` throws `SdkDefinitivePreDeliveryError` with the refusal, and passes on `skills-needed`
   - sending `/unslop fix this` calls `turn/start` with the skill entry, then text `$unslop fix this`, then images, and the user item's text is `/unslop fix this` whether the echo comes before or after the reply, with one user item only; also with an echo that arrives after `dispatchTurn` returned while a steer is pending, where both messages keep their own text
-  - sending `/unslop` while the list is null retries `skills/list` once; on failure it throws "Couldn't load Codex skills" and sends no `turn/start`
+  - sending `/unslop` while the list is null retries `skills/list` once; on failure it throws `SdkDefinitivePreDeliveryError("Couldn't load Codex skills")` and sends no `turn/start`, so a queued entry stays retryable
 - [ ] **Step 2:** Run → FAIL.
 - [ ] **Step 3:** Implement. Keep two texts per turn, evicted together with the other per-turn dedup state: the wire text (`$unslop fix this`), which the existing primary-versus-steer matcher compares, and the typed text, shown on the primary user item. A steer never uses either.
 - [ ] **Step 4:** Run → PASS.
@@ -113,25 +113,32 @@ route("/nope", skills null) → skills-needed;  route("/compact", skills null) �
   - an automatic `contextCompaction` inside a normal turn stays invisible, as today
   - context size: the count from `thread/tokenUsage/updated` during the compact is published; with no such count, `contextTokens: 0` is, and cumulative totals do not change
   - JSON-RPC refusal → `SdkDefinitivePreDeliveryError`; transport failure or no `turn/started` within `initTimeoutMs` → an ordinary `Error`, so the manager marks a queued entry uncertain
-  - after that timeout the driver takes the next prompt; a late compact start is treated as a turn Taskflow did not start (no typed message, no "Conversation compacted") and does not take over or end the next prompt's turn
+  - after that timeout ordinary prompts still go out, and a second `/compact` is refused with "Codex hasn't confirmed the last /compact yet"
+  - the late start arrives when idle, during an ordinary turn, and while an ordinary `turn/start` awaits its reply: each time no `turn.started`, item or `turn.completed` for it reaches the manager, and the ordinary turn keeps its own id, items and completion; once it completes, `/compact` works again
 - [ ] **Step 2:** Run with `-t compact` → FAIL.
-- [ ] **Step 3:** Implement. Arm the start tracking before writing the request. Disarm it on timeout, exit, close and force stop.
+- [ ] **Step 3:** Implement. Arm the start tracking before writing the request. Disarm it on exit, close and force stop. After a timeout, mark the compact as unconfirmed. While one is unconfirmed, a `turn/started` notification starts nothing by itself: ordinary turns start from the id in their `turn/start` reply, which `dispatchTurn` already does. Hold items of an id nobody has claimed yet; replay them if a reply claims that id, drop them otherwise. The unclaimed turn's completion clears the mark.
 - [ ] **Step 4:** Run the whole file → PASS. **Step 5:** Commit `feat(sdk): compact Codex sessions (TSK-34)`.
 
 ### Task 2.4: Review
 
 **Files:** also `sdk/types.ts`, `sdk-session-manager.ts`; tests also in `sdk-session-queue.test.ts`.
 
-**Produces:** `SdkDriverHandle.steeringPaused?(): boolean`, true while a Codex compact or review is dispatching or active. `canSteerNow` returns false when it is true. The session-wide `activeSteering` never changes because of it.
+**Produces:** `SdkDriverHandle.steeringPaused?(): boolean`, true while a Codex compact or review is dispatching or active. `canSteerNow` returns false when it is true. The stored `session.activeSteering` never changes because of it; `buildQueueState` and the snapshot report `session.activeSteering && !steeringPaused`, and the manager broadcasts the queue state when that result changes at a turn's start or end. Both clients already follow this field (`applyQueueStateToSession` accepts an equal revision), so they need no change.
 
 - [ ] **Step 1: Failing tests, access**
   - `thread/settings/update` goes out before `review/start`, with model, effort, approvalPolicy, approvalsReviewer and sandboxPolicy
   - after `setConfig({ sandbox: "read-only" })` it carries the read-only policy; a `setConfig` already waiting when `/review` is sent is included; one sent later applies after `review/start` went out
   - a resumed session with no saved approval policy whose thread reports `on-request`: the update carries `approvalPolicy: "on-request"` and `approvalsReviewer: "user"`
+  - switching from full access to read-only, with the `{}` reply first and the notification later: `review/start` waits for the notification
+  - nothing changed since the last report: `review/start` goes out after the reply, with no notification
+  - the reported approval policy, reviewer or sandbox does not match, or never arrives within `initTimeoutMs` → `SdkDefinitivePreDeliveryError`, no `review/start`
+  - the thread reported no default effort, the update went through and `review/start` was refused: resetting effort to default is refused, as after a normal turn with an override
   - the settings update is refused or times out → `SdkDefinitivePreDeliveryError`, `review/start` is never called, and later `setConfig` calls still work
 - [ ] **Step 2: Failing tests, turn**
   - `/review` → `{ target: { type: "uncommittedChanges" } }`; `/review focus on auth` → `{ type: "custom", instructions: "focus on auth" }`
   - Taskflow sees one turn, `R`: one `turn.started`, one `turn.completed`, and it accepts the next prompt; run it with items before the reply, with `turn/started` before the reply, and with completion before the reply is handled
+  - `enteredReviewMode` alone (no reply, no `turn/started`) binds `R`: `turn.started` and the typed item go out before `sendPrompt` resolves
+  - the review completes and its reply never comes: `sendPrompt` resolves, and the next prompt goes out
   - one user item, with the typed text and not Codex's prompt
   - the unfinished reviewer `agentMessage` and its deltas never show; the final text shows once
   - an approval request during a review still opens; force stop settles the turn as interrupted
@@ -143,12 +150,13 @@ route("/nope", skills null) → skills-needed;  route("/compact", skills null) �
 - [ ] **Step 4: Failing tests, manager**
   - a queued `/review` that is refused stays queued, held, and not uncertain; one that fails in transport after `review/start` was written becomes uncertain; one whose turn evidence arrived is removed even if the reply then fails
   - during a review or compact, a plain follow-up with `mode: "steer"` is queued and `steerPrompt` is not called; promoting a queued message does not steer; on the next ordinary turn steering works
+  - subscribers get `activeSteering` off (snapshot and `SDK_SESSION_QUEUE_CHANGED`) when a review or compact turn starts and on again when it completes, so "Send now" goes and comes back on both clients
 - [ ] **Step 5:** Run the files in parallel → FAIL.
 - [ ] **Step 6: Implement.**
-  - **Ids:** `activeTurnId` stays `R`, so existing consumers agree. Hold the interrupt id apart: on `turn/started` whose `rootTurnId` differs from `id`, while a review is dispatching or active, record `id` first, then call `ensureTurnStarted(rootTurnId)`. Clear it on completion. Outside a review, nested turns behave as today.
+  - **Ids:** `activeTurnId` stays `R`, so existing consumers agree. `R` is bound by whichever comes first: the reply, the `enteredReviewMode` item, or `turn/started`'s `rootTurnId`. Keep the record that this review was accepted until `sendPrompt` has settled, also after the turn's caches are evicted. Hold the interrupt id apart: on `turn/started` whose `rootTurnId` differs from `id`, while a review is dispatching or active, record `id` first, then call `ensureTurnStarted(rootTurnId)`. Clear it on completion. Outside a review, nested turns behave as today.
   - **Stop:** a separate waiter for the interrupt id, tied to that review. `turnStartWaiters` cannot serve, because `ensureTurnStarted(R)` returns early once `R` has started. After waiting, check that `R` is still active before sending.
-  - **Access:** resolve the effective policy as the chat shows it, `currentApprovalPolicy ?? threadDefaultApprovalPolicy`, and pick the reviewer from that. Taking the settings, updating the thread and writing `review/start` are one `setConfigQueue` operation, bounded by `initTimeoutMs`; it does not hold the queue for the reply. Update the "sent on prior turn" flags as `turn/start` does.
-  - **Delivery:** a refusal before or by `review/start` is `SdkDefinitivePreDeliveryError`; a failure after it was written is an ordinary `Error`, unless an item or `turn/started` for the review already arrived, which counts as accepted.
+  - **Access:** resolve the effective policy as the chat shows it, `currentApprovalPolicy ?? threadDefaultApprovalPolicy`, and pick the reviewer from that. Keep the last effective settings Codex reported, from `thread/start`, `thread/resume` and every `thread/settings/updated` for this thread. After the update's reply, send `review/start` only once they match what was asked for: approval policy, reviewer and sandbox. Compare the sandbox by type and by the fields we sent, since Codex fills in the rest. Taking the settings, updating the thread, that check and writing `review/start` are one `setConfigQueue` operation, bounded by `initTimeoutMs`; it does not hold the queue for the reply. Set the "sent on prior turn" flags when the settings update succeeds, even if the review is then refused.
+  - **Delivery:** a refusal before or by `review/start` is `SdkDefinitivePreDeliveryError`; a failure after it was written is an ordinary `Error`, unless an item or `turn/started` for the review already arrived, which counts as accepted. `review/start` has a reply deadline of `initTimeoutMs`.
   - **Text:** drop `agentMessage` items and deltas until `exitedReviewMode`.
 - [ ] **Step 7:** Run `codex-driver`, `sdk-session-manager` and `sdk-session-queue` tests completely, in parallel → PASS.
 - [ ] **Step 8:** Typecheck, lint, format, commit `feat(sdk): review from a Codex chat (TSK-34)`.

@@ -92,7 +92,7 @@ expect(parseSlashCommand("hello /compact")).toBeNull();
 
   Expect `compact` (command, hint kept), `dataviz` (command, "Chart guidance"), `unslop` (skill), and nothing else. Then a `{ type: "system", subtype: "commands_changed", commands: [...] }` message replaces the whole list and emits no stream event. Malformed entries (no name) are skipped.
 - [ ] **Step 2:** `bun test src/services/sdk/__tests__/claude-driver.test.ts -t commands` → FAIL.
-- [ ] **Step 3:** Implement. `menuDescription` is not in the SDK's type: read it through `isRecord`/`asString`. `commands_changed` can arrive before `started`; store it then too.
+- [ ] **Step 3:** Implement. `menuDescription` is not in the SDK's type: read it through `isRecord`/`asString`. `commands_changed` can arrive before `started`, even before `initializationResult()` resolves; store it, and let the initial list fill in only if no update came first (an empty update counts). Test that order.
 - [ ] **Step 4:** Run the whole file → PASS.
 - [ ] **Step 5:** Commit `feat(sdk): list Claude commands and skills (TSK-34)`.
 
