@@ -3111,8 +3111,11 @@ export class TaskStore {
                 );
             }
             // An earlier attempt that stopped halfway: the active record is the newer one.
-            const active = await this.readTask(this.taskPath(id));
-            if (active) {
+            const active = await this.readTaskRecord(this.taskPath(id));
+            if (active === "unreadable") {
+                throw new ConflictError("The task can't be read right now. Try again.");
+            }
+            if (active !== "absent") {
                 await this.removeTaskRecord(this.archivePath(id), id);
                 return active;
             }

@@ -3606,7 +3606,8 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
 
     /**
      * The keys of these tasks, active and archived. A file that another instance is
-     * writing gets a moment to become readable: a removal must not miss its task.
+     * writing gets a moment to become readable: a removal must not miss its task. The
+     * active ones twice: one that is archived or unarchived meanwhile is in a list then.
      */
     async function listTaskKeys(belongs: (task: Task) => boolean): Promise<string[]> {
         const deadline = Date.now() + UNREADABLE_OWNER_TIMEOUT_MS;
@@ -3614,6 +3615,7 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
             const unreadable = new Set<string>();
             const tasks = await taskStore.listTasks(undefined, unreadable);
             tasks.push(...(await taskStore.listArchived(unreadable)));
+            tasks.push(...(await taskStore.listTasks(undefined, unreadable)));
             if (unreadable.size === 0 || Date.now() >= deadline) {
                 return tasks.filter(belongs).map((task) => ownerKey({ taskId: task.id }));
             }

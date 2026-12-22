@@ -4,6 +4,7 @@ import { existsSync } from "fs";
 import { mkdir, mkdtemp, readFile, realpath, rm, utimes, writeFile } from "fs/promises";
 import { tmpdir } from "os";
 import { join } from "path";
+import { expectRejects } from "../expect-rejects";
 import { repairClosedChats } from "../../src/services/closed-chat-repair";
 import { createClosedChatStore } from "../../src/services/closed-chat-store";
 import type { ClosedChatEntry } from "../../src/services/closed-chat-store";
@@ -687,6 +688,14 @@ describe("repairClosedChats", () => {
                 archived.replace('"archived"', '"active"'),
             );
             const { taskStore } = await startUp();
+
+            // Another instance is writing the active record: it is still the newer one.
+            const file = join(dir, "tasks", `${taskId}.json`);
+            const active = await readFile(file, "utf-8");
+            await writeFile(file, active.slice(0, 40));
+            await expectRejects(taskStore.unarchiveTask(taskId), "can't be read right now");
+            expect(await readFile(file, "utf-8")).toBe(active.slice(0, 40));
+            await writeFile(file, active);
 
             const task = await taskStore.unarchiveTask(taskId);
 

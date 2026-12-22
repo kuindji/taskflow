@@ -581,13 +581,14 @@ describe("closing a chat into history", () => {
             });
             const id = await startSdkChat({ taskId: subtask.id });
             const listTasks = store.listTasks;
-            const missOnce = () => {
+            const missInFirstScan = () => {
+                let reads = 2;
                 store.listTasks = () => {
-                    store.listTasks = listTasks;
+                    if (--reads === 0) store.listTasks = listTasks;
                     return Promise.resolve([]);
                 };
             };
-            missOnce();
+            missInFirstScan();
             let archived = false;
             const archive = () =>
                 lifecycle.withTaskCascadeRemoval(taskId, async () => void (archived = true), {
@@ -600,7 +601,7 @@ describe("closing a chat into history", () => {
             expect(harness.closedChats.get(id)).toBeDefined();
 
             // Nor deletes one whose history it did not see.
-            missOnce();
+            missInFirstScan();
             await expectRejects(
                 lifecycle.withTaskCascadeRemoval(taskId, () => store.deleteTask(taskId), {
                     chats: "delete",
@@ -608,6 +609,19 @@ describe("closing a chat into history", () => {
                 "The tasks changed meanwhile",
             );
             expect(harness.closedChats.get(id)).toBeDefined();
+        });
+
+        it("marks a task that is unarchived while the tasks are listed", async () => {
+            const { lifecycle, store, closedChats } = harness;
+            await store.archiveTask(taskId);
+            const listArchived = store.listArchived.bind(store);
+            store.listArchived = async (...args) => {
+                store.listArchived = listArchived;
+                await store.unarchiveTask(taskId);
+                return listArchived(...args);
+            };
+            await lifecycle.withProjectRemoval(projectId, () => store.removeProject(projectId));
+            expect(await closedChats.deletedOwners(Date.now())).toContain(taskId);
         });
 
         it("waits for a subtask file that is being written", async () => {
