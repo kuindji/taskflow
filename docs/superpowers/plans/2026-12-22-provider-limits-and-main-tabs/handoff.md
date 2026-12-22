@@ -7,9 +7,10 @@
 - Plan approved by the owner on 2026-12-22, to run as chained Taskflow sessions: Opus implements, Sol or Neon reviews. See `chain.md`.
 - Section 1: done 2026-12-22, commits `65e38aca..73425be9`. Sol reviewed it in four rounds; no confirmed P1 or P2 is left. The last one-line fix (`73425be9`) came after round 4 and has a test but no fifth review.
 - Section 2: done 2026-12-22, commits `5f1e2295..cc7c3ea3`. Neon reviewed it in three rounds: no production bugs, five weak tests fixed, round 3 clean.
-- Sections 3–5: not started.
+- Section 3: done 2026-12-22, commits `e646f924..a316acd7`. Sol reviewed it in two rounds: one confirmed P2 (Home stayed on Settings after a revoked machine was removed or paired again), fixed. Two declined: the first incompatible handshake resets to Projects (the plan keeps `resetKey`), and the bar's `hitTest` ignores `pointerEvents` on its own host (nothing sets it). iPhone and iPad simulator checks passed.
+- Sections 4 and 5: not started.
 
-**Next step:** Section 3.
+**Next step:** Section 4.
 
 Update this file at the end of each section: what is done, commit hashes, anything that differs from the plan.
 
@@ -22,7 +23,6 @@ The plan index, then only your section's file, then the parts of the spec it cov
 - t3code checkout: `/tmp/t3code-dbaq/src` at `fadb18476218cbc5b8c9d9b9cf0d0000accdb1ae` (711 MB, deleted in 5.7). If it is gone: shallow-clone `https://github.com/pingdotgg/t3code` into a new empty temporary folder.
 - UsageTray source: `~/Projects/usage-tray`. Card pictures: `docs/plans/2026-12-17-usage-tray/evidence/`.
 - Verified live on 2026-12-22: Claude `get_usage` through the SDK (3.4 s, weekly 32%), Codex `account/rateLimits/read` (weekly is `primary`, `secondary` null), `agy usage --json`.
-- Another session was changing mobile and session-ui files on 2026-12-22, uncommitted. See the note at the top of Section 3, and stage by file name.
 - The Claude usage endpoint locks accounts out for up to an hour. Use fixtures while developing; make as few live Claude reads as possible.
 - The Claude CLI can answer from its own snapshot without saying so. Accepted in the spec.
 - Sandboxed dev backend: `TASKFLOW_CONFIG_DIR` + `TASKFLOW_PORT_FILE`, `packages/mobile/scripts/dev-seed.ts`, `dev-pair.ts` + `simctl openurl`. A bare `TASKFLOW_DEV` shares the owner's real data.
@@ -33,7 +33,6 @@ The plan index, then only your section's file, then the parts of the spec it cov
 
 - `bun run lint` checks nothing inside a worktree, because `.oxlintrc.json` ignores `**/.worktrees/`. Lint with a temporary copy without that line: `grep -v '"\*\*/.worktrees/' .oxlintrc.json > .oxlintrc.tmp.json; bunx oxlint -c .oxlintrc.tmp.json <paths>; rm .oxlintrc.tmp.json`.
 - Tests that fail without this work: `flow-runner` "pauses and marks the action failed if session launch fails" (also on `main`), and now and then the `wiki-index` watcher tests.
-- Section 3's gate: the other session's mobile changes are no longer uncommitted (`main` was clean at `e8c63d42`, this branch's base).
 - `sim-tab-store.test.ts` "atomic rekey…" fails when all of `packages/ui/src/stores` runs in one `bun test`, also without this work's store test, and passes alone.
 - Desktop UI looks can be checked without a window or a live read: headless Chrome (`--headless=new`, own `--user-data-dir`) over CDP, with `fetchUsageLimits` replaced through `import('/src/stores/usage-limits-store.ts')` in the page.
 
@@ -67,5 +66,29 @@ The plan index, then only your section's file, then the parts of the spec it cov
 - The refresh button has a `title`, not the app's tooltip, which would pop up when the dialog focuses it on opening.
 - The error area is at most 96 px high and scrolls, so many failed accounts can't push the rows out.
 - Checked with fake accounts in Journal dark, Journal light and One Dark, and with twelve accounts at 600 px. No live Claude read was made, and the packaged Electron app was not run.
+
+## What Section 3 left for the Limits tab
+
+- Add it in `RootNavigator.tsx`: `screens={{ projects, limits: <LimitsScreen …/>, settings }}`. `HomeTabs` already knows its label and order, its icon is in the native bar, and a tab without a screen isn't drawn. `selected` lives in `HomeRoute`.
+- `useTabBarClearance()` is in `navigation/tab-bar-clearance.ts` (62 pt over the bottom inset, checked on iPhone and iPad). `TAB_HEADER` in `ui/tokens.ts` has the header row and title styles both tabs use.
+- `HomeSplit` already applies the left and right safe area. Don't add it again inside a tab.
+
+## Deviations in Section 3
+
+- `useTabBarClearance` has its own file: a hook next to a component breaks a lint rule.
+- `HomeSplit`'s `onMachines` is now `onSettings`.
+- No scratch screen: the bar was checked in the real tab shell.
+- `CenterState` (revoked, incompatible) scrolls now. In iPhone landscape it sits in the side column, and the bar covered "Switch machine".
+- `GlassPillGroup` is removed, nothing used it any more.
+- A new connection after a revoked or incompatible machine selects Projects (`startsConnection`), because the navigator isn't reset there. `HomeSplit` is keyed on the machine id.
+- iOS 18 was not checked (5.5). VoiceOver itself was not run; the accessibility tree has the right names and selection, and leaves out the hidden tab.
+
+## Simulator notes from Section 3
+
+- Build with signing on, or the Keychain fails with "A required entitlement is not present": `xcodebuild … -sdk iphonesimulator ARCHS=arm64 CODE_SIGN_IDENTITY=- CODE_SIGNING_ALLOWED=YES CODE_SIGNING_REQUIRED=NO DEVELOPMENT_TEAM=`. After prebuild and pods, a full build took about two minutes.
+- TF iPhone and TF iPad 12.9 have this section's dev build installed. While native code stays the same (Section 4 plans no native change), Metro is enough and no build is needed.
+- Load a bundle with `xcrun simctl launch <udid> com.bearingkind.taskflow.dev --initialUrl http://127.0.0.1:8081`. On TF iPhone an old `com.kuindji.taskflow.mobile` app also answers `taskflow://`, so pair by typing the address and code.
+- agent-device works on the simulators, including `orientation landscape-left`, `gesture pan` for the resize handle, and dragging the window corner on the iPad.
+- Already on `main`, left alone: the project list opens scrolled down by the header's height; the SVG glow and gradients in `Chrome.tsx` keep their old size when their box grows (rotation, wider column), which also cuts the new fade under the bar short until a relaunch; in a small iPad window the system's window buttons cover the start of the title.
 
 ## Log
