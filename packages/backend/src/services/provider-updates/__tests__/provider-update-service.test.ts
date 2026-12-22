@@ -39,6 +39,8 @@ function setup(installed: Partial<Record<AgentType, string>>) {
         sessions: {} as Partial<Record<AgentType, number>>,
         holder: null as UpdateLockRecord | null,
         clock: 1_000_000,
+        beforeHolder: (): Promise<unknown> => Promise.resolve(),
+        beforeDetect: (_type: AgentType): Promise<unknown> => Promise.resolve(),
         onSetInstaller: () => {},
         install: (
             type: AgentType,
@@ -60,11 +62,14 @@ function setup(installed: Partial<Record<AgentType, string>>) {
     let ids = 0;
 
     const lock: UpdateLock = {
-        holder: () => Promise.resolve(machine.holder),
+        async holder() {
+            await machine.beforeHolder();
+            return machine.holder;
+        },
         acquire(type) {
             if (machine.holder) return Promise.resolve(null);
             const id = `own-${ids++}`;
-            machine.holder = { id, type, pid: 1, startedSec: null };
+            machine.holder = foreign(id, type);
             return Promise.resolve({
                 setInstaller(pid) {
                     calls.installers.push(pid);
@@ -96,14 +101,13 @@ function setup(installed: Partial<Record<AgentType, string>>) {
         createChecker: (hooks) =>
             createProviderChecker({
                 agents,
-                detectAgent(type) {
+                async detectAgent(type) {
                     calls.detected.push(type);
                     const version = machine.installed.get(type);
-                    return Promise.resolve(
-                        version === undefined
-                            ? { type, available: false, path: "", version: "" }
-                            : { type, available: true, path: `/bin/${type}`, version },
-                    );
+                    await machine.beforeDetect(type);
+                    return version === undefined
+                        ? { type, available: false, path: "", version: "" }
+                        : { type, available: true, path: `/bin/${type}`, version };
                 },
                 resolvePlan: ({ type }) =>
                     Promise.resolve({
@@ -167,7 +171,7 @@ function setup(installed: Partial<Record<AgentType, string>>) {
 }
 
 function foreign(id: string, type: AgentType): UpdateLockRecord {
-    return { id, type, pid: 99, startedSec: null };
+    return { id, type, backend: { pid: 99, startedSec: null }, installer: null };
 }
 
 const update = (type: AgentType, confirmedSessions = 0) => ({ type, confirmedSessions });
@@ -357,6 +361,18 @@ describe("an update", () => {
         for (const type of ["kimi", "codex", "claude"] as const) {
             expect(await service.update(update(type))).toEqual(refused);
         }
+    });
+
+    test("is refused once the backend is shutting down", async () => {
+        const { service, calls, startChecked } = setup({ kimi: "0.29.2" });
+        await startChecked();
+        service.dispose();
+        expect(await service.update(update("kimi"))).toEqual({
+            ok: false,
+            reason: "not-available",
+        });
+        await settle();
+        expect(calls.ran).toEqual([]);
     });
 
     test("is refused while the same one is waiting or updating", async () => {
@@ -568,6 +584,29 @@ describe("another backend's update", () => {
         expect((await row("kimi"))?.run).toEqual({ state: "updating" });
     });
 
+    test("keeps showing until the last of several is detected", async () => {
+        const { machine, startChecked, row, tick } = setup({ kimi: "0.29.2" });
+        await startChecked();
+        const detecting: ReturnType<typeof Promise.withResolvers<null>>[] = [];
+        machine.beforeDetect = () => {
+            const gate = Promise.withResolvers<null>();
+            detecting.push(gate);
+            return gate.promise;
+        };
+        for (const id of ["one", "two"]) {
+            machine.holder = foreign(id, "kimi");
+            await tick();
+            machine.holder = null;
+            await tick();
+        }
+        detecting[0]?.resolve(null);
+        await settle();
+        expect((await row("kimi"))?.run).toEqual({ state: "updating" });
+        detecting[1]?.resolve(null);
+        await settle();
+        expect((await row("kimi"))?.run).toBeUndefined();
+    });
+
     test("of the same agent makes a waiting one unnecessary", async () => {
         const { service, machine, calls, startChecked, row, tick } = setup({ kimi: "0.29.2" });
         await startChecked();
@@ -620,6 +659,41 @@ describe("another backend's update", () => {
         expect((await row("kimi"))?.run).toBeUndefined();
         installing.reject(new Error("over"));
         await settle();
+    });
+});
+
+describe("a check while another backend updates", () => {
+    test("waits for the tick to see that update", async () => {
+        const { machine, calls, startChecked, row, tick, broadcasts } = setup({ kimi: "0.29.2" });
+        await startChecked();
+        broadcasts.length = calls.detected.length = 0;
+        machine.beforeHolder = () => Bun.sleep(5);
+        machine.holder = foreign("other", "kimi");
+        machine.installed.delete("kimi");
+        await tick(6 * HOUR);
+        await Bun.sleep(20);
+        expect([...calls.detected].sort()).toEqual(["claude", "codex"]);
+        expect(await row("kimi")).toMatchObject({
+            installed: "0.29.2",
+            run: { state: "updating" },
+        });
+        expect(broadcasts.some(({ type }) => type === MSG.AGENTS_LIST)).toBe(false);
+    });
+
+    test("waits for it for an opened list too, whose answer does not", async () => {
+        const { service, machine, calls, startChecked } = setup({ kimi: "0.29.2" });
+        await startChecked();
+        calls.detected.length = 0;
+        const reading = Promise.withResolvers<null>();
+        machine.beforeHolder = () => reading.promise;
+        machine.holder = foreign("other", "kimi");
+        machine.clock += HOUR;
+        expect((await service.list({ recheck: true })).providers).toHaveLength(1);
+        await settle();
+        expect(calls.detected).toEqual([]);
+        reading.resolve(null);
+        await settle();
+        expect([...calls.detected].sort()).toEqual(["claude", "codex"]);
     });
 });
 

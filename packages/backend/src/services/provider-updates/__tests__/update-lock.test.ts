@@ -1,8 +1,9 @@
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { mkdtemp, readdir, rm } from "fs/promises";
 import { tmpdir } from "os";
 import { join } from "path";
 import { expectRejects } from "../../../../tests/expect-rejects";
+import { acquireFileMutationLock } from "../../file-mutation-lock";
 import { createUpdateLock } from "../update-lock";
 
 let dir: string;
@@ -43,7 +44,7 @@ describe("update lock", () => {
         expect(await createUpdateLock(file).acquire("claude")).toBeNull();
         expect(await createUpdateLock(file).holder()).toMatchObject({
             type: "kimi",
-            pid: process.pid,
+            backend: { pid: process.pid },
         });
     });
 
@@ -72,24 +73,56 @@ describe("update lock", () => {
         await mustAcquire(later, "claude");
     });
 
-    test.each(["", "{", '{"id":"a","type":"kimi","pid":0,"startedSec":null}'])(
-        "that reads %p is stale",
-        async (content) => {
-            await Bun.write(file, content);
-            expect(await createUpdateLock(file).holder()).toBeNull();
-            await mustAcquire(createUpdateLock(file), "claude");
-        },
-    );
+    test.each([
+        "",
+        "{",
+        '{"id":"a","type":"kimi","backend":{"pid":0,"startedSec":null},"installer":null}',
+    ])("that reads %p is stale", async (content) => {
+        await Bun.write(file, content);
+        expect(await createUpdateLock(file).holder()).toBeNull();
+        await mustAcquire(createUpdateLock(file), "claude");
+    });
 
-    test("names the installer after a backend restart", async () => {
-        const held = await mustAcquire(createUpdateLock(file), "kimi");
-        const pid = liveProcess();
-        await held.setInstaller(pid);
+    test("outlives its backend for as long as the installer runs", async () => {
+        const held = await mustAcquire(
+            createUpdateLock(file, { pid: await deadProcess() }),
+            "kimi",
+        );
+        const installer = Bun.spawn(["sleep", "30"]);
+        children.push(installer);
+        await held.setInstaller(installer.pid);
         const restarted = createUpdateLock(file);
-        expect(await restarted.holder()).toMatchObject({ type: "kimi", pid });
+        expect(await restarted.holder()).toMatchObject({ type: "kimi" });
         expect(await restarted.acquire("claude")).toBeNull();
-        await held.release();
+        installer.kill();
+        await installer.exited;
         expect(await restarted.holder()).toBeNull();
+    });
+
+    test("stays after the installer, until its backend has seen the result", async () => {
+        const held = await mustAcquire(createUpdateLock(file), "kimi");
+        await held.setInstaller(await deadProcess());
+        expect(await createUpdateLock(file).acquire("kimi")).toBeNull();
+        await held.release();
+        expect(await createUpdateLock(file).holder()).toBeNull();
+    });
+
+    test("that could not be released is removed the next time it is read", async () => {
+        let broken = false;
+        const lock = createUpdateLock(file, {
+            guard: (path) =>
+                broken ? Promise.reject(new Error("disk full")) : acquireFileMutationLock(path),
+        });
+        const held = await mustAcquire(lock, "kimi");
+        broken = true;
+        const logged = spyOn(console, "error").mockImplementation(() => {});
+        await held.release();
+        expect(logged).toHaveBeenCalledTimes(1);
+        logged.mockRestore();
+        await expectRejects(lock.holder(), /disk full/);
+        broken = false;
+        expect(await lock.holder()).toBeNull();
+        await mustAcquire(createUpdateLock(file), "claude");
     });
 
     test("leaves someone else's record alone", async () => {
@@ -106,7 +139,9 @@ describe("update lock", () => {
         const unreadable = () => Promise.reject(new Error("ps failed"));
         await mustAcquire(createUpdateLock(file, { startTime: unreadable }), "kimi");
         // Unknown when recorded.
-        expect(await createUpdateLock(file).holder()).toMatchObject({ startedSec: null });
+        expect(await createUpdateLock(file).holder()).toMatchObject({
+            backend: { startedSec: null },
+        });
         await rm(file);
         await mustAcquire(createUpdateLock(file), "kimi");
         // Unknown now.
@@ -152,5 +187,27 @@ describe("update lock", () => {
         expect(
             await createUpdateLock(file, { startTime: () => Promise.resolve(3000) }).holder(),
         ).toMatchObject({ type: "claude" });
+    });
+
+    test("given to an installer while another backend judges it stale stays", async () => {
+        const known = createUpdateLock(file, { startTime: () => Promise.resolve(1000) });
+        const owner = await mustAcquire(known, "kimi");
+        const judging = Promise.withResolvers<null>();
+        const resume = Promise.withResolvers<null>();
+        let calls = 0;
+        const slow = createUpdateLock(file, {
+            async startTime() {
+                if (calls++ > 0) return 1000;
+                judging.resolve(null);
+                await resume.promise;
+                return 2000;
+            },
+        });
+        const judged = slow.holder();
+        await judging.promise;
+        await owner.setInstaller(process.pid);
+        resume.resolve(null);
+        expect(await judged).toMatchObject({ installer: { pid: process.pid } });
+        expect(await known.holder()).toMatchObject({ installer: { pid: process.pid } });
     });
 });

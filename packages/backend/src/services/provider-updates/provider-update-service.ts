@@ -68,20 +68,21 @@ function createProviderUpdateService(deps: ProviderUpdateServiceDeps): ProviderU
     const queue: ProviderUpdatePayload[] = [];
     const lastRows = new Map<AgentType, ProviderCheck>();
     /** Agents whose version a session disputes, until they are detected again. */
-    const reported = new Set<AgentType>();
+    const disputed = new Set<AgentType>();
 
     /** The agent our own update is replacing. */
     let active: AgentType | null = null;
     /** The update another backend, or this one before a restart, is running. */
     let foreign: UpdateLockRecord | null = null;
-    /** Agents of ended foreign updates, until they are detected again. */
-    const ending = new Set<AgentType>();
+    /** The agent of every ended foreign update that is not detected again yet. */
+    const ending: AgentType[] = [];
 
     /** From before we take the lock until it is released: its record says nothing new then. */
     let usesLock = false;
     /** Tells a tick that the lock was used here while it read the record. */
     let lockUses = 0;
 
+    let reading: Promise<void> | null = null;
     let working = false;
     let ticking = false;
     let disposed = false;
@@ -90,7 +91,7 @@ function createProviderUpdateService(deps: ProviderUpdateServiceDeps): ProviderU
     let lastSent = "[]";
     let lastLockError = "";
 
-    const isForeign = (type: AgentType) => foreign?.type === type || ending.has(type);
+    const isForeign = (type: AgentType) => foreign?.type === type || ending.includes(type);
 
     const checker = deps.createChecker({
         isUpdating: (type) => active === type || isForeign(type),
@@ -142,16 +143,19 @@ function createProviderUpdateService(deps: ProviderUpdateServiceDeps): ProviderU
         });
     }
 
-    async function detectAgain(type: AgentType, pending: Set<AgentType>): Promise<void> {
-        pending.add(type);
+    async function detectAgain(type: AgentType): Promise<void> {
         try {
             await checker.refresh(type);
         } catch (error) {
             console.error(`[updates] Could not detect ${type} again:`, error);
-        } finally {
-            pending.delete(type);
-            publish();
         }
+    }
+
+    async function endForeign(type: AgentType): Promise<void> {
+        ending.push(type);
+        await detectAgain(type);
+        ending.splice(ending.indexOf(type), 1);
+        publish();
     }
 
     function observeForeign(next: UpdateLockRecord | null): void {
@@ -160,10 +164,24 @@ function createProviderUpdateService(deps: ProviderUpdateServiceDeps): ProviderU
         foreign = next;
         // The result of an older update says nothing about this one.
         if (next && runs.get(next.type)?.until !== undefined) runs.delete(next.type);
-        if (previous && previous.type !== next?.type) void detectAgain(previous.type, ending);
+        if (previous && previous.type !== next?.type) void endForeign(previous.type);
     }
 
-    async function readForeign(): Promise<void> {
+    /** Sees who holds the lock now. Concurrent calls share one read. */
+    function readForeign(): Promise<void> {
+        reading ??= readHolder().finally(() => {
+            reading = null;
+        });
+        return reading;
+    }
+
+    /** Knows which agent to leave alone before it probes them. */
+    async function checkAfterForeign(): Promise<void> {
+        await readForeign();
+        startCheck();
+    }
+
+    async function readHolder(): Promise<void> {
         if (usesLock) return;
         const uses = lockUses;
         try {
@@ -186,11 +204,11 @@ function createProviderUpdateService(deps: ProviderUpdateServiceDeps): ProviderU
             for (const [type, { until }] of runs) {
                 if (until !== undefined && now() >= until) runs.delete(type);
             }
+            await readForeign();
             if (now() >= nextCheckAt) {
                 nextCheckAt = now() + CHECK_INTERVAL_MS;
                 startCheck();
             }
-            await readForeign();
             if (!foreign) void workQueue();
             publish();
         } finally {
@@ -292,13 +310,16 @@ function createProviderUpdateService(deps: ProviderUpdateServiceDeps): ProviderU
         list({ recheck = false } = {}) {
             const response = { providers: currentList() };
             const checkedAt = checker.lastCheckedAt();
-            if (recheck && (checkedAt === null || now() - checkedAt > CHECK_FRESH_MS)) startCheck();
+            if (recheck && (checkedAt === null || now() - checkedAt > CHECK_FRESH_MS)) {
+                void checkAfterForeign();
+            }
             return Promise.resolve(response);
         },
         update({ type, confirmedSessions }) {
             const row = checker.list().find((candidate) => candidate.type === type);
             const state = runOf(type)?.state;
-            if (row?.availability !== "available" || state === "waiting" || state === "updating") {
+            const isBusy = disposed || state === "waiting" || state === "updating";
+            if (row?.availability !== "available" || isBusy) {
                 return Promise.resolve({ ok: false, reason: "not-available" });
             }
             const liveSessions = countLiveSessions()[type] ?? 0;
@@ -319,8 +340,9 @@ function createProviderUpdateService(deps: ProviderUpdateServiceDeps): ProviderU
             const known = agents.find((agent) => agent.type === type)?.version ?? "";
             const running = readVersion(version);
             if (running === null || running === readVersion(known)) return;
-            if (reported.has(type) || active === type || isForeign(type)) return;
-            void detectAgain(type, reported);
+            if (disputed.has(type) || active === type || isForeign(type)) return;
+            disputed.add(type);
+            void detectAgain(type).finally(() => disputed.delete(type));
         },
         dispose() {
             disposed = true;
