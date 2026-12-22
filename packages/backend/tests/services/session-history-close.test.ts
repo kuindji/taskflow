@@ -270,7 +270,7 @@ describe("closing a chat into history", () => {
             expect(await sessionsOf()).toEqual([]);
         });
 
-        it("doesn't pass for closed when the task could not be read a moment ago", async () => {
+        it("looks again when the task could not be read a moment ago", async () => {
             const { lifecycle, closedChats, store } = harness;
             const id = await startSdkChat();
             const lists = { getTask: store.getTask, listTasks: store.listTasks };
@@ -281,7 +281,6 @@ describe("closing a chat into history", () => {
                     return [];
                 };
             };
-            await expectRejects(lifecycle.closeClientSession(id), "can't be read right now");
             await lifecycle.closeClientSession(id);
             expect(closedChats.get(id)).toBeDefined();
             expect(await sessionsOf()).toEqual([]);
@@ -556,6 +555,17 @@ describe("closing a chat into history", () => {
             expect(await exists(logPath(taskId, "s1"))).toBe(true);
             expect(closedChats.get(id)).toBeDefined();
 
+            // An unarchive that has not removed the archived copy yet.
+            const taskFile = join(harness.tempDir, "tasks", `${taskId}.json`);
+            const active = await readFile(taskFile, "utf-8");
+            await store.archiveTask(taskId);
+            await writeFile(taskFile, active);
+            await expectRejects(
+                remove(() => store.deleteArchived(taskId)),
+                "unarchived meanwhile",
+            );
+            expect(await exists(logPath(taskId, "s1"))).toBe(true);
+
             // And when it comes back right after its record was deleted.
             await remove(async () => {});
             expect(closedChats.get(id)).toBeDefined();
@@ -577,6 +587,14 @@ describe("closing a chat into history", () => {
             };
             await expectRejects(archive(), "can't be read right now");
             expect(await sessionsOf()).toEqual([id]);
+
+            // Unreadable for every look, and fine right after.
+            let failures = 3;
+            store.getTask = (...args) => {
+                if (--failures === 0) store.getTask = getTask;
+                return failures >= 0 ? Promise.resolve(null) : getTask.apply(store, args);
+            };
+            await expectRejects(archive(), "can't be read right now");
             await archive();
             expect(closedChats.get(id)).toBeDefined();
             expect((await store.getArchived(taskId))?.sessions).toEqual([]);

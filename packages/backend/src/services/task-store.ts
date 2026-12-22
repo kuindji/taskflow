@@ -3014,11 +3014,11 @@ export class TaskStore {
     ): Promise<void> {
         let sessionIds: string[] = [];
         await this.withTaskMutation(id, async () => {
-            const task = await this.readTask(filePath);
-            // Its transcripts are those of the active task now.
-            if (!task && !copyPath && (await this.readTask(this.taskPath(id)))) {
+            // Its transcripts are those of the active task now, also while both records exist.
+            if (!copyPath && (await this.readTaskRecord(this.taskPath(id))) !== "absent") {
                 throw new ConflictError("The task was unarchived meanwhile");
             }
+            const task = await this.readTask(filePath);
             sessionIds = task?.sessions.map((session) => session.id) ?? [];
             // First, so a crash between the two can't leave only the copy.
             if (copyPath && (await this.readTaskRecord(copyPath)) !== "absent") {

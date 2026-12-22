@@ -326,6 +326,22 @@ describe("restoring a chat from history", () => {
             expect((await lifecycle.restoreClosedChat("s1")).outcome).toBe("resumed");
         });
 
+        it("starts no second agent for a Resume while a close cancels the restore", async () => {
+            const { lifecycle, closedChats } = harness;
+            await addEntry();
+            const held = holdDriver();
+            const restored = outcomeOf(lifecycle.restoreClosedChat("s1"));
+            await held.starting;
+            const closed = lifecycle.closeClientSession("s1");
+            const resumed = outcomeOf(lifecycle.resumeSession("s1"));
+            await Bun.sleep(30);
+            held.release();
+            await Promise.all([closed, restored]);
+            expect(await resumed).toBe("Error: Session not found: s1");
+            expect(held.starts()).toBe(1);
+            expect(closedChats.get("s1")).toBeDefined();
+        });
+
         it("waits for a close that is still stopping the agent", async () => {
             const { lifecycle, driver } = harness;
             await addEntry();

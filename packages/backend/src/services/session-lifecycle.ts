@@ -106,6 +106,9 @@ const ENTER_INPUTS = ["\r", "\x1b[13u"];
 /** How long a restore waits for the chat's old process. */
 const CLOSING_TIMEOUT_MS = 5_000;
 const CLOSING_POLL_MS = 20;
+/** Another instance writes a shared task file in place in a few milliseconds. */
+const UNREADABLE_OWNER_TIMEOUT_MS = 1_000;
+const UNREADABLE_OWNER_POLL_MS = 50;
 /** An agent that fails this soon after a restore did not find its conversation. */
 const RESTORE_PROBATION_MS = 10_000;
 
@@ -1081,6 +1084,24 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
         return null;
     }
 
+    /**
+     * Null when the chat was retired before. Another instance may be writing the task,
+     * or was a moment ago: then the chat can still be in it, so this looks again.
+     */
+    async function locateToRetire(sessionId: string, owner?: SessionOwner) {
+        const deadline = Date.now() + UNREADABLE_OWNER_TIMEOUT_MS;
+        for (;;) {
+            const located = await locateSessionRef(sessionId, owner);
+            if (located || !owner || closedChats?.get(sessionId)) return located;
+            const unreadable = (await taskStore.ownerRecordState(owner)) === "unreadable";
+            if (!unreadable && !(await findOwnedSessionRef(owner, sessionId))) return null;
+            if (Date.now() >= deadline) {
+                throw new Error("The chat's task can't be read right now. Try again.");
+            }
+            await Bun.sleep(UNREADABLE_OWNER_POLL_MS);
+        }
+    }
+
     async function removeLocatedRef({
         ref,
         owner,
@@ -1107,20 +1128,10 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
         knownOwner?: SessionOwner,
         failedRestore: Pick<SessionRef, "closedAt" | "restoreError"> = {},
     ): Promise<void> {
-        const located = await locateSessionRef(sessionId, knownOwner);
+        const located = await locateToRetire(sessionId, knownOwner);
         if (!located) {
-            const retiredOwner = closedChats?.get(sessionId)?.owner;
-            const owner = retiredOwner ?? knownOwner;
+            const owner = closedChats?.get(sessionId)?.owner ?? knownOwner;
             if (!owner) return;
-            // Another instance may be writing the task, or was a moment ago: then the
-            // chat can still be in it.
-            if (
-                !retiredOwner &&
-                ((await taskStore.ownerRecordState(owner)) === "unreadable" ||
-                    (await findOwnedSessionRef(owner, sessionId)))
-            ) {
-                throw new Error("The chat's task can't be read right now. Try again.");
-            }
             // Its last output may have come after it was closed. Nothing more: whatever
             // deleted the ref deleted the rest, and the start-up sweep takes orphans.
             await discardOutputLog(owner, sessionId);
@@ -3013,9 +3024,8 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
         rows?: number,
         callerCtx?: ClientContext,
     ): Promise<string> {
-        // Its old process would take the chat with it when it exits.
-        const isExiting = () => ptyManager.isExiting(sessionId);
-        const reservation = await runOnceClosed(sessionId, isExiting, async () => {
+        // A close would take the chat, or this launch, with it when it ends.
+        const reservation = await runOnceClosed(sessionId, async () => {
             const found = await findSession(sessionId);
             if (!found) throw new Error(`Session not found: ${sessionId}`);
             await assertMobileChatAccess(callerCtx, found.session, found.owner, "resumed");
@@ -3025,15 +3035,11 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
         return launchReserved(reservation, { cols, rows, callerCtx });
     }
 
-    /** Run `work` in the session's queue at a moment when `isClosing` is false. */
-    async function runOnceClosed<T>(
-        sessionId: string,
-        isClosing: () => boolean,
-        work: () => Promise<T>,
-    ): Promise<T> {
+    /** Run `work` in the session's queue when no close of it is running any more. */
+    async function runOnceClosed<T>(sessionId: string, work: () => Promise<T>): Promise<T> {
         const deadline = Date.now() + CLOSING_TIMEOUT_MS;
         for (;;) {
-            while (isClosing()) {
+            while (isStillClosing(sessionId)) {
                 if (Date.now() >= deadline) {
                     throw new Error("The chat is still closing. Try again.");
                 }
@@ -3041,7 +3047,7 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
             }
             // It may have been closed while this waited for the queue.
             const done = await sessionQueue.run(sessionId, async () =>
-                isClosing() ? null : { value: await work() },
+                isStillClosing(sessionId) ? null : { value: await work() },
             );
             if (done) return done.value;
         }
@@ -3180,11 +3186,7 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
         sessionId: string,
         opts: RestoreOptions = {},
     ): Promise<ClosedChatRestoreResponse> {
-        const answer = await runOnceClosed(
-            sessionId,
-            () => isStillClosing(sessionId),
-            () => restoreQueued(sessionId, opts),
-        );
+        const answer = await runOnceClosed(sessionId, () => restoreQueued(sessionId, opts));
         return answer.result;
     }
 
@@ -3514,14 +3516,14 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
             for (const { id } of await listOwnedSessionRefs(owner)) {
                 await sessionQueue.run(id, () => retireQueued(id, owner));
             }
-            // Another instance may have been writing the task while it was listed.
-            const left = await listOwnedSessionRefs(owner);
-            if (
-                left.some((ref) => ref.instance === config.instanceId) ||
-                (await taskStore.ownerRecordState(owner)) === "unreadable"
-            ) {
-                throw new Error("The task can't be read right now. Try again.");
-            }
+            // Another instance may have been writing the task while it was listed. One
+            // read decides, because the next one can differ.
+            if (!owner.taskId) continue;
+            const task = await taskStore.getTask(owner.taskId);
+            const clear = task
+                ? !task.sessions.some((ref) => ref.instance === config.instanceId)
+                : (await taskStore.getArchived(owner.taskId)) !== null;
+            if (!clear) throw new Error("The task can't be read right now. Try again.");
         }
     }
 
