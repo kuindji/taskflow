@@ -58,7 +58,7 @@ interface AccountState {
     notApplicable: boolean;
 }
 
-/** The real path, the plain one when the folder is missing, or null when it doesn't answer. */
+/** The real path, the plain one when the folder is missing, or null when it can't be told. */
 async function canonicalPath(
     path: string,
     realpath: (path: string) => Promise<string>,
@@ -69,8 +69,8 @@ async function canonicalPath(
     });
     try {
         return await Promise.race([realpath(path), noAnswer]);
-    } catch {
-        return resolve(path);
+    } catch (error) {
+        return (error as NodeJS.ErrnoException).code === "ENOENT" ? resolve(path) : null;
     } finally {
         clearTimeout(timer);
     }

@@ -334,6 +334,20 @@ describe("stopping", () => {
         expect(Date.now() - startedAt).toBeLessThan(3_000);
     });
 
+    it("skips a folder that can't be looked up, unless it is only missing", async () => {
+        for (const [code, rows] of [
+            ["EIO", 0],
+            ["ENOENT", 1],
+        ] as const) {
+            const { service, reads } = setup({
+                installed: ["claude"],
+                realpath: () => Promise.reject(Object.assign(new Error(code), { code })),
+            });
+            expect((await service.get()).accounts).toHaveLength(rows);
+            expect(reads).toHaveLength(rows);
+        }
+    });
+
     it("dispose aborts a running read, waits for its cleanup and allows no new one", async () => {
         const { service, state, reads } = setup({ installed: ["codex"] });
         let cleaned = false;
