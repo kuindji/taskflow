@@ -2806,6 +2806,20 @@ describe("AcpDriver", () => {
             await handle.close();
         });
 
+        test("a Kimi built-in is left out when a skill of that name would run instead", async () => {
+            const { handle, advertise } = await startCommandsSession("kimi");
+            advertise([
+                { name: "compact", description: "Compact the conversation context" },
+                { name: "status", description: "Show status" },
+                { name: "skill:compact", description: "Custom compact" },
+            ]);
+            expect(await handle.listCommands?.()).toEqual([
+                { name: "status", description: "Show status", kind: "command" },
+                { name: "skill:compact", description: "Custom compact", kind: "skill" },
+            ]);
+            await handle.close();
+        });
+
         test("OpenCode lists only what validatePrompt lets through", async () => {
             const { handle, advertise } = await startCommandsSession("opencode");
             advertise([

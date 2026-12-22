@@ -5382,20 +5382,19 @@ export class AcpDriver implements SdkSessionDriver {
             listCommands: async () => {
                 const commands: SdkCommand[] = [];
                 for (const command of availableCommands.values()) {
-                    if (!isSendableCommandName(command.name)) continue;
-                    // Kimi cuts the name at a space and takes one with a slash as plain text.
-                    if (
-                        this.agentType === "kimi" &&
-                        parseKimiSlashCommand(`/${command.name}`)?.commandName !== command.name
-                    )
+                    const { name } = command;
+                    if (!isSendableCommandName(name)) continue;
+                    if (this.agentType === "opencode" && !OPENCODE_SAFE_COMMANDS.has(name))
                         continue;
-                    if (this.agentType === "opencode" && !OPENCODE_SAFE_COMMANDS.has(command.name))
-                        continue;
-                    const isKimiSkill =
-                        this.agentType === "kimi" && !KIMI_LOCAL_BUILTIN_COMMANDS.has(command.name);
-                    commands.push(
-                        toSdkCommand({ ...command, kind: isKimiSkill ? "skill" : "command" }),
-                    );
+                    let kind: SdkCommand["kind"] = "command";
+                    if (this.agentType === "kimi") {
+                        // Kimi cuts the name at a space and takes one with a slash as plain text.
+                        if (parseKimiSlashCommand(`/${name}`)?.commandName !== name) continue;
+                        if (!KIMI_LOCAL_BUILTIN_COMMANDS.has(name)) kind = "skill";
+                        // Kimi looks for a skill first, so `/compact` would run `skill:compact`.
+                        else if (availableCommands.has(`skill:${name}`)) continue;
+                    }
+                    commands.push(toSdkCommand({ ...command, kind }));
                 }
                 return commands;
             },
