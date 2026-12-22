@@ -40,8 +40,11 @@ const SAVE_LABEL: Record<MediaItem["kind"], string> = {
     audio: "Save audio",
 };
 
+// The look of the menus in `ui` (`components/ui/overlay-styles.ts`), which can't be imported here.
+const MENU_CLASS =
+    "bg-card text-card-foreground border-foreground/11 overlay-shadow rounded-lg border p-1 z-[60] min-w-[180px] data-[state=open]:animate-in fade-in-0 duration-130 ease-quiet motion-safe:data-[side=bottom]:slide-in-from-top-[3px] motion-safe:data-[side=left]:slide-in-from-right-[3px] motion-safe:data-[side=right]:slide-in-from-left-[3px] motion-safe:data-[side=top]:slide-in-from-bottom-[3px]";
 const ITEM_CLASS =
-    "focus:bg-secondary data-[highlighted]:bg-secondary flex cursor-pointer flex-col items-start rounded-md px-3 py-1.5 text-sm outline-none select-none data-[disabled]:cursor-default data-[disabled]:opacity-60";
+    "focus:bg-foreground/8 data-[highlighted]:bg-foreground/8 flex cursor-pointer flex-col items-start rounded-[5px] px-2 py-[5px] text-xs outline-none select-none data-[disabled]:cursor-default data-[disabled]:opacity-60";
 
 interface MenuEntry {
     id: string;
@@ -204,7 +207,7 @@ export function MediaActions({ item, children, previewFailed = false }: MediaAct
                     aria-label={`${item.name} actions`}
                     // Keys stay in the menu: the lightbox's arrows would change the item.
                     onKeyDown={(event) => event.stopPropagation()}
-                    className="border-border bg-popover text-popover-foreground z-[60] min-w-[180px] rounded-lg border p-1 shadow-lg">
+                    className={MENU_CLASS}>
                     {entries.map((entry) => (
                         <ContextMenu.Item
                             key={entry.id}
@@ -215,7 +218,7 @@ export function MediaActions({ item, children, previewFailed = false }: MediaAct
                             className={ITEM_CLASS}>
                             <span>{entry.label}</span>
                             {entry.unavailable ? (
-                                <span className="text-muted-foreground text-xs">
+                                <span className="text-ansi-comment text-[11px]">
                                     {entry.unavailable}
                                 </span>
                             ) : null}
