@@ -397,18 +397,20 @@ export class TaskStore {
             if (!isMissingFileError(error)) throw error;
             files = [];
         }
+        // Noted by the reads themselves: another instance may finish its write
+        // between a first look at a file and a second.
+        const unreadable = new Set<string>();
         const [tasks, archived, projects] = await Promise.all([
-            this.listTasks(),
-            this.listArchived(),
-            this.listProjects(),
+            this.listTasks(undefined, unreadable),
+            this.listArchived(unreadable),
+            this.listProjects(unreadable),
         ]);
+        if (unreadable.has(this.config.projectsFile)) return 0;
         const referenced = new Set<string>();
         for (const owner of [...tasks, ...archived, ...projects]) {
             for (const session of owner.sessions) referenced.add(`${owner.id}--${session.id}`);
         }
         for (const session of this.masterSessions) referenced.add(`master--${session.id}`);
-        if (await this.isProjectsFileUnreadable()) return 0;
-        const unreadable = await this.unreadableTaskIds();
         if (unreadable.size === 0) {
             await this.sweepOrphanMediaStores(
                 [...tasks, ...archived, ...projects],
@@ -421,7 +423,8 @@ export class TaskStore {
             return (
                 parsed !== null &&
                 !referenced.has(`${parsed.ownerId}--${parsed.sessionId}`) &&
-                !unreadable.has(parsed.ownerId)
+                !unreadable.has(this.taskPath(parsed.ownerId)) &&
+                !unreadable.has(this.archivePath(parsed.ownerId))
             );
         });
         await Promise.all(
@@ -608,7 +611,8 @@ export class TaskStore {
         return projects.map(({ locationValid: _, ...rest }) => rest);
     }
 
-    async listProjects(): Promise<Project[]> {
+    /** `unreadable` collects the projects file when it can't be parsed. */
+    async listProjects(unreadable?: Set<string>): Promise<Project[]> {
         let data: string;
         try {
             data = await readFile(this.config.projectsFile, "utf-8");
@@ -629,6 +633,7 @@ export class TaskStore {
             }));
         } catch (error) {
             if (isJsonParseError(error)) {
+                unreadable?.add(this.config.projectsFile);
                 return [];
             }
             throw error;
@@ -717,33 +722,12 @@ export class TaskStore {
         }
     }
 
-    /** Tasks with a file that can't be parsed: what they refer to is unknown. */
-    private async unreadableTaskIds(): Promise<Set<string>> {
-        const ids = new Set<string>();
-        for (const dir of [this.config.tasksDir, this.config.archiveDir]) {
-            const files = (await readdir(dir)).filter((file) => file.endsWith(".json"));
-            const records = await Promise.all(
-                files.map((file) => this.readTaskRecord(join(dir, file))),
-            );
-            files.forEach((file, index) => {
-                if (records[index] === "unreadable") ids.add(basename(file, ".json"));
-            });
-        }
-        return ids;
-    }
-
-    private async isProjectsFileUnreadable(): Promise<boolean> {
-        try {
-            JSON.parse(await readFile(this.config.projectsFile, "utf-8"));
-            return false;
-        } catch (error) {
-            if (isJsonParseError(error)) return true;
-            if (isMissingFileError(error)) return false;
-            throw error;
-        }
-    }
-
-    private async readTasksFromDir(dirPath: string, projectId?: string): Promise<Task[]> {
+    /** `unreadable` collects the paths of files that can't be parsed. */
+    private async readTasksFromDir(
+        dirPath: string,
+        projectId?: string,
+        unreadable?: Set<string>,
+    ): Promise<Task[]> {
         const tasks: Task[] = [];
         let files: string[];
 
@@ -761,8 +745,10 @@ export class TaskStore {
                 continue;
             }
 
-            const task = await this.readTask(join(dirPath, file));
-            if (task && (!projectId || task.projectId === projectId)) {
+            const path = join(dirPath, file);
+            const task = await this.readTaskRecord(path);
+            if (task === "unreadable") unreadable?.add(path);
+            if (typeof task === "object" && (!projectId || task.projectId === projectId)) {
                 tasks.push(task);
             }
         }
@@ -2468,21 +2454,29 @@ export class TaskStore {
 
     /**
      * A move that crashed can leave the transcript filed under the owner it was
-     * going to. Take it to the owner that lists the session. Where both have
-     * one, the shorter is an unfinished copy of the longer.
+     * going to. Take it to the owner that lists the session, unless that has one
+     * of its own which is more than an unfinished copy of it.
      */
     async reclaimSdkTranscript(ownerId: string, sessionId: string): Promise<void> {
-        let longest = ownerId;
-        let size = (await this.statSdkSessionLog(ownerId, sessionId))?.size ?? 0;
+        const own = await this.readSdkTranscript(ownerId, sessionId);
         for (const file of await readdir(this.config.sessionLogsDir)) {
             const parsed = parseSessionHistoryFile(file);
             if (parsed?.kind !== "sdk" || parsed.sessionId !== sessionId) continue;
-            const other = (await this.statSdkSessionLog(parsed.ownerId, sessionId))?.size ?? 0;
-            if (other <= size) continue;
-            longest = parsed.ownerId;
-            size = other;
+            const other = await this.readSdkTranscript(parsed.ownerId, sessionId);
+            if (other.length <= own.length || !other.subarray(0, own.length).equals(own)) continue;
+            await this.moveSessionHistory(parsed.ownerId, ownerId, sessionId);
+            return;
         }
-        if (longest !== ownerId) await this.moveSessionHistory(longest, ownerId, sessionId);
+    }
+
+    /** The transcript's bytes, empty when there is none. */
+    private async readSdkTranscript(ownerId: string, sessionId: string): Promise<Buffer> {
+        try {
+            return await readFile(this.sdkSessionLogPath(ownerId, sessionId));
+        } catch (error) {
+            if (isMissingFileError(error)) return Buffer.alloc(0);
+            throw error;
+        }
     }
 
     /** Delete only the SDK transcript; the PTY log and the media stay. */
@@ -2502,14 +2496,15 @@ export class TaskStore {
      * repair ignores the empty file; the orphan sweep clears it like any other.
      */
     private async renameSessionLog(from: string, to: string): Promise<void> {
-        const size = await stat(from).then(
-            (info) => info.size,
-            (error: unknown) => {
-                if (isMissingFileError(error)) return 0;
-                throw error;
-            },
-        );
-        if (size === 0) return;
+        const hasContent = () =>
+            stat(from).then(
+                (info) => info.size > 0,
+                (error: unknown) => {
+                    if (isMissingFileError(error)) return false;
+                    throw error;
+                },
+            );
+        if (!(await hasContent())) return;
         try {
             await this.fileOperations.rename(from, to);
             return;
@@ -2526,7 +2521,7 @@ export class TaskStore {
         } catch (error) {
             // The error may come after the source was emptied. Then the copy is the
             // only one left, and the caller must not take the move for undone.
-            if ((await stat(from)).size > 0) throw error;
+            if (await hasContent()) throw error;
         }
     }
 
@@ -2725,8 +2720,8 @@ export class TaskStore {
         return task;
     }
 
-    async listTasks(projectId?: string): Promise<Task[]> {
-        return this.readTasksFromDir(this.config.tasksDir, projectId);
+    async listTasks(projectId?: string, unreadable?: Set<string>): Promise<Task[]> {
+        return this.readTasksFromDir(this.config.tasksDir, projectId, unreadable);
     }
 
     async getTask(id: string): Promise<Task | null> {
@@ -2974,8 +2969,8 @@ export class TaskStore {
         await this.deleteTaskLog(id);
     }
 
-    async listArchived(): Promise<Task[]> {
-        return this.readTasksFromDir(this.config.archiveDir);
+    async listArchived(unreadable?: Set<string>): Promise<Task[]> {
+        return this.readTasksFromDir(this.config.archiveDir, undefined, unreadable);
     }
 
     async getSubtasks(parentId: string): Promise<Task[]> {

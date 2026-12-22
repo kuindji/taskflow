@@ -55,8 +55,11 @@ async function closeArchivedChats(
     const closed = new Set<string>();
     for (const ref of refs) {
         const done = await attempt(ref.id, async () => {
-            const existing = store.get(ref.id);
-            if (!existing && ref.mode === "sdk") {
+            // A `returning` entry is from an earlier close: a restore cut short put what
+            // still counts on the ref, and a chat resumed since has cleared it there.
+            const entry = store.get(ref.id);
+            const existing = entry?.returning ? undefined : entry;
+            if (!entry && ref.mode === "sdk") {
                 await taskStore.reclaimSdkTranscript(task.id, ref.id);
             }
             if (!(await belongsInHistory(ref, owner, { store, taskStore }))) return;

@@ -387,6 +387,22 @@ describe("ClosedChatStore", () => {
         expect(await store.remove("s2")).toBeUndefined();
     });
 
+    it("an error after the source was deleted is no failure", async () => {
+        const { store } = await setup({
+            taskFiles: {
+                ...defaultFileOperations,
+                rename: refused,
+                unlink: async (path) => {
+                    await unlink(path);
+                    throw Object.assign(new Error("disk error"), { code: "EIO" });
+                },
+            },
+        });
+        await writeFile(sessionLog("t1", "s1"), TRANSCRIPT);
+        await store.put(entry("s1"));
+        expect(await content(historyLog("s1"))).toEqual(TRANSCRIPT);
+    });
+
     it("a removal that can't delete the entry keeps the whole chat", async () => {
         let failing = true;
         const flaky: FileOperations = {

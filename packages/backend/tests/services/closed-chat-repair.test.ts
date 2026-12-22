@@ -278,6 +278,34 @@ describe("repairClosedChats", () => {
         expect(await content(sessionLog("s2", other.id))).toBeNull();
     });
 
+    it.each([
+        ["task", () => join(dir, "tasks", `${taskId}.json`)],
+        ["projects", () => join(dir, "projects.json")],
+    ])("the sweep trusts one read of a %s file that is being written", async (_name, path) => {
+        const { taskStore } = await open();
+        const project = await taskStore.addProject({ name: "P", path: dir });
+        await taskStore.updateProject(project.id, { sessions: [ref("s2")] });
+        await giveTask(ref("s1"));
+        await writeFile(sessionLog("s1"), TRANSCRIPT);
+        await writeFile(sessionLog("s2", project.id), TRANSCRIPT);
+        const whole = await readFile(path(), "utf-8");
+        await writeFile(path(), whole.slice(0, 20));
+
+        // The other instance finishes its write right after the first look.
+        const { taskStore: sweeping } = await open();
+        const listArchived = sweeping.listArchived.bind(sweeping);
+        sweeping.listArchived = async (...args) => {
+            const archived = await listArchived(...args);
+            await Bun.sleep(30);
+            await writeFile(path(), whole);
+            return archived;
+        };
+        await sweeping.sweepOrphanSessionLogs();
+
+        expect(await content(sessionLog("s1"))).toBe(TRANSCRIPT);
+        expect(await content(sessionLog("s2", project.id))).toBe(TRANSCRIPT);
+    });
+
     it("the sweep waits while the projects file can't be read", async () => {
         await writeFile(join(dir, "projects.json"), "[{ torn");
         await writeFile(sessionLog("s1", "some-project"), TRANSCRIPT);
@@ -388,11 +416,22 @@ describe("repairClosedChats", () => {
             expect(store.get("s1")).toEqual(entry("s1", { restoreError: "gone" }));
         });
 
+        it("starts a new 30 days when a stale entry of an earlier close is still there", async () => {
+            await archiveWith(ref("s1"));
+            await writeEntry("s1", entry("s1", { returning: true, restoreError: "old" }));
+            await writeFile(sessionLog("s1"), TRANSCRIPT);
+            const { store } = await startUp();
+            const closed = store.get("s1");
+            expect(Date.now() - Date.parse(closed?.closedAt ?? "")).toBeLessThan(60_000);
+            expect(closed?.restoreError).toBeUndefined();
+        });
+
         it.each([
             ["the close was", undefined, PARTIAL, TRANSCRIPT],
             ["a restore was", true as const, TRANSCRIPT, PARTIAL],
         ])("finishes the move %s halfway through", async (_name, returning, history, log) => {
-            await archiveWith(ref("s1"));
+            // A restore puts the first closing time on the ref.
+            await archiveWith(ref("s1", returning ? { closedAt: CLOSED_AT } : {}));
             await writeEntry("s1", entry("s1", returning ? { returning } : {}));
             await writeFile(historyLog("s1"), history);
             await writeFile(sessionLog("s1"), log);
@@ -474,6 +513,15 @@ describe("repairClosedChats", () => {
             await archiveWith(ref("s1"));
             await writeFile(sessionLog("s1"), PARTIAL);
             await writeFile(sessionLog("s1", "move-target"), TRANSCRIPT);
+            await startUp();
+            expect(await content(historyLog("s1"))).toBe(TRANSCRIPT);
+        });
+
+        it("keeps its own transcript when a longer one elsewhere is not its continuation", async () => {
+            await archiveWith(ref("s1"));
+            await writeFile(sessionLog("s1"), TRANSCRIPT);
+            // Left by a failed move, before the log it was copied from was compacted.
+            await writeFile(sessionLog("s1", "move-target"), `{"seq":0}\n${TRANSCRIPT}`);
             await startUp();
             expect(await content(historyLog("s1"))).toBe(TRANSCRIPT);
         });
