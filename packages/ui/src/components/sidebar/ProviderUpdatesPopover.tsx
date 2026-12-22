@@ -204,7 +204,7 @@ function ConfirmUpdateDialog({
                             </p>
                         ) : (
                             <div>
-                                <ul>
+                                <ul className="max-h-[40vh] overflow-y-auto">
                                     {affected.map((row) => (
                                         <li key={`${row.backendId}:${row.type}`}>
                                             {nameMachines && `${machineName(row.backendId)} · `}
@@ -253,7 +253,7 @@ function ProviderUpdatesButton() {
         setQuestions(
             questions
                 .map((asked) => ({ ...asked, rows: asked.rows.filter(isLive) }))
-                .filter((asked) => asked.rows.length > 0),
+                .filter((asked) => asked.rows.some((row) => row.liveSessions > 0)),
         );
     }
 
@@ -308,9 +308,9 @@ function ProviderUpdatesButton() {
     };
 
     const restoreFocus = (opener: Element | null) => {
-        // The button that asked is gone once its update is accepted.
-        const target = opener?.isConnected ? opener : popoverRef.current;
-        if (target instanceof HTMLElement) target.focus();
+        if (opener instanceof HTMLElement) opener.focus();
+        // The button that asked is gone or disabled once its update has started.
+        if (document.activeElement !== opener) popoverRef.current?.focus();
     };
 
     // Stays while open, so finishing the last update doesn't pull the popover's anchor away.

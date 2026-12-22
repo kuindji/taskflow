@@ -38,8 +38,10 @@ beforeEach(() => {
     });
 });
 
-afterEach(() => {
+afterEach(async () => {
     for (const cleanup of cleanups.splice(0)) cleanup();
+    // Or a timer of this test moves the focus in the next one, which closes its popover.
+    await settleFocus();
     act(() => {
         useProviderUpdateStore.setState(original, true);
         useBackendStore.setState({ machines: [], primaryId: null });
@@ -476,6 +478,32 @@ describe("starting updates", () => {
 
         expect(popover()).not.toBeNull();
         expect(document.activeElement).toBe(update ?? null);
+    });
+
+    test("Cancel focuses the list when the button that asked is disabled by then", async () => {
+        await open(row("opencode", { liveSessions: 2 }));
+        const updateAll = buttons(popover(), "Update all")[0];
+        act(() => updateAll?.focus());
+        await click(updateAll);
+        // Another window started it meanwhile.
+        setRows(row("opencode", { liveSessions: 2, run: { state: "updating" } }));
+        await click(buttons(dialog(), "Cancel")[0]);
+        await settleFocus();
+
+        expect(updateAll?.disabled).toBe(true);
+        expect(document.activeElement).toBe(popover());
+    });
+
+    test("nothing is asked once the only machine with sessions is offline", async () => {
+        setMachines(machine("local", "MacBook"), machine("mini", "Mac mini"));
+        await open(row("codex"), row("opencode", { backendId: "mini", liveSessions: 2 }));
+        await click(buttons(popover(), "Update all")[0]);
+        expect(dialog()).not.toBeNull();
+
+        setMachines(machine("local", "MacBook"), machine("mini", "Mac mini", "offline"));
+
+        expect(dialog()).toBeNull();
+        expect(sent).toEqual([]);
     });
 
     test("a machine that goes offline is no longer asked about", async () => {
