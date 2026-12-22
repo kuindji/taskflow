@@ -1,9 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { existsSync, readFileSync } from "fs";
-import { mkdtemp, rm } from "fs/promises";
+import { chmod, mkdtemp, rm, writeFile } from "fs/promises";
 import { tmpdir } from "os";
 import { join } from "path";
-import { captureCliOutput, withProbeProcess } from "../../src/services/cli-probe";
+import { captureCliOutput, stopProbeTree, withProbeProcess } from "../../src/services/cli-probe";
 import { expectRejects } from "../expect-rejects";
 
 const posixOnly = it.skipIf(process.platform === "win32");
@@ -112,6 +112,25 @@ describe("captureCliOutput", () => {
         });
         expect(result?.stdout.trim()).toBe("done");
         expect(alive("child")).toBe(false);
+    });
+});
+
+describe("stopProbeTree", () => {
+    posixOnly("on Windows, waits for taskkill even when the launcher is already gone", async () => {
+        const fake = join(dir, "taskkill");
+        await writeFile(fake, `#!/bin/sh\nsleep 0.2\necho "$@" > '${dir}/killed'\n`);
+        await chmod(fake, 0o755);
+        const { PATH } = process.env;
+        const platform = Object.getOwnPropertyDescriptor(process, "platform");
+        process.env.PATH = `${dir}:${PATH}`;
+        Object.defineProperty(process, "platform", { ...platform, value: "win32" });
+        try {
+            await stopProbeTree({ pid: 4242, exited: Promise.resolve(0), kill: () => {} });
+        } finally {
+            if (platform) Object.defineProperty(process, "platform", platform);
+            process.env.PATH = PATH;
+        }
+        expect(readFileSync(join(dir, "killed"), "utf8").trim()).toBe("/PID 4242 /T /F");
     });
 });
 

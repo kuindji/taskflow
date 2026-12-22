@@ -18,13 +18,19 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 const STOP_GRACE_MS = 500;
 const STOP_POLL_MS = 20;
 
-/** Windows: `taskkill` ends the process and everything it started. */
-function killWindowsTree(pid: number, onError: () => void): void {
+/** Windows: `taskkill` ends the process and everything it started. Settles when it is done. */
+function killWindowsTree(pid: number, onError: () => void): Promise<void> {
     const killer = spawn("taskkill", ["/PID", String(pid), "/T", "/F"], {
         windowsHide: true,
         stdio: "ignore",
     });
-    killer.on("error", onError);
+    return new Promise((resolve) => {
+        killer.once("exit", () => resolve());
+        killer.once("error", () => {
+            onError();
+            resolve();
+        });
+    });
 }
 
 /** False once nothing signalable is left in the group (macOS reports leftover zombies as EPERM). */
@@ -67,14 +73,15 @@ async function stopProbeTree(child: {
             /* already exited */
         }
     };
+    let treeKilled: Promise<void> | undefined;
     if (pid === undefined) kill();
-    else if (isWindows()) killWindowsTree(pid, kill);
+    else if (isWindows()) treeKilled = killWindowsTree(pid, kill);
     else if (signalGroup(pid, "SIGTERM") && !(await groupLeaves(pid))) {
         if (signalGroup(pid, "SIGKILL")) await groupLeaves(pid);
     }
     let timer: ReturnType<typeof setTimeout> | undefined;
     await Promise.race([
-        child.exited.catch(() => {}),
+        Promise.all([child.exited.catch(() => {}), treeKilled]),
         new Promise<void>((resolve) => {
             timer = setTimeout(resolve, Math.max(deadline - Date.now(), 0));
         }),

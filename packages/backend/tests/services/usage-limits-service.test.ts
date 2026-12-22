@@ -160,6 +160,22 @@ describe("accounts", () => {
         expect((await service.get()).accounts.map(({ id }) => id)).toEqual(["claude:default"]);
     });
 
+    it("leaves out an account that was moved or deleted while its read ran", async () => {
+        const work = { id: "w1", name: "Work", homeDir: join(dir, "one") };
+        for (const accounts of [[{ ...work, homeDir: join(dir, "two") }], []]) {
+            const { service, state } = setup({
+                installed: ["claude"],
+                settings: settingsWith({ claude: [work] }),
+            });
+            state.answer = ({ home }) => {
+                if (home === work.homeDir) state.settings = settingsWith({ claude: accounts });
+                return ok(10);
+            };
+            const ids = (await service.get()).accounts.map(({ id }) => id);
+            expect(ids).toEqual(["claude:default"]);
+        }
+    });
+
     it("sends the typed name and nothing about the folder", async () => {
         const homeDir = join(dir, "private-folder");
         const work = { id: "w1", name: "me@example.com", homeDir };
@@ -247,6 +263,20 @@ describe("throttling", () => {
         expect((await at(224)).error?.retryAt).toBe(new Date(START + 234 * MINUTE).toISOString());
     });
 
+    it("goes on with the longer Claude waits after a signed-out answer", async () => {
+        const { service, state } = setup({ installed: ["claude"] });
+        const at = async (minutes: number, result: UsageReadResult) => {
+            state.answer = () => result;
+            state.time = START + minutes * MINUTE;
+            return (await service.get()).accounts[0];
+        };
+        await at(0, FAILED);
+        await at(10, { status: "signed-out" });
+        expect((await at(12, FAILED)).error?.retryAt).toBe(
+            new Date(START + 42 * MINUTE).toISOString(),
+        );
+    });
+
     it("drops the reading of a signed-out account and tries again after two minutes", async () => {
         const { service, state, reads } = setup({ installed: ["claude"] });
         await service.get();
@@ -329,9 +359,8 @@ describe("stopping", () => {
 
     it("starts nothing when disposed while the settings load", async () => {
         let load: (settings: AppSettings) => void = () => {};
-        const { service, reads } = setup({
-            getSettings: () => new Promise((settle) => (load = settle)),
-        });
+        const loaded = new Promise<AppSettings>((settle) => (load = settle));
+        const { service, reads } = setup({ getSettings: () => loaded });
         const pending = service.get();
         await service.dispose();
         load(settingsWith());

@@ -39,7 +39,7 @@ function runScheduleCondition(
         const stop = () => {
             if (!child.pid) return;
             if (isWindows()) {
-                killWindowsTree(child.pid, () => child.kill("SIGKILL"));
+                void killWindowsTree(child.pid, () => child.kill("SIGKILL"));
             } else {
                 try {
                     // The detached shell owns this group, including a running check command.

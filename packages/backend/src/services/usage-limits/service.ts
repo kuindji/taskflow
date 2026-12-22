@@ -152,9 +152,10 @@ function createUsageLimitsService({
             state.error = { kind: result.status, message: result.message, retryAt };
             return;
         }
-        state.failures = 0;
         state.reading = null;
         if (result.status === "ok") {
+            // Only a real reading proves that the endpoint answers again.
+            state.failures = 0;
             const { plan, weekly } = result;
             state.reading = { plan, weekly, readAt: new Date(now()).toISOString() };
         } else if (result.status === "signed-out") {
@@ -211,7 +212,14 @@ function createUsageLimitsService({
             const targets = await listTargets(await getSettings());
             targets.forEach(refresh);
             await Promise.all(targets.flatMap(({ key }) => stateOf(key).running ?? []));
-            return { accounts: targets.flatMap(toRow) };
+            // An account can be moved to another folder or deleted while its read runs.
+            const current = await listTargets(await getSettings());
+            const currentKeys = new Map(current.map(({ id, key }) => [id, key]));
+            return {
+                accounts: targets
+                    .filter(({ id, key }) => currentKeys.get(id) === key)
+                    .flatMap(toRow),
+            };
         },
         async dispose() {
             disposed = true;

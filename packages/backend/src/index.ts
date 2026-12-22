@@ -276,6 +276,11 @@ async function main() {
         let requestShutdown = (): void => {
             void stopUsageReads().finally(() => process.exit(0));
         };
+        // Installed before the server answers: a default signal exit would skip the cleanup.
+        process.on("SIGINT", () => requestShutdown());
+        if (process.platform !== "win32") {
+            process.on("SIGTERM", () => requestShutdown());
+        }
         // Simulator teardown runs after the SDK drain; while it does, a quitting app keeps waiting.
         let simTeardownActive = false;
         const agentTokenVerifier: {
@@ -1040,10 +1045,6 @@ async function main() {
         requestShutdown = () => {
             void shutdown(0);
         };
-        process.on("SIGINT", () => void shutdown());
-        if (process.platform !== "win32") {
-            process.on("SIGTERM", () => void shutdown());
-        }
 
         // Initialize scheduler after server is running
         await connectivityReady;
