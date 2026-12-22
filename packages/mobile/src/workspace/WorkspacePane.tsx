@@ -63,11 +63,7 @@ export function WorkspacePane(props: {
                     topInsetReady={paneHeaderHeight > 0}
                 />
             ) : (
-                <View style={[styles.empty, { paddingTop: paneHeaderHeight + 24 }]}>
-                    <AppText style={[styles.emptyText, { color: theme.mutedForeground }]}>
-                        No agents yet.
-                    </AppText>
-                </View>
+                <View style={styles.pane} />
             )}
             <GradientEdgeHeader onMeasuredHeight={setPaneHeaderHeight}>
                 <WorkspaceHeader workspace={workspace} projectName={props.projectName} />

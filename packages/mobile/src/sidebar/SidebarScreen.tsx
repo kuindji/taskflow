@@ -300,7 +300,7 @@ export function SidebarScreen(props: {
                 estimatedItemSize={64}
                 ListHeaderComponent={listHeader}
                 contentContainerStyle={[styles.listContent, { paddingTop: headerHeight }]}
-                scrollIndicatorInsets={{ top: headerHeight }}
+                showsVerticalScrollIndicator={false}
                 refreshControl={
                     <RefreshControl
                         refreshing={refreshing}

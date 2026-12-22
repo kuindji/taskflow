@@ -96,7 +96,7 @@ const styles = StyleSheet.create({
     // 32 pt margin + 12 pt padding = 44 pt left edge aligned with project names.
     card: {
         marginLeft: SIDEBAR_RAIL.taskInset,
-        marginRight: 10,
+        marginRight: SIDEBAR_RAIL.blockInset,
         marginBottom: 2,
         paddingLeft: SIDEBAR_RAIL.taskPadLeft,
         paddingRight: 12,

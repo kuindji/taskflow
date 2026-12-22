@@ -60,12 +60,6 @@ export function ExpandedWorkspace(props: {
                 />
             ))}
 
-            {workspace.pills.length === 0 && !workspace.recovery ? (
-                <AppText style={[styles.empty, { color: theme.mutedForeground }]}>
-                    No agents yet.
-                </AppText>
-            ) : null}
-
             <Button
                 variant="primary"
                 size="sm"
@@ -96,6 +90,5 @@ const styles = StyleSheet.create({
     branchPrefix: { fontSize: 12, lineHeight: 16 },
     branchName: { fontSize: 12, lineHeight: 16 },
     behind: { fontSize: 12, lineHeight: 16 },
-    empty: { fontSize: 12.5, lineHeight: 17, paddingBottom: 8 },
     newSession: { marginTop: 4 },
 });

@@ -18,7 +18,7 @@ import { StatusDot } from "./StatusDot";
 
 /**
  * Project row mirroring desktop `ProjectGroup`:
- * leading 44 pt chevron column (with folded status dot tucked inside 0..44) keeps
+ * leading 38 pt chevron column (with folded status dot tucked inside it) keeps
  * project name, project pills, and expanded body pinned to exact x = 44 pt.
  */
 export function ProjectRow(props: {
@@ -120,10 +120,9 @@ export function ProjectRow(props: {
 }
 
 const styles = StyleSheet.create({
-    // 0 pt margin + 44 pt non-overlapping chevron column = 44 pt left rail.
+    // 6 pt margin + 38 pt non-overlapping chevron column = 44 pt left rail.
     card: {
-        marginLeft: SIDEBAR_RAIL.projectInset,
-        marginRight: 10,
+        marginHorizontal: SIDEBAR_RAIL.blockInset,
         marginTop: 0,
         marginBottom: 0,
         borderRadius: 14,
@@ -131,9 +130,11 @@ const styles = StyleSheet.create({
     head: { flexDirection: "row", alignItems: "center" },
     chevronBtn: {
         width: SIDEBAR_RAIL.chevronWidth,
+        // Lines the chevron up with the machine name above the list.
+        paddingLeft: 9.5,
         paddingTop: 7,
         paddingBottom: 7,
-        alignItems: "center",
+        alignItems: "flex-start",
         justifyContent: "center",
     },
     chevronBtnWithPills: {
@@ -165,12 +166,12 @@ const styles = StyleSheet.create({
         flexWrap: "wrap",
         alignItems: "center",
         gap: 5,
-        paddingLeft: SIDEBAR_RAIL.contentX,
+        paddingLeft: SIDEBAR_RAIL.chevronWidth,
         paddingRight: 12,
         paddingBottom: 6,
     },
     expandedBody: {
-        paddingLeft: SIDEBAR_RAIL.contentX,
+        paddingLeft: SIDEBAR_RAIL.chevronWidth,
         paddingRight: 12,
         paddingBottom: 6,
     },

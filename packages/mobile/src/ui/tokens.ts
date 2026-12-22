@@ -22,11 +22,13 @@ export const CONTROL_HEIGHT = {
 
 /**
  * Unified 44 pt sidebar left rail with non-overlapping touch targets:
- * project chevron owns 0..44, task card uses 32 + 12 = 44, expanded workspace has 0 horizontal pad.
+ * a project block starts 6 pt in with a 38 pt chevron column, a task card uses 32 + 12, and the
+ * expanded workspace has no horizontal padding of its own.
  */
 export const SIDEBAR_RAIL = {
-    projectInset: 0,
-    chevronWidth: 44,
+    /** Gap between a selected block and the sidebar's edges. */
+    blockInset: 6,
+    chevronWidth: 38,
     taskInset: 32,
     taskPadLeft: 12,
     contentX: 44,

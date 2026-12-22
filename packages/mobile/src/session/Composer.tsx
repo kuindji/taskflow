@@ -10,6 +10,7 @@ import {
 import { useMobileStore } from "@taskflow/mobile-core";
 import {
     DEFAULT_CHAT_FOLLOW_UP_BEHAVIOR,
+    formatSdkContextUsage,
     isSdkSlashCommandPrompt,
     MEDIA_LIMITS,
     mixColors,
@@ -26,7 +27,15 @@ import {
     type ComponentRef,
     type ReactElement,
 } from "react";
-import { Keyboard, Pressable, StyleSheet, TextInput, View } from "react-native";
+import {
+    Dimensions,
+    Keyboard,
+    Platform,
+    Pressable,
+    StyleSheet,
+    TextInput,
+    View,
+} from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { useConnection } from "../connection/useConnection";
@@ -62,11 +71,16 @@ const notPreparing = () => false;
 function useKeyboardVisible(): boolean {
     const [visible, setVisible] = useState(false);
     useEffect(() => {
-        const show = Keyboard.addListener("keyboardWillShow", () => setVisible(true));
+        // The iPad's own hide key can report another "show" whose frame is below the window.
+        const show = Keyboard.addListener("keyboardWillShow", (event) =>
+            setVisible(event.endCoordinates.screenY < Dimensions.get("window").height),
+        );
         const hide = Keyboard.addListener("keyboardWillHide", () => setVisible(false));
+        const hidden = Keyboard.addListener("keyboardDidHide", () => setVisible(false));
         return () => {
             show.remove();
             hide.remove();
+            hidden.remove();
         };
     }, []);
     return visible;
@@ -132,6 +146,9 @@ export function Composer(props: {
     }, [sessionKey]);
 
     const turnKey = sessionTurnKey(meta);
+    const contextLabel = formatSdkContextUsage(meta?.usage);
+    // Dragging the feed also hides it, but a short chat on an iPad has little to drag.
+    const showHideKeyboard = keyboardVisible && Platform.OS === "ios" && Platform.isPad;
     const mode = composerMode(turnKey, stop, now);
     const closed = meta?.state === "closed";
 
@@ -388,14 +405,46 @@ export function Composer(props: {
                     paddingBottom: keyboardVisible ? 8 : Math.max(insets.bottom, 8),
                 },
             ]}>
-            {turnKey !== null ? (
-                <View style={styles.whisper} accessibilityLiveRegion="polite">
-                    <StatusDot status={isStopping ? "attention" : "working"} size={7} />
-                    <AppText
-                        weight="medium"
-                        style={[styles.whisperText, { color: theme.mutedForeground }]}>
-                        {isStopping ? "Stopping…" : "Working…"}
-                    </AppText>
+            {turnKey !== null || contextLabel || showHideKeyboard ? (
+                <View style={styles.statusRow}>
+                    {turnKey !== null ? (
+                        <View style={styles.whisper} accessibilityLiveRegion="polite">
+                            <StatusDot status={isStopping ? "attention" : "working"} size={7} />
+                            <AppText
+                                weight="medium"
+                                style={[styles.whisperText, { color: theme.mutedForeground }]}>
+                                {isStopping ? "Stopping…" : "Working…"}
+                            </AppText>
+                        </View>
+                    ) : null}
+                    <View style={styles.statusEnd}>
+                        {contextLabel ? (
+                            <AppText
+                                accessibilityLabel={`Context size ${contextLabel}`}
+                                style={[styles.contextText, { color: theme.mutedForeground }]}>
+                                {contextLabel}
+                            </AppText>
+                        ) : null}
+                        {showHideKeyboard ? (
+                            <Pressable
+                                accessibilityRole="button"
+                                hitSlop={{ top: 14, bottom: 6, left: 12, right: 12 }}
+                                onPress={() => Keyboard.dismiss()}
+                                style={styles.hideKeyboard}>
+                                <AppText
+                                    weight="medium"
+                                    style={[styles.whisperText, { color: theme.accent }]}>
+                                    Hide keyboard
+                                </AppText>
+                                <PenIcon
+                                    name="chevron"
+                                    turn="down"
+                                    color={theme.accent}
+                                    size={12}
+                                />
+                            </Pressable>
+                        ) : null}
+                    </View>
                 </View>
             ) : null}
             <View
@@ -429,8 +478,13 @@ export function Composer(props: {
                             }
                             accessibilityState={{ disabled: closed }}
                             disabled={closed}
+                            hitSlop={{ left: 11, right: 1 }}
                             onPress={openOptions}
-                            style={[styles.options, closed && styles.dim]}>
+                            style={[
+                                styles.options,
+                                !planActive && styles.optionsIconOnly,
+                                closed && styles.dim,
+                            ]}>
                             <View
                                 style={[
                                     styles.optionsInner,
@@ -459,6 +513,7 @@ export function Composer(props: {
                         <Pressable
                             accessibilityRole="button"
                             accessibilityLabel="Attach photos"
+                            hitSlop={{ left: 1, right: 4 }}
                             onPress={() => void attach()}
                             style={styles.attach}>
                             <PenIcon name="photo-add" color={theme.mutedForeground} size={18} />
@@ -568,13 +623,16 @@ export function Composer(props: {
 
 const styles = StyleSheet.create({
     wrap: { paddingHorizontal: 12, paddingTop: 6 },
-    whisper: {
+    statusRow: {
         flexDirection: "row",
         alignItems: "center",
-        gap: 6,
         paddingHorizontal: 10,
         marginBottom: 6,
     },
+    whisper: { flexDirection: "row", alignItems: "center", gap: 6 },
+    statusEnd: { flexDirection: "row", alignItems: "center", gap: 16, marginLeft: "auto" },
+    contextText: { fontSize: 11, lineHeight: 16, fontVariant: ["tabular-nums"] },
+    hideKeyboard: { flexDirection: "row", alignItems: "center", gap: 4 },
     whisperText: { fontSize: TYPE.xs, lineHeight: 16 },
     capsule: {
         paddingHorizontal: 4,
@@ -592,11 +650,12 @@ const styles = StyleSheet.create({
         gap: 2,
     },
     options: {
-        minWidth: 44,
         minHeight: 44,
         alignItems: "center",
         justifyContent: "center",
     },
+    // The icons sit 32 pt apart; `hitSlop` gives back the tap width this takes.
+    optionsIconOnly: { width: 30, marginLeft: 7 },
     optionsInner: {
         minHeight: 34,
         flexDirection: "row",
@@ -605,7 +664,7 @@ const styles = StyleSheet.create({
         gap: 5,
     },
     attach: {
-        width: 44,
+        width: 30,
         height: 44,
         alignItems: "center",
         justifyContent: "center",

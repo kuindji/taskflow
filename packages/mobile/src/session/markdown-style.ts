@@ -42,7 +42,13 @@ export function buildMarkdownStyle(theme: MobileTheme, regularWidth: boolean): M
         },
         link: { color: theme.accent },
         inlineImage: { size: regularWidth ? 200 : 120 },
-        code: { color: theme.ansiCyan, backgroundColor: theme.card, fontFamily: FONT_CODE },
+        code: {
+            color: theme.ansiCyan,
+            backgroundColor: theme.card,
+            // The renderer's own default is a light pink outline.
+            borderColor: "transparent",
+            fontFamily: FONT_CODE,
+        },
         // Matches StrongRenderer.m's `useNormalWeight` path so ENRMUpdateFont passes weight=nil
         // and uses the exact Rubik-SemiBold cut without requesting synthetic bold.
         strong: {

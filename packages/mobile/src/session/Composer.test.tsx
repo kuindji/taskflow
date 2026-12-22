@@ -23,6 +23,8 @@ interface CapturedInput {
 let nextInputId = 0;
 const mountedInputs: CapturedInput[] = [];
 let nextFocused = false;
+const keyboardListeners = new Map<string, (event?: unknown) => void>();
+let keyboardDismissals = 0;
 
 function FakeTextInput(props: {
     value?: string;
@@ -65,10 +67,16 @@ await mock.module("react-native", () => ({
         addEventListener: () => ({ remove: () => {} }),
     },
     Keyboard: {
-        addListener: () => ({ remove: () => {} }),
-        dismiss: () => {},
+        addListener: (name: string, listener: (event?: unknown) => void) => {
+            keyboardListeners.set(name, listener);
+            return { remove: () => keyboardListeners.delete(name) };
+        },
+        dismiss: () => {
+            keyboardDismissals += 1;
+        },
     },
-    Platform: { OS: "ios", Version: "18.4" },
+    Dimensions: { get: () => ({ width: 834, height: 1210 }) },
+    Platform: { OS: "ios", Version: "18.4", isPad: true },
     Pressable: (props: {
         children?: ReactNode | ((state: { pressed: boolean }) => ReactNode);
         onPress?: () => void;
@@ -221,6 +229,37 @@ describe("Composer", () => {
             staleOnChange?.("Hello agent");
         });
         expect(useSdkSessionStore.getState().draftsBySession[sessionKey]).toBeUndefined();
+    });
+
+    test("offers Hide keyboard on iPad only while the keyboard is up", () => {
+        const transport: SdkTransport = {
+            sendRequest: async <TRes,>() => ({}) as TRes,
+            subscribeEvents: () => () => {},
+        };
+        const { container } = mountComposer(transport);
+        const hideButton = () =>
+            Array.from(container.querySelectorAll("button")).find((button) =>
+                button.textContent?.includes("Hide keyboard"),
+            );
+        expect(hideButton()).toBeUndefined();
+
+        const show = (screenY: number) =>
+            act(() => keyboardListeners.get("keyboardWillShow")?.({ endCoordinates: { screenY } }));
+        show(870);
+        const button = hideButton();
+        expect(button).toBeDefined();
+        const before = keyboardDismissals;
+        act(() => button?.click());
+        expect(keyboardDismissals).toBe(before + 1);
+
+        act(() => keyboardListeners.get("keyboardWillHide")?.());
+        expect(hideButton()).toBeUndefined();
+
+        // The system hide key ends with a frame below the window.
+        show(870);
+        expect(hideButton()).toBeDefined();
+        show(1210);
+        expect(hideButton()).toBeUndefined();
     });
 
     test("preserves draft when sendPrompt rejects", async () => {
