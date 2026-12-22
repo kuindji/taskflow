@@ -368,7 +368,7 @@ describe("restore", () => {
             return response;
         };
         const restoring = store().restore(KEY, "a");
-        await until(() => open[KEY]?.includes("a") === true);
+        await until(() => open[KEY]?.includes("a") ?? false);
         await useTaskStore.getState().fetchTasks(BACKEND);
         expect(useSessionStore.getState().activeTabByWorkspace[KEY]).toBe("a");
         useSessionStore.getState().setActiveTab(KEY, "other");
@@ -387,13 +387,13 @@ describe("restore", () => {
             return new Error("Session launch was cancelled");
         };
         const restoring = store().restoreLast(KEY);
-        await until(() => open[KEY]?.includes("a") === true);
+        await until(() => open[KEY]?.includes("a") ?? false);
         await useTaskStore.getState().fetchTasks(BACKEND);
         await useSessionStore.getState().closeTab(KEY, "a");
         cancelled.release();
         expect(await failure(restoring)).toBeNull();
         expect(store().rows["a"]).toBeUndefined();
-        await until(() => ids()?.includes("a") === true);
+        await until(() => ids()?.includes("a") ?? false);
         answers[MSG.CLOSED_CHAT_RESTORE] = undefined;
         await store().restoreLast(KEY);
         expect(open[KEY]).toEqual(["a"]);
