@@ -4,9 +4,10 @@
 
 - Spec approved by the owner on 2026-12-22. Plan written the same day.
 - Reviewed by Codex (gpt-6.2-sol): round 1 found 13 points, round 2 another 13, round 3 nine, round 4 seven, round 5 four. All are worked in except the ones below. The fixes from round 5 weren't reviewed again. One half of a point was declined: a send already reserved when the wait starts may still go out, because it shows as `working`. Declined from round 5: the text of an unconfirmed message can be lost if the disk also fails during a forced restart; the owner is still told to check that chat.
+- Plan approved by the owner on 2026-12-22: Claude implements, Sol reviews, chained sessions. Protocol: [chain.md](chain.md).
 - Sections 1–7: not started.
 
-**Next step:** Section 1, after the owner approves the plan.
+**Next step:** Section 1.
 
 Update this file at the end of each section: what is done, commit hashes, anything that differs from the plan.
 
