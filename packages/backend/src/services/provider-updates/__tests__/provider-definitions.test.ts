@@ -52,11 +52,22 @@ describe("readVersion", () => {
         ["2.6.6-rc.1", "2.6.6-rc.1"],
         ["codex-cli 0.179.0\n", "0.179.0"],
         ["1.2.3+build.5", "1.2.3+build.5"],
+        ["cli 1.2.3-rc.1.", "1.2.3-rc.1"],
+        ["0.0.20261222123456", "0.0.20261222123456"],
     ])("reads %p", (output, version) => {
         expect(readVersion(output)).toBe(version);
     });
 
-    test.each(["unknown", "", "1.2", "10.0.0.1"])("finds no version in %p", (output) => {
+    test.each([
+        "unknown",
+        "",
+        "1.2",
+        "10.0.0.1",
+        "1.2.3-",
+        "1.2.3-.",
+        "1.2.3-rc+",
+        "1.2.99999999999999999999999",
+    ])("finds no version in %p", (output) => {
         expect(readVersion(output)).toBeNull();
     });
 });
@@ -212,14 +223,16 @@ describe("update command and latest version", () => {
         expect(plan.command).toBe(`Update it in a terminal with ${command}`);
     });
 
-    test("Windows: a native Claude still reads its channel", async () => {
-        const { planDeps } = machine({ deps: { platform: "win32", arch: "x64" } });
-        const plan = await resolveProviderPlan(
-            agent("claude", "C:\\Users\\me\\.local\\bin\\claude.exe"),
-            planDeps,
-        );
-        expect(plan.latestSource).toBe("https://downloads.claude.ai/claude-code-releases/latest");
-    });
+    test.each(["C:\\Users\\me\\.local\\bin\\claude.exe", "C:\\Users\\me\\.LOCAL\\Bin\\Claude.EXE"])(
+        "Windows: a native Claude at %s still reads its channel",
+        async (path) => {
+            const { planDeps } = machine({ deps: { platform: "win32", arch: "x64" } });
+            const plan = await resolveProviderPlan(agent("claude", path), planDeps);
+            expect(plan.latestSource).toBe(
+                "https://downloads.claude.ai/claude-code-releases/latest",
+            );
+        },
+    );
 });
 
 describe("the Node a CLI runs on", () => {
@@ -269,11 +282,14 @@ describe("a lookup without an answer", () => {
         expect(await lookup(type, () => Promise.resolve(new Response(page)))).toBeNull();
     });
 
-    test("a version that is not N.N.N", async () => {
-        expect(
-            await lookup("codex", () => Promise.resolve(new Response('{"version":"2.0"}'))),
-        ).toBeNull();
-    });
+    test.each(["2.0", "1.2.3-.", "1.2.3-", "1.2.99999999999999999999999"])(
+        "a version that is not N.N.N: %p",
+        async (version) => {
+            expect(
+                await lookup("codex", () => Promise.resolve(Response.json({ version }))),
+            ).toBeNull();
+        },
+    );
 
     test("a network error", async () => {
         expect(await lookup("codex", () => Promise.reject(new TypeError("offline")))).toBeNull();

@@ -12,9 +12,12 @@ const KIMI_RELEASES = "https://code.kimi.com/kimi-code";
 const ANTIGRAVITY_MANIFESTS =
     "https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests";
 
-const VERSION = String.raw`\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?`;
+// Longer numbers are not versions, and `Bun.semver` throws on them.
+const NUMBER = String.raw`\d{1,15}`;
+const SUFFIX = String.raw`[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*`;
+const VERSION = String.raw`${NUMBER}\.${NUMBER}\.${NUMBER}(?:-${SUFFIX})?(?:\+${SUFFIX})?`;
 const VERSION_ONLY = new RegExp(`^${VERSION}$`);
-const VERSION_INSIDE = new RegExp(String.raw`(?<![\d.])${VERSION}(?!\.?\d)`);
+const VERSION_INSIDE = new RegExp(String.raw`(?<![\d.])${VERSION}(?![0-9A-Za-z+-]|\.\d)`);
 
 export interface ProviderCommand {
     argv: string[];
@@ -104,7 +107,7 @@ function isNativeClaude(realPath: string, platform: NodeJS.Platform): boolean {
     return (
         path.includes("/.local/share/claude/") ||
         path.includes("/claude/versions/") ||
-        (platform === "win32" && path.endsWith("/.local/bin/claude.exe"))
+        (platform === "win32" && path.toLowerCase().endsWith("/.local/bin/claude.exe"))
     );
 }
 

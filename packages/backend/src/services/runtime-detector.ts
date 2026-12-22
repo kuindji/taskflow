@@ -46,26 +46,33 @@ async function captureCliOutput(
         stderr: "pipe",
         env,
     });
-    const read = Promise.all([
+    // The exit is part of the wait: a launcher can close its output and then hang.
+    const finished = Promise.all([
         new Response(proc.stdout).text(),
         new Response(proc.stderr).text(),
-    ]).then(([stdout, stderr]) => ({ stdout, stderr }));
+        proc.exited,
+    ]).then(([stdout, stderr, exitCode]) => ({ stdout, stderr, exitCode }));
     const timeout = new Promise<null>((resolve) => {
         setTimeout(resolve, timeoutMs, null);
     });
-    const result = await Promise.race([read, timeout]);
+    const result = await Promise.race([finished, timeout]);
     if (!result) {
         proc.kill();
         return null;
     }
-    return { ...result, exitCode: await proc.exited };
+    return result;
 }
 
 /** `PATH` must be the one `path` was resolved from, so `#!/usr/bin/env node` shims run. */
-export async function getRuntimeVersion(path: string, PATH: string): Promise<string> {
+export async function getRuntimeVersion(
+    path: string,
+    PATH: string,
+    timeoutMs = VERSION_TIMEOUT_MS,
+): Promise<string> {
     try {
         const result = await captureCliOutput([path, "--version"], {
             env: { ...process.env, PATH },
+            timeoutMs,
         });
         // A failed run prints an error (e.g. "env: node: No such file or directory").
         if (!result || result.exitCode !== 0) return "unknown";

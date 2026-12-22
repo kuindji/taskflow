@@ -732,6 +732,7 @@ describe("session creation route", () => {
     let createdOwners: SessionOwnerRef[];
     let createdOptions: (AgentLaunchOptions | undefined)[];
     let agents: AgentAvailability[];
+    let settingsStore: SettingsStore;
 
     beforeEach(async () => {
         tempDir = await mkdtemp(join(tmpdir(), "taskflow-api-session-create-"));
@@ -754,6 +755,7 @@ describe("session creation route", () => {
 
         createdOwners = [];
         createdOptions = [];
+        settingsStore = new SettingsStore(join(tempDir, "settings.json"));
         agents = [
             { type: "claude", available: true, path: "claude", version: "1" },
             { type: "codex", available: false, path: "", version: "" },
@@ -763,7 +765,7 @@ describe("session creation route", () => {
             taskStore,
             ptyManager: new FakePtyManager() as never,
             broadcast: () => {},
-            settingsStore: new SettingsStore(join(tempDir, "settings.json")),
+            settingsStore,
             flowStore: {} as never,
             flowRunner: {} as never,
             gitService: {} as never,
@@ -838,6 +840,17 @@ describe("session creation route", () => {
         expect((await post({ projectId: projectA }))?.status).toBe(400);
         // The default agent is Claude.
         expect((await post({ projectId: projectA, type: undefined }))?.status).toBe(400);
+    });
+
+    it("checks the default agent as it is once the settings are read", async () => {
+        agents[0].available = false;
+        const readSettings = settingsStore.get.bind(settingsStore);
+        settingsStore.get = async () => {
+            const settings = await readSettings();
+            agents[0].available = true;
+            return settings;
+        };
+        expect((await post({ projectId: projectA, type: undefined }))?.status).toBe(201);
     });
 
     it("rejects an unknown project and a request with no owner", async () => {

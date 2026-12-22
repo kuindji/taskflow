@@ -44,11 +44,17 @@ interface ProviderChecker {
     lastCheckedAt(): number | null;
 }
 
+interface LatestAnswer {
+    source: string;
+    answer: LatestVersion;
+}
+
 /** What one probe of a CLI found, not yet stored. */
 interface Probe {
     version: string | null;
     agent: AgentAvailability;
     row: ProviderCheck | null;
+    latest: LatestAnswer | null;
 }
 
 function nodeBlockedReason(range: string, node: string): string {
@@ -60,7 +66,7 @@ function nodeBlockedReason(range: string, node: string): string {
 export function createProviderChecker(deps: ProviderCheckerDeps): ProviderChecker {
     const { agents, now = Date.now } = deps;
     const rows = new Map<AgentType, ProviderCheck>();
-    const latestAnswers = new Map<AgentType, { source: string; answer: LatestVersion }>();
+    const latestAnswers = new Map<AgentType, LatestAnswer>();
     let checkedAt: number | null = null;
     let sharedCheck: Promise<void> | null = null;
     let lastRun: Promise<unknown> = Promise.resolve();
@@ -76,14 +82,12 @@ export function createProviderChecker(deps: ProviderCheckerDeps): ProviderChecke
         type: AgentType,
         plan: ProviderPlan,
         reuse: boolean,
-    ): Promise<LatestVersion | null> {
+    ): Promise<LatestAnswer | null> {
         const known = latestAnswers.get(type);
-        const previous = known?.source === plan.latestSource ? known.answer : null;
+        const previous = known?.source === plan.latestSource ? known : null;
         if (reuse && previous) return previous;
-        const answer = (await plan.lookupLatest()) ?? previous;
-        if (answer) latestAnswers.set(type, { source: plan.latestSource, answer });
-        else latestAnswers.delete(type);
-        return answer;
+        const answer = await plan.lookupLatest();
+        return answer ? { source: plan.latestSource, answer } : previous;
     }
 
     async function findBlocker(plan: ProviderPlan, latest: LatestVersion): Promise<string | null> {
@@ -97,10 +101,9 @@ export function createProviderChecker(deps: ProviderCheckerDeps): ProviderChecke
 
     async function buildRow(
         agent: AgentAvailability,
-        reuseLatest: boolean,
+        plan: ProviderPlan,
+        latest: LatestVersion | null,
     ): Promise<ProviderCheck> {
-        const plan = await deps.resolvePlan(agent);
-        const latest = await findLatest(agent.type, plan, reuseLatest);
         const installed = readVersion(agent.version);
         const row = {
             type: agent.type,
@@ -123,19 +126,24 @@ export function createProviderChecker(deps: ProviderCheckerDeps): ProviderChecke
 
     async function probe(known: AgentAvailability, reuseLatest: boolean): Promise<Probe> {
         const detected = await deps.detectAgent(known.type);
-        // A probe that timed out has no version; the known one is still the best answer.
-        const agent = detected.available
-            ? { ...detected, version: detected.version || known.version }
-            : detected;
+        if (!detected.available) return { version: null, agent: detected, row: null, latest: null };
+        // A probe that timed out has no version; the known one still stands for the same file.
+        const knownVersion = detected.path === known.path ? known.version : "";
+        const agent = { ...detected, version: detected.version || knownVersion };
+        const plan = await deps.resolvePlan(agent);
+        const latest = await findLatest(agent.type, plan, reuseLatest);
         return {
             version: readVersion(detected.version),
             agent,
-            row: agent.available ? await buildRow(agent, reuseLatest) : null,
+            row: await buildRow(agent, plan, latest?.answer ?? null),
+            latest,
         };
     }
 
     /** True when the shared entry changed. */
-    function store(entry: AgentAvailability, { agent, row }: Probe): boolean {
+    function store(entry: AgentAvailability, { agent, row, latest }: Probe): boolean {
+        if (latest) latestAnswers.set(entry.type, latest);
+        else latestAnswers.delete(entry.type);
         if (row) rows.set(entry.type, row);
         else rows.delete(entry.type);
         const changed =

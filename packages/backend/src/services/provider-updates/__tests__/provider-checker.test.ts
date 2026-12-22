@@ -252,6 +252,17 @@ describe("the shared agent list", () => {
     });
 });
 
+describe("a probe that times out after the CLI moved", () => {
+    test("does not give the other executable the old version", async () => {
+        const { agents, checker, machine } = setup(found("opencode", "1.19.0", "/old/opencode"));
+        machine.latest.set("opencode", { version: "1.19.6" });
+        machine.installed.set("opencode", found("opencode", "", "/new/opencode"));
+        await checker.check();
+        expect(agents[0]).toEqual(found("opencode", "", "/new/opencode"));
+        expect(row(checker, "opencode")).toMatchObject({ installed: "", availability: "unknown" });
+    });
+});
+
 describe("onChecked", () => {
     test("reports readable versions, also when nothing changed", async () => {
         const { checker, machine, calls } = setup(
@@ -306,6 +317,25 @@ describe("an agent being updated", () => {
             expect(calls.checked.at(-1)).toEqual({});
         },
     );
+
+    test("keeps its last good release answer too", async () => {
+        const { checker, machine } = setup(found("claude", "2.0.0"));
+        machine.source.set("claude", "native");
+        machine.latest.set("claude", { version: "2.1.0" });
+        await checker.check();
+        // Halfway through its update the CLI looks like an npm install.
+        machine.source.set("claude", "npm");
+        machine.beforeLookup = () => {
+            machine.updating.add("claude");
+        };
+        await checker.check();
+        machine.source.set("claude", "native");
+        machine.latest.set("claude", null);
+        expect((await checker.refresh("claude")).row).toMatchObject({
+            latest: "2.1.0",
+            availability: "available",
+        });
+    });
 
     test("is still read by refresh", async () => {
         const { checker, machine } = setup(found("codex", "1.0.0"));

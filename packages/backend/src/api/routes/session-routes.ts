@@ -206,9 +206,9 @@ function registerSessionRoutes(deps: SessionRouteDeps): void {
         }
 
         // Resolve agent type: use provided value or fall back to defaultAgent setting
-        const availableTypes = availableAgentTypes(agents);
         let resolvedType: AgentType;
         if (type !== undefined) {
+            const availableTypes = availableAgentTypes(agents);
             if (typeof type !== "string" || !availableTypes.has(type as AgentType)) {
                 return errorResponse(
                     `Field "type" must be one of the available agent types: ${[...availableTypes].join(", ")}`,
@@ -219,7 +219,7 @@ function registerSessionRoutes(deps: SessionRouteDeps): void {
         } else {
             const settings = await settingsStore.get();
             resolvedType = settings.general.defaultAgent;
-            if (!availableTypes.has(resolvedType)) {
+            if (!availableAgentTypes(agents).has(resolvedType)) {
                 return errorResponse(`Default agent "${resolvedType}" is not available`, 400);
             }
         }
