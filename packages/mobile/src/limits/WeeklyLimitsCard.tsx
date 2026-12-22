@@ -11,7 +11,7 @@ import {
     type UsageLimitWeekly,
 } from "@taskflow/shared";
 import { useEffect, useState, type ReactElement, type ReactNode } from "react";
-import { StyleSheet, View, type DimensionValue } from "react-native";
+import { StyleSheet, useWindowDimensions, View, type DimensionValue } from "react-native";
 
 import { limitRowLabel } from "../lib/limits-view";
 import type { MobileTheme } from "../lib/theme-build";
@@ -26,6 +26,8 @@ import { TYPE } from "../ui/type";
 const MINUTE_MS = 60_000;
 const BAR_HEIGHT = 5;
 const MARK_WIDTH = 1.5;
+/** iOS's accessibility text sizes start above this; one line can't hold a row's title there. */
+const LARGE_TEXT = 1.5;
 
 function bandFill(theme: MobileTheme, band: UsageBand): string {
     if (band === "normal") return theme.accent;
@@ -107,19 +109,26 @@ function LimitBar({ weekly, now }: { weekly: UsageLimitWeekly | null; now: Date 
 
 function LimitRow({ account, now }: { account: UsageLimitAccount; now: Date }): ReactElement {
     const theme = useTheme();
+    const largeText = useWindowDimensions().fontScale > LARGE_TEXT;
     const { agent, label, plan, weekly, readAt } = account;
     const status = usageStatusLabel(account);
     const quiet = { color: theme.cardMutedForeground };
     return (
         <View accessible accessibilityLabel={limitRowLabel(account)} style={styles.row}>
-            <View style={styles.titleRow}>
-                <PenIcon name={agentPenIconName(agent)} color={theme.cardForeground} size={16} />
-                <AppText
-                    weight="medium"
-                    numberOfLines={1}
-                    style={[styles.name, { color: theme.cardForeground }]}>
-                    {label}
-                </AppText>
+            <View style={[styles.titleRow, largeText && styles.wrap]}>
+                <View style={styles.account}>
+                    <PenIcon
+                        name={agentPenIconName(agent)}
+                        color={theme.cardForeground}
+                        size={16}
+                    />
+                    <AppText
+                        weight="medium"
+                        numberOfLines={largeText ? undefined : 1}
+                        style={[styles.name, { color: theme.cardForeground }]}>
+                        {label}
+                    </AppText>
+                </View>
                 {plan ? <AppText style={[styles.plan, quiet]}>{plan}</AppText> : null}
                 <AppText
                     weight="semibold"
@@ -132,7 +141,7 @@ function LimitRow({ account, now }: { account: UsageLimitAccount; now: Date }): 
             </View>
             <LimitBar weekly={weekly} now={now} />
             {status || readAt ? (
-                <View style={styles.noteRow}>
+                <View style={[styles.noteRow, styles.wrap]}>
                     <AppText style={[styles.note, quiet]}>{status}</AppText>
                     {readAt ? (
                         <AppText style={[styles.note, quiet]}>{usageAsOfLabel(readAt)}</AppText>
@@ -187,6 +196,8 @@ const styles = StyleSheet.create({
         gap: 9,
     },
     titleRow: { flexDirection: "row", alignItems: "center", gap: 7 },
+    account: { flexDirection: "row", alignItems: "center", gap: 7, flexShrink: 1 },
+    wrap: { flexWrap: "wrap" },
     name: { fontSize: TYPE.second, lineHeight: 20, flexShrink: 1 },
     plan: { fontSize: TYPE.caption, lineHeight: 18 },
     percent: {

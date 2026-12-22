@@ -87,6 +87,7 @@ export function SettingsScreen(props: {
                         weight="semibold"
                         accessibilityRole="header"
                         numberOfLines={1}
+                        adjustsFontSizeToFit
                         style={[TAB_HEADER.title, styles.title, { color: theme.foreground }]}>
                         Settings
                     </AppText>
