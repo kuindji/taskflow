@@ -13,13 +13,8 @@ type ProviderCheck = Omit<ProviderStatus, "liveSessions" | "run"> & {
     command: ProviderCommand | null;
 };
 
-interface ProviderCheckerDeps {
-    /** The array the rest of the backend shares; its entries are changed in place. */
-    agents: AgentAvailability[];
-    detectAgent: (type: AgentType) => Promise<AgentAvailability>;
-    resolvePlan: (agent: AgentAvailability) => Promise<ProviderPlan>;
-    /** Its `--version` output. */
-    nodeVersion: (nodePath: string) => Promise<string | null>;
+/** What the checker asks and tells its owner. */
+interface ProviderCheckerHooks {
     /** That agent's files are being replaced right now. */
     isUpdating: (type: AgentType) => boolean;
     onAgentsChanged: () => void;
@@ -28,6 +23,15 @@ interface ProviderCheckerDeps {
      * Skipped and unreadable agents are absent.
      */
     onChecked: (versions: Partial<Record<AgentType, string>>) => void;
+}
+
+interface ProviderCheckerDeps extends ProviderCheckerHooks {
+    /** The array the rest of the backend shares; its entries are changed in place. */
+    agents: AgentAvailability[];
+    detectAgent: (type: AgentType) => Promise<AgentAvailability>;
+    resolvePlan: (agent: AgentAvailability) => Promise<ProviderPlan>;
+    /** Its `--version` output. */
+    nodeVersion: (nodePath: string) => Promise<string | null>;
     now?: () => number;
 }
 
@@ -64,7 +68,7 @@ function nodeBlockedReason(range: string, node: string): string {
     return `Needs Node ${needed} (this machine uses ${node}). Restart Taskflow after updating Node.`;
 }
 
-export function createProviderChecker(deps: ProviderCheckerDeps): ProviderChecker {
+function createProviderChecker(deps: ProviderCheckerDeps): ProviderChecker {
     const { agents, now = Date.now } = deps;
     const rows = new Map<AgentType, ProviderCheck>();
     const latestAnswers = new Map<AgentType, LatestAnswer>();
@@ -199,3 +203,6 @@ export function createProviderChecker(deps: ProviderCheckerDeps): ProviderChecke
         lastCheckedAt: () => checkedAt,
     };
 }
+
+export { createProviderChecker };
+export type { ProviderCheck, ProviderChecker, ProviderCheckerHooks };

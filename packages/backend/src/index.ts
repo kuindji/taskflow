@@ -41,12 +41,14 @@ import { detectEditors } from "./services/editor-detector";
 import { detectShells, resolveSystemShellPath } from "./services/shell-detector";
 import {
     detectRuntimes,
+    detectAgent,
     detectAgents,
     fetchCodexModels,
     fetchOpenCodeModels,
     fetchPiModels,
     fetchKimiModels,
     fetchAntigravityModels,
+    getRuntimeVersion,
 } from "./services/runtime-detector";
 import { registerProjectHandlers } from "./handlers/project";
 import { registerTaskHandlers } from "./handlers/task";
@@ -99,6 +101,12 @@ import { registerNotificationHandlers } from "./handlers/notification";
 import { DevServerStore } from "./services/dev-server-store";
 import { createDevServerService } from "./services/dev-server-service";
 import { registerDevServerHandlers } from "./handlers/dev-server";
+import { createProviderChecker } from "./services/provider-updates/provider-checker";
+import { resolveProviderPlan } from "./services/provider-updates/provider-definitions";
+import { createProviderUpdateService } from "./services/provider-updates/provider-update-service";
+import { createUpdateLock } from "./services/provider-updates/update-lock";
+import { runUpdateCommand } from "./services/provider-updates/update-runner";
+import { registerProviderUpdateHandlers } from "./handlers/provider-updates";
 import { BrowserTabStore } from "./services/browser-tab-store";
 import { createBrowserHostClient } from "./services/browser-host-client";
 import { createBrowserTabService } from "./services/browser-tab-service";
@@ -762,6 +770,23 @@ async function main() {
             broadcast: server.broadcast,
         });
         registerDevServerHandlers({ router, devServerService });
+        const providerUpdates = createProviderUpdateService({
+            agents,
+            createChecker: (hooks) =>
+                createProviderChecker({
+                    agents,
+                    detectAgent,
+                    resolvePlan: (agent) => resolveProviderPlan(agent),
+                    nodeVersion: (path) => getRuntimeVersion(path, buildShellPath()),
+                    ...hooks,
+                }),
+            lock: createUpdateLock(config.providerUpdateLockFile),
+            runCommand: runUpdateCommand,
+            logsDir: config.providerUpdateLogsDir,
+            countLiveSessions: () => sessionLifecycle.countLiveSessionsByAgent(),
+            broadcast: server.broadcast,
+        });
+        registerProviderUpdateHandlers({ router, providerUpdates });
         registerBrowserHandlers({ router, browserTabService });
         registerSimHandlers({ router, simTabService });
         const generateScheduleName = createScheduleNameGenerator({ builtinActionRunner });
@@ -966,6 +991,7 @@ async function main() {
         await applyNetworkSettings(network);
         // Reconcile Tailscale Serve strictly AFTER server.start() binds serverPort.
         void tailscaleServe.reconcile(initialSettings.mobileAccess, startedServer.port);
+        providerUpdates.start();
         settingsStore.onUpdated((settings) => {
             void applyNetworkSettings(settings.network);
             void tailscaleServe.reconcile(settings.mobileAccess, serverPort);
@@ -976,6 +1002,7 @@ async function main() {
         const shutdown = async (exitCode = 0) => {
             if (shuttingDown) return;
             shuttingDown = true;
+            providerUpdates.dispose();
             // Immediately clear Tailscale authority & disconnect mobile WebSockets synchronously,
             // and run bounded Serve teardown in parallel with session shutdown so a hung tailscaled
             // never blocks Electron's 5s graceful quit deadline.

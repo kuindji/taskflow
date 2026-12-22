@@ -214,6 +214,9 @@ export const config = {
     devServersFile: join(BASE_DIR, `dev-servers-${instanceId}.json`),
     browserTabsFile: join(BASE_DIR, `browser-tabs-${instanceId}.json`),
     tailscaleOwnershipFile: join(BASE_DIR, `tailscale-serve-${instanceId}.json`),
+    /** Shared by every backend on this machine: they update the same agent CLIs. */
+    providerUpdateLockFile: join(BASE_DIR, "provider-update.lock"),
+    providerUpdateLogsDir: join(BASE_DIR, "provider-update-logs"),
     mobileSessionsFile: join(BASE_DIR, `mobile-sessions-${instanceId}.json`),
     /**
      * Stable backend identity. See readOrCreateBackendUid. Minted on first read,

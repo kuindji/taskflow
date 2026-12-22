@@ -159,4 +159,4 @@ function createUpdateLock(file: string, deps: UpdateLockDeps = {}): UpdateLock {
 }
 
 export { createUpdateLock };
-export type { UpdateLock, UpdateLockRecord };
+export type { HeldUpdateLock, UpdateLock, UpdateLockRecord };

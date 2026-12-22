@@ -724,6 +724,11 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
     // Live published owners & synchronous startup owner reservations.
     const owners = new Map<string, SessionOwner>();
     const startingOwners = new Map<string, SessionOwner>();
+    /**
+     * The agent of every session that started here. A scheduled session is in neither
+     * owner map while it runs, so entries go when `countLiveSessionsByAgent` finds them over.
+     */
+    const startedAgents = new Map<string, AgentType>();
     const sessionQueue = deps.sessionQueue ?? new KeyedQueue();
 
     // Owner removal fence (ref-counted so overlapping drains never drop early) & in-flight launches.
@@ -940,6 +945,20 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
     function getLiveOrStartingOwner(sessionId: string): SessionOwner | null {
         const owner = owners.get(sessionId) ?? startingOwners.get(sessionId);
         return owner ? { ...owner } : null;
+    }
+
+    /** Every session that runs or starts here, idle, scheduled and Master ones included. */
+    function countLiveSessionsByAgent(): Partial<Record<AgentType, number>> {
+        const counts: Partial<Record<AgentType, number>> = {};
+        for (const [sessionId, type] of startedAgents) {
+            const isLive =
+                getLiveOrStartingOwner(sessionId) !== null ||
+                ptyManager.has(sessionId) ||
+                sdkSessionManager?.has(sessionId);
+            if (isLive) counts[type] = (counts[type] ?? 0) + 1;
+            else startedAgents.delete(sessionId);
+        }
+        return counts;
     }
 
     async function broadcastTaskUpdate(taskId: string): Promise<void> {
@@ -1214,6 +1233,7 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
                 }
                 registerInFlightLaunch(inFlight);
                 startingOwners.set(sessionId, spawnOwner);
+                if (isAgentType(type)) startedAgents.set(sessionId, type);
             });
         }
 
@@ -2827,6 +2847,7 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
             );
             registerInFlightLaunch(inFlight);
             startingOwners.set(sessionId, owner);
+            startedAgents.set(sessionId, session.type);
             if (session.mode === "sdk") {
                 sdkSessionManager?.beginSessionLaunch(sessionId, {
                     mobileSessionIds:
@@ -3523,6 +3544,7 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
         renameSession,
         getSessionOwner,
         getLiveOrStartingOwner,
+        countLiveSessionsByAgent,
         isSdkSession,
         isSessionMobileEligible,
         getMediaSessionContext,
