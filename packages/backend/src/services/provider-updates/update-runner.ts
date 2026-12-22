@@ -17,6 +17,13 @@ const ESCAPE = String.fromCharCode(27);
 const REDRAW = new RegExp(String.raw`\r|${ESCAPE}\[[\d;]*[DGJK]`);
 const SPINNER_FRAME = /^[\s◐-◓⠀-⣿|/\\-]+|[\s.…]+$/g;
 
+/**
+ * What `bun run` and `npm run` tell a script about themselves. A dev backend inherits it, and
+ * Codex would take it for the package manager that installed Codex. Settings of npm itself stay.
+ */
+const SCRIPT_RUNNER =
+    /^(INIT_CWD$|npm_(command|execpath|node_execpath|config_user_agent|config_local_prefix)$|npm_(lifecycle|package)_)/;
+
 interface RunOptions {
     /** Starts over with every run. */
     logFile: string;
@@ -31,7 +38,9 @@ interface UpdateCommandResult {
 }
 
 function updateEnv({ env, unsetEnv = [] }: ProviderCommand): Record<string, string | undefined> {
-    const inherited = Object.entries(process.env).filter(([name]) => !name.startsWith("TASKFLOW_"));
+    const inherited = Object.entries(process.env).filter(
+        ([name]) => !name.startsWith("TASKFLOW_") && !SCRIPT_RUNNER.test(name),
+    );
     const dropped = new Set(["CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT", ...unsetEnv]);
     const all = { ...Object.fromEntries(inherited), PATH: buildShellPath(), NO_COLOR: "1", ...env };
     return Object.fromEntries(Object.entries(all).filter(([name]) => !dropped.has(name)));

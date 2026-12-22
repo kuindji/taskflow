@@ -433,18 +433,18 @@ export async function fetchCodexModels(
     }
 }
 
-export async function detectAgent(type: AgentType): Promise<AgentAvailability> {
+export async function detectAgent(type: AgentType, timeoutMs?: number): Promise<AgentAvailability> {
     const PATH = buildShellPath();
     const path = Bun.which(AGENT_CLI_COMMANDS[type], { PATH });
     if (!path) return { type, available: false, path: "", version: "" };
-    const version = await getRuntimeVersion(path, PATH);
+    const version = await getRuntimeVersion(path, PATH, timeoutMs);
     return { type, available: true, path, version: version === "unknown" ? "" : version };
 }
 
 export function detectAgents(): Promise<AgentAvailability[]> {
     // Probe agents concurrently so total detection time is bounded by the
     // slowest single agent (capped by captureCliOutput) rather than their sum.
-    return Promise.all(KNOWN_AGENTS.map(detectAgent));
+    return Promise.all(KNOWN_AGENTS.map((type) => detectAgent(type)));
 }
 
 /** Ask per request: a CLI can be installed or removed while the backend runs. */

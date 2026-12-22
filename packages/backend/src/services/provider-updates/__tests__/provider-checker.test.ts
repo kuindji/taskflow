@@ -30,13 +30,15 @@ function setup(...installed: AgentAvailability[]) {
     const calls = {
         lookups: [] as AgentType[],
         detected: [] as AgentType[],
+        timeouts: [] as (number | undefined)[],
         changed: 0,
         checked: [] as Partial<Record<AgentType, string>>[],
     };
     const checker = createProviderChecker({
         agents,
-        async detectAgent(type) {
+        async detectAgent(type, timeoutMs) {
             calls.detected.push(type);
+            calls.timeouts.push(timeoutMs);
             const agent = machine.installed.get(type) ?? missing(type);
             await machine.beforeDetect(type);
             return { ...agent };
@@ -380,6 +382,13 @@ describe("an agent being updated", () => {
 });
 
 describe("refresh", () => {
+    test("waits longer for a slow CLI than a check does", async () => {
+        const { checker, calls } = setup(found("kimi", "1.0.0"));
+        await checker.check();
+        await checker.refresh("kimi");
+        expect(calls.timeouts).toEqual([undefined, 30_000]);
+    });
+
     test("returns this probe's version and the new row, reusing the known latest", async () => {
         const { agents, checker, machine, calls } = setup(found("codex", "1.0.0"));
         machine.latest.set("codex", { version: "1.1.0" });

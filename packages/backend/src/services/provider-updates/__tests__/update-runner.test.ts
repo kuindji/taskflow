@@ -167,6 +167,29 @@ describe("the command", () => {
         }
     });
 
+    test("does not see the package manager that started this backend", async () => {
+        const inherited = {
+            npm_config_user_agent: "bun/1.5.0 npm/? node/v26.12.1 darwin arm64",
+            npm_execpath: "/somewhere/bin/bun",
+            npm_command: "run-script",
+            npm_lifecycle_event: "dev",
+            npm_package_name: "@taskflow/backend",
+            npm_config_registry: "https://registry.example.com/",
+        };
+        const saved = Object.keys(inherited).map((name) => [name, process.env[name]] as const);
+        Object.assign(process.env, inherited);
+        try {
+            const result = await run('env | grep "^npm_"');
+            // The user's own npm settings stay.
+            expect(result?.output).toBe("npm_config_registry=https://registry.example.com/");
+        } finally {
+            for (const [name, value] of saved) {
+                if (value === undefined) Reflect.deleteProperty(process.env, name);
+                else process.env[name] = value;
+            }
+        }
+    });
+
     test("that does not exist fails with a message", async () => {
         const result = await runUpdateCommand(
             { argv: [join(dir, "missing")] },

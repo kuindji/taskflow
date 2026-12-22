@@ -25,10 +25,17 @@ interface ProviderCheckerHooks {
     onChecked: (versions: Partial<Record<AgentType, string>>) => void;
 }
 
+/**
+ * An update stands or falls with this probe, and the first run of a CLI that was just replaced
+ * is slow: macOS scans it, and a busy Mac took over 5 seconds for Kimi.
+ */
+const REFRESH_TIMEOUT_MS = 30_000;
+
 interface ProviderCheckerDeps extends ProviderCheckerHooks {
     /** The array the rest of the backend shares; its entries are changed in place. */
     agents: AgentAvailability[];
-    detectAgent: (type: AgentType) => Promise<AgentAvailability>;
+    /** `timeoutMs` is how long it waits for `--version`; short by default, for startup. */
+    detectAgent: (type: AgentType, timeoutMs?: number) => Promise<AgentAvailability>;
     resolvePlan: (agent: AgentAvailability) => Promise<ProviderPlan>;
     /** Its `--version` output. */
     nodeVersion: (nodePath: string) => Promise<string | null>;
@@ -128,8 +135,12 @@ function createProviderChecker(deps: ProviderCheckerDeps): ProviderChecker {
         };
     }
 
-    async function probe(known: AgentAvailability, reuseLatest: boolean): Promise<Probe> {
-        const detected = await deps.detectAgent(known.type);
+    async function probe(
+        known: AgentAvailability,
+        reuseLatest: boolean,
+        timeoutMs?: number,
+    ): Promise<Probe> {
+        const detected = await deps.detectAgent(known.type, timeoutMs);
         if (!detected.available) return { version: null, agent: detected, row: null };
         // A probe that timed out has no version; the known one still stands for the same file.
         const knownVersion = detected.path === known.path ? known.version : "";
@@ -198,7 +209,7 @@ function createProviderChecker(deps: ProviderCheckerDeps): ProviderChecker {
             runNext(async () => {
                 const entry = agents.find((agent) => agent.type === type);
                 if (!entry) return { version: null, row: null };
-                const found = await probe(entry, true);
+                const found = await probe(entry, true, REFRESH_TIMEOUT_MS);
                 if (await isObsolete?.()) return { version: null, row: null };
                 if (store(entry, found)) deps.onAgentsChanged();
                 deps.onChecked(found.version ? { [type]: found.version } : {});
