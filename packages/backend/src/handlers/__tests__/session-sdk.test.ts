@@ -245,13 +245,16 @@ describe("SDK session handlers, lifecycle, worktree states, and teardown", () =>
         const waiting = await create({ taskId: task.id }, true);
         const finished = await create({ taskId: task.id }, false);
         const master = await create({ master: true }, true);
+        const masterFinished = await create({ master: true }, false);
 
         const local = (await router.handle(
             MSG.SDK_PENDING_REQUESTS_LIST,
             {},
         )) as SdkPendingRequestsListResponse;
         expect(local.since).toEqual({ [waiting]: openedAt, [master]: openedAt });
-        expect(Object.keys(local.outcomeTimes ?? {})).toEqual([finished]);
+        expect(Object.keys(local.outcomeTimes ?? {}).sort()).toEqual(
+            [finished, masterFinished].sort(),
+        );
         const mobile = (await router.handle(
             MSG.SDK_PENDING_REQUESTS_LIST,
             {},

@@ -8,6 +8,7 @@ import {
     type SdkQueuedPrompt,
     type SdkSessionQueueChangedEvent,
     type SessionOwnerRef,
+    type SessionStatusEvent,
     type WsEvent,
 } from "@taskflow/shared";
 import { deferred } from "../../../../tests/deferred";
@@ -82,6 +83,7 @@ describe("SdkSessionManager queued prompts and steering", () => {
     let queue: KeyedQueue;
     let owners: Map<string, SessionOwnerRef>;
     let clientEvents: Array<{ clientId: string; event: WsEvent }>;
+    let broadcasts: WsEvent[];
     let manager: SdkSessionManager;
     let resolvedDiskImages: Map<string, SdkPromptImage>;
     let discardedClaimedIds: string[];
@@ -101,6 +103,7 @@ describe("SdkSessionManager queued prompts and steering", () => {
         queue = new KeyedQueue();
         owners = new Map();
         clientEvents = [];
+        broadcasts = [];
         resolvedDiskImages = new Map();
         discardedClaimedIds = [];
         imagesReady = Promise.resolve();
@@ -108,7 +111,7 @@ describe("SdkSessionManager queued prompts and steering", () => {
         manager = new SdkSessionManager({
             taskStore,
             trayStateTracker: new TrayStateTracker(),
-            broadcast: () => {},
+            broadcast: (event) => broadcasts.push(event),
             sendToClient: (clientId, event) => {
                 clientEvents.push({ clientId, event });
                 return true;
@@ -3205,6 +3208,12 @@ describe("SdkSessionManager queued prompts and steering", () => {
 
         test("an unread result keeps the time it had before the restart", async () => {
             const unreadSince = "2026-12-23T10:00:00.000Z";
+            const published = (sessionId: string) =>
+                broadcasts
+                    .filter((event) => event.type === MSG.SESSION_STATUS)
+                    .map((event) => event.payload as SessionStatusEvent)
+                    .filter((status) => status.sessionId === sessionId)
+                    .at(-1);
             resumeWithQueue("r-since", []);
             await manager.continueAfterRestart("r-since", {
                 ...defaults,
@@ -3212,10 +3221,16 @@ describe("SdkSessionManager queued prompts and steering", () => {
                 unreadSince,
             });
             expect(manager.getUnseenOutcomeTimes()).toEqual({ "r-since": unreadSince });
+            expect(published("r-since")).toMatchObject({
+                status: "attention",
+                outcome: manager.getUnseenOutcomeId("r-since"),
+                outcomeAt: unreadSince,
+            });
             resumeWithQueue("r-untimed", []);
             await manager.continueAfterRestart("r-untimed", { ...defaults, unread: true });
             expect(manager.getUnseenOutcomeId("r-untimed")).not.toBeNull();
             expect(manager.getUnseenOutcomeTimes()).not.toHaveProperty("r-untimed");
+            expect(published("r-untimed")).toMatchObject({ status: "attention", outcomeAt: null });
         });
 
         test("a late hand-off doesn't bring back a result that something newer replaced", async () => {
