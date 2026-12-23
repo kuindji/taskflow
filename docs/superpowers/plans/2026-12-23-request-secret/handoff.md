@@ -2,10 +2,11 @@
 
 ## Status
 
-- Spec approved by the owner on 2026-12-23. Plan written the same day. Codex review round 1: 13 findings, 12 taken in. Round 2: 10 findings. Round 3: 5 findings, 4 taken in. Round 4: 6 small ones, all taken in and not reviewed again. See "Decided in review".
+- Spec and plan approved by the owner on 2026-12-23. Claude implements, Neon reviews, chained sessions ([chain.md](chain.md)).
+- Codex review round 1: 13 findings, 12 taken in. Round 2: 10 findings. Round 3: 5 findings, 4 taken in. Round 4: 6 small ones, all taken in and not reviewed again. See "Decided in review".
 - No code yet.
 
-**Next step:** the owner's approval of the plan, then Section 1.
+**Next step:** Section 1. Last reviewed commit: the one that added this line.
 
 Update this file at the end of each section: what is done, commit hashes, anything that differs from the plan.
 
