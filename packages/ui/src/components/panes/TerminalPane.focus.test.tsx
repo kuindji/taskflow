@@ -1,4 +1,4 @@
-import { afterEach, expect, mock, test } from "bun:test";
+import { afterEach, expect, mock, spyOn, test } from "bun:test";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { createTerminalSizing } from "./terminal/terminal-grid";
@@ -28,6 +28,18 @@ function fakeTerminal(sessionId: string) {
         ensureHistoryLoaded: async () => {},
     };
 }
+
+/** Tells the panes that their size changed. */
+let resize = () => {};
+class FakeResizeObserver implements ResizeObserver {
+    constructor(callback: ResizeObserverCallback) {
+        resize = () => callback([], this);
+    }
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+}
+globalThis.ResizeObserver = FakeResizeObserver;
 
 const cache = new Map<string, ReturnType<typeof fakeTerminal>>();
 
@@ -69,6 +81,29 @@ afterEach(() => {
 
 function frames() {
     return new Promise((resolve) => setTimeout(resolve, 50));
+}
+
+/** Longer than a resize takes to settle. */
+function settle() {
+    return new Promise((resolve) => setTimeout(resolve, 400));
+}
+
+/** Holds back animation frames; the returned function runs those that weren't cancelled. */
+function holdFrames(): () => void {
+    const held = new Map<number, FrameRequestCallback>();
+    let last = 0;
+    const request = spyOn(globalThis, "requestAnimationFrame").mockImplementation((run) => {
+        held.set(++last, run);
+        return last;
+    });
+    const cancel = spyOn(globalThis, "cancelAnimationFrame").mockImplementation((id) => {
+        held.delete(id);
+    });
+    return () => {
+        request.mockRestore();
+        cancel.mockRestore();
+        for (const run of held.values()) run(performance.now());
+    };
 }
 
 test("returning to a split workspace focuses only the active pane's terminal", async () => {
@@ -129,6 +164,26 @@ test("a terminal that moves to another pane as a hidden tab says that it is hidd
     act(() => root.render(pane("left", false)));
     await act(frames);
     expect(shown).toEqual([["moved", false]]);
+});
+
+test("a terminal shown again says its size, also when a late resize takes over the fit", async () => {
+    const pane = (visible: boolean) => (
+        <TerminalPane sessionId="back" sessionType="shell" visible={visible} onClose={() => {}} />
+    );
+    act(() => root.render(pane(true)));
+    await act(frames);
+    cache.get("back")?.sizing.setOwn({ cols: 80, rows: 50 });
+    act(() => resize());
+    await act(settle);
+    expect(shown.at(-1)).toEqual(["back", true]);
+    act(() => resize());
+    act(() => root.render(pane(false)));
+    shown.length = 0;
+    const release = holdFrames();
+    act(() => root.render(pane(true)));
+    await act(settle);
+    await act(async () => release());
+    expect(shown).toEqual([["back", true]]);
 });
 
 test("a hidden terminal says so when the focused panel changes with it", async () => {

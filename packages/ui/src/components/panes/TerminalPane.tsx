@@ -282,6 +282,8 @@ function TerminalPane({
 
     useEffect(() => {
         visibleRef.current = visible;
+        // Hidden, it gives its size up, so whichever fit runs first once shown has to send it.
+        if (!visible) lastSentSizeRef.current = null;
         const cached = terminalCache.get(sessionId);
         if (cached) setTerminalVisible(cached, visible);
     }, [sessionId, visible]);
