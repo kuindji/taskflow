@@ -9,7 +9,9 @@
 - Section 3 done on 2026-12-23: `8ef0409e` (service), `069ffc0f` (long calls over MCP), `3526c882` (`request_secret`), `ccc30138` (all agents), `4e7e74c7` and `274136d7` (review fixes). Neon: round 1 had 2 problems (one already found and fixed here), round 2 had 1, round 3 was clean.
 - Section 4 done on 2026-12-23: `45597f91` (store), `bd528643` (card), `b7593bc2` (rows). Neon: round 1 was clean.
 
-**Next step:** Section 5. Last reviewed commit: `b7593bc2`.
+- Section 5 done on 2026-12-23: `dac4fa70` (card, rows, typed text), `1dc91e9a` (focused field above the keyboard), `5f593052` (heading of an unconfirmed answer), `9b31128d`, `46b9a4c8` and `c0d7af6b` (typed keys of chats that aren't shown). Neon: round 1 had 1 problem, round 2 had 2, round 3 was clean.
+
+**Next step:** Section 6. Last reviewed commit: `c0d7af6b`.
 
 Update this file at the end of each section: what is done, commit hashes, anything that differs from the plan.
 
@@ -64,6 +66,23 @@ Update this file at the end of each section: what is done, commit hashes, anythi
 - The sandbox: `bun src/index.ts` with `TASKFLOW_DEV=1`, `TASKFLOW_CONFIG_DIR`, `TASKFLOW_PORT_FILE`, `TASKFLOW_UI_ORIGINS`, and the session's own `TASKFLOW_*` variables unset. Chrome with `--headless=new`, its own profile and a debugging port doesn't come to the front.
 - `grep` in this shell honours `.gitignore`, so it skips `secrets/`. Use `/usr/bin/grep` for leak checks.
 - Known failing before this section, too: `SdkSessionPane.drafts.test.tsx > an image the message can't take is refused and not kept`.
+
+## From Section 5
+
+- What is typed on the phone lives in the session's UI state (`lib/session-ui-state.ts`, `secrets`, by `secretCardKey`: id and status). It goes when the request is settled (`ChatFeed` prunes), the chat closes or the machine is switched. An answer that fails after that brings nothing back.
+- `session/secret-sweeper.ts` does the same for a request that ends while its chat isn't shown or the phone is offline. It looks 10 s after `SDK_PENDING_REQUESTS_CHANGED`, a finished load or a change of the lists. It waits because the machine also reports `count: 0` when a chat only stops (up to 5 s before the connection ends when the whole machine stops), and there the card comes back with Resume: text of an interrupted or resuming chat stays. A new `SDK_PENDING_REQUESTS_CHANGED` starts the wait anew, a list change doesn't. For a removed task or project the phone gets neither the count nor `SESSION_EXITED`, only the changed lists. Covered by tests, not tried in a running app.
+- When this branch meets `main`: `findSessionContext` takes `{ projects, tasks, masterSessions }` there, so `secret-sweeper.ts` must pass `masterSessions`, or text typed in a master chat is dropped after 10 s; its subscription must then also watch `masterSessions`.
+- A mobile test that loads a store must import `lib/test-react`, or component tests that run after it render nothing (all files share one process and one React).
+- While an answer is on its way the fields show nothing, but the text stays in that state, so a failure gives it back even if the row was away.
+- The texts both cards use are in `session-ui/src/requests/secret-requests.ts` and exported from `core.ts`. `secretCardKey` is the desktop's React key now, too.
+- `Field` got `hideLabel`, `accessory` and `ref`. `requestToFocus` takes the ids of everything open.
+- Focusing a field scrolls it to the top of the feed once the keyboard is there: a card with more than about four fields is taller than the room above the keyboard.
+- Not on desktop: the kicker "Needs a key" ("Your answer" on an unconfirmed one), like the phone's other cards. "Agent access for 24h" opens the note on a tap.
+- Seen on an iPhone 17 and an iPad Pro 13" simulator (iOS 27) with a real Claude chat (Haiku) in a sandbox: one, three and eight fields, two cards at once, keyboard, reveal, Return, failed save, late save, Decline, rows, transcript rows, dark and light, link, leaving the chat and coming back. Text typed before a hard stop of the backend was still there after Resume. The unconfirmed card came from editing the sandbox's transcript to `sending` before a start; Send again reached the agent. The values were only in `secrets/`, not in the app's data folder.
+- Not checked: a physical device, and iOS's own offer to save a password.
+- Known failing in `packages/mobile` before this section, too: `ChatFeed html-render sizing > keeps expanded full-screen modal open…` and `HtmlRenderRow and HtmlRenderScreen > shows title and expand button…`. The rest passes (811).
+- After a decline the agent refuses to ask for the same thing again until the owner says so. That is what the tool tells it.
+- Simulator without a build: copy `Taskflow.app` out of another simulator that has `com.bearingkind.taskflow.dev` (`simctl get_app_container`) into a new one. Start Metro without `CI=1`, or nothing reloads. A fixed `TASKFLOW_DEV_PORT` keeps the pairing across backend restarts. The pairing link didn't fill the form; type address and code.
 
 ## Facts
 
