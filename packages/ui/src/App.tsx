@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef } from "react";
 import { WebSocketProvider } from "@/providers/WebSocketProvider";
 import { ConnectionOverlay } from "@/components/ConnectionOverlay";
+import { RestartCover } from "@/components/RestartCover";
 import { useSettingsStore } from "@/stores/settings-store";
 import { useTheme } from "@/hooks/useTheme";
 import { useUIStore } from "@/stores/ui-store";
@@ -15,6 +16,7 @@ import { FlowManagementDialog } from "@/components/flows/FlowManagementDialog";
 import { ScheduleManagementDialog } from "@/components/schedules/ScheduleManagementDialog";
 import { AppearanceDialog } from "@/components/appearance/AppearanceDialog";
 import { TaskCreationDialogHost } from "@/components/sidebar/TaskCreationDialogHost";
+import { RestartDialog } from "@/components/sidebar/RestartDialog";
 import { TaskSidebar } from "@/components/sidebar/TaskSidebar";
 import { FileExplorer } from "@/components/panels/FileExplorer";
 import { SearchPanel } from "@/components/panels/SearchPanel";
@@ -119,6 +121,7 @@ export function App() {
         <WebSocketProvider>
             <div style={rootStyle} className="contents">
                 <ConnectionOverlay />
+                <RestartCover />
                 <DialogHost />
                 <AgentOperationsHelpDialog />
                 <KeyboardShortcutsDialog />
@@ -128,6 +131,7 @@ export function App() {
                 <ScheduleManagementDialog />
                 <AppearanceDialog />
                 <TaskCreationDialogHost />
+                <RestartDialog />
                 <TooltipProvider>
                     <AppShell
                         key={shellKey}
