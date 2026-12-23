@@ -242,6 +242,7 @@ describe("SDK session handlers, lifecycle, worktree states, and teardown", () =>
             }
             return sessionId;
         };
+        const before = Date.now();
         const waiting = await create({ taskId: task.id }, true);
         const finished = await create({ taskId: task.id }, false);
         const master = await create({ master: true }, true);
@@ -255,13 +256,19 @@ describe("SDK session handlers, lifecycle, worktree states, and teardown", () =>
         expect(Object.keys(local.outcomeTimes ?? {}).sort()).toEqual(
             [finished, masterFinished].sort(),
         );
+        for (const at of Object.values(local.outcomeTimes ?? {})) {
+            expect(Date.parse(at)).toBeGreaterThanOrEqual(before);
+            expect(Date.parse(at)).toBeLessThanOrEqual(Date.now());
+        }
         const mobile = (await router.handle(
             MSG.SDK_PENDING_REQUESTS_LIST,
             {},
             { clientId: "m1", principal: "mobile", mobileSessionId: "mob-1" },
         )) as SdkPendingRequestsListResponse;
         expect(mobile.since).toEqual({ [waiting]: openedAt });
-        expect(Object.keys(mobile.outcomeTimes ?? {})).toEqual([finished]);
+        expect(mobile.outcomeTimes).toEqual({
+            [finished]: local.outcomeTimes?.[finished] ?? "missing",
+        });
     });
 
     test("worktree init-timeout and nonzero-exit set setupError, block CLI+SDK launches, cancel pending starts, and support atomic + partial-failure retry disable", async () => {
