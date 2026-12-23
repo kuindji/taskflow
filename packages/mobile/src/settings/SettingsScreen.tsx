@@ -1,14 +1,18 @@
+import { useIsFocused } from "@react-navigation/native";
 import { useMobileStore } from "@taskflow/mobile-core";
 import type { PhoneAlertSettings } from "@taskflow/shared";
-import { useState, useSyncExternalStore, type ReactElement } from "react";
-import { Pressable, ScrollView, StyleSheet, Switch, View } from "react-native";
+import { useEffect, useState, useSyncExternalStore, type ReactElement } from "react";
+import { Linking, Pressable, ScrollView, StyleSheet, Switch, View } from "react-native";
 
 import { alertSettings } from "../alerts/alert-settings-store";
 import { useConnection } from "../connection/useConnection";
+import { pushStatusLine } from "../lib/push-sync";
 import { hasChatSetToNotify } from "../lib/session-lookup";
 import { useTabBarClearance } from "../navigation/tab-bar-clearance";
+import { usePush } from "../push/usePush";
 import { useTheme } from "../theme/useTheme";
 import { AppText } from "../ui/AppText";
+import { Button } from "../ui/Button";
 import { AmbientGlow, GradientEdgeHeader } from "../ui/Chrome";
 import { GlassPillButton } from "../ui/GlassSurface";
 import { ListSection } from "../ui/ListSection";
@@ -30,17 +34,28 @@ const KIND_SWITCHES: readonly AlertSwitch[] = [
 
 /** The Settings tab: machines, notifications, then about. */
 export function SettingsScreen(props: {
+    selected: boolean;
     onPair: () => void;
     onSwitched: () => void;
     onLicenses: () => void;
 }): ReactElement {
     const theme = useTheme();
-    const { machines } = useConnection();
+    const { machines, state } = useConnection();
     const alerts = useSyncExternalStore(alertSettings.subscribe, alertSettings.get);
     const someChatNotifies = useMobileStore((s) => hasChatSetToNotify(s.projects, s.tasks));
     // Without either, the kinds change nothing.
     const switches =
         alerts.enabled || someChatNotifies ? [MAIN_SWITCH, ...KIND_SWITCHES] : [MAIN_SWITCH];
+    const { status, sync } = usePush();
+    const statusLine = pushStatusLine(
+        status,
+        "machine" in state ? state.machine.label : "your computer",
+    );
+    const shown = useIsFocused() && props.selected;
+    // A push key may have been added on the machine since.
+    useEffect(() => {
+        if (shown) sync();
+    }, [shown, sync]);
     const [editing, setEditing] = useState(false);
     const [headerHeight, setHeaderHeight] = useState(0);
     const tabBarClearance = useTabBarClearance();
@@ -80,6 +95,26 @@ export function SettingsScreen(props: {
                                 />
                             </View>
                         ))}
+                        {statusLine === null ? null : (
+                            <View style={styles.status}>
+                                <AppText
+                                    style={[
+                                        styles.statusText,
+                                        { color: theme.cardMutedForeground },
+                                    ]}>
+                                    {statusLine}
+                                </AppText>
+                                {status === "denied" ? (
+                                    <Button
+                                        variant="secondary"
+                                        size="sm"
+                                        label="Open iOS Settings"
+                                        onPress={() => void Linking.openSettings()}
+                                        style={styles.statusButton}
+                                    />
+                                ) : null}
+                            </View>
+                        )}
                     </ListSection>
                     <ListSection title="About" style={styles.section}>
                         <Pressable
@@ -138,6 +173,9 @@ const styles = StyleSheet.create({
         fontSize: TYPE.md,
         lineHeight: 22,
     },
+    status: { padding: SPACING.md, gap: 12 },
+    statusText: { fontSize: TYPE.sm, lineHeight: 18 },
+    statusButton: { alignSelf: "flex-start" },
     // The native default is `flex-start`.
     switch: { alignSelf: "center" },
 });

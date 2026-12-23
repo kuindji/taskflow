@@ -105,6 +105,7 @@ function HomeRoute({ navigation }: RootScreenProps<"Home">): ReactElement {
                         limits: <LimitsScreen selected={selected === "limits"} />,
                         settings: (
                             <SettingsScreen
+                                selected={selected === "settings"}
                                 onPair={() => navigation.navigate("Pair")}
                                 onSwitched={() => setSelected("projects")}
                                 onLicenses={openLicenses}

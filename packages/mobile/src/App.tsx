@@ -19,6 +19,7 @@ import { mediaFileCache } from "./native/media-file-store";
 import { RootNavigator } from "./navigation/RootNavigator";
 import { pendingPairLink } from "./navigation/pending-pair-link";
 import type { RootStackParamList } from "./navigation/types";
+import { PushProvider } from "./push/PushProvider";
 import { HtmlRenderFullscreenHost } from "./session/html-render/HtmlRenderFullscreenHost";
 import { SvgRasteriserHost } from "./session/media/SvgRasteriserHost";
 import { ThemeProvider } from "./theme/ThemeProvider";
@@ -99,13 +100,15 @@ function Navigation(): ReactElement {
     return (
         <AlertProvider navigationRef={navigationRef}>
             <StatusBar barStyle={isLight ? "dark-content" : "light-content"} />
-            <NavigationContainer
-                key={resetKey}
-                ref={navigationRef}
-                theme={navTheme}
-                onReady={links.onReady}>
-                <RootNavigator />
-            </NavigationContainer>
+            <PushProvider>
+                <NavigationContainer
+                    key={resetKey}
+                    ref={navigationRef}
+                    theme={navTheme}
+                    onReady={links.onReady}>
+                    <RootNavigator />
+                </NavigationContainer>
+            </PushProvider>
             <HtmlRenderFullscreenHost />
         </AlertProvider>
     );
