@@ -11,7 +11,9 @@
 
 - Section 5 done on 2026-12-23: `dac4fa70` (card, rows, typed text), `1dc91e9a` (focused field above the keyboard), `5f593052` (heading of an unconfirmed answer), `9b31128d`, `46b9a4c8` and `c0d7af6b` (typed keys of chats that aren't shown). Neon: round 1 had 1 problem, round 2 had 2, round 3 was clean.
 
-**Next step:** Section 6. Last reviewed commit: `c0d7af6b`.
+- Section 6 done on 2026-12-23: `6ed4e2b8` (Codex learns about the tool). Neon read the whole branch: round 1 was clean. Last reviewed commit: `6ed4e2b8`.
+
+**Next step:** none. The owner tries it, then decides on merging. See "From Section 6" for what a merge has to change.
 
 Update this file at the end of each section: what is done, commit hashes, anything that differs from the plan.
 
@@ -83,6 +85,17 @@ Update this file at the end of each section: what is done, commit hashes, anythi
 - Known failing in `packages/mobile` before this section, too: `ChatFeed html-render sizing > keeps expanded full-screen modal open…` and `HtmlRenderRow and HtmlRenderScreen > shows title and expand button…`. The rest passes (811).
 - After a decline the agent refuses to ask for the same thing again until the owner says so. That is what the tool tells it.
 - Simulator without a build: copy `Taskflow.app` out of another simulator that has `com.bearingkind.taskflow.dev` (`simctl get_app_container`) into a new one. Start Metro without `CI=1`, or nothing reloads. A fixed `TASKFLOW_DEV_PORT` keeps the pairing across backend restarts. The pairing link didn't fill the form; type address and code.
+
+## From Section 6
+
+- Codex 0.179.0 asked for the password in the chat: it keeps MCP tools behind a search and lists a server only by its `instructions`, cut after about 250 characters. Ours had none. Now they name `request_secret`; 3 of 3 runs opened the card, before that 0 of 1.
+- Claude (Haiku), Codex (Sol, low effort), OpenCode (DeepSeek free model) and Antigravity (Neon): asked without a permission prompt, answered at once and after the full wait, all said 20. The wait ended after 5 minutes, for Antigravity after 2:45. All ran with permission prompts on. Kimi isn't signed in and stays untested. OpenCode's stored Anthropic login doesn't work (`Authentication required`), so use another model there.
+- With Claude: a held queue stays held when a late answer comes; an answer during a long turn comes right after it.
+- Hard kill with a waiting card, a call still waiting and a queued answer: after Resume both cards were there and every answer arrived once. A planned restart doesn't wait for a waiting card, but does for a call that still waits; after it the chat came back by itself with its card.
+- Leak check over the sandbox's folders, backend output and all four agents' transcripts: the value was only in `secrets/`. Files aged by 25 hours were gone after a restart. They go at the end of the start, some seconds after the port is open.
+- The UI and phone feed of `main` (`b632f8be`) with the new backend: no error, no card, no value, no path in a message. The chat is marked as needing the owner, and the call shows as a running step. The new UI and phone feed with the backend of `main`: rows equal to `main`'s own.
+- Merging with `main`: `secret-sweeper.ts` must pass `masterSessions` (see "From Section 5").
+- Tests: only known failures, plus tests that failed under load and passed alone (`stopProbeTree`, two of `WikiIndexService`, `discovery over the loopback multicast group`). `run-backend-tests.sh` isn't executable: start it with `bash`.
 
 ## Facts
 

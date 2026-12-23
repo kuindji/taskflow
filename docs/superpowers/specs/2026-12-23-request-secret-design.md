@@ -2,7 +2,7 @@
 
 TaskTray: TSK-67.
 
-Status: approved by the owner on 2026-12-23.
+Status: approved by the owner on 2026-12-23, built and checked with real agents the same day.
 
 "My call" marks a choice the owner has not made. Everything else is the owner's request,
 something the owner agreed to in conversation, or how the code works today.
@@ -67,6 +67,8 @@ it. It never needs a permission prompt; the card is the prompt.
 | `cancelled` | The card was closed with the turn. Ask again only if still needed. |
 
 The description tells the agent to call the tool instead of asking for a key in the chat.
+Codex hides the tools of a server until it searches for them, and shows only the server's own
+short text. So that text names `request_secret` as well; without it Codex asked in the chat.
 
 ## How a request runs
 
@@ -128,7 +130,7 @@ Get it at platform.openai.com ↗
 - Into a file only the owner's user account can read (folder `0700`, file `0600`), under a
   random name in `secrets/` in Taskflow's config folder. Never in the data folder: it can be
   moved to a synced place. Moving the data folder doesn't touch `secrets/`.
-- Files are deleted 24 hours after they were saved, checked at start and every hour. An
+- Files are deleted 24 hours after they were saved, checked once Taskflow has started and every hour. An
   agent that finds its file gone can ask again. Closing
   the chat doesn't delete them earlier, because a running command may still need them (my call).
 - Taskflow's media links can't serve them: the config folder is already off limits there. Its
@@ -154,6 +156,10 @@ means the server sends a sign of life every 15 seconds while it waits.
 | OpenCode 2.0.29, through Taskflow's bridge | cut off after 303 s | works |
 | Antigravity 1.6.3 | cut off after 180 s | cut off after 180 s |
 | Kimi 2.10.2 | not tested, not signed in | not tested, not signed in |
+
+Checked again with the finished build, nobody answering: Claude, Codex and OpenCode got
+`waiting` after 5 minutes, Antigravity after 2:45. All four ended their turn and took the
+answer later. Kimi still isn't tested.
 
 What follows from it:
 
