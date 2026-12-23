@@ -1,6 +1,6 @@
 # Handoff: Attention screen (TSK-65)
 
-**Status:** plan approved by the owner 2026-12-23. Section 1 implemented (f9dd94e5, 43d1af52, ad9dc99a), not reviewed yet. **Next step:** review Section 1 (`263befd7..ad9dc99a`) as in `chain.md`, then Section 2.
+**Status:** plan approved by the owner 2026-12-23. Section 1 done and reviewed by Neon in two rounds (`263befd7..817f8b50`): no bugs, three test gaps closed; the last one-line test fix wasn't reviewed again. **Next step:** Section 2 (desktop). Its review starts from `817f8b50`.
 
 Read the plan index, then only your section's file, then the parts of the spec it covers. Line numbers drift; go by names.
 
@@ -26,6 +26,15 @@ Two rounds: fifteen findings, thirteen taken. The fixes after round two were not
 - From `@taskflow/shared`: `attentionOf`, `sortByAttention`, `attentionReasonText`, `shortElapsed`, `UnseenOutcome`, `Attention`.
 - Wire: `outcomeAt` on `SESSION_STATUS`, `since` on `SDK_PENDING_REQUESTS_CHANGED`, `since` and `outcomeTimes` in the pending list. All optional.
 - Checks: backend suite in parts 63 s, typecheck and lint clean. Failures: `startFlow` "pauses and marks…" (known), and once `GitService` "throws when the path is not a git repository" (5 s timeout under load; passes alone).
+
+- `session-sdk.test.ts` can fail on a busy machine: "concurrency: moveSession racing…" waits on a 15 ms sleep, and slow tests hit the 5 s limit. Run it alone before looking for a bug.
+
+## Working notes
+
+- Check `uptime` first. The owner's other work can take the whole machine (load 60 on 12 cores on 2026-12-23); then run fewer checks at once.
+- Commit only when every check passed: `cmd & cmd & wait` hides exit codes, so collect them per process.
+- `findLast` isn't in the TypeScript target. Use `filter(…).at(-1)`.
+- Prove a new assertion by breaking the code once, then restore the file from a copy.
 
 ## Deviations
 
