@@ -10,10 +10,12 @@
 - 1b was reviewed eight times (7, 6, 5, 4, 2, 2, 3, 2 findings), the ceiling. Every P1 and P2 is fixed or accepted (below). The last fix, `788ac544`, was not reviewed again: include it in the review of 2. The owner said to go on with 2 (2026-12-22).
 - **Section 2 (tasks 2.1–2.4): done 2026-12-22.** Commits `c416647a` late id search, `ac1db618` Claude hook, `f8521272` first message, `3ffa4e5a` names, and the review fixes `0616639d`, `a9ffdddc`, `e7694083`, `3154068a`, `c202c692`, `1faea6d5`, `aa79c86b`, `3935302c`, `5a4ba816`, `88884eb8`. Chats get names; nothing in the UI changed.
 - 2 was reviewed eight times (9, 7, 7, 6, 5, 5, 5, 3 findings), the ceiling. Every P1 and P2 is fixed or accepted (below). The last fix, `88884eb8`, was not reviewed again: include it in the review of 3. The owner said to go on with 3 (2026-12-22).
-- Sections 3–5: not started.
+- **Section 3 (tasks 3.1–3.3): done 2026-12-23.** Commits `478fe1d7`, `95dc8b18` tab names, `d8054271` Chats panel, `bb99d657` Reopen Closed Chat, `5e9e53d9`, `8ccd1021` activation, and the review fixes `d7258bd3`, `0ff53cfc`, `3fb0b553`, `d6121d7c`, `75214324`, `c4dea931`, `b625c7a0`, `1ad4ef2d`, `e8be50cd`, `1dae8a40`. History works on the desktop.
+- 3 was reviewed eight times (3, 4, 4, 3, 3, 3, 3, 3 findings), the ceiling. Every P1 and P2 is fixed or accepted (below). The last fix, `1dae8a40`, was not reviewed again: include it in the review of 4. **Stopped here for the owner to say go on.**
+- Sections 4 and 5: not started.
 - Plan approved by the owner on 2026-12-22: Claude implements, Sol reviews, chained Taskflow sessions. See `chain.md`.
 
-**Next step:** Section 3. Then 4, 5.
+**Next step:** Section 4, once the owner says go on. Its gate is open: TSK-32/33 is in `main` (`6518a245`). `main` (`64b2a0ba`) is not in this branch yet; a trial merge on 2026-12-23 conflicted only in `packages/backend/tests/fake-sdk.ts` and `packages/ui/src/lib/test-ws-server.ts`. Then 5.
 
 Update this file at the end of each section: what is done, commit hashes, anything that differs from the plan.
 
@@ -91,7 +93,29 @@ Accepted in 2:
 - The shell version of the hook has no limit of its own while stdin stays open; the hook's 5 seconds cover it.
 - An older Taskflow build on the same config folder overwrites `taskflow-cli`, and the hook stops working until both are current.
 
-**For section 3:** `renameTab` in `packages/ui/src/stores/session-store.ts` sends `SESSION_RENAME` only when the text changed. Send it for agent tabs even when it didn't: a user who confirms "Claude" as the name means to keep it.
+## What section 3 left for the next ones
+
+- In `@taskflow/shared`, ready for mobile: `shortTabLabel(label)`, `groupClosedChats(chats, now)`, `filterClosedChats(chats, query)`, `closedTime(chat)` ("17:05").
+- `closed-chat-store.ts` (desktop) recognises an old backend by its error text (`UNKNOWN_REQUEST`). Section 4 wants one shared function for that in `closed-chats.ts`: move it there.
+- A restored chat keeps its session id, so everything kept per id has to go when it closes or comes back: tab, terminal, draft, running close. Most review findings were of this kind. Expect the same on mobile: the transcript cache, drafts and an open `SessionScreen`.
+- The tab comes through the task or project record, before the restore answers. It is activated then and shows "Resuming session…" until the agent runs. The restore request may take 120 seconds.
+- `running-closes.ts` lets a restore wait for the close of the same chat; `restoring-chats.ts` lets its tab through while another session of the owner is being created.
+- `test-ws-server.ts` answers with a failure when the handler returns an `Error`.
+
+Different from the plan:
+
+- A failed ⌘⇧T shows an alert, "The chat can't be reopened", with the reason; `restoreLast` rejects with it. A chat closed during its own restore is no failure.
+- Leaving the rename field without a change doesn't confirm a chat's name, Enter does. A name the machine can't save is taken back, with an alert.
+- Texts the plan didn't name: "No matching chats.", "This machine is offline.", "Chats closed in the master workspace are not kept.", "Select a task or project to see its closed chats.".
+- `WikiTree` has no arrow keys to follow, so the panel has its own (arrows, Home, End).
+- `shortTabLabel` works without `Intl.Segmenter`, which the mobile engine may lack.
+
+Accepted in 3:
+
+- When another client closes a chat while the desktop restores it, the desktop shows "Session launch was cancelled".
+- A desktop that was offline while another client closed and restored a terminal chat keeps the draft typed in it.
+
+Tried in the desktop UI with real Claude chats, SDK and terminal: names, cut, tooltip, close, ⌘⇧T, panel, delete, light and dark. Not tried: the packaged Electron app and its menu item, the right split pane, two machines.
 
 ## Facts
 
@@ -107,6 +131,8 @@ Accepted in 2:
 - Lint in this worktree: `.oxlintrc.json` ignores `**/.worktrees/`, so plain `oxlint` checks nothing here. Lint with a copy of the config without that line, and don't commit the copy.
 - Backend checks: `bash docs/superpowers/plans/2026-12-22-chat-names-and-history/run-backend-tests.sh`, about a minute. `startFlow > pauses and marks the action failed` fails on `d387d842` too: the test doesn't await its rejection. The watcher tests (`wiki-index`, `file-watcher`) and `platform.test.ts` sometimes fail on timing, `wiki-index` even alone: run them again before looking for a cause. The same goes, under load, for `session-sdk.test.ts` (one test waits a fixed 15 ms), `sdk-session-manager.test.ts` and the ACP test with 3,000 diffs (a 250 ms limit). `stdio-bridge.test.ts` passes only from the repo root.
 - When every new shell is slow (a stale `~/.pyenv/shims/.pyenv-shim` makes each one wait 60 seconds), the first session a test file starts times out: the backend asks a login shell for its PATH. Run the tests with `ZDOTDIR` set to an empty folder.
+- `packages/tui/src/sessions/controller.test.ts` ("returns to interrupted after a failed resume") fails on `main` too: the test doesn't await its rejection. `SdkSessionPane.test.tsx` and `menu-primitives.test.tsx` failed once each under load and pass alone.
+- Desktop UI over CDP: send real key-down and key-up events for ⌘ and ⇧, or the terminal stays blurred. Editing a test file makes Vite reload the page, and the task has to be opened again.
 - `mock.module` leaks between test files: run React component tests one file at a time.
 - Never bring an app to the front while testing. One simulator at a time; shut it down after.
 
