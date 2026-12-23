@@ -11,9 +11,11 @@
 - **Section 3 done** (2026-12-23): `0c8058fb` phones register, `b14b17db` the chat manager reports, `1e0d5cff` when to send, `1a130c74` desktop requests. Neon round 1: no P1 or P2. Checked for real in a sandboxed backend: a phone registered, `push-key:test` with a made-up key got Apple's refusal, the phone was told, and the key left no trace after removal.
 - **Section 4 done** (2026-12-23): `5568f27d` push key in Settings, `eca3c7d5` the setting in session options, `8016279c` review fix. Neon round 1: one P2, fixed; round 2: no P1 or P2. Checked in headless Chrome against a sandboxed backend, light and dark: a refused ID, saving, testing (no phone registered) and removing a made-up key, and a chat switched to On and back.
 
-- **Section 5 done** (2026-12-23): `87a96e95` the three switches, `e3445b7d` the banner follows them, `02319839` the setting in the phone's session options. Neon round 1: no P1 or P2. Not looked at in a simulator yet: the new rows in Settings and the sheet's Notifications section.
+- **Section 5 done** (2026-12-23): `87a96e95` the three switches, `e3445b7d` the banner follows them, `02319839` the setting in the phone's session options. Neon round 1: no P1 or P2. Looked at in the simulator during Section 6: the rows in Settings and the sheet's Notifications section are fine.
 
-**Next step:** Section 6. Look at Section 5's Settings rows and options sheet in the simulator while you have it open.
+- **Section 6 done** (2026-12-23): `4840230e` the native parts, `318e72c9` permission, registration and the status line, `35142e5a` taps and one alert per request. Neon round 1: two P2, one fixed (a token read that never ends held up every later sync), one declined (the push provider lives as long as the app, so it needs no disposal); round 2: no P1 or P2. A signed device build has `aps-environment = development` for `com.bearingkind.taskflow.dev`, so the push capability gate is passed. Checked on an iOS 18.2 simulator with `simctl push`: iOS's question and the status line; a tap with the app closed, in the background and open; a real request with the app open gave one banner in total; a push for an unknown request showed; opening a chat cleared its notifications.
+
+**Next step:** Section 7. Do Task 7.1, then stop: Task 7.2 needs the owner's push key and iPhone (see the gates in `chain.md`).
 
 Update this file at the end of each section: what is done, commit hashes, anything that differs from the plan.
 
@@ -63,6 +65,25 @@ The plan index, then only your section's file, then the parts of the spec it cov
 - `isUnsupportedRequest(error)` in `lib/unsupported-request.ts` recognises an older Mac; use it for `MOBILE_PUSH_REGISTER` too.
 - Desktop and phone share the options through `CHAT_NOTIFICATION_OPTIONS` and its two converters in `session-ui`.
 - `SessionMenuButton.test.tsx` uses the real sheet now.
+
+## From Section 6
+
+Different from the plan:
+
+- `loadInitialData` and `reloadData` return nothing new. The mobile store counts loads that brought projects and tasks (`listLoads`), because a reconnect's load has to count for a waiting tap too. `app-connection.ts` is unchanged.
+- A token read that iOS leaves open counts as unavailable after 10 s, and registers when it ends.
+- Without a token the Mac gets `registration: null` with the switches. A failed read therefore stops pushes until the next connection or return to the app.
+- No environment on a real device means `production`: `expo-application` reads it from `embedded.mobileprovision`, which TestFlight builds lack. A simulator is recognised by `expo-device`.
+- A tap for another machine is dropped while a sheet is busy, because switching would lose what is being sent.
+
+Good to know:
+
+- In the package source, a push straight from Apple has our object in `request.trigger.payload.taskflow`; `content.data` holds only `userInfo["body"]`. Task 7.2 confirms it with a real one.
+- `shownAlerts` hides a push only after its banner and a banner only after its push. The same push twice shows twice; Apple's collapse ID merges those.
+- On the iOS 27.0 simulator `getNotificationSettings` never answered, also in a bare app without our code, so there was no question and no status line. Use an iOS 18.2 simulator. iOS 27 is unproven until the iPhone check in 7.2.
+- agent-device brings the app it is bound to forward before a tap. To tap a notification from the home screen, bind it to `com.apple.springboard`.
+- A development build reopens the last bundle URL. Check that it is your Metro's port: another worktree may be running one.
+- `install-device.ts --build-only` builds and signs without a device.
 
 ## Facts
 
