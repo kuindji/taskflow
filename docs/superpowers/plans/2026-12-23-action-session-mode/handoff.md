@@ -1,6 +1,6 @@
 # Handoff
 
-**State (2026-12-23):** spec approved in chat, plan written and corrected after two Codex reviews, section 1 built. Branch `task/combined-tsk-62-and-tsk-55-tasks`, worktree of the same name. Tasks: TSK-62 (sections 1 to 4), TSK-55 (section 5), both in progress in TaskTray.
+**State (2026-12-23):** all five sections built, reviewed (Codex, two rounds) and tried for real. Branch `task/combined-tsk-62-and-tsk-55-tasks`, not pushed or merged; main has moved on since, also in the phone's New session code (master workspace), so the merge needs a look there. Tasks: TSK-62 (sections 1 to 4), TSK-55 (section 5).
 
 ## Gotchas
 
@@ -21,6 +21,18 @@
 - A client on this machine that knows a hidden run's id can still open it, like a hidden terminal.
 - A hidden chat that ends before anything was sent leaves no history entry, like any other unused chat.
 
-## Final checks
+## How background chats end
 
-Typecheck, lint, the test files named in each section, one review of the whole branch, then a real run: a two-step SDK flow, and an SDK schedule with "Run now".
+- A schedule's slot is free again only when its agent stopped, so an overdue run never overlaps.
+- A failed turn ends a scheduled chat with that error: nobody sees it to go on with it. A flow step's chat is visible, so there the step stays open.
+- After a restart, a flow step's chat gets its instructions again when it is resumed. If it was closed instead, "Resume" on the flow starts the step again.
+- The phone may tap an action only once the machine answered this opening of the sheet.
+
+## Tried for real
+
+A sandbox backend (`TASKFLOW_CONFIG_DIR`, `TASKFLOW_DEV_PORT`, no `TASKFLOW_DEV`, or schedules are refused): a two-step SDK flow and an SDK schedule with "Run now", both into history, the schedule run unseen meanwhile. On an iPhone and an iPad simulator (`TASKFLOW_DEV=1`, so pairing works): actions listed and started; with the reply lost, "Try again" opened the chat that already ran.
+
+## Left for later
+
+- A finished terminal's move into history isn't counted by the restart gate, as on main.
+- A hidden schedule chat closed by hand is recorded as "Agent exited unexpectedly with code 0".
