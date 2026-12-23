@@ -627,9 +627,20 @@ describe("a restored queued edit", () => {
         expect(chats().queuedEditsBySession["local:s1"]?.restored).toBe(false);
     });
 
-    for (const [name, shown, draft] of [
-        ["isn't taken for sent when the chat shows only what the old text has, too", "a log", true],
-        ["is taken for sent when what the chat shows is only in the new text", "a log: new", false],
+    for (const [name, shown, images, draft] of [
+        [
+            "isn't taken for sent when the chat shows only what the old one has, too",
+            "a log",
+            0,
+            true,
+        ],
+        [
+            "is taken for sent when the text in the chat is only in the new one",
+            "a log: new",
+            0,
+            false,
+        ],
+        ["is taken for sent when the image in the chat is only in the new one", "a log", 1, false],
     ] as const) {
         test(name, async () => {
             const row = { ...queued(), text: "a log: old end" };
@@ -640,9 +651,14 @@ describe("a restored queued edit", () => {
                 chats().beginQueuedEdit("local:s1", row);
                 chats().updateQueuedEditText("local:s1", "a log: new end");
             });
+            await wait();
+            if (images > 0) await paste(png("a.png"));
             await pressEnter();
             await relaunch();
-            const cut = { ...said("u-1", shown), textTruncated: true };
+            const cut = {
+                ...said("u-1", shown, images > 0 ? ["att-1"] : []),
+                textTruncated: true,
+            };
             snapshotOf = () => ({ ...snapshot(), items: [cut] });
             await open("local");
             expect(chats().queuedEditsBySession).toEqual({});

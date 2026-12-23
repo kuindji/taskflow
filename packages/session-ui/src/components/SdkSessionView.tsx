@@ -62,6 +62,8 @@ function outcomeOf(error: unknown): SdkSubmitOutcome {
     return error instanceof RequestRefusedError ? "failed" : "unknown";
 }
 
+type MessageContent = Pick<SdkSentMessage, "text" | "attachmentIds">;
+
 /** Whether these are the text and images that were sent. A transcript cuts a long text. */
 function isSameMessage(
     {
@@ -69,7 +71,7 @@ function isSameMessage(
         textTruncated,
         attachments = [],
     }: Pick<SdkUserMessageItem, "text" | "textTruncated" | "attachments">,
-    sent: SdkSentMessage,
+    sent: MessageContent,
 ): boolean {
     const isSameText = textTruncated
         ? text !== "" && sent.text.startsWith(text)
@@ -83,12 +85,12 @@ function isSameMessage(
 
 /**
  * Whether the chat shows this message as the owner's, after what was last there when it was sent.
- * A cut text that `unedited` begins with as well doesn't tell which of the two went out.
+ * A cut text that could as well be `unedited` doesn't tell which of the two went out.
  */
 function isSaidAfter(
     session: SdkSessionState | undefined,
     sent: SdkSentMessage,
-    unedited?: string,
+    unedited?: MessageContent,
 ): boolean {
     if (!session) return false;
     const { afterItemId } = sent;
@@ -100,7 +102,7 @@ function isSaidAfter(
     return newer.some((id) => {
         const item = itemsById[id];
         if (item?.kind !== "user_message" || !isSameMessage(item, sent)) return false;
-        return !(item.textTruncated && unedited?.startsWith(item.text));
+        return !(item.textTruncated && unedited && isSameMessage(item, unedited));
     });
 }
 
@@ -295,7 +297,10 @@ export const SdkSessionView = memo(function SdkSessionView({
         }
         if (
             lostSave &&
-            isSaidAfter(store.sessions[sessionKey], lostSave, queuedEdit.originalText)
+            isSaidAfter(store.sessions[sessionKey], lostSave, {
+                text: queuedEdit.originalText,
+                attachmentIds: queuedEdit.originalAttachmentIds,
+            })
         ) {
             // The save went through and the message is out. What was typed since is kept.
             composerImages?.remove(lostSave.imageIds);
