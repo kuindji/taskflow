@@ -9,8 +9,9 @@
 - **Section 2 done** (2026-12-23): `11c72edb` the key in the Keychain, `47f78401` sending to Apple. Neon round 1: no P1 or P2. Checked for real: set, read, replace and remove in the login keychain without a prompt, and a compiled binary gets Apple's 403 from the sandbox host.
 
 - **Section 3 done** (2026-12-23): `0c8058fb` phones register, `b14b17db` the chat manager reports, `1e0d5cff` when to send, `1a130c74` desktop requests. Neon round 1: no P1 or P2. Checked for real in a sandboxed backend: a phone registered, `push-key:test` with a made-up key got Apple's refusal, the phone was told, and the key left no trace after removal.
+- **Section 4 done** (2026-12-23): `5568f27d` push key in Settings, `eca3c7d5` the setting in session options, `8016279c` review fix. Neon round 1: one P2, fixed; round 2: no P1 or P2. Checked in headless Chrome against a sandboxed backend, light and dark: a refused ID, saving, testing (no phone registered) and removing a made-up key, and a chat switched to On and back.
 
-**Next step:** Section 4.
+**Next step:** Section 5.
 
 Update this file at the end of each section: what is done, commit hashes, anything that differs from the plan.
 
@@ -43,10 +44,18 @@ The plan index, then only your section's file, then the parts of the spec it cov
 - `ApnsMessage` extends the shared `PushRegistration`.
 - A token that changes while the connection opens stops that send; a retry uses the new one.
 
+## From Section 4
+
+- The desktop's `Tab` has `notifications`, copied from the chat's `SessionRef` like `restoreError`. The pane reads it there because the desktop keeps no other record of chats in the master workspace.
+- `notifications.onChange` may return a promise; `SdkSessionView` shows its failure as the chat's action error. The type is `SdkChatNotifications` in `SdkComposer.tsx`.
+- Effort, Permissions and Notifications in the composer share `SegmentedChoices`.
+- `PushKeyRow` reads the file only while saving and also has a state for a Keychain that refuses (`Try again`, `Replace`, `Remove`). It has its own layout instead of `SettingRow`, whose label is a single line.
+- An older remote machine with Mobile Access on shows the option, and choosing gives its `No handler for message type` error.
+
 ## Facts
 
 - Run backend tests with `--timeout 30000`: the first one in a file starts the login shell, which takes 4 to 8 s here, and the default limit is 5 s.
-- Failing before this work too: `flow-runner.test.ts` (startFlow, "pauses and marks the action failed"), `stdio-bridge.test.ts` (backend bridge subcommand), `ChatFeed.test.tsx` (full-screen modal), `HtmlRender.test.tsx` (expand button). Process and timing tests also fail when the Mac is busy (`editor-resolver`, `usage-limits-readers`; the latter also when the owner's Taskflow reads limits at that moment); run those files alone.
+- Failing before this work too: `flow-runner.test.ts` (startFlow, "pauses and marks the action failed"), `stdio-bridge.test.ts` (backend bridge subcommand), `ChatFeed.test.tsx` (full-screen modal), `HtmlRender.test.tsx` (expand button), `SdkSessionPane.drafts.test.tsx` ("an image the message can't take"). Process and timing tests also fail when the Mac is busy (`editor-resolver`, `usage-limits-readers`; the latter also when the owner's Taskflow reads limits at that moment); run those files alone.
 - `bun fmt` on a folder also changes files you didn't touch: pass file names.
 - Checked on 2026-12-23: Bun 1.5.0 reaches `api.sandbox.push.apple.com` with `node:http2` (`403 MissingProviderToken` for a dummy request), also in a compiled binary.
 - `startedBySessionId` is kept in memory only and carries phone permissions with it. Don't reuse it for the setting.
@@ -56,5 +65,6 @@ The plan index, then only your section's file, then the parts of the spec it cov
 - `bun run lint` checks nothing inside a worktree. Use a copy of the config: `grep -v '"\*\*/.worktrees/' .oxlintrc.json > .oxlintrc.tmp.json; bunx oxlint -c .oxlintrc.tmp.json <paths>; rm .oxlintrc.tmp.json`.
 - `mock.module` leaks between test files: run React component tests one file at a time.
 - Sandboxed dev backend: `TASKFLOW_CONFIG_DIR` + `TASKFLOW_PORT_FILE`, `packages/mobile/scripts/dev-seed.ts`, `dev-pair.ts`. A bare `TASKFLOW_DEV` shares the owner's real data.
+- Never switch Mobile Access on in a sandboxed backend: it runs the real `tailscale serve`. For desktop checks, rewrite `"mobileAccess":{"enabled":false` in the page's WebSocket (Playwright `routeWebSocket`). Playwright is in `~/.bun/install/global/node_modules`, with `channel: "chrome"`.
 - Desktop UI in a browser: `VITE_BACKEND_TOKEN` (line 2 of the port file) and `TASKFLOW_UI_ORIGINS=http://localhost:<port>` on the backend.
 - Never bring an app to the front while testing. Keep devices muted. One simulator at a time, shut down afterwards.
