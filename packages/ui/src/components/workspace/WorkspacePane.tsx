@@ -8,6 +8,7 @@ import type {
     FlowRun,
     AgentType,
 } from "@taskflow/shared";
+import { alert } from "@/stores/dialog-store";
 import { useSessionStore } from "@/stores/session-store";
 import type { RunActionOverride } from "@/lib/run-menu";
 import { TabBar } from "./TabBar";
@@ -85,6 +86,15 @@ export function WorkspacePane({
         if (tab) requestCloseTab(workspaceKey, tab);
     };
 
+    const handleTabRename = (id: string, newLabel: string) => {
+        renameTab(workspaceKey, id, newLabel).catch((error: unknown) =>
+            alert({
+                title: `The name "${newLabel}" wasn't saved`,
+                description: error instanceof Error ? error.message : String(error),
+            }),
+        );
+    };
+
     const tabBarClassName = cn(
         !isFocused && "opacity-70",
         isElectron && paneId === "left" && "[-webkit-app-region:drag]",
@@ -101,7 +111,7 @@ export function WorkspacePane({
                 projectPath={projectPath}
                 onTabClick={(id) => setActiveTab(workspaceKey, id)}
                 onTabClose={handleTabClose}
-                onTabRename={(id, newLabel) => renameTab(workspaceKey, id, newLabel)}
+                onTabRename={handleTabRename}
                 onTabReorder={(activeId, overId) => reorderTabs(workspaceKey, activeId, overId)}
                 onNewTab={onNewTab}
                 onRunScript={onRunScript}

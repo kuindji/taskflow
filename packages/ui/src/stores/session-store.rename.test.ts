@@ -37,15 +37,29 @@ async function renames(count: number): Promise<unknown[]> {
 
 test("confirming a chat's unchanged name reaches the backend, each time", async () => {
     open("claude", "Claude");
-    useSessionStore.getState().renameTab("task:t1", "s1", "Claude");
-    useSessionStore.getState().renameTab("task:t1", "s1", "Claude");
+    void useSessionStore.getState().renameTab("task:t1", "s1", "Claude");
+    void useSessionStore.getState().renameTab("task:t1", "s1", "Claude");
     const sent = { sessionId: "s1", label: "Claude" };
     expect(await renames(2)).toEqual([sent, sent]);
 });
 
+test("a name that can't be saved is taken back, and the failure is reported", async () => {
+    open("claude", "Claude");
+    server.stop();
+    const renaming = useSessionStore.getState().renameTab("task:t1", "s1", "Mine");
+    const label = () => useSessionStore.getState().tabsByWorkspace["task:t1"]?.[0]?.label;
+    expect(label()).toBe("Mine");
+    const error = await renaming.then(
+        () => null,
+        (reason: unknown) => reason,
+    );
+    expect(error).toBeInstanceOf(Error);
+    expect(label()).toBe("Claude");
+});
+
 test("confirming a shell's unchanged name only locks its title", async () => {
     open("shell", "zsh");
-    useSessionStore.getState().renameTab("task:t1", "s1", "zsh");
+    await useSessionStore.getState().renameTab("task:t1", "s1", "zsh");
     expect(await renames(0)).toEqual([]);
     expect(useSessionStore.getState().tabsByWorkspace["task:t1"]?.[0]?.autoTitle).toBe(false);
 });

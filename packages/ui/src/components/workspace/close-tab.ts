@@ -1,4 +1,4 @@
-import { findSessionTab, isSessionExited, useSessionStore } from "@/stores/session-store";
+import { useSessionStore, isSessionExited } from "@/stores/session-store";
 import type { Tab } from "@/stores/session-store";
 import { destroyTerminal } from "@/components/panes/TerminalPane";
 import { isEditorDirty, clearEditorDirty } from "@/components/panes/editor-dirty-state";
@@ -22,9 +22,7 @@ function requestCloseTab(workspaceKey: string, tab: Tab): void {
             .closeTab(workspaceKey, tab.id)
             .then(
                 () => {
-                    if (!tab.sessionId || tab.sessionMode === "sdk") return;
-                    // Still there when another client restored the chat meanwhile.
-                    if (!findSessionTab(tab.sessionId)) destroyTerminal(tab.sessionId);
+                    if (tab.sessionId && tab.sessionMode !== "sdk") destroyTerminal(tab.sessionId);
                 },
                 (error: unknown) => console.warn("Close tab failed; the tab stays", error),
             );

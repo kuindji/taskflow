@@ -78,6 +78,7 @@ describe("syncOwnerTabs SDK sessionMode", () => {
             tabsByWorkspace: {},
             activeTabByWorkspace: {},
             pendingSessionCreates: new Set<string>(),
+            restoringChats: new Set<string>(),
         });
 
         expect(first.tabsByWorkspace["task:t1"]?.[0]?.sessionMode).toBe("sdk");
@@ -90,6 +91,7 @@ describe("syncOwnerTabs SDK sessionMode", () => {
             tabsByWorkspace: first.tabsByWorkspace,
             activeTabByWorkspace: first.activeTabByWorkspace,
             pendingSessionCreates: new Set<string>(),
+            restoringChats: new Set<string>(),
         });
 
         expect(second.tabsByWorkspace).toBe(first.tabsByWorkspace);
@@ -103,6 +105,7 @@ describe("syncOwnerTabs SDK sessionMode", () => {
             tabsByWorkspace: first.tabsByWorkspace,
             activeTabByWorkspace: first.activeTabByWorkspace,
             pendingSessionCreates: new Set<string>(),
+            restoringChats: new Set<string>(),
         });
 
         expect(switched.tabsByWorkspace["task:t1"]?.[0]?.sessionMode).toBe("cli");

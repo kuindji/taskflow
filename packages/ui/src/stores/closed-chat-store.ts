@@ -18,6 +18,7 @@ import {
 import { onBackendReady } from "@/lib/backend-ready";
 import { onEvent, sendRequest } from "@/lib/connection-registry";
 import { useProjectStore } from "./project-store";
+import { restoringChats } from "./restoring-chats";
 import { runningClosesSettled, watchForClose } from "./running-closes";
 import { activeWorkspaceKey, baseWorkspaceKey } from "./session-helpers";
 import { findSessionTab, useSessionStore } from "./session-store";
@@ -160,6 +161,7 @@ function activateTab(sessionId: string): boolean {
  */
 function activateWhenOpen(sessionId: string): { cancel(): void; cancelLater(): void } {
     if (activateTab(sessionId)) return { cancel() {}, cancelLater() {} };
+    restoringChats.add(sessionId);
     let timer: ReturnType<typeof setTimeout> | undefined;
     const stop = useSessionStore.subscribe(() => {
         if (!findSessionTab(sessionId)) return;
@@ -169,6 +171,7 @@ function activateWhenOpen(sessionId: string): { cancel(): void; cancelLater(): v
     let waiting = true;
     function cancel(): void {
         waiting = false;
+        restoringChats.delete(sessionId);
         clearTimeout(timer);
         stop();
     }

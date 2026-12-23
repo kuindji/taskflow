@@ -66,11 +66,7 @@ test("a close the machine refuses keeps the terminal", async () => {
 });
 
 test("a close that goes through disposes the terminal", async () => {
-    useSessionStore.setState({
-        closeTab: async () => {
-            useSessionStore.setState({ tabsByWorkspace: {} });
-        },
-    });
+    useSessionStore.setState({ closeTab: () => Promise.resolve() });
 
     requestCloseTab(MASTER_WORKSPACE_KEY, tab);
     await Promise.resolve();
@@ -78,15 +74,4 @@ test("a close that goes through disposes the terminal", async () => {
 
     expect(terminalCache.has(SESSION)).toBe(false);
     expect(disposed).toBe(true);
-});
-
-test("the terminal stays when another client restored the chat during its close", async () => {
-    useSessionStore.setState({ closeTab: () => Promise.resolve() });
-
-    requestCloseTab(MASTER_WORKSPACE_KEY, tab);
-    await Promise.resolve();
-    await Promise.resolve();
-
-    expect(terminalCache.has(SESSION)).toBe(true);
-    expect(disposed).toBe(false);
 });

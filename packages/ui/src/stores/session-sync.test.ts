@@ -19,6 +19,7 @@ const baseArgs = {
     getWorkspaceKey: (id: string) => `task:${id}`,
     ownedWorkspaceKeys: new Set(["task:t1", "task:t2"]),
     pendingSessionCreates: new Set<string>(),
+    restoringChats: new Set<string>(),
 };
 
 describe("syncOwnerTabs", () => {
@@ -38,6 +39,7 @@ describe("syncOwnerTabs", () => {
             tabsByWorkspace: { "task:owner-1": [tab] },
             activeTabByWorkspace: { "task:owner-1": tab.id },
             pendingSessionCreates: new Set(),
+            restoringChats: new Set<string>(),
         });
         expect(result.tabsByWorkspace["task:owner-1"][0].sessionState).toBe("interrupted");
         expect(result.tabsByWorkspace["task:owner-1"][0].resumeAvailable).toBe(true);
@@ -116,6 +118,7 @@ describe("syncOwnerTabs", () => {
         const result = syncOwnerTabs({
             ...baseArgs,
             pendingSessionCreates: new Set(["t1"]),
+            restoringChats: new Set<string>(),
             owners: [{ id: "t1", sessions: [session] }],
             tabsByWorkspace: {},
             activeTabByWorkspace: {},

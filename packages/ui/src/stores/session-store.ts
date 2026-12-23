@@ -48,6 +48,7 @@ import {
     sessionsOwnedBy,
 } from "./session-activity";
 import { initSessionSubscriptions } from "./session-subscriptions";
+import { restoringChats } from "./restoring-chats";
 import { noteRunningClose } from "./running-closes";
 import { registerBackendReset } from "./store-reset";
 
@@ -185,7 +186,8 @@ interface SessionStore {
     setPendingRequestCount(backendId: string, sessionId: string, count: number): void;
     fetchPendingRequests(backendId: string): Promise<void>;
     getTaskStatus(taskId: string): DisplaySessionStatus | undefined;
-    renameTab(workspaceKey: string, tabId: string, newLabel: string): void;
+    /** Shows the name at once. Takes it back and rejects when the machine can't save it. */
+    renameTab(workspaceKey: string, tabId: string, newLabel: string): Promise<void>;
     setTabMode(workspaceKey: string, tabId: string, mode: "preview" | "edit"): void;
     setTabScrollTop(workspaceKey: string, tabId: string, scrollTop: number): void;
     setTabUrl(workspaceKey: string, tabId: string, url: string): void;
@@ -410,8 +412,6 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
             if (tab?.sessionId) {
                 try {
                     await get().closeSession(tab.sessionId);
-                    // The records are fresh now. Another client may have restored the chat.
-                    if (isRecorded(tab.sessionId)) return;
                 } catch (error) {
                     // A tab whose machine is gone is stale and goes. One whose
                     // machine is attached but did not take the close stays: its
@@ -443,7 +443,13 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
                 };
             });
         };
-        const closing = close();
+        const closing = close().then(() => {
+            if (!tab?.sessionId || !isRecorded(tab.sessionId)) return;
+            // Another client restored the chat meanwhile: it gets a new tab. This one had to
+            // go, because its terminal can't follow the new process.
+            const backendId = sessionBackend(tab.sessionId);
+            if (backendId) void refetchRecords(backendId, { tasks: true, projects: true });
+        });
         if (tab?.sessionId) noteRunningClose(workspaceKey, tab.sessionId, closing);
         return closing;
     },
@@ -687,7 +693,7 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
             return { tabsByWorkspace: { ...s.tabsByWorkspace, [workspaceKey]: next } };
         });
     },
-    renameTab(workspaceKey, tabId, newLabel) {
+    async renameTab(workspaceKey, tabId, newLabel) {
         const tabs = get().tabsByWorkspace[workspaceKey] ?? [];
         const tab = tabs.find((t) => t.id === tabId);
         if (!tab) return;
@@ -711,10 +717,20 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
 
         const sessionBackendId = tab.sessionId ? sessionBackend(tab.sessionId) : null;
         if (sendsLabel && tab.sessionId && sessionBackendId) {
-            sendFireAndForget(sessionBackendId, MSG.SESSION_RENAME, {
-                sessionId: tab.sessionId,
-                label: newLabel,
-            });
+            const payload = { sessionId: tab.sessionId, label: newLabel };
+            try {
+                await sendRequest(sessionBackendId, MSG.SESSION_RENAME, payload);
+            } catch (error) {
+                set((s) => ({
+                    tabsByWorkspace: {
+                        ...s.tabsByWorkspace,
+                        [workspaceKey]: (s.tabsByWorkspace[workspaceKey] ?? []).map((t) =>
+                            t.id === tabId && t.label === newLabel ? { ...t, label: tab.label } : t,
+                        ),
+                    },
+                }));
+                throw error;
+            }
         }
     },
     reorderTabs(workspaceKey, activeId, overId) {
@@ -827,6 +843,7 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
                 getWorkspaceKey: getTaskWorkspaceKey,
                 ownedWorkspaceKeys,
                 pendingSessionCreates,
+                restoringChats,
                 tabsByWorkspace: state.tabsByWorkspace,
                 activeTabByWorkspace: state.activeTabByWorkspace,
             }),
@@ -845,6 +862,7 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
                 getWorkspaceKey: getProjectWorkspaceKey,
                 ownedWorkspaceKeys,
                 pendingSessionCreates,
+                restoringChats,
                 tabsByWorkspace: state.tabsByWorkspace,
                 activeTabByWorkspace: state.activeTabByWorkspace,
             }),

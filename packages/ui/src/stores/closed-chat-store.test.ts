@@ -173,10 +173,15 @@ async function until(predicate: () => boolean): Promise<void> {
     }
 }
 
+const tabIds = () => (useSessionStore.getState().tabsByWorkspace[KEY] ?? []).map((t) => t.id);
+
+function openOnBackend(sessionId: string, key = KEY): void {
+    open[key] = [...(open[key] ?? []), sessionId];
+}
+
 /** An open chat with its tab, in `paneKey`. */
 function openChat(sessionId: string, paneKey = KEY): void {
-    const key = paneKey.replace(":right", "");
-    open[key] = [...(open[key] ?? []), sessionId];
+    openOnBackend(sessionId, paneKey.replace(":right", ""));
     noteSessionBackend(sessionId, BACKEND);
     useSessionStore.getState().addTab(paneKey, createSessionTab(ref(sessionId)));
 }
@@ -411,7 +416,7 @@ describe("restore", () => {
         expect(useSessionStore.getState().activeTabByWorkspace[KEY]).toBe("other");
     });
 
-    it("opens its tab also when a new session beside it fails to start", async () => {
+    it("opens its tab while a new session beside it starts", async () => {
         history[KEY] = [chat("a")];
         const launch = gate();
         answers[MSG.SESSION_CREATE] = async () => {
@@ -434,12 +439,17 @@ describe("restore", () => {
                 ),
         );
         await store().restore(KEY, "a");
+        await until(() => useSessionStore.getState().activeTabByWorkspace[KEY] === "a");
+        // Only the restored one: the pane places its new session itself.
+        openOnBackend("b");
+        await useTaskStore.getState().fetchTasks(BACKEND);
+        expect(tabIds()).toEqual(["a"]);
         launch.release();
         expect(await creating).toBe("no such agent");
-        await until(() => useSessionStore.getState().activeTabByWorkspace[KEY] === "a");
+        await until(() => tabIds().length === 2);
     });
 
-    it("keeps the tab of a chat that another client restores during its close", async () => {
+    it("opens a new tab for a chat that another client restores during its close", async () => {
         openChat("a");
         const projects = gate();
         answers[MSG.PROJECT_LIST] = async () => {
@@ -453,7 +463,9 @@ describe("restore", () => {
         await useTaskStore.getState().fetchTasks(BACKEND);
         projects.release();
         await closing;
-        expect(useSessionStore.getState().tabsByWorkspace[KEY]?.map((t) => t.id)).toEqual(["a"]);
+        // Its terminal has to go first: the restored agent counts its output anew.
+        expect(tabIds()).toEqual([]);
+        await until(() => tabIds().includes("a"));
     });
 
     it("gives a slow agent longer than an ordinary request", async () => {

@@ -27,7 +27,9 @@ interface SyncOwnerTabsArgs extends WorkspaceTabState {
      * owns its `:right` pane, so base keys are enough.
      */
     ownedWorkspaceKeys: ReadonlySet<string>;
+    /** Owners whose new sessions get no tab here yet, unless they are in `restoringChats`. */
     pendingSessionCreates: ReadonlySet<string>;
+    restoringChats: ReadonlySet<string>;
 }
 
 /**
@@ -104,7 +106,7 @@ function sameRecord<T>(a: Record<string, T>, b: Record<string, T>): boolean {
  * Zustand subscribers don't re-render.
  */
 function syncOwnerTabs(args: SyncOwnerTabsArgs): WorkspaceTabState {
-    const { owners, keyPrefix, getWorkspaceKey, ownedWorkspaceKeys, pendingSessionCreates } = args;
+    const { owners, keyPrefix, getWorkspaceKey, ownedWorkspaceKeys } = args;
 
     // Carry over anything this sync does not own: another key space entirely,
     // or another machine's workspace under the same prefix.
@@ -136,20 +138,19 @@ function syncOwnerTabs(args: SyncOwnerTabsArgs): WorkspaceTabState {
 
         // Base-pane tabs
         let tabs = syncPaneTabs(args.tabsByWorkspace[workspaceKey] ?? [], sessionsById);
-        if (!pendingSessionCreates.has(owner.id)) {
-            let additions: Tab[] | null = null;
-            for (const session of owner.sessions) {
-                if (!isKnownSessionType(session)) continue;
-                const alreadyInBase = tabs.some((tab) => tab.sessionId === session.id);
-                const alreadyInRight = rightTabs.some((tab) => tab.sessionId === session.id);
-                const alreadyAdded =
-                    additions?.some((tab) => tab.sessionId === session.id) ?? false;
-                if (!alreadyInBase && !alreadyInRight && !alreadyAdded) {
-                    (additions ??= []).push(createSessionTab(session));
-                }
+        const isCreating = args.pendingSessionCreates.has(owner.id);
+        let additions: Tab[] | null = null;
+        for (const session of owner.sessions) {
+            if (!isKnownSessionType(session)) continue;
+            if (isCreating && !args.restoringChats.has(session.id)) continue;
+            const alreadyInBase = tabs.some((tab) => tab.sessionId === session.id);
+            const alreadyInRight = rightTabs.some((tab) => tab.sessionId === session.id);
+            const alreadyAdded = additions?.some((tab) => tab.sessionId === session.id) ?? false;
+            if (!alreadyInBase && !alreadyInRight && !alreadyAdded) {
+                (additions ??= []).push(createSessionTab(session));
             }
-            if (additions) tabs = [...tabs, ...additions];
         }
+        if (additions) tabs = [...tabs, ...additions];
 
         if (tabs.length === 0) {
             continue;

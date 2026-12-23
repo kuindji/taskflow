@@ -48,6 +48,7 @@ describe("syncOwnerTabs scoped to one backend", () => {
                 "task:desktop-task": desktopTab.id,
             },
             pendingSessionCreates: new Set<string>(),
+            restoringChats: new Set<string>(),
         });
 
         expect(result.tabsByWorkspace["task:laptop-task"]).toHaveLength(1);
@@ -67,6 +68,7 @@ describe("syncOwnerTabs scoped to one backend", () => {
             tabsByWorkspace: { "task:t1:right": [tab] },
             activeTabByWorkspace: { "task:t1:right": tab.id },
             pendingSessionCreates: new Set<string>(),
+            restoringChats: new Set<string>(),
         });
 
         expect(result.tabsByWorkspace["task:t1:right"]).toBeUndefined();
