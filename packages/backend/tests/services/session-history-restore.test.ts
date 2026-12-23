@@ -279,6 +279,17 @@ describe("restoring a chat from history", () => {
             ]);
             const saved = (await store.readSdkSessionEvents(taskId, sessionId)).join("\n");
             expect(saved).toContain('"status":"cancelled"');
+
+            // "Send again" on one of the cards.
+            expect(driver.last().handle.prompts).toEqual([]);
+            await sdkManager.changeSecretRequest(sessionId, "queued", (current) => ({
+                ...current,
+                delivery: "queued",
+            }));
+            await settle();
+            await settle();
+            expect(driver.last().handle.prompts).toHaveLength(1);
+            expect(driver.last().handle.prompts[0]).toStartWith("[request_secret queued]");
         });
 
         it("starts one agent for two calls, also when the entry is gone by the second", async () => {

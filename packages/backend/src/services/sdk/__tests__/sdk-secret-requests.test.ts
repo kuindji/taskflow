@@ -36,6 +36,7 @@ let broadcasts: WsEvent[];
 let hookCalls: string[];
 let waiting: Set<string>;
 let phoneActive: boolean;
+let named: string[];
 let filesExist: (files: Record<string, string>) => Promise<boolean>;
 let manager: SdkSessionManager;
 
@@ -57,6 +58,7 @@ beforeEach(async () => {
     hookCalls = [];
     waiting = new Set();
     phoneActive = true;
+    named = [];
     filesExist = async () => true;
     manager = createManager();
 });
@@ -78,6 +80,7 @@ function createManager(): SdkSessionManager {
         sessionQueue: queue,
         getLiveOrStartingOwner: (sessionId) => owners.get(sessionId) ?? null,
         isMobileSessionActive: () => phoneActive,
+        onUserMessage: (_sessionId, text) => named.push(text),
         secretRequests: {
             isWaiting: (sessionId) => waiting.has(sessionId),
             stopRequested: (sessionId) => hookCalls.push(`stop ${sessionId}`),
@@ -88,7 +91,7 @@ function createManager(): SdkSessionManager {
     });
 }
 
-function register(sessionId: string, initialRecords?: string[]) {
+function register(sessionId: string, initialRecords?: string[], continues?: boolean) {
     owners.set(sessionId, { taskId: "task-1" });
     const handle = new QueueFakeHandle();
     const reg = manager.registerLiveSession({
@@ -96,6 +99,7 @@ function register(sessionId: string, initialRecords?: string[]) {
         agentType: "claude",
         handle,
         initialRecords,
+        continues,
     });
     return { handle, reg };
 }
@@ -130,11 +134,11 @@ async function settle(): Promise<void> {
 const readLines = (sessionId: string) => taskStore.readSdkSessionEvents("task-1", sessionId);
 
 /** What a new process finds after this one is gone. */
-async function resumeFromDisk(sessionId: string) {
+async function resumeFromDisk(sessionId: string, continues?: boolean) {
     await queue.drain();
     const records = await readLines(sessionId);
     manager = createManager();
-    return register(sessionId, records);
+    return register(sessionId, records, continues);
 }
 
 const answered =
@@ -630,5 +634,610 @@ describe("what ends the wait of a tool call", () => {
         expect(hookCalls).toEqual(["closing s"]);
         expect(await readLines("other").then((lines) => lines.join())).not.toContain("cancelled");
         expect(pendingEvents().at(-1)).toEqual({ sessionId: "other", count: 0 });
+    });
+});
+
+describe("a late answer", () => {
+    type Agent = ReturnType<typeof register> & {
+        texts: () => string[];
+        turn: () => string;
+    };
+
+    /** An agent that starts a turn for each message and reports the message, as drivers do. */
+    function agent({ handle, reg }: ReturnType<typeof register>, prefix = "a"): Agent {
+        let turns = 0;
+        const turn = () => `${prefix}${turns}`;
+        handle.sendImpl = async (text) => {
+            handle.prompts.push({ text });
+            turns += 1;
+            startTurn(reg, turn());
+            say(reg, turn(), text);
+        };
+        return { handle, reg, turn, texts: () => handle.prompts.map((prompt) => prompt.text) };
+    }
+
+    function say(reg: Registration, turnId: string, text: string, id = `user-${turnId}`): void {
+        reg.onEvent({
+            type: "item.upsert",
+            item: {
+                id,
+                turnId,
+                createdAt: "2026-12-23T10:00:00.000Z",
+                kind: "user_message",
+                text,
+            },
+        });
+    }
+
+    function output(reg: Registration, turnId: string): void {
+        reg.onEvent({
+            type: "item.delta",
+            turnId,
+            itemId: `out-${turnId}`,
+            field: "text",
+            delta: "ok",
+        });
+    }
+
+    /** An idle chat with one open card whose call has returned. */
+    async function idleWithCard(sessionId = "s") {
+        const chat = agent(register(sessionId));
+        startTurn(chat.reg, "t0");
+        await openWith(sessionId, "r1");
+        endTurn(chat.reg, "t0");
+        return chat;
+    }
+
+    const save = (sessionId = "s", requestId = "r1") =>
+        manager.changeSecretRequest(sessionId, requestId, answered("queued"));
+    const isAnswer = (text: string | undefined, requestId = "r1") =>
+        text?.startsWith(`[request_secret ${requestId}] TEST_KEY: saved`) === true;
+
+    test("starts a turn in an idle chat, and counts as sent with the first output", async () => {
+        const { reg, texts, turn } = await idleWithCard();
+        await save();
+        await settle();
+        expect(texts()).toHaveLength(1);
+        expect(isAnswer(texts()[0])).toBe(true);
+        expect(texts()[0]).toContain(FILES.value);
+        expect(deliveryOf("s", "r1")).toBe("sending");
+        output(reg, turn());
+        await settle();
+        expect(deliveryOf("s", "r1")).toBe("sent");
+        endTurn(reg, turn());
+        await settle();
+        expect(texts()).toHaveLength(1);
+    });
+
+    test("doesn't touch a queue that is on hold", async () => {
+        const chat = agent(register("s"));
+        startTurn(chat.reg, "t0");
+        await openWith("s", "r1");
+        await manager.sendPrompt("s", "held back");
+        await manager.interrupt("s");
+        endTurn(chat.reg, "t0", "interrupted");
+        await settle();
+
+        await save();
+        await settle();
+        expect(chat.texts()).toHaveLength(1);
+        expect(isAnswer(chat.texts()[0])).toBe(true);
+        endTurn(chat.reg, chat.turn());
+        await settle();
+        expect(chat.texts()).toHaveLength(1);
+        const { queueHeld, queuedPrompts } = await snapshotOf("s");
+        expect(queueHeld).toBe(true);
+        expect(queuedPrompts?.map((prompt) => prompt.text)).toEqual(["held back"]);
+        expect(deliveryOf("s", "r1")).toBe("sent");
+    });
+
+    test("is never steered: it waits for the turn's end and goes before the queue", async () => {
+        const chat = agent(register("s"));
+        chat.handle.activeSteering = true;
+        startTurn(chat.reg, "t0");
+        await openWith("s", "r1");
+        await manager.sendPrompt("s", "older message");
+        await save();
+        await settle();
+        expect(chat.texts()).toEqual([]);
+        expect(chat.handle.steers).toEqual([]);
+        expect(deliveryOf("s", "r1")).toBe("queued");
+
+        endTurn(chat.reg, "t0");
+        await settle();
+        expect(chat.texts()).toHaveLength(1);
+        expect(isAnswer(chat.texts()[0])).toBe(true);
+        endTurn(chat.reg, chat.turn());
+        await settle();
+        expect(chat.texts()[1]).toBe("older message");
+    });
+
+    test("several go out one per turn, oldest card first", async () => {
+        const chat = agent(register("s"));
+        startTurn(chat.reg, "t0");
+        await openWith("s", "r1");
+        await openWith("s", "r2");
+        await save("s", "r2");
+        await save("s", "r1");
+        endTurn(chat.reg, "t0");
+        await settle();
+        endTurn(chat.reg, chat.turn());
+        await settle();
+        expect(chat.texts().map((text) => [isAnswer(text), isAnswer(text, "r2")])).toEqual([
+            [true, false],
+            [false, true],
+        ]);
+    });
+
+    test("waits for an open approval and for the end of a restart hold", async () => {
+        const chat = await idleWithCard();
+        chat.reg.onEvent({ type: "request.opened", request: approval("a1", "s") });
+        await save();
+        await settle();
+        expect(chat.texts()).toEqual([]);
+        chat.reg.onEvent({ type: "request.resolved", requestId: "a1" });
+        await settle();
+        expect(chat.texts()).toHaveLength(1);
+
+        const other = await idleWithCard("held");
+        manager.setSendingHeld(true);
+        await save("held");
+        await settle();
+        expect(other.texts()).toEqual([]);
+        expect(deliveryOf("held", "r1")).toBe("queued");
+        manager.setSendingHeld(false);
+        await settle();
+        expect(other.texts()).toHaveLength(1);
+    });
+
+    test("a hold that begins while it is on its way keeps it for later", async () => {
+        const chat = await idleWithCard();
+        const gate = deferred();
+        const write = onWrite('"delivery":"sending"', () => gate.promise);
+        await save();
+        await Bun.sleep(5);
+        manager.setSendingHeld(true);
+        gate.resolve();
+        await settle();
+        write.restore();
+        expect(chat.texts()).toEqual([]);
+        expect(deliveryOf("s", "r1")).toBe("queued");
+        manager.setSendingHeld(false);
+        await settle();
+        expect(chat.texts()).toHaveLength(1);
+    });
+
+    test("saved but not sent when Taskflow dies, it goes out once after Resume", async () => {
+        const { reg } = register("s");
+        startTurn(reg);
+        await openWith("s", "r1");
+        await save();
+        const chat = agent(await resumeFromDisk("s"));
+        await settle();
+        expect(chat.texts()).toHaveLength(1);
+        expect(isAnswer(chat.texts()[0])).toBe(true);
+        endTurn(chat.reg, chat.turn());
+        await settle();
+        expect(chat.texts()).toHaveLength(1);
+        expect(deliveryOf("s", "r1")).toBe("sent");
+    });
+
+    test("waits until a resumed chat is published", async () => {
+        const { reg } = register("s");
+        startTurn(reg);
+        await openWith("s", "r1");
+        await save();
+        await queue.drain();
+        const handle = new QueueFakeHandle();
+        const records = await readLines("s");
+        manager = createManager();
+        const resumed = manager.registerLiveSession({
+            sessionId: "s",
+            agentType: "claude",
+            handle,
+            initialRecords: records,
+            requirePublish: true,
+        });
+        await settle();
+        expect(handle.prompts).toEqual([]);
+        resumed.markPublished();
+        await settle();
+        expect(handle.prompts).toHaveLength(1);
+    });
+
+    test("on its way when Taskflow dies, it is unconfirmed and not sent again", async () => {
+        await idleWithCard();
+        await save();
+        await settle();
+        expect(deliveryOf("s", "r1")).toBe("sending");
+        const chat = agent(await resumeFromDisk("s"));
+        await settle();
+        expect(chat.texts()).toEqual([]);
+        expect(deliveryOf("s", "r1")).toBe("unconfirmed");
+        await save();
+        await settle();
+        expect(chat.texts()).toHaveLength(1);
+    });
+
+    test("after a planned restart: the continue message, the answer, then the queue", async () => {
+        const { reg } = register("s");
+        startTurn(reg);
+        await openWith("s", "r1");
+        await manager.sendPrompt("s", "queued message");
+        await save();
+        await manager.stopAllSessions();
+
+        const chat = agent(await resumeFromDisk("s", true));
+        await settle();
+        expect(deliveryOf("s", "r1")).toBe("queued");
+        expect(chat.texts()).toEqual([]);
+        await manager.continueAfterRestart("s", {
+            message: "go on",
+            releaseQueue: true,
+            unread: false,
+            mayHandOff: () => true,
+        });
+        for (let i = 0; i < 3; i += 1) {
+            await settle();
+            endTurn(chat.reg, chat.turn());
+        }
+        const [first, second, third] = chat.texts();
+        expect(first).toBe("go on");
+        expect(isAnswer(second)).toBe(true);
+        expect(third).toBe("queued message");
+        expect(chat.texts()).toHaveLength(3);
+    });
+
+    test("a restart that pauses keeps it waiting, one that has nothing to say or fails lets it go", async () => {
+        const continuing = {
+            message: null,
+            releaseQueue: false,
+            unread: false,
+            mayHandOff: () => true,
+        };
+        const resumed = async (id: string) => {
+            const { reg } = register(id);
+            startTurn(reg);
+            await openWith(id, "r1");
+            await save(id);
+            return agent(await resumeFromDisk(id, true));
+        };
+        const quiet = await resumed("quiet");
+        await manager.continueAfterRestart("quiet", { ...continuing, mayHandOff: () => false });
+        await settle();
+        expect(quiet.texts()).toEqual([]);
+        await manager.continueAfterRestart("quiet", continuing);
+        await settle();
+        expect(quiet.texts()).toHaveLength(1);
+
+        const failing = await resumed("failing");
+        const send = failing.handle.sendImpl;
+        failing.handle.sendImpl = () => Promise.reject(new Error("refused"));
+        await expectRejects(
+            manager.continueAfterRestart("failing", { ...continuing, message: "go on" }),
+            "refused",
+        );
+        failing.handle.sendImpl = send;
+        await settle();
+        expect(failing.texts()).toHaveLength(1);
+
+        const released = await resumed("released");
+        await settle();
+        expect(released.texts()).toEqual([]);
+        manager.stopWaitingToContinue("released");
+        await settle();
+        expect(released.texts()).toHaveLength(1);
+    });
+
+    test("a send the agent refuses brings the card back", async () => {
+        const chat = await idleWithCard();
+        chat.handle.sendImpl = () => Promise.reject(new Error("refused"));
+        broadcasts.length = 0;
+        await save();
+        await settle();
+        expect(deliveryOf("s", "r1")).toBe("unconfirmed");
+        expect(pendingEvents().at(-1)).toMatchObject({ count: 1, openedRequestId: "r1" });
+    });
+
+    test("the card is back even if that can't be written, and nothing is sent in a loop", async () => {
+        const chat = await idleWithCard();
+        let sends = 0;
+        chat.handle.sendImpl = async () => {
+            sends += 1;
+            throw new Error("refused");
+        };
+        const full = () => Promise.reject(new Error("disk full"));
+        let write = onWrite('"unconfirmed"', full);
+        await save();
+        await settle();
+        write.restore();
+        expect(deliveryOf("s", "r1")).toBe("unconfirmed");
+        expect(sends).toBe(1);
+
+        const other = await idleWithCard("other");
+        write = onWrite('"delivery":"sending"', full);
+        await save("other");
+        await settle();
+        write.restore();
+        await settle();
+        expect(other.texts()).toEqual([]);
+        expect(deliveryOf("other", "r1")).toBe("unconfirmed");
+    });
+
+    test("a turn that ends badly without output brings the card back", async () => {
+        for (const status of ["failed", "interrupted"] as const) {
+            const chat = await idleWithCard(status);
+            await save(status);
+            await settle();
+            const turnId = chat.turn();
+            chat.reg.onEvent({
+                type: "item.upsert",
+                item: {
+                    id: "e1",
+                    turnId,
+                    createdAt: new Date().toISOString(),
+                    kind: "error",
+                    message: "overloaded",
+                },
+            });
+            endTurn(chat.reg, turnId, status);
+            await settle();
+            expect(deliveryOf(status, "r1")).toBe("unconfirmed");
+        }
+        const chat = await idleWithCard("output");
+        await save("output");
+        await settle();
+        output(chat.reg, chat.turn());
+        endTurn(chat.reg, chat.turn(), "failed");
+        await settle();
+        expect(deliveryOf("output", "r1")).toBe("sent");
+    });
+
+    test("a turn ends while a card is being dismissed: the queued message still goes out", async () => {
+        const chat = agent(register("s"));
+        startTurn(chat.reg, "t0");
+        await openWith("s", "r1", "unconfirmed");
+        await manager.sendPrompt("s", "queued");
+        const gate = deferred();
+        const write = onWrite('"secret_request"', () => gate.promise);
+        const dismissing = manager.changeSecretRequest("s", "r1", (current) => {
+            const { delivery: _, ...rest } = current;
+            return rest;
+        });
+        await Bun.sleep(3);
+        endTurn(chat.reg, "t0");
+        await Bun.sleep(5);
+        expect(chat.texts()).toEqual([]);
+        gate.resolve();
+        await dismissing;
+        write.restore();
+        await settle();
+        expect(chat.texts()).toEqual(["queued"]);
+    });
+
+    describe("the owner's Stop sends nothing", () => {
+        test("with an answer in line", async () => {
+            const chat = agent(register("s"));
+            startTurn(chat.reg, "t0");
+            await openWith("s", "r1");
+            await openWith("s", "r2");
+            await save();
+            await manager.interrupt("s");
+            endTurn(chat.reg, "t0", "interrupted");
+            await settle();
+            expect(deliveryOf("s", "r1")).toBe("unconfirmed");
+            expect(deliveryOf("s", "r2")).toBe("pending");
+            expect(chat.texts()).toEqual([]);
+        });
+
+        test("also if that can't be written", async () => {
+            const chat = agent(register("s"));
+            startTurn(chat.reg, "t0");
+            await openWith("s", "r1");
+            await save();
+            const write = onWrite('"unconfirmed"', () => Promise.reject(new Error("disk full")));
+            await manager.interrupt("s");
+            endTurn(chat.reg, "t0", "completed");
+            await settle();
+            write.restore();
+            await settle();
+            expect(deliveryOf("s", "r1")).toBe("unconfirmed");
+            expect(chat.texts()).toEqual([]);
+        });
+
+        for (const state of ["queued", "sending"] as const) {
+            test(`while "${state}" is being written`, async () => {
+                const chat = await idleWithCard();
+                const gate = deferred();
+                const write = onWrite(`"delivery":"${state}"`, () => gate.promise);
+                const saving = save();
+                await Bun.sleep(5);
+                await manager.interrupt("s");
+                gate.resolve();
+                await saving;
+                await settle();
+                write.restore();
+                expect(deliveryOf("s", "r1")).toBe("unconfirmed");
+                expect(chat.texts()).toEqual([]);
+            });
+        }
+
+        test("while the files are looked up", async () => {
+            const chat = await idleWithCard();
+            const gate = deferred();
+            filesExist = async () => {
+                await gate.promise;
+                return true;
+            };
+            await save();
+            await Bun.sleep(3);
+            await manager.interrupt("s");
+            gate.resolve();
+            await settle();
+            expect(deliveryOf("s", "r1")).toBe("unconfirmed");
+            expect(chat.texts()).toEqual([]);
+        });
+
+        test("but an answer given after it goes out once the agent has stopped", async () => {
+            const chat = agent(register("s"));
+            startTurn(chat.reg, "t0");
+            await openWith("s", "r1");
+            const stopped = deferred();
+            chat.handle.interruptImpl = () => stopped.promise;
+            const stopping = manager.interrupt("s");
+            await Bun.sleep(3);
+            endTurn(chat.reg, "t0", "interrupted");
+            await settle();
+            await save();
+            await settle();
+            expect(chat.texts()).toEqual([]);
+            stopped.resolve();
+            await stopping;
+            await settle();
+            expect(chat.texts()).toHaveLength(1);
+        });
+    });
+
+    test("a turn that fails with an answer in line brings the card back", async () => {
+        const chat = agent(register("s"));
+        startTurn(chat.reg, "t0");
+        await openWith("s", "r1");
+        await save();
+        endTurn(chat.reg, "t0", "failed");
+        await settle();
+        expect(deliveryOf("s", "r1")).toBe("unconfirmed");
+        expect(chat.texts()).toEqual([]);
+    });
+
+    test("with its files gone the card asks again", async () => {
+        const chat = await idleWithCard();
+        filesExist = async () => false;
+        await save();
+        await settle();
+        const item = manager.getSecretRequest("s", "r1");
+        expect(item?.status).toBe("pending");
+        expect(item).not.toHaveProperty("files");
+        expect(item).not.toHaveProperty("delivery");
+        expect(chat.texts()).toEqual([]);
+    });
+
+    test("a declined request has no files to look up", async () => {
+        const chat = await idleWithCard();
+        filesExist = async () => false;
+        await manager.changeSecretRequest("s", "r1", (current) => ({
+            ...current,
+            status: "declined",
+            delivery: "queued",
+        }));
+        await settle();
+        expect(chat.texts()[0]).toStartWith("[request_secret r1] TEST_KEY: declined");
+    });
+
+    test("clients and the file see a row for it, never its text", async () => {
+        const chat = await idleWithCard();
+        await manager.subscribe("c1", "s");
+        clientEvents.length = 0;
+        await save();
+        await settle();
+        const turnId = chat.turn();
+        // Codex repeats a message with the same id, maybe later and in other words.
+        say(chat.reg, turnId, chat.texts()[0] ?? "");
+        say(chat.reg, turnId, "something else");
+        output(chat.reg, turnId);
+        await settle();
+
+        const row = {
+            id: `user-${turnId}`,
+            turnId,
+            createdAt: "2026-12-23T10:00:00.000Z",
+            kind: "secret_answer",
+            requestId: "r1",
+            label: "TEST_KEY",
+            answer: "saved",
+        };
+        const ofKind = (items: SdkTurnItem[], kind: SdkTurnItem["kind"]) =>
+            items.filter((item) => item.kind === kind);
+        expect(new Set(ofKind(sentItems(), "secret_answer").map((i) => JSON.stringify(i)))).toEqual(
+            new Set([JSON.stringify(row)]),
+        );
+        expect(ofKind(sentItems(), "user_message")).toEqual([]);
+        const { items } = await snapshotOf("s");
+        expect(ofKind(items, "secret_answer")).toEqual([row as SdkTurnItem]);
+        expect(ofKind(items, "user_message")).toEqual([]);
+        const file = (await readLines("s")).join("\n");
+        expect(file).toContain('"secret_answer"');
+        expect(file).not.toContain('"user_message"');
+        expect(file).not.toContain("[request_secret");
+        expect(named).toEqual([]);
+
+        const resumed = await resumeFromDisk("s");
+        say(resumed.reg, turnId, "something else");
+        expect(ofKind((await snapshotOf("s")).items, "user_message")).toEqual([]);
+    });
+
+    test("the same text with an unknown request stays the owner's message", async () => {
+        const chat = await idleWithCard();
+        startTurn(chat.reg, "t1");
+        say(chat.reg, "t1", "[request_secret other] TEST_KEY: saved");
+        expect((await snapshotOf("s")).items.at(-1)?.kind).toBe("user_message");
+        expect(named).toHaveLength(1);
+    });
+
+    test("saved while a queued message is about to go out, the answer goes first", async () => {
+        const chat = agent(register("s"));
+        startTurn(chat.reg, "t0");
+        await openWith("s", "r1");
+        await manager.sendPrompt("s", "queued");
+        const gate = deferred();
+        const checkpoint = onWrite('"uncertain"', () => gate.promise);
+        endTurn(chat.reg, "t0");
+        await Bun.sleep(5);
+        const saving = save();
+        gate.resolve();
+        await saving;
+        checkpoint.restore();
+        await settle();
+        expect(chat.texts()).toHaveLength(1);
+        expect(isAnswer(chat.texts()[0])).toBe(true);
+        endTurn(chat.reg, chat.turn());
+        await settle();
+        expect(chat.texts()[1]).toBe("queued");
+        expect((await snapshotOf("s")).queuedPrompts).toBeUndefined();
+    });
+
+    test("a turn that ends while an answer is being written doesn't start the queue", async () => {
+        const chat = agent(register("s"));
+        startTurn(chat.reg, "t0");
+        await openWith("s", "r1");
+        await manager.sendPrompt("s", "queued");
+        const gate = deferred();
+        const write = onWrite('"delivery":"queued"', () => gate.promise);
+        const saving = save();
+        await Bun.sleep(3);
+        endTurn(chat.reg, "t0");
+        await Bun.sleep(5);
+        gate.resolve();
+        await saving;
+        write.restore();
+        await settle();
+        expect(chat.texts()).toHaveLength(1);
+        expect(isAnswer(chat.texts()[0])).toBe(true);
+    });
+
+    test("messages sent while it goes out wait behind it", async () => {
+        const chat = await idleWithCard();
+        const gate = deferred();
+        filesExist = async () => {
+            await gate.promise;
+            return true;
+        };
+        await save();
+        expect((await manager.sendPrompt("s", "me too")).disposition).toBe("queued");
+        gate.resolve();
+        await settle();
+        expect(chat.texts()).toHaveLength(1);
+        endTurn(chat.reg, chat.turn());
+        await settle();
+        expect(chat.texts()[1]).toBe("me too");
     });
 });

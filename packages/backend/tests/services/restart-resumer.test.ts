@@ -139,6 +139,7 @@ async function boot(): Promise<RestartResumer> {
         chats: {
             isClosing: (id) => closing.has(id),
             restoreStartedBy: (id, by) => startedBy.set(id, by),
+            stopWaitingToContinue: (id) => log.push(`let go ${id}`),
             listActivity: () =>
                 [...found.keys()]
                     .filter((id) => !ended.has(id))
@@ -298,7 +299,7 @@ describe("a normal start", () => {
             { id: "plain", message: null, releaseQueue: true, unread: false },
         ]);
         expect([...startedBy]).toEqual([["held", "cut"]]);
-        expect(resumeArgs[0]?.at(-1)).toMatchObject({ startTimeoutMs: 60_000 });
+        expect(resumeArgs[0]?.at(-1)).toMatchObject({ startTimeoutMs: 60_000, continues: true });
     });
 
     it("marks a chat as tried in the file before its resume, and takes it off after all steps", async () => {
@@ -537,6 +538,17 @@ describe("chats that don't come back", () => {
                 message: "Couldn't resume 1 chat after the restart: Chat a.",
             },
         ]);
+    });
+
+    it("lets a chat go on when it fails before the chat was asked to", async () => {
+        addChat("parent");
+        addChat("child", undefined, "live");
+        await saveList([entry("parent", { heldChats: ["child"] })]);
+        const resumer = await boot();
+        onLookUp.set("child", () => Promise.reject(new Error("EIO")));
+        await resumer.start();
+        expect(handOffs).toEqual([]);
+        expect(log).toContain("let go parent");
     });
 
     it("doesn't wait forever for an agent that never answers its message", async () => {

@@ -221,13 +221,15 @@ interface CreateSessionOpts {
     startedBySessionId?: string;
     /** How long the agent may take to start, instead of the driver's own limit. */
     startTimeoutMs?: number;
+    /** The caller hands the resumed SDK chat to `continueAfterRestart` next. */
+    continues?: boolean;
     /** Internal pre-registered launch handle from Phase 1 of `resumeSession`. */
     _preRegisteredLaunch?: InFlightLaunch;
 }
 
 type ResumeOpts = Pick<
     CreateSessionOpts,
-    "onSessionExited" | "startTimeoutMs" | "startedBySessionId"
+    "continues" | "onSessionExited" | "startTimeoutMs" | "startedBySessionId"
 >;
 
 function isAutonomousAgent(opts: AgentLaunchOptions | undefined, type: string): boolean {
@@ -2300,6 +2302,7 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
                     childPid: capturedPid,
                     childStartedAt: capturedPidStartedAt,
                     requirePublish: true,
+                    continues: opts.continues,
                 });
 
                 // Publication step (non-reentrant: disk write + rollback inside sessionQueue,
@@ -3420,6 +3423,7 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
                 callerCtx,
                 startTimeoutMs: resumeOpts.startTimeoutMs,
                 startedBySessionId: resumeOpts.startedBySessionId,
+                continues: resumeOpts.continues,
                 _preRegisteredLaunch: reservation.inFlight,
                 onSessionExited: (id, exitCode) => {
                     recoveredSessionExitHandler?.(reservation.session, reservation.owner, exitCode);
