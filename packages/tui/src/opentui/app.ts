@@ -2455,7 +2455,7 @@ class OpenTuiApp {
         const view = new Confirm({
             renderer: this.deps.renderer,
             title: "Close session",
-            message: "Closing terminates the process and removes its saved transcript.",
+            message: "Closing ends the session and its process.",
             onCancel: () => this.closeConfirm(view),
             onConfirm: () => this.submitClose(view, session.id),
             onStateChange: () => this.updateFooter(),

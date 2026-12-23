@@ -29,7 +29,7 @@ describe("Confirm", () => {
         const confirm = new Confirm({
             renderer: test.renderer,
             title: "Close session",
-            message: "Closing terminates the process and removes its saved transcript.",
+            message: "Closing ends the session and its process.",
             onConfirm: () => confirmed++,
             onCancel: () => cancelled++,
         });
@@ -41,11 +41,10 @@ describe("Confirm", () => {
         return { test, confirm, confirmed: () => confirmed, cancelled: () => cancelled };
     }
 
-    it("renders the destructive consequence and accepts y or Enter once", async () => {
+    it("renders the consequence and accepts y or Enter once", async () => {
         const { test, confirm, confirmed } = await setup();
         await test.renderOnce();
-        expect(test.captureCharFrame()).toContain("terminates the process");
-        expect(test.captureCharFrame()).toContain("its saved transcript");
+        expect(test.captureCharFrame()).toContain("ends the session and its process");
         expect(confirm.keyHints).toContain("Enter/y Confirm");
         confirm.handleKey(key("y", "y"));
         expect(confirm.keyHints).toBe(" Working...");

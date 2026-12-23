@@ -1297,7 +1297,7 @@ describe("OpenTuiApp", () => {
         });
         test.mockInput.pressKey("q");
         await test.renderOnce();
-        expect(test.captureCharFrame()).toContain("terminates the process");
+        expect(test.captureCharFrame()).toContain("ends the session");
         test.mockInput.pressKey("y");
         test.mockInput.pressEnter();
         expect(closed).toEqual(["one"]);
