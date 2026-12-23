@@ -18,8 +18,8 @@ final class TaskflowTabBarView: ExpoView, UITabBarDelegate {
   /// Counts by tab id. Apart from `tabs`, whose change rebuilds the items and with them the
   /// selection highlight.
   var badges: [String: Int] = [:] { didSet { if badges != oldValue { updateBadges() } } }
-  var badgeColor: UIColor = .systemRed { didSet { updateBadges() } }
-  var badgeTextColor: UIColor = .white { didSet { updateBadges() } }
+  var badgeColor: UIColor = .systemRed { didSet { updateBadgeColors() } }
+  var badgeTextColor: UIColor = .white { didSet { updateBadgeColors() } }
   var selectedTab = "" { didSet { updateSelection() } }
   var tint: UIColor = .systemBlue { didSet { tabBar.tintColor = tint } }
   var dark = false { didSet { overrideUserInterfaceStyle = dark ? .dark : .light } }
@@ -58,12 +58,24 @@ final class TaskflowTabBarView: ExpoView, UITabBarDelegate {
   private func updateBadges() {
     for (tab, item) in zip(tabs, tabBar.items ?? []) {
       let count = badges[tab.id] ?? 0
-      item.badgeColor = badgeColor
-      for state in [UIControl.State.normal, .selected] {
-        item.setBadgeTextAttributes([.foregroundColor: badgeTextColor], for: state)
-      }
       item.badgeValue = count > 99 ? "99+" : count > 0 ? String(count) : nil
     }
+  }
+
+  /// Through the bar's appearance: iOS 27's glass bar ignores the items' own badge colours.
+  private func updateBadgeColors() {
+    let appearance = UITabBarAppearance(barAppearance: tabBar.standardAppearance)
+    for layout in [
+      appearance.stackedLayoutAppearance, appearance.inlineLayoutAppearance,
+      appearance.compactInlineLayoutAppearance,
+    ] {
+      for state in [layout.normal, layout.selected] {
+        state.badgeBackgroundColor = badgeColor
+        state.badgeTextAttributes = [.foregroundColor: badgeTextColor]
+      }
+    }
+    tabBar.standardAppearance = appearance
+    tabBar.scrollEdgeAppearance = appearance
   }
 
   private func updateSelection() {
