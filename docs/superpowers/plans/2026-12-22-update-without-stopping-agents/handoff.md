@@ -13,7 +13,9 @@
 - Section 6: done on 2026-12-23, commits `c13d3afa` to `48a727ba`. See "Section 6 as built".
 - Section 7: done on 2026-12-23 up to 7.8, commits `6bb68cd9` to `51e9e940`. See "Section 7: what was run".
 
-**Next step:** the owner's: 7.8, and the merge into `main` (see "Before the merge").
+- Merged with `main` on 2026-12-23. See "The merge".
+
+**Next step:** the owner's: 7.8, a real packaged update. It needs two releases, because the old version has to have this code, too.
 
 Update this file at the end of each section: what is done, commit hashes, anything that differs from the plan.
 
@@ -223,7 +225,7 @@ Seen and left alone:
 - The restart that took 38.7 s did so because one step waited for its 30 s limit. The chats were live after a few seconds.
 - While a remote machine is the primary one, a row for a chat in this machine's Master workspace does nothing, like the rows for schedules. Switching machines detaches the others, so a row doesn't do that.
 
-Tests: everything passes except these, which fail without this branch's changes, too (the last full run was under load, and what else failed in it is listed after them): `flow-runner` ("pauses and marks the action failed if session launch fails"), `controller.test.ts` in the TUI ("returns to interrupted after a failed resume…"), `ChatFeed.test.tsx` and `HtmlRender.test.tsx` in the phone app. `wiki-index` fails now and then, on `main` as well. `git-service` and `git-history` run into their 5 s limit now and then; neither they nor their code differ from `main`. `platform.test.ts` ("starts and stops an isolated backend") fails now and then with code 143, see "Before the merge". `WebSocketProvider.test.tsx`, `SdkSessionPane.test.tsx`, `menu-primitives.test.tsx`, `git-worktree`, `file-watcher`, `sdk-session-queue`, `session-sdk` and "bounded wait reports installing" failed once under load and pass alone. Typecheck, lint and format are clean.
+Tests: everything passes except these, which fail without this branch's changes, too (the last full run was under load, and what else failed in it is listed after them): `flow-runner` ("pauses and marks the action failed if session launch fails"), `controller.test.ts` in the TUI ("returns to interrupted after a failed resume…"), `ChatFeed.test.tsx` and `HtmlRender.test.tsx` in the phone app. `wiki-index` fails now and then, on `main` as well. `git-service` and `git-history` run into their 5 s limit now and then; neither they nor their code differ from `main`. `platform.test.ts` ("starts and stops an isolated backend") fails now and then with code 143, fixed by the merge. `WebSocketProvider.test.tsx`, `SdkSessionPane.test.tsx`, `menu-primitives.test.tsx`, `git-worktree`, `file-watcher`, `sdk-session-queue`, `session-sdk` and "bounded wait reports installing" failed once under load and pass alone. Typecheck, lint and format are clean.
 
 Whole-branch review by Codex (7.6): eleven rounds. The last one was clear apart from a small follow-up, which was fixed without another round. Fixed on the way, each with a test that failed first: messages or edits that could go out twice or get lost when an answer was lost, a Kimi skill prompt cut off before it was sent, held messages after Quit, a Stop during a release, **Try again** in the dialog, slow dev server checks that could keep a restart from finishing, a window that didn't open while the backend hung, an agent that refuses to continue late, and typing in browser tabs. Declined, because each needs a rare coincidence:
 
@@ -232,9 +234,25 @@ Whole-branch review by Codex (7.6): eleven rounds. The last one was clear apart 
 - After a crash of the window, the wait goes on behind the blank window until it is reloaded.
 - Typing that begins in a browser tab in the moment of the restart, after ten quiet seconds.
 
-## Before the merge
+## The merge
 
-`main` had 134 commits this branch doesn't have when Section 7 ran. `git merge-tree` shows conflicts in 13 files, most of them in the chat code both sides changed: `sdk-session-manager.ts`, `session-lifecycle.ts`, `claude-driver.ts`, `data-dir-gate.ts`, `dev-server-service.ts`, `session-routes.ts`, `index.ts`, `SdkSessionView.tsx`, `SdkComposer.tsx`, `sdk-session-store.ts` and three test files. In `index.ts`, keep `main`'s early signal handlers (`d7e1475e`): on this branch a SIGTERM right after the port file is written still ends the backend without cleanup, with code 143. The branch's `shutdown` must stay what those handlers call once the server is up. Run the tests and one restart with a few chats again after resolving them.
+`main` (`6d744b4d`) was merged into the branch in `4356014d`, with conflicts in 15 files. What isn't obvious from either side:
+
+- `main` gave SDK chats full access (`f7ceadec`), so `canSessionControl` from Section 2 is gone. The started-by links are still kept and restored, as information only.
+- A resume passes on which chat asked for it, for the phone links, also when it comes before the resumer's own turn (`resumeNow`). It doesn't record that chat as the starter.
+- The "about to restart" notice is only given to an SDK chat that starts another SDK chat. A terminal session starts at once.
+- `main`'s early signal handlers are kept. A signal before the server is up waits for `shutdown` to exist, which fixes the exit code 143 in `platform.test.ts`.
+- A restart waits for a running CLI update (`main`'s update button) and shows it as "Updating Claude"; none begins once the restart does. **Restart now** still leaves the installer running, and a chat that resumes while its CLI is being replaced can fail its one try. Changing the data folder is refused while an update runs.
+
+Run on the merged build, in a sandbox with eight Claude chats: **Restart now** with three chats working, one asking, one with a background command, one stopped with a held message, one idle and one unused. The five interrupted chats got one continue message each, the held message stayed held, the other chats got nothing, and no command was left running.
+
+Codex reviewed how the two sides were combined and found four points. The CLI update was fixed. Declined:
+
+- A Codex `/review` that got no answer for 20 s, and that Codex starts after all in the moment of a restart, is lost. The owner was told by then that it isn't known whether it arrived.
+- A chat started from a phone that asks for the resume of a chat which is already resuming doesn't link its phone to it. That chat came back by itself; asked a second later it would be live, without a link, too.
+- If a phone is unpaired in the milliseconds between a chat's request to resume another one and the resume, that one's try is used up. The owner gets the report about it.
+
+Leftover commands after a forced restart on a very busy Mac are TSK-63.
 
 ## Measured (Section 1, 2026-12-22)
 
@@ -259,6 +277,7 @@ Whole-branch review by Codex (7.6): eleven rounds. The last one was clear apart 
 
 ## Log
 
+- 2026-12-23, merge: see "The merge".
 - 2026-12-23, Section 7: verified in a sandbox and reviewed as a whole by Codex, see "Section 7: what was run". The chain ends here.
 - 2026-12-23, Section 6: built and reviewed by Codex (five rounds; the last one's finding was fixed without another round; what was declined is under "Section 6 as built"). No later section changed.
 - 2026-12-23, Section 5: built and reviewed by Codex (six rounds; the last one's finding was fixed without another round; what was declined is under "Section 5 as built"). Section 6 got notes about the bridge and the cover.
