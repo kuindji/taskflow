@@ -6,7 +6,7 @@
 - Plan written 2026-12-23, base `6369f437`. Approved by the owner on 2026-12-23, to run as chained Taskflow sessions.
 - Codex reviewed it three times; every finding was fixed in the plan or is an accepted limit below. The main change since the first draft: once a phone has used a terminal, the backend answers its queries, instead of the phone. The spec says the same now.
 
-**Next step:** Section 5, `05-sessions.md`.
+**Next step:** Section 6, `06-verification.md`.
 
 Update this file at the end of each section: what is done, commit hashes, anything that differs from the plan.
 
@@ -98,7 +98,6 @@ Not checked: a physical device, a hardware keyboard, a multi-line paste in the a
 What Section 5 can use:
 
 - `TerminalScreen` takes `sessionId`, `transport`, `obscured`, `topInset`, `topInsetReady`. `SessionScreen` shows it for every CLI session (`case "cli"`).
-- **An interrupted CLI session shows "This terminal isn't running" with Try again** until Section 5 gives it a screen. An ended one is replaced by the "gone" view when it leaves the list.
 - `useConnection()` has `terminalsSupported` and `platform` (`getMachineFacts` in the connection controller).
 - `confirmAndCloseSession` takes `session` (a part of `SessionRef`) instead of an id, a label and a flag. `promptRenameSession` is in `session/rename-session.ts`, `Banner` in `session/Banner.tsx`, `useKeyboardVisible` in `native/`.
 - `ConnectionLostError` (mobile-core) means "wait for the next connection"; any other error is a real failure.
@@ -113,6 +112,35 @@ Differs from the plan:
 - **A lit modifier is ignored by sequences longer than 3 characters** (mouse reports, scrolling).
 - **Close wording not in the plan:** an editor says "This stops the editor.", an interrupted shell has no message. The iPad's tab close button works for terminals too.
 - In the menu, the "A−" and "A+" labels start 16 pt further right than the others, because that slot is wider than an icon.
+
+### Section 5: starting, saved and ended terminals. Done 2026-12-23
+
+Commits `28cee1e1` (saved and ended terminals), `cbe630c3` (start terminals and shells), `9e67d99a` (restore closed terminal chats), `a6f06116` and `f9a5db2d` (after the review). Neon found one P2 in the first round, a terminal moved to another task stayed stuck in the old iPad pane, and in the second the same for a move to a subtask. Fixed; the third round found nothing.
+
+Checks: all 87 test files of mobile and mobile-core, 879 pass. Both packages typecheck, lint and format are clean. No other package was changed, so the other suites were not run.
+
+Checked on the iPhone simulator (Debug) against a sandbox:
+
+- New session with all six agents, Shell and the Chat/Terminal switch. A shell that ends with `exit 3` stays on screen with its exit line, without the key bar and menu, until Back.
+- A Claude terminal: trust prompt, one question. Backend killed and started again: the saved output with Resume and Close. Resume goes on with the conversation; Close asks first and puts it into Chats; opening it there restores the terminal.
+
+**Not checked in an app, for 6.6:** the iPad pane. An ended terminal should stay there without a pill until another tab or task is picked. A terminal moved to another task on the desktop should give way to the next tab. Also open: an older backend (6.7) and deleting a closed terminal chat.
+
+How it works:
+
+- `useKeptTerminal` (`session/use-kept-terminal.ts`) keeps a terminal on screen after its session left the list, whichever of the exit and the list change comes first. Without an exit within 3 seconds (archived, moved to master) the "gone" view takes over.
+- `workspace-selection.ts` has `endedTab` and `leave-tab`, and `prune` needs the `previous` sections and `isOpen`, because a session that is still in some task or subtask has moved, not ended. `HomeSplit` prunes while rendering, because an effect would unmount the terminal first.
+- `launchSession` (mobile-core) replaces `launchSdkSession` and starts chats, terminals and shells. `getStartableAgents` says what a machine can start.
+- `terminal/test-terminal.tsx` has the device stand-ins that the terminal tests share.
+
+Differs from the plan:
+
+- **A shell is never interrupted.** The backend drops shells when it starts, as it did before, so the phone says "This session has ended." and goes back. Resume is missing only for an agent without a saved conversation.
+- **The header keeps the name of an ended terminal.** On the iPad, a "gone" screen or the owner's own close makes room for the next tab.
+- **Shell is chosen at first when no agent is shown**, and a lone installed agent is always shown.
+- **Restoring always sends the terminal colours**; for a chat they change nothing.
+- **A CLI session never holds an SDK subscription**, also not while it resumes.
+- New task still offers chats only.
 
 ## Roles
 
