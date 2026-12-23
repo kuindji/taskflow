@@ -29,8 +29,8 @@ export function attentionOf(
     session: Pick<SessionRef, "mode" | "state">,
     facts: AttentionFacts,
 ): Attention | null;
-/** A new array: requests first, then newest first; without a valid time last in the group, in the given order. */
-export function sortByAttention<T extends { attention: Attention }>(rows: readonly T[]): T[];
+/** A new array: requests first, then newest first; without a valid time last in the group. Ties by session id. */
+export function sortByAttention<T extends { sessionId: string; attention: Attention }>(rows: readonly T[]): T[];
 export function attentionReasonText(reason: AttentionReason): string;
 /** "now" under a minute and for future times, then "12m", "3h", "2d". */
 export function shortElapsed(iso: string, now?: Date): string;
@@ -66,7 +66,7 @@ test("nothing to list", () => {
 });
 ```
 
-Also: a legacy ref without `state` counts as live; `sortByAttention` on `[finished T2, question T1, finished null, approval T2, plan "garbage"]` gives `[approval T2, question T1, plan "garbage", finished T2, finished null]` and leaves its input alone; the five reason texts; `shortElapsed` at 59 s "now", 60 s "1m", 59 min "59m", 60 min "1h", 24 h "1d", 5 min in the future "now".
+Also: a legacy ref without `state` counts as live; `sortByAttention` on `[finished T2, question T1, finished null, approval T2, plan "garbage"]` gives `[approval T2, question T1, plan "garbage", finished T2, finished null]` and leaves its input alone; rows with equal times, and rows without any, come out in the same order when the input is reversed; the five reason texts; `shortElapsed` at 59 s "now", 60 s "1m", 59 min "59m", 60 min "1h", 24 h "1d", 5 min in the future "now".
 
 - [ ] **Step 2:** `bun test packages/shared/src/utils/attention.test.ts packages/shared/src/utils/short-elapsed.test.ts` → fails, module not found.
 - [ ] **Step 3:** Implement. Export both from `index.ts`.
@@ -92,9 +92,9 @@ interface SdkPendingRequestsListResponse {
 }
 ```
 
-Manager: `unseenOutcomeId: string | null` becomes `unseenOutcome: UnseenOutcome | null`. `getUnseenOutcomeId` stays. `trackOutcome` stamps the current time. The three places that build a pending payload share one `pendingSummary(session)` returning `{ count, kind, since }`, where `since` is `createdAt` of the first entry in `pendingRequests`, the same request `kind` describes. New `getPendingRequestTimes(principal)` and `getUnseenOutcomeTimes(principal)` filter exactly like `getPendingRequestCounts` and `getUnseenOutcomes`; put that repeated filter (five existing and new getters) in one private generator.
+Manager: `unseenOutcomeId: string | null` becomes `unseenOutcome: UnseenOutcome | null`. `getUnseenOutcomeId` stays. `trackOutcome` stamps the current time. The two in `updateStatusAndPendingBroadcasts` and `pendingSummaryEvent` share one `pendingSummary(session)` returning `{ count, kind, since }`; the zero-count event in `cancelPendingRequests` stays as it is. In the summary, `since` is `createdAt` of the first entry in `pendingRequests`, the same request `kind` describes. New `getPendingRequestTimes(principal)` and `getUnseenOutcomeTimes(principal)` filter exactly like `getPendingRequestCounts` and `getUnseenOutcomes`; put that repeated filter (five existing and new getters) in one private generator.
 
-- [ ] **Step 1: Failing tests:** a finished turn's status event has an ISO `outcomeAt`, and a second turn gets its own; a visit publishes `outcome: null, outcomeAt: null`; with two open requests the event's `since` is the first one's `createdAt`, and after the first is resolved `kind` and `since` are the second's; after both, `since` is absent; `SDK_PENDING_REQUESTS_LIST` returns `since` and `outcomeTimes` for a waiting and a finished chat, and for a mobile caller leaves out a Master chat in both.
+- [ ] **Step 1: Failing tests:** a finished turn's status event has an ISO `outcomeAt`, and a second turn gets its own; a visit publishes `outcome: null, outcomeAt: null`; with two open requests that have different `createdAt` values (the fixtures there share one, so give them their own) the event's `since` is the first one's `createdAt`, and after the first is resolved `kind` and `since` are the second's; after both, `since` is absent; closing a chat with an open request sends count 0 without `since`; `SDK_PENDING_REQUESTS_LIST` returns `since` and `outcomeTimes` for a waiting and a finished chat, and for a mobile caller leaves out a Master chat in both.
 - [ ] **Step 2:** `bun test packages/backend/src/services/sdk/__tests__/sdk-session-manager.test.ts packages/backend/src/handlers/__tests__/session-sdk.test.ts` → the new ones fail.
 - [ ] **Step 3:** Implement. Existing tests that compare whole payloads get the new fields.
 - [ ] **Step 4:** Both files pass; `bun run typecheck` passes.
@@ -104,14 +104,16 @@ Manager: `unseenOutcomeId: string | null` becomes `unseenOutcome: UnseenOutcome 
 
 **Files:**
 - Modify: `packages/backend/src/services/restart-resume-file.ts`, `restart-coordinator.ts`, `restart-resumer.ts`, `sdk/sdk-session-manager.ts` (`SdkChatActivity` and its two builders, `continueAfterRestart`)
-- Test: `packages/backend/tests/services/restart-{resume-file,coordinator,resumer}.test.ts`, `sdk-session-manager.test.ts`
+- Test: `packages/backend/tests/services/restart-{resume-file,coordinator,resumer}.test.ts`, `packages/backend/src/services/sdk/__tests__/sdk-session-queue.test.ts` (block "continuing after a restart")
 
 **Produces:** `unreadSince: string | null` next to `unread` in the chat activity and in `continueAfterRestart`'s options; `unreadSince?: string | null` in `RestartResumeEntry`, optional because the previous version's file has none. `isEntry` accepts it absent, null or a string.
 
 When the coordinator merges with an earlier entry, a chat that is unread now keeps its own time; one that is unread only through `earlier.unread` takes `earlier.unreadSince`. `continueAfterRestart` records a new outcome id with `at: unreadSince`, never the restart's time.
 
-- [ ] **Step 1: Failing tests:** the file reads a list whose entries have no `unreadSince`, and rejects one where it is a number; the coordinator writes the chat's time, and in both merge cases above the right one; the resumer passes it on, and `null` for an old entry; the manager publishes `outcomeAt` equal to the given `unreadSince`.
+The hand-off can come late, because it waits for chats this one started. So it restores the mark only when nothing newer happened: no turn has started since the resume and there is no unseen outcome. The session gets a flag that `trackOutcome` sets on a live `turn.started`; replayed records don't go through it.
+
+- [ ] **Step 1: Failing tests:** the file reads a list whose entries have no `unreadSince`, and rejects one where it is a number; the coordinator writes the chat's time, and in both merge cases above the right one; the resumer passes it on, and `null` for an old entry; the manager publishes `outcomeAt` equal to the given `unreadSince`; when a new turn finished before `continueAfterRestart`, its own outcome and time stay; when that turn was also viewed, the chat isn't marked again.
 - [ ] **Step 2:** Run the four files → the new ones fail.
-- [ ] **Step 3:** Implement; helpers in those tests get `unreadSince: null`.
+- [ ] **Step 3:** Implement; the helpers and option literals in those tests, `defaults` in the queue suite included, get `unreadSince: null`.
 - [ ] **Step 4:** Run the backend suite in parts: `bash docs/superpowers/plans/2026-12-22-chat-names-and-history/run-backend-tests.sh`. Known failures are in `handoff.md`.
 - [ ] **Step 5:** Commit `feat(backend): keep waiting times across an app update`.

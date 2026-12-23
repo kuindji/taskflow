@@ -18,7 +18,7 @@
 |---|---|---|---|
 | 1 | [01-shared-and-backend.md](2026-12-23-attention-screen/01-shared-and-backend.md) | Shared rules, times on the wire, times across an app update | none |
 | 2 | [02-desktop.md](2026-12-23-attention-screen/02-desktop.md) | Store, icon, button and popup | 1 |
-| 3 | [03-mobile.md](2026-12-23-attention-screen/03-mobile.md) | Store, rows, tab badge, Attention tab | 1 |
+| 3 | [03-mobile.md](2026-12-23-attention-screen/03-mobile.md) | Store, rows, tab badge, Attention tab | 1, and the icon from 2.3 |
 | 4 | [04-verification.md](2026-12-23-attention-screen/04-verification.md) | Whole suite, by-eye checks, final review | 1–3 |
 
 State and facts for the next session: [handoff.md](2026-12-23-attention-screen/handoff.md).
@@ -26,7 +26,7 @@ State and facts for the next session: [handoff.md](2026-12-23-attention-screen/h
 ## Global Constraints
 
 - SDK chats only. CLI sessions never appear, on either surface.
-- Order: open requests first, then finished chats. Newest first in each group; chats without a time last in their group.
+- Order: open requests first, then finished chats. Newest first in each group; chats without a time last in their group. Ties go by session id, so both apps agree.
 - Reasons, exactly: "needs approval", "has a question", "plan ready", "needs input", "your turn".
 - Copy, exactly: tab, title and tooltip "Attention"; empty "Nothing needs you right now."; "Reconnecting…"; "Connecting…"; "Can't reach this machine."
 - Times are short: "now", "12m", "3h", "2d". Never negative.

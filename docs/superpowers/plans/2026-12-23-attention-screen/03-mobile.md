@@ -16,7 +16,7 @@
 
 **Files:**
 - Create: `packages/mobile/src/lib/attention-list.ts` + `.test.ts`, `packages/mobile/src/sidebar/useSidebarSections.ts`
-- Modify: `packages/mobile/src/lib/sidebar-model.ts`, `packages/mobile/src/navigation/HomeSplit.tsx`
+- Modify: `packages/mobile/src/lib/sidebar-model.ts`, `packages/mobile/src/navigation/HomeSplit.tsx`, `packages/mobile/src/session/SessionScreen.tsx` (its CLI pill gets `attention: null`), and the pills and inputs built in `sidebar-model.test.ts` and other tests
 
 **Produces:**
 
@@ -24,9 +24,10 @@
 // sidebar-model.ts
 interface PillModel { /** Why the chat waits on the owner; null when it doesn't, and for CLI. */ attention: Attention | null }
 // attention-list.ts
-export interface AttentionRow { pill: PillModel; workspaceId: string; /** "Project / Task" or "Project". */ place: string; attention: Attention }
+export interface AttentionRow { sessionId: string; pill: PillModel; workspaceId: string; /** "Project / Task" or "Project". */ place: string; attention: Attention }
 export function buildAttentionList(sections: readonly ProjectSection[]): AttentionRow[];
-export function attentionPlaceholder(kind: ConnectionState["kind"], ready: boolean, loaded: boolean): string;
+/** What the empty list says; null when a failed load is already reported above it. */
+export function attentionPlaceholder(kind: ConnectionState["kind"], ready: boolean, loaded: boolean, failed: boolean): string | null;
 export function attentionRowLabel(row: AttentionRow, now: Date): string; // VoiceOver
 // useSidebarSections.ts
 export function useSidebarSections(showArchivedProjects?: boolean): ProjectSection[];
@@ -34,7 +35,7 @@ export function useSidebarSections(showArchivedProjects?: boolean): ProjectSecti
 
 `SidebarInput` gains `sessionOutcomes` and `pendingSinceBySession`. `useSidebarSections` is `HomeSplit`'s selectors and `useMemo` moved out; `HomeSplit` uses it too. Building from the sections gives the alert banners' rule for free: projects and top-level active tasks, no subtasks.
 
-`attentionPlaceholder`: `unreachable`, and any kind other than `connecting` and `connected` → "Can't reach this machine."; `connected` and not ready → "Reconnecting…"; not loaded → "Connecting…"; else "Nothing needs you right now."
+`attentionPlaceholder`: `unreachable`, and any kind other than `connecting` and `connected` → "Can't reach this machine."; `connected` and not ready → "Reconnecting…"; failed → null; not loaded → "Connecting…"; else "Nothing needs you right now."
 
 - [ ] **Step 1: Failing tests:** a project chat and a task chat give the right `workspaceId` and `place`; a CLI session at `attention`, a subtask's chat and an interrupted chat give nothing; a waiting chat in a hidden project is listed; the order from the Global Constraints; each placeholder case; the VoiceOver label is "Fix login redirect, needs approval, Taskflow / Auth cleanup, 12m", without the last part when there is no time.
 - [ ] **Step 2:** Run → fails. **Step 3:** Implement. **Step 4:** Passes, with `sidebar-model.test.ts`, `workspace-selection.test.ts` and `alert-detector.test.ts`.
@@ -45,6 +46,8 @@ export function useSidebarSections(showArchivedProjects?: boolean): ProjectSecti
 **Files:**
 - Modify: `packages/mobile/modules/taskflow-tab-bar/ios/TaskflowTabBarModule.swift`, `TaskflowTabBarView.swift`, `packages/mobile/src/native/tab-bar.tsx`, `packages/mobile/src/navigation/HomeTabs.tsx`, `packages/mobile/src/lib/home-tabs.ts`, `scripts/sync-tab-icons.ts`
 - Create: `icons/taskflow-tab-attention@{2,3}x.png`
+
+Needs the `attention` entry in `PLUGIN_ICONS` from Task 2.3.
 
 **Produces:** `HomeTab` gains `"attention"`, second in `TABS`. `NativeTabBar` and `HomeTabs` take `badges: Partial<Record<HomeTab, number>>`, and `NativeTabBar` takes `badgeColor` and `badgeTextColor`.
 
@@ -60,12 +63,13 @@ export function useSidebarSections(showArchivedProjects?: boolean): ProjectSecti
 
 **Files:**
 - Create: `packages/mobile/src/attention/AttentionScreen.tsx`, `AttentionRow.tsx`, `packages/mobile/src/native/use-minute-clock.ts` (moved out of `limits/WeeklyLimitsCard.tsx`)
-- Modify: `packages/mobile/src/navigation/RootNavigator.tsx`, `workspace-target.ts` + `workspace-target.test.ts`
+- Create: `packages/mobile/src/connection/ConnectionNotices.tsx` (the "Can't reach" and "Couldn't load everything" notices, moved out of `SidebarScreen`'s list header)
+- Modify: `packages/mobile/src/navigation/RootNavigator.tsx`, `HomeSplit.tsx`, `ChatsRoute.tsx`, `workspace-target.ts` + `workspace-target.test.ts`, `packages/mobile/src/sidebar/SidebarScreen.tsx`
 
 **Produces:**
 
 ```ts
-interface WorkspaceTarget { /** The tap came from the Attention tab, which stays selected. */ keepTab?: boolean }
+interface WorkspaceTarget { /** The main tab stays as it is: a tap in the Attention tab, or a widening window. */ keepTab?: boolean }
 /** Whether handling this target brings the Projects tab up. */
 export function showsProjects(target: WorkspaceTarget): boolean; // not restored and not keepTab
 function AttentionScreen(props: { rows: readonly AttentionRow[]; selected: boolean; onOpen: (row: AttentionRow) => void }): ReactElement;
@@ -76,11 +80,16 @@ function AttentionScreen(props: { rows: readonly AttentionRow[]; selected: boole
 - One pane: `openSession(navigation, sessionId)`. Home keeps its state, so Back returns to the Attention tab.
 - Two panes: `workspaceTarget.post({ workspaceId, sessionId, requestId: null, reveal: true, keepTab: true })`. `HomeSplit` handles it as an alert tap: it selects the workspace and its tab in the pane.
 
-The screen has the Limits screen's frame: `AmbientGlow`, `GradientEdgeHeader` with "Attention" and the machine name or "Reconnecting…", the measured header height as top padding, `useTabBarClearance()` at the bottom, `TAB_COLUMN` width. Get `ready` as the Limits tab does, from `isReady({ readyEpoch, socketUp })`, and `loaded` from the store's `initialLoaded`. Rows stay while the connection is down; when unreachable, "Can't reach this machine." stands above them. No pull to refresh: the list is live.
+Two changes to how targets are handled:
+
+- A target that names a session and doesn't ask for `chats` closes a Chats panel that lies over the chat (`chatsMode === "over"`). Otherwise the chat stays covered, isn't counted as viewed, and its row stays. This helps alert taps too.
+- `SessionRoute` and `ChatsRoute` post their widening hand-off with `keepTab: true`. The right tab is already selected then: the one the chat was opened from, or Projects after an alert tap.
+
+The screen has the Limits screen's frame: `AmbientGlow`, `GradientEdgeHeader` with "Attention" and the machine name or "Reconnecting…", the measured header height as top padding, `useTabBarClearance()` at the bottom, `TAB_COLUMN` width. Get `ready` as the Limits tab does, from `isReady({ readyEpoch, socketUp })`, and `loaded` from the store's `initialLoaded`. Rows stay while the connection is down. `ConnectionNotices` stands above them, as in the sidebar, so a reload that failed after a reconnect is visible here with its "Try again". No pull to refresh: the list is live.
 
 A row: `StatusDot`, agent icon, chat name on one line, `shortElapsed` at the right when there is a time; the place on the second line; the reason on the third, `theme.warning` and semibold unless it is "your turn", as in `SessionRow`. The row is one button with `attentionRowLabel`, at least 44 pt high. The minute clock runs only while the tab is selected and the app is in front.
 
 - [ ] **Step 1: Failing test** in `workspace-target.test.ts`: `showsProjects` is true for an alert's target, false for `restored`, false for `keepTab`.
 - [ ] **Step 2:** Run → fails. **Step 3:** Implement. **Step 4:** Passes, with `bun run typecheck`.
-- [ ] **Step 5:** Build Debug for the simulator with a sandboxed backend and real waiting chats (`handoff.md`). iPhone: badge, rows, tap, Back lands on Attention, empty state. Then the same on iPad: the chat opens beside the list, the tab stays selected, a finished chat leaves the list, a badge change doesn't move the selection, four labels fit the narrowest sidebar. An alert tap while on Attention goes to Projects.
+- [ ] **Step 5:** Build Debug for the simulator with a sandboxed backend and real waiting chats (`handoff.md`). iPhone: badge, rows, tap, Back lands on Attention, empty state. Then the same on iPad: the chat opens beside the list, the tab stays selected, a finished chat leaves the list, a badge change doesn't move the selection, four labels fit the narrowest sidebar. Also on iPad: with the Chats panel open over the chat, a row tap closes it and the finished row leaves; a chat opened from Attention in a narrow window keeps the Attention tab when the window widens. An alert tap while on Attention goes to Projects.
 - [ ] **Step 6:** Commit `feat(mobile): attention tab`. Shut the simulator down and delete the build.

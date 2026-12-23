@@ -17,6 +17,10 @@ Read the plan index, then only your section's file, then the parts of the spec i
 - Never bring an app to the front. One simulator at a time, muted, shut down afterwards.
 - Failing before this work: `flow-runner` "pauses and marks the action failed if session launch fails", at times the `wiki-index` watcher tests, `sim-tab-store` "atomic rekey…" when all UI stores run together, one test each in mobile's `HtmlRender.test.tsx` and `ChatFeed.test.tsx`.
 
+## Plan review (Sol, 2026-12-23)
+
+Ten findings, nine taken. Declined: hiding desktop rows between a reconnect and the fresh status list. The dots show the same data in that moment, and the list is requested in the same handshake.
+
 ## Deviations
 
 None yet.
