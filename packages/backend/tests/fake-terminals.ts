@@ -3,6 +3,7 @@ import { PtyManager } from "../src/services/pty-manager";
 
 /** A process of a PTY that only records. */
 interface FakeProcess {
+    command: string;
     /** Its size at the start, then each new one. */
     sizes: TerminalGrid[];
     written: string[];
@@ -15,9 +16,10 @@ export function createFakeTerminals() {
     const processes: FakeProcess[] = [];
     let spawnError: Error | null = null;
     const ptyManager = new PtyManager({
-        openPty({ cols, rows, onData, onExit }) {
+        openPty({ command, cols, rows, onData, onExit }) {
             if (spawnError) throw spawnError;
             const process: FakeProcess = {
+                command,
                 sizes: [{ cols, rows }],
                 written: [],
                 print: onData,

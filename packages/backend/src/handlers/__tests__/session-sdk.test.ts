@@ -481,6 +481,7 @@ describe("SDK session handlers, lifecycle, worktree states, and teardown", () =>
         rebootLifecycle.setSdkSessionManager(rebootSdkManager);
         const rebootRouter = new TestRouter();
         registerSessionHandlers({
+            systemShellPath: null,
             router: rebootRouter,
             ptyManager: ptyManager as unknown as PtyManager,
             terminalViewers,

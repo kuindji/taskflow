@@ -813,6 +813,7 @@ async function main() {
             mediaAccess,
             attachments,
             restartResumer,
+            systemShellPath,
         });
         registerFileHandlers({
             router,

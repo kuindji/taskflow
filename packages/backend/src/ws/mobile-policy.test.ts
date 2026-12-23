@@ -143,4 +143,12 @@ describe("mobile WS allowlist", () => {
             expect(reaches(true, true)(event, { clientId: "c2" })).toBe(false);
         }
     });
+
+    test("resume, rename and close take a session of either kind", async () => {
+        for (const type of [MSG.SESSION_RESUME, MSG.SESSION_RENAME, MSG.SESSION_CLOSE]) {
+            await createGuard("sdk")(type, { sessionId: "s1" }, ctx);
+            await createGuard("terminal")(type, { sessionId: "s1" }, ctx);
+            await expectRejects(guard(type, { sessionId: "s1" }, ctx), /not accessible/);
+        }
+    });
 });

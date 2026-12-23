@@ -87,6 +87,7 @@ describe("MEDIA_URL_CREATE", () => {
         });
         router = new TestRouter();
         registerSessionHandlers({
+            systemShellPath: null,
             router,
             ptyManager: ptyManager as unknown as PtyManager,
             terminalViewers: h.terminalViewers,
@@ -403,6 +404,7 @@ describe("ATTACHMENT_UPLOAD_CREATE and ATTACHMENT_DISCARD", () => {
         });
         router = new TestRouter();
         registerSessionHandlers({
+            systemShellPath: null,
             router,
             ptyManager: h.ptyManager as unknown as PtyManager,
             terminalViewers: h.terminalViewers,

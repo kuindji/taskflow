@@ -1,4 +1,4 @@
-import { MSG, supportsSdkMode, type WsEvent } from "@taskflow/shared";
+import { isAgentType, MSG, supportsSdkMode, type WsEvent } from "@taskflow/shared";
 import type { TaskStore } from "../services/task-store";
 import { canDisableFailedWorktree } from "../services/worktree-setup";
 import type { ClientContext } from "./router";
@@ -42,10 +42,15 @@ const MOBILE_ALLOWED_READ_WS_TYPES = new Set<string>([
     MSG.USAGE_LIMITS_GET,
 ]);
 
-const MOBILE_SCOPED_SESSION_WS_TYPES = new Set<string>([
+/** For sessions of either kind. */
+const MOBILE_ANY_SESSION_WS_TYPES = new Set<string>([
     MSG.SESSION_RESUME,
     MSG.SESSION_CLOSE,
     MSG.SESSION_RENAME,
+]);
+
+/** For SDK sessions only. */
+const MOBILE_SDK_SESSION_WS_TYPES = new Set<string>([
     MSG.SDK_SESSION_SUBSCRIBE,
     MSG.SDK_SESSION_UNSUBSCRIBE,
     MSG.SDK_SESSION_HISTORY_PAGE,
@@ -166,6 +171,26 @@ function assertSessionId(body: Record<string, unknown>): string {
     return sessionId;
 }
 
+/** An agent as a chat or a terminal, whichever the phone asks for, or a shell. */
+function assertLaunchable({ type, mode }: Record<string, unknown>): void {
+    if (type === "shell") {
+        if (mode === undefined || mode === "cli") return;
+        throw new MobilePolicyForbiddenError('A shell has no other mode than "cli"');
+    }
+    if (mode === "cli") {
+        if (isAgentType(type)) return;
+        throw new MobilePolicyForbiddenError(`Mobile clients cannot start "${String(type)}"`);
+    }
+    if (mode !== "sdk") {
+        throw new MobilePolicyForbiddenError('An agent needs the mode "sdk" or "cli"');
+    }
+    if (!supportsSdkMode(type)) {
+        throw new MobilePolicyForbiddenError(
+            `Agent type "${String(type)}" does not support SDK mode`,
+        );
+    }
+}
+
 export function createMobileWsGuard(
     deps: MobileWsGuardDeps,
 ): (type: string, payload: unknown, ctx: ClientContext) => Promise<void> {
@@ -249,16 +274,7 @@ export function createMobileWsGuard(
                     "Mobile clients cannot create master sessions",
                 );
             }
-            if (body.mode !== "sdk") {
-                throw new MobilePolicyForbiddenError(
-                    'Mobile clients may only launch sessions with mode "sdk"',
-                );
-            }
-            if (!supportsSdkMode(body.type)) {
-                throw new MobilePolicyForbiddenError(
-                    `Agent type "${String(body.type)}" does not support SDK mode`,
-                );
-            }
+            assertLaunchable(body);
             await assertActiveOwner(
                 deps.taskStore,
                 body,
@@ -288,16 +304,14 @@ export function createMobileWsGuard(
             return;
         }
 
-        if (type === MSG.SESSION_HISTORY) {
+        const isForEither = MOBILE_ANY_SESSION_WS_TYPES.has(type);
+        const isForSdk = isForEither || MOBILE_SDK_SESSION_WS_TYPES.has(type);
+        const isForTerminal = isForEither || type === MSG.SESSION_HISTORY;
+        if (isForSdk || isForTerminal) {
             const sessionId = assertSessionId(asRecord(payload));
-            if (!(await deps.isTerminalMobileEligible(sessionId))) {
-                throw new MobilePolicyForbiddenError("Session is not accessible from mobile");
-            }
-            return;
-        }
-
-        if (MOBILE_SCOPED_SESSION_WS_TYPES.has(type)) {
-            const eligible = await deps.isSessionMobileEligible(assertSessionId(asRecord(payload)));
+            const eligible =
+                (isForSdk && (await deps.isSessionMobileEligible(sessionId))) ||
+                (isForTerminal && (await deps.isTerminalMobileEligible(sessionId)));
             if (!eligible) {
                 throw new MobilePolicyForbiddenError("Session is not accessible from mobile");
             }

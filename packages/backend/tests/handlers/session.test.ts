@@ -201,6 +201,7 @@ describe("session handlers", () => {
             },
         });
         registerSessionHandlers({
+            systemShellPath: null,
             router,
             ptyManager: ptyManager as never,
             terminalViewers: createPtyViewers(ptyManager as never, () => {}),

@@ -705,7 +705,7 @@ describe("restoring a chat from history", () => {
     });
 
     describe("from mobile", () => {
-        it("restores and deletes SDK chats only", async () => {
+        it("restores and deletes chats of either kind", async () => {
             const { lifecycle, closedChats, ptyManager } = harness;
             await addEntry();
             await addEntry({ id: "s2" });
@@ -716,17 +716,13 @@ describe("restoring a chat from history", () => {
             await lifecycle.deleteClosedChat("s2", MOBILE);
             expect(closedChats.get("s2")).toBeUndefined();
 
-            const entry = closedChats.get("cli");
-            await expectRejects(
-                lifecycle.restoreClosedChat("cli", { callerCtx: MOBILE }),
-                "Only SDK sessions can be restored from mobile",
+            await addEntry({ id: "cli2", mode: undefined });
+            expect((await lifecycle.restoreClosedChat("cli", { callerCtx: MOBILE })).outcome).toBe(
+                "resumed",
             );
-            await expectRejects(
-                lifecycle.deleteClosedChat("cli", MOBILE),
-                "Only SDK sessions can be deleted from mobile",
-            );
-            expect(closedChats.get("cli")).toEqual(entry);
-            expect(ptyManager.spawns).toHaveLength(0);
+            expect(ptyManager.spawns.map(({ id }) => id)).toEqual(["cli"]);
+            await lifecycle.deleteClosedChat("cli2", MOBILE);
+            expect(closedChats.all()).toEqual([]);
         });
 
         it("refuses a pairing revoked while the call waits", async () => {

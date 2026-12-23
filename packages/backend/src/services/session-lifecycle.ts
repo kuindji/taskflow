@@ -3288,19 +3288,14 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
         }
     }
 
-    /** Refuses a mobile caller that may not act on this chat. `action`: "resumed", "restored"… */
+    /** Refuses a mobile caller that may not act on a session of this owner. */
     async function assertMobileChatAccess(
         callerCtx: ClientContext | undefined,
-        session: SessionRef,
-        owner: SessionOwner,
-        action: string,
+        owner: SessionOwner | undefined,
     ): Promise<void> {
         if (callerCtx?.principal !== "mobile") return;
-        if (session.mode !== "sdk") {
-            throw new Error(`Only SDK sessions can be ${action} from mobile`);
-        }
         assertPaired(callerCtx);
-        if (!(await isOwnerActiveForMobile(owner))) {
+        if (!owner || !(await isOwnerActiveForMobile(owner))) {
             throw new Error("Session is not accessible from mobile");
         }
         assertPaired(callerCtx);
@@ -3310,7 +3305,7 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
     async function assertResumableFromMobile(sessionId: string, ctx: ClientContext): Promise<void> {
         const found = await findSession(sessionId);
         if (!found) throw new Error(`Session not found: ${sessionId}`);
-        await assertMobileChatAccess(ctx, found.session, found.owner, "resumed");
+        await assertMobileChatAccess(ctx, found.owner);
     }
 
     /**
@@ -3332,7 +3327,7 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
             assertLaunchesAccepted();
             const found = await findSession(sessionId);
             if (!found) throw new Error(`Session not found: ${sessionId}`);
-            await assertMobileChatAccess(callerCtx, found.session, found.owner, "resumed");
+            await assertMobileChatAccess(callerCtx, found.owner);
             await settleInterrupted(found.session, found.owner);
             return reserveResume(found, mobileSessionIds, callerCtx);
         });
@@ -3379,7 +3374,7 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
         const key = ownerKey(owner);
         const taskForOwner = owner.taskId ? await taskStore.getTask(owner.taskId) : null;
         const extraFenceKeys = taskForOwner ? taskAncestorFenceKeys(taskForOwner) : [];
-        await assertMobileChatAccess(callerCtx, session, owner, "resumed");
+        await assertMobileChatAccess(callerCtx, owner);
         // Nothing below waits, so an archive that sets its fence later finds this launch.
         assertLaunchesAccepted();
         if ([key, ...extraFenceKeys].some((k) => isOwnerRemoving(k))) {
@@ -3504,7 +3499,7 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
         const session = open?.session ?? entry?.ref;
         const owner = open?.owner ?? entry?.owner;
         if (!session || !owner) throw new Error(NOT_IN_HISTORY);
-        await assertMobileChatAccess(opts.callerCtx, session, owner, "restored");
+        await assertMobileChatAccess(opts.callerCtx, owner);
         const running = restoring.get(sessionId);
         if (running) return running;
         if (open) {
@@ -3594,7 +3589,7 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
             await closedChats.returnTranscript(ref.id);
             // Another instance may have archived the task since, or the phone been unpaired.
             await assertOwnerTakesChats(owner);
-            if (problem) await assertMobileChatAccess(callerCtx, session, owner, "restored");
+            if (problem) await assertMobileChatAccess(callerCtx, owner);
             else {
                 reservation = await reserveResume(
                     { session, owner },
@@ -3691,7 +3686,7 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
                 throw new Error(NOT_IN_HISTORY);
             }
             // Last, so an unpaired phone can't get past it while something else is awaited.
-            await assertMobileChatAccess(callerCtx, entry.ref, entry.owner, "deleted");
+            await assertMobileChatAccess(callerCtx, entry.owner);
             await closedChats.remove(sessionId);
             broadcastClosedChats(entry.owner);
         });
@@ -4147,18 +4142,7 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
                 liveOwner && (isLiveSdk || isLivePty) ? null : await findSession(sessionId);
             const isSdk = isLiveSdk || found?.session.mode === "sdk";
 
-            if (callerCtx?.principal === "mobile") {
-                if (!isSdk) {
-                    throw new Error("Only SDK sessions can be closed from mobile");
-                }
-                if (!isMobilePairingActive(callerCtx.mobileSessionId)) {
-                    throw new Error("Mobile session has been revoked");
-                }
-                const ownerToCheck = liveOwner ?? found?.owner;
-                if (!ownerToCheck || !(await isOwnerActiveForMobile(ownerToCheck))) {
-                    throw new Error("Session is not accessible from mobile");
-                }
-            }
+            await assertMobileChatAccess(callerCtx, liveOwner ?? found?.owner);
             // The asking session may have been closed or revoked while this waited.
             if (closingSessionId && !sdkSessionManager?.hasAgentToken(closingSessionId)) {
                 throw new ForbiddenError("The session asking for this has ended");
@@ -4498,7 +4482,7 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
             for (;;) {
                 const found = await findSession(sessionId);
                 if (!found) return false;
-                await assertMobileChatAccess(callerCtx, found.session, found.owner, "renamed");
+                await assertMobileChatAccess(callerCtx, found.owner);
                 const name = { label, labelSource: "fixed" as const };
                 if (await patchOwnedSessionRef(found.owner, sessionId, name)) return true;
                 // Another instance moved or closed it since: look again.

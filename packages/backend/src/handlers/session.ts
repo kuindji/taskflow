@@ -56,6 +56,8 @@ interface SessionHandlerDeps {
     mediaAccess?: MediaAccess;
     attachments?: AttachmentStore;
     restartResumer?: Pick<RestartResumer, "resumeNow">;
+    /** What a phone's shell runs; `null` when none was found. */
+    systemShellPath: string | null;
 }
 
 /** At most this many ids per discard request. */
@@ -148,6 +150,7 @@ export function registerSessionHandlers(deps: SessionHandlerDeps): void {
         mediaAccess,
         attachments,
         restartResumer,
+        systemShellPath,
     } = deps;
     const sessionLaunches = createLaunchDedupe<{ sessionId: string; mode: SessionMode }>({
         ttlMs: 10 * 60_000,
@@ -194,7 +197,6 @@ export function registerSessionHandlers(deps: SessionHandlerDeps): void {
             mode,
             label,
             prompt,
-            shell,
             cwd,
             cols,
             rows,
@@ -205,8 +207,13 @@ export function registerSessionHandlers(deps: SessionHandlerDeps): void {
             launchId,
             terminalColors,
         } = payload as SessionCreatePayload;
+        let { shell } = payload as SessionCreatePayload;
         if (!isValidSessionMode(mode)) {
             throw new Error(`Invalid session mode: ${String(mode)}`);
+        }
+        if (ctx.principal === "mobile" && type === "shell") {
+            if (!systemShellPath) throw new Error("No shell found on this machine");
+            shell = systemShellPath;
         }
         if (terminalColors) terminalViewers.setColors(ctx.clientId, terminalColors);
         const start = () =>

@@ -309,6 +309,7 @@ export async function createSdkSessionHarness(
     });
     lifecycle.setSdkSessionManager(sdkManager);
     registerSessionHandlers({
+        systemShellPath: null,
         router,
         ptyManager: usedPtyManager,
         terminalViewers,
