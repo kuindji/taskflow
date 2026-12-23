@@ -21,3 +21,10 @@ export function stubGhostAnimation(): () => void {
         globalThis.getComputedStyle = real;
     };
 }
+
+/** Ends every fade now. Copies left behind would show up in the next test. */
+export function finishGhosts(): void {
+    for (const ghost of document.querySelectorAll("[data-exit-ghost]")) {
+        ghost.dispatchEvent(new Event("animationend", { bubbles: true }));
+    }
+}

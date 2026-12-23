@@ -382,6 +382,7 @@ export function CommitDialogBody({
             // moved, read it again so a retry offers only what is left.
             void request<GitStatusResponse>(MSG.GIT_STATUS, { path: repoPath }).then(
                 ({ status }) => {
+                    if (!isCurrent()) return;
                     const changed =
                         status.stagedFiles.length > 0 || status.unstagedFiles.length > 0;
                     if (

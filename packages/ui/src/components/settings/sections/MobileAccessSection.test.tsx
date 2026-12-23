@@ -10,7 +10,7 @@ import {
 } from "@taskflow/shared";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { buildQrSvgData } from "@/lib/qr-svg";
-import { stubGhostAnimation } from "@/lib/test-exit-ghost";
+import { finishGhosts, stubGhostAnimation } from "@/lib/test-exit-ghost";
 import { MobileAccessSection, type MobileAccessTransport } from "./MobileAccessSection";
 
 // @ts-expect-error react act env flag
@@ -288,6 +288,7 @@ describe("MobileAccessSection", () => {
         });
         const fading = document.body.querySelector('[data-exit-ghost][role="dialog"]');
         expect(fading?.textContent).toBe(dialogText);
+        finishGhosts();
 
         // Revoke single device
         const revokeButtons = [...container.querySelectorAll("button")].filter(

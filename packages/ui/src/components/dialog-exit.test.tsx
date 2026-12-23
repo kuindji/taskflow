@@ -3,7 +3,7 @@ import { act, useState, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { MSG, type AgentAccount, type Notification, type Project } from "@taskflow/shared";
 import type { Scoped } from "@/lib/backend-scope";
-import { stubGhostAnimation } from "@/lib/test-exit-ghost";
+import { finishGhosts, stubGhostAnimation } from "@/lib/test-exit-ghost";
 import { useBackendStore } from "@/stores/backend-store";
 import { alert, confirm, useDialogStore } from "@/stores/dialog-store";
 import { useNotificationStore } from "@/stores/notification-store";
@@ -45,12 +45,6 @@ afterEach(async () => {
     restoreStyles();
     document.body.replaceChildren();
 });
-
-function finishGhosts(): void {
-    for (const el of document.querySelectorAll("[data-exit-ghost]")) {
-        el.dispatchEvent(new Event("animationend", { bubbles: true }));
-    }
-}
 
 /** The fading copy of a dialog, not of its backdrop. */
 function ghost(): HTMLElement {
@@ -399,6 +393,58 @@ test("a push that fails after closing leaves the next commit draft alone", async
     await act(async () => failPush(new Error("rejected")));
     expect(fieldValues(live())).toEqual(["New"]);
     expect(live().textContent).not.toContain("rejected");
+});
+
+test("a status that arrives after closing leaves the next commit's options alone", async () => {
+    const status = {
+        branch: "main",
+        stagedFiles: [],
+        unstagedFiles: [{ path: "a.ts", status: "modified", staged: false }],
+        ahead: 0,
+        behind: 0,
+    };
+    let failed = false;
+    let answerLate: () => void = () => {};
+    const request = <T,>(type: string): Promise<T> => {
+        if (type === MSG.GIT_COMMIT) {
+            failed = true;
+            return Promise.reject(new Error("hook failed"));
+        }
+        if (failed) {
+            // The read that follows a failure. Something landed in between.
+            failed = false;
+            return new Promise((resolve) => {
+                answerLate = () => resolve({ status: { ...status, ahead: 1 } } as T);
+            });
+        }
+        return Promise.resolve({ status } as T);
+    };
+    const checkPr = () =>
+        Promise.resolve({ status: "none" as const, provider: "github" as const, pr: null });
+    await render(
+        <Toggled>
+            {(open, setOpen) => (
+                <CommitDialogBody
+                    open={open}
+                    onOpenChange={setOpen}
+                    repoPath="/tmp/web"
+                    sessionOwner={{ projectId: "web" }}
+                    backendId="local"
+                    defaultAgent="claude"
+                    request={request}
+                    checkPr={checkPr}
+                    createSession={() => Promise.resolve("s1")}
+                />
+            )}
+        </Toggled>,
+    );
+    await type("commit-message", "Old");
+    await click("Commit");
+    await click("Cancel");
+    await reopen();
+    await act(async () => document.getElementById("commit-push")?.click());
+    await act(async () => answerLate());
+    expect(document.getElementById("commit-push")?.getAttribute("aria-checked")).toBe("true");
 });
 
 test("a machine added after closing leaves the next draft open", async () => {

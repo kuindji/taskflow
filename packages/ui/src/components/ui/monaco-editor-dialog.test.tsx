@@ -1,7 +1,7 @@
 import { expect, test, beforeEach, afterEach, mock } from "bun:test";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { stubGhostAnimation } from "@/lib/test-exit-ghost";
+import { finishGhosts, stubGhostAnimation } from "@/lib/test-exit-ghost";
 
 /**
  * The expanded editor of a task field stays open while an agent or another
@@ -108,6 +108,7 @@ test("the text stays while the dialog fades, and the editor is disposed of", asy
         expect(ghost?.textContent).toContain("Original description");
         expect(disposed).toBe(1);
     } finally {
+        finishGhosts();
         restore();
     }
 });
