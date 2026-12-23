@@ -446,7 +446,8 @@ test("a select in a closing dialog keeps its value", async () => {
 
 test("the copy keeps the look of the row that had the focus", async () => {
     const sheet = document.createElement("style");
-    sheet.textContent = "[role=menuitem]:focus { background-color: rgb(1, 2, 3); }";
+    sheet.textContent =
+        "[role=menuitem]:focus { background-color: rgb(1, 2, 3); text-decoration-line: underline; }";
     document.head.appendChild(sheet);
     try {
         await render(
@@ -462,6 +463,34 @@ test("the copy keeps the look of the row that had the focus", async () => {
         await render(null);
         const rows = [...ghosts()[0].querySelectorAll<HTMLElement>("[role=menuitem]")];
         expect(rows.map((row) => row.style.backgroundColor)).toEqual(["rgb(1, 2, 3)", ""]);
+        expect(rows[0].style.getPropertyValue("text-decoration-line")).toBe("underline");
+    } finally {
+        sheet.remove();
+    }
+});
+
+test("a focused area that isn't a control keeps its own look, without a pass over its content", async () => {
+    const sheet = document.createElement("style");
+    sheet.textContent =
+        "[data-area]:focus { background-color: rgb(1, 2, 3); } [data-area] span { color: rgb(4, 5, 6); }";
+    document.head.appendChild(sheet);
+    try {
+        await render(
+            <Dialog open>
+                <DialogContent aria-describedby={undefined}>
+                    <DialogTitle>Prompt</DialogTitle>
+                    <div data-area="" role="presentation" tabIndex={-1}>
+                        <span>token</span>
+                    </div>
+                </DialogContent>
+            </Dialog>,
+        );
+        await act(async () => document.querySelector<HTMLElement>("[data-area]")?.focus());
+        await render(null);
+        const copy = ghosts().find((ghost) => ghost.textContent?.includes("Prompt"));
+        const area = copy?.querySelector<HTMLElement>("[data-area]");
+        expect(area?.style.backgroundColor).toBe("rgb(1, 2, 3)");
+        expect(area?.querySelector("span")?.hasAttribute("style")).toBe(false);
     } finally {
         sheet.remove();
     }

@@ -116,8 +116,9 @@ function emptyMedia(node: Element): void {
     for (const name of ["src", "srcdoc", "srcset"]) node.removeAttribute(name);
 }
 
-/** What a hovered or focused control changes about itself. */
-const LIT_CONTROLS = ":is(button, a, input, textarea, [role]):is(:hover, :focus)";
+/** Controls restyle their icons and hints along with themselves. Rows and text areas don't. */
+const CONTROLS =
+    "button, a, [role=button], [role=menuitem], [role=menuitemcheckbox], [role=menuitemradio], [role=option]";
 const LIT_STYLES = [
     "color",
     "background-color",
@@ -125,6 +126,7 @@ const LIT_STYLES = [
     "box-shadow",
     "outline",
     "opacity",
+    "text-decoration-line",
 ] as const;
 
 /** The copy can't be hovered or focused, so it would drop those looks as its fade starts. */
@@ -132,8 +134,8 @@ function keepLitStyles(originals: Element[], nodes: Element[]): void {
     const lit = new Set(
         originals
             .slice(1)
-            .filter((node) => node.matches(LIT_CONTROLS))
-            .flatMap(withDescendants),
+            .filter((node) => node.matches(":hover, :focus"))
+            .flatMap((node) => (node.matches(CONTROLS) ? withDescendants(node) : [node])),
     );
     originals.forEach((node, i) => {
         const copy = nodes[i];
