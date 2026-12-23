@@ -9,6 +9,11 @@ export interface WorkspaceTarget {
     requestId: string | null;
     /** Opens the workspace's closed chats, on two panes. */
     chats?: boolean;
+    /**
+     * A chat that came back after its Chats screen had become the panel: selects its tab in its
+     * workspace and changes nothing else.
+     */
+    restored?: boolean;
 }
 
 let pending: WorkspaceTarget | null = null;

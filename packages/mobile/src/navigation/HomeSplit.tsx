@@ -223,6 +223,7 @@ export function HomeSplit(props: {
     const [selection, dispatch] = useReducer(reduceSelection, INITIAL_WORKSPACE_SELECTION);
     /** The chats panel stays open when another task is selected, and shows that task's chats. */
     const [chatsOpen, setChatsOpen] = useState(false);
+    const chatsMode = chatsPanelMode(splitAvailableWidth - sidebarWidth);
     const [newTaskOpen, setNewTaskOpen] = useState(false);
     const [newTaskPresented, setNewTaskPresented] = useState(false);
     const [newSessionWorkspace, setNewSessionWorkspace] = useState<WorkspaceModel | null>(null);
@@ -349,6 +350,12 @@ export function HomeSplit(props: {
         });
     }, [pinnedWorkspaceId, activeSessionId]);
 
+    const handleChatRestored = useCallback((workspaceId: string, sessionId: string) => {
+        setPaneFocus(null);
+        // Its workspace may not be the selected one any more: then the tab waits there.
+        dispatch({ type: "select-tab", workspaceId, sessionId });
+    }, []);
+
     // An alert tap, or a screen this width shows as part of the pane: show its workspace (expanded
     // on the iPhone, selected with its tab on two panes). The iPhone opens a session itself through
     // `openSession`.
@@ -356,6 +363,14 @@ export function HomeSplit(props: {
     useEffect(() => {
         const target = workspaceTarget.take();
         if (!target) return;
+        if (target.restored) {
+            if (target.sessionId === null) return;
+            handleChatRestored(target.workspaceId, target.sessionId);
+            if (chatsMode === "over" && selectedIdRef.current === target.workspaceId) {
+                setChatsOpen(false);
+            }
+            return;
+        }
         // A sheet would cover what the tap opens.
         setNewTaskOpen(false);
         setNewSessionWorkspace(null);
@@ -379,7 +394,7 @@ export function HomeSplit(props: {
                 ? null
                 : { sessionId: target.sessionId, requestId: target.requestId },
         );
-    }, [targetVersion, regular, requestReveal]);
+    }, [targetVersion, regular, requestReveal, chatsMode, handleChatRestored]);
 
     const handleToggleFold = useCallback((projectId: string) => {
         dispatch({ type: "toggle-fold", projectId });
@@ -479,12 +494,6 @@ export function HomeSplit(props: {
         },
         [newSessionWorkspace, openCreatedSession],
     );
-
-    const handleChatRestored = useCallback((workspaceId: string, sessionId: string) => {
-        setPaneFocus(null);
-        // Its workspace may not be the selected one any more: then the tab waits there.
-        dispatch({ type: "select-tab", workspaceId, sessionId });
-    }, []);
 
     const handleTaskOpened = useCallback(
         (taskId: string, sessionId?: string) => {
@@ -642,9 +651,7 @@ export function HomeSplit(props: {
                                             chatsWayIn === "panel"
                                                 ? {
                                                       open: chatsOpen,
-                                                      mode: chatsPanelMode(
-                                                          splitAvailableWidth - sidebarWidth,
-                                                      ),
+                                                      mode: chatsMode,
                                                       onOpenChange: setChatsOpen,
                                                       onRestored: handleChatRestored,
                                                   }
