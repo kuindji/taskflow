@@ -2,6 +2,7 @@ import { MSG } from "@taskflow/shared";
 import type { TerminalGrid, ThemeColors, WsEvent } from "@taskflow/shared";
 import type { ClientContext } from "../ws/router";
 import type { PtyManager } from "./pty-manager";
+import { assertTerminalGrid } from "./terminal-grid";
 import { isThemeColors } from "./terminal-queries";
 
 export interface TerminalViewerClient {
@@ -74,15 +75,6 @@ interface Phone {
 
 /** A phone sends a heartbeat every 15 seconds, so this means that it lost its connection. */
 export const PHONE_SILENCE_MS = 35_000;
-const MAX_CELLS = 1000;
-
-function assertSize({ cols, rows }: TerminalGrid): void {
-    for (const cells of [cols, rows]) {
-        if (!Number.isInteger(cells) || cells < 1 || cells > MAX_CELLS) {
-            throw new Error("Invalid terminal size");
-        }
-    }
-}
 
 /** Tracks who shows each terminal, which decides its size and who answers its queries. */
 export function createTerminalViewers(deps: TerminalViewersDeps): TerminalViewers {
@@ -224,7 +216,7 @@ export function createTerminalViewers(deps: TerminalViewersDeps): TerminalViewer
 
     return {
         attach({ clientId, mobile }, sessionId, size) {
-            if (size) assertSize(size);
+            if (size) assertTerminalGrid(size);
             const { viewers } = entryOf(sessionId);
             viewers.get(clientId)?.cancelTrial?.();
             viewers.set(clientId, {
@@ -237,7 +229,7 @@ export function createTerminalViewers(deps: TerminalViewersDeps): TerminalViewer
         },
         detach,
         legacyResize(sessionId, size) {
-            assertSize(size);
+            assertTerminalGrid(size);
             if (!deps.gridOf(sessionId)) return;
             entryOf(sessionId).legacySize = { cols: size.cols, rows: size.rows };
             refresh(sessionId);

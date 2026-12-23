@@ -1,7 +1,13 @@
 import { afterEach, describe, expect, it } from "bun:test";
 import { rm } from "fs/promises";
 import { MSG } from "@taskflow/shared";
-import type { SessionRef, TerminalAttachPayload, TerminalGridEvent } from "@taskflow/shared";
+import type {
+    SessionHistoryResponse,
+    SessionRef,
+    TerminalAttachPayload,
+    TerminalGrid,
+    TerminalGridEvent,
+} from "@taskflow/shared";
 import { config } from "../../src/config";
 import { registerClosedChatHandlers } from "../../src/handlers/closed-chat";
 import type { ClientContext } from "../../src/ws/router";
@@ -50,6 +56,7 @@ async function boot(reuse?: string) {
         ...harness,
         project,
         processes,
+        ptyManager,
         send,
         failSpawn,
         attach: (
@@ -277,5 +284,100 @@ describe("a process that starts", () => {
             "no such command",
         );
         expect(t.terminalViewers.isAttached("phone", "s1")).toBe(false);
+    });
+});
+
+describe("saved output", () => {
+    const long = "word ".repeat(20).trim();
+    const fromPhone = { ...phone, clientId: "p" };
+
+    async function interrupted(...entries: [data: string, grid?: TerminalGrid][]) {
+        const t = await boot();
+        await t.store.updateProject(t.project.id, {
+            sessions: [t.ref("s1", { state: "interrupted", bootId: "earlier" })],
+        });
+        for (const [i, [data, grid]] of entries.entries()) {
+            await t.store.appendSessionOutput(t.project.id, "s1", i + 1, data, { grid });
+        }
+        const history = (fit?: TerminalGrid, ctx = desktop) =>
+            t.send(
+                MSG.SESSION_HISTORY,
+                { sessionId: "s1", projectId: t.project.id, fit },
+                ctx,
+            ) as Promise<SessionHistoryResponse>;
+        const entriesNow = async () => {
+            await t.lifecycle.drainSessionOutput();
+            return t.store.getSessionHistoryEntries(t.project.id, "s1");
+        };
+        return { ...t, history, entriesNow };
+    }
+
+    it("comes back at the size asked for, or as it is", async () => {
+        const t = await interrupted(["first\r\n", big], [`\x1b[5;40r${long}`, big]);
+        expect(await t.history()).toEqual({
+            data: `first\r\n\x1b[5;40r${long}`,
+            lastSequence: 2,
+        });
+        for (const ctx of [desktop, fromPhone]) {
+            const { data, lastSequence } = await t.history(narrow, ctx);
+            expect(data).not.toContain("\x1b[5;40r");
+            expect(data).toContain(long);
+            expect(lastSequence).toBe(2);
+        }
+        await expectRejects(t.history({ cols: 0, rows: 5 }), "Invalid terminal size");
+    });
+    it("is saved with the size it was printed at", async () => {
+        const t = await boot();
+        const id = await t.create({ cols: 80, rows: 24 });
+        t.processes[0].print("one");
+        await t.attach(id, big);
+        t.processes[0].print("two");
+        await Bun.sleep(5);
+        await t.lifecycle.drainSessionOutput();
+        expect(await t.store.getSessionHistoryEntries(t.project.id, id)).toEqual([
+            { data: "one", sequence: 1, grid: { cols: 80, rows: 24 } },
+            { data: "two", sequence: 2, grid: big },
+        ]);
+    });
+    it("starts the next process, and the log says where that began", async () => {
+        const t = await interrupted([`\x1b[?1049h\x1b[H${long}`, big]);
+        await t.send(MSG.SESSION_RESUME, { sessionId: "s1", ...narrow }, fromPhone);
+        t.processes[0].print("new output");
+        await Bun.sleep(5);
+        const { snapshot } = await t.ptyManager.getSnapshot("s1");
+        expect(snapshot).toBe(`${long}\r\nnew output`);
+        expect((await t.entriesNow()).slice(1)).toEqual([
+            { data: "", sequence: 1, restart: true, grid: narrow },
+            { data: "new output", sequence: 2, grid: narrow },
+        ]);
+    });
+    it("a phone unpaired while it is rendered starts nothing", async () => {
+        const t = await interrupted([long, big]);
+        const read = t.store.getSessionHistoryEntries.bind(t.store);
+        t.store.getSessionHistoryEntries = async (...args) => {
+            const entries = await read(...args);
+            // The rendering takes longer than this.
+            setTimeout(() => t.activeMobileSessions.delete("mob-1"));
+            return entries;
+        };
+        await expectRejects(
+            t.send(MSG.SESSION_RESUME, { sessionId: "s1", ...narrow }, fromPhone),
+            "revoked",
+        );
+        expect(t.processes).toEqual([]);
+        expect(await read(t.project.id, "s1")).toHaveLength(1);
+    });
+    it("a size that changes while it is rendered is applied afterwards", async () => {
+        const t = await interrupted([long, big]);
+        await t.attach("s1", big);
+        const read = t.store.getSessionHistoryEntries.bind(t.store);
+        t.store.getSessionHistoryEntries = async (...args) => {
+            const entries = await read(...args);
+            await t.attach("s1", narrow, laptop);
+            return entries;
+        };
+        await t.send(MSG.SESSION_RESUME, { sessionId: "s1" }, desktop);
+        expect(t.processes[0].sizes).toEqual([big, both]);
+        expect((await t.entriesNow())[1]).toMatchObject({ restart: true, grid: big });
     });
 });

@@ -3,6 +3,7 @@ import { ConflictError, ForbiddenError } from "./errors";
 import type { HtmlRenderService } from "./html-render/html-render-service";
 import {
     MSG,
+    TERMINAL_SCROLLBACK,
     backendHttpOrigin,
     isAccountAgentType,
     isAgentType,
@@ -25,11 +26,17 @@ import type {
     SessionOwnerRef,
     SessionRef,
     SessionStatus,
+    TerminalGrid,
     WsEvent,
 } from "@taskflow/shared";
 import type { BroadcastOptions } from "../ws/terminal-broadcaster";
 import { viewerClientOf, type TerminalViewers } from "./terminal-viewers";
-import type { PtyManager } from "./pty-manager";
+import { DEFAULT_GRID, type PtyManager } from "./pty-manager";
+import {
+    joinTerminalHistory,
+    renderTerminalHistory,
+    type TerminalHistoryEntry,
+} from "./terminal-history";
 import type { TaskStore } from "./task-store";
 import type { ClosedChatEntry, ClosedChatStore } from "./closed-chat-store";
 import type { ChatNamer } from "./chat-namer";
@@ -134,6 +141,8 @@ const CLOSING_POLL_MS = 20;
 /** Another instance writes a shared task file in place in a few milliseconds. */
 const UNREADABLE_OWNER_TIMEOUT_MS = 1_000;
 const UNREADABLE_OWNER_POLL_MS = 50;
+/** Lines above the screen in saved output that is sent to be read. */
+const HISTORY_SCROLLBACK = 2000;
 /** An agent that fails this soon after a restore did not find its conversation. */
 const RESTORE_PROBATION_MS = 10_000;
 
@@ -1579,6 +1588,18 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
             : [];
     }
 
+    /** What the terminal of a resumed session shows above the output of its new process. */
+    async function renderForResume(
+        ownerId: string,
+        sessionId: string,
+        { cols = DEFAULT_GRID.cols, rows = DEFAULT_GRID.rows }: Partial<TerminalGrid>,
+    ): Promise<SessionHistoryResponse & { grid: TerminalGrid }> {
+        const grid = { cols, rows };
+        const entries = await taskStore.getSessionHistoryEntries(ownerId, sessionId);
+        const options = { scrollback: TERMINAL_SCROLLBACK };
+        return { ...(await renderTerminalHistory(entries, grid, options)), grid };
+    }
+
     async function createSessionWithMeta(
         opts: CreateSessionOpts,
     ): Promise<{ sessionId: string; mode: SessionMode }> {
@@ -2576,9 +2597,13 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
             }
 
             const ownerId = master ? "master" : (task?.id ?? resolvedProjectId);
-            const priorHistory = opts.resumeSession
-                ? await taskStore.getSessionHistory(ownerId, sessionId)
-                : { data: "", lastSequence: 0 };
+            const sizeNow = () =>
+                deps.terminalViewers?.startGrid(sessionId, { cols, rows }) ?? { cols, rows };
+            // Before the last checks, because it takes a moment. The process then starts at
+            // the size this was rendered at.
+            const restored = opts.resumeSession
+                ? await renderForResume(ownerId, sessionId, sizeNow())
+                : undefined;
 
             let appendErrorLogged = false;
             const needsNativeDiscovery =
@@ -2664,17 +2689,35 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
             }
 
             const ownerNow = (): SessionOwner => owners.get(sessionId) ?? spawnOwner;
+            const appendToLog = ({ data, sequence, ...rest }: TerminalHistoryEntry) => {
+                void sessionQueue
+                    .run(sessionId, () =>
+                        taskStore.appendSessionOutput(
+                            ownerIdOf(ownerNow()),
+                            sessionId,
+                            sequence,
+                            data,
+                            rest,
+                        ),
+                    )
+                    .catch((err: unknown) => {
+                        if (!appendErrorLogged) {
+                            appendErrorLogged = true;
+                            console.error(
+                                `[session] Failed to persist output for session ${sessionId}:`,
+                                err,
+                            );
+                        }
+                    });
+            };
             let cliPublished = false;
             let cliAbortedBeforePublish = false;
             let cliExitedBeforePublish = false;
             cliLaunch.startedAt = Date.now();
             const wasReplaced = () => cliLaunches.get(sessionId) !== cliLaunch;
-            // From here until `started` nothing waits, so no client can change the size.
+            // From here until `started`, nothing waits. That applies a size that changed since.
             deps.terminalViewers?.starting(sessionId, callerCtx && viewerClientOf(callerCtx));
-            const startGrid = deps.terminalViewers?.startGrid(sessionId, { cols, rows }) ?? {
-                cols,
-                rows,
-            };
+            const startGrid = restored?.grid ?? sizeNow();
             cliLaunches.set(sessionId, cliLaunch);
             lastLaunchIds.set(sessionId, launchId);
 
@@ -2686,31 +2729,14 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
                     cwd,
                     env: { ...taskflowEnv, ...specEnv, ...accountSpawnEnv },
                     initialInput: specInitialInput,
-                    ...(opts.resumeSession && {
-                        initialOutput: priorHistory.data,
-                        startSequence: priorHistory.lastSequence,
+                    ...(restored && {
+                        initialOutput: restored.data,
+                        startSequence: restored.lastSequence,
                     }),
                     ...startGrid,
-                    onData: (data, sequence) => {
+                    onData: (data, sequence, grid) => {
                         if (wasReplaced()) return;
-                        void sessionQueue
-                            .run(sessionId, () =>
-                                taskStore.appendSessionOutput(
-                                    ownerIdOf(ownerNow()),
-                                    sessionId,
-                                    sequence,
-                                    data,
-                                ),
-                            )
-                            .catch((err: unknown) => {
-                                if (!appendErrorLogged) {
-                                    appendErrorLogged = true;
-                                    console.error(
-                                        `[session] Failed to persist output for session ${sessionId}:`,
-                                        err,
-                                    );
-                                }
-                            });
+                        appendToLog({ data, sequence, grid });
                         trayStateTracker.markSessionActivity(sessionId);
                         opts.onSessionData?.(sessionId);
                         broadcast(
@@ -2815,6 +2841,10 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
                 if (search) conversationFinder.settle(search);
                 await releaseNativeLaunchLock?.();
                 throw error;
+            }
+            if (restored) {
+                const { grid, lastSequence: sequence } = restored;
+                appendToLog({ data: "", sequence, grid, restart: true });
             }
             deps.terminalViewers?.started(sessionId);
 
@@ -4084,34 +4114,33 @@ function createSessionLifecycle(deps: SessionLifecycleDeps) {
     }
 
     /** For a phone, the owner that counts is the session's own, not the one it named. */
-    function readSessionHistory(
+    async function readSessionHistory(
         sessionId: string,
         fallbackOwnerId: string,
-        callerCtx?: ClientContext,
+        { fit, callerCtx }: { fit?: TerminalGrid; callerCtx?: ClientContext } = {},
     ): Promise<SessionHistoryResponse> {
-        return sessionQueue.run(sessionId, async () => {
-            if (callerCtx?.principal !== "mobile") {
-                const owner = currentOwnerOf(sessionId);
-                return taskStore.getSessionHistory(
-                    owner ? ownerIdOf(owner) : fallbackOwnerId,
-                    sessionId,
-                );
+        const phone = callerCtx?.principal === "mobile" ? callerCtx : undefined;
+        const assertReadable = (owner: SessionOwner | undefined) => {
+            if (!phone) return;
+            assertPaired(phone);
+            if (!isOwnerVisibleToMobileBroadcast(owner)) {
+                throw new Error("Session is not accessible from mobile");
             }
-            const owner = currentOwnerOf(sessionId) ?? (await findSession(sessionId))?.owner;
-            const assertReadable = () => {
-                assertPaired(callerCtx);
-                if (!owner || !isOwnerVisibleToMobileBroadcast(owner)) {
-                    throw new Error("Session is not accessible from mobile");
-                }
-                return owner;
-            };
-            const history = await taskStore.getSessionHistory(
-                ownerIdOf(assertReadable()),
-                sessionId,
-            );
-            assertReadable();
-            return history;
+        };
+        const { entries, owner } = await sessionQueue.run(sessionId, async () => {
+            const owner =
+                currentOwnerOf(sessionId) ??
+                (phone ? (await findSession(sessionId))?.owner : undefined);
+            assertReadable(owner);
+            const ownerId = owner ? ownerIdOf(owner) : fallbackOwnerId;
+            return { entries: await taskStore.getSessionHistoryEntries(ownerId, sessionId), owner };
         });
+        const history = fit
+            ? await renderTerminalHistory(entries, fit, { scrollback: HISTORY_SCROLLBACK })
+            : joinTerminalHistory(entries);
+        // It may have moved to master meanwhile.
+        assertReadable(currentOwnerOf(sessionId) ?? owner);
+        return history;
     }
 
     function drainSessionOutput(): Promise<void> {

@@ -307,6 +307,8 @@ export interface SessionOwnerRef {
 
 export interface SessionHistoryPayload extends SessionOwnerRef {
     sessionId: string;
+    /** Replays the log and returns the last screen as plain lines of this width, for reading. */
+    fit?: TerminalGrid;
 }
 
 export interface SessionMovePayload extends SessionOwnerRef {

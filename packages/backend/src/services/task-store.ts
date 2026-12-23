@@ -8,6 +8,7 @@ import type {
     TaskLogEntry,
     TaskLogEntryType,
     TaskWorktree,
+    TerminalGrid,
 } from "@taskflow/shared";
 import {
     readHtmlRenderReference,
@@ -26,6 +27,8 @@ import { addAttribute, editAttribute, removeAttribute } from "./attribute-mutati
 import { ConflictError, NotFoundError } from "./errors";
 import { acquireFileMutationLock } from "./file-mutation-lock";
 import { ownerKey } from "./session-owner";
+import { isTerminalGrid } from "./terminal-grid";
+import { joinTerminalHistory, type TerminalHistoryEntry } from "./terminal-history";
 import type { MediaStore } from "./media/media-store";
 import {
     advanceSearchGroupState,
@@ -986,9 +989,10 @@ export class TaskStore {
         sessionId: string,
         sequence: number,
         data: string,
+        { grid, restart }: Pick<TerminalHistoryEntry, "grid" | "restart"> = {},
     ): Promise<void> {
         const logPath = this.sessionLogPath(taskId, sessionId);
-        const entry = JSON.stringify({ sequence, data }) + "\n";
+        const entry = JSON.stringify({ sequence, data, restart, ...grid }) + "\n";
         await this.withSessionLogMutation(logPath, async () => {
             await appendFile(logPath, entry, "utf-8");
             let size = this.sessionLogSizes.get(logPath);
@@ -1025,6 +1029,14 @@ export class TaskStore {
         taskId: string,
         sessionId: string,
     ): Promise<{ data: string; lastSequence: number }> {
+        return joinTerminalHistory(await this.getSessionHistoryEntries(taskId, sessionId));
+    }
+
+    /** The end of a terminal session's log. */
+    async getSessionHistoryEntries(
+        taskId: string,
+        sessionId: string,
+    ): Promise<TerminalHistoryEntry[]> {
         const logPath = this.sessionLogPath(taskId, sessionId);
 
         // Only the tail is read: a long session's log can reach tens of MB and
@@ -1037,30 +1049,29 @@ export class TaskStore {
                 readFileTail(logPath, SESSION_HISTORY_TAIL_BYTES),
             );
         } catch (error) {
-            if (isMissingFileError(error)) {
-                return { data: "", lastSequence: 0 };
-            }
+            if (isMissingFileError(error)) return [];
             throw error;
         }
 
-        let data = "";
-        let lastSequence = 0;
+        const entries: TerminalHistoryEntry[] = [];
         for (const line of raw.split("\n")) {
             if (!line.trim()) continue;
+            let saved: Partial<Omit<TerminalHistoryEntry, "grid"> & TerminalGrid> | null;
             try {
-                const entry = JSON.parse(line) as { sequence?: number; data?: string };
-                if (typeof entry.data === "string") {
-                    data += entry.data;
-                }
-                if (typeof entry.sequence === "number" && entry.sequence > lastSequence) {
-                    lastSequence = entry.sequence;
-                }
+                saved = JSON.parse(line) as typeof saved;
             } catch {
                 continue;
             }
+            const { sequence, data, restart, cols, rows } = saved ?? {};
+            const grid = { cols: cols ?? 0, rows: rows ?? 0 };
+            entries.push({
+                data: typeof data === "string" ? data : "",
+                sequence: typeof sequence === "number" ? sequence : 0,
+                ...(isTerminalGrid(grid) && { grid }),
+                ...(restart && { restart }),
+            });
         }
-
-        return { data, lastSequence };
+        return entries;
     }
 
     private async fileEndsWithNewline(filePath: string): Promise<boolean> {

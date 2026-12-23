@@ -1,6 +1,7 @@
 import { describe, it, expect, afterEach } from "bun:test";
 import { PtyManager } from "../../src/services/pty-manager";
 import { tmpdir } from "os";
+import { createFakeTerminals } from "../fake-terminals";
 
 const isWindows = process.platform === "win32";
 const testCwd = isWindows ? tmpdir() : "/tmp";
@@ -67,6 +68,31 @@ describe("PtyManager.getSnapshot", () => {
         expect(settled.snapshot).toContain("RESTORED-LOG");
         expect(settled.lastSequence).toBe(7);
         manager.close(sessionId);
+    });
+
+    it("restores a long rendering whole, from its first line", async () => {
+        const lines = Array.from({ length: 2000 }, (_, i) => `${String(i)}: ${"x".repeat(95)}`);
+        const initialOutput = lines.join("\r\n");
+        expect(initialOutput.length).toBeGreaterThan(200_000);
+        const { ptyManager } = createFakeTerminals();
+        const sessionId = ptyManager.spawn({
+            command: "agent",
+            args: [],
+            cwd: testCwd,
+            initialOutput,
+            startSequence: 7,
+            cols: 120,
+            onData: () => {},
+            onExit: () => {},
+        });
+        let snapshot: string | null = null;
+        for (let i = 0; i < 100 && snapshot === null; i++) {
+            await Bun.sleep(10);
+            ({ snapshot } = await ptyManager.getSnapshot(sessionId));
+        }
+        expect(snapshot).toBe(initialOutput);
+        expect(ptyManager.getScrollback(sessionId).data).toHaveLength(50_000);
+        ptyManager.close(sessionId);
     });
 
     it("reports the kitty keyboard flags the child pushed", async () => {

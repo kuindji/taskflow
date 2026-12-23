@@ -2675,7 +2675,7 @@ describe("Mobile uses terminals", () => {
         const refused = [
             lifecycle.closeClientSession(live, ctx),
             lifecycle.renameSession(live, "x", ctx),
-            lifecycle.readSessionHistory(live, taskId, ctx),
+            lifecycle.readSessionHistory(live, taskId, { callerCtx: ctx }),
             lifecycle.resumeSession("old", 54, 40, ctx),
         ].map((request) => expectRejects(request, "revoked"));
         await mobileAuth.revokeDevice(mobileSessionId);

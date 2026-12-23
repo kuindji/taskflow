@@ -32,12 +32,14 @@ interface SpawnOptions {
      * a bracketed paste followed by Enter.
      */
     initialInput?: string;
-    /** Previously persisted output used to seed a resumed terminal snapshot. */
+    /** What a resumed terminal shows above the output of its new process. */
     initialOutput?: string;
     /** Sequence offset retained across resumed PTY attempts. */
     startSequence?: number;
 }
 
+/** The size of a process that nobody asked a size for. */
+export const DEFAULT_GRID: TerminalGrid = { cols: 80, rows: 24 };
 const MAX_SCROLLBACK = 50_000;
 const BATCH_MAX_SIZE = 128 * 1024; // 128KB — smaller batches are easier for the frontend to time-budget
 const BATCH_CEILING_MS = 50; // Force-flush safety ceiling during sustained bursts
@@ -226,8 +228,7 @@ export class PtyManager {
     spawn(options: SpawnOptions & { id?: string }): string {
         const id = options.id ?? randomUUID();
         const { CLAUDECODE: _a, CLAUDE_CODE_ENTRYPOINT: _b, ...cleanEnv } = process.env;
-        const cols = options.cols ?? 80;
-        const rows = options.rows ?? 24;
+        const { cols = DEFAULT_GRID.cols, rows = DEFAULT_GRID.rows } = options;
         const grid = { cols, rows, revision: (this.lastGrids.get(id)?.revision ?? 0) + 1 };
         this.lastGrids.set(id, grid);
 
@@ -314,7 +315,8 @@ export class PtyManager {
             // snapshot worth serving.
             parsedSequence = 0;
             restorePending = true;
-            this.parse(headless, retained, () => {
+            // All of it: cut at a limit, it could begin inside a control sequence.
+            this.parse(headless, options.initialOutput, () => {
                 restorePending = false;
                 if (sessionEntry) sessionEntry.restorePending = false;
                 markParsed(startSequence);

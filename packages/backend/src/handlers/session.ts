@@ -35,6 +35,7 @@ import type {
 } from "@taskflow/shared";
 import type { ClientContext, Router } from "../ws/router";
 import type { PtyManager } from "../services/pty-manager";
+import { assertTerminalGrid } from "../services/terminal-grid";
 import { viewerClientOf, type TerminalViewers } from "../services/terminal-viewers";
 import type { TaskStore } from "../services/task-store";
 import type { createSessionLifecycle } from "../services/session-lifecycle";
@@ -343,7 +344,8 @@ export function registerSessionHandlers(deps: SessionHandlerDeps): void {
     });
 
     router.register(MSG.SESSION_HISTORY, async (payload, ctx) => {
-        const { taskId, projectId, master, sessionId } = payload as SessionHistoryPayload;
+        const { taskId, projectId, master, sessionId, fit } = payload as SessionHistoryPayload;
+        if (fit) assertTerminalGrid(fit);
         const ownerId = master ? "master" : (taskId ?? projectId);
         if (!ownerId || (!master && taskId && projectId)) {
             throw new Error("Exactly one of taskId, projectId, or master is required");
@@ -363,7 +365,7 @@ export function registerSessionHandlers(deps: SessionHandlerDeps): void {
                 throw new Error("PTY operations are not supported on SDK sessions");
             }
         }
-        return sessionLifecycle.readSessionHistory(sessionId, ownerId, ctx);
+        return sessionLifecycle.readSessionHistory(sessionId, ownerId, { fit, callerCtx: ctx });
     });
 
     router.register(MSG.SESSION_SNAPSHOT, async (payload, ctx) => {
