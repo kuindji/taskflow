@@ -9,9 +9,10 @@
 - Section 2: done on 2026-12-22, commits `50e55aa6` to `af9e317d`. See "Section 2 as built".
 - Section 3: done on 2026-12-22, commits `c727d386` to `e5761e90`. See "Section 3 as built".
 - Section 4: done on 2026-12-23, commits `3b9db35a` to `d39b99ff`. See "Section 4 as built".
-- Sections 5–7: not started.
+- Section 5: done on 2026-12-23, commits `af0104f0` to `396f071e`. See "Section 5 as built".
+- Sections 6–7: not started.
 
-**Next step:** Section 5.
+**Next step:** Section 6.
 
 Update this file at the end of each section: what is done, commit hashes, anything that differs from the plan.
 
@@ -120,6 +121,52 @@ Tests:
 - UI tests must run from the repo root, one file at a time. From `packages/ui` they fail with `Cannot find module 'pen-icons/…'`.
 - `Pi RPC discovery` in `runtime-detector` failed once under heavy load and passed alone.
 
+## Section 5 as built
+
+What Section 6 and 7 need to know beyond `05-desktop-main.md`:
+
+- `restart-wait.ts` is the wait, tested with a fake clock and backend. Around it: `window-freeze.ts` (asks the window), `restart-menu.ts` (menu items), `relaunch-options.ts`. `main.ts` only wires them.
+- **Not usable yet without Section 6:** there is no dialog and no cover, so a wait shows only in the menu, unsaved work isn't reported, and what is typed in the last moment is lost. Don't merge before Section 6.
+- The view's types (`RestartView`, `UnsavedReport`, `ForceRestartOptions`) are in shared, and `RestartCommitResult` moved there from the coordinator.
+- `quitAndInstallUpdate` is gone from the bridge; the update dialog calls `beginRestart("update")`. `retry()` of the update controller only checks or downloads again: an install always goes through the wait.
+- `stopBackendGracefully` now waits up to 5 s for the exit after a kill, on every quit.
+
+Different from the plan:
+
+- Quit works while the cover says `The old backend is still running.` Otherwise the owner would be stuck in the app.
+- If an update got ready during a plain restart, it is installed: it would install itself on that quit anyway, next to the relaunched app. For the same reason a relaunch turns off `autoInstallOnAppQuit` (Windows and Linux; on macOS the update is already staged by then).
+- `begin("update")` does nothing if no update can be installed.
+- A wait the backend doesn't know any more starts again under a new id.
+- After Cancel, a new wait shows at once, but its request goes out only once the backend confirmed the cancel. So Update now also works when it never does.
+- Quitting while waiting sends no `cancel`: that would send the held messages just before the quit.
+- A forced commit without an answer goes on by itself only if the owner already saw the backend as unreachable, or chose to go on without the list. Otherwise the cover stays and offers `Restart now`; pressing it goes on after another 15 s. The plan let every forced commit go on, which could have dropped the list without asking.
+- `Restart now` after a Cancel that got no answer ends the old wait first and commits under a new id, because the backend may already refuse the old one.
+- A key pressed between the last poll and the cover holds an automatic restart, too.
+- A backend that exits to change its data folder goes through the wait, too (`dataFolderChanged`), so the app is started again exactly once, and not at all when the owner has quit meanwhile.
+
+Checked on 2026-12-23 in a sandboxed dev app with a fake Kimi agent (Electron 45.3.3, macOS arm64):
+
+- Restart Taskflow without chats: relaunched 0.4 s after the click.
+- With a working chat and an idle one: waited, relaunched when the turn ended, both chats were back and the list was gone.
+- Quit during the wait: quit, no relaunch, no resume list, no process left.
+- An update whose install fails (a fake updater), forced while a chat worked: the app opened again with the chat, exactly one continue message, and the dialog about the failed install.
+- Cancel: the wait ended in the window and the backend, and the chat went on working.
+- A data folder change while unsaved work held a wait: one relaunch, on the new folder.
+- Backend stopped with `SIGSTOP`, then forced: relaunched after about 26 s with the old backend gone.
+
+Not checked: a real install (7.x), Windows, Linux. For an AppImage and the portable Windows build, `app.relaunch()` now starts the original file, because the copy they run from goes away with the app; that is untested.
+
+Declined from the review:
+
+- Quitting during a commit that never answers still lets a downloaded update install itself on Windows and Linux, once the backend has exited. That is what an ordinary quit does.
+- A backend that crashes during a commit counts as exited, so the restart goes on without a list. Its chats have ended by then anyway.
+- electron-updater deletes the old AppImage before it moves the new one in, and on Windows it doesn't notice an installer that fails to start. Both are so today. The list stays, so the chats come back when Taskflow is started again.
+- A relaunched portable Windows build unpacks into the folder the old one is still deleting, so it may fail to start. `portable.unpackDirName: false` in `electron/package.json` would give each start its own folder. Not changed, because nobody could test it here.
+
+Tests: `WebSocketProvider.test.tsx` and `MarkdownPane.edit.test.tsx` failed once under heavy load and pass alone.
+
+How to run it again: the worktree has no Electron binary; unpack `~/Library/Caches/electron/electron-v45.3.3-darwin-arm64.zip` into a scratch folder and start it with `open -g -n … --env TASKFLOW_DEV=1 --env TASKFLOW_CONFIG_DIR=<scratch>` and a small wrapper app that sets the activation policy to `accessory`, turns `show()` into `showInactive()`, answers the native dialogs and then requires `electron/dist/main.js`. That way it never takes the focus.
+
 ## Measured (Section 1, 2026-12-22)
 
 15 Claude chats (Haiku, SDK 0.3.341, one short turn each) in a sandboxed backend. The machine was busy with the owner's builds: load average 145–200 on 12 cores, 41–49% of memory free before each run. So these are times for a loaded machine.
@@ -143,6 +190,7 @@ Tests:
 
 ## Log
 
+- 2026-12-23, Section 5: built and reviewed by Codex (six rounds; the last one's finding was fixed without another round; what was declined is under "Section 5 as built"). Section 6 got notes about the bridge and the cover.
 - 2026-12-23, Section 4: built and reviewed by Codex (four rounds; what was declined is under "Section 4 as built"). No later section changed.
 - 2026-12-22, Section 3: built and reviewed by Codex (three rounds; what was declined is under "Section 3 as built"). No later section changed.
 - 2026-12-22, Section 2: built and reviewed by Codex (five rounds; what the last one found is under "Accepted"). Changed because of it: `beginStopping()` in step 6 and `unpause()` after a hold in Section 3, the meaning of `paused` in Section 4. Resuming an unused Claude chat was checked with a real one.
