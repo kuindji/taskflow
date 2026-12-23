@@ -37,6 +37,11 @@ function bySlot(slot: string): HTMLElement {
     return el;
 }
 
+function missing(slot: string, names: string[]): string[] {
+    const { classList } = bySlot(slot);
+    return names.filter((name) => !classList.contains(name));
+}
+
 const plainDialog = (
     <Dialog open>
         <DialogContent>
@@ -64,17 +69,19 @@ for (const [slot, node] of [
 ] as const) {
     test(`${slot}: quiet surface, backdrop and text`, async () => {
         await render(node);
-        const surface = [...bySlot(`${slot}-content`).classList];
-        expect(surface).toEqual(
-            expect.arrayContaining(["rounded-[10px]", "bg-card", "p-4", "gap-3", "dialog-shadow"]),
-        );
-        expect(surface.filter((name) => name.includes("zoom-in"))).toEqual([]);
-        const backdrop = [...bySlot(`${slot}-overlay`).classList];
-        expect(backdrop).toEqual(expect.arrayContaining(["bg-black/30", "dark:bg-black/37"]));
-        expect(bySlot(`${slot}-title`).className).toContain("text-[13px]");
-        expect([...bySlot(`${slot}-description`).classList]).toEqual(
-            expect.arrayContaining(["text-xs", "text-ansi-comment"]),
-        );
+        expect(
+            missing(`${slot}-content`, [
+                "rounded-[10px]",
+                "bg-card",
+                "p-4",
+                "gap-3",
+                "dialog-shadow",
+            ]),
+        ).toEqual([]);
+        expect(bySlot(`${slot}-content`).className).not.toContain("zoom-in");
+        expect(missing(`${slot}-overlay`, ["bg-black/30", "dark:bg-black/37"])).toEqual([]);
+        expect(missing(`${slot}-title`, ["text-[13px]"])).toEqual([]);
+        expect(missing(`${slot}-description`, ["text-xs", "text-ansi-comment"])).toEqual([]);
     });
 }
 
