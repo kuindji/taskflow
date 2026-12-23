@@ -139,6 +139,9 @@ function SessionRoute({ navigation, route }: RootScreenProps<"Session">): ReactE
         () => findSessionContext(projects, tasks, sessionId),
         [projects, tasks, sessionId],
     );
+    // An ended terminal stays on screen after its session has left the list, under its name.
+    const [named, setNamed] = useState(context);
+    if (context && context !== named) setNamed(context);
     useEffect(
         () =>
             navigation.addListener("blur", () => {
@@ -167,22 +170,22 @@ function SessionRoute({ navigation, route }: RootScreenProps<"Session">): ReactE
     // The chat can go while its Chats screen is on top.
     const leave = () => leaveClosedSession(navigation, route.key, sessionId);
 
-    const subtitle = context ? (
+    const subtitle = named ? (
         <View style={styles.subtitleRow}>
-            <StatusDot status={status} interrupted={context.ref.state === "interrupted"} size={7} />
+            <StatusDot status={status} interrupted={named.ref.state === "interrupted"} size={7} />
             <PenIcon
-                name={agentPenIconName(context.ref.type)}
+                name={agentPenIconName(named.ref.type)}
                 color={theme.mutedForeground}
                 size={12}
             />
             <AppText numberOfLines={1} style={[styles.subtitle, { color: theme.mutedForeground }]}>
-                {context.ref.type}
+                {named.ref.type}
             </AppText>
             <AppText style={[styles.subtitleSlash, { color: theme.mutedForeground }]}>/</AppText>
             <AppText
                 numberOfLines={1}
                 style={[styles.subtitleWorkspace, { color: theme.mutedForeground }]}>
-                {context.workspaceTitle}
+                {named.workspaceTitle}
             </AppText>
         </View>
     ) : undefined;
@@ -202,7 +205,7 @@ function SessionRoute({ navigation, route }: RootScreenProps<"Session">): ReactE
                 <NavBar
                     floating
                     onMeasuredHeight={setHeaderHeight}
-                    title={context?.ref.label ?? "Session"}
+                    title={named?.ref.label ?? "Session"}
                     subtitle={subtitle}
                     onBack={() => navigation.goBack()}
                     right={

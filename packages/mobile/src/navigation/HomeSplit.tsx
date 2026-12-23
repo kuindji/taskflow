@@ -221,6 +221,12 @@ export function HomeSplit(props: {
     );
 
     const [selection, dispatch] = useReducer(reduceSelection, INITIAL_WORKSPACE_SELECTION);
+    // While rendering, so a terminal that has just ended isn't taken off the pane first.
+    const [prunedSections, setPrunedSections] = useState(sections);
+    if (prunedSections !== sections) {
+        setPrunedSections(sections);
+        dispatch({ type: "prune", sections, previous: prunedSections });
+    }
     /** The chats panel stays open when another task is selected, and shows that task's chats. */
     const [chatsOpen, setChatsOpen] = useState(false);
     const chatsMode = chatsPanelMode(splitAvailableWidth - sidebarWidth);
@@ -292,7 +298,6 @@ export function HomeSplit(props: {
 
     useEffect(() => {
         sectionsRef.current = sections;
-        dispatch({ type: "prune", sections });
     }, [sections]);
 
     useEffect(() => {
@@ -643,6 +648,9 @@ export function HomeSplit(props: {
                                                 sessionId,
                                             });
                                         }}
+                                        onLeaveTab={(workspaceId, sessionId) =>
+                                            dispatch({ type: "leave-tab", workspaceId, sessionId })
+                                        }
                                         onNewSession={() => {
                                             if (selectedEntry)
                                                 handleNewSession(selectedEntry.workspace);

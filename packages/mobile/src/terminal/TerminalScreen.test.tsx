@@ -1,118 +1,11 @@
-import { afterEach, beforeEach, describe, expect, mock, test } from "bun:test";
-import type { ReactNode, Ref } from "react";
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import type { SdkTransport } from "@taskflow/session-ui/core";
-import {
-    bundledThemes,
-    MSG,
-    terminalExitLine,
-    type TerminalGrid,
-    type WsEvent,
-} from "@taskflow/shared";
+import { bundledThemes, MSG, terminalExitLine, type WsEvent } from "@taskflow/shared";
 
 import type { ConnectionContextValue } from "../connection/useConnection";
-import { act, createElement, createRoot } from "../lib/test-react";
+import { act, createRoot } from "../lib/test-react";
 import { buildMobileTheme } from "../lib/theme-build";
-import type { TerminalViewHandle } from "../native/terminal-view";
-
-interface ViewProps {
-    ref?: Ref<TerminalViewHandle>;
-    fontSize: number;
-    readOnly: boolean;
-    focusRequest: number;
-    theme: { background: string };
-    onInput(data: string): void;
-    onPaste(text: string): void;
-    onSize(grid: TerminalGrid): void;
-    onHardwareKeyboard(connected: boolean): void;
-}
-
-let view: ViewProps | null = null;
-let viewCalls: string[] = [];
-let focused = true;
-let clipboard = "";
-let keyboardUp = false;
-const appStateListeners = new Set<(state: string) => void>();
-const appState = { currentState: "active" };
-
-const handle: TerminalViewHandle = {
-    writeOutput: (data, reset) => {
-        viewCalls.push(`${reset ? "reset" : "write"} ${data}`);
-        return Promise.resolve();
-    },
-    setGrid: ({ cols, rows }) => {
-        viewCalls.push(`grid ${cols}x${rows}`);
-        return Promise.resolve();
-    },
-    resetInput: () => {
-        viewCalls.push("reset input");
-        return Promise.resolve();
-    },
-    dismissKeyboard: () => {
-        viewCalls.push("dismiss keyboard");
-        return Promise.resolve();
-    },
-    isBracketedPaste: () => Promise.resolve(true),
-};
-
-const Box = (props: { children?: ReactNode }) => createElement("div", null, props.children);
-
-await mock.module("react-native", () => ({
-    AppState: {
-        get currentState() {
-            return appState.currentState;
-        },
-        addEventListener: (_: string, listener: (state: string) => void) => {
-            appStateListeners.add(listener);
-            return { remove: () => appStateListeners.delete(listener) };
-        },
-    },
-    Pressable: (props: {
-        children?: ReactNode;
-        onPress?: () => void;
-        disabled?: boolean;
-        accessibilityLabel?: string;
-        accessibilityState?: { selected?: boolean };
-    }) =>
-        createElement(
-            "button",
-            {
-                type: "button",
-                "aria-label": props.accessibilityLabel,
-                "aria-pressed": props.accessibilityState?.selected === true,
-                disabled: props.disabled,
-                onClick: props.onPress,
-            },
-            props.children,
-        ),
-    ScrollView: Box,
-    StyleSheet: { absoluteFill: {}, create: <T,>(styles: T): T => styles, hairlineWidth: 1 },
-    View: Box,
-}));
-await mock.module("@react-navigation/native", () => ({ useIsFocused: () => focused }));
-await mock.module("react-native-safe-area-context", () => ({
-    useSafeAreaInsets: () => ({ top: 0, right: 0, bottom: 34, left: 0 }),
-}));
-await mock.module("expo-clipboard", () => ({ getStringAsync: () => Promise.resolve(clipboard) }));
-await mock.module("../native/terminal-view", () => ({
-    TerminalView: (props: ViewProps) => {
-        view = props;
-        if (props.ref && typeof props.ref === "object") props.ref.current = handle;
-        return createElement("div", { "data-terminal": "" });
-    },
-}));
-await mock.module("../native/use-keyboard-visible", () => ({
-    useKeyboardVisible: () => keyboardUp,
-}));
-await mock.module("../native/preferences", () => ({
-    loadTerminalFontSize: () => Promise.resolve(13),
-    saveTerminalFontSize: () => Promise.resolve(),
-}));
-await mock.module("../connection/useSocketUp", () => ({ useSocketUp: () => true }));
-await mock.module("../session/KeyboardAvoider", () => ({ KeyboardAvoider: Box }));
-await mock.module("../sidebar/StatusDot", () => ({ StatusDot: () => null }));
-await mock.module("../ui/AppText", () => ({ AppText: Box }));
-await mock.module("../ui/PenIcon", () => ({ PenIcon: () => null }));
-await mock.module("../ui/Chrome", () => ({ HEADER_FADE_TAIL: 22 }));
+import { appStateListeners, device, resetDevice } from "./test-terminal";
 
 const { ConnectionContext } = await import("../connection/useConnection");
 const { ThemeProvider } = await import("../theme/ThemeProvider");
@@ -193,7 +86,7 @@ async function render(options: Options = {}): Promise<void> {
 async function open(options: Options = {}): Promise<void> {
     await render(options);
     await act(async () => {
-        view?.onSize({ cols: 54, rows: 30 });
+        device.view?.onSize({ cols: 54, rows: 30 });
         for (let i = 0; i < 40; i += 1) await Promise.resolve();
     });
 }
@@ -224,36 +117,32 @@ const attaches = () =>
 beforeEach(() => {
     container = document.createElement("div");
     root = createRoot(container);
-    view = null;
-    viewCalls = [];
+    resetDevice();
     sent = [];
     refuse = null;
-    focused = true;
-    keyboardUp = false;
-    appState.currentState = "active";
 });
 afterEach(() => act(() => root.unmount()));
 
 describe("TerminalScreen", () => {
     test("opens at the saved text size, in the machine's colours, without the keyboard", async () => {
         await open();
-        expect(view?.fontSize).toBe(13);
-        expect(view?.theme.background).toBe(theme.terminal.background);
-        expect(viewCalls).toEqual(["grid 54x30", "reset screen"]);
+        expect(device.view?.fontSize).toBe(13);
+        expect(device.view?.theme.background).toBe(theme.terminal.background);
+        expect(device.viewCalls).toEqual(["grid 54x30", "reset screen"]);
         expect(attaches()).toEqual([
             { sessionId: "s1", cols: 54, rows: 30, colors: theme.terminal },
         ]);
-        const before = view?.focusRequest;
+        const before = device.view?.focusRequest;
         await press("Show keyboard");
-        expect(view?.focusRequest).not.toBe(before);
+        expect(device.view?.focusRequest).not.toBe(before);
     });
 
     test("the keyboard button hides a keyboard that is up, and goes with a hardware keyboard", async () => {
-        keyboardUp = true;
+        device.isKeyboardUp = true;
         await open();
         await press("Hide keyboard");
-        expect(viewCalls.at(-1)).toBe("dismiss keyboard");
-        await act(async () => view?.onHardwareKeyboard(true));
+        expect(device.viewCalls.at(-1)).toBe("dismiss keyboard");
+        await act(async () => device.view?.onHardwareKeyboard(true));
         expect(() => button("Hide keyboard")).toThrow();
         expect(() => button("Paste")).not.toThrow();
     });
@@ -262,23 +151,23 @@ describe("TerminalScreen", () => {
         await open();
         await press("Control");
         expect(button("Control").getAttribute("aria-pressed")).toBe("true");
-        await act(async () => view?.onInput("c"));
+        await act(async () => device.view?.onInput("c"));
         expect(button("Control").getAttribute("aria-pressed")).toBe("false");
-        await act(async () => view?.onInput("c"));
+        await act(async () => device.view?.onInput("c"));
         expect(inputs()).toEqual(["\x03", "c"]);
         await press("Control");
         await press("Up");
         expect(inputs().at(-1)).toBe("\x1b[1;5A");
         await press("Control");
         await press("Control");
-        await act(async () => view?.onInput("d"));
+        await act(async () => device.view?.onInput("d"));
         expect(inputs().at(-1)).toBe("d");
     });
 
     test("a scroll while ctrl is lit goes out as it is and leaves it lit", async () => {
         await open();
         await press("Control");
-        await act(async () => view?.onInput("\x1b[<64;1;1M"));
+        await act(async () => device.view?.onInput("\x1b[<64;1;1M"));
         expect(inputs()).toEqual(["\x1b[<64;1;1M"]);
         expect(button("Control").getAttribute("aria-pressed")).toBe("true");
     });
@@ -286,18 +175,18 @@ describe("TerminalScreen", () => {
     test("keys of the bar don't mix with a half-typed syllable", async () => {
         await open();
         await press("Escape");
-        expect(viewCalls.at(-1)).toBe("reset input");
+        expect(device.viewCalls.at(-1)).toBe("reset input");
         expect(inputs()).toEqual(["\x1b"]);
     });
 
     test("every way to paste is one bracketed paste", async () => {
         await open();
-        clipboard = "a\nb";
+        device.clipboard = "a\nb";
         await press("Paste");
-        await act(async () => view?.onPaste("c\nd"));
+        await act(async () => device.view?.onPaste("c\nd"));
         await settle();
         await press("Command");
-        await act(async () => view?.onInput("v"));
+        await act(async () => device.view?.onInput("v"));
         await settle();
         expect(inputs()).toEqual([
             "\x1b[200~a\rb\x1b[201~",
@@ -311,7 +200,7 @@ describe("TerminalScreen", () => {
         await render({ epoch: 0 });
         expect(text()).toContain("Reconnecting…");
         expect(container.querySelector("[data-terminal]")).not.toBeNull();
-        expect(viewCalls).toEqual(["grid 54x30", "reset screen"]);
+        expect(device.viewCalls).toEqual(["grid 54x30", "reset screen"]);
         await render({ epoch: 2 });
         expect(text()).not.toContain("Reconnecting…");
         expect(attaches()).toHaveLength(2);
@@ -330,13 +219,13 @@ describe("TerminalScreen", () => {
         refuse = null;
         await press("Try again");
         expect(text()).not.toContain("This terminal isn't running");
-        expect(viewCalls.at(-1)).toBe("reset screen");
+        expect(device.viewCalls.at(-1)).toBe("reset screen");
     });
 
     test("detaches in the background event itself, but not for Control Center", async () => {
         await open();
         const emit = (state: string) => {
-            appState.currentState = state;
+            device.appState = state;
             for (const listener of appStateListeners) listener(state);
         };
         act(() => emit("inactive"));
@@ -353,10 +242,10 @@ describe("TerminalScreen", () => {
         await open();
         await render({ obscured: true });
         expect(types().at(-1)).toBe(MSG.TERMINAL_DETACH);
-        expect(viewCalls.at(-1)).toBe("dismiss keyboard");
+        expect(device.viewCalls.at(-1)).toBe("dismiss keyboard");
         await render();
         expect(attaches()).toHaveLength(2);
-        focused = false;
+        device.isFocused = false;
         await render();
         expect(types().at(-1)).toBe(MSG.TERMINAL_DETACH);
     });
@@ -364,7 +253,7 @@ describe("TerminalScreen", () => {
     test("sizes reported while the keyboard moves count as one", async () => {
         await open();
         await act(async () => {
-            for (let rows = 29; rows >= 14; rows -= 1) view?.onSize({ cols: 54, rows });
+            for (let rows = 29; rows >= 14; rows -= 1) device.view?.onSize({ cols: 54, rows });
         });
         expect(attaches()).toHaveLength(1);
         await act(async () => {
@@ -376,7 +265,7 @@ describe("TerminalScreen", () => {
     test("follows the machine's theme", async () => {
         await open();
         await render({ theme: otherTheme });
-        expect(view?.theme.background).toBe(otherTheme.terminal.background);
+        expect(device.view?.theme.background).toBe(otherTheme.terminal.background);
         expect(attaches().at(-1)?.colors).toEqual(otherTheme.terminal);
         expect(attaches()).toHaveLength(2);
     });
@@ -391,8 +280,8 @@ describe("TerminalScreen", () => {
                 });
             }
         });
-        expect(viewCalls.at(-1)).toBe(`write ${terminalExitLine(0)}`);
-        expect(view?.readOnly).toBe(true);
+        expect(device.viewCalls.at(-1)).toBe(`write ${terminalExitLine(0)}`);
+        expect(device.view?.readOnly).toBe(true);
         expect(() => button("Paste")).toThrow();
     });
 });

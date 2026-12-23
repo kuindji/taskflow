@@ -10,7 +10,8 @@ export function sessionHold(view: SessionView): SessionHold {
             return { kind: "live" };
         case "transcript":
             return { kind: "transcript" };
-        case "cli":
+        case "terminal":
+        case "saved-terminal":
         case "gone":
             return { kind: "none" };
     }

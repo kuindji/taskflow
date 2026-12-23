@@ -85,6 +85,7 @@ function chatIsObscured(chats: Chats): boolean | undefined {
                         activeSessionId="s1"
                         focusRequestId={null}
                         onSelectTab={() => {}}
+                        onLeaveTab={() => {}}
                         onNewSession={() => {}}
                         chats={chats}
                         obscured={false}

@@ -3,7 +3,11 @@ import type { SdkSessionState } from "@taskflow/session-ui/core";
 
 import type { PillStatus } from "./sidebar-model";
 
-export type SessionView = "gone" | "cli" | "starting" | "chat" | "transcript";
+export type SessionView =
+    "gone" | "terminal" | "saved-terminal" | "starting" | "chat" | "transcript";
+
+/** Instead of a terminal, on a machine whose Taskflow has none for this app. */
+export const TERMINALS_OUTDATED = "Update Taskflow on this machine to open terminals here.";
 
 /** Which screen a session gets, from its ref, sidebar status and live store state. */
 export function resolveSessionView(
@@ -12,9 +16,10 @@ export function resolveSessionView(
     sdk: SdkSessionState | undefined,
 ): SessionView {
     if (!ref) return "gone";
-    if (ref.mode !== "sdk") return "cli";
-    if (ref.state === "interrupted") return "transcript";
+    const isChat = ref.mode === "sdk";
+    if (ref.state === "interrupted") return isChat ? "transcript" : "saved-terminal";
     if (ref.state === "resuming") return "starting";
+    if (!isChat) return "terminal";
     // A session with no turn yet reports `initializing` as its global status until the first
     // prompt, so that alone isn't "starting": wait only while the session itself is coming up.
     // A failed first subscription leaves the snapshot `initializing`; show the chat, which carries

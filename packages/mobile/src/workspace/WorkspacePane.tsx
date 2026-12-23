@@ -30,6 +30,8 @@ export function WorkspacePane(props: {
     /** A pending request card to scroll the active session to (an alert tap). */
     focusRequestId: string | null;
     onSelectTab: (sessionId: string) => void;
+    /** The session is over and has nothing left to show. */
+    onLeaveTab: (workspaceId: string, sessionId: string) => void;
     onNewSession: () => void;
     /** The panel with the workspace's closed chats; null where they open from somewhere else. */
     chats: {
@@ -61,25 +63,35 @@ export function WorkspacePane(props: {
         );
     }
 
-    const activePill = workspace.pills.find((pill) => pill.sessionId === props.activeSessionId);
+    const { activeSessionId } = props;
+    // A terminal that ended while it was shown stays, without a pill.
+    const activePill = workspace.pills.find((pill) => pill.sessionId === activeSessionId);
+    const leaveTab = (sessionId: string) => props.onLeaveTab(workspace.id, sessionId);
 
     const closeTab = (pill: PillModel) => {
         const { projects, tasks } = useMobileStore.getState();
         const session = findSessionContext(projects, tasks, pill.sessionId)?.ref;
-        if (transport && session) confirmAndCloseSession({ transport, session, refreshTasks });
+        if (!transport || !session) return;
+        confirmAndCloseSession({
+            transport,
+            session,
+            refreshTasks,
+            onClosed: () => leaveTab(session.id),
+        });
     };
 
     return (
         <View style={styles.row}>
             <EnsureDropdownHost style={[styles.pane, { backgroundColor: theme.background }]}>
-                {activePill ? (
+                {activeSessionId !== null ? (
                     <SessionScreen
-                        key={activePill.sessionId}
-                        sessionId={activePill.sessionId}
+                        key={activeSessionId}
+                        sessionId={activeSessionId}
                         focusRequestId={props.focusRequestId}
                         obscured={props.obscured || (chats?.open === true && chats.mode === "over")}
                         topInset={paneHeaderHeight}
                         topInsetReady={paneHeaderHeight > 0}
+                        onGone={() => leaveTab(activeSessionId)}
                     />
                 ) : (
                     <View style={styles.pane} />
@@ -103,6 +115,7 @@ export function WorkspacePane(props: {
                                     <SessionMenuButton
                                         key={activePill.sessionId}
                                         sessionId={activePill.sessionId}
+                                        onClosed={() => leaveTab(activePill.sessionId)}
                                     />
                                 ) : null}
                             </>
@@ -118,7 +131,7 @@ export function WorkspacePane(props: {
                     ) : null}
                     <TabBar
                         pills={workspace.pills}
-                        activeSessionId={props.activeSessionId}
+                        activeSessionId={activeSessionId}
                         onSelectTab={props.onSelectTab}
                         canCloseTerminals={terminalsSupported}
                         onCloseTab={transport ? closeTab : undefined}

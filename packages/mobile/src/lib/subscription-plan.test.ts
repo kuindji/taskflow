@@ -9,8 +9,9 @@ describe("sessionHold", () => {
     test("transcript loads a transcript", () => {
         expect(sessionHold("transcript")).toEqual({ kind: "transcript" });
     });
-    test("cli and gone hold nothing", () => {
-        expect(sessionHold("cli")).toEqual({ kind: "none" });
+    test("terminals and gone hold nothing", () => {
+        expect(sessionHold("terminal")).toEqual({ kind: "none" });
+        expect(sessionHold("saved-terminal")).toEqual({ kind: "none" });
         expect(sessionHold("gone")).toEqual({ kind: "none" });
     });
 });

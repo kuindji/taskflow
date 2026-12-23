@@ -37,7 +37,7 @@ export function SessionMenuButton(props: {
     dismissKey?: string | number;
     /** Opens the closed chats of the session's task or project. */
     onChats?: () => void;
-    /** Called after the session closes (iPhone pops back; iPad omits it). */
+    /** Called after the session closes (iPhone pops back; iPad shows another tab). */
     onClosed?: () => void;
 }): ReactElement | null {
     const theme = useTheme();

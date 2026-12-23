@@ -4,7 +4,12 @@ import {
     useSdkSessionStore,
     type SdkTransport,
 } from "@taskflow/session-ui/core";
-import { MSG, supportsSdkMode, type SdkAgentType } from "@taskflow/shared";
+import {
+    MSG,
+    supportsSdkMode,
+    type SdkAgentType,
+    type SessionResumePayload,
+} from "@taskflow/shared";
 import { useCallback, useEffect, useMemo, useState, type ReactElement } from "react";
 import { StyleSheet, View } from "react-native";
 
@@ -15,6 +20,7 @@ import { useIsRestoring } from "../chats/restore-chat";
 import { resolveSessionView, sessionErrorText, shouldReloadTranscript } from "../lib/session-view";
 import { isChatCurrent } from "../lib/session-visit";
 import { sessionHold } from "../lib/subscription-plan";
+import { SavedTerminal } from "../terminal/SavedTerminal";
 import { TerminalScreen } from "../terminal/TerminalScreen";
 import { useTheme } from "../theme/useTheme";
 import { BottomGradientSkirt } from "../ui/Chrome";
@@ -31,6 +37,7 @@ import { sessionUi, useSessionUi } from "./session-ui-store";
 import { StartingView } from "./StartingView";
 import { TranscriptBar, TranscriptLoadFailed } from "./TranscriptView";
 import { useSessionController } from "./useSessionController";
+import { useKeptTerminal } from "./use-kept-terminal";
 import { useSessionVisit } from "./use-session-visit";
 
 const NEW_SESSION_GRACE_MS = 3000;
@@ -141,13 +148,14 @@ function SessionConversation(props: {
 }
 
 /**
- * Routes one session to its view: chat, interrupted transcript, starting, terminal or gone. Used by
- * the stack route and by the iPad pane; the subscription is shared through the app's hold registry.
+ * Routes one session to its view: chat, interrupted transcript, terminal, its saved output, starting
+ * or gone. Used by the stack route and by the iPad pane; the subscription is shared through the
+ * app's hold registry.
  */
 export function SessionScreen(props: {
     sessionId: string;
     focusRequestId?: string | null;
-    /** The iPhone route pops back when the session ends; the iPad pane omits it. */
+    /** Nothing is left to show: the iPhone route pops back, the iPad pane shows another tab. */
     onGone?: () => void;
     /** A sheet covers the session, so the owner can't see it (no visits are sent). */
     obscured?: boolean;
@@ -174,9 +182,10 @@ export function SessionScreen(props: {
         [projects, tasks, sessionId],
     );
     const ref = context?.ref;
-    const view = resolveSessionView(ref, status, sdk);
+    const { view, run, onEnded } = useKeptTerminal(resolveSessionView(ref, status, sdk));
     const synced = useSessionUi(sessionKey ?? "", (ui) => ui.synced);
-    const holdKind = sessionHold(view).kind;
+    // A terminal that is starting has no chat to subscribe to.
+    const holdKind = ref?.mode === "sdk" ? sessionHold(view).kind : "none";
     const agentType: SdkAgentType | undefined =
         ref && supportsSdkMode(ref.type) ? ref.type : undefined;
     const socketStatus = useSocketStatus();
@@ -266,12 +275,12 @@ export function SessionScreen(props: {
         return transport.onReconnect(reloadTranscript);
     }, [transcriptFailed, transport, reloadTranscript]);
 
-    const resume = async () => {
+    const resume = async (launch?: Omit<SessionResumePayload, "sessionId">) => {
         if (!transport || resuming) return;
         setResuming(true);
         setResumeError(null);
         try {
-            await transport.sendRequest(MSG.SESSION_RESUME, { sessionId });
+            await transport.sendRequest(MSG.SESSION_RESUME, { sessionId, ...launch });
             await refreshTasks(transport);
         } catch (error) {
             setResumeError(errorMessage(error));
@@ -289,7 +298,8 @@ export function SessionScreen(props: {
             refreshTasks,
             onConfirm,
             onClosed: props.onGone,
-            onError: view === "transcript" ? setResumeError : undefined,
+            onError:
+                view === "transcript" || view === "saved-terminal" ? setResumeError : undefined,
         });
     };
 
@@ -302,15 +312,34 @@ export function SessionScreen(props: {
         case "gone":
             body = <SessionGone onGone={props.onGone} topInset={topInset} />;
             break;
-        case "cli":
+        case "terminal":
             body = (
                 <TerminalScreen
+                    key={run}
                     sessionId={sessionId}
                     transport={transport}
                     obscured={props.obscured ?? false}
                     topInset={topInset}
                     topInsetReady={topInsetReady}
+                    onEnded={onEnded}
                 />
+            );
+            break;
+        case "saved-terminal":
+            body = context ? (
+                <SavedTerminal
+                    session={context.ref}
+                    owner={context.owner}
+                    transport={transport}
+                    topInset={topInset}
+                    topInsetReady={topInsetReady}
+                    resuming={resuming || restoring}
+                    error={resumeError}
+                    onResume={(launch) => void resume(launch)}
+                    onClose={() => close()}
+                />
+            ) : (
+                <View style={styles.fill} />
             );
             break;
         case "starting":
