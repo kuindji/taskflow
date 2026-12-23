@@ -58,7 +58,7 @@ async function syncOne(opts: {
         const { draw } = await openPluginDrawings();
         for (const name of opts.pluginIcons) {
             const body = (await draw(name))(`bst-${name}`);
-            const svg = `<svg viewBox="0 0 24 24" fill="none">${body}</svg>`;
+            const svg = `<svg viewBox="0 0 24 24">${body}</svg>`;
             entries.push({ name, source: opts.transform(svg, name) });
         }
     }
