@@ -412,6 +412,18 @@ describe("unsent messages in the chat", () => {
         expect(thumbnails()).toBe(0);
     });
 
+    test("nor when the transcript shows only its beginning", async () => {
+        sendAnswer = () => new Promise(() => {});
+        await open("local");
+        act(() => chats().setDraft("local:s1", "a long log"));
+        await pressEnter();
+        await relaunch();
+        const cut = { ...said("u-1", "a long"), textTruncated: true };
+        snapshotOf = () => ({ ...snapshot(), items: [cut] });
+        await open("local");
+        expect(input().value).toBe("");
+    });
+
     test("nor when the connection broke before the answer", async () => {
         sendAnswer = () => new Promise(() => {});
         await open("local");
@@ -654,6 +666,27 @@ describe("a restored queued edit", () => {
         expect(chats().queuedEditsBySession).toEqual({});
         expect(thumbnails()).toBe(1);
         expect(disk.names()).toEqual(["edit.png"]);
+    });
+
+    test("keeps an image removed after a save whose answer was lost", async () => {
+        const row = { ...queued(), attachments: [image("old-1"), image("old-2")] };
+        saveAnswer = () => new Promise(() => {});
+        snapshotOf = () => snapshot([row]);
+        await open("local");
+        await act(async () => {
+            chats().beginQueuedEdit("local:s1", row);
+            chats().updateQueuedEditText("local:s1", "changed");
+        });
+        await wait();
+        await pressEnter();
+        await act(async () => chats().removeQueuedEditAttachment("local:s1", "old-1"));
+        await wait();
+        await relaunch();
+        snapshotOf = () => snapshot([{ ...row, revision: 2, text: "changed" }]);
+        await open("local");
+        const edit = chats().queuedEditsBySession["local:s1"];
+        expect(edit?.promptRevision).toBe(2);
+        expect(edit?.existingAttachments.map(({ id }) => id)).toEqual(["old-2"]);
     });
 
     test("keeps the removal of an image whose save never arrived", async () => {

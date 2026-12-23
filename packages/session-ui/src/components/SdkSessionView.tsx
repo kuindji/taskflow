@@ -62,13 +62,20 @@ function outcomeOf(error: unknown): SdkSubmitOutcome {
     return error instanceof RequestRefusedError ? "failed" : "unknown";
 }
 
-/** Whether these are the text and images that were sent. */
+/** Whether these are the text and images that were sent. A transcript cuts a long text. */
 function isSameMessage(
-    { text, attachments = [] }: Pick<SdkUserMessageItem, "text" | "attachments">,
+    {
+        text,
+        textTruncated,
+        attachments = [],
+    }: Pick<SdkUserMessageItem, "text" | "textTruncated" | "attachments">,
     sent: SdkSentMessage,
 ): boolean {
+    const isSameText = textTruncated
+        ? text !== "" && sent.text.startsWith(text)
+        : text === sent.text;
     return (
-        text === sent.text &&
+        isSameText &&
         attachments.length === sent.attachmentIds.length &&
         sent.attachmentIds.every((id) => attachments.some((a) => a.id === id))
     );
@@ -220,7 +227,14 @@ export const SdkSessionView = memo(function SdkSessionView({
                 composerImages?.remove(lostSave.imageIds);
                 store.endEditSave(sessionKey, row.id, "taken");
                 store.confirmRestoredEdit(sessionKey);
-                if (queuedEdit.text.trim() === lostSave.text) {
+                // The new images among them were never in the edit's own list.
+                const kept = queuedEdit.originalAttachmentIds.filter((id) =>
+                    lostSave.attachmentIds.includes(id),
+                );
+                const isUnchanged =
+                    queuedEdit.text.trim() === lostSave.text &&
+                    kept.length === queuedEdit.existingAttachments.length;
+                if (isUnchanged) {
                     // One that didn't fit wasn't sent; without the edit it would be deleted.
                     keepImages();
                     store.cancelQueuedEdit(sessionKey);
