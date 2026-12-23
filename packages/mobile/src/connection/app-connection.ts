@@ -191,8 +191,8 @@ export function createAppConnection(): AppConnection {
                 const restored = isUnseenActiveParentRestore(event, store);
                 eventTap?.handle(event, store);
                 store.applyEvent(event);
-                // `store` is the state before the event, which still has the ended sessions.
-                for (const id of forgetEndedSdkSessions(event, scope.backendId, store.tasks)) {
+                const lists = useMobileStore.getState();
+                for (const id of forgetEndedSdkSessions(event, scope.backendId, lists)) {
                     forgetSessionState(makeSdkSessionKey(scope.backendId, id));
                 }
                 if (restored) void store.refreshTasks(scope.transport);

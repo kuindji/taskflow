@@ -74,10 +74,12 @@ function task(id: string, sessionIds: string[], more: Partial<Task> = {}): Task 
     } as Task;
 }
 
+const lists = (tasks: Task[]) => ({ initialLoaded: true, projects: [], tasks });
+
 test("an exited session's transcript is dropped", () => {
     seed("a");
     seed("b");
-    expect(forgetEndedSdkSessions(exit("a"), MACHINE_A, [])).toEqual(["a"]);
+    expect(forgetEndedSdkSessions(exit("a"), MACHINE_A, lists([]))).toEqual(["a"]);
     expect(cachedIds()).toEqual(["b"]);
 });
 
@@ -85,38 +87,46 @@ test("backend ids are per machine, and an exit only drops that machine's session
     expect(mobileBackendId("m1")).toBe("mobile:m1");
     seed("a", MACHINE_A);
     seed("a", MACHINE_B);
-    forgetEndedSdkSessions(exit("a"), MACHINE_B, []);
+    forgetEndedSdkSessions(exit("a"), MACHINE_B, lists([]));
     const remaining = Object.values(useSdkSessionStore.getState().sessions).map(
         (session) => session.backendId,
     );
     expect(remaining).toEqual([MACHINE_A]);
 });
 
-test("archiving a task ends its chats and its subtasks', which no exit tells", () => {
-    const tasks = [
-        task("t1", ["a", "b"]),
-        task("sub", ["c"], { parentId: "t1" }),
-        task("t2", ["d"]),
-    ];
-    for (const id of ["a", "b", "c", "d"]) seed(id);
-    const archived = task("t1", [], { status: "archived" });
-    expect(
-        forgetEndedSdkSessions({ type: MSG.TASK_UPDATED, payload: archived }, MACHINE_A, tasks),
-    ).toEqual(["a", "b", "c"]);
-    expect(cachedIds()).toEqual(["d"]);
+test("a chat that went into history without an exit, as when its task is archived, is dropped", () => {
+    seed("closed");
+    seed("open");
+    seed("closed", MACHINE_B);
+    useSdkSessionStore.getState().setDraft(makeSdkSessionKey(MACHINE_A, "closed"), "unsent");
+    const event: WsEvent = { type: MSG.CLOSED_CHATS_CHANGED, payload: { taskId: "t1" } };
+    const after = lists([task("t1", []), task("t2", ["open"])]);
+    expect(forgetEndedSdkSessions(event, MACHINE_A, after)).toEqual(["closed"]);
+    expect(cachedIds()).toEqual(["open", "closed"]);
+    expect(useSdkSessionStore.getState().draftsBySession).toEqual({});
 });
 
-test("other events end no chat", () => {
+test("the chats of a task are dropped when it leaves the list archived", () => {
     seed("a");
-    const tasks = [task("t1", ["a"])];
+    const event: WsEvent = {
+        type: MSG.TASK_UPDATED,
+        payload: task("t1", ["a"], { status: "archived" }),
+    };
+    expect(forgetEndedSdkSessions(event, MACHINE_A, lists([]))).toEqual(["a"]);
+});
+
+test("nothing is dropped by other events, or before the lists are here", () => {
+    seed("a");
     const events: WsEvent[] = [
         { type: MSG.SESSION_EXITED, payload: {} },
-        { type: MSG.TASK_UPDATED, payload: { sessionId: "a" } },
-        { type: MSG.TASK_UPDATED, payload: task("t1", ["a"], { title: "renamed" }) },
+        // The first half of a move to another task looks like this.
         { type: MSG.TASK_UPDATED, payload: task("t1", []) },
     ];
     for (const event of events) {
-        expect(forgetEndedSdkSessions(event, MACHINE_A, tasks)).toEqual([]);
+        expect(forgetEndedSdkSessions(event, MACHINE_A, lists([]))).toEqual([]);
     }
+    const closed: WsEvent = { type: MSG.CLOSED_CHATS_CHANGED, payload: { taskId: "t1" } };
+    const loading = { ...lists([]), initialLoaded: false };
+    expect(forgetEndedSdkSessions(closed, MACHINE_A, loading)).toEqual([]);
     expect(cachedIds()).toEqual(["a"]);
 });
