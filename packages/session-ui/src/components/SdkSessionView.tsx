@@ -85,13 +85,26 @@ function isSameMessage(
 function isSaidAfter(session: SdkSessionState | undefined, sent: SdkSentMessage): boolean {
     if (!session) return false;
     const { afterItemId } = sent;
-    const { itemOrder, itemsById } = session;
-    // Not loaded any more: everything here is newer.
-    const newer = afterItemId ? itemOrder.slice(itemOrder.indexOf(afterItemId) + 1) : itemOrder;
+    const { itemOrder, itemsById, hasMoreHistory } = session;
+    const after = afterItemId ? itemOrder.indexOf(afterItemId) : -1;
+    // Not on these pages: everything here is newer. In no page at all: nobody knows what is newer.
+    if (afterItemId && after === -1 && !hasMoreHistory) return false;
+    const newer = itemOrder.slice(after + 1);
     return newer.some((id) => {
         const item = itemsById[id];
         return item?.kind === "user_message" && isSameMessage(item, sent);
     });
+}
+
+/** Whether this message, if it arrived, may be on a page that isn't loaded yet. */
+function isOnOlderPage(session: SdkSessionState, sent: SdkSentMessage): boolean {
+    const { afterItemId } = sent;
+    return (
+        session.hasMoreHistory &&
+        afterItemId !== null &&
+        !(afterItemId in session.itemsById) &&
+        !isSaidAfter(session, sent)
+    );
 }
 
 export interface SdkSessionViewProps {
@@ -156,12 +169,15 @@ export const SdkSessionView = memo(function SdkSessionView({
     const [prevSessionKey, setPrevSessionKey] = useState(sessionKey);
     const [actionError, setActionError] = useState<string | null>(null);
     const [lostEditNotice, setLostEditNotice] = useState<string | null>(null);
+    /** The snapshot whose older pages couldn't be read. */
+    const [unreadableEpoch, setUnreadableEpoch] = useState<number | null>(null);
     const [respondingIds, setRespondingIds] = useState<ReadonlySet<string>>(() => new Set());
 
     if (prevSessionKey !== sessionKey) {
         setPrevSessionKey(sessionKey);
         setActionError(null);
         setLostEditNotice(null);
+        setUnreadableEpoch(null);
         setRespondingIds(new Set());
     }
 
@@ -209,6 +225,31 @@ export const SdkSessionView = memo(function SdkSessionView({
             session.generation !== SDK_TRANSCRIPT_GENERATION
         );
     });
+
+    // A message whose answer was lost may have arrived so long ago that its page isn't loaded.
+    const submitted = useSdkSessionStore((state) => state.submittedBySession[sessionKey]);
+    const snapshotEpoch = useSdkSessionStore((state) => state.sessions[sessionKey]?.snapshotEpoch);
+    const historyCursor = useSdkSessionStore((state) => state.sessions[sessionKey]?.historyCursor);
+    const needsOlderPage = useSdkSessionStore((state) => {
+        const session = state.sessions[sessionKey];
+        if (!session || !queueKnown || unreadableEpoch === session.snapshotEpoch) return false;
+        if (submitted?.answer === "unknown" && isOnOlderPage(session, submitted)) return true;
+        const lostSave = queuedEdit?.saved;
+        return (
+            lostSave?.open === false &&
+            !session.queuedPrompts.some(({ id }) => id === queuedEdit?.promptId) &&
+            isOnOlderPage(session, lostSave)
+        );
+    });
+    useEffect(() => {
+        if (!needsOlderPage || !historyCursor || snapshotEpoch === undefined) return;
+        useSdkSessionStore
+            .getState()
+            .loadOlderHistory(sessionKey, transport, sessionId)
+            .catch(() => {
+                if (activeSessionKeyRef.current === sessionKey) setUnreadableEpoch(snapshotEpoch);
+            });
+    }, [needsOlderPage, historyCursor, snapshotEpoch, sessionKey, transport, sessionId]);
 
     // If the queued message being edited starts or is removed externally, exit edit mode
     // without touching the user's normal draft, and offer to copy any unsaved edits.
@@ -258,6 +299,7 @@ export const SdkSessionView = memo(function SdkSessionView({
                 return;
             }
         }
+        if (needsOlderPage) return;
         // It went out while the app was closed; nobody saw it go.
         if (queuedEdit.restored) {
             keepImages();
@@ -269,11 +311,10 @@ export const SdkSessionView = memo(function SdkSessionView({
         if (queuedEdit.text !== queuedEdit.originalText && queuedEdit.text.trim().length > 0) {
             setLostEditNotice(queuedEdit.text);
         }
-    }, [queuedEdit, queuedPrompts, queueKnown, composerImages, sessionKey]);
+    }, [queuedEdit, queuedPrompts, queueKnown, needsOlderPage, composerImages, sessionKey]);
 
     // A message whose answer was lost may have arrived: as a draft it would go out twice. One
     // that a restart cut off is in the queue.
-    const submitted = useSdkSessionStore((state) => state.submittedBySession[sessionKey]);
     const submittedArrived = useSdkSessionStore((state) => {
         const session = state.sessions[sessionKey];
         if (!session || !submitted || submitted.answer === "open") return false;

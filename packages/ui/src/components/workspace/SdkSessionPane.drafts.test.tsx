@@ -7,6 +7,8 @@ import {
     PROTOCOL_VERSION,
     type RestartView,
     type SdkQueuedPrompt,
+    type SdkSessionHistoryPagePayload,
+    type SdkSessionHistoryPageResponse,
     type SdkSessionPromptPayload,
     type SdkSessionQueueChangedEvent,
     type SdkSessionQueueEditPayload,
@@ -44,6 +46,8 @@ const servers = new Map<string, TestServer>();
 let snapshotOf: () => SdkSessionSnapshot | Promise<SdkSessionSnapshot> = () => snapshot();
 let sendAnswer: () => unknown = () => ({ success: true });
 let saveAnswer: () => unknown = () => ({ success: true });
+/** The older pages by cursor; without one, loading fails. */
+let olderPages: Record<string, SdkSessionHistoryPageResponse> = {};
 
 const idleView = useRestartStore.getState().view;
 const waitingView: RestartView = { ...idleView, phase: "waiting", reason: "update" };
@@ -80,7 +84,7 @@ function said(id: string, text: string, images: string[] = []) {
 
 function startMachine(id: string): void {
     let uploads = 0;
-    const server = startTestServer(id, async (type) => {
+    const server = startTestServer(id, async (type, payload) => {
         if (type === MSG.SYSTEM_INFO) {
             return {
                 protocolVersion: PROTOCOL_VERSION,
@@ -97,6 +101,10 @@ function startMachine(id: string): void {
         }
         if (type === MSG.SDK_SESSION_PROMPT) return sendAnswer();
         if (type === MSG.SDK_SESSION_QUEUE_EDIT) return saveAnswer();
+        if (type === MSG.SDK_SESSION_HISTORY_PAGE) {
+            const { cursor } = payload as SdkSessionHistoryPagePayload;
+            return olderPages[cursor] ?? new Error("no such page");
+        }
         if (type === MSG.ATTACHMENT_UPLOAD_CREATE) {
             return {
                 attachmentId: `att-${++uploads}`,
@@ -253,6 +261,7 @@ beforeEach(async () => {
     snapshotOf = () => snapshot();
     sendAnswer = () => ({ success: true });
     saveAnswer = () => ({ success: true });
+    olderPages = {};
     main.attachBackend = (id) => {
         const server = servers.get(id);
         if (!server) throw new Error(`no machine ${id}`);
@@ -422,6 +431,96 @@ describe("unsent messages in the chat", () => {
         snapshotOf = () => ({ ...snapshot(), items: [cut] });
         await open("local");
         expect(input().value).toBe("");
+    });
+
+    describe("when the chat went on for more than a page since", () => {
+        const older = (id: string, text: string, next: string | null) => ({
+            items: [said(id, text)],
+            nextCursor: next,
+            hasMore: next !== null,
+        });
+        const pagesRead = () =>
+            (servers.get("local")?.received ?? []).filter(
+                ({ type }) => type === MSG.SDK_SESSION_HISTORY_PAGE,
+            ).length;
+
+        async function sendAndMoveOn(): Promise<void> {
+            sendAnswer = () => new Promise(() => {});
+            snapshotOf = () => ({ ...snapshot(), items: [said("u-1", "hello")] });
+            await open("local");
+            act(() => chats().setDraft("local:s1", "do it"));
+            await pressEnter();
+            await relaunch();
+            snapshotOf = () => ({
+                ...snapshot(),
+                items: [said("u-9", "latest")],
+                hasMoreHistory: true,
+                historyCursor: "9",
+            });
+        }
+
+        test("a message that arrived isn't offered again", async () => {
+            await sendAndMoveOn();
+            olderPages = { "9": older("u-8", "later", "8"), "8": older("u-2", "do it", "2") };
+            await open("local");
+            await wait();
+            expect(input().value).toBe("");
+            expect(pagesRead()).toBe(2);
+        });
+
+        test("one that didn't stays the draft, whatever was said before it", async () => {
+            await sendAndMoveOn();
+            olderPages = { "9": older("u-1", "hello", "1"), "1": older("u-0", "do it", null) };
+            await open("local");
+            await wait();
+            expect(input().value).toBe("do it");
+            expect(pagesRead()).toBe(1);
+        });
+
+        test("one stays the draft when what it was sent after can't be found", async () => {
+            await sendAndMoveOn();
+            olderPages = { "9": older("u-0", "do it", null) };
+            await open("local");
+            await wait();
+            expect(input().value).toBe("do it");
+        });
+
+        test("one stays the draft when the page can't be read, without trying forever", async () => {
+            await sendAndMoveOn();
+            await open("local");
+            await wait();
+            expect(input().value).toBe("do it");
+            expect(pagesRead()).toBe(1);
+        });
+
+        for (const [name, page, draft] of [
+            ["a saved edit that went out isn't offered again", older("p-2", "changed", null), ""],
+            ["one that can't be found becomes the draft", undefined, "changed"],
+        ] as const) {
+            test(name, async () => {
+                saveAnswer = () => new Promise(() => {});
+                snapshotOf = () => ({ ...snapshot([queued()]), items: [said("u-1", "hello")] });
+                await open("local");
+                act(() => {
+                    chats().beginQueuedEdit("local:s1", queued());
+                    chats().updateQueuedEditText("local:s1", "changed");
+                });
+                await pressEnter();
+                await relaunch();
+                snapshotOf = () => ({
+                    ...snapshot(),
+                    items: [said("u-9", "latest")],
+                    hasMoreHistory: true,
+                    historyCursor: "9",
+                });
+                if (page)
+                    olderPages = { "9": { ...page, items: [said("u-1", "hello"), ...page.items] } };
+                await open("local");
+                await wait();
+                expect(chats().queuedEditsBySession).toEqual({});
+                expect(input().value).toBe(draft);
+            });
+        }
     });
 
     test("nor when the connection broke before the answer", async () => {
