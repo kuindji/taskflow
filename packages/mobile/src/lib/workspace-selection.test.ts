@@ -299,6 +299,28 @@ describe("a terminal that ends in the pane", () => {
         expect(endShown(pill("s1"), to("compact"), to("split"))).toBe("s2");
     });
 
+    test("goes when the session was moved to another task, in one step or two", () => {
+        const before = sectionsWith(pill("s1"), pill("s2"));
+        const left = sectionsWith(pill("s2"));
+        const moved = left.map((section) => ({
+            ...section,
+            tasks: [makeWorkspace("t1", [pill("s2")]), makeWorkspace("t2", [pill("s1")])],
+        }));
+        for (const lists of [[moved], [left, moved]]) {
+            let state = [
+                { type: "select", workspaceId: "t1" } as const,
+                { type: "select-tab", workspaceId: "t1", sessionId: "s1" } as const,
+            ].reduce(reduceSelection, INITIAL_WORKSPACE_SELECTION);
+            let previous = before;
+            for (const sections of lists) {
+                state = reduceSelection(state, { type: "prune", sections, previous });
+                previous = sections;
+            }
+            expect(activeTabFor(state, makeWorkspace("t1", [pill("s2")]))).toBe("s2");
+            expect(state.endedTab).toBeNull();
+        }
+    });
+
     test("a chat and a saved terminal give way to the next tab", () => {
         expect(endShown(pill("s1", { type: "claude", mode: "sdk" }))).toBe("s2");
         expect(endShown(pill("s1", { state: "interrupted" }))).toBe("s2");
