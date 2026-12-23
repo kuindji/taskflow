@@ -14,6 +14,7 @@ import { act, createElement, createRoot } from "../lib/test-react";
 import { buildMobileTheme } from "../lib/theme-build";
 
 const Box = (props: { children?: ReactNode }) => createElement("div", null, props.children);
+const Footer = (props: { children?: ReactNode }) => createElement("footer", null, props.children);
 const Nothing = () => null;
 
 interface PressProps {
@@ -48,7 +49,7 @@ await mock.module("../ui/AppText", () => ({ AppText: Box }));
 await mock.module("../ui/Button", () => ({ Button: Press }));
 await mock.module("../ui/Chrome", () => ({ BOTTOM_SKIRT_HEIGHT: 0 }));
 await mock.module("../ui/PenIcon", () => ({ PenIcon: Nothing }));
-await mock.module("../ui/SheetChrome", () => ({ SheetHeader: Nothing, SheetFooter: Box }));
+await mock.module("../ui/SheetChrome", () => ({ SheetHeader: Nothing, SheetFooter: Footer }));
 await mock.module("../theme/useTheme", () => ({
     useTheme: () => buildMobileTheme(bundledThemes[0].source),
 }));
@@ -197,7 +198,9 @@ test("Try again repeats a failed action under its launch id, even after it was e
     await render();
     await press("Action review");
     await settle(() => launches[0]?.lose());
-    expect(container.textContent).toContain("Connection lost");
+    expect(container.querySelector("footer")?.textContent).toContain(
+        "Action review: Connection lost",
+    );
     await settle(() => useMobileStore.setState({ actions: [action("review", { prompt: "New" })] }));
     await press("Try again");
     expect(launches).toHaveLength(2);

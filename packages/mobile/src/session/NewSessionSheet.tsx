@@ -414,7 +414,8 @@ export function NewSessionSheet(props: {
                             </View>
                         </>
                     ) : null}
-
+                </ScrollView>
+                <SheetFooter>
                     {error ? (
                         <View
                             accessibilityRole="alert"
@@ -425,12 +426,12 @@ export function NewSessionSheet(props: {
                                     styles.errorText,
                                     { color: theme.destructiveTintForeground },
                                 ]}>
-                                {error}
+                                {failedAction?.request.label
+                                    ? `${failedAction.request.label}: ${error}`
+                                    : error}
                             </AppText>
                         </View>
                     ) : null}
-                </ScrollView>
-                <SheetFooter>
                     <Button
                         label={ctaLabel}
                         variant="primary"
@@ -521,6 +522,7 @@ const styles = StyleSheet.create({
         alignItems: "center",
         gap: 10,
         padding: 14,
+        marginBottom: SPACING.sm,
         borderRadius: RADIUS.md,
     },
     errorText: { flex: 1, fontSize: TYPE.caption, lineHeight: 18 },
