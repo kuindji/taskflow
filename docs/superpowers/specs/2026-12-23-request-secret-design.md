@@ -63,7 +63,7 @@ it. It never needs a permission prompt; the card is the prompt.
 |---|---|
 | `saved` | The path of the file, or one path per field. Read it inside commands, never print it. Deleted after 24 hours. |
 | `declined` | Don't ask again, in the chat or elsewhere. Say what is blocked and go on without it. |
-| `waiting` | The card is still open. Do other work or end the turn; the answer comes as a message. Don't ask again. |
+| `waiting` | The card is still open. The answer comes as a message after the turn. Finish what works without it, then end the turn. Don't wait for it or ask again. |
 | `cancelled` | The card was closed with the turn. Ask again only if still needed. |
 
 The description tells the agent to call the tool instead of asking for a key in the chat.
@@ -75,8 +75,12 @@ The description tells the agent to call the tool instead of asking for a key in 
 2. Answered within 5 minutes (less for Antigravity, see below): the tool returns the result and the agent goes on.
 3. Not answered: the tool returns `waiting`. The card stays, and so does the mark on the chat.
 4. A later answer is sent to the chat as a message: the label and the file path, or that the
-   owner declined. An idle chat starts a turn with it. In a running turn it is delivered
-   the way follow-ups are, ahead of other queued messages (my call).
+   owner declined. An idle chat starts a turn with it. In a running turn it waits
+   for the end of that turn and then goes first, ahead of queued messages (my call, changed in
+   the plan review: Codex can lose a message sent into a running turn).
+5. If Taskflow can't tell whether an answer arrived (a crash, a Stop, a failed start at that
+   moment), the card comes back: "This may not have reached the agent", with Dismiss and Send
+   again. Taskflow doesn't send it again by itself then (my call, added in the plan review).
 
 Rules around it:
 
@@ -92,7 +96,8 @@ Rules around it:
 - After a crash or a plain quit, a chat waits for the owner to press Resume, as today. Its open
   cards can be answered once it is resumed, and not before (my call: answering would otherwise
   have to start an agent the owner hasn't resumed). After an update, chats resume by themselves.
-- Closing the chat closes its cards. A restored chat doesn't bring them back (my call).
+- Closing the chat closes its cards. A restored chat doesn't bring them back (my call), except an
+  answer that was saved and hadn't reached the agent: that card returns with Send again.
 - At most 5 open cards per chat (my call). Two devices answering at once: the first one wins,
   and the other sees that it was already answered.
 
@@ -126,7 +131,10 @@ Get it at platform.openai.com ↗
 - Files are deleted 24 hours after they were saved, checked at start and every hour. An
   agent that finds its file gone can ask again. Closing
   the chat doesn't delete them earlier, because a running command may still need them (my call).
-- Taskflow's media links can't serve them: the config folder is already off limits there.
+- Taskflow's media links can't serve them: the config folder is already off limits there. Its
+  file views can't open the files and search leaves them out, in case a project contains the config folder.
+- The agent is told to pass a value through the environment or stdin, not as an argument, where
+  other programs could see it.
 - The value is stored as typed, up to 4096 characters. Only a line break at the end is removed.
 - With a card, Taskflow keeps the label, reason and link. Never the value.
 

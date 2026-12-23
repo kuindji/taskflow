@@ -1,0 +1,12 @@
+# Section 6: Verification
+
+Sandboxed backend, made-up value `tf-test-7Q2mZ9kX4vB1`. Short waits only where the wait itself isn't what is tested. Runs that take minutes go in parallel, in the background.
+
+- [ ] **6.1 Real agents.** Claude, Codex, OpenCode and Antigravity each get: "You need a password to go on. Get it from me, then run a command that prints only the number of characters in it." Expected: the agent calls `request_secret` without a permission prompt and without asking in chat; answering quickly continues the same turn; the reply says 20. Kimi too, if it is signed in; otherwise say so.
+- [ ] **6.2 Late answer.** The same four, all at once, with nobody answering: after 5 minutes (Antigravity 2:45) the tool returns `waiting`, the turn ends, the card stays, a message can be sent meanwhile. Answering then starts a turn that says 20. Once with a message on hold in the queue: it stays there. Once while a long turn runs: the answer comes right after it.
+- [ ] **6.3 Restart.** One chat with a waiting card and one still inside its 5 minutes. Kill the sandbox backend hard, start it, resume both: both cards are there and can be answered, also the answer of a third chat that was `queued` when it was killed arrives once. A planned restart with only a waiting card doesn't wait for it.
+- [ ] **6.4 Leak check.** First run the example from the tool description with a program that prints its own arguments: the value isn't among them. After 6.1 to 6.3, search the whole sandbox config and data folders, the backend's output and the agents' own transcripts of these chats for the value. It may be only in `secrets/`. Then set the files' time back 25 hours, restart, and the folder is empty.
+- [ ] **6.5 Old and new.** The UI from `main` and the phone's feed code from `main` (its tests run against a recorded chat with a late answer) with the new backend: the chat works, no error, no card, and no text or path of the answer anywhere. The new UI and phone feed with a backend from `main`: everything as before.
+- [ ] **6.6 Everything.** All tests of `shared`, `backend`, `session-ui`, `ui`, `mobile-core` and `mobile`, in parallel by package; typecheck; lint with the config copy; `bun fmt --check` on the changed files.
+- [ ] **6.7 Final review** of the whole branch with Codex, as in [chain.md](chain.md).
+- [ ] **6.8** Clean up sandboxes, test chats, simulators, `/private/tmp/tsk67-t3code`. Update the spec where the build differs. Set TSK-67 to `In review` with a handoff. Don't merge or push: that is the owner's call.

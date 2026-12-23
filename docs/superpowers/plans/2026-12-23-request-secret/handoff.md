@@ -1,0 +1,37 @@
+# Handoff
+
+## Status
+
+- Spec approved by the owner on 2026-12-23. Plan written the same day. Codex review round 1: 13 findings, 12 taken in. Round 2: 10 findings. Round 3: 5 findings, 4 taken in. Round 4: 6 small ones, all taken in and not reviewed again. See "Decided in review".
+- No code yet.
+
+**Next step:** the owner's approval of the plan, then Section 1.
+
+Update this file at the end of each section: what is done, commit hashes, anything that differs from the plan.
+
+## Facts
+
+- Measured on 2026-12-23 with a tool call held for 330 s: Claude 2.1.357 and Codex 0.179.0 wait with a raised limit, with plain JSON and with keep-alive. OpenCode 2.0.29 through our bridge: plain JSON dies at 303 s with `The operation timed out` (most likely Bun's own fetch limit), keep-alive works. Antigravity 1.6.3 ends every call at 180 s, keep-alive or not. Kimi 2.10.2 isn't signed in on this Mac and wasn't tested; its limit comes from `KIMI_MCP_TOOL_TIMEOUT_MS`.
+- Our own limits today: 120 s in `ws/server.ts` for `/api/mcp`, `claude-driver.ts` (`timeout`), `codex-driver.ts` (`tool_timeout_sec`).
+- The bridge (`services/mcp/stdio-bridge.ts`) handles one line at a time today.
+- An entry in `pendingRequests` blocks sending, steering and the queue. That is why key requests stay out of it.
+- Desktop (`SdkTimeline`) and phone (`feed-rows.ts`) skip item kinds they don't know.
+- Default config folder and default data folder are the same (`~/.config/taskflow`). Moving the data folder copies only the fixed list in `data-dir-migrator.ts`, so `secrets/` stays. Media links refuse both folders.
+- `markClosing` is only used when a chat is closed. A shutdown goes through `stopSession` without it.
+- t3code's source at `38ca159` is in `/private/tmp/tsk67-t3code/repo` (sparse). If it is gone: `git clone --depth 1 --filter=blob:none --sparse https://github.com/pingdotgg/t3code.git`.
+- oxlint ignores `.worktrees/`: lint with a copy of the config outside the ignore, or the run checks nothing.
+- Run tests from the repo root. React component tests: one file at a time, `mock.module` leaks between files.
+- Known failing on main: one test each in `HtmlRender.test.tsx` and `ChatFeed.test.tsx` of `packages/mobile`. `packages/ui/src/stores` as one run fails `atomic rekey preserves an active simulator tab…`; it passes alone.
+- Sandboxed desktop UI: `VITE_BACKEND_TOKEN` (line 2 of the port file) and `TASKFLOW_UI_ORIGINS=http://localhost:<port>` on the backend. Phone: Debug build, `expo start --dev-client --port N`, `packages/mobile/scripts/dev-seed.ts` and `dev-pair.ts`, then `simctl openurl` with `com.bearingkind.taskflow.dev://expo-development-client/?url=…`.
+- Bun 1.5.0: a dropped streaming request fires `req.signal` and the stream's `cancel`, and a later `enqueue` throws. A short `idleTimeout` didn't cut off a pending 12 s reply in a quick check, so only a real 330 s hold shows whether a limit is gone.
+- A Codex steer is kept to itself by Codex until the turn ends and is lost in a Stop. That is so for the owner's own messages today.
+
+## Decided in review
+
+- Answers don't use `queuedPrompts`. The queue is held after Stop and after every resume, old clients show its text, and its record is separate from the card's.
+- An answer with an unclear fate is never resent by itself. The card comes back with "Send again".
+- Late answers are never steered into a running turn, they start the next one. That removed most of the races round 2 found.
+- Accepted: if an agent dies in the instant between our reply and reading it, the card says `Saved`. No agent reports that it has read a tool result. The agent will ask again when it needs the key.
+- Not taken in: a fixed order of the continue message and a late answer when the owner starts a turn in the gap after an automatic resume. Both arrive, only their order may swap.
+- Not taken in: an attempt id carried through every driver, because drivers repeat a message with the same id and text; hiding the folder's name in file trees.
+- Not taken in: settling the cards of a chat that wasn't live when it was closed. Its history says `Not answered`, which is true, and a restore settles them.
